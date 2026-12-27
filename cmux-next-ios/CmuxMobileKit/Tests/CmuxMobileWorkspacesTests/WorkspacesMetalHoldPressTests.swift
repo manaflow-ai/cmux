@@ -93,8 +93,7 @@ import UIKit
 
         let configuration = try #require(try hold(list, interaction, on: id), "the row has its menu")
         #expect(list.engine.pressedID == id, "the held row shows its press")
-        #expect(list.drawWithCommit())
-        #expect(drawnPressed(list, id), "drawn with the press fill, as the UIKit row under a held finger")
+        #expect(drawnPressed(list, id), "drawn in the hold's turn with the press fill, as the UIKit row under a held finger")
         // The highlight preview is the row as the list draws it now: pressed, as the UIKit list's live cell.
         let highlight = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
                                                                  highlightPreviewForItemWithIdentifier: id as NSString))
@@ -130,8 +129,7 @@ import UIKit
         #expect(configuration.identifier as? NSString == id as NSString)
         #expect(list.engine.pressedID == id, "the hold's press is on")
         #expect(controller.holdPress.rowID == id)
-        #expect(list.drawWithCommit())
-        #expect(drawnPressed(list, id), "and drawn with no menu built")
+        #expect(drawnPressed(list, id), "and drawn in the hold's turn, with no menu built")
         // The menu, built as it opens, from the list as it is then.
         #expect(build(id) != nil, "the row has a menu to build")
         // A group header offers its menu too, as the UIKit list's does.
@@ -147,9 +145,9 @@ import UIKit
         let interaction = UIContextMenuInteraction(delegate: list)
         let before = list.surface.rowRenders
         let configuration = try #require(try hold(list, interaction, on: id))
-        // One pass draws both images as the hold begins, before the press's frame: the hold waits for the GPU once,
-        // and alone (drawn at the highlight, behind the press's frame, a loaded host held the hold's main thread
-        // 284 ms and the drag failed to lift at fed7918e and 0dc09a45).
+        // One pass draws both images as the hold begins, just after the press's frame: never waited for (drawn at the
+        // highlight and waited for, behind the press's frame, a loaded host held the hold's main thread 284 ms and the
+        // drag failed to lift at fed7918e and 0dc09a45).
         #expect(list.surface.rowRenders == before + 1, "the pressed and the unpressed image are drawn in one pass")
         _ = list.drawWithCommit()
         let highlight = try #require(list.contextMenuInteraction(interaction, configuration: configuration,

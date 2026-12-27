@@ -16,12 +16,20 @@ import UIKit
 /// - the dismissal preview, after the menu, draws a missing image (no finger is down; `rowImage`).
 extension MetalListView {
     /// The menu's interaction asks for row `id`'s menu (a finger held past the touch delay): its images unpressed (the
-    /// lift) and pressed (the highlight, the host's press then showing) start drawing, before the press's frame. The
+    /// lift) and pressed (the highlight, the host's press then showing) start drawing, after the press's frame. The
     /// host's press is set by then (`onMenuHold` comes first), so the unpressed display is asked for without it.
     func startHoldImages(_ id: String) {
         guard let plain = engine.display(id, without: .pressed), let pressed = engine.display(id, with: .pressed)
         else { return }
         drawRowImagesLater(id, [plain, pressed])
+    }
+
+    /// The hold's press, drawn in the ask's own turn and presented with its commit, ahead of the images on the GPU; with
+    /// every drawable in use, at the next tick. Marked for the display link (paused at rest), the press drew a tick or
+    /// two later, behind the image pass: the UIKit row's gray showed 16 to 45 ms before the Metal row's in every drag
+    /// and menu clip of the parity run at ec2023a6 (163 to 207 ms after the touch, Metal 218 to 242).
+    func drawHoldPress() {
+        drawWithCommit(waitsForDrawable: false)
     }
 
     /// The highlight preview's image, if drawn; else it starts drawing (with the lift's, unpressed) and the image if

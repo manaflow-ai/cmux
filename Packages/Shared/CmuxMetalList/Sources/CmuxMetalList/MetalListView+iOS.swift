@@ -308,9 +308,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// two refreshes after the drawer (its open clip at 999fcb25: two frames of the drawer over no rows, where the
     /// UICollectionView list showed one, over its rows). The engine first takes the scroll view's offset and insets,
     /// which UIKit may not have told it of yet in this turn. Returns whether it drew (not yet when off screen: its first
-    /// layout draws).
+    /// layout draws). `waitsForDrawable` false: with every drawable in use the frame waits for the next tick instead.
     @discardableResult
-    public func drawWithCommit() -> Bool {
+    public func drawWithCommit(waitsForDrawable: Bool = true) -> Bool {
         guard !surface.rendersOffMain else { return false }
         guard window != nil, bounds.width > 0, bounds.height > 0, engine.viewportHeight > 0 else {
             // A list given its rows before it is on screen (a SwiftUI host updates its view before the view joins the
@@ -329,7 +329,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         defer { surface.presentsWithTransaction = inTransaction }
         startLink()
         return surface.drawIfNeeded(layer: metalView.metalLayer, now: max(engine.now, CACurrentMediaTime()),
-                                    waitsForDrawable: true)
+                                    waitsForDrawable: waitsForDrawable)
     }
 
     /// How far in time one autoscroll step goes: the time since the last tick, at most one refresh. A late tick (the
@@ -476,7 +476,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         // touch, where the UIKit row's showed at 160 to 183 ms (the parity runs at 87b4d8a9 and db0d55c8).
         onMenuHold?(id)
         guard contextMenu != nil, menuOffered?(id) ?? true else { return nil }
-        if onMenuHold != nil { startHoldImages(id) }
+        if onMenuHold != nil {
+            drawHoldPress()
+            startHoldImages(id)
+        }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
             self?.menuOpens(id)
         }
