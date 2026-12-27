@@ -212,12 +212,7 @@ export class ReservePlanner {
 
     // Fast-path O(1): once `olderRoom` has been given up for the current first row (`gone === rows[0].id`),
     // `olderRoom()` returns `existingOlder` directly without reading `tops`.
-    if (
-      loadsOlder &&
-      !canLoadNewer &&
-      existingOlder?.gone !== undefined &&
-      existingOlder.gone === rows[0]?.id
-    ) {
+    if (loadsOlder && !canLoadNewer && existingOlder?.gone !== undefined && existingOlder.gone === rows[0]?.id) {
       const bareContent = contentStart + estimateTotalHeight + baseBottomPadding;
       const nextNewer = newerReserve(existingNewer, {
         sessionId,

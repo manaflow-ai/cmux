@@ -189,18 +189,9 @@ export function scrollWarmWindow(
     last: Math.min(mounted.last, geometry.count),
   };
   const apart = had.last <= must.first || had.first >= must.last;
-  let first: number;
-  let last: number;
-  if (apart) {
-    // When indices jump (older-page prepend shifting indices past `had`, or a rail jump), keep
-    // a viewport of warm trail above and below (clamped to `want`) rather than collapsing to
-    // `must` (0.5 viewports), which unmounted and remounted warm rows on every older page.
-    const base = rowsAcross(geometry, top - height, top + 2 * height);
-    first = Math.max(want.first, base.first);
-    last = Math.min(want.last, base.last);
-  } else {
-    first = Math.min(had.first, must.first);
-    last = Math.max(had.last, must.last);
+  let first = apart ? must.first : Math.min(had.first, must.first);
+  let last = apart ? must.last : Math.max(had.last, must.last);
+  if (!apart) {
     if (first < keep.first) first = keep.first;
     if (last > keep.last) last = keep.last;
   }

@@ -10,7 +10,11 @@ function makeRow(id: string, kind: AcpmuxRow["kind"] = "assistant"): AcpmuxRow {
   return { id, version: 1, at: 1000, kind, text: id };
 }
 
-function makeMeasurements(count: number, rowHeight = 50, gap = 10): {
+function makeMeasurements(
+  count: number,
+  rowHeight = 50,
+  gap = 10,
+): {
   rows: AcpmuxRow[];
   measurements: VirtualItem[];
   estimateHeights: Float64Array;
@@ -94,17 +98,18 @@ describe("scrollWarmWindow fast-fling and prepend bounds", () => {
     }
   });
 
-  test("preserves 1 viewport of warm trail on index-shift jump (apart) instead of collapsing to 0.5 viewports", () => {
+  test("resets cleanly to must + incremental warm step on a far jump (apart) without mounting 3+ viewports at once", () => {
     const geometry = geometryFromHeights(new Float64Array(600).fill(50));
     const viewHeight = 800;
-    // Simulate older-page prepend shifting current viewport from indices ~[20, 36) to ~[180, 196).
-    const beforePrepend = { first: 0, last: 52 };
-    const topAfterPrepend = 180 * 50;
-    const next = scrollWarmWindow(geometry, topAfterPrepend, viewHeight, -80, beforePrepend);
-    const oneViewportWarm = rowsAcross(geometry, topAfterPrepend - viewHeight, topAfterPrepend + 2 * viewHeight);
+    const beforeJump = { first: 0, last: 52 };
+    const topAfterJump = 180 * 50;
+    const next = scrollWarmWindow(geometry, topAfterJump, viewHeight, -1800, beforeJump);
+    const must = rowsAcross(geometry, topAfterJump - 0.5 * viewHeight, topAfterJump + 1.5 * viewHeight);
 
-    expect(next.first).toBeLessThanOrEqual(oneViewportWarm.first);
-    expect(next.last).toBeGreaterThanOrEqual(oneViewportWarm.last);
+    expect(next.first).toBeLessThanOrEqual(must.first);
+    expect(next.last).toBeGreaterThanOrEqual(must.last);
+    expect(must.first - next.first).toBeLessThanOrEqual(3);
+    expect(next.last - must.last).toBeLessThanOrEqual(3);
   });
 });
 

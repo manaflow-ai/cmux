@@ -636,7 +636,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   // session (e.g. collapsing "Working for" / "Worked for" whose inner disclosures were forgotten)
   // while keeping other sessions' entries intact for warm session switches.
   const prevKeysRef = useRef<Set<VirtualItem["key"]> | undefined>(undefined);
-  const prevEdgesRef = useRef<{ count: number; first: VirtualItem["key"] | undefined; last: VirtualItem["key"] | undefined }>({
+  const prevEdgesRef = useRef<{
+    count: number;
+    first: VirtualItem["key"] | undefined;
+    last: VirtualItem["key"] | undefined;
+  }>({
     count: 0,
     first: undefined,
     last: undefined,
