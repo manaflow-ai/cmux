@@ -69,6 +69,11 @@ fn a_checkout_for_a_hub_move_starts_no_program_of_its_branch() {
     // The person's other settings hold there.
     assert_eq!(run(&home, &guarded("git config user.name", b""), ""), "me");
     assert_eq!(run(&home, &alone("git config user.name || echo none"), ""), "none");
+    // git puts this variable over the settings that we give, and a daemon's environment can have it.
+    let given = "export GIT_CONFIG_PARAMETERS=\"'core.hooksPath=.own'\"\n";
+    for script in [guarded("git config core.hooksPath", b""), alone("git config core.hooksPath")] {
+        assert_eq!(run(&home, &format!("{given}{script}"), ""), "/dev/null");
+    }
 }
 
 /// git 2.54 and later also start hooks that settings name, which `core.hooksPath` does not stop.

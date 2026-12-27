@@ -95,6 +95,11 @@ fn checkout_with(
         .arg(from_hub(WORKTREE_SCRIPT))
         .env("HOME", &home)
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        // The daemon's own environment may have it, and git puts it over `GIT_CONFIG_COUNT`.
+        .env(
+            "GIT_CONFIG_PARAMETERS",
+            "'core.hooksPath=.githooks' 'core.fsmonitor=.githooks/monitor'",
+        )
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
