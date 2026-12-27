@@ -155,6 +155,15 @@ class MainTests(unittest.TestCase):
 
 
 class DailyWave1Tests(unittest.TestCase):
+    def test_baseline_missing_is_empty_but_other_read_errors_propagate(self):
+        with tempfile.TemporaryDirectory(prefix="sa-w1-baseline.") as td:
+            path = Path(td) / "baseline.txt"
+            self.assertEqual(nf.read_baseline(path), set())
+            path.write_text("known\n")
+            with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+                with self.assertRaises(PermissionError):
+                    nf.read_baseline(path)
+
     def test_prefilter_and_canonical_id(self):
         self.assertEqual(nf.canonical_id(["CVE-2025-2", "GHSA-2", "RUSTSEC-2025-2", "RUSTSEC-2025-1"]), "RUSTSEC-2025-1")
         self.assertEqual(nf.canonical_id(["CVE-2025-2", "CVE-2025-1"]), "CVE-2025-1")
