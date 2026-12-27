@@ -9,7 +9,7 @@ export type NativeExternalUrlOpener = (url: string) => void;
 /// of native actions even when a transcript source happened to contain them.
 // Omit `%` from pathname so percent-encoded dot segments (`/%2e`) fall back to WHATWG `new URL()`.
 const FAST_SAFE_EXTERNAL_URL_RE =
-  /^(https?):\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?([?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#]*)?$/i;
+  /^(https?):\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?([?#][A-Za-z0-9\-._~!$&()*+,;=:@/?#]*)?$/i;
 
 export function safeExternalUrl(value: string): string | undefined {
   if (!value.includes("/.")) {

@@ -13,11 +13,19 @@
 const PR_PATH_RE = /^\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:\/.*)?$/;
 // Omit `%` from pathname so percent-encoded dot segments (`/%2e`) fall back to WHATWG `new URL()`.
 const FAST_GITHUB_PR_RE =
-  /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#]*)?$/i;
+  /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)(?:\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#]*)?$/;
 
 export function pullRequestUrl(text: string): string | undefined {
   const trimmed = text.trim();
-  if (!trimmed.includes("/pull/") && !trimmed.includes("%")) return undefined;
+  if (
+    !trimmed.includes("/pull/") &&
+    !trimmed.includes("%") &&
+    !trimmed.includes("\\") &&
+    !trimmed.includes("\t") &&
+    !trimmed.includes("\n") &&
+    !trimmed.includes("\r")
+  )
+    return undefined;
   if (!trimmed.includes("/.")) {
     const fast = FAST_GITHUB_PR_RE.exec(trimmed);
     if (fast) {

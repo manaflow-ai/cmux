@@ -69,6 +69,10 @@ describe("PR #2ap runtime perf regressions", () => {
   });
 
   test("pullRequestUrl and safeExternalUrl fast paths preserve 100% WHATWG URL parity", () => {
+    expect(pullRequestUrl("https://github.com/org/repo/PULL/42?x=/pull/")).toBeUndefined();
+    expect(pullRequestUrl("https://github.com/org/repo\\pull\\42")).toBe("https://github.com/org/repo/pull/42");
+    expect(pullRequestUrl("https://github.com/org/repo/pu\tll/42")).toBe("https://github.com/org/repo/pull/42");
+    expect(safeExternalUrl("https://example.com/?a='b'")).toBe("https://example.com/?a=%27b%27");
     expect(pullRequestUrl("https://github.com/manaflow-ai/cmux/pull/90235/files?w=1#diff")).toBe(
       "https://github.com/manaflow-ai/cmux/pull/90235",
     );
