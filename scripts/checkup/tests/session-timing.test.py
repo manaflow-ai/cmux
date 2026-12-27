@@ -166,5 +166,18 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_script().returncode, 2)
 
 
+    def test_parallel_multi_session_preserves_order_and_dedups_by_id(self):
+        done = self.run_script("coord", "missing", SID, "--json")
+        self.assertEqual(done.returncode, 2)
+        reports = json.loads(done.stdout)["reports"]
+        self.assertEqual([r["session"] for r in reports], [SID, "missing"])
+        self.assertEqual(reports[0].get("name"), "coord")
+
+    def test_looks_like_id_rejects_trailing_newline(self):
+        self.assertTrue(st.looks_like_id(SID))
+        self.assertFalse(st.looks_like_id(SID + "\n"))
+        self.assertFalse(st.looks_like_id("not-a-uuid"))
+
+
 if __name__ == "__main__":
     unittest.main()
