@@ -177,11 +177,13 @@ public struct SSHChatMoveFlow {
             named: target, peers: initialPeers, cachedCloudRegistryIDs: [:]
         )
         let cloudRegistryID = pausedInfo.cloudRegistryID
+        let dryRun = options.dryRun
         let wake: SSHChatBatchMove.Wake?
-        if pausedInfo.isPaused && !options.dryRun {
+        if pausedInfo.isPaused && !dryRun {
             wake = { @Sendable () async -> Result<[CloudMoveTargetRules.Peer], SSHMoveRefusal> in
                 if interactive {
-                    await showToast(id: toastID, message: SSHChatMoveStrings.waking(target), working: true, in: await window())
+                    let message = await SSHChatMoveStrings.waking(target)
+                    await showToast(id: toastID, message: message, working: true, in: await window())
                 }
                 switch await SSHChatMoveWake().attach(
                     target: target, cloudRegistryID: cloudRegistryID,
@@ -191,7 +193,8 @@ public struct SSHChatMoveFlow {
                     return .success(refreshed.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) })
                 case .failure(let error):
                     let detail = error.message.isEmpty ? nil : error.message
-                    return .failure(SSHMoveRefusal(message: SSHChatMoveStrings.wakeFailed(target, detail: detail)))
+                    let message = await SSHChatMoveStrings.wakeFailed(target, detail: detail)
+                    return .failure(SSHMoveRefusal(message: message))
                 }
             }
         } else {
@@ -205,8 +208,9 @@ public struct SSHChatMoveFlow {
             options: options,
             wake: wake,
             progress: { @Sendable current, total, _ in
-                guard interactive, !options.dryRun else { return }
-                await showToast(id: toastID, message: SSHChatMoveStrings.movingBatch(current, of: total, to: target), working: true, in: await window())
+                guard interactive, !dryRun else { return }
+                let message = await SSHChatMoveStrings.movingBatch(current, of: total, to: target)
+                await showToast(id: toastID, message: message, working: true, in: await window())
             },
             move: runMove
         )
