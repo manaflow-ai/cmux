@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5204679695801",
+  "notes": "notes/5204679695801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87964,
+      "title": "iPhone: bring back the device picker in the Workspaces composer",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87964/device-picker-pick.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89873,
+      "title": "Test one Cloud chat across two clients and repeated prompt delivery",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    }
+  ]
+}
