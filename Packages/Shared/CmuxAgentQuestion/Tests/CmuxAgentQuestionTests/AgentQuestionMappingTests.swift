@@ -15,6 +15,7 @@ import Testing
         }
     }
 
+    #if canImport(Darwin)
     @Test func deflatedRequestFixtureLoadsIdenticallyToRaw() throws {
         let name = "pending-with-html-preview"
         let rawFixture = try AgentQuestionFixture(name: name)
@@ -35,4 +36,5 @@ import Testing
         #expect(packedFixture.question == rawFixture.question)
         #expect(packedFixture.mapped() == rawFixture.question)
     }
+    #endif
 }

@@ -20,7 +20,7 @@ import Testing
         let (dir, bundle) = try makeBundle(files: ["springs.json.deflate": deflated])
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let loaded = try #require(loadSpringsJSON(from: [bundle]))
+        let loaded = try #require(SpringsResourceLoader(bundles: [bundle]).loadJSON())
         let entry = try #require(loaded["transcript.send"])
         #expect(entry["to"] as? Int == 1)
     }
@@ -34,7 +34,7 @@ import Testing
             try? FileManager.default.removeItem(at: goodDir)
         }
 
-        let loaded = try #require(loadSpringsJSON(from: [badBundle, goodBundle]))
+        let loaded = try #require(SpringsResourceLoader(bundles: [badBundle, goodBundle]).loadJSON())
         let entry = try #require(loaded["transcript.send"])
         #expect(entry["to"] as? Int == 2)
     }

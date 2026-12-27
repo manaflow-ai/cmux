@@ -44,11 +44,13 @@ public struct AgentQuestionFixture: Sendable, Identifiable {
         if FileManager.default.fileExists(atPath: rawURL.path) {
             return try Data(contentsOf: rawURL)
         }
+        #if canImport(Darwin)
         let packedURL = directory.appendingPathComponent(fileName + ".deflate")
         if FileManager.default.fileExists(atPath: packedURL.path) {
             let stored = try Data(contentsOf: packedURL)
             return try (stored as NSData).decompressed(using: .zlib) as Data
         }
+        #endif
         return try Data(contentsOf: rawURL)
     }
 

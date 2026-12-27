@@ -189,7 +189,7 @@ enum Springs {
     /// stops a debug build and logs in a release build (the curves then are the default spring).
     private static let json: [String: [String: Any]] = {
         let candidates = [bundle, Bundle(for: Token.self), Bundle.main].compactMap { $0 }
-        guard let obj = loadSpringsJSON(from: candidates) else {
+        guard let obj = SpringsResourceLoader(bundles: candidates).loadJSON() else {
             NSLog("MessagesLab: springs.json missing or unreadable in %@; set Springs.bundle", candidates.map(\.bundlePath).joined(separator: ", "))
             assertionFailure("springs.json missing or unreadable; set Springs.bundle")
             return [:]

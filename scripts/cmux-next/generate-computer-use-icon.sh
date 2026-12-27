@@ -33,6 +33,8 @@ done
 iconutil -c icns "$iconset" -o "$out"
 
 python3 - "$out" <<'EOF'
+from __future__ import annotations
+
 import struct
 import sys
 import zlib
