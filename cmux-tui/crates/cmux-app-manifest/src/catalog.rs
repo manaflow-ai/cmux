@@ -7,9 +7,10 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-/// The catalog fragment JSON Schema, embedded like the manifest schema.
-pub const CATALOG_SCHEMA: &str =
-    include_str!("../../cmux-app-host/schema/v2/cmux-app-catalog.schema.json");
+/// The catalog fragment JSON Schema, embedded minified like the manifest schema.
+pub const CATALOG_SCHEMA: &str = cmux_embed::minified_json_str!(include_str!(
+    "../../cmux-app-host/schema/v2/cmux-app-catalog.schema.json"
+));
 
 pub(crate) fn validator() -> Result<&'static jsonschema::Validator, &'static str> {
     static V: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();

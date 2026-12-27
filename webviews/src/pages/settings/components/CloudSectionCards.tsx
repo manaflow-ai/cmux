@@ -48,10 +48,9 @@ type CloudSnapshotCache = {
   snapshots: CloudSnapshot[];
 };
 
+let cachedCloudRaw: { raw: string; snapshot: CloudSnapshotCache } | undefined;
 function canUseCloudCache(): boolean {
-  if (typeof window === "undefined") return false;
-  // Keep unit test jsdom instances (http://localhost/) isolated from cross-test persistence.
-  if (window.location?.hostname === "localhost") return false;
+  if (typeof window === "undefined" || window.location?.hostname === "localhost") return false;
   try {
     return typeof window.localStorage !== "undefined";
   } catch {
@@ -64,15 +63,18 @@ function readCloudCache(account: string): CloudSnapshotCache | null {
   try {
     const raw = window.localStorage.getItem(CLOUD_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CloudSnapshotCache>;
-    if (!parsed || typeof parsed !== "object" || parsed.account !== account) return null;
-    return {
-      account,
-      billing: parsed.billing ?? null,
-      plan: parsed.plan ?? null,
-      machines: Array.isArray(parsed.machines) ? parsed.machines : null,
-      snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
+    if (cachedCloudRaw?.raw === raw)
+      return cachedCloudRaw.snapshot.account === account ? cachedCloudRaw.snapshot : null;
+    const p = JSON.parse(raw) as Partial<CloudSnapshotCache>;
+    if (!p || typeof p !== "object" || typeof p.account !== "string") return null;
+    const snap: CloudSnapshotCache = {
+      account: p.account,
+      billing: p.billing ?? null,
+      plan: p.plan ?? null,
+      machines: Array.isArray(p.machines) ? p.machines : null,
+      snapshots: Array.isArray(p.snapshots) ? p.snapshots : [],
     };
+    return (cachedCloudRaw = { raw, snapshot: snap }).snapshot.account === account ? snap : null;
   } catch {
     return null;
   }
@@ -81,19 +83,17 @@ function readCloudCache(account: string): CloudSnapshotCache | null {
 function writeCloudCache(snapshot: CloudSnapshotCache): void {
   if (!canUseCloudCache()) return;
   try {
-    window.localStorage.setItem(CLOUD_CACHE_KEY, JSON.stringify(snapshot));
-  } catch {
-    // Storage quota or private browsing restrictions are non-fatal.
-  }
+    const raw = JSON.stringify(snapshot);
+    if (window.localStorage.getItem(CLOUD_CACHE_KEY) !== raw) window.localStorage.setItem(CLOUD_CACHE_KEY, raw);
+    cachedCloudRaw = { raw, snapshot };
+  } catch {}
 }
-
 function clearCloudCache(): void {
-  if (!canUseCloudCache()) return;
-  try {
-    window.localStorage.removeItem(CLOUD_CACHE_KEY);
-  } catch {
-    // Ignore storage cleanup failures.
-  }
+  cachedCloudRaw = undefined;
+  if (canUseCloudCache())
+    try {
+      window.localStorage.removeItem(CLOUD_CACHE_KEY);
+    } catch {}
 }
 
 /** Matches Swift `BillingStrings.planName` so raw plan ids never flash lowercase ("pro"). */

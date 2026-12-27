@@ -160,6 +160,18 @@ impl Wrote {
 }
 
 impl OnDisk {
+    /// Drops the in-memory copy of what is on disk for a peer whose rows left memory
+    /// (`peer_cold.rs`). The files stay untouched on disk; if the peer warms back up and saves
+    /// again, the next save writes a fresh snapshot.
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_rows(&self) -> bool {
+        self.0.as_ref().is_some_and(|w| !w.rows.is_empty())
+    }
+
     /// Brings `peer`'s files in `dir` to `rows` and `link`: one journal line of what changed, or
     /// a snapshot when one is due. Nothing changed, nothing is written.
     pub(super) fn save(
