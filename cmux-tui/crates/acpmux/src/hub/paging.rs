@@ -781,8 +781,8 @@ impl Hub {
             let may_match = |line: &[u8]| {
                 crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
                     seq >= before
-                        || (!filter.surely_skips(dir, kind)
-                            && !(skip_agy
+                        || !(filter.surely_skips(dir, kind)
+                            || (skip_agy
                                 && dir == b"in"
                                 && matches!(kind, b"tool_call" | b"tool_call_update")
                                 && crate::subagents::antigravity::is_ignored_child_tool_line(line)))

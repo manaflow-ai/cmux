@@ -389,22 +389,6 @@ impl Hub {
         });
     }
 
-    /// An unchanged cached page contains the same records as a fresh read. Check the current
-    /// caller and current lane link just as on a fresh read.
-    #[cfg(test)]
-    pub(crate) fn lane_report_event_page_read(
-        self: &Arc<Self>,
-        caller: Option<&str>,
-        lane: &str,
-        page: &Value,
-    ) {
-        if let Some(events) = page.get("events").and_then(Value::as_array) {
-            self.lane_report_read_events(caller, lane, events, |e| {
-                Some((e.get("seq")?.as_u64()?, e.get("kind")?.as_str()?, e.get("msg")?))
-            });
-        }
-    }
-
     fn lane_report_read_events<E>(
         self: &Arc<Self>,
         caller: Option<&str>,
