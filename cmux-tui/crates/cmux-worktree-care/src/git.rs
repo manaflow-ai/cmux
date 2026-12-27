@@ -8,7 +8,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use cmux_git::run::{GitFailure, Override, run_git_scratch_objects_within_limited, run_git_within};
+use cmux_git::run::{
+    GitFailure, Override, in_git_dir, run_git_scratch_objects_within_limited, run_git_within,
+};
 use cmux_git::write_run::{Bound, WriteGit};
 
 /// The longest one read takes (`cmux-git`'s own ceiling).
@@ -20,10 +22,13 @@ pub(crate) const MAX_OUTPUT: usize = 64 << 20;
 /// Path bytes per `git add` run, well inside argument limits.
 pub(crate) const MAX_ARGUMENT_BYTES: usize = 96 * 1024;
 
-/// `git <args>` in `dir`, its whole output.
+/// `git <args>` in `dir`, its whole output. With no `overrides`, `dir` is the
+/// repository that a manifest names, which can be a bare one.
 pub(crate) fn read(dir: &Path, overrides: &[Override], args: &[&str]) -> Result<Vec<u8>, String> {
     // An automatic pass gives way to a host past its cores before each git it runs.
     crate::budget::give_way();
+    let given = [in_git_dir()];
+    let overrides = if overrides.is_empty() { &given[..] } else { overrides };
     let output = run_git_within(dir, overrides, args, MAX_OUTPUT, READ).map_err(reason)?;
     if output.truncated {
         return Err(format!("git {} printed more than {MAX_OUTPUT} bytes", args.join(" ")));

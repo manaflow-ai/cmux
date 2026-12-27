@@ -254,7 +254,7 @@ fn prepare_repo(
 ) -> Result<PreparedRepo, String> {
     let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
     let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
-    let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
+    let overrides = cmux_git::overrides_in_git_dir(&anchor).map_err(|f| f.reason())?;
     let mut all_bases = bases.to_vec();
     if let Ok(out) = git::read(&anchor, &overrides, &["config", "--get-all", "worktreeCare.base"]) {
         all_bases.extend(String::from_utf8_lossy(&out).lines().map(str::to_string));
