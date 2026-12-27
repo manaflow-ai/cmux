@@ -313,3 +313,14 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, Ex
         self = .object(Dictionary(elements, uniquingKeysWith: { _, last in last }))
     }
 }
+
+extension JSONValue {
+    /// A copy with `value` at `path`, creating objects along the way (a
+    /// non-object in the way is replaced).
+    package func setting(_ value: JSONValue, at path: [String]) -> JSONValue {
+        guard let head = path.first else { return value }
+        var members = objectValue ?? [:]
+        members[head] = (members[head] ?? .object([:])).setting(value, at: Array(path.dropFirst()))
+        return .object(members)
+    }
+}

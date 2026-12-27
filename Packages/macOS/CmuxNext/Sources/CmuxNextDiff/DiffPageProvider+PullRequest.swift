@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 import CmuxNextSettings
 import Foundation
 
@@ -11,7 +11,7 @@ extension DiffAgentGit: DiffGitPullRequestRunning {
     public func pullRequest(in repository: String) async -> AgentPaneGitPullRequest.Outcome {
         let link = link
         let key = UUID().uuidString
-        return await AgentPaneGitPullRequest.open(in: repository) { @MainActor _, expectedHead in
+        return await local.pullRequest(repository) { @MainActor _, expectedHead in
             // Rust sets an upstream only when this branch has none and refuses an
             // ambiguous upstream branch name before pushing.
             _ = try await link.write(.push(sessionId: DiffPageProvider.gitSession, expectedHead: expectedHead, setUpstream: false, key: key),
@@ -28,7 +28,7 @@ extension DiffPageProvider {
         guard let git = git as? any DiffGitPullRequestRunning, !git.isRemote,
               let onPullRequestOpened else { throw PageError.unknownOp(Self.pullRequestOp) }
         guard context.userGesture else {
-            throw PageError(code: "transport.gesture_required", message: AgentPaneGitStage.needsGestureMessage)
+            throw PageError(code: "transport.gesture_required", message: "Staging needs a click or key press in the pane.")
         }
         let repository = try await gitRepository()
         guard !isClosed else { throw PageError.closed }

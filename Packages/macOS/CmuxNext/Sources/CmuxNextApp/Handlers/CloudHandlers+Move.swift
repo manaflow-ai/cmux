@@ -52,23 +52,21 @@ extension CloudHandlers {
             guard !isAgent(invocation) else { return .refused(SSHChatMoveStrings.personOnly) }
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }
             let key = services.agentTabs.tabKey(of: tab)
-            guard let acpmux = QuitAgents.environment(services), var record = services.agentTabs.record(for: key)?.record else { return .refused(SSHChatMoveStrings.failed) }
-            record.session = record.session ?? services.agentTabs.sessions[key]
-            guard let chat = CloudMoveTargets.chat(record: record, machine: key.machine, services: services) else { return .refused(SSHChatMoveStrings.failed) }
+            guard let acpmux = QuitAgents.environment(services), var mutableRecord = services.agentTabs.record(for: key)?.record else { return .refused(SSHChatMoveStrings.failed) }
+            mutableRecord.session = mutableRecord.session ?? services.agentTabs.sessions[key]
+            let record = mutableRecord
             let target = invocation["machine"]?.stringValue
             let interactive = !registry.isCapturingRefusal && !invocation.viaControlSocket && invocation.origin == .user
             if target == nil && !interactive { return .refused(SSHChatMoveStrings.failed) }
             var pinned = invocation.onMachine(key.machine)
             pinned.target = ActionTargetRef(kind: .tab, id: key.key)
             let options = CloudMoveTargetRules.MoveOptions(
-                afterTurn: invocation["afterTurn"]?.boolValue == true,
-                interrupt: invocation["interrupt"]?.boolValue == true,
-                carryChanges: invocation["carryChanges"]?.boolValue == true,
-                leaveDirty: invocation["leaveDirty"]?.boolValue == true,
-                dryRun: invocation["dryRun"]?.boolValue == true
-            )
+                afterTurn: invocation["afterTurn"]?.boolValue == true, interrupt: invocation["interrupt"]?.boolValue == true,
+                carryChanges: invocation["carryChanges"]?.boolValue == true, leaveDirty: invocation["leaveDirty"]?.boolValue == true, dryRun: invocation["dryRun"]?.boolValue == true)
             // action-wait-allow: acpmux moves the chat over ssh (another process); where it went is known only once the move answers
             return .waiting(.externalProcess) {
+                _ = await services.devices.readDevicesIfNeeded()
+                guard let chat = CloudMoveTargets.chat(record: record, machine: key.machine, services: services) else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
                 let peers = ((try? await AcpmuxPeerList(socketPath: acpmux.socketPath).peers()) ?? []).map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url ?? "") }
                 if target == nil {
                     var params: [String: any Sendable] = [:]

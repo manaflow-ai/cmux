@@ -1,7 +1,7 @@
 import CmuxNextAgentActivity
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// The Chief view gallery's `agents_changed` stream (``ChiefViewsPageProvider``): every agent row, kept from the change
@@ -20,7 +20,7 @@ import Foundation
 /// Each row's JSON is made when its row changes and kept; a change hands the page the kept rows (what it shows).
 @MainActor
 final class ChiefViewsAgentsFeed {
-    typealias JSON = CmuxNextSettings.JSONValue
+    typealias JSON = CmuxNextPageContract.JSONValue
 
     /// One workspace's terminal agents, in tab order.
     nonisolated struct WorkspaceAgents: Equatable, Sendable {

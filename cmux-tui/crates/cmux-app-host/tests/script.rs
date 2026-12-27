@@ -1,6 +1,5 @@
 //! Script sessions end to end: the real `cmux-app-host` binary in the script
 //! profile, driven by `cmux_app_host::script::Session` with a fake router.
-#![cfg(unix)]
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

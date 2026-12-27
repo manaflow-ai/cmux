@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextWakeups
 
 /// Populate Chief's menus from the connected host without mutating its settings.
@@ -73,7 +73,7 @@ enum HomeChiefPickerMenu {
     /// backends (every one the model picker lists that a Chief can run on), Claude Code selected
     /// while none is chosen, and Connect other models… last. A brain on another host lists the brain's own harnesses.
     static func fillHarness(_ harness: NSPopUpButton, snapshot: HomeChiefSnapshot, shown: HomeChiefEngineTitles,
-                            listedAnswer: CmuxNextSettings.JSONValue?) {
+                            listedAnswer: CmuxNextPageContract.JSONValue?) {
         let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
         let list: [HomeChiefBackendList.Backend] = if let listedAnswer {
             HomeChiefBackendList.parse(listedAnswer, particleOpen: DesignSettings.shared.releaseGate("particleInferenceRelease")) { id in

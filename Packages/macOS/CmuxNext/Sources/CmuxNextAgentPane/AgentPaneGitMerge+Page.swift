@@ -1,3 +1,4 @@
+public import CmuxNextAgentGit
 public import Foundation
 
 /// The GitHub page's Merge and its reads (CmuxNextGitHubViewer): the page shows one pull request by

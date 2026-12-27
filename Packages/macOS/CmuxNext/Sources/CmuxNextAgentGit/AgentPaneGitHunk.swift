@@ -2,7 +2,8 @@ import Foundation
 
 /// One hunk of a file's `git diff` as a patch `git apply` takes (cx-ncc.74): Stage hunk names the
 /// hunk by its lines; the patch is built only from the App's own read of the diff.
-nonisolated enum AgentPaneGitHunk {
+package nonisolated struct AgentPaneGitHunk {
+    package nonisolated init() {}
     /// The header rows a one-file diff may have before its first hunk. Anything else (git's
     /// warnings share the read's output) refuses the patch rather than reaching `git apply`.
     private static let headerPrefixes = [
@@ -18,7 +19,7 @@ nonisolated enum AgentPaneGitHunk {
     /// header becomes a change to its new path, so unstaging a hunk keeps the rename staged.
     /// Nil when no hunk or more than one has those lines, `diff` holds more than one file or a row
     /// git's diff would not print, or its text was not UTF-8 (staging it would write U+FFFD).
-    static func patch(of lines: [String], in diff: String) -> String? {
+    package static func patch(of lines: [String], in diff: String) -> String? {
         guard !diff.contains("\u{FFFD}") else { return nil }
         var rows = diff.components(separatedBy: "\n")
         if rows.last == "" { rows.removeLast() }
@@ -54,7 +55,7 @@ nonisolated enum AgentPaneGitHunk {
     }
 
     /// A hunk line: ` `, `-` or `+` then its text (bytes, so a leading combining mark still counts).
-    static func isHunkRow(_ row: String) -> Bool {
+    package static func isHunkRow(_ row: String) -> Bool {
         [UInt8(ascii: " "), UInt8(ascii: "-"), UInt8(ascii: "+")].contains(row.utf8.first ?? 0)
     }
 }

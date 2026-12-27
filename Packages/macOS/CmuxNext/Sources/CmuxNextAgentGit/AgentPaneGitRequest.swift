@@ -1,61 +1,5 @@
 public import Foundation
 
-/// A scope of `git.diff` on the session host (cmux-tui `GitDiffScope`).
-public nonisolated enum AgentPaneGitScope: String, CaseIterable, Equatable, Sendable {
-    case uncommitted
-    case unstaged
-    case staged
-    case committed
-    case branch
-}
-
-/// Which files a diff covers and how much unchanged text its patches carry: the changes view's
-/// Show more lines (cx-ncc.85) asks for one file with enough context to hold the whole file.
-/// Empty `paths` is every changed file; nil `contextLines` is git's default.
-public nonisolated struct AgentPaneGitDiffOptions: Equatable, Sendable {
-    public var paths: [String]
-    public var contextLines: Int?
-
-    public init(paths: [String] = [], contextLines: Int? = nil) {
-        self.paths = paths
-        self.contextLines = contextLines
-    }
-
-    /// The session host's limits.
-    public static let maximumPaths = 256
-    public static let maximumContextLines = 1_000_000
-
-    /// Nil when `params` name paths or a count the session host would refuse: a path that is not
-    /// relative to the repository and inside it, or a count outside 0 to ``maximumContextLines``.
-    init?(params: [String: Any]?) {
-        var options = AgentPaneGitDiffOptions()
-        switch params?["paths"] {
-        case nil, is NSNull: break
-        case let list as [Any]:
-            guard (1...Self.maximumPaths).contains(list.count) else { return nil }
-            for entry in list {
-                guard let path = entry as? String, Self.isInside(path) else { return nil }
-                options.paths.append(path)
-            }
-        default: return nil
-        }
-        switch params?["context_lines"] {
-        case nil, is NSNull: break
-        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID():
-            guard let exact = Int(exactly: number.doubleValue), (0...Self.maximumContextLines).contains(exact) else { return nil }
-            options.contextLines = exact
-        default: return nil
-        }
-        self = options
-    }
-
-    /// A non-empty path relative to the repository that stays inside it.
-    static func isInside(_ path: String) -> Bool {
-        !path.isEmpty && !path.hasPrefix("/") && !path.contains("\u{0}")
-            && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { $0 != ".." && !$0.isEmpty }
-    }
-}
-
 /// A read of the chat session's repository that the pane asks for:
 /// `git.diff` with `{cwd, scope, include_patch, paths?, context_lines?}`, `git.status` with
 /// `{cwd}`, `file.search` with `{cwd or path, query, limit?}`, or
@@ -101,7 +45,7 @@ public nonisolated enum AgentPaneGitRequest: Equatable, Sendable {
     }
 
     /// A checkpoint id as the session host mints them: 1 to 128 visible ASCII characters.
-    static func isCheckpointId(_ id: String) -> Bool {
+    package static func isCheckpointId(_ id: String) -> Bool {
         (1...128).contains(id.utf8.count) && id.utf8.allSatisfy { $0 > 0x20 && $0 < 0x7F }
     }
 
@@ -110,7 +54,7 @@ public nonisolated enum AgentPaneGitRequest: Equatable, Sendable {
     /// query of at most ``maximumQueryLength`` characters and a limit from 1
     /// to ``maximumSearchLimit``; for a setup, a `since` of decimal digits).
     /// A search or a setup names its folder as `cwd` or `path`.
-    init?(method: String, params: [String: Any]?) {
+    package init?(method: String, params: [String: Any]?) {
         let folder = params?["cwd"] ?? (["file.search", "git.worktree.setup"].contains(method) ? params?["path"] : nil)
         guard let cwd = folder as? String, cwd.hasPrefix("/"), !cwd.contains("\u{0}") else { return nil }
         switch method {

@@ -23,7 +23,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 
 use serde_json::Value;
 
-use crate::change::{Conversion, Op, apply_op, apply_op_at, compose_map_value};
+use crate::change::{Conversion, Op, TopKeys, apply_op, apply_op_at, compose_map_value};
 use crate::pointer::WILDCARD;
 
 /// Fast non-cryptographic hasher for compiled schema lookup tables
@@ -130,6 +130,52 @@ pub(crate) struct ValueMapEntry {
     pub(crate) to_json: Vec<u8>,
 }
 
+/// Zero-DOM streaming plan for pure leaf scalar/wrapper `Conversion` pipelines.
+#[derive(Clone, Debug)]
+pub(crate) enum LeafScalarConv {
+    NumberToString,
+    StringToNumber,
+    /// `[StringToNumber, NumberToString]`.
+    StringToNumberThenString,
+    BoolToNumber,
+    NumberToBool,
+    Wrap,
+    Nest {
+        prefix_json: Vec<u8>,
+    },
+}
+
+/// Top-level keys touched by `Node::slow` when every slow op only touches
+/// specific non-wildcard keys of an object, allowing all other members to
+/// stream without `serde_json::Value` parsing.
+#[derive(Clone, Debug)]
+pub(crate) struct PartialSlow {
+    keys: HashSet<ByteKey, FxBuildHasher>,
+    filter: KeyPrefilter,
+}
+
+impl PartialSlow {
+    #[inline]
+    pub(crate) fn contains_bytes(&self, key: &[u8]) -> bool {
+        self.filter.might_contain(key) && self.keys.contains(key)
+    }
+}
+
+/// Encodes `"key":` as JSON bytes, skipping `serde_json` for plain keys.
+fn encode_json_key_colon(key: &str) -> Vec<u8> {
+    let bytes = key.as_bytes();
+    let mut buf = Vec::with_capacity(bytes.len().saturating_add(3));
+    if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
+        buf.push(b'"');
+        buf.extend_from_slice(bytes);
+        buf.extend_from_slice(b"\":");
+    } else {
+        let _ = serde_json::to_writer(&mut buf, key);
+        buf.push(b':');
+    }
+    buf
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Node {
     pub(crate) members: Vec<Member>,
@@ -142,6 +188,10 @@ pub(crate) struct Node {
     slow_sigs: Vec<usize>,
     /// Composed leaf `RenameValue` mappings (populated by `finish` when the node has no other ops).
     pub(crate) value_map: Vec<ValueMapEntry>,
+    /// Zero-DOM leaf conversion plan (populated by `finish` when the node has only leaf conversions).
+    pub(crate) leaf_conv: Option<LeafScalarConv>,
+    /// Partial-object materialization plan (populated by `finish` when `slow` touches only specific keys).
+    pub(crate) partial_slow: Option<PartialSlow>,
     /// Input keys that are dropped and match no member.
     dropped: HashSet<ByteKey, FxBuildHasher>,
     dropped_filter: KeyPrefilter,
@@ -163,6 +213,8 @@ pub(crate) struct Member {
     pub(crate) output_json: Vec<u8>,
     /// Set by `finish`: `"output":<default>` as JSON bytes when `default` and `output` are both set.
     pub(crate) default_entry_json: Vec<u8>,
+    /// Set by `finish`: true when `output` is in the parent node's `partial_slow` key set.
+    pub(crate) output_in_slow: bool,
 }
 
 impl Member {
@@ -174,6 +226,7 @@ impl Member {
             default: None,
             output_json: Vec::new(),
             default_entry_json: Vec::new(),
+            output_in_slow: false,
         }
     }
 }
@@ -261,30 +314,177 @@ impl Node {
         }
     }
 
+    fn pop_slow(&mut self) {
+        if let Some(popped) = self.slow.len().checked_sub(1) {
+            self.slow.pop();
+            if self.slow_sigs.last().copied() == Some(popped) {
+                self.slow_sigs.pop();
+            }
+        }
+    }
+
     fn push_slow(&mut self, op: Op) {
-        if let Op::Convert { ref path, conv: Conversion::MapValue { ref from, ref to } } = op
+        // Algebraic fusion of adjacent local conversions at path `[]`.
+        if let Op::Convert { ref path, ref conv } = op
             && path.is_empty()
         {
-            if let Some(Op::MapValues { path: prev_path, entries }) = self.slow.last_mut()
-                && prev_path.is_empty()
-            {
-                compose_map_value(entries, from.clone(), to.clone());
-                if entries.is_empty() {
-                    let popped = self.slow.len().saturating_sub(1);
-                    self.slow.pop();
-                    if self.slow_sigs.last().copied() == Some(popped) {
-                        self.slow_sigs.pop();
+            match conv {
+                Conversion::MapValue { from, to } => {
+                    if let Some(Op::MapValues { path: prev_path, entries }) = self.slow.last_mut()
+                        && prev_path.is_empty()
+                    {
+                        compose_map_value(entries, from.clone(), to.clone());
+                        if entries.is_empty() {
+                            self.pop_slow();
+                        }
+                        return;
+                    }
+                    if from == to {
+                        return;
+                    }
+                    let folded = Op::MapValues {
+                        path: Vec::new(),
+                        entries: vec![(from.clone(), to.clone())],
+                    };
+                    self.push_slow_raw(folded);
+                    return;
+                }
+                Conversion::NumberToString => {
+                    if matches!(
+                        self.slow.last(),
+                        Some(Op::Convert { path: p, conv: Conversion::NumberToString }) if p.is_empty()
+                    ) {
+                        return;
                     }
                 }
+                Conversion::StringToNumber => {
+                    match self.slow.last() {
+                        Some(Op::Convert { path: p, conv: Conversion::StringToNumber })
+                            if p.is_empty() =>
+                        {
+                            return;
+                        }
+                        Some(Op::Convert { path: p, conv: Conversion::NumberToString })
+                            if p.is_empty() =>
+                        {
+                            // `[NumberToString, StringToNumber] == [StringToNumber]`:
+                            // every `serde_json::Number` round-trips cleanly through `to_string`.
+                            self.pop_slow();
+                            if matches!(
+                                self.slow.last(),
+                                Some(Op::Convert { path: p2, conv: Conversion::StringToNumber }) if p2.is_empty()
+                            ) {
+                                return;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Conversion::BoolToNumber => {
+                    if matches!(
+                        self.slow.last(),
+                        Some(Op::Convert { path: p, conv: Conversion::BoolToNumber }) if p.is_empty()
+                    ) {
+                        return;
+                    }
+                }
+                Conversion::NumberToBool => match self.slow.last() {
+                    Some(Op::Convert { path: p, conv: Conversion::NumberToBool })
+                        if p.is_empty() =>
+                    {
+                        return;
+                    }
+                    Some(Op::Convert { path: p, conv: Conversion::BoolToNumber })
+                        if p.is_empty() =>
+                    {
+                        // `[BoolToNumber, NumberToBool] == [NumberToBool]`.
+                        self.pop_slow();
+                        if matches!(
+                            self.slow.last(),
+                            Some(Op::Convert { path: p2, conv: Conversion::NumberToBool }) if p2.is_empty()
+                        ) {
+                            return;
+                        }
+                    }
+                    _ => {}
+                },
+                Conversion::Unwrap => {
+                    if matches!(
+                        self.slow.last(),
+                        Some(Op::Convert { path: p, conv: Conversion::Wrap }) if p.is_empty()
+                    ) {
+                        self.pop_slow();
+                        return;
+                    }
+                }
+                Conversion::Unnest { key } => {
+                    if matches!(
+                        self.slow.last(),
+                        Some(Op::Convert { path: p, conv: Conversion::Nest { key: k } })
+                            if p.is_empty() && k == key
+                    ) {
+                        self.pop_slow();
+                        return;
+                    }
+                }
+                Conversion::Wrap | Conversion::Nest { .. } => {}
+            }
+        }
+        // Algebraic fusion of adjacent local `Move` oscillations at `lca = []`.
+        if let Op::Move { ref lca, ref from, ref to } = op
+            && lca.is_empty()
+        {
+            // Rule 1: `Move(A->B); Move(A->B)` is idempotent.
+            if let Some(Op::Move { lca: l1, from: f1, to: t1 }) = self.slow.last()
+                && l1.is_empty()
+                && f1 == from
+                && t1 == to
+            {
                 return;
             }
-            if from == to {
+            // Rule 2: 3-step oscillation when `A.len() == 1` (`parent(A)` is the existing root):
+            // `[Move(A->B), Move(B->A)] + Move(A->B) == [Move(A->B)]`.
+            if from.len() == 1
+                && let Some(tail_start) = self.slow.len().checked_sub(2)
+                && let Some(
+                    [
+                        Op::Move { lca: l1, from: f1, to: t1 },
+                        Op::Move { lca: l2, from: f2, to: t2 },
+                    ],
+                ) = self.slow.get(tail_start..)
+                && l1.is_empty()
+                && l2.is_empty()
+                && f1 == from
+                && t1 == to
+                && f2 == to
+                && t2 == from
+            {
+                self.pop_slow();
                 return;
             }
-            let folded =
-                Op::MapValues { path: Vec::new(), entries: vec![(from.clone(), to.clone())] };
-            self.push_slow_raw(folded);
-            return;
+            // Rule 3: 4-step oscillation for any non-prefix `A, B` (both parents exist after 2 steps):
+            // `[Move(A->B), Move(B->A), Move(A->B)] + Move(B->A) == [Move(A->B), Move(B->A)]`.
+            if let Some(tail_start) = self.slow.len().checked_sub(3)
+                && let Some(
+                    [
+                        Op::Move { lca: l1, from: f1, to: t1 },
+                        Op::Move { lca: l2, from: f2, to: t2 },
+                        Op::Move { lca: l3, from: f3, to: t3 },
+                    ],
+                ) = self.slow.get(tail_start..)
+                && l1.is_empty()
+                && l2.is_empty()
+                && l3.is_empty()
+                && f1 == to
+                && t1 == from
+                && f2 == from
+                && t2 == to
+                && f3 == to
+                && t3 == from
+            {
+                self.pop_slow();
+                return;
+            }
         }
         self.push_slow_raw(op);
     }
@@ -447,17 +647,7 @@ impl Node {
 
         for member in &mut self.members {
             if let Some(output) = &member.output {
-                let bytes = output.as_bytes();
-                let mut buf = Vec::with_capacity(bytes.len().saturating_add(3));
-                if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
-                    buf.push(b'"');
-                    buf.extend_from_slice(bytes);
-                    buf.extend_from_slice(b"\":");
-                } else {
-                    let _ = serde_json::to_writer(&mut buf, output);
-                    buf.push(b':');
-                }
-                member.output_json = buf;
+                member.output_json = encode_json_key_colon(output);
                 if let Some(default) = &member.default {
                     let mut entry = Vec::with_capacity(member.output_json.len().saturating_add(16));
                     entry.extend_from_slice(&member.output_json);
@@ -485,6 +675,72 @@ impl Node {
                     Some(ValueMapEntry { from, to, from_json, to_json })
                 })
                 .collect();
+        }
+
+        // Promote a pure leaf scalar/wrapper `Convert` node to zero-DOM `leaf_conv`.
+        self.leaf_conv = None;
+        if self.members.is_empty()
+            && self.wild.is_none()
+            && self.dropped.is_empty()
+            && self.value_map.is_empty()
+        {
+            self.leaf_conv = match self.slow.as_slice() {
+                [Op::Convert { path, conv }] if path.is_empty() => match conv {
+                    Conversion::NumberToString => Some(LeafScalarConv::NumberToString),
+                    Conversion::StringToNumber => Some(LeafScalarConv::StringToNumber),
+                    Conversion::BoolToNumber => Some(LeafScalarConv::BoolToNumber),
+                    Conversion::NumberToBool => Some(LeafScalarConv::NumberToBool),
+                    Conversion::Wrap => Some(LeafScalarConv::Wrap),
+                    Conversion::Nest { key } => {
+                        Some(LeafScalarConv::Nest { prefix_json: encode_json_key_colon(key) })
+                    }
+                    _ => None,
+                },
+                [
+                    Op::Convert { path: p1, conv: Conversion::StringToNumber },
+                    Op::Convert { path: p2, conv: Conversion::NumberToString },
+                ] if p1.is_empty() && p2.is_empty() => {
+                    Some(LeafScalarConv::StringToNumberThenString)
+                }
+                _ => None,
+            };
+        }
+
+        // Build partial-object slow-key extraction plan when every op in `slow`
+        // touches only specific non-wildcard top-level object keys.
+        self.partial_slow = None;
+        if !self.slow.is_empty() && self.value_map.is_empty() && self.leaf_conv.is_none() {
+            let mut keys: HashSet<ByteKey, FxBuildHasher> = HashSet::default();
+            let mut filter = KeyPrefilter::default();
+            let mut ok = true;
+            for op in &self.slow {
+                match op.top_level_keys() {
+                    Some(TopKeys::One(k)) => {
+                        filter.insert(k.as_bytes());
+                        keys.insert(ByteKey(k.to_owned()));
+                    }
+                    Some(TopKeys::Two(a, b)) => {
+                        filter.insert(a.as_bytes());
+                        keys.insert(ByteKey(a.to_owned()));
+                        filter.insert(b.as_bytes());
+                        keys.insert(ByteKey(b.to_owned()));
+                    }
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                let partial = PartialSlow { keys, filter };
+                for member in &mut self.members {
+                    member.output_in_slow = member
+                        .output
+                        .as_deref()
+                        .is_some_and(|o| partial.contains_bytes(o.as_bytes()));
+                }
+                self.partial_slow = Some(partial);
+            }
         }
 
         // Clear compile-only structures and keep/refresh `by_input` only for wide nodes.

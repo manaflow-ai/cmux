@@ -2,7 +2,7 @@
 //! `js/test/watch.test.ts` hold the full behavior; these check that the embedded runtime does the
 //! same with real timers, subscriptions and microtask draining.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 
