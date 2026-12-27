@@ -33,17 +33,20 @@ final class DensityOverlayButton: ClickableButton {
         paragraph.alignment = .center
         return paragraph
     }()
-    private var cachedIntrinsicSize: (font: NSFont, size: NSSize)?
+    private var cachedLabelSize: (font: NSFont, size: NSSize)?
 
     override var isHighlighted: Bool { didSet { applyFill() } }
 
     override var intrinsicContentSize: NSSize {
         let font = Typography.body
-        if let cached = cachedIntrinsicSize, cached.font == font { return cached.size }
-        let size = (label as NSString).size(withAttributes: [.font: font])
-        let result = NSSize(width: ceil(size.width) + 2 * Metrics.space4, height: ceil(size.height) + 2 * Metrics.space2)
-        cachedIntrinsicSize = (font, result)
-        return result
+        let size: NSSize
+        if let cached = cachedLabelSize, cached.font == font {
+            size = cached.size
+        } else {
+            size = (label as NSString).size(withAttributes: [.font: font])
+            cachedLabelSize = (font, size)
+        }
+        return NSSize(width: ceil(size.width) + 2 * Metrics.space4, height: ceil(size.height) + 2 * Metrics.space2)
     }
 
     /// Applies the fill, corner and title for the current tokens, metrics and press state.
