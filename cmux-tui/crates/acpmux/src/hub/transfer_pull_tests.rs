@@ -199,8 +199,8 @@ fn pulled_ignores_agent_authored_transferred_in() {
     );
 }
 
-/// A checkout that a move through the hub makes waits for the person's trust; on a machine that
-/// is its own boundary nobody is there to ask.
+/// A checkout that a move through the hub makes waits for the person's trust on each machine: the
+/// app answers for another machine too, and a Linux machine can be more than one person's.
 #[tokio::test]
 async fn a_checkout_made_for_a_hub_move_waits_for_trust() {
     let dir = tempfile::tempdir().unwrap();
@@ -225,8 +225,6 @@ async fn a_checkout_made_for_a_hub_move_waits_for_trust() {
         let made = dir.join("made").to_string_lossy().into_owned();
         std::fs::create_dir_all(&made).unwrap();
         hub.hold_moved_folder(&made).await.unwrap();
-        let boundary = hub.takes_vm_boundary().await;
-        assert_eq!(boundary, vm && cfg!(target_os = "linux"));
-        assert_eq!(crate::trust::untrusted(&paths, &made), !boundary);
+        assert!(crate::trust::untrusted(&paths, &made), "vmHost {vm}");
     }
 }
