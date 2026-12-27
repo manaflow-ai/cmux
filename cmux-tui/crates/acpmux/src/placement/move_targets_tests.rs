@@ -369,7 +369,12 @@ async fn move_targets_surfaces_paused_cloud_peer_from_live_hub_rows() {
     assert_eq!(peer_link("cloud-ws-paused"), "paused");
     assert_eq!(peer_link("offline-ssh"), "offline");
 
-    let reply = targets(&peer_rows, None, None, None);
+    let reg = json!({
+        "machines": {
+            "cloud-ssh-paused": {"cloudRegistryId": "vm_ssh_live"},
+        }
+    });
+    let reply = targets(&peer_rows, None, None, Some(&reg));
     let ids: Vec<&str> =
         reply["targets"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&"cloud-ssh-paused"), "{reply}");
@@ -378,13 +383,20 @@ async fn move_targets_surfaces_paused_cloud_peer_from_live_hub_rows() {
     assert!(!ids.contains(&"offline-ssh"), "{reply}");
     assert!(reply["pick"].is_null());
 
-    for name in ["cloud-ssh-paused", "cloud-fs-paused"] {
-        let entry = target(&reply, name);
-        assert_eq!(entry["kind"], "cloud");
-        assert_eq!(entry["paused"], true);
-        assert_eq!(entry["status"], PAUSED_CLOUD_STATUS);
-        assert!(entry["reason"].is_null(), "{entry}");
-    }
+    // Saved SSH paused peer with authoritative registry cloudRegistryId is selectable and carries the id.
+    let ssh_entry = target(&reply, "cloud-ssh-paused");
+    assert_eq!(ssh_entry["kind"], "cloud");
+    assert_eq!(ssh_entry["paused"], true);
+    assert_eq!(ssh_entry["cloudRegistryId"], "vm_ssh_live");
+    assert_eq!(ssh_entry["status"], PAUSED_CLOUD_STATUS);
+    assert!(ssh_entry["reason"].is_null(), "{ssh_entry}");
+
+    // Saved SSH paused peer without an authoritative cloudRegistryId fails closed (not selectable).
+    let fs_entry = target(&reply, "cloud-fs-paused");
+    assert_eq!(fs_entry["kind"], "cloud");
+    assert_eq!(fs_entry["paused"], true);
+    assert!(fs_entry.get("cloudRegistryId").is_none());
+    assert_eq!(fs_entry["reason"], "Resume this Cloud machine before moving chats to it");
     let ws_entry = target(&reply, "cloud-ws-paused");
     assert_eq!(ws_entry["kind"], "cloud");
     assert_eq!(ws_entry["paused"], true);
