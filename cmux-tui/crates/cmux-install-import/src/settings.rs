@@ -12,7 +12,7 @@ use std::path::Path;
 
 use cmux_config::jsonc;
 use cmux_config::schema::Schema;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::plan::{Action, Category, Item, Write};
 
@@ -151,12 +151,13 @@ pub fn plan_settings(from: &Path, to: &Path) -> Option<Item> {
     if !target.exists() {
         let mut item = Item::file(Category::Settings, name.into(), &source, &target, Action::Add);
         let left = cmux_config::person::settings(&source_value);
+        // The answer is checked: `None` when a security setting would still come over.
+        let Ok(Some(text)) = cmux_config::person::keep_settings(&json!({}), &source_text) else {
+            return refused(
+                "the source settings file has a security setting that cannot be left out",
+            );
+        };
         if !left.is_empty() {
-            let Ok(text) = cmux_config::person::without_settings(&source_text) else {
-                return refused(
-                    "the source settings file has a security setting that cannot be left out",
-                );
-            };
             item.write = Write::Text(text);
             item.note = left_note(left.iter().map(|(path, _)| dotted(path)).collect());
         }

@@ -72,6 +72,25 @@ import Testing
         #expect(answers == 0 && model.ask != nil && model.askError != nil)
     }
 
+    /// The wait: 10 s, twice as long after each cancelled question up to 5 minutes, gone with any other answer.
+    @Test func theWaitGrowsWithEachCancelledQuestionAndEndsWithAnAnswer() {
+        var clock = ContinuousClock.now
+        var pause = ConsentOwnerPause(now: { clock })
+        #expect(!pause.waits)
+        for seconds in [10, 20, 40, 80, 160, 300, 300] {
+            pause.ended(cancelled: true)
+            clock += .seconds(seconds) - .milliseconds(1)
+            #expect(pause.waits, "\(seconds) s")
+            clock += .milliseconds(1)
+            #expect(!pause.waits, "\(seconds) s")
+        }
+        pause.ended(cancelled: false)
+        #expect(!pause.waits)
+        pause.ended(cancelled: true)
+        clock += .seconds(10)
+        #expect(!pause.waits, "it starts again at 10 s")
+    }
+
     /// Presses the button that asks for Touch ID, as a program can, and lets the model finish.
     private static func pressOwner(_ card: CmuxDialogView?) async throws {
         let owner = try #require(card?.buttonView("owner"))

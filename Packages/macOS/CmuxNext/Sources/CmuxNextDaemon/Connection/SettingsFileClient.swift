@@ -18,6 +18,13 @@ public struct SettingsFileClient: Sendable {
         return keys.isEmpty ? [details?["key"]?.stringValue ?? "*"] : keys
     }
 
+    /// The settings revision that refusal was made at (a write that goes back through the history or resets many);
+    /// nil for any other error, and from a daemon that does not say it.
+    public static func agentRefusedRevision(_ error: any Error) -> String? {
+        guard agentRefusedKeys(error) != nil, case .command(_, _, _, let details, _)? = error as? DaemonError else { return nil }
+        return details?["revision"]?.stringValue
+    }
+
     public init(connection: DaemonConnection) {
         self.connection = connection
     }

@@ -51,6 +51,7 @@ public final class JoinConsentModel {
     /// app's Mac Screen gate never authorizes a live session. Always false in a Release build.
     @ObservationIgnored public var fixtureActive: @MainActor () -> Bool = { false }
     @ObservationIgnored let services: JoinConsentServices
+    @ObservationIgnored var ownerPause = ConsentOwnerPause()
     /// Invalidated by ``featureSwitched()`` and, in the app, by every settings load as it happens.
     public nonisolated let grantGate = JoinConsentGrantGate()
     /// The newest request's generation; only its result is applied.
@@ -383,11 +384,11 @@ public final class JoinConsentModel {
     }
 
     /// The sheet's Allow refused an input that is not the person's own click (``JoinConsentAskPanel``):
-    /// the gate stays shut, and the sheet says so instead of doing nothing. `why` goes to the log.
-    public func allowRefused(why: String) {
+    /// the gate stays shut, and the sheet says so (`text`) instead of doing nothing. `why` goes to the log.
+    public func allowRefused(why: String, saying text: String? = nil) {
         guard ask != nil else { return }
         Self.logger.error("join consent: the sheet's Allow refused \(why, privacy: .public)")
-        askError = JoinConsentStrings.personOnly
+        askError = text ?? JoinConsentStrings.personOnly
         present(true)
     }
 

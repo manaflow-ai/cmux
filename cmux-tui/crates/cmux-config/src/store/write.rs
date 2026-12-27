@@ -181,7 +181,7 @@ fn restore_text(state: &State, text: &str, meta: &WriteMeta) -> Result<String, R
         for path in paths {
             refused.note(check_agent(state, None, &path, meta))?;
         }
-        refused.result()?;
+        refused.result(state)?;
     }
     Ok(text.to_string())
 }
@@ -205,8 +205,16 @@ impl Refused {
         }
     }
 
-    fn result(self) -> Result<(), Refusal> {
-        self.0.map_or(Ok(()), Err)
+    /// The refusal, at the revision of `state`: the person's yes is for this write and no later one.
+    fn result(self, state: &State) -> Result<(), Refusal> {
+        match self.0 {
+            None => Ok(()),
+            Some(Refusal::AgentRefused { key, reason, also, .. }) => {
+                let revision = Some(state.revision);
+                Err(Refusal::AgentRefused { key, reason, also, revision })
+            }
+            Some(other) => Err(other),
+        }
     }
 }
 
@@ -298,7 +306,7 @@ fn reset_group_text(state: &State, group: &str, meta: &WriteMeta) -> Result<Stri
         refused.note(check_agent(state, Some(row), &row.path, meta))?;
         text = remove_pruning(without_replaced(text, &row.path)?, &row.path)?;
     }
-    refused.result()?;
+    refused.result(state)?;
     Ok(text)
 }
 
@@ -347,7 +355,12 @@ fn check_agent(
     }
     match row {
         None if meta.origin != Origin::Mcp => Ok(()),
-        None => Err(Refusal::AgentRefused { key: dotted(path), reason: None, also: Vec::new() }),
+        None => Err(Refusal::AgentRefused {
+            key: dotted(path),
+            reason: None,
+            also: Vec::new(),
+            revision: None,
+        }),
         Some(row) if !row.agent_settable => Err(agent_refused(row)),
         Some(_) => Ok(()),
     }
@@ -358,6 +371,7 @@ fn agent_refused(row: &Row) -> Refusal {
         key: row.key.clone(),
         reason: row.agent_refusal.clone(),
         also: Vec::new(),
+        revision: None,
     }
 }
 
@@ -600,6 +614,7 @@ fn reset_all_text(state: &State, meta: &WriteMeta) -> Result<String, Refusal> {
             key: "settings.reset_all".to_string(),
             reason: Some("destructive".to_string()),
             also: Vec::new(),
+            revision: None,
         });
     }
     writable_path(state, &Target::Key("settings".to_string()))?;
@@ -621,7 +636,7 @@ fn reset_all_text(state: &State, meta: &WriteMeta) -> Result<String, Refusal> {
         }
         text = remove_pruning(text, &row.path)?;
     }
-    refused.result()?;
+    refused.result(state)?;
     // Retired keys go too, as in Swift `resetAllSettings`: an old key a row
     // replaced would apply again behind the reset.
     for (key, _) in retired_keys() {

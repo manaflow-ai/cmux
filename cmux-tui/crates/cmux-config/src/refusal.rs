@@ -22,7 +22,8 @@ pub enum Refusal {
     InvalidParams { message: String },
     /// Origin `mcp` may not change this key (or any non-schema path).
     /// `also`: the other keys one write (an undo, a reset) would change, refused for the same reason.
-    AgentRefused { key: String, reason: Option<String>, also: Vec<String> },
+    /// `revision`: the settings revision such a write was refused at, for the write after the person's yes.
+    AgentRefused { key: String, reason: Option<String>, also: Vec<String>, revision: Option<u64> },
     /// The idempotency key was used for a different op or params.
     /// `committed_operation` is the operation the key committed (`settings.set`, ...).
     IdempotencyConflict { idempotency_key: String, committed_operation: String },
@@ -39,7 +40,7 @@ impl Refusal {
     /// This refusal, naming the key of `other` too when both have one reason.
     pub(crate) fn and(mut self, other: Refusal) -> Refusal {
         if let (
-            Refusal::AgentRefused { key, reason, also },
+            Refusal::AgentRefused { key, reason, also, .. },
             Refusal::AgentRefused { key: next, reason: why, .. },
         ) = (&mut self, other)
             && *reason == why
@@ -76,12 +77,15 @@ impl Refusal {
             }
             Refusal::Removed { key, reason } => json!({"key": key, "reason": reason}),
             Refusal::InvalidParams { .. } => Value::Null,
-            Refusal::AgentRefused { key, reason, also } if also.is_empty() => {
-                json!({"key": key, "reason": reason})
-            }
-            Refusal::AgentRefused { key, reason, also } => {
-                let keys: Vec<&String> = std::iter::once(key).chain(also).collect();
-                json!({"key": key, "reason": reason, "keys": keys})
+            Refusal::AgentRefused { key, reason, also, revision } => {
+                let mut data = json!({"key": key, "reason": reason});
+                if !also.is_empty() {
+                    data["keys"] = json!(std::iter::once(key).chain(also).collect::<Vec<_>>());
+                }
+                if let Some(revision) = revision {
+                    data["revision"] = json!(revision.to_string());
+                }
+                data
             }
             Refusal::IdempotencyConflict { idempotency_key, committed_operation } => {
                 json!({"idempotency_key": idempotency_key, "committed_operation": committed_operation})
@@ -117,7 +121,7 @@ impl fmt::Display for Refusal {
             }
             Refusal::Removed { key, reason } => write!(f, "{key} was removed: {reason}"),
             Refusal::InvalidParams { message } => f.write_str(message),
-            Refusal::AgentRefused { key, reason, also }
+            Refusal::AgentRefused { key, reason, also, .. }
                 if reason.as_deref() == Some(crate::schema::PERSON) && !also.is_empty() =>
             {
                 write!(

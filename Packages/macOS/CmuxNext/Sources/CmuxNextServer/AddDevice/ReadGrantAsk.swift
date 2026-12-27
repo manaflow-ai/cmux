@@ -93,6 +93,7 @@ public final class ReadGrantAskModel {
     /// Redraws a showing card (its buttons follow ``writing``).
     @ObservationIgnored public var redraw: @MainActor () -> Void = {}
     @ObservationIgnored let services: ReadGrantAskServices
+    @ObservationIgnored var ownerPause = ConsentOwnerPause()
     /// Asks answered Not now in this run: never shown again, even before acpmux drops them.
     @ObservationIgnored private var dismissed: Set<String> = []
     /// What the app follows for the model (acpmux's folder); cancelled with the model.
@@ -181,10 +182,10 @@ public final class ReadGrantAskModel {
     }
 
     /// Allow was pressed by something other than the person's own click: nothing is sent.
-    public func allowRefused(why: String) {
+    public func allowRefused(why: String, saying text: String? = nil) {
         guard ask != nil else { return }
         Self.logger.error("read grant ask: Allow refused \(why, privacy: .public)")
-        askError = JoinConsentStrings.personOnly
+        askError = text ?? JoinConsentStrings.personOnly
         redraw()
     }
 

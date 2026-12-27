@@ -17567,6 +17567,14 @@
               }
             },
             "description": "Each refused key, when one write (an undo, a restore, a reset of many) changes more than one."
+          },
+          "revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "The settings revision such a write was refused at. A caller that then asks the person sends it as if_revision, so the write is the one the person was asked about."
           }
         },
         "extra": false

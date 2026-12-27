@@ -157,5 +157,5 @@ public final class JoinConsentAskView: CmuxDialogHostView {
     private func denyPressed() { Task { [weak model] in await model?.answer(allow: false) } }
 
     // task-owner: one answer per press, after the device owner's own check in the model
-    private func ownerPressed() { Task { [weak model] in await model?.answer(allow: true) } }
+    private func ownerPressed() { Task { [weak model] in await model?.answerByOwner() } }
 }

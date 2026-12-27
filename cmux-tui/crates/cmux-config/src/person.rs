@@ -37,17 +37,9 @@ fn walk(
     }
 }
 
-/// `text` without its security settings; comments and order stay.
-pub fn without_settings(text: &str) -> Result<String, JsoncError> {
-    let mut text = text.to_owned();
-    for (path, _) in settings(&jsonc::parse(&text)?) {
-        text = remove(text, &path)?;
-    }
-    Ok(text)
-}
-
 /// `then`, the settings file about to take the place of `now`, with the security settings `now` has:
-/// `None` when no edit of `then` gives that (a member twice in one object).
+/// `None` when no edit of `then` gives that. A security setting that a later member of the same name
+/// replaces is one too: it counts again once the later one is gone. An empty `now` leaves none.
 pub fn keep_settings(now: &Value, then: &str) -> Result<Option<String>, JsoncError> {
     let same = |a: &Value, b: &Value| canonical(a.clone()) == canonical(b.clone());
     let keeps = settings(now);
@@ -67,7 +59,11 @@ pub fn keep_settings(now: &Value, then: &str) -> Result<Option<String>, JsoncErr
         && keeps.iter().all(|(path, value)| {
             after.iter().any(|(there, own)| there == path && same(own, value))
         });
-    Ok(kept.then_some(text))
+    let mut hidden = Vec::new();
+    for (mut path, value) in jsonc::replaced(&text)? {
+        walk(Schema::embedded(), &value, &mut path, &mut hidden);
+    }
+    Ok((kept && hidden.is_empty()).then_some(text))
 }
 
 /// `text` without the member at `path` and the objects that are empty without it.
