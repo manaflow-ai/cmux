@@ -5,6 +5,7 @@
 // (`data-chat-motion="minimal"` on the chat over it, agent-session/acpmux/conversation/frameBudget.ts):
 // the chat's own motion stops, and the rest of the page (a view swap, the sidebar, depth) moves on.
 
+import { isPageHidden } from "../visibleInterval";
 import { motionToken } from "./motionTokens";
 
 export type MotionMode = "full" | "reduced" | "none";
@@ -17,7 +18,7 @@ export function motionMode(
   const root = doc?.documentElement;
   const view = doc?.defaultView;
   if (!doc || !root || !view) return "none";
-  if (doc.visibilityState === "hidden") return "none";
+  if (isPageHidden(doc)) return "none";
   if (root.dataset.agentMotion === "off" || root.dataset.cmuxMotion === "off") return "none";
   // A chat that missed its frame budget moves nothing of its own until its frames are healthy again.
   if (node?.closest('[data-chat-motion="minimal"]')) return "none";
