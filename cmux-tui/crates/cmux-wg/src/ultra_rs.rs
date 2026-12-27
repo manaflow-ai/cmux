@@ -50,16 +50,24 @@ const fn inv_slow(a: u8) -> u8 {
     result
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table fill bounded by while i < 256"
+)]
 const fn build_inv_table() -> [u8; 256] {
     let mut table = [0u8; 256];
     let mut i = 1usize;
     while i < 256 {
         table[i] = inv_slow(i as u8);
-        i += 1;
+        i = i.saturating_add(1);
     }
     table
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table fill bounded by while c < 256 and n < 16"
+)]
 const fn build_nibble_tables(high: bool) -> [[u8; 16]; 256] {
     let mut tables = [[0u8; 16]; 256];
     let mut c = 0usize;
@@ -68,9 +76,9 @@ const fn build_nibble_tables(high: bool) -> [[u8; 16]; 256] {
         while n < 16 {
             let operand = if high { (n as u8) << 4 } else { n as u8 };
             tables[c][n] = mul_slow(c as u8, operand);
-            n += 1;
+            n = n.saturating_add(1);
         }
-        c += 1;
+        c = c.saturating_add(1);
     }
     tables
 }
