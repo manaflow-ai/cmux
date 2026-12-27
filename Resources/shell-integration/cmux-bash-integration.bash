@@ -1099,6 +1099,10 @@ _cmux_record_pr_command_hint() {
             --*=*)
                 index=$(( index + 1 ))
                 continue ;;
+            # `gh pr merge` and `gh pr close` flags that take no value.
+            --admin|--auto|--delete-branch|--disable-auto|--merge|--rebase|--squash)
+                index=$(( index + 1 ))
+                continue ;;
             --*)
                 index=$(( index + 2 ))
                 continue ;;
