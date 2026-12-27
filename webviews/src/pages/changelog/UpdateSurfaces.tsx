@@ -657,7 +657,18 @@ function useHoverPreview({
     // card, so the key never passes through it (review F2 of #37615).
     const doc = element.ownerDocument;
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || !isOpen.current) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        !isOpen.current
+      )
+        return;
       event.preventDefault();
       intent.current?.close();
     };
@@ -739,7 +750,18 @@ export function UpdateReadyHighlights({
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const list = scroller.current;
-      if (!list || event.defaultPrevented || event.target !== list.ownerDocument.body) return;
+      if (
+        !list ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.target !== list.ownerDocument.body
+      )
+        return;
       const step = SCROLL_KEYS[event.key];
       if (step === undefined) return;
       event.preventDefault();
