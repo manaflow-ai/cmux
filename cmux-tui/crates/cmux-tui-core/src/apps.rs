@@ -21,17 +21,12 @@
 pub(crate) use cmux_tui_apps::apps::envelope;
 #[cfg(unix)]
 pub(crate) use cmux_tui_apps::apps::{
-    AppStreamSink, CHECK_EVERY, FIRST_CHECK_AFTER, actions, activation, app_settings, budget,
-    calls, cancel, catalog, chat_actions, chat_widgets, cli_commands, community, composer, deploy,
-    egress, git_install, git_source, git_updates, github_gateway, grants, host, host_ops, hosts,
-    http_cache, load_trial, local_reload, locale, mcp_tools, meters, mirror, open_tokens, openers,
-    overlay, page_bridge, page_calls, page_keys, pane_flow, person_locale, provider, relay,
-    rollback, runs, safe_mode, safe_mode_bisect, scene_nodes, server_external, server_tmp, servers,
-    serves, signal_sources, signals_cache, status_items, storage, store, store_panels,
-    store_sections, store_trust, streams, subscriptions, supervisor, supervisor_signals,
-    system_calendar, terminal_backends, terminal_links, terminal_ops, timer, toolbar,
-    update_offers, view_state, widgets,
+    AppStreamSink, CHECK_EVERY, FIRST_CHECK_AFTER, catalog, chat_actions, egress, git_install,
+    github_gateway, host, mirror, person_locale, provider, runs, safe_mode_bisect, store, streams,
+    subscriptions, supervisor, timer,
 };
+#[cfg(all(test, unix))]
+pub(crate) use cmux_tui_apps::apps::{grants, storage};
 #[cfg(unix)]
 pub(crate) mod routing;
 #[cfg(unix)]

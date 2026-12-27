@@ -94,7 +94,7 @@ pub fn resolve(exe: Option<&Path>, taken: Option<&Path>) -> Option<PathBuf> {
     if let Some(dir) = taken {
         match (bundle.as_deref(), std::fs::canonicalize(dir)) {
             (Some(bundle), Ok(real)) if real.starts_with(bundle) => return Some(real),
-            (None, Ok(real)) if cfg!(debug_assertions) => return Some(real),
+            (None, Ok(real)) if cfg!(debug_assertions) => return Some(real), // dev-nightly: standalone debug override only; release/nightly always resolve inside the app bundle
             _ => eprintln!(
                 "cmux-tui: {ENV}={} ignored: not inside this daemon's app bundle",
                 dir.display()
