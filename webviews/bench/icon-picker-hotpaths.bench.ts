@@ -127,9 +127,7 @@ function beforeConfigureCatalog(catalog: SymbolCatalog): {
   void _symbolByName;
   const valid = (members: readonly number[]) => members.filter((index) => index >= 0 && index < count);
   const categories = catalog.categories ?? [];
-  const multicolor = new Set(
-    valid(categories.find((category) => category.key === MULTICOLOR_CATEGORY)?.members ?? []),
-  );
+  const multicolor = new Set(valid(categories.find((category) => category.key === MULTICOLOR_CATEGORY)?.members ?? []));
   const symbolCells: PickerCell[] = symbols.map((item) => ({
     key: `symbol:${item.name}`,
     value: { symbol: item.name },
@@ -142,9 +140,7 @@ function beforeConfigureCatalog(catalog: SymbolCatalog): {
     .map((category) => ({ ...category, members: valid(category.members) }))
     .filter((category) => category.members.length > 0);
   const placed = new Set(symbolCategories.flatMap((category) => category.members));
-  const uncategorized = symbolCategories.length
-    ? [...Array(count).keys()].filter((index) => !placed.has(index))
-    : [];
+  const uncategorized = symbolCategories.length ? [...Array(count).keys()].filter((index) => !placed.has(index)) : [];
   return { symbols, symbolCells, symbolCategories, uncategorized };
 }
 
@@ -177,11 +173,7 @@ const beforeIsWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}]/u.tes
 const BEFORE_NAME_TIERS = [100, 90, 80, 75, 70] as const;
 const BEFORE_KEYWORD_TIERS = [50, 48, 46, 44, 40] as const;
 
-function beforeBestTier(
-  text: string,
-  token: string,
-  tiers: readonly [number, number, number, number, number],
-): number {
+function beforeBestTier(text: string, token: string, tiers: readonly [number, number, number, number, number]): number {
   let best = 0;
   for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
     const before = text[at - 1];
@@ -481,9 +473,7 @@ for (const c of cases) {
   const bMed = median(bTimes);
   const aMed = median(aTimes);
   const speedup = bMed / Math.max(aMed, 1e-6);
-  console.log(
-    `| ${c.name} | ${bMed.toFixed(3)} | ${aMed.toFixed(3)} | **${speedup.toFixed(2)}×** | ${lastChecksum} |`,
-  );
+  console.log(`| ${c.name} | ${bMed.toFixed(3)} | ${aMed.toFixed(3)} | **${speedup.toFixed(2)}×** | ${lastChecksum} |`);
 }
 // Keep fold/EmojiRecord imports referenced cleanly for lint.
 void fold;

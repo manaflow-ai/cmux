@@ -195,7 +195,7 @@ function verticalMove<T>(layout: GridLayout<T>, current: number, dir: number, st
   const column = current - fromRow.first;
   let rowIndex = layout.rowOfItem[current]!;
   let target = current;
-  for (let moved = 0; moved < steps; ) {
+  for (let moved = 0; moved < steps;) {
     rowIndex += dir;
     if (rowIndex < 0 || rowIndex >= layout.rows.length) break;
     const row = layout.rows[rowIndex]!;

@@ -135,7 +135,20 @@ function refSectionAt(layout: ReturnType<typeof layoutGrid>, top: number): strin
 }
 
 function makeSyntheticCatalog(count = 1500, categoryCount = 12): SymbolCatalog {
-  const stems = ["person", "folder", "star", "heart", "car", "cloud", "arrow", "circle", "square", "bolt", "leaf", "bell"];
+  const stems = [
+    "person",
+    "folder",
+    "star",
+    "heart",
+    "car",
+    "cloud",
+    "arrow",
+    "circle",
+    "square",
+    "bolt",
+    "leaf",
+    "bell",
+  ];
   const names: string[] = [];
   const keywords: string[] = [];
   for (let i = 0; names.length < count; i += 1) {
@@ -545,7 +558,7 @@ describe("icon-picker hot-path exhaustive parity", () => {
       const rGood = sanitizeSVG(good, parser);
       expect(rGood.ok).toBe(true);
       if (rGood.ok) {
-        expect(rGood.svg).toContain(fill=url(#g_1-a.2));
+        expect(rGood.svg).toContain('fill="url(#g_1-a.2)"');
         expect(rGood.svg).not.toContain("script");
       }
 

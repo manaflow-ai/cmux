@@ -287,10 +287,7 @@ function canNarrowFrom(
   return true;
 }
 
-function findBestNarrowCandidates(
-  history: readonly CachedMatches[],
-  tokens: readonly string[],
-): Int32Array | null {
+function findBestNarrowCandidates(history: readonly CachedMatches[], tokens: readonly string[]): Int32Array | null {
   let best: Int32Array | null = null;
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const entry = history[i]!;
