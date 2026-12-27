@@ -36,6 +36,8 @@ export type ReservePlan = {
   prevRows: { sessionId: string | undefined; rows: readonly AcpmuxRow[]; tops: Float64Array } | undefined;
   meta: ReservePlanMeta | null;
   bareContent: number;
+  bareRowsHeight: number;
+  firstGap: number;
   boxHeight: number;
 };
 
@@ -75,12 +77,16 @@ export class ReservePlanner {
   private prevRows: { sessionId: string | undefined; rows: readonly AcpmuxRow[]; tops: Float64Array } | undefined;
   private meta: ReservePlanMeta | null = null;
   private measuredById = new Map<string, number>();
+  private measuredVersion = 0;
+  private lastPlanMeasuredVersion = -1;
   private measuredSession: string | undefined;
   private measuredWidth = 0;
   private dragging = false;
   private scrolling = false;
   private under: number | undefined;
   private lastBareContent = 0;
+  private lastBareRowsHeight = 0;
+  private lastFirstGap = 0;
   private lastBoxHeight = 0;
 
   reset(sessionId: string | undefined): void {
@@ -92,9 +98,12 @@ export class ReservePlanner {
     this.scrolling = false;
     this.under = undefined;
     this.lastBareContent = 0;
+    this.lastBareRowsHeight = 0;
+    this.lastFirstGap = 0;
     this.lastBoxHeight = 0;
     if (this.measuredSession !== sessionId) {
       this.measuredById.clear();
+      this.measuredVersion += 1;
       this.measuredSession = sessionId;
     }
   }
@@ -140,6 +149,7 @@ export class ReservePlanner {
   clearMeasured(): boolean {
     const had = this.measuredById.size > 0;
     this.measuredById.clear();
+    if (had) this.measuredVersion += 1;
     return had;
   }
 
@@ -175,6 +185,8 @@ export class ReservePlanner {
         prevRows: undefined,
         meta: null,
         bareContent: 0,
+        bareRowsHeight: 0,
+        firstGap: 0,
         boxHeight,
       };
     }
@@ -202,6 +214,50 @@ export class ReservePlanner {
         prevRows: undefined,
         meta: null,
         bareContent,
+        bareRowsHeight: estimateTotalHeight,
+        firstGap,
+        boxHeight,
+      };
+    }
+
+    const pureScrollUnchanged =
+      same &&
+      this.prevRows !== undefined &&
+      this.prevRows.sessionId === sessionId &&
+      this.prevRows.rows === rows &&
+      this.lastPlanMeasuredVersion === this.measuredVersion &&
+      this.lastFirstGap === firstGap &&
+      this.measuredSession === sessionId &&
+      this.measuredWidth === rowWidth;
+
+    // Fast-path O(1): once `olderRoom` has been given up for the current first row (`gone === rows[0].id`),
+    // `olderRoom()` returns `existingOlder` directly without reading `tops`, provided `bareRowsHeight`
+    // is exact (no measured overrides yet, or same rows + measuredVersion as last committed plan).
+    if (
+      loadsOlder &&
+      !canLoadNewer &&
+      existingOlder?.gone !== undefined &&
+      existingOlder.gone === rows[0]?.id &&
+      (measured === undefined || measured.size === 0 || pureScrollUnchanged)
+    ) {
+      const fastBareRowsHeight = pureScrollUnchanged ? this.lastBareRowsHeight : firstGap + estimateTotalHeight;
+      const bareContent = contentStart + fastBareRowsHeight + baseBottomPadding;
+      const nextNewer = newerReserve(existingNewer, {
+        sessionId,
+        height: contentStart + footRoom + fastBareRowsHeight + baseBottomPadding,
+        canLoadNewer: false,
+      });
+      return {
+        sessionId,
+        older: existingOlder.room,
+        newer: nextNewer.room,
+        olderState: existingOlder,
+        newerState: nextNewer,
+        prevRows: this.prevRows,
+        meta: null,
+        bareContent,
+        bareRowsHeight: fastBareRowsHeight,
+        firstGap,
         boxHeight,
       };
     }
@@ -226,7 +282,8 @@ export class ReservePlanner {
       for (let i = 0; i < pinIdx; i += 1) sum += sizeAt(i);
       fastPinTop = Math.round(sum * 10);
     }
-    const o1ContentWithRoom = contentStart + (existingOlder?.room ?? 0) + estimateTotalHeight + baseBottomPadding;
+    const fastRowsHeight = pureScrollUnchanged ? this.lastBareRowsHeight : estimateTotalHeight;
+    const o1ContentWithRoom = contentStart + (existingOlder?.room ?? 0) + fastRowsHeight + baseBottomPadding;
     const activeScrolling = this.scrolling || (pageScrollQuiet()?.scrolling() ?? false);
     const meta: ReservePlanMeta = {
       sessionId,
@@ -248,7 +305,7 @@ export class ReservePlanner {
       count > 2 &&
       existingOlder !== undefined &&
       existingNewer !== undefined &&
-      fastPinTop >= 0 &&
+      (fastPinTop >= 0 || pureScrollUnchanged) &&
       !mayGiveRoom(existingOlder, o1ContentWithRoom, boxHeight) &&
       prevMeta !== null &&
       prevMeta.sessionId === meta.sessionId &&
@@ -263,14 +320,14 @@ export class ReservePlanner {
       prevMeta.footRoom === meta.footRoom &&
       prevMeta.dragging === meta.dragging &&
       prevMeta.scrolling === meta.scrolling &&
-      prevMeta.pinTop === meta.pinTop
+      (pureScrollUnchanged || prevMeta.pinTop === meta.pinTop)
     ) {
       const nextOlder = existingPin
-        ? { ...existingOlder, reserve: { ...existingPin, height: existingPin.room + estimateTotalHeight } }
+        ? { ...existingOlder, reserve: { ...existingPin, height: existingPin.room + fastRowsHeight } }
         : existingOlder;
       const nextNewer = newerReserve(existingNewer, {
         sessionId,
-        height: contentStart + Math.max(nextOlder.room, footRoom) + estimateTotalHeight + baseBottomPadding,
+        height: contentStart + Math.max(nextOlder.room, footRoom) + fastRowsHeight + baseBottomPadding,
         canLoadNewer: false,
       });
       return {
@@ -281,7 +338,9 @@ export class ReservePlanner {
         newerState: nextNewer,
         prevRows: this.prevRows,
         meta: prevMeta,
-        bareContent: contentStart + estimateTotalHeight + baseBottomPadding,
+        bareContent: contentStart + fastRowsHeight + baseBottomPadding,
+        bareRowsHeight: fastRowsHeight,
+        firstGap,
         boxHeight,
       };
     }
@@ -353,6 +412,8 @@ export class ReservePlanner {
       prevRows: { sessionId, rows, tops },
       meta: { ...meta, pinTop: nextPinTop },
       bareContent,
+      bareRowsHeight,
+      firstGap,
       boxHeight,
     };
   }
@@ -373,9 +434,13 @@ export class ReservePlanner {
     this.prevRows = plan.prevRows;
     this.meta = plan.meta;
     this.lastBareContent = plan.bareContent;
+    this.lastBareRowsHeight = plan.bareRowsHeight;
+    this.lastFirstGap = plan.firstGap;
     this.lastBoxHeight = plan.boxHeight;
+    this.lastPlanMeasuredVersion = this.measuredVersion;
     if (this.measuredSession !== plan.sessionId || this.measuredWidth !== rowWidth) {
       this.measuredById.clear();
+      this.measuredVersion += 1;
       this.measuredSession = plan.sessionId;
       this.measuredWidth = rowWidth;
     }
@@ -391,10 +456,12 @@ export class ReservePlanner {
       if (Math.abs(item.size - est) > 0.5) {
         if (prevMeasured === undefined || Math.abs(prevMeasured - item.size) > 0.5) {
           this.measuredById.set(row.id, item.size);
+          this.measuredVersion += 1;
           if (pinIdx >= 0 && item.index <= pinIdx) changedAbovePin = true;
         }
       } else if (prevMeasured !== undefined) {
         this.measuredById.delete(row.id);
+        this.measuredVersion += 1;
         if (pinIdx >= 0 && item.index <= pinIdx) changedAbovePin = true;
       }
     }
