@@ -15,6 +15,8 @@ import Testing
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct OpenedMacShowTests {
     nonisolated static let session = "0a1b2c3d-0000-4000-8000-000000000001"
+    /// The chats the stand-in lists.
+    nonisolated static let sessions = [session] + (2...3).map { "0a1b2c3d-0000-4000-8000-00000000000\($0)" }
     private static let registry = "11111111-2222-3333-4444-555555555555"
 
     /// This app with one other machine connected: another of the person's Macs (`opened`), or a machine it runs itself.
@@ -47,26 +49,34 @@ struct OpenedMacShowTests {
             try #require(machine.connection != nil && machine.store.isLoaded, "the other machine did not connect")
         }
 
-        func fill(_ tab: TabSnapshot) throws -> TabModel {
+        func fill(_ tab: TabSnapshot) throws -> TabModel { try #require(fill([tab]).first) }
+
+        @discardableResult func fill(_ tabs: [TabSnapshot]) -> [TabModel] {
             machine.store.apply(snapshot: DaemonTree(generation: "boot-1", workspaces: [
                 WorkspaceSnapshot(id: 1, key: WorkspaceKey(rawValue: "w"), name: "w",
-                                  screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [tab])])]),
+                                  screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: tabs)])]),
             ]))
-            return try #require(machine.store.workspaces.first?.screens.first?.panes.first?.tabs.first)
+            return machine.store.workspaces.first?.screens.first?.panes.first?.tabs ?? []
+        }
+
+        /// The link to that Mac is back, and its new tree is still on the way: the store shows the tree from before.
+        func reconnect() throws {
+            let identity = try #require(machine.store.identity)
+            _ = DaemonConnectionChange.disconnected("test").apply(to: machine.store)
+            _ = DaemonConnectionChange.connected(identity, nil).apply(to: machine.store)
+            machine.store.isResyncing = true // as while the new tree is asked for: the stand-in's own tree is empty
         }
 
         /// One connection of the chat's page, which attaches as the page does; its answer.
-        func showChat() async throws -> String {
-            var chat = TabSnapshot(surface: 1, tabResourceID: "tab_chat", kind: .conversation, cwd: nil)
-            chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "registry:\(OpenedMacShowTests.registry)", hostName: "Studio",
-                                                                                 session: OpenedMacShowTests.session, harness: "claude"))
-            let tab = try fill(chat)
-            let host = try #require(services.agentTabs.remoteHostScoped(AgentTabKey(machine: machine.machineID, key: tab.id)))
-            let route = try #require(try await host.handshake(sessionId: OpenedMacShowTests.session).connection?.remote)
+        func showChat() async throws -> String { try await showChat(fill(OpenedMacShowTests.chat())) }
+
+        func showChat(_ tab: TabModel) async throws -> String {
+            let session = try #require(tab.agentSession?.session), host = try #require(services.agentTabs.remoteHostScoped(AgentTabKey(machine: machine.machineID, key: tab.id)))
+            let route = try #require(try await host.handshake(sessionId: session).connection?.remote)
             let page = route.makeWire()
             let answers = Mutex<[String]>([])
             try await page.open(onFrame: { frame in answers.withLock { $0.append(frame) } }, onClose: { _, _ in })
-            page.send(#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/attach","params":{"sessionId":"\#(OpenedMacShowTests.session)"}}"#) { _ in }
+            page.send(#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/attach","params":{"sessionId":"\#(session)"}}"#) { _ in }
             let answer = { answers.withLock { $0.first { $0.contains(#""id":1"#) } } }
             try await Self.until { answer() != nil }
             page.cancel(code: 1000, reason: "")
@@ -74,7 +84,7 @@ struct OpenedMacShowTests {
         }
 
         func close() {
-            for key in ["tab_shell", "tab_chat"] { services.cache.release(key) }
+            for key in ["tab_shell", "tab_chat", OpenedMacReconnectTests.linkedTab] { services.cache.release(key) }
             machine.shutdownConnection()
             wire.stop()
         }
@@ -83,6 +93,13 @@ struct OpenedMacShowTests {
             let deadline = ContinuousClock.now + .seconds(10)
             while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         }
+    }
+
+    /// The chat tab number `index`: 0 shows ``session``, each other one a session of its own.
+    static func chat(_ index: Int = 0) -> TabSnapshot {
+        var chat = TabSnapshot(surface: SurfaceID(rawValue: UInt64(index + 1)), tabResourceID: ResourceID(rawValue: index == 0 ? "tab_chat" : "tab_chat\(index)"), kind: .conversation, cwd: nil)
+        chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "registry:\(registry)", hostName: "Studio", session: sessions[index], harness: "claude"))
+        return chat
     }
 
     static var parkedShell: TabSnapshot {
@@ -141,6 +158,7 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
     private let lock = NSLock()
     private var seen: [String] = []
     private var listed = "idle"
+    private var views: [Int32] = []
     /// acpmux's status of the chat.
     var status: String {
         get { lock.withLock { listed } }
@@ -173,6 +191,9 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
 
     func count(_ command: String) -> Int { lock.withLock { seen.filter { $0 == command }.count } }
 
+    /// Ends each connection a terminal's view attached on.
+    func dropViews() { for view in lock.withLock({ defer { views = [] }; return views }) { shutdown(view, SHUT_RDWR) } }
+
     func stop() {
         close(listener)
         unlink(path)
@@ -185,9 +206,9 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
                     "launch_snapshot_path": "/Users/sam/Library/Application Support/cmux/launch.json",
                     "capabilities": ["agent-session-attach-v1", "agent-session-tabs-v1", "agent-session-presence-v1", "cloud_chat_relay.v1", "tab-restart-v1"] + capabilities] as [String: Any]
         case "mobile-chat-sessions":
-            let rows = request["status"] as? String == status ? [["id": OpenedMacShowTests.session, "title": "c", "state": status]] : []
+            let rows = request["status"] as? String == status ? OpenedMacShowTests.sessions.map { ["id": $0, "title": "c", "state": status] } : []
             return ["sessions": rows, "next_cursor": NSNull()] as [String: Any]
-        case "chat.list": return [["id": OpenedMacShowTests.session, "cwd": "/Users/sam/fun/project", "updated_ms": 5] as [String: Any]]
+        case "chat.list": return OpenedMacShowTests.sessions.map { ["id": $0, "cwd": "/Users/sam/fun/project", "updated_ms": 5] as [String: Any] }
         case "git.status": return ["root": "/Users/sam/fun/project"]
         case "agent-session-attach": return ["session": ["sessionId": OpenedMacShowTests.session], "events": [Any](), "hasMore": false, "lastSeq": 0] as [String: Any]
         case "attach-surface": return request["start"] as? Bool == false ? ["parked": true, "screen": "$ make\ndone"] : [String: Any]()
@@ -210,7 +231,7 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
                 buffer.removeSubrange(buffer.startIndex...newline)
                 guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                       let command = (request["cmd"] ?? request["operation"]) as? String else { continue }
-                lock.withLock { seen.append(command) }
+                lock.withLock { seen.append(command); if command == "attach-surface" { views.append(client) } }
                 let field = request["cmd"] == nil ? "result" : "data"
                 guard let id = request["id"], var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, field: answer(command, request)]) else { continue }
                 reply.append(0x0A)

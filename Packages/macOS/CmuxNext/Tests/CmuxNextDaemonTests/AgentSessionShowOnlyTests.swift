@@ -69,10 +69,12 @@ import Testing
     private final class Page: Sendable {
         let daemon: PresenceDaemon
         let reported = Mutex<[Rule.Waits?]>([])
+        let attaches = StatusBox("taken")
 
         init(status: String, folder: String = "/Users/sam/fun", capabilities: [String] = [], git: @escaping @Sendable () -> [String: Any]) throws {
             let current = StatusBox(status)
             box = current
+            let attaches = attaches
             daemon = try PresenceDaemon(capabilities: ["agent-session-attach-v1", "agent-session-presence-v1", "cloud_chat_relay.v1"] + capabilities) { request in
                 switch (request["cmd"] ?? request["operation"]) as? String {
                 case "identify":
@@ -83,6 +85,7 @@ import Testing
                     return ["ok": true, "data": ["sessions": request["status"] as? String == live ? [["id": "s", "state": live]] : [], "next_cursor": NSNull()] as [String: Any]]
                 case "chat.list": return ["ok": true, "result": [["id": "other", "cwd": "/"], ["id": "s", "cwd": folder]]]
                 case "git.status": return git()
+                case "agent-session-attach" where attaches.value.withLock({ $0 }) == "refused": return ["ok": false, "error": "refused"]
                 default: return nil
                 }
             }
@@ -144,6 +147,34 @@ import Testing
         let next = page.client(gate) // a reconnect is judged again
         await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(next) }
         #expect(page.count("agent-session-attach") == 2)
+        await next.close()
+    }
+
+    /// The click opens the chat once. An attach that fails uses it up: the page's own next try must not start the agent later.
+    @Test func aFailedOpenEndsThePermissionOfTheClick() async throws {
+        let page = try Page(status: "idle", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let gate = page.gate(), client = page.client(gate)
+        page.attaches.value.withLock { $0 = "refused" }
+        gate.open()
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 1)
+        page.attaches.value.withLock { $0 = "taken" }
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 1 && page.reports.last == .asleep)
+        await client.close()
+    }
+
+    @Test func aFailedConnectionEndsThePermissionOfTheClick() async throws {
+        let page = try Page(status: "idle", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let gate = page.gate()
+        gate.open()
+        let gone = AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: "s")) { DaemonEndpoint(socketPath: "/tmp/cn-no-such.sock") }
+        await #expect(throws: (any Error).self) { try await Self.attach(gone) }
+        let next = page.client(gate)
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(next) }
+        #expect(page.count("agent-session-attach") == 0)
         await next.close()
     }
 
