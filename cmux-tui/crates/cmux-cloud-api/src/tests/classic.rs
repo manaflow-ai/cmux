@@ -471,3 +471,33 @@ fn a_machines_displays_are_the_ones_its_helper_lists() {
     let (origin, _) = fake(|_| ok(r#"{"exitCode":1,"stderr":"","stdout":""}"#));
     assert!(classic_call(&origin, Auth::Stack, args).is_err());
 }
+
+#[test]
+fn open_browser_only_runs_the_fixed_chrome_command_as_the_desktop_user() {
+    let (origin, seen) = fake(|_| ok(r#"{"exitCode":0}"#));
+    let args = json!({
+        "verb": "open_browser", "id": VM, "url": "injected", "command": "injected",
+        "display": "injected", "args": ["injected"]
+    });
+    assert_eq!(classic_call(&origin, Auth::Stack, args).unwrap(), json!({}));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].target(), format!("POST /api/vm/{VM}/exec"));
+    let body = seen[0].json();
+    let command = body["command"].as_str().unwrap();
+    assert!(!command.contains("injected"));
+    assert_eq!(command.matches('\'').count(), 2);
+    assert!(command.contains("runuser -u cmux --"));
+    assert!(command.contains(r#"os.environ["DISPLAY"] = ":1""#));
+    assert!(command.contains("/usr/bin/google-chrome"));
+    assert!(command.contains("--new-window"));
+    assert!(!command.contains("--no-sandbox"));
+}
+
+#[test]
+fn open_browser_requires_a_successful_exec() {
+    for reply in [r#"{"exitCode":10}"#, r#"{"exitCode":11}"#, r#"{"exitCode":12}"#, "{}"] {
+        let (origin, _) = fake(move |_| ok(reply));
+        let args = json!({ "verb": "open_browser", "id": VM });
+        assert!(classic_call(&origin, Auth::Stack, args).is_err());
+    }
+}

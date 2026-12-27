@@ -39,10 +39,48 @@ pub(crate) fn list() -> String {
 
 fn run(action: &str) -> String {
     let body = RUN.replace("@SOURCE@", &BASE64.encode(HELPER)).replace("@ACTION@", action);
+    as_work_user("/bin/bash", &body)
+}
+
+// A second Chrome invocation hands the window to the existing process and exits. On a cold
+// start Chrome stays alive, detached from exec. Keep both paths independent of request data.
+const OPEN_BROWSER: &str = r#"
+import os, pathlib, subprocess, sys
+if not pathlib.Path("/tmp/.X11-unix/X1").is_socket():
+    sys.exit(10)
+chrome = "/usr/bin/google-chrome"
+if not os.access(chrome, os.X_OK):
+    sys.exit(11)
+os.environ["DISPLAY"] = ":1"
+child = subprocess.Popen(
+    [chrome, "--no-first-run", "--no-default-browser-check", "--new-window", "chrome://newtab/"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    start_new_session=True,
+)
+try:
+    sys.exit(0 if child.wait(timeout=1) == 0 else 12)
+except subprocess.TimeoutExpired:
+    pass
+"#;
+
+pub(crate) fn open_browser() -> String {
+    as_work_user("/usr/bin/python3", OPEN_BROWSER)
+}
+
+pub(crate) fn browser_opened(answer: &Value) -> Result<Value, Failure> {
+    match answer.get("exitCode").and_then(Value::as_i64) {
+        Some(0) => Ok(json!({})),
+        Some(10) => Err(refused("The machine’s desktop is unavailable.")),
+        Some(11) => Err(refused("Chrome is unavailable on this machine.")),
+        _ => Err(refused("The machine could not open Chrome.")),
+    }
+}
+
+fn as_work_user(interpreter: &str, body: &str) -> String {
     // exec runs as the VM's work user; an older backend still runs it as root, and only root may `runuser`.
     format!(
         "as_work_user=; [ \"$(id -u)\" = 0 ] && as_work_user=\"runuser -u cmux --\"; \
-         $as_work_user env HOME=/home/cmux USER=cmux /bin/bash -c '{body}'"
+         $as_work_user env HOME=/home/cmux USER=cmux {interpreter} -c '{body}'"
     )
 }
 

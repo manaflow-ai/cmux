@@ -35,6 +35,7 @@
 //!   (`args.setting`: `latest` or `image`). Answers `{}`.
 //! - `open_port`: `POST /api/vm/{id}/open-port` (150 s) with `{port}`. Answers `{url, openUrl}`; the
 //!   answer's token is never passed on.
+//! - `open_browser`: open a new Chrome window on the VM’s first desktop. Answers `{}`.
 //! - `displays`: `POST /api/vm/{id}/exec` (75 s) with classic's own display helper. Answers
 //!   `{displays}`, their numbers.
 //! - `new_display`: `POST /api/vm/{id}/exec` (75 s) with classic's own display helper
@@ -207,17 +208,20 @@ pub(crate) async fn run(http: &Http, args: &Map<String, Value>) -> Result<Value,
             let field = |name: &str| answer.get(name).cloned().unwrap_or(Value::Null);
             Ok(json!({ "url": field("url"), "openUrl": field("openUrl") }))
         }
-        verb @ ("displays" | "new_display") => {
-            let creates = verb == "new_display";
-            let command = if creates {
-                classic_display::create(text(args, "request_id")?)?
-            } else {
-                classic_display::list()
+        verb @ ("displays" | "new_display" | "open_browser") => {
+            let command = match verb {
+                "open_browser" => classic_display::open_browser(),
+                "new_display" => classic_display::create(text(args, "request_id")?)?,
+                _ => classic_display::list(),
             };
             let body = json!({ "command": command, "timeoutMs": 65_000 });
             let segments = ["api", "vm", vm_id(args)?, "exec"];
             let answer = send(http, Method::POST, &segments, Some(body), 75).await?;
-            if creates { classic_display::made(&answer) } else { classic_display::listed(&answer) }
+            match verb {
+                "open_browser" => classic_display::browser_opened(&answer),
+                "new_display" => classic_display::made(&answer),
+                _ => classic_display::listed(&answer),
+            }
         }
         other => Err(Failure::Transport(format!("classic.vm has no verb {other:?}"))),
     }
