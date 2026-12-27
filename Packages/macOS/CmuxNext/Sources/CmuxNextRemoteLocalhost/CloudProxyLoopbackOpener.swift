@@ -1,4 +1,5 @@
 import CmuxEgress
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 import Network
@@ -177,10 +178,10 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
     }
 
     private static func authenticationCode(secret: String, message: String) -> String {
-        HMAC<SHA256>.authenticationCode(
+        HexEncoding.lowercase(HMAC<SHA256>.authenticationCode(
             for: Data(message.utf8),
             using: SymmetricKey(data: Data(secret.utf8))
-        ).map { String(format: "%02x", $0) }.joined()
+        ))
     }
 
     private static func hasValidServerProof(_ head: Data, secret: String, message: String) -> Bool {
