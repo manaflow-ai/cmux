@@ -280,6 +280,18 @@ pub const TRUST_QUIET: u64 = 60 * 60;
 pub const TRUST_DECLINES: usize = 3;
 /// The most asks kept; a new one drops the oldest.
 pub const MAX_ASKS: usize = 16;
+
+/// What came of a trust ask ([`Store::ask_trust`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum TrustAsked {
+    /// The folder's question waits for the person here.
+    Waits,
+    /// Their Not Now holds.
+    Declined,
+    /// [`MAX_ASKS`] questions wait already: this one was not recorded.
+    Full,
+}
 /// How long a one-call approval waits for its call to come again.
 pub const APPROVAL_TTL: u64 = 10 * 60;
 
@@ -443,15 +455,19 @@ impl Store {
     }
 
     /// Records that another computer wants `folder` trusted here; one ask per folder.
-    /// None while the person's Not Now holds ([`Self::trust_quiet`]).
-    pub fn ask_trust(&mut self, folder: &Path, now: u64, id: String) {
+    /// None while the person's Not Now holds ([`Self::trust_quiet`]), nor past [`MAX_ASKS`]: a question
+    /// that waits already is never dropped for a new one.
+    pub fn ask_trust(&mut self, folder: &Path, now: u64, id: String) -> TrustAsked {
         self.trust_asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
         self.trust_declined.retain(|d| now < d.at.saturating_add(TRUST_QUIET));
-        if self.trust_quiet(folder, now) || self.trust_asked(folder, now) {
-            return;
+        if self.trust_quiet(folder, now) {
+            return TrustAsked::Declined;
+        }
+        if self.trust_asked(folder, now) {
+            return TrustAsked::Waits;
         }
         if self.trust_asks.len() >= MAX_ASKS {
-            self.trust_asks.remove(0);
+            return TrustAsked::Full;
         }
         self.trust_asks.push(Ask {
             id,
@@ -465,6 +481,7 @@ impl Store {
             call: String::new(),
             at: now,
         });
+        TrustAsked::Waits
     }
 
     /// Whether a trust ask for `folder` still waits for its answer.

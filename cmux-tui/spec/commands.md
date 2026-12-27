@@ -11817,7 +11817,8 @@ person answered: Allow (Touch ID or the login password) trusts the folder the ca
 next read is `trusted` (when its path leads to another folder by then, nothing is trusted and the
 ask ends); Not Now, an answer given at that Mac, or 24 h end the ask. After a Not Now a new
 `trusted` answer for the folder is refused for an hour (`data.reason: "trust.declined"`), after
-three for every folder. `asked` is left out on a machine that is no Mac, which has no card to
+three for every folder. While 16 questions wait there, one about another folder is refused
+(`data.reason: "trust.full"`); none that waits is dropped for it. `asked` is left out on a machine that is no Mac, which has no card to
 show, and for a caller that proves itself: this Mac's own app, a phone's lane through this build's
 mobile host, the owner's own Cloud VM. There the answer is recorded as above. A Mac whose acpmux is
 from before the question refuses the answer. `app_host` proves nothing. `untrusted` and `unknown`

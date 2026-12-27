@@ -12,6 +12,8 @@
 //! - `peek` records nothing and says whether the folder's ask still waits.
 //! - Not Now holds for a while (`trust.declined`, `machine_read_grant.rs` `TRUST_QUIET`). A trust
 //!   answer given here for the folder ends the ask.
+//! - At most `MAX_ASKS` questions wait: the next one is refused (`trust.full`), and none that waits is
+//!   dropped for it.
 //! - Allow trusts the folder the card showed: when its path leads elsewhere by then, or the home
 //!   folder rule refuses it now, nothing is trusted and the ask ends.
 //!
@@ -29,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::hub::Hub;
 use crate::machine_files::{new_id, read_grants_path, with_store};
-use crate::machine_read_grant::load_store;
+use crate::machine_read_grant::{TrustAsked, load_store};
 use crate::rpc::{RpcError, method};
 use crate::server::remote_guard::{self, cancel_owner, home_rule};
 use crate::server::{Conn, Origin, trust_gate};
@@ -110,14 +112,20 @@ async fn ask(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     if read.get("level").and_then(Value::as_str) == Some("trusted") {
         return Ok(json!({"asked": false, "trusted": true}));
     }
-    let asked = store(move |store, now| {
-        store.ask_trust(&folder, now, new_id());
-        store.trust_asked(&folder, now)
-    });
-    if !asked.await? {
-        return Err(refused("trust.declined", "the person at this Mac chose Not Now a moment ago"));
+    reply(store(move |store, now| store.ask_trust(&folder, now, new_id())).await?)
+}
+
+fn reply(asked: TrustAsked) -> Result<Value, RpcError> {
+    match asked {
+        TrustAsked::Waits => Ok(json!({"asked": true})),
+        TrustAsked::Declined => {
+            Err(refused("trust.declined", "the person at this Mac chose Not Now a moment ago"))
+        }
+        TrustAsked::Full => Err(refused(
+            "trust.full",
+            "too many folder questions wait for the person at this Mac; ask again once they answered some",
+        )),
     }
-    Ok(json!({"asked": true}))
 }
 
 /// The home folder rule for a folder the card shows. The person sees which folder it is, so the

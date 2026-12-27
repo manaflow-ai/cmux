@@ -199,3 +199,12 @@ async fn not_now_ends_the_questions_for_a_while() {
     assert_eq!(again.unwrap_err().data.unwrap()["reason"], "trust.declined");
     assert_eq!(rig.asked(&folder), None);
 }
+
+/// A question the card has no room for is refused in words the other computer can show.
+#[test]
+fn a_full_card_says_so() {
+    let refused = reply(TrustAsked::Full).unwrap_err();
+    assert_eq!(refused.data.unwrap()["reason"], "trust.full");
+    assert_eq!(reply(TrustAsked::Declined).unwrap_err().data.unwrap()["reason"], "trust.declined");
+    assert_eq!(reply(TrustAsked::Waits).unwrap()["asked"], true);
+}

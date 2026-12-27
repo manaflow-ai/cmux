@@ -35,7 +35,8 @@
 //! person here answered. A Mac never takes the answer at once: with no app running the question
 //! waits until the person opens it, and with an acpmux from before the question the set is refused.
 //! A server has no card to show, so there the set records the trust. After a Not Now the set is
-//! refused for a while (`trust.declined`). Not asked for, each by proof ([`answered_elsewhere`]): this
+//! refused for a while (`trust.declined`), and while too many questions wait there already
+//! (`trust.full`). Not asked for, each by proof ([`answered_elsewhere`]): this
 //! machine's own app, the lane of a paired phone (it has its own Full access rule) and the
 //! owner's own Cloud VM. `untrusted` and `unknown` record at once. A program that runs as this user
 //! can still set the trust in acpmux itself; this stops an honest app's click elsewhere, not such a

@@ -405,8 +405,8 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
     let t = tree();
     let mut store = Store::default();
     store.ask(read_ask("a1", "vm-1", &t.other, 10), 10);
-    store.ask_trust(&t.granted, 10, "t1".into());
-    store.ask_trust(&t.granted, 11, "t2".into());
+    assert_eq!(store.ask_trust(&t.granted, 10, "t1".into()), TrustAsked::Waits);
+    assert_eq!(store.ask_trust(&t.granted, 11, "t2".into()), TrustAsked::Waits);
     assert_eq!(store.trust_asks.len(), 1);
     assert!(store.trust_asked(&t.granted, 12) && !store.trust_asked(&t.other, 12));
     let shown = store.shown(12);
@@ -414,17 +414,18 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
     assert_eq!(serde_json::to_value(&shown[1]).unwrap()["kind"], "trust");
     // A flood of trust asks drops no read ask, and no question that waits already: the new one is refused.
     for i in 0..2 * MAX_ASKS as u64 {
-        store.ask_trust(Path::new(&format!("/f/{i}")), 20 + i, format!("n{i}"));
+        let asked = store.ask_trust(Path::new(&format!("/f/{i}")), 20 + i, format!("n{i}"));
+        assert_eq!(asked == TrustAsked::Full, i + 1 >= MAX_ASKS as u64, "{i}");
     }
     assert_eq!((store.asks.len(), store.trust_asks.len()), (1, MAX_ASKS));
     assert!(store.trust_asked(&t.granted, 60), "the oldest question went without an answer");
     assert!(!store.trust_asked(Path::new(&format!("/f/{MAX_ASKS}")), 60));
     // It makes no read grant, ends with its answer or a revoke, and expires.
     let mut store = Store::default();
-    store.ask_trust(&t.granted, 10, "t1".into());
+    let _ = store.ask_trust(&t.granted, 10, "t1".into());
     assert!(!store.trust_asked(&t.granted, 10 + ASK_TTL));
     assert!(store.revoke("t1") && !store.trust_asked(&t.granted, 11));
-    store.ask_trust(&t.granted, 10, "t2".into());
+    let _ = store.ask_trust(&t.granted, 10, "t2".into());
     assert_eq!(store.take_trust_ask("t2").unwrap().folder, t.granted);
     assert!(store.take_trust_ask("t2").is_none() && store.grants.is_empty());
 }
@@ -434,7 +435,7 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
 fn not_now_holds_for_a_while() {
     let mut store = Store::default();
     let ask = |store: &mut Store, name: &str, now: u64| {
-        store.ask_trust(Path::new(name), now, format!("{name}@{now}"));
+        let _ = store.ask_trust(Path::new(name), now, format!("{name}@{now}"));
         store.trust_asked(Path::new(name), now)
     };
     assert!(ask(&mut store, "/a", 10));
