@@ -280,7 +280,13 @@ function sameScope(left: TrustScope | undefined, right: TrustScope | undefined):
 
 /// The keys a chat's question is drawn under: another chat, folder, or authority draws its own.
 const kp = (v: unknown) =>
-  typeof v === "string" ? `s${v.length}:${v}` : typeof v === "number" || typeof v === "boolean" ? String(v) : "-";
+  typeof v === "string"
+    ? `s${v.length}:${v}`
+    : typeof v === "number" || typeof v === "boolean"
+      ? String(v)
+      : v == null
+        ? "-"
+        : `j:${JSON.stringify(v)}`;
 const chatKeyOf = (a: number, b?: string, c?: string, d?: string, e?: boolean, f?: boolean, g?: unknown) =>
   `${a}|${kp(b)}|${kp(c)}|${kp(d)}|${e ? 1 : 0}|${f ? 1 : 0}|${kp(g)}`;
 const folderKeyOf = (a: number, b?: string, c?: boolean, d?: boolean) => `${a}|${kp(b)}|${c ? 1 : 0}|${d ? 1 : 0}`;

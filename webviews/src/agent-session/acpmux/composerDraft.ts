@@ -381,9 +381,10 @@ export function readPersistedDraft(sessionId: string | undefined): string | unde
 /// brings it back and the read merges it with acpmux's draft before anything goes to acpmux.
 export function cachePersistedDraft(sessionId: string | undefined, text: string): void {
   const key = persistedDraftKey(sessionId);
-  const store = key ? globalThis.localStorage : undefined;
-  if (!key || !store) return;
+  if (!key) return;
   try {
+    const store = globalThis.localStorage;
+    if (!store) return;
     const next = text.trim() ? text : null;
     if (store.getItem(key) === next) return;
     if (next !== null) store.setItem(key, next);
