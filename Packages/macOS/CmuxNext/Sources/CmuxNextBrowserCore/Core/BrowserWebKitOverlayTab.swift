@@ -9,4 +9,5 @@ public protocol BrowserWebKitOverlayTab: BrowserTab {
     var overlayHostView: NSView { get }
     func makeOverlayWebView() -> WKWebView
     func blocksOverlayURL(_ url: URL) -> Bool
+    func applyEmulation(_ emulation: BrowserEmulation?)
 }
