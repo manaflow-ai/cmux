@@ -61,20 +61,21 @@ pub enum Work {
     Unpushed(usize),
 }
 
+/// A `git status` of `clone`, which may be anyone's repository: it runs no program of its own.
+fn status(clone: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    cmux_git::unasked::read_all(clone, args, LIMIT).ok_or_else(|| "git cannot read it".into())
+}
+
 /// What is in `clone` that would be lost, or why it cannot be said or must stay.
 pub fn work(clone: &Path) -> Result<Work, String> {
     // Ignored entries are the next check's: build output may go, local files may not.
-    let status = crate::git::user_git(clone, &["status", "--porcelain=v1", "-uall"], LIMIT)?;
-    if !status.is_empty() {
+    let changes = status(clone, &["status", "--porcelain=v1", "-uall"])?;
+    if !changes.is_empty() {
         return Err("it has uncommitted or untracked changes".into());
     }
     // Ignored files are local too (`.env`, secrets, notes): only build
     // output may go with the clone.
-    let ignored = crate::git::user_git(
-        clone,
-        &["status", "--porcelain=v1", "--ignored=matching", "-unormal"],
-        LIMIT,
-    )?;
+    let ignored = status(clone, &["status", "--porcelain=v1", "--ignored=matching", "-unormal"])?;
     if let Some(path) = ignored_local_file(&ignored) {
         return Err(format!("it has ignored local files ({path})"));
     }

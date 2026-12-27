@@ -118,3 +118,100 @@ fn idle_digest_names_what_moved_while_asleep() {
     let still = std::fs::read_to_string(path_in(home.path(), "s1")).unwrap();
     assert!(still.contains("Nothing moved"), "{still}");
 }
+
+/// A repository at `dir` with a committed `a.txt`, changed since at the same length, that names
+/// `marker` as the program of every driver a read of the folder could start.
+fn hostile(dir: &Path, marker: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    run(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    std::fs::write(dir.join(".gitattributes"), "* filter=planted diff=planted\n").unwrap();
+    run(dir, &["add", "."]);
+    run(dir, &["commit", "-q", "-m", "first"]);
+    let program = format!("touch '{}'; cat </dev/stdin #", marker.display());
+    for name in [
+        "filter.planted.clean",
+        "core.fsmonitor",
+        "diff.external",
+        "diff.planted.command",
+        "diff.planted.textconv",
+    ] {
+        run(dir, &["config", name, &program]);
+    }
+    std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+}
+
+/// What the daemon reads from git by itself (a turn's end, a sleep, a pause) runs no program that
+/// the folder's repository, or a submodule of it, names.
+#[test]
+fn reads_nobody_asked_for_run_no_program_of_the_repository() {
+    type Read = fn(&Path) -> bool;
+    let reads: [(&str, Read); 6] = [
+        ("idle digest", |dir| {
+            read_state(dir).is_some_and(|s| {
+                s.dirty.iter().any(|l| l.ends_with("a.txt")) && s.diff_stat.contains("insertion")
+            })
+        }),
+        ("move interrupts", |dir| super::super::move_interrupts::files_of(dir).changed == Some(2)),
+        ("speculative run", |dir| crate::spec_exec::fingerprint(dir).is_some()),
+        ("stop and continue", |dir| crate::stop_continue::worktree_fingerprint(dir).is_some()),
+        ("fresh review", |dir| {
+            super::super::fresh_review::diff_since(dir, "HEAD").is_some_and(|d| d.contains("+two"))
+        }),
+        ("pause", |dir| {
+            matches!(crate::write_journal::diff::capture(dir),
+                crate::write_journal::diff::PauseDiff::Captured { text, .. } if text.contains("+two"))
+        }),
+    ];
+    let mut ran = Vec::new();
+    for (name, read) in reads {
+        let temp = tempfile::tempdir().unwrap();
+        let (marker, dir) = (temp.path().join("ran"), temp.path().join("repo"));
+        hostile(&dir, &marker);
+        hostile(&dir.join("sub"), &marker);
+        // Only the setup may run without the drivers; the read sees the settings as they are.
+        run(&dir, &["-c", "core.fsmonitor=false", "-c", "filter.planted.clean=", "add", "sub"]);
+        run(&dir, &["-c", "core.fsmonitor=false", "commit", "-q", "-m", "sub"]);
+        let _ = std::fs::remove_file(&marker);
+        assert!(read(&dir), "{name}: the read gives its answer");
+        if marker.exists() {
+            ran.push(name);
+        }
+    }
+    assert!(ran.is_empty(), "these reads ran a program the repository names: {ran:?}");
+}
+
+/// `log.showSignature` checks each signed commit that `git log` prints, with the program the
+/// repository's settings name for it.
+#[test]
+fn the_new_commits_are_listed_without_the_repositorys_signature_program() {
+    let temp = tempfile::tempdir().unwrap();
+    let (marker, dir) = (temp.path().join("ran"), temp.path().join("repo"));
+    std::fs::create_dir_all(&dir).unwrap();
+    run(&dir, &["init", "-q", "-b", "main"]);
+    run(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let slept = read_state(&dir).unwrap();
+    let tree = git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+    let signed = format!(
+        "tree {tree}\nparent {}\nauthor t <t@t> 1700000000 +0000\n\
+         committer t <t@t> 1700000000 +0000\n\
+         gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsecond\n",
+        slept.head
+    );
+    std::fs::write(dir.join("commit"), signed).unwrap();
+    let id = git(&dir, &["hash-object", "-t", "commit", "-w", "commit"]).unwrap();
+    run(&dir, &["update-ref", "HEAD", &id]);
+    let program = temp.path().join("gpg");
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    run(&dir, &["config", "log.showSignature", "true"]);
+    run(&dir, &["config", "gpg.program", program.to_str().unwrap()]);
+    let moved = read_moved(&dir, &slept, &read_state(&dir).unwrap());
+    assert_eq!(moved.commits.len(), 1, "{:?}", moved.commits);
+    assert!(moved.commits[0].ends_with("second"), "{:?}", moved.commits);
+    assert!(!marker.exists(), "a program the repository names ran");
+}

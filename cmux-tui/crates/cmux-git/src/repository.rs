@@ -538,22 +538,28 @@ pub fn main_root(common_dir: &Path) -> Option<&Path> {
 /// repository's own config, where `lfs.extension.<name>.clean` names a
 /// program for it to run. A driver name that is not UTF-8 cannot be named
 /// in an override, so the read is refused.
+///
+/// A hook that settings name (`hook.<name>.command`, git 2.54 and later) is
+/// turned off the same way, by its name: `core.hooksPath` does not reach it,
+/// and git has no setting for all of them.
 pub fn filter_overrides(root: &Path) -> Result<Vec<Override>, GitFailure> {
     filter_overrides_within(root, DEADLINE)
 }
 
 /// The time a run may take before `deadline`: at most one run's
 /// [`DEADLINE`], and zero once it has passed.
-fn remaining(deadline: Option<Instant>) -> Duration {
+pub(crate) fn remaining(deadline: Option<Instant>) -> Duration {
     deadline.map_or(DEADLINE, |deadline| deadline.saturating_duration_since(Instant::now()))
 }
 
 fn filter_overrides_within(root: &Path, deadline: Duration) -> Result<Vec<Override>, GitFailure> {
-    let pattern = r"^filter\..*\.(clean|smudge|process|required)$";
+    let pattern = r"^(filter\..*\.(clean|smudge|process|required)|hook\..*\..*)$";
     let arguments = ["config", "--null", "--name-only", "--get-regexp", pattern];
     let output = match run_git_within(root, &[], &arguments, MAX_SMALL_OUTPUT_BYTES, deadline) {
         Ok(output) if output.truncated => {
-            return Err(GitFailure::Exit("too many filter drivers configured".to_string()));
+            return Err(GitFailure::Exit(
+                "too many filter drivers and hooks configured".to_string(),
+            ));
         }
         Ok(output) => output,
         // `--get-regexp` exits 1 when nothing matches.
@@ -567,13 +573,13 @@ fn filter_overrides_within(root: &Path, deadline: Duration) -> Result<Vec<Overri
 const MAX_DIFF_SETTINGS_BYTES: usize = 1024 * 1024;
 
 /// The overrides of [`filter_overrides_within`], and the output of the one
-/// run that gives them: every `core`, `diff` and `filter` setting, each as
-/// its name, a line feed, its value and a NUL.
+/// run that gives them: every `core`, `diff`, `filter` and `hook`
+/// setting, each as its name, a line feed, its value and a NUL.
 fn diff_settings_within(
     root: &Path,
     deadline: Duration,
 ) -> Result<(Vec<Override>, Option<Vec<u8>>), GitFailure> {
-    let arguments = ["config", "--null", "--get-regexp", r"^(core|diff|filter)\."];
+    let arguments = ["config", "--null", "--get-regexp", r"^(core|diff|filter|hook)\."];
     let output = match run_git_within(root, &[], &arguments, MAX_DIFF_SETTINGS_BYTES, deadline) {
         // A cut list could lack a driver: take the drivers from their own run.
         Ok(output) if output.truncated => {
@@ -593,23 +599,30 @@ fn diff_settings_within(
             && [b".clean".as_slice(), b".smudge", b".process", b".required"]
                 .iter()
                 .any(|suffix| name.ends_with(suffix));
-        driver_setting.then_some(name)
+        (driver_setting || name.starts_with(b"hook.")).then_some(name)
     });
     Ok((blanked(names)?, Some(output.stdout)))
 }
 
-/// The overrides that blank each filter driver the setting names `keys`
-/// (`filter.<driver>.<setting>`) name.
+/// The overrides that blank each filter driver, and turn off each hook, that
+/// the setting names `keys` (`filter.<driver>.<setting>`,
+/// `hook.<name>.<setting>`) name.
 fn blanked<'a>(keys: impl Iterator<Item = &'a [u8]>) -> Result<Vec<Override>, GitFailure> {
-    let mut drivers = BTreeSet::new();
+    let (mut drivers, mut hooks) = (BTreeSet::new(), BTreeSet::new());
     for key in keys {
         // A lossy copy would blank some other driver and leave this one.
         let Ok(key) = std::str::from_utf8(key) else {
-            return Err(GitFailure::Exit("a filter driver name is not UTF-8".to_string()));
+            return Err(GitFailure::Exit(
+                "the name of a filter driver or a hook is not UTF-8".to_string(),
+            ));
         };
         if let Some((driver, _)) = key.strip_prefix("filter.").and_then(|key| key.rsplit_once('.'))
         {
             drivers.insert(driver.to_string());
+        } else if let Some((hook, _)) =
+            key.strip_prefix("hook.").and_then(|key| key.rsplit_once('.'))
+        {
+            hooks.insert(hook.to_string());
         }
     }
     Ok(drivers
@@ -618,5 +631,6 @@ fn blanked<'a>(keys: impl Iterator<Item = &'a [u8]>) -> Result<Vec<Override>, Gi
             [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")]
                 .map(|(setting, value)| (format!("filter.{driver}.{setting}"), value.to_string()))
         })
+        .chain(hooks.into_iter().map(|hook| (format!("hook.{hook}.enabled"), "false".to_string())))
         .collect())
 }

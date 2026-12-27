@@ -588,3 +588,106 @@ fn git_fingerprint_open_runs_no_clean_command_of_a_repository() {
         );
     }
 }
+
+/// A commit can hold plain files that git takes for a repository, with settings of their own.
+/// A read in that folder must stop there, and not read under those settings.
+#[test]
+fn files_of_a_repository_are_not_a_repository() {
+    let scratch = Scratch::new("files");
+    let root = scratch.0.join("repo");
+    new_repository(&root);
+    let folder = root.join("sub");
+    for (name, text) in [
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("config", "[core]\n\tbare = false\n\tworktree = .\n"),
+        ("objects/k", ""),
+        ("refs/k", ""),
+    ] {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("create a folder");
+        std::fs::write(file, text).expect("write a file");
+    }
+    let bound = std::time::Duration::from_secs(30);
+    // Which repository git finds: some versions refuse a `status` there for another reason.
+    let found = |at: &Path| {
+        let ask = ["rev-parse", "--absolute-git-dir"];
+        cmux_git::run::run_git_within(at, &[], &ask, 1024 * 1024, bound)
+    };
+    let read = found(&folder);
+    assert!(read.is_err(), "git read a repository of plain files: {:?}", read.map(|o| o.stdout));
+    assert!(Repository::open(&folder).is_err());
+    assert!(found(&root).is_ok(), "the repository that holds them is found");
+}
+
+/// Gives `root` a settings hook `name` for `post-index-change`, in the settings file `file`.
+fn set_index_hook(scratch: &Scratch, root: &Path, file: &str, name: &str) {
+    for (key, value) in [("event", "post-index-change"), ("command", &scratch.touch_marker())] {
+        git(root, &["config", "--file", file, &format!("hook.{name}.{key}"), value]);
+    }
+}
+
+/// Whether this machine's git starts hooks that settings name (2.54 and later). An older git
+/// proves nothing about them, so the test says so; `CMUX_TEST_NEEDS_SETTINGS_HOOKS` makes that an
+/// error.
+fn starts_settings_hooks(scratch: &Scratch, root: &Path) -> bool {
+    git(root, &["diff", "HEAD"]);
+    let starts = scratch.marker().exists();
+    let _ = std::fs::remove_file(scratch.marker());
+    if !starts {
+        let version = git(root, &["--version"]);
+        assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{version}");
+        eprintln!("NOT PROVED: {version} starts no hook that settings name; only the settings");
+    }
+    starts
+}
+
+/// Newer git starts `hook.<name>.command` for `hook.<name>.event`, and `core.hooksPath` does not
+/// turn that off. Each name is turned off by itself: one with a `=`, one that an included file
+/// names, and one of a submodule.
+#[test]
+fn hostile_repository_settings_hooks_never_run() {
+    let scratch = Scratch::new("settings-hook");
+    let root = scratch.0.join("repository");
+    let nested = root.join("nested");
+    for at in [&root, &nested] {
+        new_repository(at);
+        std::fs::write(at.join("file.txt"), "one\n").expect("write file");
+        git(at, &["add", "."]);
+        git(at, &["commit", "--quiet", "-m", "one"]);
+    }
+    git(&root, &["-c", "advice.addEmbeddedRepo=false", "add", "nested"]);
+    git(&root, &["commit", "--quiet", "-m", "nested"]);
+    set_index_hook(&scratch, &root, ".git/config", "a=b");
+    set_index_hook(&scratch, &root, ".git/more", "in.cluded");
+    git(&root, &["config", "include.path", "more"]);
+    set_index_hook(&scratch, &nested, ".git/config", "nested");
+    for at in [&root, &nested] {
+        make_stat_dirty(&at.join("file.txt"));
+        starts_settings_hooks(&scratch, at);
+        make_stat_dirty(&at.join("file.txt"));
+    }
+
+    let opened = Repository::open(&root).expect("open");
+    let (diffed, _) = Repository::open_with_diff_settings(&root).expect("open for a fingerprint");
+    let deep = opened.with_submodule_filters().expect("blank submodule filters");
+    for (repository, names) in [
+        (&opened, &["a=b", "in.cluded"][..]),
+        (&diffed, &["a=b", "in.cluded"]),
+        (&deep, &["nested"]),
+    ] {
+        for name in names {
+            let off = (format!("hook.{name}.enabled"), "false".to_string());
+            assert!(repository.overrides.contains(&off), "{name}: {:?}", repository.overrides);
+        }
+    }
+    read_changes(&root, "uncommitted");
+    assert_no_marker(&scratch);
+    for at in [&root, &nested] {
+        make_stat_dirty(&at.join("file.txt"));
+    }
+    let bound = std::time::Duration::from_secs(30);
+    for arguments in [&["diff", "HEAD"][..], &["status", "--porcelain"]] {
+        cmux_git::unasked::read(&root, arguments, 1024 * 1024, bound).expect("read");
+        assert_no_marker(&scratch);
+    }
+}

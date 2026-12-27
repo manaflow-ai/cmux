@@ -222,6 +222,12 @@ async fn head(dir: &Path) -> Option<String> {
     (ran.ok && sha.len() >= 40 && sha.chars().all(|c| c.is_ascii_hexdigit())).then_some(sha)
 }
 
+/// The folder's changes since the commit `base`.
+pub(super) fn diff_since(dir: &Path, base: &str) -> Option<String> {
+    let diff = cmux_git::unasked::read_all(dir, &["diff", "--no-color", base], GIT_BOUND)?;
+    Some(String::from_utf8_lossy(&diff).into_owned())
+}
+
 impl Hub {
     /// A person's prompt to `session`: it opens a task (or adds to the open one) whose turn ends
     /// are reviewed. Read before the prompt runs, so the base is the folder before its edits.
@@ -282,17 +288,9 @@ impl Hub {
 
     async fn fresh_review_run(self: &Arc<Self>, session: &Arc<Session>, turn_id: &str, task: Task) {
         let Some(base) = task.base.as_deref() else { return };
-        let diff = match run(
-            &task.cwd,
-            git(&["diff", "--no-color", base]),
-            String::new(),
-            GIT_BOUND,
-        )
-        .await
-        {
-            Some(r) if r.ok => r.text,
-            _ => return,
-        };
+        let (cwd, base) = (task.cwd.clone(), base.to_owned());
+        let diff = tokio::task::spawn_blocking(move || diff_since(&cwd, &base)).await;
+        let Ok(Some(diff)) = diff else { return };
         if diff.trim().is_empty() {
             // Nothing changed yet: the task stays open for its next turn.
             return;
