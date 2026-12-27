@@ -106,6 +106,11 @@ import UIKit
         try #require(surface.agentSwitch(store)).send([])
         await settle(surface)
         #expect(sent.requests.count == 3 && sent.requests[0] == sent.requests[1] && sent.requests[1] != sent.requests[2])
+        // The chat went on since: the fork that request may have made lacks that turn.
+        store.apply(.batch(SmoothChatTests.turn(1)))
+        try #require(surface.agentSwitch(store)).send([])
+        await settle(surface)
+        #expect(sent.requests.count == 4 && sent.requests[3] != sent.requests[2])
     }
 }
 #endif

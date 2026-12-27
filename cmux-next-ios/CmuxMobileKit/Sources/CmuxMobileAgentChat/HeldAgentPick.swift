@@ -12,7 +12,8 @@ struct HeldAgentPick: Equatable {
     /// The model picked; nil for an agent that lists none, which starts on its own.
     let model: String?
     /// Names this pick's fork to the Mac: a Send repeated after a lost answer gets the same fork.
-    let request = UUID().uuidString.lowercased()
+    private(set) var request = UUID().uuidString.lowercased()
+    private var sentAt: ChatPoint?
     /// The level the chip shows and the chat goes on with; nil when the model takes none.
     var effort: String?
 
@@ -24,6 +25,19 @@ struct HeldAgentPick: Equatable {
         self.model = model == "default" ? nil : model
         self.effort = AgentNewChatChoices(harness: agent)
             .effort(AgentChatStart(harness: agent.id, model: self.model, effort: effort))
+    }
+
+    /// How far the chat was at a Send.
+    struct ChatPoint: Equatable {
+        var turns: Int
+        var running: Bool
+    }
+
+    /// A Send with the chat at `point`. Once the chat went on since the last one, the fork that one may
+    /// have made lacks what came after, so this Send asks for another.
+    mutating func sending(at point: ChatPoint) {
+        if let sentAt, sentAt != point { request = UUID().uuidString.lowercased() }
+        sentAt = point
     }
 
     var start: AgentChatStart { AgentChatStart(harness: agent.id, model: model, effort: effort) }
