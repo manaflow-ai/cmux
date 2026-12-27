@@ -261,6 +261,20 @@ async fn begin_with(
     })
 }
 
+/// How often [`kept`] tells the source that its move goes on: the source ends one that it hears
+/// nothing of for 5 minutes (`hub/transfer_watch.rs` `TRANSFER_LEASE`).
+pub(super) const BEAT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `step`, a part of the move `begun` that asks its source nothing (files that come over ssh).
+pub(super) async fn kept<T>(
+    _src: &MoveEnd<'_>,
+    _begun: &Begun,
+    _every: std::time::Duration,
+    step: impl Future<Output = T>,
+) -> T {
+    step.await
+}
+
 /// Gives the chat back on the source: the move did not happen.
 pub(super) async fn abort_move(src: &mut MoveEnd<'_>, id: &str, begun: &Begun) {
     let abort = json!({"sessionId": id, "transferId": begun.transfer_id, "epoch": begun.epoch});

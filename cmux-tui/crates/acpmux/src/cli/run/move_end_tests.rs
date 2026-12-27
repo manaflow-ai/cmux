@@ -5,7 +5,7 @@
 //! off a fleet VM did on 2026-11-23.
 
 use super::*;
-use crate::cli::run::transfer::{begin_move, finish_journaled};
+use crate::cli::run::transfer::{begin_move, finish_journaled, kept};
 use crate::rpc::{Message, RpcError};
 use base64::Engine as _;
 use std::collections::HashMap;
@@ -193,6 +193,23 @@ async fn run_move(src: &Fake, dst: &Fake, reconnect: bool, journal: &Path) -> Re
     s_end.close().await;
     d_end.close().await;
     moved
+}
+
+/// The source ends a move that it hears nothing of for its lease. Files that come over ssh can
+/// take longer.
+#[tokio::test]
+async fn a_long_step_of_a_move_tells_the_source_that_the_move_goes_on() {
+    let src = fake(State { bundle: bundle(10), ..State::default() });
+    let client = Client::connect(&src.socket).await.unwrap();
+    let mut end = MoveEnd::new("source", &client, None).with_waits(SHORT, SHORT * 5);
+    let begun = begin_move(&mut end, "chat", None, (false, false), None).await.unwrap();
+    let step = async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        "made"
+    };
+    assert_eq!(kept(&end, &begun, Duration::from_millis(100), step).await, "made");
+    let beats = src.state.lock().unwrap().counts.get("_acpmux/transfer_digest").copied();
+    assert!(beats.unwrap_or(0) >= 3, "{beats:?}");
 }
 
 fn noted(dir: &Path) -> Vec<String> {

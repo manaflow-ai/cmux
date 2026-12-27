@@ -664,6 +664,28 @@ async fn a_move_whose_client_goes_away_after_the_target_took_the_chat_commits_on
     assert_eq!(committed.len(), 1, "{committed:?}");
 }
 
+/// A client whose step takes longer than the lease (files over ssh) asks for a digest of nothing
+/// (`cli/run/transfer.rs` `kept`), and the move stays.
+#[tokio::test]
+async fn a_move_stays_past_its_lease_while_its_client_says_that_it_goes_on() {
+    let (a, mut src) = setup(PermissionPolicy::ApproveAll).await;
+    let id = busy_chat(&mut src, &[("p-a", "a")]).await;
+    let begin = src
+        .request("_acpmux/transfer_begin", json!({"sessionId": id, "interrupt": true}))
+        .await
+        .unwrap();
+    let path = begin["files"][0]["path"].clone();
+    let beat = json!({"transferId": begin["transferId"], "path": path, "length": 0});
+    src.request("_acpmux/transfer_digest", beat.clone()).await.unwrap();
+    a.set_transfer_lease(Duration::from_secs(4));
+    for _ in 0..16 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        src.request("_acpmux/transfer_digest", beat.clone()).await.unwrap();
+    }
+    let read = json!({"transferId": begin["transferId"], "path": path, "offset": 0, "limit": 1, "epoch": begin["epoch"]});
+    src.request("_acpmux/transfer_read", read).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_move_whose_client_goes_away_before_the_target_finished_is_dropped_there_and_given_back()
 {
