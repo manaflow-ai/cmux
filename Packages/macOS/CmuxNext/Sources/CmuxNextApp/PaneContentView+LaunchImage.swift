@@ -7,17 +7,14 @@ let paneLaunchImageLimit: Duration = .seconds(3)
 
 extension PaneContentView {
     /// Draws `image` under the content until the live page paints; a picture under a native row draws at `place`.
-    func showLaunchImage(_ image: NSImage, at place: CGRect? = nil, limit: Duration = paneLaunchImageLimit) {
-        showLaunchImage(image, at: place, paneSize: nil, limit: limit)
-    }
+    func showLaunchImage(_ image: NSImage, at place: CGRect? = nil, limit: Duration = paneLaunchImageLimit) { showLaunchImage(image, at: place, paneSize: nil, limit: limit) }
 
     func showLaunchImage(_ image: NSImage, at place: CGRect?, paneSize: CGSize?, limit: Duration = paneLaunchImageLimit) {
-        clearLaunchImage()
+        clearLaunchImage(); CATransaction.begin(); CATransaction.setDisableActions(true); endPaintHold()
         let view = PassThroughView(frame: contentHost.bounds) // a picture: clicks reach the pane, over it too
-        view.wantsLayer = true
-        view.autoresizingMask = [.width, .height]
+        view.wantsLayer = true; view.autoresizingMask = [.width, .height]
         AgentPagePicture.draw(image, at: place, in: view, scale: window?.backingScaleFactor ?? 2)
-        contentHost.addSubview(view, positioned: .below, relativeTo: nil)
+        contentHost.addSubview(view, positioned: .below, relativeTo: nil); CATransaction.commit()
         launchImageView = view
         launchImageSizes = AgentPaneLaunchImagePolicy.acceptedSizes(host: contentHost.bounds.size, image: image.size, pane: paneSize)
         launchImageInvokesResizeCallback = true
