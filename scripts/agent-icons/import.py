@@ -203,13 +203,13 @@ def simplify(d, tolerance, transform=None):
             x2, y2 = run[hi]
             dx = x2 - x1
             dy = y2 - y1
-            cross = x2 * y1 - y2 * x1
             norm = (dx * dx + dy * dy) ** 0.5 or 1e-9
             index = lo
             worst = -1.0
             for i in range(lo + 1, hi):
                 px, py = run[i]
-                num_d = abs(dy * px - dx * py + cross)
+                # Preserve the recursive implementation's evaluation order at tolerance boundaries.
+                num_d = abs(dy * px - dx * py + x2 * y1 - y2 * x1)
                 if num_d > worst:
                     index = i
                     worst = num_d
