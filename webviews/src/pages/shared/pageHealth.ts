@@ -137,10 +137,9 @@ export function installPageHealth(client: HealthClient, doc: Document = document
     const at = key();
     const state = JSON.stringify(captureState(doc));
     try {
-      const store = view.sessionStorage;
-      const current = store.getItem(at);
-      if (state === "{}" && current !== null) store.removeItem(at);
-      else if (state !== "{}" && current !== state) store.setItem(at, state);
+      const cur = view.sessionStorage.getItem(at);
+      if (state === "{}" && cur !== null) view.sessionStorage.removeItem(at);
+      else if (state !== "{}" && cur !== state) view.sessionStorage.setItem(at, state);
     } catch {
       // Storage may be full or off; the page keeps working, only the reload loses its place.
     }

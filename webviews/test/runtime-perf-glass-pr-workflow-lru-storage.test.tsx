@@ -6,6 +6,7 @@ import {
   resolveSessionRef,
   setSessionRefResolver,
 } from "../src/agent-session/acpmux/conversation/sessionRefs";
+import { tradeGlyph } from "../src/agent-session/acpmux/conversation/thinkingGlyphSamples";
 import { resolveThinkingLook, THINKING_GLYPH_KEY } from "../src/agent-session/acpmux/conversation/thinkingLook";
 import { prIdentityKey } from "../src/agent-session/acpmux/header/pullRequestOps";
 import { watchLaunchSettle } from "../src/agent-session/acpmux/launchSettle";
@@ -103,17 +104,21 @@ describe("zero-JSON scalar keys and WeakMap-cached choreography keys", () => {
 
     let glyphSerialized = 0;
     const glyphDoc = {
-      grid: 3,
-      phases: { idle: { frames: [[[1, 0, 0]]] } },
+      ...tradeGlyph,
       toJSON() {
         glyphSerialized += 1;
-        return { grid: 3, phases: this.phases };
+        return tradeGlyph;
       },
     };
     const first = resolveThinkingLook({ [THINKING_GLYPH_KEY]: glyphDoc });
     const second = resolveThinkingLook({ [THINKING_GLYPH_KEY]: glyphDoc });
+    expect(first.glyph).not.toBeNull();
     expect(first.glyphKey).toBe(second.glyphKey);
-    if (first.glyph) expect(glyphSerialized).toBe(1);
+    expect(glyphSerialized).toBe(1);
+    for (const bad of ["\uD800", "\uDFFF", "a\uD800b"]) {
+      expect(workflowAgentKey(bad, 0)).toBe(JSON.stringify([bad, 0]));
+    }
+    expect(workflowAgentKey(null as unknown as string, 1)).toBe(JSON.stringify([null, 1]));
   });
 });
 
