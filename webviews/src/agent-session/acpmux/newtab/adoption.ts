@@ -209,13 +209,17 @@ export function useLostSharedPart(
 }
 
 /// Two contexts draw the same screen if they differ at most in input token (per Cmd-T), the chat's start
-/// folder and the bar's places (open tabs, workspaces, actions; places events update them in place). A
-/// spare prepared with the tab's context (NewTabSparePool) gets such an adopt.
+/// folder, a split's inherited chat pick (`startAs`, applied in place when adopting a parked spare), and
+/// the bar's places (open tabs, workspaces, actions; places events update them in place). A spare prepared
+/// with the tab's context (NewTabSparePool) gets such an adopt on both Cmd-T and Cmd-D.
 export function sameNewTabScreen(a: NewTabHost | undefined, b: NewTabHost): boolean {
   if (!a) return false;
+  // Clearing or replacing an already-applied `startAs` (recycling a closed split tab at rest) still
+  // remounts so runMode, machine, and folder picks reset cleanly.
+  if (a.startAs !== undefined && !sameValue(a.startAs, b.startAs)) return false;
   // Start folder is the chat's: an adopt applies it in place (App adoptNewTab).
-  const { inputToken: _a1, omnibar: _a2, start: _a3, ...left } = a;
-  const { inputToken: _b1, omnibar: _b2, start: _b3, ...right } = b;
+  const { inputToken: _a1, omnibar: _a2, start: _a3, startAs: _a4, ...left } = a;
+  const { inputToken: _b1, omnibar: _b2, start: _b3, startAs: _b4, ...right } = b;
   return sameValue(left, right);
 }
 

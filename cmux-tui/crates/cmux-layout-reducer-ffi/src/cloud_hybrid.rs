@@ -31,9 +31,9 @@ use cmux_cloud_start_core::hybrid_show;
 use cmux_cloud_start_core::keep_count;
 use cmux_cloud_start_core::reserve_row;
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::ERR_INVALID;
+use crate::json_out::{OutputSlice, write_json, write_obj};
 
 /// Whether `operation` is one of this module's.
 pub(crate) fn handles(operation: &[u8]) -> bool {
@@ -134,14 +134,18 @@ pub(crate) fn start_of(sessions: &Path, session: &str) -> Option<hybrid_show::St
     hybrid_show::newest(&String::from_utf8_lossy(&bytes))
 }
 
-pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
-    let answer = match operation {
+pub(crate) fn respond_into(
+    operation: &[u8],
+    request: &[u8],
+    out: &mut OutputSlice<'_>,
+) -> Result<(), i32> {
+    match operation {
         // Whether a Cloud start of this account is hybrid, and why not.
         b"cloud_hybrid_enabled" => {
             let account: Account = read(request)?;
             match hybrid::enabled(&account) {
-                Ok(()) => json!({ "enabled": true }),
-                Err(off) => json!({ "enabled": false, "off": off }),
+                Ok(()) => write_obj!(out, { "enabled" => true }),
+                Err(off) => write_obj!(out, { "enabled" => false, "off" => off }),
             }
         }
         // The app's Cloud send: run its first turn here while the machine boots, or not and why
@@ -154,35 +158,34 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 .any(|name| hybrid_gui::says_off(std::env::var(name).ok().as_deref()));
             send.attach_on |=
                 hybrid_gui::says_on(std::env::var(hybrid_gui::ATTACH_ENV).ok().as_deref());
-            serde_json::to_value(hybrid_gui::decide(&send)).map_err(|_| ERR_INVALID)?
+            write_json(out, &hybrid_gui::decide(&send))
         }
         // One model call's `x-cmux-call-key` (cmux-platform#2074's dedupe).
         b"cloud_hybrid_call_key" => {
             let ask: CallKey = read(request)?;
-            json!({
-                "header": hybrid_gui::CALL_KEY_HEADER,
-                "key": hybrid_gui::call_key(&ask.chat_id, &ask.turn_id, ask.call_seq),
+            write_obj!(out, {
+                "header" => hybrid_gui::CALL_KEY_HEADER,
+                "key" => hybrid_gui::call_key(&ask.chat_id, &ask.turn_id, ask.call_seq),
             })
         }
         // One event: the next state and the effects to run, in order.
         b"cloud_hybrid_step" => {
             let step: Step = read(request)?;
-            serde_json::to_value(hybrid::step(step.state.unwrap_or_default(), step.event, step.now))
-                .map_err(|_| ERR_INVALID)?
+            write_json(out, &hybrid::step(step.state.unwrap_or_default(), step.event, step.now))
         }
         // What the session's hybrid start shows now: `{"start": {cloud, reason?, sinceMs?}}`, or
         // `{}` with no hybrid start.
         b"cloud_hybrid_start" => {
             let ask: StartAsk = read(request)?;
             match start_of(&ask.state_dir, &ask.session) {
-                Some(start) => json!({ "start": start }),
-                None => json!({}),
+                Some(start) => write_obj!(out, { "start" => start }),
+                None => write_obj!(out, {}),
             }
         }
         // One session's computer as the chat header shows it: `ComputerStatus`, snake_case.
         b"cloud_computer_status" => {
             let facts: Facts = read(request)?;
-            serde_json::to_value(computer_status::status(&facts)).map_err(|_| ERR_INVALID)?
+            write_json(out, &computer_status::status(&facts))
         }
         // The same status from the header's live facts (`computer_status::live`).
         b"cloud_computer_status_live" => {
@@ -196,15 +199,17 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 });
             }
             let facts = computer_status::live::facts(&live);
-            serde_json::to_value(computer_status::status(&facts)).map_err(|_| ERR_INVALID)?
+            write_json(out, &computer_status::status(&facts))
         }
         // One AutoSize notice added to the chat's rows: `{rows, added}`; `added` is false for a
         // wire version this build does not draw (the rows come back as they were).
         b"cloud_autosize_rows" => {
             let ask: RowsAsk = read(request)?;
             match autosize_row::row(&ask.event, ask.viewer.as_deref()) {
-                Some(next) => json!({ "rows": autosize_row::push(ask.rows, next), "added": true }),
-                None => json!({ "rows": ask.rows, "added": false }),
+                Some(next) => {
+                    write_obj!(out, { "added" => true, "rows" => autosize_row::push(ask.rows, next) })
+                }
+                None => write_obj!(out, { "added" => false, "rows" => ask.rows }),
             }
         }
         // One Cloud wire frame into the AutoSize feed: `{added, machine?}`; `added` is false for any
@@ -212,35 +217,34 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_autosize_frame" => {
             let ask: FrameAsk = read(request)?;
             match autosize().add_frame(&ask.frame, ask.team.as_deref(), ask.viewer.as_deref()) {
-                Some(machine) => json!({ "added": true, "machine": machine }),
-                None => json!({ "added": false }),
+                Some(machine) => write_obj!(out, { "added" => true, "machine" => machine }),
+                None => write_obj!(out, { "added" => false }),
             }
         }
         // A chat's AutoSize rows from the feed: `{rows}`, oldest first, empty for none.
         b"cloud_autosize_chat" => {
             let ask: ChatAsk = read(request)?;
-            json!({ "rows": autosize().rows(&ask.machine) })
+            write_obj!(out, { "rows" => autosize().rows(&ask.machine) })
         }
         // The keep-running switch's count (RFD 0135): `{plan?, kept, on, hoursUsed?}` answers the
         // plan's slots and hours, how many are kept, and what flipping this chat's switch does.
         b"cloud_hybrid_keep_count" => {
             let facts: keep_count::Facts = read(request)?;
-            serde_json::to_value(keep_count::count(&facts)).map_err(|_| ERR_INVALID)?
+            write_json(out, &keep_count::count(&facts))
         }
         // Where the chat's work should sit, simulated (cmux-cloud-start-core `balance`): the
         // measured folder, head, upload and wake answer each placement's first tool, whole copy,
         // awake hours and the pick. A read-out: it moves nothing.
         b"cloud_hybrid_balance" => {
             let facts: balance::Facts = read(request)?;
-            serde_json::to_value(balance::simulate(&facts)).map_err(|_| ERR_INVALID)?
+            write_json(out, &balance::simulate(&facts))
         }
         // Session Info's AutoCloud row (RFD 0072): `{keep, stops, index, limit, used?, over, out?}`
         // from the person's reserve setting and the daemon's `host_pressure.reserve`.
         b"cloud_hybrid_reserve_row" => {
             let facts: reserve_row::Facts = read(request)?;
-            serde_json::to_value(reserve_row::row(&facts)).map_err(|_| ERR_INVALID)?
+            write_json(out, &reserve_row::row(&facts))
         }
-        _ => return Err(ERR_INVALID),
-    };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+        _ => Err(ERR_INVALID),
+    }
 }
