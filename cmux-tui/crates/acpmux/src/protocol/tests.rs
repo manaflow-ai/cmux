@@ -43,6 +43,17 @@ fn protocol_registry_names_are_unique() {
 }
 
 #[test]
+fn the_pinned_start_is_client_local_and_uses_the_acp_start_shape() {
+    let ir = super::ir();
+    let methods = ir["methods"].as_array().unwrap();
+    let entry = |name: &str| methods.iter().find(|m| m["name"] == name).unwrap();
+    let pinned = entry("chat.inference.new");
+    assert_eq!(pinned["kind"], "client_local");
+    assert_eq!(pinned["params"], entry("session/new")["params"]);
+    assert!(pinned.get("result").is_none());
+}
+
+#[test]
 fn controls_snapshot_is_a_request_and_control_updates_are_notifications() {
     let registry = registry();
     for (name, kind) in [

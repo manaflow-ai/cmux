@@ -24,6 +24,11 @@ fn a_client_that_lists_hears_only_what_it_listed() {
 }
 
 #[test]
+fn a_relay_only_field_is_not_advertised_to_a_peer() {
+    assert!(!own().contains(&crate::protocol::params::RESERVED_INFERENCE.id));
+}
+
+#[test]
 fn this_build_lists_every_gate_it_sends() {
     let own = own();
     for id in [
