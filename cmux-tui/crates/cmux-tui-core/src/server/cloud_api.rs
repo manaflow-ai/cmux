@@ -238,6 +238,16 @@ mod calls {
     ) -> bool {
         let id = request.envelope.id.clone();
         let operation = request.envelope.operation;
+        if operation == ResourceOperation::CloudVmScpEndpoint
+            && cmux_config::managed::locked("DisableFileTransfer")
+        {
+            let error = ResourceError::operation_failed(
+                operation.wire_name(),
+                "policy.file_transfer_disabled",
+                json!({"message": "File transfer is turned off by your organization"}),
+            );
+            return send_resource_response(writer, id, operation, Err(error));
+        }
         let (call, key) = match parse(operation, &request.fields) {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
