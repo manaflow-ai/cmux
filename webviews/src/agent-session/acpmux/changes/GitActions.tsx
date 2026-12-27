@@ -166,10 +166,8 @@ function CommitForm({
   const [listedFor, setListedFor] = useState(reloadKey);
   if (listedFor !== reloadKey) {
     setListedFor(reloadKey);
-    if (withNew) {
-      setNewFiles(undefined);
-      setListChanged(false);
-    }
+    setNewFiles(undefined);
+    setListChanged(false);
   }
   useLayoutEffect(() => {
     listing.current += 1;
