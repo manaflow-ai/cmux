@@ -67,14 +67,10 @@ Packages/iOS/CmuxMobileSSH  CmuxMobileSSH
 Packages/iOS/CmuxMobileSSH  CmuxMobileSSHTests
 Packages/iOS/CmuxMobileShellModel  CmuxMobileShellModel
 Packages/iOS/CmuxMobileShellModel  CmuxMobileShellModelTests
-Packages/iOS/CmuxMobileSupport  CmuxMobileSupport
-Packages/iOS/CmuxMobileSupport  CmuxMobileSupportTests
 Packages/iOS/CmuxMobileTunnel  CmuxMobileTunnel
 Packages/iOS/CmuxMobileTunnel  CmuxMobileTunnelTests
 Packages/iOS/CmuxPushRegistration  CmuxPushRegistration
 Packages/iOS/CmuxPushRegistration  CmuxPushRegistrationTests
-Packages/iOS/CmuxTabsKit  CmuxTabsKit
-Packages/iOS/CmuxTabsKit  CmuxTabsKitTests
 Packages/macOS/CmuxNext  CmuxNextAgentPanePlacement
 Packages/macOS/CmuxNext  CmuxNextAgentPanePlacementTests
 Packages/macOS/CmuxNext  CmuxNextCLIInstall
