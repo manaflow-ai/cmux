@@ -433,11 +433,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
         const moves = full && !outside;
         if (running && moves && Math.abs(to - running.to) < 0.5) {
+          const scale = afterLayout ? readScale() : 1;
           const again = field.animate(running.keyframes, running.timing);
           if (started !== null) again.startTime = started;
           field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
           run(field, running, again);
-          if (afterLayout) holdFirstFrame(field, from / readScale());
+          if (afterLayout) holdFirstFrame(field, from / scale);
           return;
         }
         if (running) land(field);
