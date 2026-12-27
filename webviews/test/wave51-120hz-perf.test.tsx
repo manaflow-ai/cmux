@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { MOTION_EASE_OUT, MOTION_MS } from "../src/motion/scale.generated";
 import { motionToken, motionTokens, warmMotionTokens } from "../src/ui/motion/motionTokens";
 import { TextRoll } from "../src/ui/motion/TextRoll";
 import { settleReact } from "./support/domTeardown";
@@ -110,8 +111,8 @@ describe("Wave 51 — Cached motionTokens across warmNow, TextRoll, scrollers, l
         const base = realComputed(el, pseudo);
         return {
           getPropertyValue(prop: string) {
-            if (prop === "--ui-text-roll-ms") return "180ms";
-            if (prop === "--ui-text-roll-ease") return "ease-out";
+            if (prop === "--ui-text-roll-ms") return `${MOTION_MS.standard}ms`;
+            if (prop === "--ui-text-roll-ease") return MOTION_EASE_OUT;
             return base.getPropertyValue(prop);
           },
         } as unknown as CSSStyleDeclaration;
