@@ -135,3 +135,38 @@ pub(super) fn text(answer: &Value) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_filter_request_validation_and_pagination_footer() {
+        assert_eq!(
+            request(
+                "s",
+                &json!({"fromSeq": 10, "toSeq": 30, "kinds": ["user_message"], "contains": "hi", "limit": 20})
+            )
+            .unwrap(),
+            json!({"sessionId": "s", "fromSeq": 10, "toSeq": 30, "kinds": ["user_message"], "contains": "hi", "limit": 20})
+        );
+        assert_eq!(
+            request("s", &json!({"aroundSeq": 100, "window": 5})).unwrap(),
+            json!({"sessionId": "s", "aroundSeq": 100, "window": 5})
+        );
+        assert_eq!(
+            request("s", &json!({"seqs": [10, 12, 15]})).unwrap(),
+            json!({"sessionId": "s", "seqs": [10, 12, 15]})
+        );
+        assert!(request("s", &json!({"range": "s@1-5", "fromSeq": 1})).is_err());
+        assert!(request("s", &json!({"seq": 7, "kinds": ["user_message"]})).is_err());
+        assert!(request("s", &json!({"aroundSeq": 10, "fromSeq": 1})).is_err());
+        assert!(request("s", &json!({"seqs": [1], "toSeq": 5})).is_err());
+        assert!(request("s", &json!({"window": 5})).is_err());
+        assert!(request("s", &json!({"fromSeq": 20, "toSeq": 10})).is_err());
+        let paged = text(&json!({"text": "line1", "nextFromSeq": 42}));
+        assert!(paged.contains("fromSeq=42"), "{paged}");
+        let bounded = text(&json!({"text": "line1", "nextFromSeq": 42, "toSeq": 80}));
+        assert!(bounded.contains("fromSeq=42 toSeq=80"), "{bounded}");
+    }
+}

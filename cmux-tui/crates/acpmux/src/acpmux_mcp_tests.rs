@@ -1449,33 +1449,6 @@ fn chat_history_is_listed_with_its_bounds_and_builds_its_request() {
     );
     assert!(super::history::request("s", &json!({"range": range, "seq": 7})).is_err());
     assert!(super::history::request("s", &json!("x")).is_err());
-    // Batch/filter parameters pass through cleanly and reject conflicting combinations.
-    assert_eq!(
-        super::history::request(
-            "s",
-            &json!({"fromSeq": 10, "toSeq": 30, "kinds": ["user_message"], "contains": "hi", "limit": 20})
-        )
-        .unwrap(),
-        json!({"sessionId": "s", "fromSeq": 10, "toSeq": 30, "kinds": ["user_message"], "contains": "hi", "limit": 20})
-    );
-    assert_eq!(
-        super::history::request("s", &json!({"aroundSeq": 100, "window": 5})).unwrap(),
-        json!({"sessionId": "s", "aroundSeq": 100, "window": 5})
-    );
-    assert_eq!(
-        super::history::request("s", &json!({"seqs": [10, 12, 15]})).unwrap(),
-        json!({"sessionId": "s", "seqs": [10, 12, 15]})
-    );
-    assert!(super::history::request("s", &json!({"range": range, "fromSeq": 1})).is_err());
-    assert!(super::history::request("s", &json!({"seq": 7, "kinds": ["user_message"]})).is_err());
-    assert!(super::history::request("s", &json!({"aroundSeq": 10, "fromSeq": 1})).is_err());
-    assert!(super::history::request("s", &json!({"seqs": [1], "toSeq": 5})).is_err());
-    assert!(super::history::request("s", &json!({"window": 5})).is_err());
-    assert!(super::history::request("s", &json!({"fromSeq": 20, "toSeq": 10})).is_err());
-    let paged = super::history::text(&json!({"text": "line1", "nextFromSeq": 42}));
-    assert!(paged.contains("fromSeq=42"), "{paged}");
-    let bounded = super::history::text(&json!({"text": "line1", "nextFromSeq": 42, "toSeq": 80}));
-    assert!(bounded.contains("fromSeq=42 toSeq=80"), "{bounded}");
 }
 
 /// The watch tools are listed with their instruction and build the CLI's requests; a malformed
