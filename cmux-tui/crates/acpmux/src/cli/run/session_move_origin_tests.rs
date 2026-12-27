@@ -209,3 +209,26 @@ fn a_hub_moves_checkout_starts_no_program_of_the_branch() {
         let _ = std::fs::remove_dir_all(home.join("wt"));
     }
 }
+
+/// git before 2.31 takes no settings from the environment, so nothing could be turned off for it.
+#[test]
+fn a_hub_move_makes_no_checkout_with_a_git_that_is_too_old() {
+    let base = tempfile::tempdir().unwrap();
+    let bin = base.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let old = "#!/bin/sh\nunset GIT_CONFIG_COUNT\nPATH=/usr/bin:/bin exec git \"$@\"\n";
+    std::fs::write(bin.join("git"), old).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = StdCommand::new("/bin/sh")
+        .arg("-c")
+        .arg(hub_worktree_script())
+        .env("HOME", base.path())
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(7), "{said}");
+    assert!(said.contains("git is too old here"), "{said}");
+    assert!(!base.path().join("Projects").exists());
+}
