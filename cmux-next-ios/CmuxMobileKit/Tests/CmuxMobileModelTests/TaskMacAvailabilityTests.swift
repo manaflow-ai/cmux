@@ -116,6 +116,23 @@ final class RedialingBackend: WorkspaceCreationBackend {
         #expect(startsOn(creator) == Self.studio)
     }
 
+    /// The device picker follows the same rule: a picked Mac whose link redials keeps the task and
+    /// reads as ready; gone for good, it says Offline and the task goes to no other Mac.
+    @Test func aPickedMacStaysReadyThroughARedial() {
+        let (store, creator, backend, clock) = make()
+        var draft = Self.draft
+        draft.chooseMac(Self.studio)
+        func picked() -> TaskMacChoice? { creator.taskMacChoices.first { $0.id == Self.studio } }
+        backend.linkUp = []
+        setStudio(store, online: false)
+        clock.now += 5
+        #expect(picked()?.canStart == true && creator.unavailablePick(draft) == nil)
+        #expect(creator.taskMac(for: draft)?.id == Self.studio)
+        clock.now += 25
+        #expect(picked()?.unavailable == .offline(nil))
+        #expect(creator.taskMac(for: draft) == nil)
+    }
+
     /// A Mac that said it went (asleep, quit) is gone at once: no window for a word that is sure.
     @Test func aMacThatSaidItWentIsNoMacAtOnce() {
         let (store, creator, backend, _) = make()
