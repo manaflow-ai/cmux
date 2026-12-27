@@ -34,7 +34,7 @@ import Testing
 /// Which answers of the check install, and which are asked again on the next connect.
 @Suite struct RemoteAutoUpdateLedgerTests {
     @Test(arguments: [
-        (RemoteAutomaticUpdate.install("build"), "build", false), (.leftToThatMac, nil, false), (.offer, nil, false),
+        (RemoteAutomaticUpdate.install("build"), "build" as String?, false), (.leftToThatMac, nil, false), (.offer, nil, false),
         (.none, nil, true), (.unreadable, nil, true),
     ])
     func onlyAnInstallAnswerInstalls(_ update: RemoteAutomaticUpdate, _ installs: String?, _ askedAgain: Bool) {
