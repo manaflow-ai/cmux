@@ -4,11 +4,15 @@
 //! the recovery when the signal comes back, the receipts, and that no timer
 //! is armed when every part is healthy or hidden.
 
+mod before_detail;
+mod before_model;
+mod before_ops;
 mod daemon;
 mod host_reload;
 mod observer_stall;
 mod page;
 mod parts;
+mod perf_parity;
 mod scale;
 mod shared_stall;
 

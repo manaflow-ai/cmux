@@ -4,6 +4,7 @@
 // the native `pane.toast`, which has no actions.
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { NoticeQueue, ToastSpec } from "../../ui/NoticeStack";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { type Translate, translate } from "./i18n";
 import { createSettleWatch, isSettleUndoKey, settledToastText } from "./settledChats";
 import type { AcpmuxSessionEntry } from "./sessionList";
@@ -49,7 +50,7 @@ export function useHeldChats(shown: string | undefined): (entry: AcpmuxSessionEn
   return useCallback((entry) => !entry.peer && held.current.has(entry.sessionId), []);
 }
 
-const paneInFront = () => document.visibilityState !== "hidden" && document.hasFocus();
+const paneInFront = () => !isPageHidden(document) && document.hasFocus();
 
 /// One settle toast still up, newest last; `undo` only on one with Undo.
 export type ShownSettle = { id: string; undo?: () => void };

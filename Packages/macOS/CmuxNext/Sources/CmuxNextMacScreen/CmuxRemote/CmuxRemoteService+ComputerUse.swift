@@ -36,6 +36,10 @@ public final class CmuxRemoteComputerUseState {
     let actingClear: DemandTimer
     /// Now (wall clock, as the worker stamps its actions; a test passes its own).
     @ObservationIgnored var now: @Sendable () -> Date = { Date() }
+    /// Cached display names for approved bundle IDs so settings renders avoid repeated
+    /// synchronous LaunchServices and FileManager lookups on the main actor.
+    @ObservationIgnored private var appNameCache: [String: String] = [:]
+    @ObservationIgnored var appNameResolver: @Sendable (String) -> String? = CmuxRemoteComputerUseState.liveAppName
 
     nonisolated init(clock: any Clock<Duration> = ContinuousClock()) {
         actingClear = DemandTimer(owner: "computer-use.acting", clock: clock)
@@ -78,15 +82,25 @@ extension CmuxRemoteComputerUseState {
         let pid: CmuxNextSettings.JSONValue = workerPID.map { CmuxNextSettings.JSONValue.number(Double($0)) } ?? .null
         fields["worker"] = .object(["state": .string(state), "pid": pid])
         fields["approvals"] = .array(approvals.map { approval -> CmuxNextSettings.JSONValue in
-            .object(["app_id": .string(approval.appID), "name": .string(Self.appName(approval.appID)),
+            .object(["app_id": .string(approval.appID), "name": .string(appName(approval.appID)),
                      "decision": .string(approval.decision)])
         })
     }
 
-    /// An app id's display name from Launch Services, else the id.
-    private static func appName(_ appID: String) -> String {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID) else { return appID }
+    private nonisolated static let maxCachedAppNames = 128
+
+    private nonisolated static func liveAppName(_ appID: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appID) else { return nil }
         return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    /// An app id's display name from Launch Services (cached once resolved), else the id.
+    func appName(_ appID: String) -> String {
+        if let cached = appNameCache[appID] { return cached }
+        guard let resolved = appNameResolver(appID) else { return appID }
+        if appNameCache.count >= Self.maxCachedAppNames { appNameCache.removeAll(keepingCapacity: true) }
+        appNameCache[appID] = resolved
+        return resolved
     }
 }
 

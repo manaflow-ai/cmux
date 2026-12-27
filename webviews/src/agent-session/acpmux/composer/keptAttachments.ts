@@ -3,6 +3,8 @@ import type { ComposerAttachment } from "../attachments";
 import { appendAttachments } from "./attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { holdSwapReveal } from "../../../pages/shared/swapHandoff";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { sameJson } from "../sameJson";
 
 /// Where the host keeps each chat's unsent chips (AgentPaneDraftAttachments.swift), so reopening
@@ -433,14 +435,11 @@ export function useKeptAttachments(
   // sends it now: the web page may be gone before React unmounts anything.
   useEffect(() => {
     const away = () => flushNow.current();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") flushNow.current();
-    };
     window.addEventListener("pagehide", away);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && flushNow.current());
     return () => {
       window.removeEventListener("pagehide", away);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
       flushNow.current();
     };
   }, []);

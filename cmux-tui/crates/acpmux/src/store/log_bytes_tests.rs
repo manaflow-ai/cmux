@@ -354,3 +354,40 @@ fn the_grow_hook_is_called_at_every_mark_of_the_whole_log() {
         );
     }
 }
+
+#[test]
+fn forget_evicted_releases_per_session_log_and_segment_caches() {
+    use std::sync::atomic::Ordering;
+    let (_home, store, _) = Home::chat("evict-a", 80, 1 << 20);
+    crate::god_fixture::append_log(&store, "evict-b", 40, 1 << 20).unwrap();
+
+    // Populate segment_table, segment_starts, kind_lines/kind_heads, and write_if_changed.
+    let segs_a = store.segments("evict-a").unwrap();
+    let segs_b = store.segments("evict-b").unwrap();
+    assert!(!segs_a.is_empty() && !segs_b.is_empty());
+    let _ = store.segment_starts.first_seq("evict-a", segs_a[0].0, &segs_a[0].1).unwrap();
+    let _ = store.segment_starts.first_seq("evict-b", segs_b[0].0, &segs_b[0].1).unwrap();
+    store.scan_kinds("evict-a", &["user_message", "turn_result"], &mut |_| true).unwrap();
+    store.scan_kinds("evict-b", &["user_message", "turn_result"], &mut |_| true).unwrap();
+
+    let reads_before = store.segment_starts.reads.load(Ordering::Relaxed);
+    // Cache hit before eviction: first_seq does not re-read from disk.
+    let _ = store.segment_starts.first_seq("evict-a", segs_a[0].0, &segs_a[0].1).unwrap();
+    let _ = store.segment_starts.first_seq("evict-b", segs_b[0].0, &segs_b[0].1).unwrap();
+    assert_eq!(store.segment_starts.reads.load(Ordering::Relaxed), reads_before);
+
+    // Evict evict-a: its log/segment caches are dropped while evict-b stays warm.
+    Store::forget_evicted(&store, "evict-a");
+    let _ = store.segment_starts.first_seq("evict-b", segs_b[0].0, &segs_b[0].1).unwrap();
+    assert_eq!(
+        store.segment_starts.reads.load(Ordering::Relaxed),
+        reads_before,
+        "evicting evict-a must leave evict-b cached"
+    );
+    let _ = store.segment_starts.first_seq("evict-a", segs_a[0].0, &segs_a[0].1).unwrap();
+    assert_eq!(
+        store.segment_starts.reads.load(Ordering::Relaxed),
+        reads_before + 1,
+        "evicting evict-a must drop its segment_starts entry"
+    );
+}

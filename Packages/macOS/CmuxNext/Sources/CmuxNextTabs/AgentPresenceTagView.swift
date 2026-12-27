@@ -90,10 +90,13 @@ public final class AgentPresenceTagView: NSView {
             let scale = window?.backingScaleFactor ?? 2
             glyph.contentsScale = scale
             glyph.contents = presence.drive.flatMap { drive in
-                let config = NSImage.SymbolConfiguration(pointSize: Self.glyphSide, weight: .semibold)
-                    .applying(NSImage.SymbolConfiguration(paletteColors: [agent.ink]))
-                return NSImage(systemSymbolName: drive.symbol, accessibilityDescription: nil)?
-                    .withSymbolConfiguration(config)?.layerContents(forContentsScale: scale)
+                TabSymbolCache.shared.layerContents(
+                    named: drive.symbol,
+                    tint: agent.ink,
+                    pointSize: Self.glyphSide,
+                    weight: .semibold,
+                    scale: scale
+                )
             }
         }
     }

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import Security
 
@@ -61,6 +62,6 @@ nonisolated extension RemoteLayerCode {
     /// A code directory hash, in hex; nil for none.
     static func hex(_ data: Data?) -> String? {
         guard let data, !data.isEmpty else { return nil }
-        return data.map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(data)
     }
 }

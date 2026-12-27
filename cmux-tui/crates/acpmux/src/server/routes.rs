@@ -8,8 +8,11 @@
 //! secrets, so all five require a proved-person connection (`conn.is_person()`,
 //! checked by `check_access`), and `add`/`edit`/`remove`/`restore` additionally
 //! require the unix socket (`Origin::Local`). The local app may read (`list`,
-//! `show`) and pick a route (`default.set`, `chat/route.set`). Web and peer
-//! may call none of them.
+//! `show`) and pick a route (`default.set`, `chat/route.set`). An owner peer
+//! (`vm_boundary::owner`, non-agent) may list a specific session's routes
+//! (`list` with `sessionId`) and switch a chat's route (`chat/route.set`).
+//! Web guests, paired devices, non-owner peers, and autonomous agents may call
+//! none of them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -267,16 +270,42 @@ pub(super) fn check_access(m: &str, conn: &super::Conn, params: &Value) -> Resul
     Err(conn.person_only(what))
 }
 
+/// Whether `conn` may list or switch a peer/Cloud V3 chat's account routes
+/// (`capabilities::PEER_ACCOUNT_SWITCH`): strictly the owner's own local socket, local app, or
+/// owner-authenticated peer daemon (`vm_boundary::owner`), never a Web guest, paired device,
+/// non-owner teammate/peer, or an autonomous agent session.
+pub(super) fn peer_switch_allowed(conn: &super::Conn, params: &Value) -> bool {
+    if conn.caller().is_some() || conn.agent_side() {
+        return false;
+    }
+    let control = super::remote_guard::control_of(conn.origin, conn.auth, params);
+    crate::hub::vm_boundary::owner(conn.auth, control, params)
+}
+
+pub(super) fn route_origin_refused() -> RpcError {
+    RpcError::invalid_params(
+        "routes are changed only from the local app, the unix socket, or the owner's own peer daemon, never from a remote WebSocket connection, a non-owner peer, or an agent",
+    )
+    .with_data(json!({"reason": "route.origin_refused"}))
+}
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
-    origin: Origin,
+    conn: &super::Conn,
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    if origin.web_class() {
-        return Err(RpcError::invalid_params(
-            "routes are changed only from the local app or the unix socket, never from a remote WebSocket connection or a peer",
-        ));
+    let origin = conn.origin;
+    if origin == Origin::Web {
+        return Err(route_origin_refused());
+    }
+    if origin == Origin::Peer {
+        let session_list = m == method::MUX_ROUTE_LIST
+            && params.get("sessionId").and_then(Value::as_str).is_some_and(|v| !v.is_empty());
+        let allowed_method = session_list || m == method::MUX_CHAT_ROUTE_SET;
+        if !allowed_method || !peer_switch_allowed(conn, params) {
+            return Err(route_origin_refused());
+        }
     }
     let writes = matches!(
         m,

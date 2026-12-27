@@ -71,7 +71,19 @@ impl Hub {
             self.subsessions.note_status(&link.started_by, &meta.id, meta.status);
         }
         let cut_off = fork_start::close_cut_off(&mut meta);
+        let updated_at = meta.updated_at;
         let session = self.make_session(meta);
+        if deferred
+            && !hosted
+            && updated_at > 0
+            && let Some(after) = self.evicted.after()
+            && crate::store::now_ms().saturating_sub(updated_at)
+                >= u64::try_from(after.as_millis()).unwrap_or(u64::MAX)
+        {
+            // Already past the idle eviction window on disk: allow eviction as soon as
+            // startup log recovery finishes instead of pinning every stored session for `after`.
+            session.last_active.store(0, Ordering::SeqCst);
+        }
         if let Some(meta) = saved_meta {
             session.meta_writer.note_saved(&meta, self.store.digest(&meta));
         }
@@ -482,7 +494,7 @@ impl Hub {
             inbox_loaded: AtomicBool::new(false),
             inbox_load: FastMutex::new(()),
             hub_ref: std::sync::OnceLock::new(),
-            last_active: AtomicU64::new(self.clock_now()),
+            last_active: AtomicU64::new(self.clock_now().max(1)),
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),

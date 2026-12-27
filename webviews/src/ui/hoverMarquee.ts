@@ -10,6 +10,7 @@
 // needs no inner element. Same clock as the tabs: after 0.6 s at rest it scrolls at 40 px/s until its
 // last glyph meets its end, holds 1.2 s, and comes back; leaving springs it back from where it is.
 // Reduce Motion or the agent motion policy `off` never starts one. A label that fits never moves.
+import { prefersReducedMotion } from "./mediaQuery";
 import { observeRootAttributes } from "./rootAttributeObserver";
 import { useEffect, type RefObject } from "react";
 import { MOTION_SPRINGS, springCurve } from "../files-panel-motion";
@@ -19,8 +20,7 @@ import "./hoverMarquee.css";
 /** Ambient: never holds a gallery step (gallery/frame/experimentRunner.ts), as the tree's marquee. */
 export const HOVER_MARQUEE_ID = "cmux-ambient:marquee";
 
-const reducedMotion = (doc: Document) =>
-  doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = (doc: Document) => prefersReducedMotion(doc.defaultView);
 const motionOff = (doc: Document) => doc.documentElement.dataset.agentMotion === "off";
 
 /** How far `line`'s words run past its box, in px (0 when they fit). */

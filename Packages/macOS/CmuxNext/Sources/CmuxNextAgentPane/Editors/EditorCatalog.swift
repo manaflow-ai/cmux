@@ -10,12 +10,26 @@ public import CmuxNextWindowRules
     func open(_ urls: [URL], withApplicationAt app: URL)
 }
 
-/// This Mac's apps, through `NSWorkspace`.
+/// This Mac's apps, through `NSWorkspace`, with a bounded stale-while-revalidate LaunchServices
+/// cache so repeated menu/palette opens do not block the main actor resolving ~25 editor bundle IDs.
 @MainActor public final class WorkspaceEditorApplications: EditorApplications {
     private let workspace: NSWorkspace
-    public init(workspace: NSWorkspace = .shared) { self.workspace = workspace }
+    private let bundleCache: LaunchServicesBundleURLCache?
 
-    public func applicationURL(bundleID: String) -> URL? { workspace.urlForApplication(withBundleIdentifier: bundleID) }
+    public init(workspace: NSWorkspace = .shared) {
+        self.workspace = workspace
+        self.bundleCache = workspace === NSWorkspace.shared ? LaunchServicesBundleURLCache() : nil
+    }
+
+    init(bundleCache: LaunchServicesBundleURLCache, workspace: NSWorkspace = .shared) {
+        self.workspace = workspace
+        self.bundleCache = bundleCache
+    }
+
+    public func applicationURL(bundleID: String) -> URL? {
+        if let bundleCache { return bundleCache.url(for: bundleID) }
+        return workspace.urlForApplication(withBundleIdentifier: bundleID)
+    }
 
     public func open(_ urls: [URL], withApplicationAt app: URL) {
         workspace.openInBackground(urls, withApplicationAt: app)

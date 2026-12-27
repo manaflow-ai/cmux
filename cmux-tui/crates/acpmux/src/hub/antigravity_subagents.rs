@@ -547,20 +547,8 @@ impl Hub {
     pub(in crate::hub) async fn antigravity_homes_for(&self, session: &Session) -> Vec<PathBuf> {
         let mut homes = Vec::with_capacity(2);
         let meta = session.meta();
-        let resolved = {
-            let cfg = self.config.read().await;
-            super::super::resolve::session_profile_for_meta(&cfg, &meta)
-                .ok()
-                .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
-        };
-        let spawned_home = if let Some((profile, defaults)) = resolved {
-            self.read_profile_for(&meta, &profile, &defaults.env)
-                .await
-                .ok()
-                .and_then(|spawned| env_antigravity_home(&spawned.env))
-        } else {
-            None
-        };
+        let spawned_home =
+            self.launch_env(&meta).await.and_then(|(_, env)| env_antigravity_home(&env));
         if let Some(isolated) = spawned_home.or_else(|| env_antigravity_home(&meta.session_env)) {
             homes.push(isolated);
         }

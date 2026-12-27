@@ -19,7 +19,7 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::Message;
-use acpmux::server::{Origin, serve_connection_with};
+use acpmux::server::{ConnAuth, Origin, serve_connection_authed, serve_connection_with};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
@@ -341,15 +341,70 @@ notes = "The work account"
         "the original chat keeps its active route after the unavailable switch",
     );
 
-    // A remote device or a peer never picks a chat's route: the chat keeps its own.
-    for origin in [Origin::Web, Origin::Peer] {
-        let mut remote = client(&hub, origin);
+    // A Web guest, paired device, non-owner peer, or autonomous agent never lists or picks a
+    // chat's route: the chat keeps its own.
+    let authed = |origin: Origin, auth: ConnAuth| {
+        let (in_tx, in_rx) = mpsc::channel(64);
+        let (out_tx, out_rx) = mpsc::channel(4096);
+        tokio::spawn(serve_connection_authed(hub.clone(), in_rx, out_tx, origin, auth));
+        Client(in_tx, out_rx, 0)
+    };
+    for (origin, auth, via) in [
+        (Origin::Web, ConnAuth::ListenerToken, None),
+        (Origin::Peer, ConnAuth::MeshControl, None),
+        (Origin::Peer, ConnAuth::PeerToken, Some("web")),
+        (Origin::Peer, ConnAuth::PeerToken, Some("device")),
+    ] {
+        let mut remote = authed(origin, auth);
         remote
             .ok("initialize", json!({"protocolVersion": 1, "clientInfo": {"name": "remote"}}))
             .await;
-        let set = json!({"sessionId": id, "routeId": "proxy-a", "when": "after-turn"});
+        let mut set = json!({"sessionId": id, "routeId": "proxy-a", "when": "after-turn"});
+        let mut list = json!({"sessionId": id});
+        if let Some(v) = via {
+            set["_meta"] = json!({"acpmux": {"via": v}});
+            list["_meta"] = json!({"acpmux": {"via": v}});
+        }
         remote.err("_acpmux/chat/route.set", set).await;
+        remote.err("_acpmux/route/list", list).await;
     }
+    // An owner peer (`vm_boundary::owner`, non-agent) is still refused global route listing,
+    // defaults, and mutations, but may list this session's routes and switch this chat's route.
+    let mut owner_peer = authed(Origin::Peer, ConnAuth::PeerToken);
+    owner_peer
+        .ok("initialize", json!({"protocolVersion": 1, "clientInfo": {"name": "owner-peer"}}))
+        .await;
+    owner_peer.err("_acpmux/route/list", json!({})).await;
+    owner_peer.err("_acpmux/route/show", json!({"id": "proxy-a"})).await;
+    owner_peer
+        .err("_acpmux/route/default.set", json!({"scope": "family:claude", "routeId": "proxy-a"}))
+        .await;
+    let peer_listed = owner_peer.ok("_acpmux/route/list", json!({"sessionId": id})).await;
+    assert_eq!(
+        peer_listed["active"],
+        json!({"routeId": "proxy-b", "scope": "chat"}),
+        "{peer_listed}"
+    );
+    owner_peer
+        .ok(
+            "_acpmux/chat/route.set",
+            json!({"sessionId": id, "routeId": "proxy-a", "when": "after-turn"}),
+        )
+        .await;
+    assert_eq!(
+        local.env_of(&id, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"
+    );
+    owner_peer
+        .ok(
+            "_acpmux/chat/route.set",
+            json!({"sessionId": id, "routeId": "proxy-b", "when": "after-turn"}),
+        )
+        .await;
+    assert_eq!(
+        local.env_of(&id, "ANTHROPIC_BASE_URL").await,
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:9/b"
+    );
     let kept = local.ok("_acpmux/route/list", json!({"sessionId": id})).await;
     assert_eq!(kept["active"], json!({"routeId": "proxy-b", "scope": "chat"}), "{kept}");
 

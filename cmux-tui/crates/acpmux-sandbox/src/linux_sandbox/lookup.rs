@@ -86,12 +86,25 @@ pub fn classify(
 
 /// Verify the filesystem mounted at a held directory fd. The fd is borrowed
 /// only for these bounded fstatfs/ioctl calls; no path is reconstructed here.
-pub fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
-    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstatfs(fd.as_raw_fd(), &mut fs) } < 0 {
-        return Err(format!("fstatfs failed for directory: errno {}", errno()));
+/// Convert a Linux `statfs::f_type` field into a `u64` magic number without
+/// unchecked sign-loss casts across 32/64-bit targets.
+#[inline]
+#[allow(clippy::useless_conversion)]
+pub(crate) fn fs_magic(f_type: impl Into<i64>) -> u64 {
+    f_type.into().cast_unsigned()
+}
+
+/// Verify the filesystem mounted at a held directory fd using an already-read
+/// `fstatfs` magic value, avoiding a duplicate `fstatfs(2)` syscall in the
+/// supervisor's component-walk loop and skipping `openat(".")` + `ioctl` on
+/// filesystems whose lookup semantics depend only on `magic`.
+pub(crate) fn verify_dir_with_magic(fd: BorrowedFd<'_>, magic: u64) -> Result<(), String> {
+    match magic {
+        BTRFS_MAGIC => return Ok(()),
+        OVERLAY_MAGIC | ZFS_MAGIC => return classify(magic, Err(libc::ENOTTY), Err(libc::ENOTTY)),
+        EXT_MAGIC | TMPFS_MAGIC | F2FS_MAGIC | BCACHEFS_MAGIC | XFS_MAGIC => {}
+        _ => return classify(magic, Err(libc::ENOTTY), Err(libc::ENOTTY)),
     }
-    let magic = fs.f_type as u64;
     // O_PATH is enough for fstatfs, but inode and XFS ioctls need a readable
     // directory description. Reopen the same held object without following a
     // mutable child name.
@@ -107,15 +120,9 @@ pub fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
     }
     let readable = unsafe { OwnedFd::from_raw_fd(readable) };
     let readable_fd = readable.as_raw_fd();
-    let mut bits: c_long = 0;
-    let flags = if unsafe { libc::ioctl(readable_fd, libc::FS_IOC_GETFLAGS as _, &mut bits) } < 0 {
-        Err(errno())
-    } else {
-        Ok(bits)
-    };
-    let geometry = if magic == XFS_MAGIC {
+    if magic == XFS_MAGIC {
         let mut geom = XfsFsopGeomV1::default();
-        if unsafe {
+        let geometry = if unsafe {
             libc::ioctl(
                 readable_fd,
                 XFS_IOC_FSGEOMETRY_V1 as _,
@@ -126,11 +133,24 @@ pub fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
             Err(errno())
         } else {
             Ok(geom.flags)
-        }
+        };
+        return classify(magic, Err(libc::ENOTTY), geometry);
+    }
+    let mut bits: c_long = 0;
+    let flags = if unsafe { libc::ioctl(readable_fd, libc::FS_IOC_GETFLAGS as _, &mut bits) } < 0 {
+        Err(errno())
     } else {
-        Err(libc::ENOTTY)
+        Ok(bits)
     };
-    classify(magic, flags, geometry)
+    classify(magic, flags, Err(libc::ENOTTY))
+}
+
+pub fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatfs(fd.as_raw_fd(), &mut fs) } < 0 {
+        return Err(format!("fstatfs failed for directory: errno {}", errno()));
+    }
+    verify_dir_with_magic(fd, fs_magic(fs.f_type))
 }
 
 /// The classifier tests use finite tables; the real checks cover tmpfs and

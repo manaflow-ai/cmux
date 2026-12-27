@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+import CmuxNextAgentGit
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation

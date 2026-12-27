@@ -1,5 +1,6 @@
 import { sameJson } from "./sameJson";
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden, startVisibleInterval } from "../../ui/visibleInterval";
 import { loginTerminal } from "./loginTerminal";
 import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
@@ -755,6 +756,7 @@ import {
 } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { buildPeerChatAccounts, canSwitchPeerChatAccounts } from "./peerAccountSwitch";
 import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
@@ -2209,7 +2211,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const healthRechecked = useRef(0);
   useEffect(() => {
     const recheck = () => {
-      if (document.visibilityState === "hidden") return;
+      if (isPageHidden(document)) return;
       if (healthStale.current) {
         healthStale.current = false;
         lastAuthFocusRecheck.current = Date.now();
@@ -2223,10 +2225,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       recheckAuth();
     };
     window.addEventListener("focus", recheck);
-    document.addEventListener("visibilitychange", recheck);
+    const stopVisibility = subscribePageVisibilityWake(recheck);
     return () => {
       window.removeEventListener("focus", recheck);
-      document.removeEventListener("visibilitychange", recheck);
+      stopVisibility();
     };
   }, [recheckAuth]);
   useEffect(() => {
@@ -2577,8 +2579,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.isWorking ||
     (snapshot.summary?.turnCount ?? 0) > 0 ||
     snapshot.rows.some((row) => row.kind !== "sessionStart");
-  // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
-  // connections), read when the menu opens.
+  // The composer's Account menu: local chats use this Mac's acpmux routes; owner-connected peer /
+  // Cloud V3 chats use a scoped handle that only lists and switches routes on that peer machine.
+  const peerAccountsAllowed = canSwitchPeerChatAccounts({
+    connected,
+    healthLocal,
+    origin: snapshot.origin,
+    sessionId: snapshot.sessionId,
+    summary: snapshot.summary,
+    peerConnected: snapshot.peerConnected,
+    daemonSupportsPeerAccountSwitch: snapshot.canSwitchPeerAccount === true,
+  });
   const chatAccounts = useMemo<ChatAccounts | undefined>(
     () =>
       connected && healthLocal
@@ -2631,8 +2642,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               );
             },
           }
-        : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
+        : peerAccountsAllowed
+          ? buildPeerChatAccounts({
+              routes: (sessionId) => {
+                const client = directClient.current;
+                if (!client) throw new Error("acpmux.notConnected");
+                return client.routes(sessionId);
+              },
+              set: switchRoute,
+            })
+          : undefined,
+    [connected, healthLocal, peerAccountsAllowed, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -3336,16 +3356,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useLayoutEffect(() => {
     const stores = [hoverStore.current!, subsessionStore.current!];
     const sync = () => {
-      const hidden = document.visibilityState === "hidden";
+      const hidden = isPageHidden(document);
       for (const store of stores) {
         if (hidden) store.release();
         else store.restore();
       }
     };
     sync();
-    document.addEventListener("visibilitychange", sync);
+    const stopVisibility = subscribePageVisibilityWake(sync);
     return () => {
-      document.removeEventListener("visibilitychange", sync);
+      stopVisibility();
       for (const store of stores) store.restore();
     };
   }, []);
@@ -3830,8 +3850,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // while leaving auto-opened subagent history and Thinking/Verbose view toggles intact.
   const foldsHiddenAtRef = useRef<number | undefined>(undefined);
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden) {
+    return subscribePageVisibilityWake(() => {
+      if (isPageHidden(document)) {
         foldsHiddenAtRef.current = Date.now();
         return;
       }
@@ -3840,9 +3860,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (leftAt !== undefined && Date.now() - leftAt >= FOLD_AWAY_RESET_MS) {
         setExpanded((current) => (current.size ? new Set() : current));
       }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    });
   }, []);
   // A page rebuilt after a hidden release restores its chat's folds (wake `folds`).
   const [wokenFolds, setWokenFolds] = useState<{ session: string; folds: PaneFolds } | undefined>(undefined);
@@ -5686,16 +5704,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudV2DraftKey =
     cloudV2On(catalog) && cloudV2DraftTarget.current ? cloudV2PrewarmValue(cloudV2DraftTarget.current) : "";
   useEffect(() => {
-    if (!cloudV2DraftKey || document.visibilityState !== "visible") return;
+    if (!cloudV2DraftKey || isPageHidden(document)) return;
     cloudV2Prewarm.opened(cloudV2DraftTarget.current);
   }, [cloudV2DraftKey, cloudV2Prewarm, newTabGeneration, newTabAdoptions]);
   useEffect(() => {
     if (!cloudV2DraftKey) return;
-    const shown = () => {
-      if (document.visibilityState === "visible") cloudV2Prewarm.opened(cloudV2DraftTarget.current);
-    };
-    document.addEventListener("visibilitychange", shown);
-    return () => document.removeEventListener("visibilitychange", shown);
+    return subscribePageVisibilityWake(() => {
+      if (!isPageHidden(document)) cloudV2Prewarm.opened(cloudV2DraftTarget.current);
+    });
   }, [cloudV2DraftKey, cloudV2Prewarm]);
   const cloudPickedNotOffered = cloudPicked && !cloudOffered;
   /// New Tab Run as rows (sandboxRun.ts newTabRunModeRows): Cloud stays this chat's pick once an agent pick opened
@@ -5866,15 +5882,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!cloudV2Picked) return;
     void refreshCloudEnvironments(postNative, 10_000);
-    const onFocus = () => void refreshCloudEnvironments(postNative, 0);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void refreshCloudEnvironments(postNative, 0);
+    const onVisible = () => {
+      if (!isPageHidden(document)) void refreshCloudEnvironments(postNative, 0);
     };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onVisible);
+    const stopVisibility = subscribePageVisibilityWake(onVisible);
     return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onVisible);
+      stopVisibility();
     };
   }, [cloudV2Picked]);
   const directProjectsRef = useRef<Project[]>(NO_PROJECTS);

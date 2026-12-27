@@ -108,7 +108,7 @@ public nonisolated final class AcpmuxMacApprover: Sendable {
             case .enclave(let service): signer = Self.enclaveKey(service: service)
             }
             guard let signer, let point = try? signer.publicKey.x963Representation else { return nil }
-            let digest = SHA256.hash(data: point).prefix(8).map { String(format: "%02x", $0) }.joined()
+            let digest = HexEncoding.lowercase(SHA256.hash(data: point).prefix(8))
             let key = Key(signer: signer, id: "mac-" + digest, publicKey: Self.hex(point))
             state.key = key
             return key
@@ -155,7 +155,7 @@ public nonisolated final class AcpmuxMacApprover: Sendable {
         return out
     }
 
-    private static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+    private static func hex(_ data: Data) -> String { HexEncoding.lowercase(data) }
 
     /// The Secure Enclave key under `service`, made and stored on first use; nil without an
     /// enclave or when the Keychain cannot read or store it (then there is no key, and the next use

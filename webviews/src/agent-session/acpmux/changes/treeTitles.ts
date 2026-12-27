@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // Long names in the changes tree and the diff tab's files tree: clipped at the right edge with a fade (no ellipsis, no middle
 // truncation that keeps the extension), the +N -M counts always whole, and on hover or keyboard
@@ -56,7 +57,7 @@ export const TREE_TITLE_CSS = /* css */ `
 /** The marquee is ambient: it never holds a gallery step (gallery/frame/experimentRunner.ts). */
 const MARQUEE_ID = "cmux-ambient:marquee";
 
-const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = () => prefersReducedMotion();
 
 /** Fades and scrolls the clipped names of the tree inside `container`. Returns the cleanup. */
 export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: number }): () => void {

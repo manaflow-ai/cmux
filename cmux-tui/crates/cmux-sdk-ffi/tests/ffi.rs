@@ -2,7 +2,6 @@
 //! key, an older command line and its refusal, and a stream read to its
 //! cancel. Each test checks the exact request the daemon saw and the JSON
 //! the app gets back.
-#![cfg(unix)]
 
 use cmux_sdk_ffi::{
     CMUX_SDK_ERR_INVALID, CMUX_SDK_ERR_IO, CMUX_SDK_ERR_NULL, CMUX_SDK_KIND_MUTATION,

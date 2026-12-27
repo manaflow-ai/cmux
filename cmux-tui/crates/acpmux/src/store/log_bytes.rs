@@ -255,6 +255,18 @@ impl LocalStore {
         self.lock_writers().stamps.remove(id);
     }
 
+    /// Drops chat `id`'s read-through log/segment caches when evicted or deleted.
+    pub(super) fn forget_log_caches(&self, id: &str) {
+        self.kind_heads.forget(id);
+        self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
+        self.turn_index.forget(id);
+        self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
+        self.segment_table.forget(id);
+        write_if_changed::forget_session_dir(&self.dir(id));
+    }
+
     /// `Store::log_stamp`.
     pub(super) fn read_stamp(&self, id: &str) -> Result<u64> {
         let mut writers = self.lock_writers();

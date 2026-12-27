@@ -1461,8 +1461,13 @@ async fn fork_session(
     // owner's own daemon's is this machine's (`remote_guard::owner_control`).
     let remote_switch = conn.origin.web_class()
         && !super::remote_guard::owner_control(conn.origin, conn.auth, &params);
-    let retarget =
-        super::fork_through::retarget_for(&params, conn.origin, remote_switch, conn.is_person())?;
+    let retarget = super::fork_through::retarget_for(
+        &params,
+        conn.origin,
+        remote_switch,
+        conn.is_person(),
+        super::routes::peer_switch_allowed(conn, &params),
+    )?;
     let switched = retarget.is_some();
     // A subagent's own conversation, a model, a mode (`hub/fork_subagent.rs`). The mode
     // pick is the person's own on this Mac: one that does not ask widens a narrow policy
@@ -3023,7 +3028,7 @@ async fn dispatch_method(
         | method::MUX_ROUTE_DEFAULT_SET
         | method::MUX_CHAT_ROUTE_SET => {
             super::routes::check_access(m, conn, &params)?;
-            let reply = heap(|| super::routes::handle(hub, conn.origin, m, &params)).await;
+            let reply = heap(|| super::routes::handle(hub, conn, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);
             }

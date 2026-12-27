@@ -33,7 +33,7 @@ public struct HandPresenceKeyStore: Sendable {
     public init(directory: URL) { self.directory = directory }
 
     func file(for user: String) -> URL {
-        let digest = SHA256.hash(data: Data(user.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(user.utf8)).prefix(8))
         return directory.appendingPathComponent("hand-presence-key-\(digest).json")
     }
 
