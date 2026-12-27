@@ -58,7 +58,8 @@ import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import type { QueueReturns } from "./composerRestore";
-import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
+import type { ComposerQueueHandle } from "./ComposerQueue";
+import { LazyComposerQueue } from "./LazyComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
@@ -3663,7 +3664,7 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
-      <ComposerQueue
+      <LazyComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
         chat={snapshot.summary?.sessionId || sessionId}
