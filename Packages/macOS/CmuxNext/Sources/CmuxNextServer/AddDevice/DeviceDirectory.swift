@@ -34,6 +34,8 @@ public final class DeviceDirectory {
     @ObservationIgnored public private(set) var peerChangePending = false
     /// The last read a peer link change started (``refreshForPeerChange()``); tests wait on it.
     @ObservationIgnored private(set) var peerRead: Task<Void, Never>?
+    /// One on-demand device read started by ``warmDevicesIfNeeded()``, cleared on completion.
+    @ObservationIgnored private var warmRead: Task<Void, Never>?
     /// Pending from a peer-change read's start for ``peerReadEvery``: changes then wait for one trailing read.
     @ObservationIgnored private let peerReadWindow: DemandTimer
     /// A peer changed after the window's read started, so the window's end reads again.
@@ -141,6 +143,17 @@ public final class DeviceDirectory {
             self.listing = listing
         }
         return listing
+    }
+
+    /// Starts one on-demand device read when no listing is loaded yet (or a peer changed while unobserved),
+    /// even when Settings is closed, so `@Observable` watchers (Session Info move targets) update on completion.
+    public func warmDevicesIfNeeded() {
+        guard listing == nil || peerChangePending, !reading, warmRead == nil else { return }
+        // task-owner: one on-demand device read, held in `warmRead` and cleared on completion.
+        warmRead = Task { [weak self] in
+            defer { self?.warmRead = nil }
+            _ = await self?.readDevicesIfNeeded()
+        }
     }
 
     /// Reads `cmux device list` alone when no listing has been loaded yet or a peer changed while unobserved.

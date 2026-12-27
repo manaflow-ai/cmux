@@ -343,7 +343,7 @@ class Op:
 
 _ARM = re.compile(r'\bb"(window_\w+)"\s*=>')
 _ARM_REQUEST = re.compile(r"let\s+\w+\s*:\s*([\w:]+)\s*=\s*read\(request\)|read::<([\w:]+)>\(request\)")
-_ARM_FACTS = re.compile(r"^\s*value\(&?([\w:]+)::(\w+)\(&?read\(request\)\?\)\)\?\s*,?\s*$", re.S)
+_ARM_FACTS = re.compile(r"^\s*\{?\s*(?:value\(|write_json\(\s*out,\s*)&?([\w:]+)::(\w+)\(&?read\(request\)\?\),?\s*\)\??\s*,?\s*\}?\s*,?\s*$", re.S)
 
 
 def read_ops(paths: list[Path]) -> dict[str, Op]:
