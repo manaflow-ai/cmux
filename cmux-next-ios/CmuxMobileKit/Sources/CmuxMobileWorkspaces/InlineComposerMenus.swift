@@ -29,6 +29,9 @@ private let theme = CmuxMobileTheme.standard
     let chooseMac = MenuActions<String>()
     let chooseFolder = MenuActions<String>()
     let browse = MenuActions<Void>()
+    /// The bottom row's menus' build counters' prefix (DEBUG, `MenuBuildProbe`): one composer's, so a
+    /// test counts its own.
+    var probe = "inline"
 }
 
 // MARK: The bottom row: attach, model, effort
@@ -63,18 +66,42 @@ struct InlineComposerMenusModel: Equatable {
     /// Each agent's start model's name: its row's subtitle.
     var startModels: [String: String]
     var effort: Effort?
+
+    /// One reading, in an object `Kept` hands out again while the readings are equal.
+    final class Reading: Sendable {
+        let model: InlineComposerMenusModel
+        init(_ model: InlineComposerMenusModel) { self.model = model }
+    }
+
+    /// The last reading, kept for the composer's life (its `@State`). SwiftUI does not always ask a view's
+    /// `==`: it can compare the fields' bytes instead, and a model worked out again for each letter typed
+    /// holds new arrays, dictionaries and strings, whose bytes differ though the values are equal. The
+    /// menus were then built again on every letter. An equal reading here is the same object.
+    @MainActor final class Kept {
+        private var last: Reading?
+
+        func reading(_ model: InlineComposerMenusModel) -> Reading {
+            if let last, last.model == model { return last }
+            let reading = Reading(model)
+            last = reading
+            return reading
+        }
+    }
 }
 
 /// The attach menu, the model chip and the effort chip, in the card's bottom row.
 struct InlineComposerMenus: View, Equatable {
-    let model: InlineComposerMenusModel
-    /// The build counters' prefix (DEBUG, `MenuBuildProbe`): one composer's, so a test counts its own.
-    var probe = "inline"
+    /// Kept objects only, so the fields' bytes are the same from one letter to the next
+    /// (`InlineComposerMenusModel.Kept`).
+    let reading: InlineComposerMenusModel.Reading
     /// The composer's one actions object (the same instance on every run).
     let actions: InlineComposerMenuActions
 
+    private var model: InlineComposerMenusModel { reading.model }
+    private var probe: String { actions.probe }
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.actions === rhs.actions && lhs.model == rhs.model && lhs.probe == rhs.probe
+        lhs.actions === rhs.actions && (lhs.reading === rhs.reading || lhs.reading.model == rhs.reading.model)
     }
 
     var body: some View {
@@ -271,18 +298,18 @@ struct InlineComposerPlaceModel: Equatable {
     }
 }
 
-/// The words for `TaskMacUnavailable`, drawn by the device picker, which offers another Mac beside them.
-enum TaskMacStateText {
-    /// In a few words ("Offline · Asleep"). No last-seen time: it would change an open menu as the clock moves.
-    static func words(_ state: TaskMacUnavailable) -> String {
-        if state == .noAgents {
+extension TaskMacUnavailable {
+    /// The device picker's words for it ("Offline · Asleep"), beside the other Macs it offers. No last-seen
+    /// time: it would change an open menu as the clock moves.
+    var words: String {
+        if self == .noAgents {
             return String(localized: "workspaces.inlineComposer.mac.noAgents", defaultValue: "No agents set up", bundle: .module)
         }
-        if state == .notConnected {
+        if self == .notConnected {
             return String(localized: "workspaces.inlineComposer.mac.notConnected", defaultValue: "Not connected", bundle: .module)
         }
         let offline = String(localized: "workspaces.inlineComposer.mac.offline", defaultValue: "Offline", bundle: .module)
-        return state.offlineReason.map { "\(offline) · \($0.detail)" } ?? offline
+        return offlineReason.map { "\(offline) · \($0.detail)" } ?? offline
     }
 }
 

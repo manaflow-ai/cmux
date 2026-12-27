@@ -60,6 +60,8 @@ struct InlineTaskComposer: View {
     @State private var attachRefusal: String?
     /// What the menus do, kept for the composer's life (`InlineComposerMenus`).
     @State private var menuActions = InlineComposerMenuActions()
+    /// What the bottom row's menus show, the same object while it is equal (`InlineComposerMenus`).
+    @State private var keptMenus = InlineComposerMenusModel.Kept()
     /// The default folder held while the composer is open (``holdDefaultFolder()``).
     @State private var heldFolder: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -345,7 +347,7 @@ struct InlineTaskComposer: View {
     /// The agent (its menu: the Mac's agents) and send.
     private var bottomRow: some View {
         HStack(spacing: 2) {
-            InlineComposerMenus(model: menusModel, probe: Self.probe(creator), actions: wiredMenuActions)
+            InlineComposerMenus(reading: keptMenus.reading(menusModel), actions: wiredMenuActions)
                 .equatable()
             Spacer(minLength: 0)
             sendButton
@@ -411,7 +413,7 @@ struct InlineTaskComposer: View {
         // (2026-12-22: listing only the Macs that could start, and only when there were two, took
         // it away whenever the others went offline).
         let macs = creator.taskMacChoices.map {
-            InlineComposerPlaceModel.Mac(id: $0.id, name: sameNames.displayName($0.mac), unavailable: $0.unavailable.map { state in TaskMacStateText.words(state) })
+            InlineComposerPlaceModel.Mac(id: $0.id, name: sameNames.displayName($0.mac), unavailable: $0.unavailable?.words)
         }
         let shown = mac?.id ?? creator.unavailablePick(draft)?.id
         return InlineComposerPlaceModel(
@@ -456,6 +458,7 @@ struct InlineTaskComposer: View {
         let actions = menuActions
         let attaching = attaching
         let loading = $loadingAttachments
+        actions.probe = Self.probe(creator)
         actions.photos.run = { _ in choosingPhotos = true }
         actions.camera.run = { _ in usingCamera = true }
         actions.files.run = { _ in choosingFiles = true }

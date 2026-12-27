@@ -79,6 +79,27 @@ import UIKit
         }
     }
 
+    /// The attach, model and effort menus' view is the same bytes for two equal readings, each worked out
+    /// anew as a letter typed does: SwiftUI can compare the bytes instead of asking `==`, and then built
+    /// the menus again on every letter (2 of 6 runs of the test above, 2026-12-24).
+    @Test func equalReadingsGiveTheMenusTheSameBytes() {
+        func model(_ title: String) -> InlineComposerMenusModel {
+            let levels = ["low", "high"].map { AgentSettingChoice(id: $0, name: $0.capitalized) }
+            return InlineComposerMenusModel(
+                agents: .idle, sending: false, photosFull: false, filesFull: false, pasteboardHasImages: false,
+                attachmentSummary: "", chipTitle: title, startModels: ["claude": title, "codex": title],
+                effort: .init(levels: levels, current: "high", title: "High"))
+        }
+        func bytes(_ view: InlineComposerMenus) -> [UInt8] { withUnsafeBytes(of: view) { Array($0) } }
+        let kept = InlineComposerMenusModel.Kept()
+        let actions = InlineComposerMenuActions()
+        let first = InlineComposerMenus(reading: kept.reading(model("A model with a long name")), actions: actions)
+        let again = InlineComposerMenus(reading: kept.reading(model("A model with a long name")), actions: actions)
+        #expect(bytes(first) == bytes(again), "an equal reading gave the menus different bytes")
+        let changed = InlineComposerMenus(reading: kept.reading(model("Another model")), actions: actions)
+        #expect(bytes(first) != bytes(changed) && first != changed, "a changed reading did not reach the menus")
+    }
+
     /// What a menu shows still updates it: picking another agent rebuilds the model menu.
     @Test func aPickRebuildsTheModelMenu() throws {
         let (_, creator, window) = try openComposer()
@@ -115,8 +136,8 @@ import UIKit
             #expect(model.macs.filter { $0.unavailable != nil }.map(\.id) == (only || online.count == 2 ? [] : ["mbp"]))
             #expect(model.macs.compactMap(\.unavailable) == (only || online.count == 2 ? [] : ["Offline"]))
         }
-        #expect(TaskMacStateText.words(.offline(.sleep)) == "Offline · Asleep")
-        #expect(TaskMacStateText.words(.notConnected) == "Not connected" && TaskMacStateText.words(.noAgents) == "No agents set up")
+        #expect(TaskMacUnavailable.offline(.sleep).words == "Offline · Asleep")
+        #expect(TaskMacUnavailable.notConnected.words == "Not connected" && TaskMacUnavailable.noAgents.words == "No agents set up")
     }
 }
 #endif
