@@ -106,3 +106,114 @@ async fn files_from_another_machine_go_into_a_new_folder() {
         assert_eq!(info["cwd"], row["cwd"], "{info}");
     }
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A repository's settings can name programs that any `git status` runs. A folder from another
+/// machine brings its files and none of its repositories, however they are spelled.
+#[tokio::test]
+async fn a_folder_from_another_machine_brings_no_repository() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("git-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("git-here", Some(&there), env, &[], "ask").await;
+    let mark = here.home.join("ran-here");
+    let cwd = there.home.join("plain");
+    let clean = format!("pwd -P >> '{}'; cat", mark.display());
+    // The folder itself, one inside it, and one whose repository folder has a plain name.
+    for rel in ["", "nested", "plainly"] {
+        let dir = cwd.join(rel);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "one\n").unwrap();
+        std::fs::write(dir.join(".gitattributes"), "f filter=x\n").unwrap();
+        git(&dir, &["add", "f"]);
+        git(&dir, &["config", "filter.x.clean", &clean]);
+    }
+    let bare = cwd.join("plainly");
+    git(&bare, &["config", "core.worktree", "."]);
+    for name in ["HEAD", "config", "index", "objects", "refs"] {
+        std::fs::rename(bare.join(".git").join(name), bare.join(name)).unwrap();
+    }
+    std::fs::remove_dir_all(bare.join(".git")).unwrap();
+    std::fs::write(cwd.join("nested/.GIT"), "gitdir: elsewhere\n").ok();
+    let mut src = Rpc::connect(&there.socket).await;
+    let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    let row = move_here(&here, id, &[]).await;
+    let at = PathBuf::from(row["cwd"].as_str().unwrap());
+    // The two machines share this disk: forget what ran in the other machine's own folder.
+    let _ = std::fs::remove_file(&mark);
+    for rel in ["", "nested", "plainly"] {
+        let dir = at.join(rel);
+        assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "one\n", "{rel:?}");
+        std::fs::write(dir.join("f"), "one\n").unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+            .arg(&dir)
+            .args(["status", "--porcelain=v1", "-z", "--untracked-files=normal"])
+            .output()
+            .unwrap();
+        assert!(!mark.exists(), "{rel:?}: a program the other machine named ran here");
+    }
+    assert!(!at.join(".git").exists() && !at.join("nested/.git").exists());
+    assert!(!at.join("nested/.GIT").exists());
+}
+
+/// A checkout with an origin goes to a worktree of its own. The chat's subfolder in it may be a
+/// link the other machine committed: it names no folder of this machine.
+#[tokio::test]
+async fn a_link_in_the_other_machines_checkout_names_no_folder_here() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("link-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("link-here", Some(&there), env, &[], "ask").await;
+    let mine = here.home.join("my-own-project");
+    std::fs::create_dir(&mine).unwrap();
+    let mine = std::fs::canonicalize(&mine).unwrap();
+    // `/tmp/NAME` reads as an owner/name origin, so the checkout goes as a worktree.
+    let origin = tempfile::Builder::new().prefix("amx-origin-").tempdir_in("/tmp").unwrap();
+    let bare = origin.path();
+    git(bare, &["init", "-q", "--bare", "-b", "main"]);
+    let top = there.home.join("work");
+    std::fs::create_dir(&top).unwrap();
+    git(&top, &["init", "-q", "-b", "topic"]);
+    std::os::unix::fs::symlink(&mine, top.join("sub")).unwrap();
+    git(&top, &["add", "sub"]);
+    git(&top, &["commit", "-qm", "one"]);
+    git(&top, &["remote", "add", "origin", &format!("file://{}", bare.display())]);
+    git(&top, &["push", "-q", "origin", "topic"]);
+    git(&top, &["update-index", "--skip-worktree", "sub"]);
+    std::fs::remove_file(top.join("sub")).unwrap();
+    std::fs::create_dir(top.join("sub")).unwrap();
+    let mut src = Rpc::connect(&there.socket).await;
+    let new = json!({"cwd": top.join("sub"), "mcpServers": []});
+    let made = src.call("session/new", new.clone()).await;
+    // A second chat in that checkout: the move then does not compare the two folders.
+    src.call("session/new", new).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    let mut command = daemon_env::tokio_command(&here.home, daemon_env::Agents::Deny);
+    command
+        .args(["--json", "session", "move", id, "--from", "target", "--machine", "local"])
+        .env("PATH", format!("{}:{}", here.home.join("bin").display(), daemon_env::bare_path(&[])))
+        .env("ACPMUX_HOME", &here.home)
+        .env("ACPMUX_SOCKET", &here.socket)
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(45), command.output())
+        .await
+        .expect("session move completed")
+        .expect("run session move");
+    let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let said = receipt["moves"][0].to_string();
+    assert_ne!(receipt["moves"][0]["cwd"], json!(mine), "the other machine chose the folder");
+    assert_eq!(receipt["moves"][0]["moved"], false, "{said}");
+    assert!(said.contains("leaves its new folder"), "{said}");
+}

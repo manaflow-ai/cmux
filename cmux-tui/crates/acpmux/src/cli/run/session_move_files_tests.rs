@@ -127,3 +127,33 @@ fn ai_provider_oauth_credentials_and_acpmux_state_are_never_packed() {
     assert!(!there.join("cert.p12").exists());
     assert!(!there.join("id_ecdsa").exists());
 }
+
+/// A bundle from another machine: its subfolder's way goes through a link it holds. Nothing is
+/// made where the link leads.
+#[test]
+fn a_bundles_subfolder_is_never_made_through_a_link() {
+    let base = tempfile::tempdir().unwrap();
+    let (src, mine) = (base.path().join("src"), base.path().join("mine"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&mine).unwrap();
+    let run = |args: &[&str]| {
+        let mut git = StdCommand::new("git");
+        git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args);
+        assert!(git.current_dir(&src).status().unwrap().success(), "{args:?}");
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::os::unix::fs::symlink(&mine, src.join("way")).unwrap();
+    run(&["add", "way"]);
+    run(&["commit", "-qm", "one"]);
+    let (commit, bundle) = read_bundle(None, &src).unwrap();
+    for sub in ["way/made", "../made", "new/../../made"] {
+        let top = base.path().join("new-folder");
+        let made = unbundle_folder("", &top.to_string_lossy(), "main", sub, &commit, &bundle);
+        let why = format!("{:#}", made.expect_err(sub));
+        assert!(why.contains("leaves its new folder"), "{sub}: {why}");
+        assert!(!mine.join("made").exists() && !base.path().join("made").exists(), "{sub}");
+    }
+    let top = base.path().join("plain-folder");
+    let made = unbundle_folder("", &top.to_string_lossy(), "main", "a/b", &commit, &bundle);
+    assert!(Path::new(&made.unwrap()).ends_with("plain-folder/a/b"));
+}
