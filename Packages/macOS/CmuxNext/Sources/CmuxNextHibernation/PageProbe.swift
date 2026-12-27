@@ -1,4 +1,4 @@
-package import CmuxNextBrowserCore
+package import CmuxNextCompat
 package import CmuxNextCompat
 
 /// What the page says right before it freezes or hibernates.

@@ -189,7 +189,9 @@
           },
           "kind": "choice",
           "swift_enum": {
-            "name": "WorkspaceFreeingRunningCommandsSetting"
+            "name": "WorkspaceFreeingRunningCommandsSetting",
+            "generated": false,
+            "module": "CmuxNextCompat"
           },
           "choices": [
             {

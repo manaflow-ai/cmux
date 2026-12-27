@@ -1,5 +1,5 @@
 import CmuxNextAgentGit
-import CmuxNextSettings
+import CmuxNextPageContract
 public import Foundation
 
 /// A diff the runtime computed before any tab asked for it: an agent's turn ended in the repository,

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import CmuxNextAgentGit
 public import Foundation
 
@@ -55,7 +55,7 @@ public final class DiffPageProvider: PageProvider {
     /// Asks before Revert throws work away (DiffPageProvider+Revert.swift); nil reverts no file.
     public var confirmRevert: DiffRevertConfirming?
     /// Opens a pull request through this tab's existing external-link route.
-    public var onPullRequestOpened: ((URL) -> Void)? = { url in LinkRouter.shared.open(url) }
+    public var onPullRequestOpened: ((URL) -> Void)?
     /// The hunks Undo can put back, and the gesture the last revert spent.
     var revertState = DiffRevertState()
     /// Sessions of the current grant this tab named or was given, not closed yet.

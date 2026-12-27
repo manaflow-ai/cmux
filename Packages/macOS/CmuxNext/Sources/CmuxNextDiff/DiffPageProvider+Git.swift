@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// Runs the diff tab's git reads and writes (cx-ueuc8) in a repository: the agent pane's git

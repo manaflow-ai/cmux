@@ -1,6 +1,6 @@
 public import CmuxNextAgentGit
-public import CmuxNextBrowserCore
-public import CmuxNextSettings
+public import CmuxNextCompat
+public import CmuxNextPageContract
 import CmuxNextWakeups
 public import Foundation
 

@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 import CmuxNextCompat
 
@@ -14,8 +14,8 @@ public nonisolated struct DiffRecent: Codable, Sendable, Equatable {
     public var source: String?
     public var branch: String?
 
-    var json: CmuxNextSettings.JSONValue {
-        var object: [String: CmuxNextSettings.JSONValue] = ["path": .string(path), "openedAt": .number(openedAt)]
+    var json: CmuxNextPageContract.JSONValue {
+        var object: [String: CmuxNextPageContract.JSONValue] = ["path": .string(path), "openedAt": .number(openedAt)]
         if let name { object["name"] = .string(name) }
         if let source { object["source"] = .string(source) }
         if let branch { object["branch"] = .string(branch) }
@@ -61,7 +61,7 @@ public final class DiffRecents {
     }
 
     /// `cmux.diff.recents`: `{home, items}`.
-    public func page() async -> CmuxNextSettings.JSONValue {
+    public func page() async -> CmuxNextPageContract.JSONValue {
         ["home": .string(NSHomeDirectory()), "items": .array(await list().map(\.json))]
     }
 

@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// What a diff tab shows, kept as its store tab's route (`page-tab-route-v1`) so a relaunched,

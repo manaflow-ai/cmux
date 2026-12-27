@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Reverts in a repository (D3, ``AgentPaneGitDiscard``): whole files, one hunk, and Undo of a hunk.

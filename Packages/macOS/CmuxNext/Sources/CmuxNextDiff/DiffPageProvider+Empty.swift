@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 
 /// The tab's empty state (diff-host.md "Empty state"): no repository yet, or a restored tab whose
 /// repository, machine or chat patch is gone (#76283). The `{pick: true}` config says which in

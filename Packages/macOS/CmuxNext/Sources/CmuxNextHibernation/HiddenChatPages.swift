@@ -1,5 +1,4 @@
 package import CmuxNextCompat
-package import CmuxNextSettings
 import os
 
 /// What ``HiddenChatPages`` reads from the App and asks it to do: the App's `AgentPageHibernation`
