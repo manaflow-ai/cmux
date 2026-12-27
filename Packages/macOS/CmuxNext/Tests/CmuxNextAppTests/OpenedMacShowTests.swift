@@ -14,7 +14,7 @@ import Testing
 /// The stand-in is an older cmux: it takes every attach as an open.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct OpenedMacShowTests {
-    static let session = "0a1b2c3d-0000-4000-8000-000000000001"
+    nonisolated static let session = "0a1b2c3d-0000-4000-8000-000000000001"
     private static let registry = "11111111-2222-3333-4444-555555555555"
 
     /// This app with one other machine connected: another of the person's Macs (`opened`), or a machine it runs itself.
