@@ -115,23 +115,22 @@ export function ArtifactPanel({
   const t = useT();
   // The shown version by its text, not its place: a reply that finishes or a reload moves the list.
   const [shown, setShown] = useState(opened.code);
-  const heldChoice = useRef<Artifact | undefined>(undefined);
+  const [heldChoice, setHeldChoice] = useState<Artifact | undefined>(undefined);
   // Only the live choice follows revisions; choosing an older version stays put.
-  const previousOpened = useRef(opened);
-  const previous = previousOpened.current;
+  const [previousOpened, setPreviousOpened] = useState(opened);
   if (
     opened.identity &&
-    previous.identity === opened.identity &&
-    (opened.revision ?? -Infinity) > (previous.revision ?? -Infinity)
+    previousOpened.identity === opened.identity &&
+    (opened.revision ?? -Infinity) > (previousOpened.revision ?? -Infinity)
   ) {
-    if (shown === previous.code) setShown(opened.code);
-    previousOpened.current = opened;
+    if (shown === previousOpened.code) setShown(opened.code);
+    setPreviousOpened(opened);
   }
 
   // A shown version that left the list falls back to the opened one's place, then to it alone.
   const at = (code: string) => versions.findIndex((version) => version.code === code);
   const found = at(shown) >= 0 ? at(shown) : at(opened.code);
-  const held = opened.identity && at(shown) < 0 && heldChoice.current?.code === shown ? heldChoice.current : undefined;
+  const held = opened.identity && at(shown) < 0 && heldChoice?.code === shown ? heldChoice : undefined;
   const list = held ? [held, ...versions] : found >= 0 ? versions : [opened];
   const index = held ? 0 : Math.max(0, found);
   const artifact = list[index]!;
@@ -155,7 +154,7 @@ export function ArtifactPanel({
     copyTimer.current = undefined;
     clearTimeout(saveTimer.current);
     saveTimer.current = undefined;
-    heldChoice.current = list[to]!;
+    setHeldChoice(list[to]!);
     setShown(list[to]!.code);
     setCopied(false);
     setSaved(false);
@@ -548,7 +547,7 @@ function JsxFrame({ code, title, render, onLeave }: { code: string; title: strin
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
-    void import("./artifactJsx")
+    void loadArtifactJsx()
       .then(({ jsxDocument }) => {
         if (active) setHtml(jsxDocument(code));
       })
@@ -600,3 +599,5 @@ function RunningFrame({
     />
   );
 }
+
+const loadArtifactJsx = () => import("./artifactJsx");
