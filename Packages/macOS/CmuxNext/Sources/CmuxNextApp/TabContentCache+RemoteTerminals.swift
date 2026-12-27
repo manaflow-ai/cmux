@@ -27,7 +27,7 @@ extension TabContentCache {
             initialSize: resolved ?? CellSize(cols: 80, rows: 24),
             targetSize: render ? targetSize : nil)
         let io = DaemonTerminalIO(target: target, resizes: resizes, visible: render, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local", viewer: ServerReach.isJoinedMac(machineID: daemon.machineID), startsNothing: ServerReach.isJoinedMac(machineID: daemon.machineID),
-                                  policyBlocked: daemon.policyBlock.check, endpoint: { let endpoint = try await daemon.endpoint(); try await ParkedTerminal.refuse(.terminal(resource), in: daemon.store, viewer: ServerReach.isJoinedMac(machineID: daemon.machineID)); return endpoint })
+                                  policyBlocked: daemon.policyBlock.check, endpoint: { try await ParkedTerminal.checked(daemon.endpoint(), .terminal(resource), in: daemon.store, viewer: ServerReach.isJoinedMac(machineID: daemon.machineID)) })
         let session = TerminalSession(io: io, ownsGeometry: true, localEcho: localEcho,
                                       initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)

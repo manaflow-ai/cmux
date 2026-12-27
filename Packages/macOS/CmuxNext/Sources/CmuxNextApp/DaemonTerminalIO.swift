@@ -104,11 +104,11 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
                 #if DEBUG
                 try await DebugSlowAttach.shared.beforeAttach(surface: String(surface))
                 #endif
-                return try await TerminalAttachment.attach(endpoint: try await endpoint(), target: attachment,
+                let endpoint = try await endpoint(); return try await TerminalAttachment.attach(endpoint: endpoint, target: attachment,
                                                     size: size, claimGeometry: claimsOnAttach && size != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
-                                                    device: TerminalSizingDevice(kind: "mac", name: await TerminalSharingMap.sizingDeviceName.value), startsNothing: startsNothing ? .whereItCan : .no)
+                                                    device: TerminalSizingDevice(kind: "mac", name: await TerminalSharingMap.sizingDeviceName.value), startsNothing: startsNothing ? .whereItCan(checked: endpoint.generation) : .no)
             },
             onFailure: { error in
                 logger.error("attach \(surface) failed: \(String(describing: error), privacy: .public)")

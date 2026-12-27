@@ -4,7 +4,7 @@ import Foundation
 /// What another of the person's Macs says of its chats, for all its tabs here. After a reconnect they ask together, and one
 /// read answers them; a chat never uses the same read twice, so its next attach sees the state of then.
 public actor AgentSessionShowReads {
-    /// How long a finished read still answers a chat that did not use it.
+    /// How long a read answers a chat that did not use it, from its start: one read can take long.
     static let fresh: Duration = .seconds(1)
 
     private final class Read {
@@ -13,7 +13,7 @@ public actor AgentSessionShowReads {
         let chats: Task<AgentSessionShowReader.Chats, Never>
         var repositories: [String: Task<AgentSessionShowOnly.Repository, Never>] = [:]
         var used: Set<String> = []
-        var ended: ContinuousClock.Instant?
+        let began = ContinuousClock.now
 
         init(daemon: DaemonGeneration?, chats: Task<AgentSessionShowReader.Chats, Never>) { (self.daemon, self.chats) = (daemon, chats) }
     }
@@ -26,18 +26,20 @@ public actor AgentSessionShowReads {
     func waits(_ session: String, from reader: AgentSessionShowReader, _ served: AgentSessionAttachServed) async -> AgentSessionShowOnly.Waits? {
         let (read, shared) = read(for: session, from: reader, daemon: served.generation)
         var chats = await read.chats.value
-        read.ended = read.ended ?? .now
         // The connection that read for all may have ended: this chat then asks on its own.
         if shared, chats.status(of: session) == nil { chats = await reader.chats() }
         let status = chats.status(of: session)
         var facts = AgentSessionShowOnly.Facts(status: status, folder: chats.folder(of: session), home: served.home)
         if let waits = AgentSessionShowOnly.waits(facts) { return waits }
         facts.repository = await repository(of: facts.folder ?? "", in: read, from: reader)
+        if let waits = AgentSessionShowOnly.waits(facts) { return waits }
+        // All that took time: the state again, as the last thing before the attach.
+        facts.status = await reader.status(of: session, before: status ?? "")
         return AgentSessionShowOnly.waits(facts)
     }
 
     private func read(for session: String, from reader: AgentSessionShowReader, daemon: DaemonGeneration?) -> (Read, shared: Bool) {
-        if let read, read.daemon == daemon, read.ended.map({ ContinuousClock.now - $0 < Self.fresh }) ?? true, read.used.insert(session).inserted {
+        if let read, read.daemon == daemon, ContinuousClock.now - read.began < Self.fresh, read.used.insert(session).inserted {
             return (read, true)
         }
         // task-owner: the read; it ends with its answers or with the reader's connection
@@ -80,25 +82,36 @@ struct AgentSessionShowReader: Sendable {
 
     func chats() async -> Chats {
         var chats = Chats()
-        for status in AgentSessionShowOnly.liveStatuses where chats.complete {
-            var cursor: JSONValue?
-            for page in 1...Self.listPages {
-                var params: [String: any Sendable] = ["cmd": "mobile-chat-sessions", "status": status, "limit": 200]
-                if let cursor = cursor?.stringValue { params["cursor"] = cursor }
-                guard let list = try? await sessions(params), let rows = list["sessions"]?.arrayValue else {
-                    chats.complete = false
-                    break
-                }
-                for row in rows where row["state"]?.stringValue == status {
-                    if let id = row["id"]?.stringValue, chats.statuses[id] == nil { chats.statuses[id] = status }
-                }
-                cursor = list["next_cursor"]
-                if cursor?.stringValue == nil { break }
-                if page == Self.listPages { chats.complete = false }
-            }
-        }
+        for status in AgentSessionShowOnly.liveStatuses where chats.complete { await list(status, into: &chats) }
         if !chats.statuses.isEmpty { chats.folders = await folders(of: Set(chats.statuses.keys)) }
         return chats
+    }
+
+    /// The live status of `session` now, as ``Chats/status(of:)`` says it. `before`: the one it had, which is asked first.
+    func status(of session: String, before: String) async -> String? {
+        var chats = Chats()
+        for status in [before] + AgentSessionShowOnly.liveStatuses.filter({ $0 != before }) where chats.complete && chats.statuses[session] == nil {
+            await list(status, into: &chats)
+        }
+        return chats.status(of: session)
+    }
+
+    private func list(_ status: String, into chats: inout Chats) async {
+        var cursor: JSONValue?
+        for page in 1...Self.listPages {
+            var params: [String: any Sendable] = ["cmd": "mobile-chat-sessions", "status": status, "limit": 200]
+            if let cursor = cursor?.stringValue { params["cursor"] = cursor }
+            guard let list = try? await sessions(params), let rows = list["sessions"]?.arrayValue else {
+                chats.complete = false
+                return
+            }
+            for row in rows where row["state"]?.stringValue == status {
+                if let id = row["id"]?.stringValue, chats.statuses[id] == nil { chats.statuses[id] = status }
+            }
+            cursor = list["next_cursor"]
+            if cursor?.stringValue == nil { return }
+            if page == Self.listPages { chats.complete = false }
+        }
     }
 
     private func sessions(_ request: [String: any Sendable]) async throws -> JSONValue {

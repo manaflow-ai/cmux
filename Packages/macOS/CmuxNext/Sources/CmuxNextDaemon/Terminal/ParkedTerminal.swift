@@ -39,19 +39,20 @@ extension TerminalAttachment {
     /// Whether an attach leaves a tab whose shell waits to start as it is (`attach-no-start-v1`).
     public enum StartsNothing: Sendable {
         case no
-        /// Where the daemon can; an older one starts the shell.
-        case whereItCan
+        /// Where the daemon can. An older one starts the shell of a parked terminal, so it is asked only in its run `checked`,
+        /// whose tree shows the terminal running (``ParkedTerminal/checked(_:_:in:viewer:)``).
+        case whereItCan(checked: DaemonGeneration?)
         /// Or else no attach: ``ParkedTerminal``.
         case orFails
 
         func request(_ request: AttachSurfaceRequest, _ identity: IdentifyRequest.Response) throws -> AttachSurfaceRequest {
-            guard self != .no else { return request }
+            if case .no = self { return request }
             var request = request
             if identity.supports(DaemonCapability.attachNoStart.rawValue) {
                 request.start = false
-            } else if self == .orFails {
-                throw ParkedTerminal(screen: nil)
+                return request
             }
+            guard case .whereItCan(let checked) = self, checked == identity.generation else { throw ParkedTerminal(screen: nil) }
             return request
         }
     }
@@ -87,6 +88,14 @@ extension ParkedTerminal {
         case .terminal(let id): store.tab(terminalResource: id)?.isParked ?? false
         }
         if starts || !store.hasLiveTree { throw ParkedTerminal(screen: nil) }
+    }
+
+    /// `endpoint` for a view of `sought`, with the daemon run whose tree lets the view attach (``refuse(_:in:viewer:)``).
+    @MainActor public static func checked(_ endpoint: DaemonEndpoint, _ sought: Sought, in store: DaemonStore, viewer: Bool) throws -> DaemonEndpoint {
+        try refuse(sought, in: store, viewer: viewer)
+        var endpoint = endpoint
+        if viewer { endpoint.generation = store.generation }
+        return endpoint
     }
 
     /// Returns when tab `key` of `store` is not parked, or not there, or the caller's task ends.

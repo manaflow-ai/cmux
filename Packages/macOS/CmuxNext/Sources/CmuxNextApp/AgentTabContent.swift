@@ -148,7 +148,7 @@ extension AgentTabContent {
     static func showGate(for key: AgentTabKey, of machine: String, in services: AppServices) -> AgentSessionShowOnly? {
         guard ServerReach.isJoinedMac(machineID: machine) else { return nil }
         if let gate = services.agentTabs.showGates[key] { return gate }
-        let gate = AgentSessionShowOnly(reads: services.agentTabs.showGates.first { $0.key.machine == machine }?.value.reads ?? AgentSessionShowReads(), isShown: { [weak services] in
+        let gate = AgentSessionShowOnly(reads: services.agentTabs.showGates.first { $0.key.machine == machine }?.value.reads ?? AgentSessionShowReads(), tab: { [weak services] in services.flatMap { services in services.machines.daemon(machine: machine).flatMap { .init(services.agentTabs.resolvedKey(key).key, in: $0.store) } } }, isShown: { [weak services] in
             services?.locateTab(key.key, onMachine: machine).flatMap { services?.paneController(for: $0.1) }.map { $0.currentTabKey == key.key && $0.presence == .visible } ?? false
         }) { [weak services] waits in if let services { chatWaits(key, waits, in: services) } }
         services.agentTabs.showGates[key] = gate; return gate
@@ -160,7 +160,7 @@ extension AgentTabContent {
         guard old == nil, services.agentTabs.views[key] != nil else { return }
         let why = waits == .asleep ? JoinedMachine.chatAsleep : waits == .protectedFolder ? JoinedMachine.chatFolderProtected : JoinedMachine.chatStateUnknown
         showAgain(key, notice: MachineWaitsView(message: JoinedMachine.chatWaits(services.machines.machineName(key.machine) ?? key.machine), detail: why, button: JoinedMachine.showChat) { [weak services] in
-            if let services { services.agentTabs.showGates[key]?.open(); showAgain(key, notice: nil, in: services) }
+            if let services { services.agentTabs.showGates[key]?.open(); showAgain(key, notice: nil, in: services); services.agentTabs.views[key]?.askAgain() }
         }, in: services)
     }
 

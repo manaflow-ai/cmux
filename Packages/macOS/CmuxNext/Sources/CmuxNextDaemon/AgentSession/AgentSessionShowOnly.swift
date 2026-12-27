@@ -93,14 +93,40 @@ public nonisolated final class AgentSessionShowOnly: Sendable {
     private let permission = Mutex(Permission())
     /// The state of that Mac's chats, shared by the gates of its tabs.
     public let reads: AgentSessionShowReads
+    /// The chat's tab as the live tree of its Mac has it, and the daemon run that tree is of.
+    public struct Tab: Sendable {
+        public let surface: UInt64
+        /// The session the tab is bound to; nil: that Mac did not say one yet.
+        let session: String?
+        let generation: DaemonGeneration
+
+        init(surface: UInt64, session: String?, generation: DaemonGeneration) {
+            (self.surface, self.session, self.generation) = (surface, session, generation)
+        }
+
+        /// Tab `key` of the live tree of `store`; nil without one, or where it does not have the tab.
+        @MainActor public init?(_ key: String, in store: DaemonStore) {
+            guard store.hasLiveTree, let generation = store.generation, let tab = store.tab(idOrResource: key) else { return nil }
+            self.init(surface: tab.surface.rawValue, session: tab.agentSession?.session, generation: generation)
+        }
+    }
+
+    /// nil: that Mac's tree is not here, or it does not have the tab.
+    private let tab: @MainActor @Sendable () -> Tab?
     /// Whether the chat's tab is on screen.
     private let isShown: @MainActor @Sendable () -> Bool
     /// Told at each attach why the chat waits, or nil: it opens.
     let report: @MainActor @Sendable (Waits?) -> Void
 
-    public init(reads: AgentSessionShowReads = AgentSessionShowReads(), isShown: @escaping @MainActor @Sendable () -> Bool = { true },
+    public init(reads: AgentSessionShowReads = AgentSessionShowReads(), tab: @escaping @MainActor @Sendable () -> Tab?, isShown: @escaping @MainActor @Sendable () -> Bool = { true },
                 report: @escaping @MainActor @Sendable (Waits?) -> Void) {
-        (self.reads, self.isShown, self.report) = (reads, isShown, report)
+        (self.reads, self.tab, self.isShown, self.report) = (reads, tab, isShown, report)
+    }
+
+    /// The chat's tab now. Throws without a live tree that has it, or when the tree is not of daemon run `generation`.
+    public func tab(on generation: DaemonGeneration? = nil) async throws -> Tab {
+        guard let tab = await tab(), generation == nil || tab.generation == generation else { throw DaemonError.notConnected }
+        return tab
     }
 
     /// The person asked for the chat: the next attach opens it.

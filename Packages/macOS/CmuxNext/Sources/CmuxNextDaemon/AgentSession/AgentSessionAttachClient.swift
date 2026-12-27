@@ -124,7 +124,7 @@ public actor AgentSessionAttachClient {
     /// the machine's link came back, and the connection is tried once more.
     public typealias Reconnect = @Sendable () async -> Bool
 
-    let surface: UInt64
+    private let number: OSAllocatedUnfairLock<UInt64> // the tab's surface; with ``showOnly``, of the connection's daemon run
     let mode: Mode
     private let endpoint: EndpointProvider
     private let reconnect: Reconnect?
@@ -191,11 +191,9 @@ public actor AgentSessionAttachClient {
     /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
     public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
                 reconnect: Reconnect? = nil, personName: String? = nil, showOnly: AgentSessionShow? = nil, endpoint: @escaping EndpointProvider) {
-        (self.surface, self.requestTimeout) = (surface, requestTimeout)
+        (self.number, self.requestTimeout) = (OSAllocatedUnfairLock(initialState: surface), requestTimeout)
         (self.personName, self.showOnly) = (personName, showOnly)
-        self.mode = mode
-        self.endpoint = endpoint
-        self.reconnect = reconnect
+        (self.mode, self.endpoint, self.reconnect) = (mode, endpoint, reconnect)
     }
 
     /// Subscribes and returns the attach page's JSON. Pushes go to `events` from then on.
@@ -216,9 +214,10 @@ public actor AgentSessionAttachClient {
             self.handler.set(events)
             do {
                 let (transport, served) = try await self.liveConnection()
-                let page = try await AgentSessionShow.judged(self.page(afterSeq, beforeSeq, limit, kinds, maxBytes: served.pageBytes ? maxBytes : nil), by: self.showOnly, on: transport, served, timeout: self.requestTimeout)
-                return try await self.call(self.mode.command, page, on: transport)
-            } catch { self.showOnly?.failed(); throw error }
+                let page = self.page(afterSeq, beforeSeq, limit, kinds, maxBytes: served.pageBytes ? maxBytes : nil), command = self.mode.command
+                guard let showOnly = self.showOnly else { return try await self.call(command, page, on: transport) }
+                return try await showOnly.attach(page, on: transport, served, timeout: self.requestTimeout) { try await self.call(command, $0, on: transport) }
+            } catch { self.showOnly?.failed(error); throw error }
         }
         attachTail = Task { _ = await task.result }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -985,7 +984,7 @@ public actor AgentSessionAttachClient {
             object[key] = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         }
         object["cmd"] = cmd
-        if includeSurface { object["surface"] = surface }
+        if includeSurface { object["surface"] = number.withLock { $0 } }
         // Integers stay integers (the daemon reads u64 seqs and surface ids).
         let fields = try JSONSerialization.data(withJSONObject: object)
         let response: LineTransport.Response
@@ -1070,12 +1069,12 @@ public actor AgentSessionAttachClient {
             throw error
         }
         let handler = handler
-        let surface = surface
+        let surface = self.number
         // A quiet try's close tells the attachment only once its handshake finished.
         let tells = OSAllocatedUnfairLock(initialState: !quiet)
         transport.start(
             onEvent: { name, line, _ in
-                guard name.hasPrefix("agent-session-"), Self.surface(of: line) == surface else { return }
+                guard name.hasPrefix("agent-session-"), Self.surface(of: line) == surface.withLock({ $0 }) else { return }
                 handler.current?(name, line)
                 if name == "agent-session-closed" { handler.set(nil) }
             },
@@ -1093,6 +1092,7 @@ public actor AgentSessionAttachClient {
                 throw AgentSessionAttachError(code: "agent_session.unsupported", message: mode.unsupportedMessage)
             }
             served = Served(supports: { identity.supports($0) }, isAttach: mode == .attach, files: identity.launchSnapshotPath, generation: identity.generation)
+            if let own = try await showOnly?.number(on: served) { surface.withLock { $0 = own } }
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).

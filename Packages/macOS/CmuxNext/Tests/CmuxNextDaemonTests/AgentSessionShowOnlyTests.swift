@@ -103,13 +103,14 @@ import Testing
             init(_ value: String) { self.value = Mutex(value) }
         }
         let box: StatusBox
+        static let tab = Rule.Tab(surface: 7, session: "s", generation: "boot-1")
 
         func count(_ command: String) -> Int { daemon.frames.filter { ($0["cmd"] ?? $0["operation"]) as? String == command }.count }
         func client(_ gate: Rule) -> AgentSessionAttachClient {
             let path = daemon.path
             return AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: "s")) { DaemonEndpoint(socketPath: path) }
         }
-        func gate() -> Rule { Rule { [self] waits in reported.withLock { $0.append(waits) } } }
+        func gate() -> Rule { Rule(tab: { Self.tab }) { [self] waits in reported.withLock { $0.append(waits) } } }
         var reports: [Rule.Waits?] { reported.withLock { $0 } }
     }
 
@@ -189,7 +190,7 @@ import Testing
     @Test(arguments: [true, false]) func theClickIsOverWhenTheTabLeavesTheScreen(shownAgain: Bool) async throws {
         let page = try Page(status: "idle", git: Self.noRepository)
         defer { page.daemon.stop() }
-        let gate = Rule(isShown: { shownAgain }) { _ in }, client = page.client(gate)
+        let gate = Rule(tab: { Page.tab }, isShown: { shownAgain }) { _ in }, client = page.client(gate)
         gate.open()
         if shownAgain { gate.close() }
         await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }

@@ -744,6 +744,8 @@ export function paneSnapshotEffect({
       // a drop's unsent draft, with the keyboard (composer/externalAttach.ts).
       if (name === "attachExternal")
         externalWaiting.current = !takeExternalInto(() => composerHandle.current, callNative);
+      // Show Chat: the app now lets the chat it refused through, so the pane asks at once.
+      if (name === "askAgain" && !directClient.current) retryHost.current?.();
       // Archive Chat (Ctrl-Cmd-A), as in the Codex app: the chat menu's row; no-op if the menu has
       // none or the chat is archived.
       if (name === "archiveChat") archiveChatRef.current?.();

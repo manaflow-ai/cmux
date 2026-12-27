@@ -76,10 +76,10 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
             }
         }
         let machineSignIn = if cloudMachineID == nil { true } else { await ownerLink?() != nil }
-        let route: AgentPaneRemoteRoute
+        let route: AgentPaneRemoteRoute; if let showOnly, session != nil { surface = try await showOnly.tab().surface } // the live tree has the tab
         // The folder trust question of this machine (cx-1bhjj) and a new chat's sign-in there before it
         // has a session (hq#11225), each on the tab as its store lists it.
-        let tab: AgentTabRemoteClient.TabSurface = { [existing, surface] in try await existing?()?.surface ?? surface }
+        let tab: AgentTabRemoteClient.TabSurface = { [existing, surface, showOnly] in if let showOnly { try await showOnly.tab().surface } else { try await existing?()?.surface ?? surface } }
         let ask = AgentTabRemoteClient.trust(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
         let machineLogin = AgentTabRemoteClient.machineLogin(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
         if let session {
@@ -89,7 +89,7 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                 return RemoteAcpmuxWire(client: AgentTabRemoteClient(client: client, mode: mode), session: session, host: hostID, linksAlias: linksHost, trust: mode == .attach && servesTrust ? ask : nil, ownerCloud: mode == .attach ? ownerCloud : nil, cloudRepository: cloudRepository, servesLogin: mode == .attach && servesLogin, servesSide: mode == .attach && servesSide, servesFork: mode == .attach && servesFork, knownCapabilities: knownCapabilities, machineSignIn: machineSignIn, claudeSignedIn: claudeSignedIn, chatNoted: mode == .attach ? chatNoted : nil, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: mode == .attach ? hostCall : nil)
             }
         } else if let start, mode == .attach {
-            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [endpoint, reconnect, chatNoted] in
+            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [endpoint, reconnect, chatNoted, showOnly] in
                 RemoteAcpmuxWire(start: { [approvals = approvals, servesKeyedReason, updateMachine, restartsInStart = cloudMachineID == nil] cwd, harness, model in
                     let started: AgentTabRemoteStart.Started
                     do {
@@ -99,7 +99,7 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                     } catch let refusal as AgentRemoteStartRefusal {
                         throw AgentSessionRemoteError(code: refusal.code, message: servesTrust ? refusal.userMessage : refusal.withoutTrust.userMessage, folder: refusal.folder, facts: refusal.pageFacts)
                     }
-                    let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, endpoint: endpoint)
+                    let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, showOnly: showOnly.map { $0.open(); return AgentSessionShow(gate: $0, session: started.session) }, endpoint: endpoint)
                     return (AgentTabRemoteClient(client: client, mode: .attach), started.session, started.surface)
                 }, host: hostID, linksAlias: linksHost, trust: servesTrust ? ask : nil, ownerCloud: ownerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
                 servesLogin: servesLogin, servesSide: servesSide, servesFork: servesFork, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
