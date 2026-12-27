@@ -11,11 +11,11 @@ import Testing
         init(document: Data) { self.document = document }
         var isAvailable: Bool { true }
         func get() async throws -> Data { document }
-        func move(_ items: [String], to target: SidebarDocTarget, key: String) async throws -> SidebarDocReply { SidebarDocReply() }
-        func pin(_ items: [String], key: String) async throws -> SidebarDocReply { SidebarDocReply() }
-        func unpin(_ items: [String], key: String) async throws -> SidebarDocReply { SidebarDocReply() }
-        func adopt(_ refs: [SidebarDocWorkspaceRef], key: String) async throws -> SidebarDocReply { SidebarDocReply() }
-        func apply(ops: Data, key: String) async throws -> SidebarDocReply { SidebarDocReply() }
+        func move(_ items: [String], to target: SidebarDocTarget, key: String) async throws -> SidebarDocReply { SidebarDocReply(revision: nil, inverse: Data()) }
+        func pin(_ items: [String], key: String) async throws -> SidebarDocReply { SidebarDocReply(revision: nil, inverse: Data()) }
+        func unpin(_ items: [String], key: String) async throws -> SidebarDocReply { SidebarDocReply(revision: nil, inverse: Data()) }
+        func adopt(_ refs: [SidebarDocWorkspaceRef], key: String) async throws -> SidebarDocReply { SidebarDocReply(revision: nil, inverse: Data()) }
+        func apply(ops: Data, key: String) async throws -> SidebarDocReply { SidebarDocReply(revision: nil, inverse: Data()) }
     }
 
     @Test func refreshDecodesOffMainAndNotifiesRecordsObservers() async throws {
