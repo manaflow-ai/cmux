@@ -189,6 +189,13 @@ class SizeClass(unittest.TestCase):
         self.assertEqual(spill.spill_for("x.yml", "j", vocab=vocab, classes={"jobs": {}}),
                          vocabulary.shape_for(vocab, "namespace", spill.LABEL_SIZE))
 
+    def test_a_computed_name_takes_the_largest_class_of_its_names(self) -> None:
+        jobs = {".github/workflows/x.yml|check": {"class": "s"}, ".github/workflows/x.yml|long check": {"class": "l"}}
+        name = "${{ github.event.action == 'labeled' && '%s' || 'check' }}"
+        self.assertEqual(spill.measured_class("x.yml", "j", name % "ignored", {"jobs": jobs}), "s")
+        self.assertEqual(spill.measured_class("x.yml", "j", name % "long check", {"jobs": jobs}), "l")
+        self.assertIsNone(spill.measured_class("x.yml", "j", "${{ 'other' }}", {"jobs": jobs}))
+
     def test_each_rung_spills_to_its_jobs_measured_class(self) -> None:
         stale = [path.name for path in sorted(WORKFLOWS.glob("*.y*ml"))
                  if spill.respill(path.read_text(encoding="utf-8"), path.name) != path.read_text(encoding="utf-8")]

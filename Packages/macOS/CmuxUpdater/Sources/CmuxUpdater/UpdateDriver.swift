@@ -353,19 +353,21 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     /// The end of an update cycle: a `next` choice whose cycle read NEXT's feed and found no cmux NEXT
     /// update (`checkFailed` false: none published for this Mac) goes, so classic is never left reading
     /// only NEXT's feed and getting no update at all. A found one keeps it, so a later check offers it
-    /// again. A failed check (offline, a feed error) keeps it too, so the next check tries again, but
-    /// only ``EditionPreference/failedChecksAllowed`` times in a row: a feed that keeps failing drops it.
+    /// again. A failed cycle (offline, a feed error, a found update that does not download or install)
+    /// keeps it too, but only ``EditionPreference/failedChecksAllowed`` times: then classic reads its own
+    /// feed again. Finding the update does not start that count over: every background check finds it,
+    /// also when its download is gone.
     func settleEditionChoice(checkFailed: Bool) {
         defer { nextUpdateFoundThisCycle = false }
         let choice = EditionPreference(defaults: editionDefaults)
         guard choice.current == EditionPreference.nextValue else { return }
-        if nextUpdateFoundThisCycle { choice.recordFailedChecks(0); return }
+        if nextUpdateFoundThisCycle, !checkFailed { return }
         if checkFailed, choice.failedChecks + 1 < EditionPreference.failedChecksAllowed {
             choice.recordFailedChecks(choice.failedChecks + 1)
             return
         }
         choice.set(nil)
-        log.append("edition: no cmux NEXT update found; back to this classic's own feed")
+        log.append("edition: no cmux NEXT update to install; back to this classic's own feed")
     }
 
     /// While the person chose classic (NEXT's Switch to cmux classic), the newest classic item of

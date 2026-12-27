@@ -66,7 +66,6 @@ VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/ios-appstore-upload.yml",
     ".github/workflows/ios-e2e.yml",
     ".github/workflows/ios-screenshots.yml",
-    ".github/workflows/ios-streamed-validate.yml",
     ".github/workflows/iroh-release-gate.yml",
     ".github/workflows/iroh-v2.yml",
     ".github/workflows/language-boundaries.yml",

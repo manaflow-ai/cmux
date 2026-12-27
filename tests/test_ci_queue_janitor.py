@@ -6609,6 +6609,41 @@ class BaseTierWaitingTests(unittest.TestCase):
         self.assertTrue(orphan.mac_wait_only)
         self.assertFalse(janitor.waiting_base_tier(orphan))
 
+    def whole_swift(self, age, **run):
+        """A whole Swift run as 51852919267 was: its one Mac job queued on `mac-std` for `age` minutes."""
+        run = base_tier_dispatch(kind="cmux-next tip Swift suite", age=age, **run)
+        return run, [{"id": next(_ids), "name": "cmux-next swift test", "labels": ["mac-std"], "created_at": iso(age),
+                      "started_at": iso(age), "status": "queued", "conclusion": None, "runner_id": None,
+                      "runner_name": None}]
+
+    def whole_swift_plan(self, *waiting, **plan):
+        served = [{"id": next(_ids), "name": "newer", "labels": ["mac-std"], "created_at": iso(5), "started_at": iso(4),
+                   "status": "in_progress", "conclusion": None, "runner_id": 7, "runner_name": "mac-1"}]
+        orphans = find([run for run, _ in waiting], {**{run["id"]: jobs for run, jobs in waiting}, 1: served})
+        self.assertEqual(len(orphans), len(waiting))
+        return orphan_plan(orphans, **plan)
+
+    def test_a_whole_swift_run_waiting_for_a_mac_is_kept(self):
+        decisions = self.whole_swift_plan(self.whole_swift(122))
+        self.assertEqual([d.action for d in decisions], ["skip"])
+        self.assertIn("starved whole Swift run waiting for a Mac runner", decisions[0].note)
+
+    def test_only_the_longest_waiting_whole_swift_run_is_kept_and_the_rest_do_not_come_back(self):
+        newer, older = self.whole_swift(130), self.whole_swift(200)
+        decisions = self.whole_swift_plan(newer, older)
+        self.assertEqual([(d.orphan.run["id"], d.action) for d in decisions],
+                         [(older[0]["id"], "skip"), (newer[0]["id"], "cancel")])
+        self.assertIn(str(older[0]["id"]), decisions[1].note)
+        self.assertEqual(janitor.orphan_reruns(decisions, {newer[0]["id"]: "cancelled"}, {newer[0]["id"]: newer[1]},
+                                               now=NOW), [])
+
+    def test_zero_cancels_a_whole_swift_run_and_brings_it_back(self):
+        os.environ["CMUX_NEXT_BASE_TIER_KEEP_QUEUED"] = "0"
+        run, jobs = self.whole_swift(122)
+        decisions = self.whole_swift_plan((run, jobs))
+        self.assertEqual([d.action for d in decisions], ["cancel"])
+        self.assertEqual(len(janitor.orphan_reruns(decisions, {run["id"]: "cancelled"}, {run["id"]: jobs}, now=NOW)), 1)
+
     def test_a_base_tier_run_with_a_waiting_linux_job_is_still_cancelled(self):
         jobs = real_41190186270_jobs()
         jobs.append({"id": next(_ids), "name": "cmux-next checks", "labels": [LINUX], "created_at": iso(134.7),

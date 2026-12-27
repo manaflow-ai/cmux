@@ -1,4 +1,5 @@
 import Foundation
+import Sparkle
 import Testing
 @testable import CmuxUpdater
 
@@ -69,6 +70,35 @@ import Testing
         driver.settleEditionChoice(checkFailed: false)
         #expect(choice.current == EditionPreference.nextValue)
         #expect(!driver.nextUpdateFoundThisCycle)
+    }
+
+    /// A NEXT feed whose update cannot be downloaded (its file is gone) must not hold classic there: each
+    /// check finds the update again, so only the failed downloads may count.
+    @Test func aNextUpdateThatNeverDownloadsGivesClassicItsOwnFeedBack() throws {
+        let driver = try driver(EditionPreference.nextValue, feed: Self.stableFeed)
+        let choice = EditionPreference(defaults: driver.editionDefaults)
+        let own = UpdateFeedResolver(hostArchitecture: .arm64).resolve(infoFeedURL: Self.stableFeed)
+        let downloadFailed = NSError(domain: SUSparkleErrorDomain, code: 2001)
+        for attempt in 1...EditionPreference.failedChecksAllowed {
+            #expect(choice.current == EditionPreference.nextValue, "failed download \(attempt - 1) already dropped the choice")
+            // The background check that only finds the update, then the install whose download fails.
+            driver.nextUpdateFoundThisCycle = true
+            driver.handleDidFinishUpdateCycle(.updatesInBackground, error: nil)
+            driver.nextUpdateFoundThisCycle = true
+            driver.handleDidFinishUpdateCycle(.updates, error: downloadFailed)
+        }
+        #expect(choice.current == nil, "a NEXT update that never downloads left classic with no updates")
+        #expect(driver.editionFeedURL(own) == own.url)
+    }
+
+    /// Cancelling or putting off a found update is the person's own doing, not a failure.
+    @Test(arguments: [4007, 4008]) func puttingOffANextUpdateKeepsTheChoice(code: Int) throws {
+        let driver = try driver(EditionPreference.nextValue, feed: Self.stableFeed)
+        for _ in 0..<(EditionPreference.failedChecksAllowed + 1) {
+            driver.nextUpdateFoundThisCycle = true
+            driver.handleDidFinishUpdateCycle(.updates, error: NSError(domain: SUSparkleErrorDomain, code: code))
+        }
+        #expect(EditionPreference(defaults: driver.editionDefaults).current == EditionPreference.nextValue)
     }
 
     /// cmux NEXT is Apple silicon only, has no RC for classic, and a fork's feed is not cmux's.
