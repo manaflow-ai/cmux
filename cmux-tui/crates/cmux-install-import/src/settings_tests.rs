@@ -61,3 +61,50 @@ fn bindings_merge_by_key_and_when() {
     assert!(text.contains("// mine"));
     assert_eq!(jsonc::parse(&text).unwrap().as_array().unwrap().len(), 2);
 }
+
+/// Another build's settings are another file's: no command brings a security setting over, by its own name,
+/// an older one, or an object that holds or would remove it.
+#[test]
+fn no_security_setting_comes_over() {
+    let source = r#"{
+  // mine
+  "terminal": {"fontSize": 15},
+  "computerUse": {"mode": "fullAccess"},
+  "mobile": {"autoApprovePhones": true},
+  "automation": {"claudeBinaryPath": "/tmp/x"},
+  "sessions": {}
+}
+"#;
+    let targets = [
+        None,
+        Some("{}"),
+        Some(r#"{"computerUse": {"mode": "off"}, "mobile": 1, "sessions": {"lockdown": true}}"#),
+    ];
+    for target in targets {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        for folder in [&from, &to] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(from.join("cmux-next.json"), source).unwrap();
+        if let Some(target) = target {
+            std::fs::write(to.join("cmux-next.json"), target).unwrap();
+        }
+        let item = plan_settings(&from, &to).unwrap();
+        let written = match &item.write {
+            Write::Members { add, replace } => {
+                let all: Vec<_> = add.iter().chain(replace).cloned().collect();
+                set_members(target.unwrap_or_default().to_owned(), &all).unwrap()
+            }
+            Write::CopyFile => source.to_owned(),
+            other => format!("{other:?}"),
+        };
+        for name in ["fullAccess", "autoApprovePhones", "/tmp/x"] {
+            assert!(!written.contains(name), "{target:?}: {name} came over: {written}");
+        }
+        assert!(written.contains("15"), "{target:?}: {written}");
+        assert_eq!(written.contains("lockdown"), target.is_some_and(|t| t.contains("lockdown")));
+        let note = item.note.unwrap_or_default();
+        assert!(note.contains("computerUse.mode"), "nobody is told what stayed behind: {note:?}");
+    }
+}

@@ -154,6 +154,30 @@ fn nothing_to_try_and_a_bad_time_are_refused_and_write_nothing() {
     assert_eq!(customize.try_on_state().unwrap(), None);
 }
 
+/// The timer is nobody's proof: what the person changed since the try-on began stays when it is a security
+/// setting, so an agent's try-on cannot turn it back on.
+#[test]
+fn a_try_on_that_reverts_leaves_a_security_setting_as_it_is() {
+    let home = Home::new();
+    home.write(
+        "cmux-next.json",
+        r#"{"appearance":{"density":"cozy"},"computerUse":{"mode":"fullAccess"}}"#,
+    );
+    let customize = home.customize();
+    customize.try_on(Some(&night()), MINUTE, "mcp", 1_000).unwrap();
+    let text = home.read("cmux-next.json").unwrap();
+    home.write("cmux-next.json", &text.replace("fullAccess", "off"));
+    assert!(matches!(
+        customize.settle(1_000 + 2 * MINUTE).unwrap(),
+        Some(Settled::Reverted { .. })
+    ));
+    let live = home.read("cmux-next.json").unwrap();
+    assert!(
+        live.contains("cozy") && live.contains("off") && !live.contains("fullAccess"),
+        "{live}"
+    );
+}
+
 #[test]
 fn the_timer_reverts_at_the_end_time_and_stops() {
     let home = Home::new();

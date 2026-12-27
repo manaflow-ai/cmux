@@ -361,6 +361,26 @@ fn the_features_tab_changes_no_security_setting() {
     call("apps.features.set", on).unwrap();
 }
 
+/// At its next launch the app moves classic's name of a setting to the setting: whoever writes that name
+/// writes the setting.
+#[test]
+fn a_classic_name_of_a_security_setting_is_that_setting() {
+    let rig = rig("classic", true);
+    let terminal = rig.unproved();
+    for (key, value) in [
+        ("automation.claudeBinaryPath", json!("/tmp/x")),
+        ("integrations.claudeCode.customClaudePath", json!("/tmp/x")),
+        ("browser.interceptTerminalOpenCommandInCmuxBrowser", json!(false)),
+    ] {
+        for origin in ["user", "cli", "mcp"] {
+            let params = json!({"key": key, "value": value, "origin": origin});
+            let reply = rig.send(&terminal, "settings.set", params);
+            assert_eq!(reply["error"]["code"], "settings.agent_refused", "{key} {origin}: {reply}");
+        }
+    }
+    assert_eq!(rig.file(), json!({}));
+}
+
 /// A server has no cmux app to prove the person: its terminal keeps the setting.
 #[test]
 fn a_machine_with_no_app_keeps_its_terminal() {

@@ -761,7 +761,7 @@ const CU_OFF: &str = "{\n  \"appearance\": { \"density\": \"compact\" },\n  \"co
 
 /// An agent's rollback or discard never turns back on what the person
 /// turned off: it is held to the settings an agent may set, like
-/// `settings_set`. The person's own restore goes through.
+/// `settings_set`.
 #[test]
 fn an_agent_cannot_restore_a_setting_only_the_person_can_change() {
     let home = Home::new();
@@ -790,9 +790,13 @@ fn an_agent_cannot_restore_a_setting_only_the_person_can_change() {
     home.write("cmux-next.json", CU_ON);
     assert!(matches!(customize.discard("mcp", 5), Err(Error::Protected(_))));
     assert_eq!(home.read("cmux-next.json").unwrap(), CU_ON);
-    // The person's own discard is theirs to make.
+    // A terminal's discard puts the rest back and leaves the security setting: a terminal is not proof of
+    // the person (cmux-config `Row::needs_person`).
     customize.discard("cli", 6).unwrap();
-    assert_eq!(home.read("cmux-next.json").unwrap(), CU_OFF);
+    let live = settings(&home);
+    assert_eq!(live["computerUse"]["mode"], "fullAccess", "{live}");
+    assert_eq!(live["appearance"]["density"], "compact", "{live}");
+    home.write("cmux-next.json", CU_OFF);
 
     // What an agent may set, it may put back: a restore that leaves the
     // protected settings as they are goes through.
@@ -803,6 +807,41 @@ fn an_agent_cannot_restore_a_setting_only_the_person_can_change() {
     assert_eq!(back.generation.n, 2);
     assert_eq!(home.read("cmux-next.json").unwrap(), CU_OFF);
     assert_eq!(home.read("themes/night.json").unwrap(), "{ \"name\": \"night\" }\n");
+}
+
+fn settings(home: &Home) -> serde_json::Value {
+    cmux_config::jsonc::parse(&home.read("cmux-next.json").unwrap_or_default()).unwrap_or_default()
+}
+
+/// No restore changes a security setting, whoever runs it: a rollback and one to before the settings file
+/// was there put everything else back.
+#[test]
+fn a_restore_leaves_each_security_setting_as_it_is() {
+    let home = Home::new();
+    let customize = home.customize();
+    home.write("themes/night.json", "{ \"name\": \"night\" }\n");
+    customize.ensure_baseline(1).unwrap();
+    let loose = r#"{"appearance":{"density":"cozy"},"computerUse":{"mode":"fullAccess"},
+        "mobile":{"autoApprovePhones":true},"automation":{"claudeBinaryPath":"/tmp/x"}}"#;
+    home.write("cmux-next.json", loose);
+    customize.apply(None, "cli", 2).unwrap();
+    // The person takes each of them back, and turns another one on.
+    let own = r#"{"appearance":{"density":"compact"},"computerUse":{"mode":"off"},"sessions":{"lockdown":true}}"#;
+    home.write("cmux-next.json", own);
+    customize.apply(None, "cli", 3).unwrap();
+    customize.rollback(Some(2), "cli", 4).unwrap();
+    let live = settings(&home);
+    assert_eq!(live["appearance"]["density"], "cozy", "{live}");
+    assert_eq!(live["computerUse"]["mode"], "off", "{live}");
+    assert_eq!(live["sessions"]["lockdown"], true, "{live}");
+    assert!(live.pointer("/mobile/autoApprovePhones").is_none(), "{live}");
+    assert!(live.pointer("/automation/claudeBinaryPath").is_none(), "{live}");
+    // Before the file was there: only the security settings stay.
+    customize.rollback(Some(1), "cli", 5).unwrap();
+    let live = settings(&home);
+    assert!(live.get("appearance").is_none(), "{live}");
+    assert_eq!(live["computerUse"]["mode"], "off", "{live}");
+    assert_eq!(live["sessions"]["lockdown"], true, "{live}");
 }
 
 /// A script's credentials are hidden however the script quotes them:
