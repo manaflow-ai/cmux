@@ -555,12 +555,6 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     })();
     """
 
-    /// `#rrggbb`, opaque (the alpha is dropped).
-    static func hex(_ color: ThemeRGB) -> String {
-        func channel(_ value: Double) -> Int { min(max(Int((value * 255).rounded()), 0), 255) }
-        return String(format: "#%02x%02x%02x", channel(color.red), channel(color.green), channel(color.blue))
-    }
-
     /// `--cmux-sidebar-surface`: the window sidebar's own fill over the window's color, as CSS.
     /// The native chrome draws folder tabs for `tokens`: the flush corner is on and its shade reads
     /// (`Palette.folderTabFill`'s test, in this scope's light or dark).

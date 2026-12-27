@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -87,7 +88,7 @@ fileprivate extension UInt8 {
 
 fileprivate extension Data {
     /// Lowercase hex.
-    var hex: String { map { String(format: "%02x", $0) }.joined() }
+    var hex: String { HexEncoding.lowercase(self) }
 
     /// Exactly an even number of hex digits, else nil.
     init?(hex: String) {

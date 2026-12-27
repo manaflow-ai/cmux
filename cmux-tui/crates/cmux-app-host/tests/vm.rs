@@ -1,7 +1,7 @@
 //! Host-side expectations of the runtime ABI, ported from the bun tests
 //! (`js/test/*.test.ts`) to the native QuickJS host.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

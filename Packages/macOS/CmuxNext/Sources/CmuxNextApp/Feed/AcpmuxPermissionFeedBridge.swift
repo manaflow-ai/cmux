@@ -1,6 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
-import CmuxNextWakeups
+import CmuxNextCompat; import CmuxNextWakeups
 import Foundation
 import os
 import CmuxNextFeedClient
@@ -99,17 +99,11 @@ final class AcpmuxPermissionFeedBridge {
     }
 
     /// Starts the watch (idempotent).
-    func start() {
-        guard connection == nil, reconnect == nil else { return }
-        connect()
-    }
+    func start() { if connection == nil, reconnect == nil { connect() } }
 
     // Not an isolated deinit: its runtime hop traps when the bridge is released inside an action's
     // task-local scope (cx-t7hu). Both fields are Sendable, so teardown needs no main actor.
-    nonisolated deinit {
-        reconnect?.cancel()
-        connection?.cancel()
-    }
+    nonisolated deinit { reconnect?.cancel(); connection?.cancel() }
 
     // MARK: acpmux
 
@@ -120,11 +114,15 @@ final class AcpmuxPermissionFeedBridge {
         guard FileManager.default.fileExists(atPath: socket) else { return scheduleReconnect() }
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
+        let batch = MainActorLineBatch<Data> { [weak self] drain in
+            guard let self, self.connection === line else { return }
+            for data in drain.values { handle(data); if connection !== line { return } }
+            if drain.overflowed || drain.closed { line.cancel(); lost(line) }
+        }
         line.start(send: Data(acpmuxRequest: 1, method: "initialize", params: [
             "protocolVersion": 1, "clientInfo": ["name": "cmux-next-feed-bridge", "version": "1"],
             "clientCapabilities": [String: Any](),
-        ]), onLine: { [weak self] data in Task { @MainActor in self?.handle(data) } },
-           onClose: { [weak self] in Task { @MainActor in self?.lost(line) } })
+        ]), onLine: { batch.submit($0) }, onClose: { batch.close() })
     }
 
     /// The `initialize` reply: the person proof for its challenge as the SECOND request (acpmux

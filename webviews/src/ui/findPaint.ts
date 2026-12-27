@@ -13,9 +13,8 @@ import {
   fitHighlightOn,
   highlightCss,
   HIGHLIGHT_FLOORS,
-  inkOf,
   resolveCssColor,
-  surfaceReader,
+  surfaceAndInkReader,
   type HighlightFloor,
 } from "./highlightContrast";
 import type { RGB } from "../theme/color";
@@ -126,6 +125,18 @@ export function releaseAdaptiveFind(name: string): void {
 /** Above a page's own two highlights (priority 0 and 1). */
 const PRIORITY = 2;
 
+const DEFAULT_FLOORS: { match: HighlightFloor; current: HighlightFloor } = {
+  match: HIGHLIGHT_FLOORS.findMatch,
+  current: HIGHLIGHT_FLOORS.findCurrent,
+};
+
+/** Packs an RGB (0..1 channels) to the exact 24-bit key that `highlightCss` formats. */
+function packRgb8(color: RGB): number {
+  return (Math.round(color.r * 255) << 16) | (Math.round(color.g * 255) << 8) | Math.round(color.b * 255);
+}
+
+type HighlightGroup = { rule: string; ranges: Range[]; priority: number };
+
 /**
  * Paints `ranges` as Find's matches and `current` (the one the reader is on, its ranges) each fit to the
  * surface under it. `roots` are the shadow roots matches draw in (highlight rules do not cross a
@@ -139,10 +150,7 @@ export function paintAdaptiveFind(
   current: readonly Range[],
   roots: readonly ShadowRoot[] = [],
   /** The floors to fit to; the shared ones unless a gallery compares others. */
-  floors: { match: HighlightFloor; current: HighlightFloor } = {
-    match: HIGHLIGHT_FLOORS.findMatch,
-    current: HIGHLIGHT_FLOORS.findCurrent,
-  },
+  floors: { match: HighlightFloor; current: HighlightFloor } = DEFAULT_FLOORS,
 ): void {
   const highlights = registry();
   const Highlight = highlightCtor();
@@ -152,42 +160,139 @@ export function paintAdaptiveFind(
   const matchBase = resolveCssColor(doc, colors.match);
   const currentBase = resolveCssColor(doc, colors.current);
   const currentInk = resolveCssColor(doc, colors.currentInk);
+  const currentInkRgb: RGB | null = currentInk
+    ? { r: currentInk.r / 255, g: currentInk.g / 255, b: currentInk.b / 255 }
+    : null;
+  const currentInkPacked = currentInkRgb ? packRgb8(currentInkRgb) : -1;
+
   // Every surface under a match: one in an opaque page, the window's range in a see-through one.
-  const read = surfaceReader(doc);
-  const inks = new Map<Node, ReturnType<typeof inkOf>>();
-  const inkOn = (node: Node, surface: RGB) => {
-    const owner = node.parentNode ?? node;
-    let ink = inks.get(owner);
-    if (!ink) inks.set(owner, (ink = inkOf(node, surface)));
-    return ink;
+  // Share one getComputedStyle per element across both surface and ink reads.
+  const { readSurfaces, readInk } = surfaceAndInkReader(doc);
+  // Matches on the same parent element share identical surfaces and text ink, so resolve once per owner.
+  const matchGroupByEl = new Map<Element, HighlightGroup>();
+  const currentGroupByEl = current.length > 1 ? new Map<Element, HighlightGroup>() : null;
+  let nullMatchGroup: HighlightGroup | undefined;
+  let nullCurrentGroup: HighlightGroup | undefined;
+  const inks = new Map<Element, RGB>();
+  // Single-surface fits keyed by packed 49-bit safe integer; multi-surface (see-through) by string.
+  const singleFits = new Map<number, HighlightGroup>();
+  const multiFits = new Map<string, HighlightGroup>();
+  const surfaceKeys = new Map<RGB[], string>();
+  const groups = new Map<string, HighlightGroup>();
+
+  const resolveGroup = (active: boolean, rule: string): HighlightGroup => {
+    const key = `${active ? "1" : "0"}:${rule}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { rule, ranges: [], priority: PRIORITY + (active ? 1 : 0) };
+      groups.set(key, group);
+    }
+    return group;
   };
-  // Matches on one surface in one text color share one fit.
-  const fits = new Map<string, string>();
-  const groups = new Map<string, { rule: string; ranges: Range[]; priority: number }>();
+
   const add = (range: Range, base: RGBA | null, active: boolean) => {
     if (!base) return;
-    const surfaces = read(range.startContainer);
-    const ink =
-      active && currentInk
-        ? { r: currentInk.r / 255, g: currentInk.g / 255, b: currentInk.b / 255 }
-        : inkOn(range.startContainer, surfaces[0]!);
-    const fitKey = `${active} ${surfaces.map(highlightCss).join(" ")} ${highlightCss(ink)}`;
-    let rule = fits.get(fitKey);
-    if (rule === undefined) {
-      const fit = fitHighlightOn(base, surfaces, ink, active ? floors.current : floors.match, { freeInk: active });
-      const fill = highlightCss(fit.fill);
-      // The other matches keep their text's own color; only the current one draws its own.
-      rule = active ? `background-color: ${fill}; color: ${highlightCss(fit.ink)};` : `background-color: ${fill};`;
-      fits.set(fitKey, rule);
+    const startContainer = range.startContainer;
+    const el = startContainer.nodeType === 1 ? (startContainer as Element) : startContainer.parentElement;
+    if (el !== null) {
+      const cache = active ? currentGroupByEl : matchGroupByEl;
+      const hit = cache?.get(el);
+      if (hit !== undefined) {
+        hit.ranges.push(range);
+        return;
+      }
+    } else {
+      const hit = active ? nullCurrentGroup : nullMatchGroup;
+      if (hit !== undefined) {
+        hit.ranges.push(range);
+        return;
+      }
     }
-    const key = `${active ? "current" : "match"} ${rule}`;
-    let group = groups.get(key);
-    if (!group) groups.set(key, (group = { rule, ranges: [], priority: PRIORITY + (active ? 1 : 0) }));
+
+    const surfaces = readSurfaces(startContainer);
+    let ink: RGB;
+    let inkPacked: number;
+    if (active && currentInkRgb !== null) {
+      ink = currentInkRgb;
+      inkPacked = currentInkPacked;
+    } else if (el !== null) {
+      let knownInk = inks.get(el);
+      if (knownInk === undefined) {
+        knownInk = readInk(el, surfaces[0]!);
+        inks.set(el, knownInk);
+      }
+      ink = knownInk;
+      inkPacked = packRgb8(ink);
+    } else {
+      ink = readInk(startContainer, surfaces[0]!);
+      inkPacked = packRgb8(ink);
+    }
+
+    let group: HighlightGroup;
+    if (surfaces.length === 1) {
+      const numKey = (active ? 1 : 0) + 2 * (packRgb8(surfaces[0]!) + 16777216 * inkPacked);
+      const known = singleFits.get(numKey);
+      if (known !== undefined) {
+        group = known;
+      } else {
+        const fit = fitHighlightOn(base, surfaces, ink, active ? floors.current : floors.match, { freeInk: active });
+        const fill = highlightCss(fit.fill);
+        // The other matches keep their text's own color; only the current one draws its own.
+        const rule = active
+          ? `background-color: ${fill}; color: ${highlightCss(fit.ink)};`
+          : `background-color: ${fill};`;
+        group = resolveGroup(active, rule);
+        singleFits.set(numKey, group);
+      }
+    } else {
+      let surfaceKey = surfaceKeys.get(surfaces);
+      if (surfaceKey === undefined) {
+        surfaceKey = surfaces.map(highlightCss).join(" ");
+        surfaceKeys.set(surfaces, surfaceKey);
+      }
+      const fitKey = `${active ? "1" : "0"} ${surfaceKey} ${inkPacked}`;
+      const known = multiFits.get(fitKey);
+      if (known !== undefined) {
+        group = known;
+      } else {
+        const fit = fitHighlightOn(base, surfaces, ink, active ? floors.current : floors.match, { freeInk: active });
+        const fill = highlightCss(fit.fill);
+        const rule = active
+          ? `background-color: ${fill}; color: ${highlightCss(fit.ink)};`
+          : `background-color: ${fill};`;
+        group = resolveGroup(active, rule);
+        multiFits.set(fitKey, group);
+      }
+    }
+
     group.ranges.push(range);
+    if (el !== null) {
+      const cache = active ? currentGroupByEl : matchGroupByEl;
+      cache?.set(el, group);
+    } else if (active) {
+      nullCurrentGroup = group;
+    } else {
+      nullMatchGroup = group;
+    }
   };
-  const currentSet = new Set(current);
-  for (const range of ranges) if (!currentSet.has(range)) add(range, matchBase, false);
-  for (const range of current) add(range, currentBase, true);
+
+  if (current.length === 0) {
+    for (let i = 0; i < ranges.length; i += 1) add(ranges[i]!, matchBase, false);
+  } else if (current.length === 1) {
+    const onlyCurrent = current[0]!;
+    for (let i = 0; i < ranges.length; i += 1) {
+      const range = ranges[i]!;
+      if (range !== onlyCurrent) add(range, matchBase, false);
+    }
+    add(onlyCurrent, currentBase, true);
+  } else {
+    const currentSet = new Set(current);
+    for (let i = 0; i < ranges.length; i += 1) {
+      const range = ranges[i]!;
+      if (!currentSet.has(range)) add(range, matchBase, false);
+    }
+    for (let i = 0; i < current.length; i += 1) add(current[i]!, currentBase, true);
+  }
 
   const names: string[] = [];
   let css = "";
@@ -199,12 +304,17 @@ export function paintAdaptiveFind(
     highlight.priority = group.priority;
     highlights.set(groupName, highlight);
   }
-  for (const stale of (painted.get(name) ?? []).slice(names.length)) highlights.delete(stale);
+  const previous = painted.get(name);
+  if (previous) {
+    for (let i = names.length; i < previous.length; i += 1) {
+      highlights.delete(previous[i]!);
+    }
+  }
   painted.set(name, names);
 
   const entry = sheetFor(name);
   adopt(name, doc as unknown as StyledRoot);
-  for (const root of roots) adopt(name, root as unknown as StyledRoot);
+  for (let i = 0; i < roots.length; i += 1) adopt(name, roots[i]! as unknown as StyledRoot);
   if (entry.sheet && entry.css !== css) {
     entry.sheet.replaceSync(css);
     entry.css = css;

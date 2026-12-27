@@ -1,5 +1,5 @@
 public import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// Settings > Cloud > Included models: `cmux.settings.cloud.inference.get` and `cmux.settings.cloud.inference.set`,

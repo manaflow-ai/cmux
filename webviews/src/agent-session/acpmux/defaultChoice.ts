@@ -66,23 +66,50 @@ export function resolvedModel(
 }
 
 const STORAGE_KEY = "cmux.acpmux.resolvedDefaults";
+const EMPTY_RECORD: Record<string, string> = {};
+
+let cachedDefaults: { raw: string | null; parsed: Record<string, string> } | undefined;
+
+function readResolvedDefaults(): Record<string, string> {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedDefaults && cachedDefaults.raw === raw) return cachedDefaults.parsed;
+    if (raw === null) {
+      cachedDefaults = { raw: null, parsed: EMPTY_RECORD };
+      return EMPTY_RECORD;
+    }
+    let parsed: Record<string, string> = EMPTY_RECORD;
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        parsed = value as Record<string, string>;
+      }
+    } catch {
+      parsed = EMPTY_RECORD;
+    }
+    cachedDefaults = { raw, parsed };
+    return parsed;
+  } catch {
+    return EMPTY_RECORD;
+  }
+}
 
 /// The model each harness's default last resolved to, so a new chat that has not started yet
 /// names it. Per viewer; a missing or blocked store only means "Default" until the chat starts.
 export function loadResolvedDefaults(): Record<string, string> {
-  try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
-  } catch {
-    return {};
-  }
+  return { ...readResolvedDefaults() };
 }
 
 export function rememberResolvedDefault(harness: string, model: string): void {
   try {
-    const all = loadResolvedDefaults();
-    if (all[harness] === model) return;
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ ...all, [harness]: model }));
+    const all = readResolvedDefaults();
+    if (Object.hasOwn(all, harness) && all[harness] === model) return;
+    const next = { ...all, [harness]: model };
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const raw = JSON.stringify(next);
+    storage.setItem(STORAGE_KEY, raw);
+    cachedDefaults = { raw, parsed: next };
   } catch {
     // Storage unavailable: the next new chat says "Default" until it starts.
   }
@@ -90,29 +117,53 @@ export function rememberResolvedDefault(harness: string, model: string): void {
 
 const ALIAS_STORAGE_KEY = "cmux.acpmux.resolvedAliases";
 
+let cachedAliases: { raw: string | null; parsed: Record<string, unknown> } | undefined;
+
+function readResolvedAliases(): Record<string, unknown> {
+  try {
+    const raw = globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? null;
+    if (cachedAliases && cachedAliases.raw === raw) return cachedAliases.parsed;
+    if (raw === null) {
+      cachedAliases = { raw: null, parsed: EMPTY_RECORD };
+      return EMPTY_RECORD;
+    }
+    let parsed: Record<string, unknown> = EMPTY_RECORD;
+    try {
+      const value: unknown = JSON.parse(raw);
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        parsed = value as Record<string, unknown>;
+      }
+    } catch {
+      parsed = EMPTY_RECORD;
+    }
+    cachedAliases = { raw, parsed };
+    return parsed;
+  } catch {
+    return EMPTY_RECORD;
+  }
+}
+
 /// The release a harness's alias ("opus") last ran here ("claude-opus-5-5"), so a chat on the alias
 /// is named by its version before its session reports what it runs. Per viewer; a missing or blocked
 /// store only means the alias's own name until then.
 export function loadResolvedAlias(harness: string, alias: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? "{}");
-    const value =
-      parsed && typeof parsed === "object"
-        ? (parsed as Record<string, unknown>)[`${harness}\u0000${alias}`]
-        : undefined;
-    return typeof value === "string" && value ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  const all = readResolvedAliases();
+  const key = `${harness}\u0000${alias}`;
+  const value = Object.hasOwn(all, key) ? all[key] : undefined;
+  return typeof value === "string" && value ? value : undefined;
 }
 
 export function rememberResolvedAlias(harness: string, alias: string, release: string): void {
   try {
     const key = `${harness}\u0000${alias}`;
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? "{}");
-    const all = parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
-    if (all[key] === release) return;
-    globalThis.localStorage?.setItem(ALIAS_STORAGE_KEY, JSON.stringify({ ...all, [key]: release }));
+    const all = readResolvedAliases();
+    if (Object.hasOwn(all, key) && all[key] === release) return;
+    const next = { ...all, [key]: release };
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const raw = JSON.stringify(next);
+    storage.setItem(ALIAS_STORAGE_KEY, raw);
+    cachedAliases = { raw, parsed: next };
   } catch {
     // Storage unavailable: the alias keeps its own name until its session reports the release.
   }

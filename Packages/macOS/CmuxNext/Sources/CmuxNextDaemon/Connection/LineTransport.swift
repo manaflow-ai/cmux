@@ -510,14 +510,21 @@ final class LineTransport: Sendable {
             state.lineCount += 1
             return state.lineCount
         }
-        // The hot event (an attach `output`) names itself from one byte scan, not a JSON tree.
-        if let fast = AttachLineScanner.scanOutput(line, decodeData: false), let name = fast.event, !fast.hasType {
+        func deliver(_ name: String) {
             let index = state.withLock { state -> UInt64 in
                 if name == "daemon-shutdown" { state.sawShutdown = true }
                 return state.noteEvent(line: lineNumber)
             }
             onEvent(name, line, index)
-            return
+        }
+        // Push events and v2 stream lines route from one top-level byte scan without `JSONDecoder`.
+        if let routed = LineTransportRouteScanner.scan(line) {
+            switch routed {
+            case .stream(let streamID):
+                if let streamID, let handler = state.withLock({ $0.streamHandler }) { return handler(streamID, line) }
+                return deliver(Self.streamEvent)
+            case .event(let name): return deliver(name)
+            }
         }
         guard let envelope = try? decoder.decode(Envelope.self, from: line) else { return }
         // A v2 stream line goes to the stream handler of a dedicated
@@ -527,14 +534,7 @@ final class LineTransport: Sendable {
         if streamed, let streamID = envelope.streamID, let handler = state.withLock({ $0.streamHandler }) {
             return handler(streamID, line)
         }
-        if let name = streamed ? Self.streamEvent : envelope.event {
-            let index = state.withLock { state -> UInt64 in
-                if name == "daemon-shutdown" { state.sawShutdown = true }
-                return state.noteEvent(line: lineNumber)
-            }
-            onEvent(name, line, index)
-            return
-        }
+        if let name = streamed ? Self.streamEvent : envelope.event { return deliver(name) }
         if envelope.type == "refused" {
             // The one line of a connection refused at the limit, then EOF: no request ran.
             let refusal = try? decoder.decode(Refusal.self, from: line)

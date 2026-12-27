@@ -15,31 +15,41 @@ export function useResumeRuns(): {
   // A Resume acpmux refuses `retry.busy` (one is already out, or a turn runs) stays busy and is asked
   // again on its own (retryState.ts ``untilNotBusy``), never a "try again shortly" to click; the
   // list going away stops every wait.
-  const asking = useRef(new Map<string, () => void>());
-  useEffect(
-    () => () => {
-      for (const stop of asking.current.values()) stop();
-      asking.current.clear();
-    },
-    [],
-  );
+  const asking = useRef(new Map<string, { version: unknown; stop: () => void }>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    const active = asking.current;
+    return () => {
+      mounted.current = false;
+      for (const entry of active.values()) entry.stop();
+      active.clear();
+    };
+  }, []);
   const shown = (id: string, version: unknown) => shownResume(runs.get(id), version);
   return {
     shown,
     run: (agent, version, resume) => {
-      if (shown(agent.id, version)?.busy) return;
+      const active = asking.current.get(agent.id);
+      if (shown(agent.id, version)?.busy || (active && active.version === version)) return;
+      active?.stop();
       set(agent.id, { version, busy: true });
-      asking.current.get(agent.id)?.();
       const asked = untilNotBusy(() => resume(agent));
-      asking.current.set(agent.id, asked.stop);
-      void asked.answer
-        .finally(() => {
-          if (asking.current.get(agent.id) === asked.stop) asking.current.delete(agent.id);
-        })
-        .then(
-          (key) => set(agent.id, settledResume(version, key)),
-          () => set(agent.id, settledResume(version, "retry.failed")),
-        );
+      const entry = { version, stop: asked.stop };
+      asking.current.set(agent.id, entry);
+      const isCurrent = () => mounted.current && asking.current.get(agent.id) === entry;
+      void asked.answer.then(
+        (key) => {
+          if (!isCurrent()) return;
+          asking.current.delete(agent.id);
+          set(agent.id, settledResume(version, key));
+        },
+        () => {
+          if (!isCurrent()) return;
+          asking.current.delete(agent.id);
+          set(agent.id, settledResume(version, "retry.failed"));
+        },
+      );
     },
   };
 }
