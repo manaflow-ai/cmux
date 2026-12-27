@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: the list rig's apply probe (verify/listperf/).
 #if DEBUG
 import Foundation
+import QuartzCore
 
 /// Tells the list rig each time a live list applies a change to its rows (the Workspaces and Feed
 /// collections), so it can count applies per second and how long a store write waited for one.
@@ -107,12 +108,15 @@ public final class ListApplyProbe {
     /// A step timed by its owner (a Metal frame's build and encode), told as `phase` tells a step.
     public func record(_ name: String, ms: Double) {
         if keepsFrameSteps { frameSteps[name, default: 0] += ms }
+        stamps?.append("STEP \(String(format: "%.4f", CACurrentMediaTime())) \(name) \(String(format: "%.2f", ms))")  // PROBE (scratch)
         onPhase?(name, ms)
     }
 
     /// Set by the list bench: every step's ms is also summed into `frameSteps` until the bench takes them at its
     /// next display tick, so a phase's busiest frames say what ran in them.
     public var keepsFrameSteps = false
+    /// PROBE (scratch): each step's end time, for the bench's log.
+    public var stamps: [String]?
     public private(set) var frameSteps: [String: Double] = [:]
 
     /// The steps since the last take, then none.

@@ -527,12 +527,18 @@ final class WorkspacesListBench: NSObject {
         ListApplyProbe.shared.keepsFrameSteps = true
         _ = ListApplyProbe.shared.takeFrameSteps()
         AppStore.probeStep = { ListApplyProbe.shared.record($0, ms: $1) }  // PROBE (scratch)
+        ListApplyProbe.shared.stamps = []
         mark("LISTBENCH-PHASE \(phase) start \(String(format: "%.3f", CACurrentMediaTime()))")
     }
 
     func end(extra: [String: Double] = [:], ttff: Double? = nil) {
         guard var ledger = current else { return }
         current = nil
+        if let stamps = ListApplyProbe.shared.stamps {  // PROBE (scratch)
+            ListApplyProbe.shared.stamps = nil
+            Self.append(stamps.map { "LBSTAMP \(ledger.record.phase) \($0)" }.joined(separator: "\n") + "\n",
+                        to: settings.out.deletingPathExtension().appendingPathExtension("log"))
+        }
         let surface = countingSurface()
         let presented = surface?.benchTakePresentedTimes() ?? []
         var intervals = ledger.intervals
@@ -585,6 +591,8 @@ final class WorkspacesListBench: NSObject {
     /// the app's, as a real finger's scroll is).
     @objc private func frame(_ link: CADisplayLink) {
         let cpuNow = Self.threadCPUms()
+        ListApplyProbe.shared.stamps?.append(String(format: "TICK %.4f ts=%.4f target=%.4f", CACurrentMediaTime(), link.timestamp,
+                                                    link.targetTimestamp))  // PROBE (scratch)
         if let lastTimestamp, current != nil {
             let interval = (link.timestamp - lastTimestamp) * 1000
             let cpu = lastCpu.map { max(0, cpuNow - $0 - ownCpuLast - ownCpuPending) } ?? 0
