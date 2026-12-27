@@ -32,28 +32,60 @@ ignore = [
 ]
 run = '''
 set -euo pipefail
+root="$PWD"
 if [ ! -x "$CI_TOOLS/bin/bun" ]; then
   flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
 fi
 case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
+logdir="$(mktemp -d)"
+trap 'rm -rf "$logdir"' EXIT
+run_lane() {
+  local name="$1"
+  shift
+  ( "$@" ) >"$logdir/$name.log" 2>&1 &
+  LANE_PIDS+=("$!")
+  LANE_NAMES+=("$name")
+}
+wait_lanes() {
+  local fail=0 i pid name rc
+  for i in "${!LANE_PIDS[@]}"; do
+    pid="${LANE_PIDS[$i]}"
+    name="${LANE_NAMES[$i]}"
+    rc=0
+    wait "$pid" || rc=$?
+    echo "== $name (exit $rc) =="
+    cat "$logdir/$name.log"
+    if [ "$rc" -ne 0 ]; then
+      fail=1
+    fi
+  done
+  LANE_PIDS=()
+  LANE_NAMES=()
+  return "$fail"
+}
 (
-  cd workers/cmux-vm
+  cd "$root/workers/cmux-vm"
   flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-  bun run typecheck
-  bun run lint
-  bun run lint:selftest
-  bun run openapi:check
-  bun run coverage:upstream
-  bun run test:workers
-  bun scripts/test-generated-creation-compat.ts
-  bun scripts/test-snapshot-capture-compat.ts
-  bun scripts/test-snapshot-key-fence-compat.ts
-  bun scripts/test-fork-capture-compat.ts
-  bun scripts/test-pending-history-compat.ts
-  bun scripts/test-key-grants.ts
-  bun run test:pg
-  bun run bundle
-  bun run bundle:check
+  # Phase 1: parallel read-only-on-src checks.
+  # test:pg (vitest.node.config.ts) already runs test/node/upstream-coverage.test.ts.
+  # openapi:check and bundle/bundle:check share dist/, so they stay serialized in one lane.
+  LANE_PIDS=()
+  LANE_NAMES=()
+  run_lane typecheck bun run typecheck
+  run_lane lint bash -c 'bun run lint && bun run lint:selftest'
+  run_lane openapi-bundle bash -c 'bun run openapi:check && bun run bundle && bun run bundle:check'
+  run_lane test-workers bun run test:workers
+  run_lane test-pg bun run test:pg
+  run_lane key-grants bun scripts/test-key-grants.ts
+  run_lane auto-roll bash -c 'cd "$1" && bun images/cmux-vm/auto-roll.ts check' _ "$root"
+  wait_lanes
+  # Phase 2: compat scripts write transient UUID .ts fixtures into src/limits/,
+  # so they run in parallel after tsc and oxlint have finished scanning src/.
+  run_lane compat-generated-creation bun scripts/test-generated-creation-compat.ts
+  run_lane compat-snapshot-capture bun scripts/test-snapshot-capture-compat.ts
+  run_lane compat-snapshot-key-fence bun scripts/test-snapshot-key-fence-compat.ts
+  run_lane compat-fork-capture bun scripts/test-fork-capture-compat.ts
+  run_lane compat-pending-history bun scripts/test-pending-history-compat.ts
+  wait_lanes
 )
-bun images/cmux-vm/auto-roll.ts check
 '''
