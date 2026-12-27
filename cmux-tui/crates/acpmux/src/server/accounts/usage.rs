@@ -198,6 +198,21 @@ fn last(key: &Path) -> Option<Read> {
     LAST.lock().ok().and_then(|last| last.get(key).cloned())
 }
 
+enum InFlightClaim {
+    Leader(tokio::sync::watch::Sender<Option<InFlightResult>>, InFlightGuard),
+    Follower(InFlightRx),
+}
+
+fn claim_in_flight(key: &Path) -> InFlightClaim {
+    let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(rx) = map.get(key).cloned() {
+        return InFlightClaim::Follower(rx);
+    }
+    let (tx, rx) = tokio::sync::watch::channel(None);
+    map.insert(key.to_path_buf(), rx);
+    InFlightClaim::Leader(tx, InFlightGuard { key: key.to_path_buf() })
+}
+
 async fn no_fallback() -> Option<Value> {
     None
 }
@@ -253,75 +268,40 @@ where
     if let Some(kept) = kept_fresh(id, &key).await {
         return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
     }
-    // Singleflight: if another caller is already reading `key`, await its result instead of
-    // spawning a second subprocess/network request.
-    let follower = loop {
-        let existing = IN_FLIGHT.lock().ok().and_then(|map| map.get(&key).cloned());
-        if let Some(mut rx) = existing {
-            let outcome = loop {
-                if let Some(res) = rx.borrow().clone() {
-                    break Some(res);
-                }
-                if rx.changed().await.is_err() {
-                    break None;
-                }
-            };
-            if let Some(outcome) = outcome {
-                break Some(outcome);
-            }
-            // Leader was dropped before finishing: re-check cache, then retry claiming leadership.
-            if let Some(kept) = last(&key).filter(|kept| kept.at.elapsed() < FRESH) {
-                return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
-            }
-            continue;
-        }
-        break None;
-    };
-    if let Some(outcome) = follower {
-        return match outcome {
-            Ok(read) => {
-                if !read.limits.is_null() {
-                    keep(id, &read.limits, read.at_ms).await;
-                }
-                Ok(json!({"id": id, "usageLimits": read.limits, "updatedAt": read.at_ms}))
-            }
-            Err(error) => stale_or_error(id, &key, error, fallback).await,
-        };
-    }
-
-    let (tx, _guard) = {
-        let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-        // Re-check inside lock in case another task inserted between the check above and now.
-        if let Some(mut rx) = map.get(&key).cloned() {
-            drop(map);
-            let outcome = loop {
-                if let Some(res) = rx.borrow().clone() {
-                    break Some(res);
-                }
-                if rx.changed().await.is_err() {
-                    break None;
-                }
-            };
-            if let Some(outcome) = outcome {
-                return match outcome {
-                    Ok(read) => {
-                        if !read.limits.is_null() {
-                            keep(id, &read.limits, read.at_ms).await;
-                        }
-                        Ok(json!({"id": id, "usageLimits": read.limits, "updatedAt": read.at_ms}))
+    // Singleflight: atomically claim leadership or attach to an existing in-flight read without
+    // holding the mutex across any `.await`.
+    let (tx, _guard) = loop {
+        match claim_in_flight(&key) {
+            InFlightClaim::Leader(tx, guard) => break (tx, guard),
+            InFlightClaim::Follower(mut rx) => {
+                let outcome = loop {
+                    if let Some(res) = rx.borrow().clone() {
+                        break Some(res);
                     }
-                    Err(error) => stale_or_error(id, &key, error, fallback).await,
+                    if rx.changed().await.is_err() {
+                        break None;
+                    }
                 };
+                if let Some(outcome) = outcome {
+                    return match outcome {
+                        Ok(read) => {
+                            if !read.limits.is_null() {
+                                keep(id, &read.limits, read.at_ms).await;
+                            }
+                            Ok(
+                                json!({"id": id, "usageLimits": read.limits, "updatedAt": read.at_ms}),
+                            )
+                        }
+                        Err(error) => stale_or_error(id, &key, error, fallback).await,
+                    };
+                }
+                // Leader dropped before publishing: re-check cache, then retry claiming leadership.
+                if let Some(kept) = last(&key).filter(|kept| kept.at.elapsed() < FRESH) {
+                    return Ok(
+                        json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}),
+                    );
+                }
             }
-            // Fall through and become leader if the raced leader dropped without publishing.
-            let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-            let (tx, rx) = tokio::sync::watch::channel(None);
-            map.insert(key.clone(), rx);
-            (tx, InFlightGuard { key: key.clone() })
-        } else {
-            let (tx, rx) = tokio::sync::watch::channel(None);
-            map.insert(key.clone(), rx);
-            (tx, InFlightGuard { key: key.clone() })
         }
     };
 
