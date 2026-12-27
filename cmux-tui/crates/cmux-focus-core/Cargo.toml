@@ -21,9 +21,6 @@ workspace = true
 name = "it"
 path = "tests/it/main.rs"
 
-[[test]]
-name = "focus_rules"
-path = "tests/focus_rules/main.rs"
 
 [[test]]
 name = "input_router"

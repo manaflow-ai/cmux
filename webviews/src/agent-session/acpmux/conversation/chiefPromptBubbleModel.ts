@@ -3,5 +3,15 @@ const COLLAPSED_LINES = 6;
 const COLLAPSED_CHARS = 600;
 
 /// Whether a prompt is long enough to open collapsed.
-export const isLongPrompt = (text: string) =>
-  text.length > COLLAPSED_CHARS || text.split("\n").length > COLLAPSED_LINES;
+export function isLongPrompt(text: string): boolean {
+  if (text.length > COLLAPSED_CHARS) return true;
+  let newlines = 0;
+  let pos = 0;
+  while (true) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) return false;
+    newlines += 1;
+    if (newlines >= COLLAPSED_LINES) return true;
+    pos = nl + 1;
+  }
+}

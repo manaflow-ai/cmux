@@ -166,8 +166,16 @@ export function heatmap(days: DayStats[], until: number, offsetMinutes: number, 
 
 /** Each hour's share of the busiest hour, 0 to 1. */
 export function hourShares(hours: number[]): number[] {
-  const max = Math.max(0, ...hours);
-  return Array.from({ length: 24 }, (_, hour) => (max > 0 ? (hours[hour] ?? 0) / max : 0));
+  let max = 0;
+  for (let i = 0; i < hours.length; i += 1) {
+    const value = hours[i]!;
+    if (value > max) max = value;
+  }
+  const shares: number[] = [];
+  for (let hour = 0; hour < 24; hour += 1) {
+    shares.push(max > 0 ? (hours[hour] ?? 0) / max : 0);
+  }
+  return shares;
 }
 
 /** The usage-pattern families the page shows, in order, with their title keys. */

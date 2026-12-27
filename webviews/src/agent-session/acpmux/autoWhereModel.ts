@@ -8,6 +8,7 @@
 /// bring it back. No daemon that answers, no Cloud, or not signed in: the chat runs here and the line
 /// says why; never an error.
 
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import type { StringKey } from "./i18n";
 
 /// The daemon request (acpmux rpc.rs `MUX_PLACE_CHAT`).
@@ -134,7 +135,7 @@ const LANDING_TTL_MS = 30 * 60_000;
 
 export function keepCloudLanding(landing: AutoLanding, startKey: string, now = Date.now()): void {
   try {
-    globalThis.localStorage?.setItem(LANDING_PREFIX + startKey, JSON.stringify({ landing, at: now }));
+    writeStorageIfChanged(globalThis.localStorage, LANDING_PREFIX + startKey, JSON.stringify({ landing, at: now }));
   } catch {
     // The chat can still start when its page has no storage.
   }

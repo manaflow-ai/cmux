@@ -185,6 +185,27 @@ test("an adoption with the context the spare already shows keeps its screen moun
   expect(view.host?.cwd).toBe("/tmp");
 });
 
+test("a Cmd-D split adoption adding startAs keeps the screen mounted without bumping generation", () => {
+  const view = mountAdoption();
+  act(() => {
+    dom!.window.dispatchEvent(adopt(prepared));
+  });
+  expect(view.generation).toBe(1);
+  const startAs = { harness: "codex", model: "gpt-5.4", place: "local" as const };
+  act(() => {
+    dom!.window.dispatchEvent(adopt({ ...prepared, inputToken: "cmd-d-1", startAs }));
+  });
+  expect(view.generation).toBe(1);
+  expect(view.host?.startAs).toEqual(startAs);
+  expect(view.host?.inputToken).toBe("cmd-d-1");
+  // Recycling the split page back to a generic spare remounts cleanly.
+  act(() => {
+    dom!.window.dispatchEvent(adopt({ ...prepared, inputToken: "recycle-1" }));
+  });
+  expect(view.generation).toBe(2);
+  expect(view.host?.startAs).toBeUndefined();
+});
+
 test("an adoption with another folder still remounts the screen", () => {
   const view = mountAdoption();
   act(() => {

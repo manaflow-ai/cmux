@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -477,206 +478,11 @@ struct ServerWelcome {
     protocol: Option<u8>,
 }
 
-pub struct SecureLink {
-    description: String,
-    inner: Box<dyn FrameLink>,
-    transport: snow::StatelessTransportState,
-    maximum_plaintext: usize,
-    remote_static: [u8; 32],
-    /// Held from taking a nonce until the record is handed to the inner link, so records go
-    /// out in nonce order even when two tasks send at once.
-    send_order: tokio::sync::Mutex<()>,
-    send_nonce: AtomicU64,
-    /// The CMXR version this link's frames use ([`FrameLink::frame_version`]).
-    frame_version: std::sync::atomic::AtomicU8,
-    /// The nonce the next record must carry. The transport is stateless, so this is the only
-    /// replay guard: a record whose nonce is not exactly this one (a duplicate, a reorder or a
-    /// skip, as a relay in the middle could make) fails the link for good.
-    receive_nonce: AtomicU64,
-    /// The daemon's welcome is still unread ([`initiate_secure_link_pipelined`]): the first
-    /// receive reads and checks it before handing back any record.
-    welcome_pending: std::sync::atomic::AtomicBool,
-    /// The pattern this link's handshake ran.
-    pattern: Pattern,
-    /// The daemon's welcome said it takes IK (set once the welcome is read).
-    peer_takes_ik: std::sync::atomic::AtomicBool,
-    /// The daemon's welcome said it takes early data (set once the welcome is read).
-    peer_takes_early_data: std::sync::atomic::AtomicBool,
-}
+pub use link_impl::SecureLink;
+use link_impl::secure_link;
 
-/// `receive_nonce` once the link has failed; no record can carry it.
-const RECEIVE_FAILED: u64 = u64::MAX;
-
-impl fmt::Debug for SecureLink {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SecureLink")
-            .field("description", &self.description)
-            .field("maximum_plaintext", &self.maximum_plaintext)
-            .field("remote_fingerprint", &public_key_fingerprint(&self.remote_static))
-            .finish_non_exhaustive()
-    }
-}
-
-impl SecureLink {
-    pub fn remote_static(&self) -> [u8; 32] {
-        self.remote_static
-    }
-
-    /// The Noise pattern this link's handshake ran.
-    pub fn pattern(&self) -> Pattern {
-        self.pattern
-    }
-
-    /// Whether the daemon's welcome said it takes IK, so the next link may run it. False until
-    /// the welcome is read (a pipelined link reads it with its first receive).
-    pub fn peer_takes_ik(&self) -> bool {
-        self.peer_takes_ik.load(Ordering::Acquire)
-    }
-
-    /// Whether the daemon's welcome said it takes early data in an IK link's first message.
-    pub fn peer_takes_early_data(&self) -> bool {
-        self.peer_takes_early_data.load(Ordering::Acquire)
-    }
-
-    /// Fails the link on the first bad record: no later record is accepted and the inner link
-    /// is closed.
-    fn note_welcome(&self, welcome: &ServerWelcome) {
-        let capabilities = welcome.capabilities.unwrap_or_default();
-        self.peer_takes_ik.store(capabilities.ik, Ordering::Release);
-        self.peer_takes_early_data.store(capabilities.early_data, Ordering::Release);
-        if let Some(version) =
-            welcome.protocol.filter(|version| ProtocolRange::ours().contains(*version))
-        {
-            self.frame_version.store(version, Ordering::Release);
-        }
-    }
-
-    async fn fail_receive(&self, reason: String) -> LinkError {
-        self.receive_nonce.store(RECEIVE_FAILED, Ordering::Release);
-        let _ = self.inner.close().await;
-        LinkError::Protocol(reason)
-    }
-}
-
-#[async_trait]
-impl FrameLink for SecureLink {
-    fn description(&self) -> &str {
-        &self.description
-    }
-
-    fn maximum_frame_bytes(&self) -> usize {
-        self.maximum_plaintext
-    }
-
-    fn terminal_control_drain_active(&self) -> bool {
-        self.inner.terminal_control_drain_active()
-    }
-
-    fn frame_version(&self) -> u8 {
-        self.frame_version.load(Ordering::Acquire)
-    }
-
-    async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
-        if frame.len() > self.maximum_plaintext {
-            return Err(LinkError::FrameTooLarge {
-                actual: frame.len(),
-                maximum: self.maximum_plaintext,
-            });
-        }
-        let _order = self.send_order.lock().await;
-        let nonce = self
-            .send_nonce
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |nonce| nonce.checked_add(1))
-            .map_err(|_| LinkError::Protocol("Noise send nonce exhausted".into()))?;
-        let mut ciphertext = vec![0_u8; NOISE_NONCE_BYTES + frame.len() + NOISE_TAG_BYTES];
-        ciphertext[..NOISE_NONCE_BYTES].copy_from_slice(&nonce.to_be_bytes());
-        let size = self
-            .transport
-            .write_message(nonce, &frame, &mut ciphertext[NOISE_NONCE_BYTES..])
-            .map_err(|error| LinkError::Protocol(format!("Noise encrypt failed: {error}")))?;
-        ciphertext.truncate(NOISE_NONCE_BYTES + size);
-        self.inner.send(Bytes::from(ciphertext)).await
-    }
-
-    async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
-        if self.welcome_pending.swap(false, Ordering::AcqRel) {
-            // The daemon ends a link it will not serve (a stale generation,
-            // a grant no longer current, a full pending table) without a
-            // word: say which step it ended in, so a resume names it
-            // (`no_welcome`) instead of the plain `link_closed`.
-            let Some(encoded) = self.receive_record().await? else {
-                return Err(LinkError::Transport(
-                    "the daemon closed the link before its welcome".into(),
-                ));
-            };
-            let welcome: ServerWelcome = serde_json::from_slice(&encoded)
-                .map_err(|error| LinkError::Protocol(format!("handshake JSON failed: {error}")))?;
-            self.note_welcome(&welcome);
-            if !welcome.accepted {
-                let _ = self.inner.close().await;
-                return Err(LinkError::Protocol(format!(
-                    "daemon rejected device: {}",
-                    welcome.error.unwrap_or_else(|| "no reason given".into())
-                )));
-            }
-        }
-        self.receive_record().await
-    }
-
-    async fn close(&self) -> Result<(), LinkError> {
-        self.inner.close().await
-    }
-
-    fn closed_by(&self) -> Option<String> {
-        self.inner.closed_by()
-    }
-}
-
-impl SecureLink {
-    async fn receive_record(&self) -> Result<Option<Bytes>, LinkError> {
-        let Some(ciphertext) = self.inner.receive().await? else { return Ok(None) };
-        if ciphertext.len() > NOISE_MAX_MESSAGE {
-            return Err(LinkError::FrameTooLarge {
-                actual: ciphertext.len(),
-                maximum: NOISE_MAX_MESSAGE,
-            });
-        }
-        if ciphertext.len() < NOISE_NONCE_BYTES + NOISE_TAG_BYTES {
-            return Err(LinkError::Protocol("Noise record is truncated".into()));
-        }
-        let nonce = u64::from_be_bytes(ciphertext[..NOISE_NONCE_BYTES].try_into().unwrap());
-        let expected = self.receive_nonce.load(Ordering::Acquire);
-        if expected == RECEIVE_FAILED || nonce != expected {
-            return Err(self
-                .fail_receive(format!(
-                    "Noise record out of order: nonce {nonce}, expected {expected}"
-                ))
-                .await);
-        }
-        let mut plaintext = vec![0_u8; ciphertext.len() - NOISE_NONCE_BYTES];
-        let size = match self.transport.read_message(
-            nonce,
-            &ciphertext[NOISE_NONCE_BYTES..],
-            &mut plaintext,
-        ) {
-            Ok(size) => size,
-            Err(error) => {
-                return Err(self.fail_receive(format!("Noise decrypt failed: {error}")).await);
-            }
-        };
-        // Only an authentic record moves the window, and only from the nonce it was checked at.
-        if self
-            .receive_nonce
-            .compare_exchange(expected, expected + 1, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return Err(self.fail_receive("Noise records received concurrently".into()).await);
-        }
-        plaintext.truncate(size);
-        Ok(Some(Bytes::from(plaintext)))
-    }
-}
+#[path = "crypto_link.rs"]
+mod link_impl;
 
 pub async fn initiate_secure_link(
     link: Box<dyn FrameLink>,
@@ -707,7 +513,7 @@ pub async fn initiate_secure_link_pipelined(
         return Err(CryptoError::Link("a pipelined handshake needs a pinned daemon key".into()));
     }
     let secure = complete_handshake(link, config).await?;
-    secure.welcome_pending.store(true, Ordering::Release);
+    secure.set_welcome_pending();
     Ok(secure)
 }
 
@@ -889,7 +695,7 @@ pub(crate) async fn verify_secure_link(
     let early = hello_early(&hello, pattern, prelude.auth, prelude.generation)?;
     let transport = handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
     let secure = secure_link(link, transport, remote_static, pattern)?;
-    secure.frame_version.store(frame_version, Ordering::Release);
+    secure.set_frame_version(frame_version);
     let named_protocol = prelude.protocol;
 
     Ok(VerifiedSecureLink {
@@ -1021,36 +827,6 @@ fn validate_lanes(primary: Lane, lanes: &[Lane]) -> Result<(), CryptoError> {
         return Err(CryptoError::BadPrelude("physical link lanes contain duplicates".into()));
     }
     Ok(())
-}
-
-fn secure_link(
-    inner: Box<dyn FrameLink>,
-    transport: snow::StatelessTransportState,
-    remote_static: [u8; 32],
-    pattern: Pattern,
-) -> Result<SecureLink, CryptoError> {
-    let link_maximum = inner.maximum_frame_bytes();
-    let maximum_plaintext = link_maximum
-        .min(NOISE_MAX_MESSAGE)
-        .checked_sub(SECURE_FRAME_OVERHEAD_BYTES)
-        .ok_or_else(|| CryptoError::Link("link frame limit is too small for Noise".into()))?;
-    let description = format!("noise+{}", inner.description());
-    Ok(SecureLink {
-        description,
-        inner,
-        transport,
-        maximum_plaintext,
-        remote_static,
-        send_order: tokio::sync::Mutex::new(()),
-        send_nonce: AtomicU64::new(0),
-        // The prelude's `protocol`: the version a client frames at before the welcome.
-        frame_version: std::sync::atomic::AtomicU8::new(REMOTE_PROTOCOL_MIN),
-        receive_nonce: AtomicU64::new(0),
-        welcome_pending: std::sync::atomic::AtomicBool::new(false),
-        pattern,
-        peer_takes_ik: std::sync::atomic::AtomicBool::new(false),
-        peer_takes_early_data: std::sync::atomic::AtomicBool::new(false),
-    })
 }
 
 async fn write_handshake(

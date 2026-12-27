@@ -24,6 +24,7 @@ import { PREVIEW_LINES } from "./blockPartsModel";
 import { useT } from "../i18n";
 import { intl } from "../../../ui/intl";
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Lines mounted and dropped together: one box of them.
 export const WINDOW_CHUNK = PREVIEW_LINES;
@@ -224,7 +225,12 @@ export function useLineWindow(
     };
     const view = doc.defaultView;
     let frame = 0;
+    let pendingMeasure = false;
     const scheduleMeasure = () => {
+      if (isPageHidden(doc)) {
+        pendingMeasure = true;
+        return;
+      }
       if (frame) return;
       if (view?.requestAnimationFrame) {
         frame = view.requestAnimationFrame(() => {
@@ -235,6 +241,18 @@ export function useLineWindow(
         measure();
       }
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          view?.cancelAnimationFrame?.(frame);
+          frame = 0;
+          pendingMeasure = true;
+        }
+      } else if (pendingMeasure) {
+        pendingMeasure = false;
+        scheduleMeasure();
+      }
+    }, doc);
     measure();
     scroller.addEventListener("scroll", scheduleMeasure, { passive: true });
     doc.addEventListener("selectionchange", onSelection);
@@ -245,6 +263,7 @@ export function useLineWindow(
     if (lines && lines !== scroller) targets.push(lines);
     const stopResize = observeElementsResize(targets, scheduleMeasure);
     return () => {
+      stopVisibility();
       if (frame) {
         view?.cancelAnimationFrame?.(frame);
         frame = 0;

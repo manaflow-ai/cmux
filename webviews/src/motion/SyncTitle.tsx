@@ -7,6 +7,7 @@
 // crossfade at `crossfade` at most (motion.md rule 7) and drops the width spring. `animate` false
 // (the first draw, a snapshot, an off-screen row, a burst, the local user's own optimistic rename)
 // swaps the text in one frame.
+import { prefersReducedMotion } from "../ui/mediaQuery";
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { springSamples, SYNC_FADES, SYNC_SPRINGS } from "./syncMotion";
 
@@ -37,7 +38,7 @@ export function SyncTitle({ text, animate, fit = false, className, style }: Sync
       if (previous !== text) setLeaving(null);
       return;
     }
-    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const reduced = prefersReducedMotion();
     counter.current += 1;
     setLeaving({ text: previous, key: counter.current });
     const fresh = element.querySelector<HTMLElement>("[data-sync-title=current]");
@@ -85,7 +86,7 @@ export function SyncTitle({ text, animate, fit = false, className, style }: Sync
 function LeavingTitle({ text, onDone }: { text: string; onDone(): void }) {
   const element = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const reduced = prefersReducedMotion();
     const fade = element.current?.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration: reduced ? SYNC_FADES.crossfade : SYNC_FADES.fadeOut,
       easing: "ease-out",

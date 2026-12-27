@@ -152,14 +152,14 @@ impl Hub {
 
     /// A session started before agents kept their launch digest (`None`: not judged): stale when the argv its agent
     /// last started with (`spawn_argv`, kept on disk since #23322) is not, word for word, the
-    /// argv a start would build now (`spawn_profile_for`: the profile expanded, the launcher
+    /// argv a start would build now (`read_profile_for`: the profile expanded, the launcher
     /// resolved, then the preset's args, the system prompt file and the tools it turned off).
     /// Any word gained, lost or changed is a change; a start this daemon could not build (a
     /// route that is gone, a preset refused) is left to the next start. Only the argv is judged:
     /// such an agent's env was never kept, so an env-only change reaches it at its next start. A
     /// remote-origin session is admitted differently (`admit_remote_profile`), and a cmux-harness
     /// one would migrate its state as it is built: neither is judged.
-    async fn legacy_stale(
+    pub(in crate::hub) async fn legacy_stale(
         &self,
         profile: &HarnessProfile,
         meta: &SessionMeta,
@@ -171,7 +171,7 @@ impl Hub {
         }
         #[cfg(test)]
         LEGACY_BUILDS.with(|n| n.set(n.get() + 1));
-        match self.spawn_profile_for(meta, profile, defaults).await {
+        match self.read_profile_for(meta, profile, defaults).await {
             Ok(now) => Some(now.argv != started),
             Err(_) => None,
         }

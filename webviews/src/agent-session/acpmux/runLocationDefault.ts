@@ -11,6 +11,7 @@
 /// (CmuxNextCloud CloudMoveFolder `remoteName` and `remote(under:)`, under CloudMoveSetup
 /// `workRoots`). The page can't see which folder holds `.git`, so every folder from the chat's up to
 /// the disk's root is a candidate; only one is the copy's name.
+import { utf8Encoder } from "../../ui/utf8";
 import { listed, type AcpmuxSessionEntry } from "./sessionList";
 
 export type RunLocation = "local" | "cloud";
@@ -62,13 +63,28 @@ export function normalizedFolder(path: string | undefined): string | undefined {
 
 /// The copied folder's name on a machine (CloudMoveFolder `remoteName`): the folder's own name and
 /// the low 24 bits of the 32-bit FNV-1a hash of its path's UTF-8 bytes, as 6 hex digits.
+
 export function cloudFolderName(root: string): string {
   let hash = 0x811c9dc5;
-  for (const byte of new TextEncoder().encode(root)) {
-    hash ^= byte;
+  let ascii = true;
+  for (let i = 0; i < root.length; i += 1) {
+    const code = root.charCodeAt(i);
+    if (code >= 0x80) {
+      ascii = false;
+      break;
+    }
+    hash ^= code;
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
-  const name = root.split("/").pop() || "folder";
+  if (!ascii) {
+    hash = 0x811c9dc5;
+    for (const byte of utf8Encoder.encode(root)) {
+      hash ^= byte;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+  }
+  const slash = root.lastIndexOf("/");
+  const name = (slash < 0 ? root : root.slice(slash + 1)) || "folder";
   return `${name}-${(hash & 0xffffff).toString(16).padStart(6, "0")}`;
 }
 

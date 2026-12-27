@@ -192,3 +192,20 @@ fn tail_opens_in_one_response_and_backfill_resumes_by_verified_id() -> anyhow::R
     assert!(cache.verified(&older[0].0).unwrap());
     Ok(())
 }
+
+#[test]
+fn too_large_error_is_typed_and_preserves_64_mib_message() {
+    let sealed = anyhow::Error::new(offload::TooLarge::sealed("/tmp/cold.zst", 73_624_901));
+    assert!(offload::is_too_large(&sealed));
+    assert_eq!(
+        sealed.to_string(),
+        "/tmp/cold.zst seals to 73624901 bytes, over the store's 64 MiB blob"
+    );
+    let unsealed = anyhow::Error::new(offload::TooLarge::unsealed("/tmp/cold.zst", 108_061_764));
+    assert!(offload::is_too_large(&unsealed));
+    assert_eq!(
+        unsealed.to_string(),
+        "/tmp/cold.zst is 108061764 bytes, over the store's 64 MiB blob"
+    );
+    assert!(!offload::is_too_large(&anyhow::anyhow!("transient network failure")));
+}

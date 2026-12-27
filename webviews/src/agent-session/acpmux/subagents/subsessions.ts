@@ -795,45 +795,25 @@ export class SubsessionStore {
       const ids = new Set(sessions.map((entry) => entry.sessionId));
       for (const chats of machines.values())
         chats.sort((a, b) => a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : 1));
-      const namedKey = JSON.stringify([
-        sorted(named),
-        sorted(harnesses),
-        sorted(places),
-        sorted(runs),
-        sorted(machines),
-        [...ids].sort(),
-        [...sessions]
+      const mapKey = <T>(m: Map<string, T>, fmt: (v: T) => string) =>
+        `${m.size}:${sorted(m)
+          .map(([k, v]) => `${nf(k)}=${fmt(v)}`)
+          .join(",")}`;
+      const namedKey = [
+        mapKey(named, nf),
+        mapKey(harnesses, nf),
+        mapKey(places, (v) => `${nf(v.cwd)},${nf(v.host)}`),
+        mapKey(runs, (v) => `${nf(v.model)},${nf(v.effort)}`),
+        mapKey(machines, (v) => `${v.length}:${v.map((c) => `${nf(c.sessionId)},${nf(c.name)}`).join(";")}`),
+        `${ids.size}:${[...ids].sort().map(nf).join(",")}`,
+        `${sessions.length}:${[...sessions]
           .sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0))
           .map(
-            ({
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              icon,
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            }) => [
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              iconKey(icon),
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            ],
-          ),
-      ]);
+            (s) =>
+              `${nf(s.sessionId)},${nf(s.name)},${nf(s.displayName)},${s.formerNames ? `${s.formerNames.length}:${s.formerNames.map(nf).join(",")}` : "-"},${nf(iconKey(s.icon))},${nf(s.shortName)},${nf(s.peer)},${nf(s.harness)},${nf(s.host)},${nf(s.hostKind)},${nf(s.startedBy)},${nf(s.spawnedBy)}`,
+          )
+          .join(";")}`,
+      ].join("|");
       const renamed = namedKey !== this.namedKey;
       this.named = named;
       this.ids = ids;

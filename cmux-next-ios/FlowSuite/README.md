@@ -18,7 +18,7 @@ python3 -I cmux-next-ios/FlowSuite/test_select_flows.py      # includes --check
 ```
 
 Each `--sim-args` line gives the arguments for one simulator run. For large selections, the planner adds shards
-to keep each `only=` and `ui=` argument within the fleet limit of 2,048 bytes. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
+to keep each shard within the suite-count caps (6 UI suites / 25 kit suites by default) and each `only=` and `ui=` argument within the fleet limit of 2,048 bytes. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
 flags, runs the step on a warm ios-live slot (no fleet queue) and falls back to the fleet when no slot is free:
 
 ```bash
@@ -72,7 +72,7 @@ filename order, so parallel PRs that add flows do not edit the same lines.
   flow's `paths`. Compile globs are `compile.paths` plus every Swift package and Rust crate the app
   links, followed from `project.yml`, `Package.swift` and `Cargo.toml` path dependencies
   (`--print-compile-paths`), so shared code (Rust core, protocol, tailnet, auth) counts.
-- Selected: smoke flows, flows whose `paths` match, and `build_for_testing` flows when compile matched.
+- Selected: smoke flows, flows whose `paths` match, and pathless `build_for_testing` flows when compile matched.
   An iOS file that no flow names runs smoke plus the compile check.
 - `kit` is `-only-testing` (`TARGET/Suite`) for the kit tests, `ui` is a `CmuxMobileAppUITests`
   class, `swift` is `swift test --package-path P --filter F` on macOS, `scripts` run from the repo root.

@@ -142,7 +142,7 @@ export function forgetCopy(storage: Storage | undefined = globalStorage()) {
   pendingCopy?.abort();
   pendingCopy = undefined;
   try {
-    storage?.removeItem(STORE_KEY);
+    if (storage && storage.getItem(STORE_KEY) !== null) storage.removeItem(STORE_KEY);
   } catch {
     // Nothing kept.
   }

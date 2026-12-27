@@ -6,6 +6,8 @@ import {
 } from "../../ui/sharedResizeObserver";
 import type { PromptHeads } from "./promptHeads";
 import { PendingEntrances } from "./conversation/pendingEntrances";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
 import React, {
   startTransition,
@@ -2505,13 +2507,10 @@ function TranscriptView({
         return presence.anchor && presence.focus ? current : undefined;
       });
   }, [rows, sessionChanged, sessionKey, tookSession]);
-  useEffect(() => {
-    const clearHiddenEntrances = () => {
-      if (document.visibilityState === "hidden") enteringRows.current.clear();
-    };
-    document.addEventListener("visibilitychange", clearHiddenEntrances);
-    return () => document.removeEventListener("visibilitychange", clearHiddenEntrances);
-  }, []);
+  useEffect(
+    () => subscribePageVisibilityWake(() => isPageHidden(document) && enteringRows.current.clear(), document),
+    [],
+  );
   // HIDDEN RELEASE (transcript/useHiddenRelease.ts): a hidden page's chat releases its mounted rows and
   // keeps the rows, drawn heights, layout and scroller offset over a spacer holding the layout's
   // height. Shown again, rows mount at the same offset in the `visibilitychange` inside `flushSync`,
@@ -3455,7 +3454,7 @@ function TranscriptView({
     // Shown again (workspace switch back): the host sized the page while away, and the ResizeObserver reports that size only after the first frame's callbacks. If nothing committed at the new size, that frame drew rows at the old offset, then the observer moved them (shorter pane: 80 px up, newest lines under the composer for a frame; agent-pane-reveal-in-place.test.ts "hidden, shorter"). The box is read as the page shows, so placement runs before any frame draws (Leo, 2026-11-11: "a sliver of space at the bottom that the newest few lines started from the top").
     const doc = node.ownerDocument;
     const shown = () => {
-      if (doc.visibilityState === "hidden" || node.clientHeight <= 0) return;
+      if (isPageHidden(doc) || node.clientHeight <= 0) return;
       if (node.clientHeight === box.height && node.offsetWidth === box.width) return;
       noteQueue();
       let stepped = false;
@@ -3470,10 +3469,10 @@ function TranscriptView({
         () => servedWidth(stepped),
       );
     };
-    doc.addEventListener("visibilitychange", shown);
+    const stopVisibility = subscribePageVisibilityWake(shown, doc);
     return () => {
       stopBoxResize();
-      doc.removeEventListener("visibilitychange", shown);
+      stopVisibility();
       // The timer is this run's; a next run (new inputs in a live resize) restarts it.
       live.rearm = timer !== undefined;
       clearTimeout(timer);
@@ -6059,7 +6058,7 @@ function TranscriptView({
     const ghosts = foldGhosts.current;
     const doc = host?.ownerDocument ?? document;
     const onVisibility = () => {
-      if (doc.visibilityState !== "hidden") return;
+      if (!isPageHidden(doc)) return;
       if (turnFold.current) {
         settleTurnFold(thread.current, turnFold.current, ghosts);
         turnFold.current = undefined;
@@ -6069,9 +6068,9 @@ function TranscriptView({
         ghosts.clear();
       }
     };
-    doc.addEventListener("visibilitychange", onVisibility);
+    const stopVisibility = subscribePageVisibilityWake(onVisibility, doc);
     return () => {
-      doc.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       settleTurnFold(host, turnFold.current, ghosts);
       turnFold.current = undefined;
       for (const ghost of ghosts) ghost.remove();

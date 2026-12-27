@@ -106,7 +106,7 @@ import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
 import { holdCloudAgentPick } from "../cloudAgentPick";
-import type { ChatStartPick } from "../chatStartPick";
+import { startAsKey, type ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder, pickedFolderPath } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
@@ -1055,11 +1055,16 @@ export function NewTabScreen(props: Props) {
   // Cloud; another machine as a location pick. Once, when Cloud is offered (This Mac and a machine need
   // no Where menu); none of it is remembered for the next new chat.
   const startAs = props.startAs;
-  const startedAs = useRef(false);
+  const nextStartAsKey = startAsKey(startAs);
+  const startedAs = useRef<string | undefined>(undefined);
   const startAsNow = useEffectEvent(() => {
-    if (!startAs || startedAs.current) return;
+    if (!startAs || !nextStartAsKey) {
+      startedAs.current = undefined;
+      return;
+    }
+    if (startedAs.current === nextStartAsKey) return;
     if (startAs.place === "machine" && startAs.peer) {
-      startedAs.current = true;
+      startedAs.current = nextStartAsKey;
       placePicked.current = true;
       setMachine({ peer: startAs.peer });
       pickPeerForCloud(startAs.peer);
@@ -1075,15 +1080,29 @@ export function NewTabScreen(props: Props) {
         },
         { remember: false },
       );
-    if (!props.runMode) return;
-    startedAs.current = true;
+    if (startAs.place === "local") {
+      placePicked.current = true;
+      if (machine) {
+        setMachine(undefined);
+        pickPeerForCloud(undefined);
+      }
+    }
+    if (!props.runMode) {
+      if (startAs.place === undefined) startedAs.current = nextStartAsKey;
+      return;
+    }
+    startedAs.current = nextStartAsKey;
     if (startAs.place === "cloud") {
       if (props.runMode.mode !== "cloud") pickRunMode("cloud", false);
+      else if (machine) {
+        setMachine(undefined);
+        pickPeerForCloud(undefined);
+      }
     } else if (startAs.place === "local" && props.runMode.mode !== "persistent") pickRunMode("persistent", false);
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     startAsNow();
-  }, [startAs, cloudOfferedHere]);
+  }, [nextStartAsKey, cloudOfferedHere]);
   // A prompt's chat, in no project when that was the pick.
   // The images and files pasted or dropped on the page go with the first prompt.
   /// A Sandboxed send refused here (attachments, an agent a sandbox can't run): said over the box,
@@ -1711,7 +1730,7 @@ export function NewTabScreen(props: Props) {
   })();
   const chrome = useComposerChrome();
   // Chat composer's footer look (composerSettings.ts plainFooter); the New Tab row draws the same chips (composerLocation.css).
-  const { plainFooter, spellChecking, attachmentView } = useComposerSettings();
+  const { plainFooter, spellChecking, attachmentView, showDictation } = useComposerSettings();
   // Labels step down with composer width, as in chat (composerRowFit.ts).
   const foot = useRef<HTMLDivElement>(null);
   const chatBox = props.chips !== undefined;
@@ -2326,8 +2345,9 @@ export function NewTabScreen(props: Props) {
       cloudMachine: t("composer.cloud"),
       ...(Object.keys(modelLabels).length > 0 ? { modelLabels } : {}),
       ...(Object.keys(harnessLabels).length > 0 ? { harnessLabels } : {}),
+      showDictation,
     });
-  }, [defaultPlaceholder, snapshot.catalog, t]);
+  }, [defaultPlaceholder, showDictation, snapshot.catalog, t]);
   // A dictation awaiting words shows it in the empty field, italic (dictation.css).
   const dictating = props.dictating === true;
   // `app.keyStyle`. The prompt keeps its typing (Emacs' Ctrl-N/P are already listStep's arrows); Vim's Esc (Emacs' Ctrl-G) on open suggestions gives them the keyboard (j/k, gg/G, l/Return step and run; / returns to the prompt). Keys the rows take never reach `typeAnywhere` (prevented; listbox owns them).
