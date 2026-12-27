@@ -1182,6 +1182,9 @@
       "method:_acpmux/machine_candidates",
       "method:_acpmux/machine_join_ssh"
     ],
+    "machine-rest-v1": [
+      "method:_acpmux/machine_rest"
+    ],
     "machine-routes-v1": [
       "method:_acpmux/machine_route_probe",
       "method:_acpmux/machine_routes"

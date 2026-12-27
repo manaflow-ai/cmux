@@ -286,6 +286,7 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
          answers -32601 to a name no capability says it lacks",
     ),
     ("method:_acpmux/machine_route_probe", "as _acpmux/machine_routes"),
+    ("method:_acpmux/machine_rest", "as _acpmux/machine_routes"),
     (
         "method:_acpmux/remote.pipe",
         "served only on a streamed transport (server/stream.rs:137), ungated: an in-process or \

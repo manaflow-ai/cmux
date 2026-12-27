@@ -49,6 +49,14 @@ impl Peer {
         }
     }
 
+    /// The carrier's word on this peer's machine ([`crate::far_rest`]).
+    pub(super) fn hub_far_rest(&self) -> Option<Arc<crate::far_rest::FarRest>> {
+        let (slot, daemon) = self.hub_carrier.get()?;
+        let carrier = slot.get()?;
+        let daemon = daemon.clone().or_else(|| hub_daemon(&carrier, slot.by_name(), &self.name))?;
+        Some(carrier.far_rest(&daemon))
+    }
+
     /// This peer's link over the hub carrier ended after `silent` with no byte in: the carrier
     /// closes the kept circuit it rode if that circuit heard nothing either
     /// (`HubCarrier::close_kept_silent_for`), so the redial does not wait on a dead one.

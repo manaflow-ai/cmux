@@ -152,27 +152,9 @@ fn consented(consent: &Value) -> Result<(), ServiceRefusal> {
     Ok(())
 }
 
-/// The machine a pipe dials: its hub `daemonId` (its node key, standard base64), given as
-/// `daemonId`, or by `machine`: a peer whose config names its WireGuard key, a route the carrier
-/// was given, a key itself, or the name the hub lists the machine by (`acpmux machine ls`, the
-/// address book's host). This machine's own key is refused: the hub carries only between two of
-/// the person's machines, and its daemon is on loopback here.
-/// A pipe to the far machine's lane-gh broker (`service: "lane-gh-broker"`) names no port: its
-/// port is 0 here.
-async fn pipe_target(hub: &Hub, params: &Value) -> Result<(String, u16), RpcError> {
+/// The hub key of the machine `params` names (`daemonId`, or `machine` as a pipe takes it).
+pub(crate) async fn machine_daemon(hub: &Hub, params: &Value) -> Result<String, RpcError> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
-    let port = if is_broker_pipe(params) {
-        0
-    } else {
-        params
-            .get("port")
-            .and_then(Value::as_u64)
-            .and_then(|p| u16::try_from(p).ok())
-            .filter(|p| *p != 0)
-            .ok_or_else(|| {
-                RpcError::invalid_params("port is required (the remote daemon's loopback port)")
-            })?
-    };
     let carrier = hub.hub_carrier.get();
     let daemon = match (text("daemonId"), text("machine")) {
         (Some(key), _) => Some(key.to_owned()),
@@ -200,14 +182,38 @@ async fn pipe_target(hub: &Hub, params: &Value) -> Result<(String, u16), RpcErro
             return Err(RpcError::invalid_params("machine is required"));
         }
     };
-    let daemon = daemon.ok_or_else(|| {
+    daemon.ok_or_else(|| {
         RpcError::invalid_params(
             "no hub route to that machine: name a peer whose config names its WireGuard key, or \
              the machine's node key (`acpmux machine status --json` there, `wgPublicKey`), or \
              a machine name `acpmux machine ls` shows with via hub",
         )
         .with_data(json!({"reason": "machine.unknown"}))
-    })?;
+    })
+}
+
+/// The machine a pipe dials: its hub `daemonId` (its node key, standard base64), given as
+/// `daemonId`, or by `machine`: a peer whose config names its WireGuard key, a route the carrier
+/// was given, a key itself, or the name the hub lists the machine by (`acpmux machine ls`, the
+/// address book's host). This machine's own key is refused: the hub carries only between two of
+/// the person's machines, and its daemon is on loopback here.
+/// A pipe to the far machine's lane-gh broker (`service: "lane-gh-broker"`) names no port: its
+/// port is 0 here.
+async fn pipe_target(hub: &Hub, params: &Value) -> Result<(String, u16), RpcError> {
+    let port = if is_broker_pipe(params) {
+        0
+    } else {
+        params
+            .get("port")
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p != 0)
+            .ok_or_else(|| {
+                RpcError::invalid_params("port is required (the remote daemon's loopback port)")
+            })?
+    };
+    let carrier = hub.hub_carrier.get();
+    let daemon = machine_daemon(hub, params).await?;
     if carrier.as_ref().is_some_and(|c| c.public_key() == daemon) {
         return Err(RpcError::invalid_params(format!(
             "that is this machine: the hub carries only between two of your machines; reach this \

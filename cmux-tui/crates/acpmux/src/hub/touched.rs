@@ -349,6 +349,11 @@ impl Hub {
             let asks = peers.into_iter().map(|p| {
                 let forward = forward.clone();
                 async move {
+                    // An agent's look over every machine does not wake one a person paused.
+                    if p.far_resting() {
+                        let paused = crate::rpc::RpcError::internal("its machine is paused");
+                        return (p.name.clone(), Ok(Err(paused)));
+                    }
                     let answer = tokio::time::timeout(
                         PEER_DEADLINE,
                         p.request(crate::rpc::method::MUX_WHO_ELSE, forward),

@@ -94,7 +94,7 @@ async fn queue(
     let mut peers_cut = 0usize;
     if asks_peers(origin, params) {
         let deadline = tokio::time::Instant::now() + PEERS_BUDGET;
-        let peers = hub.connected_peers();
+        let peers = hub.awake_peers();
         let ask = json!({LOCAL_ONLY: true, "limit": limit});
         let replies = futures::future::join_all(peers.iter().map(|peer| {
             tokio::time::timeout_at(deadline, peer.request(method::MUX_REVIEW_QUEUE, ask.clone()))

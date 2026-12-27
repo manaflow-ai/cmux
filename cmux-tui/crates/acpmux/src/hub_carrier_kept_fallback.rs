@@ -38,7 +38,10 @@ impl HubCarrier {
             old.rehome_later(REHOME_MOST);
             return false;
         }
-        let fresh = match self.open_kept(daemon, lane, Path::Relay).await {
+        let fresh = match self
+            .open_kept(daemon, lane, Path::Relay, crate::far_rest::Opens::Own)
+            .await
+        {
             Ok((mux, _, stages)) if stages.fell_back => {
                 mux.close().await;
                 None

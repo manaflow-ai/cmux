@@ -291,7 +291,7 @@ async fn peer_row(hub: &Hub, listed: &Value) -> Value {
             row.set(key, v.clone());
         }
     }
-    let peer = hub.connected_peers().into_iter().find(|p| p.name == name);
+    let peer = hub.awake_peers().into_iter().find(|p| p.name == name);
     let Some(peer) = peer else {
         // Listed as connected through the hub: it is up, only this machine has no link of its own to ask.
         if listed["state"] == "connected" && listed["via"] == "hub" {
@@ -305,6 +305,11 @@ async fn peer_row(hub: &Hub, listed: &Value) -> Value {
             row.set("error", json!(format!(
                 "idle: no link open because nothing used it; it reconnects on use (`{NEXT} {name}` checks it now)"
             )));
+            return row;
+        }
+        if listed["state"] == "paused" {
+            row.set("idle", json!(true));
+            row.set("error", json!("paused: its machine is paused and resumes on use; it is not asked, since asking wakes it"));
             return row;
         }
         let why = listed["error"].as_str().unwrap_or("not connected");

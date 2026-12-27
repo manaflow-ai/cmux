@@ -50,8 +50,8 @@ pub enum MachineLink {
     /// The peer is too old to link with: a person must update it. Not sent by acpmux yet; a
     /// renderer draws it when a carrier reports it.
     UpdateRequired,
-    /// A Cloud machine that is paused; it resumes on use. Not sent by acpmux yet (the Cloud
-    /// carrier does not carry acpmux until carrier slice 3); a renderer draws it when sent.
+    /// A Cloud machine that said it is pausing; nothing is sent to it, and it resumes on use.
+    /// Folded to `connected` for an older app, as `idle` is: it must stay one a person can pick.
     Paused,
     /// Not dialed, on purpose: nothing has used it since this daemon started, or its link closed
     /// after it went unused (`peer_demand.rs`). Using it connects it; it was reachable when last
@@ -78,13 +78,11 @@ impl MachineLink {
     /// Its `state` for an app that knows only the five older words.
     pub fn folded(self) -> PeerLinkState {
         match self {
-            Self::Connected | Self::Idle => PeerLinkState::Connected,
+            Self::Connected | Self::Idle | Self::Paused => PeerLinkState::Connected,
             Self::Connecting => PeerLinkState::Connecting,
             Self::Reconnecting | Self::Restarting => PeerLinkState::Reconnecting,
             Self::Degraded => PeerLinkState::Degraded,
-            Self::Offline | Self::AuthFailed | Self::UpdateRequired | Self::Paused => {
-                PeerLinkState::Offline
-            }
+            Self::Offline | Self::AuthFailed | Self::UpdateRequired => PeerLinkState::Offline,
         }
     }
 

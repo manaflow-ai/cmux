@@ -21,14 +21,17 @@ impl Mux {
         self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
     }
 
-    /// Whether the far machine said it is pausing and nothing came from it since.
+    /// Whether the far machine said it is pausing and nothing since says it is back.
     pub(crate) fn far_pausing(&self) -> bool {
-        self.far_pausing.load(Ordering::SeqCst)
+        self.far.resting()
     }
 }
 
 /// The payload of the PONG a serving machine sends on each kept circuit just before it pauses.
 pub(crate) const PAUSING_NOTE: &[u8] = b"pausing";
+/// The payload of the PONG it sends on each once it runs again, or never paused after all, so a
+/// dialer need not wait for its next record to know. An older dialer takes it as any record.
+pub(crate) const AWAKE_NOTE: &[u8] = b"awake";
 /// How long [`announce_pausing`] waits on each circuit's send: the pause waits on the hold.
 pub(crate) const PAUSING_SEND_BOUND: Duration = Duration::from_secs(1);
 /// How long [`close_idle_dialer_circuits`] waits for each idle dialer circuit to close.
@@ -140,6 +143,17 @@ pub(crate) async fn close_idle_dialer_circuits() -> usize {
     close_idle_dialers(live).await
 }
 
+/// Send `note` on each circuit. How many took it.
+async fn tell(circuits: &[Arc<Mux>], note: &[u8]) -> usize {
+    let told = futures::future::join_all(circuits.iter().map(|mux| async move {
+        tokio::time::timeout(PAUSING_SEND_BOUND, mux.send(PONG, 0, note))
+            .await
+            .is_ok_and(|sent| sent.is_ok())
+    }))
+    .await;
+    told.into_iter().filter(|told| *told).count()
+}
+
 /// Tell every kept circuit this machine serves that it is about to pause (`_acpmux/watchdog_hold`,
 /// run on the guest just before the VM pauses): each dialer then sends nothing on it and does not
 /// reopen it, so no fleet machine's keepalive or reopen resumes the paused VM. Before, every
@@ -151,13 +165,16 @@ pub(crate) async fn announce_pausing() -> usize {
         served.retain(|mux| mux.upgrade().is_some_and(|mux| !mux.is_closed()));
         served.iter().filter_map(Weak::upgrade).collect()
     };
-    let told = futures::future::join_all(live.iter().map(|mux| async move {
-        tokio::time::timeout(PAUSING_SEND_BOUND, mux.send(PONG, 0, PAUSING_NOTE))
-            .await
-            .is_ok_and(|sent| sent.is_ok())
-    }))
-    .await;
-    let told = told.into_iter().filter(|told| *told).count();
-    tracing::info!(told, of = live.len(), "hub carrier: told kept circuits this machine pauses");
+    let of = live.len();
+    let told = tell(&live, PAUSING_NOTE).await;
+    if told > 0 {
+        let served: Vec<Weak<Mux>> = live.iter().map(Arc::downgrade).collect();
+        super::scope().spawn_named("hub carrier awake note", async move {
+            crate::pause_quiet::awake().await;
+            let live: Vec<Arc<Mux>> = served.iter().filter_map(Weak::upgrade).collect();
+            tell(&live, AWAKE_NOTE).await;
+        });
+    }
+    tracing::info!(told, of, "hub carrier: told kept circuits this machine pauses");
     told
 }

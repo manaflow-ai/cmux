@@ -19,8 +19,9 @@
 //! - PING / PONG (stream 0): the dialer's keepalive. A PONG whose payload is [`PAUSING_NOTE`],
 //!   sent unasked by the serving machine just before its VM pauses (`_acpmux/watchdog_hold`,
 //!   [`announce_pausing`]), tells the dialer to send nothing more on the circuit and not to reopen
-//!   it if it ends, until a real dial needs it: every packet resumes a paused Freestyle VM. Any
-//!   other record from the far side clears it. An older dialer reads it as a PONG and ignores it.
+//!   it if it ends, until a real dial needs it: every packet resumes a paused Freestyle VM. What
+//!   ends that rest: [`AWAKE_NOTE`], a dial, or any record later than the machine's last ones on
+//!   its way into the pause (`far_rest.rs`). An older dialer reads it as a PONG and ignores it.
 //!
 //! Liveness is by event. The circuit is dropped when the relay or the far machine closes it, when
 //! a record does not parse, when the dialer's keepalive hears nothing for two periods, and when
@@ -34,6 +35,7 @@
 //! that machine the plain way, asking again only after [`NO_MUX_ASK_AGAIN`]. No plain circuit
 //! is dialed beside the ask: a service hello can ask the far owner for consent, once per dial.
 
+use crate::far_rest::FarRest;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -62,12 +64,15 @@ const HEADER: usize = 5;
 
 #[path = "hub_carrier_quiet.rs"]
 mod quiet;
+#[path = "hub_carrier_mux_rehome.rs"]
+mod rehome;
 #[cfg(test)]
 pub(crate) use quiet::IDLE_KEEPALIVE;
 #[cfg(all(test, acpmux_tests_rest))]
 use quiet::close_idle_dialers;
 pub(crate) use quiet::{
-    KeepaliveTick, PAUSING_NOTE, announce_pausing, close_idle_dialer_circuits, keepalive_tick,
+    AWAKE_NOTE, KeepaliveTick, PAUSING_NOTE, announce_pausing, close_idle_dialer_circuits,
+    keepalive_tick,
 };
 use quiet::{dialing, serving};
 
@@ -178,9 +183,10 @@ pub(crate) struct Mux {
     /// A held circuit (`hub_carrier_hold.rs`): it never idles out, so the next dial to the
     /// machine is a stream on it however long nobody dialed.
     held: AtomicBool,
-    /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
-    /// it since. No keepalive goes out, and a close does not reopen the circuit.
-    far_pausing: AtomicBool,
+    /// The dialer's: whether the far machine rests, having said it is pausing ([`PAUSING_NOTE`]),
+    /// shared by every circuit to it. No keepalive goes out, no idle close, and a close does not
+    /// reopen the circuit.
+    far: Arc<FarRest>,
     /// The far machine closed the circuit (its end of the link ended cleanly: its acpmux
     /// stopped or restarted, or it closed the circuit itself), as against a link that failed
     /// (silence, a timeout, a relay drop). A close that reached this machine says the path
@@ -212,7 +218,12 @@ pub(crate) struct OpenFailed {
 pub(crate) type HelloAnswer = oneshot::Receiver<Result<(), ServiceRefusal>>;
 
 impl Mux {
-    fn new(link: Box<dyn FrameLink>, role: Role, stats: Arc<Stats>) -> Arc<Self> {
+    fn new(
+        link: Box<dyn FrameLink>,
+        role: Role,
+        stats: Arc<Stats>,
+        far: Arc<FarRest>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             link: Arc::from(link),
             role,
@@ -228,36 +239,10 @@ impl Mux {
             open: Mutex::new(Some(crate::gauges::Held::on(&crate::gauges::links().hub_kept_open))),
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
-            far_pausing: AtomicBool::new(false),
+            far,
             far_closed: AtomicBool::new(false),
             rehome: Mutex::new(None),
         })
-    }
-
-    /// The circuit rides a fallback relay: try moving it back after `first`.
-    pub(crate) fn fell_back(&self, first: Duration) {
-        *self.rehome.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now() + first, first));
-    }
-
-    /// The circuit rides a fallback relay and its next try at moving back is due.
-    pub(crate) fn rehome_due(&self) -> bool {
-        !self.is_closed()
-            && self
-                .rehome
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some_and(|(at, _)| Instant::now() >= at)
-    }
-
-    /// A try at moving back found the first relay still not carrying: the next try waits twice
-    /// as long, up to `most`.
-    pub(crate) fn rehome_later(&self, most: Duration) {
-        let mut rehome = self.rehome.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, wait)) = rehome.as_mut() {
-            *wait = (*wait * 2).clamp(Duration::from_millis(1), most);
-            *at = Instant::now() + *wait;
-        }
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -413,13 +398,14 @@ impl Mux {
             }
             let Some((kind, id, payload)) = parse(&record) else { break };
             if self.role == Role::Dialer {
-                let pausing = kind == PONG && id == 0 && payload.as_ref() == PAUSING_NOTE;
-                if self.far_pausing.swap(pausing, Ordering::SeqCst) != pausing {
+                let note = (kind == PONG && id == 0).then_some(payload.as_ref());
+                if note == Some(PAUSING_NOTE) {
+                    self.far.pausing();
                     tracing::info!(
-                        pausing,
-                        "hub carrier: the far machine of a kept circuit {}",
-                        if pausing { "is pausing: no keepalive to it" } else { "is back" }
+                        "hub carrier: the far machine is pausing: nothing to it until it is used"
                     );
+                } else if (note == Some(AWAKE_NOTE) && self.far.end()) || self.far.heard() {
+                    tracing::info!("hub carrier: the far machine is back");
                 }
             }
             match kind {
@@ -854,7 +840,8 @@ impl Mux {
             if self.is_closed() {
                 return;
             }
-            let quiet = self.quiet_for() >= idle;
+            // Not while it is paused: the close is a packet too.
+            let quiet = self.quiet_for() >= idle && !self.far_pausing();
             // A paused far machine hears nothing from here, and while this machine is pausing
             // (`pause_quiet.rs`) no outbound keepalive leaves either.
             let tick = if self.far_pausing() || crate::pause_quiet::quiet() {
@@ -975,8 +962,9 @@ pub(crate) fn start_dialer(
     owner: Weak<()>,
     every: Duration,
     idle: Duration,
+    far: Arc<FarRest>,
 ) -> (Arc<Mux>, HelloAnswer) {
-    let mux = Mux::new(link, Role::Dialer, stats);
+    let mux = Mux::new(link, Role::Dialer, stats, far);
     dialing(&mux);
     let (said, answer) = oneshot::channel();
     *mux.hello.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
@@ -992,7 +980,7 @@ pub(crate) async fn serve(
     from: Option<String>,
     stats: Arc<Stats>,
 ) {
-    let mux = Mux::new(link, Role::Server, stats);
+    let mux = Mux::new(link, Role::Server, stats, Arc::default());
     debug_assert!(mux.role == Role::Server);
     serving(&mux);
     mux.read(Some((incoming, from))).await;

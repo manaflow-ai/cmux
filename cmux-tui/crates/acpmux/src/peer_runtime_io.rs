@@ -1,7 +1,7 @@
 //! Peer link-loop operations; requests and notifications are in `peer_runtime_requests.rs`.
 
+use super::replies::{attach_presence_baseline, gone_ids, list_position, watch_sessions};
 use super::*;
-use acpmux_list_types::resume::ResumeErrorClass;
 
 #[path = "peer_runtime_connect.rs"]
 mod connect;
@@ -312,6 +312,7 @@ impl Peer {
             // `down_ms`: the outage, drop to ready. `reconnect_ms`: from the sleep or network
             // change that sent the attempt (`reconnect_cause`) to ready. Both absent when unknown.
             let took = me.reconnect_took();
+            me.ask_served();
             tracing::info!(
                 peer = %me.name,
                 frame_bytes = frames,
@@ -398,6 +399,9 @@ impl Peer {
         // What a quiet link rests past `ping_every` (`Peer::quiet_rest`): off every silence below.
         let mut resting = Duration::ZERO;
         let mut rested_in_gap = Duration::ZERO;
+        // The peer's machine is paused, by its own word (`far_rest.rs`): nothing timed is sent or
+        // measured, since any packet resumes it. A frame a person's use sends still goes out.
+        let mut far_rests = false;
         // A frame went out since the last timed ping: a pong to that ping (or to an older one)
         // answers from before the frame, so it starts no rest and keeps back no ping the frame
         // asked for (`quiet_rest`).
@@ -541,7 +545,9 @@ impl Peer {
         // deadline, never the whole send budget.
         macro_rules! check_wake {
             () => {
-                if let Some(slept) = wake_watch.check() {
+                if let Some(slept) = wake_watch.check()
+                    && !far_rests
+                {
                     tracing::info!(peer = %self.name, "this computer slept {}s; checking the link", slept.as_secs());
                     // One deadline for the ping to go out and its answer to come back: 2 s, or
                     // `WAKE_PROBE` for a peer that proved slow (`peer_link::wake_probe`).
@@ -699,6 +705,20 @@ impl Peer {
             }
             tokio::select! {
                 _ = self.stop_signal.notified() => break Ok(LinkEnd::Stopped),
+                rests = self.far_rest_turned(far_rests) => {
+                    far_rests = rests;
+                    self.with_link(|l| l.rests(rests));
+                    if rests {
+                        (silence_due, wake_probe, ping_out) = (None, None, None);
+                        (replacing, replacing_since) = (None, None);
+                        request_probe = false;
+                        pinged.clear();
+                    } else {
+                        // The rest was no silence: the link is timed from here.
+                        resting = last_frame.elapsed();
+                        ping.reset_immediately();
+                    }
+                }
                 () = crate::peer_starved::next_wake_check(wake_check.as_mut()) => check_wake!(),
                 _ = tokio::time::sleep_until(wake_probe.unwrap_or_else(tokio::time::Instant::now)), if wake_probe.is_some() => {
                     let now = tokio::time::Instant::now();
@@ -735,7 +755,7 @@ impl Peer {
                 // is gone. A ping goes out at once and the link is dropped and redialed when nothing
                 // answers within `NETWORK_PROBE` (longer on a slow link: `Peer::probe_wait`), not after
                 // the whole silence budget.
-                () = self.network_changed() => {
+                () = self.network_changed(), if !far_rests => {
                     let probe = self.probe_wait();
                     let deadline = tokio::time::Instant::now() + probe;
                     if wake_probe.is_none_or(|probe| probe > deadline) {
@@ -835,7 +855,7 @@ impl Peer {
                         }
                     }
                 }
-                due = ping.tick() => {
+                due = ping.tick(), if !far_rests => {
                     self.paths_tick();
                     // Unused for `IDLE_CLOSE_AFTER`: it closes, and the next use dials again.
                     if self.link().is_ready() && listed && self.idle_due() {
@@ -1216,6 +1236,16 @@ impl Peer {
                     if epoch != self.link_epoch() {
                         continue;
                     }
+                    // A request wakes a paused machine: the link is timed again from here. An
+                    // answer it asked for on its way into the pause (no key) is no use of it.
+                    if far_rests && key.is_some() {
+                        far_rests = false;
+                        self.with_link(|l| l.rests(false));
+                        if let Some(rest) = self.far_rest() {
+                            rest.end();
+                        }
+                        resting = last_frame.elapsed();
+                    }
                     // Before the frame is marked: a link a wake check drops never had it.
                     check_wake!();
                     // A request on a resting link: its ping goes out now, and the link is
@@ -1328,99 +1358,10 @@ pub(crate) const ATTACH_RETRY_AFTER: [Duration; 6] = [
     Duration::from_secs(30),
 ];
 
-/// The chats a reconnect replays from their cursor. A cursor still at 0 has no baseline yet
-/// unless a page settled it (`baselined`: the chat held nothing then); one with none (its first
-/// attach did not answer, or an older peer gave no `pageThrough`) would send its whole history
-/// again as live events if replayed, so it is attached without history after connect.
-pub(crate) fn replayable(
-    cursors: &HashMap<String, u64>,
-    baselined: &HashSet<String>,
-) -> Vec<(String, u64)> {
-    cursors
-        .iter()
-        .filter(|(sid, c)| **c > 0 || baselined.contains(*sid))
-        .map(|(sid, c)| (sid.clone(), *c))
-        .collect()
-}
-
-/// The greatest event sequence an `_acpmux/attach` page holds, if it holds any.
-pub(crate) fn page_max_seq(page: &Value) -> Option<u64> {
-    page.get("events")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.get("seq").and_then(Value::as_u64))
-        .max()
-}
-
-/// Whether the peer itself refused an attach (`Peer::attach_hidden`): the chat is not there, or
-/// the peer takes no such request. The link's own failures (dropped, timed out, too large, a
-/// full queue) are internal errors or carry `peer_unreachable` / `peer_disconnected`, never
-/// these codes.
-pub(crate) fn refuses_attach(e: &RpcError) -> bool {
-    matches!(e.code, -32002 | -32601 | -32602)
-}
-
-/// What a failed attach of a peer's chat means to its resume (`acpmux_list_types::resume`), by
-/// code and `data.reason`, never by message text. A refusal ([`refuses_attach`]) is never tried
-/// again: `-32002` is `not_found` (no session matches on the peer: the chat is gone there, so
-/// its cursor names nothing), and `-32601` / `-32602` say the peer takes no such attach. A wait
-/// past its deadline is `deadline_exceeded`; a link that dropped or took no new request is
-/// `peer_unreachable` / `peer_disconnected`. Both of those are tried again on the same link
-/// ([`ATTACH_RETRY_AFTER`]), as is anything else the link failed with.
-pub(crate) fn attach_failure_class(e: &RpcError) -> ResumeErrorClass {
-    match e.code {
-        -32002 => ResumeErrorClass::GapTooOld,
-        -32601 | -32602 => ResumeErrorClass::Unknown,
-        _ => match e.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str) {
-            Some("deadline_exceeded") => ResumeErrorClass::DeadlineExceeded,
-            Some("peer_unreachable" | "peer_disconnected") => ResumeErrorClass::Transient,
-            _ => ResumeErrorClass::Unknown,
-        },
-    }
-}
-
-/// The list position an `_acpmux/watch` reply is current to (`hub/row_log.rs`): its
-/// `listEpoch` and `listSeq`; None from a peer that keeps no row log.
-pub(crate) fn list_position(reply: &Value) -> Option<(String, u64)> {
-    let epoch = reply.get("listEpoch").and_then(Value::as_str)?;
-    Some((epoch.to_owned(), reply.get("listSeq").and_then(Value::as_u64)?))
-}
-
-/// The peer's own ids of the rows a follow says went, without the rows it mirrors.
-pub(crate) fn gone_ids(reply: &Value) -> Vec<String> {
-    let gone = reply.get("gone").and_then(Value::as_array).into_iter().flatten();
-    gone.filter(|row| row.get("peer").is_none_or(Value::is_null))
-        .filter_map(|row| row.get("sessionId").and_then(Value::as_str).map(str::to_owned))
-        .collect()
-}
-
-/// The sessions an `_acpmux/watch` reply lists, without the rows the peer itself mirrors, each
-/// as its text: no row is copied as a `Value`.
-pub(crate) fn watch_sessions(reply: &Value) -> Vec<Arc<str>> {
-    reply
-        .get("sessions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|session| session.is_object() && !is_mirrored_session(session))
-        .map(row_text)
-        .collect()
-}
-
 /// `fut`'s output once it is set and done; never while it is not set.
 async fn pending_or<F: std::future::Future + Unpin>(fut: &mut Option<F>) -> F::Output {
     match fut {
         Some(fut) => fut.await,
         None => std::future::pending().await,
     }
-}
-
-/// Only the first snapshot on a link supplies an attach baseline. Later live frames win,
-/// including a withdrawal read before an older attach reply reaches its waiting task.
-fn attach_presence_baseline(page: &Value) -> Option<Value> {
-    let note = page.get("presence")?;
-    note.get("sessionId")?.as_str()?;
-    note.get("participants")?.as_array()?;
-    Some(note.clone())
 }

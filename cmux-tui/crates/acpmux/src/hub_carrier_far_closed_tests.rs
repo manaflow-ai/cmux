@@ -50,6 +50,7 @@ async fn dialer(
         Arc::downgrade(owner),
         Duration::from_secs(3600),
         Duration::from_secs(3600),
+        Arc::default(),
     );
     push.send(Ok(Some(Bytes::from_static(br#"{"ok":true}"#)))).unwrap();
     said.await.unwrap().unwrap();

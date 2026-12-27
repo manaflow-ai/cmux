@@ -56,7 +56,7 @@ fn lists(m: &str, params: &Value) -> bool {
 /// of it (`lists`); None when it names no such chat (or one with no row), or the peer is linked.
 fn from_last_known(hub: &Hub, m: &str, params: &Value) -> Option<Value> {
     let (peer, _, row, _) = super::peer_forward::demand_target(hub, m, params)?;
-    if !peer.idle_parked() || row.is_null() {
+    if !(peer.idle_parked() || peer.far_resting()) || row.is_null() {
         return None;
     }
     let mut reply = super::peer_forward::from_row(&row, &peer.name);
@@ -65,6 +65,7 @@ fn from_last_known(hub: &Hub, m: &str, params: &Value) -> Option<Value> {
         // Down at its last record reads `offline`; else `idle`, also before its run first reports.
         let link = match peer.state() {
             crate::peer_link::PeerState::Offline => "offline",
+            crate::peer_link::PeerState::Paused => "paused",
             _ => "idle",
         };
         obj.insert("link".into(), json!(link));

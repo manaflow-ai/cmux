@@ -50,6 +50,8 @@ impl Default for Outgoing {
 fn withdraw(hub: &Hub, entry: Arc<Entry>) {
     entry.active.store(false, Ordering::Release);
     hub.scope.spawn_named("peer-presence-withdraw", async move {
+        // Closing a pane does not wake a paused machine; it is told once it is back.
+        entry.peer.until_awake().await;
         // A withdrawal must follow an in-flight view even if its client closed meanwhile.
         let _sending = entry.sending.lock().await;
         let _ = entry

@@ -20,7 +20,10 @@ pub(super) async fn dispatch(
 ) -> Option<Result<Value, RpcError>> {
     if !matches!(
         m,
-        method::MUX_MACHINE_ROUTES | method::MUX_MACHINE_ROUTE_PROBE | method::MUX_MACHINE_ECHO
+        method::MUX_MACHINE_ROUTES
+            | method::MUX_MACHINE_ROUTE_PROBE
+            | method::MUX_MACHINE_ECHO
+            | method::MUX_MACHINE_REST
     ) {
         return None;
     }
@@ -30,6 +33,7 @@ pub(super) async fn dispatch(
     Some(match m {
         method::MUX_MACHINE_ROUTES => Ok(routes(hub).await),
         method::MUX_MACHINE_ECHO => echo(hub, params).await,
+        method::MUX_MACHINE_REST => rest(hub, params).await,
         _ => probe(hub, params).await,
     })
 }
@@ -48,6 +52,13 @@ async fn routes(hub: &Arc<Hub>) -> Value {
         "carrierReason": reason,
         "carrierAction": reason.map(crate::protocol::peer_state::OfflineReason::action),
     })
+}
+
+/// Read from what the machine last said here; nothing goes to it.
+async fn rest(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    let daemon = crate::cmux_tui_service::machine_daemon(hub, params).await?;
+    let resting = hub.hub_carrier.get().is_some_and(|carrier| carrier.far_rest(&daemon).resting());
+    Ok(json!({ "resting": resting }))
 }
 
 async fn probe(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {

@@ -168,6 +168,8 @@ impl HubCarrier {
         report: &mut DialReport,
     ) -> Result<HubStream, String> {
         let lane = lane.for_stream(service, early);
+        // A dial is a use: it wakes a paused machine, and the quiet toward it ends.
+        self.rests.of(daemon).end();
         let (stream, last) = dial_past_capacity_shared(
             &self.capacity,
             daemon,

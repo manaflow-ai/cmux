@@ -57,6 +57,8 @@ pub const DAEMON_SERVICE_APP: &str = "daemon-service-app-v1";
 pub const MACHINE_ROUTES: &str = "machine-routes-v1";
 /// The hub carrier answers `_acpmux/machine_echo`: round trips to another machine's echo service.
 pub const MACHINE_ECHO: &str = "machine-echo-v1";
+/// `_acpmux/machine_rest`: whether another machine is paused, without asking it.
+pub const MACHINE_REST: &str = "machine-rest-v1";
 /// A fresh local stream accepts a remote pipe request on its first line.
 pub const REMOTE_PIPE: &str = "remote-pipe-v1";
 /// A fresh local stream accepts a remote circuit request on its first line (`remote_circuit.rs`).
@@ -336,6 +338,7 @@ pub const CAPABILITIES: &[Capability] = &[
         wire: &[method::MUX_MACHINE_ROUTES, method::MUX_MACHINE_ROUTE_PROBE],
     },
     Capability { id: MACHINE_ECHO, wire: &[method::MUX_MACHINE_ECHO] },
+    Capability { id: MACHINE_REST, wire: &[method::MUX_MACHINE_REST] },
     Capability { id: REMOTE_PIPE, wire: &[method::MUX_REMOTE_PIPE] },
     Capability { id: REMOTE_CIRCUIT, wire: &[crate::remote_circuit::METHOD] },
     Capability { id: "machine.join.stdin.v1", wire: &[] },
@@ -800,7 +803,7 @@ pub(crate) fn ids_for_connection(local_stream: bool) -> Vec<&'static str> {
         .iter()
         .filter(|capability| !hidden.contains(&capability.id))
         .filter(|capability| match capability.id {
-            MACHINE_ROUTES | MACHINE_ECHO => cfg!(feature = "hub-carrier"),
+            MACHINE_ROUTES | MACHINE_ECHO | MACHINE_REST => cfg!(feature = "hub-carrier"),
             REMOTE_PIPE | REMOTE_CIRCUIT => local_stream && cfg!(feature = "hub-carrier"),
             "agent-session-turn-rewind-v1" => {
                 ["CMUX_PLATFORM_ORIGIN", "CMUX_PLATFORM_WORKSPACE_ID", "CMUX_PLATFORM_MACHINE_ID"]

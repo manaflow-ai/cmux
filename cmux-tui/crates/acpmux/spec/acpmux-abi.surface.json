@@ -15929,6 +15929,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/machine_rest": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/machine_route_probe": {
       "/*untyped*": {
         "ty": "json",
@@ -38469,6 +38475,12 @@
       }
     },
     "response:_acpmux/machine_ports_call": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/machine_rest": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
