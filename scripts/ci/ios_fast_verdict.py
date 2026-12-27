@@ -212,20 +212,30 @@ def plan(paths: list[str], root: Path = ROOT, step: ci_steps.Step | None = None,
             continue
         if rust_inner(path) and not swift_facing(path, root, base_marked):
             continue
-        proof = True
         data = next((t for prefix, t in TEST_DATA.items() if path.startswith(prefix)), None)
         if data and data in have:
+            proof = True
             tests.add(data)
             why.append(f"{path}: {data} reads it")
             continue
         if path.startswith(APP_PATHS):
+            proof = True
             app = True
             why.append(f"{path}: app build")
             continue
         parts = path[len(KIT):].split("/") if path.startswith(KIT) else []
-        if not (len(parts) >= 3 and parts[0] == "Tests"):
-            # The app and its UI tests link the kit and the shared packages: their compile is the merged-tree break.
-            app = True
+        if len(parts) >= 3 and parts[0] == "Tests":
+            # Kit test-only changes execute directly in `ios-fast` (unless skipped or overflowing MAX_TEST_TARGETS
+            # below): no app source changed, so waiting for a separate `ios-flows` simulator UI proof is redundant.
+            if parts[1] in SKIPPED_TESTS:
+                proof = True
+                continue
+            tests.add(parts[1])
+            why.append(f"{path}: {parts[1]}")
+            continue
+        # The app and its UI tests link the kit and the shared packages: their compile is the merged-tree break.
+        proof = True
+        app = True
         if len(parts) >= 3 and parts[0] == "Sources":
             target = parts[1] + "Tests"
             if target in have and target not in SKIPPED_TESTS:
@@ -235,18 +245,13 @@ def plan(paths: list[str], root: Path = ROOT, step: ci_steps.Step | None = None,
                 build = True
                 why.append(f"{path}: {parts[1]} has no simulator test target, kit build")
             continue
-        if len(parts) >= 3 and parts[0] == "Tests":
-            if parts[1] in SKIPPED_TESTS:
-                continue
-            tests.add(parts[1])
-            why.append(f"{path}: {parts[1]}")
-            continue
         build = True
         why.append(f"{path}: kit build")
     if len(tests) > MAX_TEST_TARGETS:
         why.append(f"{len(tests)} test targets: kit build only, the full matrix runs the tests")
         tests = set()
         build = True
+        proof = True
     return {
         "run": bool(tests or build or app),
         "tests": sorted(tests),
