@@ -1,5 +1,6 @@
 import CmuxEgress
 import CmuxNextDesignTokens
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -75,7 +76,7 @@ public actor BackdropArtDownloads {
     }
 
     private nonisolated static func hex(_ digest: SHA256.Digest) -> String {
-        digest.map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(digest)
     }
 
     /// Writes through a temporary file so a reader never sees half an image.

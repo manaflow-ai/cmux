@@ -73,7 +73,7 @@ pub fn family(
     program: PathBuf,
     days: u64,
 ) -> Family {
-    let hours = Some(days.max(1) * 24);
+    let hours = Some(days.max(1).saturating_mul(24));
     Family {
         name,
         root,
@@ -192,7 +192,7 @@ pub(crate) fn entries(index: usize, family: &Family, found: &mut Vec<Entry>) {
                     if child.file_name().to_string_lossy().starts_with("sha256:") {
                         paths.push(path);
                     } else if depth < 8 {
-                        stack.push((path, depth + 1));
+                        stack.push((path, depth.saturating_add(1)));
                     }
                 }
             }

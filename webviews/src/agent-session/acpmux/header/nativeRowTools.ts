@@ -97,7 +97,7 @@ export function boundedNativeText(value: string, fallback = "…"): string {
   const kept = boundedTexts.get(key);
   if (kept !== undefined) return kept;
   const result = boundTextNow(String(value), fallback);
-  if (boundedTexts.size >= 2048) boundedTexts.clear();
+  if (boundedTexts.size >= 2048) boundedTexts.delete(boundedTexts.keys().next().value!);
   boundedTexts.set(key, result);
   return result;
 }

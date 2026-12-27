@@ -135,7 +135,7 @@ const accountMarkStyleCache = new Map<string, { className: string; style: CSSPro
 const resolvedColorCache = new Map<string, string | null>();
 
 function boundedSet<K, V>(cache: Map<K, V>, key: K, value: V): V {
-  if (cache.size >= MAX_MARK_CACHE) cache.clear();
+  if (cache.size >= MAX_MARK_CACHE) cache.delete(cache.keys().next().value!);
   cache.set(key, value);
   return value;
 }

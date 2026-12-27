@@ -21,7 +21,9 @@ import React, {
   useSyncExternalStore,
   useInsertionEffect,
 } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { useScrollEdges } from "../../../ui/scrollEdges";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
 import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
@@ -1669,21 +1671,18 @@ export function NewTabScreen(props: Props) {
     if (!signedOut) return;
     let last = 0;
     const onReturn = () => {
-      if (document.visibilityState === "hidden") return;
       const now = Date.now();
-      if (now - last < 1000) return;
+      if (isPageHidden(document) || now - last < 1000) return;
       last = now;
-      if (parentSignIn?.recheckAuth) parentSignIn.recheckAuth();
-      else {
-        recheckTarget();
-        parentSignIn?.recheckHealth?.();
-      }
+      if (parentSignIn?.recheckAuth) return parentSignIn.recheckAuth();
+      recheckTarget();
+      parentSignIn?.recheckHealth?.();
     };
     window.addEventListener("focus", onReturn);
-    document.addEventListener("visibilitychange", onReturn);
+    const stopVisibility = subscribePageVisibilityWake(onReturn);
     return () => {
       window.removeEventListener("focus", onReturn);
-      document.removeEventListener("visibilitychange", onReturn);
+      stopVisibility();
     };
   }, [signedOut, parentSignIn, recheckTarget]);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
