@@ -20,7 +20,7 @@ public final class ChatsFeed {
     /// The acpmux socket this feed reads (readers that ask acpmux themselves use it).
     public var socketPath: String { socket }
     private var subscription: AgentActivityLineConnection?
-    private var directoryWatch: (any DispatchSourceFileSystemObject)?
+    private var directoryWatch: MainQueueDirectoryWatch?
     private var watchedDirectory: String?
     private var reconnect: Task<Void, Never>?
     private var requestID = 2
@@ -226,14 +226,16 @@ public final class ChatsFeed {
         guard directory != watchedDirectory else { return }
         directoryWatch?.cancel()
         directoryWatch = nil
-        guard let source = MainQueueDirectoryWatch.start(directory: directory, onEvent: { [weak self] in self?.connect() }) else { return }
-        directoryWatch = source
+        guard let watch = MainQueueDirectoryWatch(directory: directory, onEvent: { [weak self] in self?.connect() }) else { return }
+        directoryWatch = watch
         watchedDirectory = directory
     }
 }
 
-private enum MainQueueDirectoryWatch {
-    static func start(directory: String, onEvent: @escaping @MainActor () -> Void) -> (any DispatchSourceFileSystemObject)? {
+private nonisolated final class MainQueueDirectoryWatch: Sendable {
+    private let source: any DispatchSourceFileSystemObject
+
+    init?(directory: String, onEvent: @escaping @MainActor () -> Void) {
         let fd = open(directory, O_EVTONLY)
         guard fd >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
@@ -243,8 +245,10 @@ private enum MainQueueDirectoryWatch {
         }
         source.setCancelHandler { close(fd) }
         source.resume()
-        return source
+        self.source = source
     }
+
+    func cancel() { source.cancel() }
 }
 
 /// Compatibility for code and extensions that still name the old feed.

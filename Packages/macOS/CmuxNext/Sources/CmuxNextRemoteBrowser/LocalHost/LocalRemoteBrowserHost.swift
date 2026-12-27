@@ -77,10 +77,8 @@ public final class LocalRemoteBrowserHost {
         let name = "cmux-rb-host-\(UUID().uuidString)"
         let work = workRoot.appending(path: name, directoryHint: .isDirectory)
         let log = workRoot.appending(path: "\(name).log")
-        let started = try await LocalRemoteBrowserHostLauncher.spawn(
-            executable: executable, arguments: arguments(pageURL: pageURL),
-            environment: environment, work: work, log: log
-        )
+        let launcher = LocalRemoteBrowserHostLauncher(executable: executable, arguments: arguments(pageURL: pageURL), environment: environment)
+        let started = try await launcher.spawn(work: work, log: log)
         // The secret goes on the feed's queue, never the main actor's thread: a pipe write can
         // wait (the kernel's pipe memory used up), as ProcessRunner's did for 391 s (2026-11-09).
         let lifeline = PipeFeed(started.inputWrite)
@@ -105,7 +103,7 @@ public final class LocalRemoteBrowserHost {
         }
         defer { deadlineTask.cancel() }
         // Ends at the first listening line, or when the host's stdout ends (the host exited).
-        let listening = await LocalRemoteBrowserHostLauncher.readListeningLine(from: started.chunks)
+        let listening = await launcher.readListeningLine(from: started.chunks)
         deadlineTask.cancel()
         guard let listening, !deadline.fired else {
             lifeline.close()
@@ -172,9 +170,18 @@ private final class StartDeadline {
     var fired = false
 }
 
-/// Off-main process spawn and stdout listening-line reader for ``LocalRemoteBrowserHost``.
-package nonisolated struct LocalRemoteBrowserHostLauncher {
-    package nonisolated init() {}
+/// Off-main process launcher and stdout listening-line reader for ``LocalRemoteBrowserHost``.
+package nonisolated struct LocalRemoteBrowserHostLauncher: Sendable {
+    let executable: URL
+    let arguments: [String]
+    let environment: [String: String]
+
+    package init(executable: URL, arguments: [String], environment: [String: String]) {
+        self.executable = executable
+        self.arguments = arguments
+        self.environment = environment
+    }
+
     struct StartedHost: Sendable {
         let process: Process
         let inputWrite: FileHandle
@@ -183,9 +190,7 @@ package nonisolated struct LocalRemoteBrowserHostLauncher {
         let exits: AsyncStream<Int32>
     }
 
-    @concurrent static func spawn(
-        executable: URL, arguments: [String], environment: [String: String], work: URL, log: URL
-    ) async throws -> StartedHost {
+    @concurrent func spawn(work: URL, log: URL) async throws -> StartedHost {
         let cache = work.appending(path: "cache", directoryHint: .isDirectory)
         do {
             try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -237,7 +242,7 @@ package nonisolated struct LocalRemoteBrowserHostLauncher {
         return StartedHost(process: process, inputWrite: input.fileHandleForWriting, output: output, chunks: chunks, exits: exits)
     }
 
-    @concurrent static func readListeningLine(from chunks: AsyncStream<Data>) async -> RemoteBrowserHostListening? {
+    @concurrent package func readListeningLine(from chunks: AsyncStream<Data>) async -> RemoteBrowserHostListening? {
         var pending = Data()
         for await chunk in chunks {
             pending.append(chunk)

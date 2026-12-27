@@ -49,6 +49,7 @@ public protocol SystemNowPlayingAdapter: AnyObject {
 public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     /// Spawns and stops the adapter's children off the main thread, in call order (a fork can take hundreds of ms).
     private let launcher = ProcessLauncher(label: "com.cmuxterm.next.now-playing", priority: .userVisible)
+    private let factory: MediaRemoteProcessFactory
     public let script: URL
     public let framework: URL
     private nonisolated static let perl = URL(fileURLWithPath: "/usr/bin/perl")
@@ -89,6 +90,7 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     public init(script: URL, framework: URL) {
         self.script = script
         self.framework = framework
+        factory = MediaRemoteProcessFactory(perl: Self.perl, script: script, framework: framework, launcher: launcher)
     }
 
     /// The adapter cmux bundles: the script in Resources/MediaRemoteAdapter and
@@ -126,7 +128,7 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     }
 
     public func send(_ command: SystemNowPlayingCommand) {
-        launcher.launch(MediaRemoteProcessFactory.command(perl: Self.perl, script: script, framework: framework, arguments: command.arguments))
+        launcher.launch(factory.makeCommand(arguments: command.arguments))
     }
 
     private func launch() {
@@ -137,16 +139,14 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
             guard let self, self.run == current, self.process != nil, let onUpdate = self.onUpdate else { return }
             for update in drain.values { onUpdate(update) }
         }
-        let (stream, stdin, stdout) = MediaRemoteProcessFactory.stream(
-            perl: Self.perl, script: script, framework: framework, arguments: Self.streamArguments, batch: batch
-        ) { [weak self] elapsed in
+        let (stream, stdin, stdout) = factory.makeStream(arguments: Self.streamArguments, batch: batch) { [weak self] elapsed in
             Task { @MainActor [weak self] in self?.exited(run: current, after: elapsed) }
         }
         process = stream
         lifeline = stdin
         streamBatch = batch
         // The spawn runs off main; a launch failure clears this run's state back on main.
-        MediaRemoteProcessFactory.launch(stream, stdout: stdout, batch: batch, on: launcher) { [weak self] in
+        factory.launch(stream, stdout: stdout, batch: batch) { [weak self] in
             guard let self, self.run == current else { return }
             self.process = nil
             self.streamBatch = nil

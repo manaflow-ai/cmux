@@ -1,8 +1,15 @@
 import CmuxNextCompat
+import CmuxNextWakeups
 import Foundation
 
-nonisolated enum MediaRemoteProcessFactory {
-    static func command(perl: URL, script: URL, framework: URL, arguments: [String]) -> Process {
+/// Owned off-main process builder and launcher for ``MediaRemoteAdapterProcess``.
+nonisolated struct MediaRemoteProcessFactory: Sendable {
+    let perl: URL
+    let script: URL
+    let framework: URL
+    let launcher: ProcessLauncher
+
+    func makeCommand(arguments: [String]) -> Process {
         let once = Process()
         once.executableURL = perl
         once.arguments = [script.path, framework.path] + arguments
@@ -12,8 +19,8 @@ nonisolated enum MediaRemoteProcessFactory {
         return once
     }
 
-    static func stream(
-        perl: URL, script: URL, framework: URL, arguments: [String],
+    func makeStream(
+        arguments: [String],
         batch: MainActorLineBatch<SystemNowPlayingFeed.Update>,
         onExit: @escaping @Sendable (TimeInterval) -> Void
     ) -> (process: Process, stdin: Pipe, stdout: Pipe) {
@@ -59,9 +66,9 @@ nonisolated enum MediaRemoteProcessFactory {
         return (stream, stdin, stdout)
     }
 
-    static func launch(
+    func launch(
         _ stream: Process, stdout: Pipe, batch: MainActorLineBatch<SystemNowPlayingFeed.Update>,
-        on launcher: ProcessLauncher, onFailure: @escaping @MainActor @Sendable () -> Void
+        onFailure: @escaping @MainActor @Sendable () -> Void
     ) {
         launcher.launch(stream) { _ in
             stdout.fileHandleForReading.readabilityHandler = nil

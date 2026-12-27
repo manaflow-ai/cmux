@@ -140,7 +140,7 @@ enum SettingsHandlers {
     /// Opens cmux-next.json in the default editor, creating an empty one off the main actor first.
     static func openCmuxConfig(_ context: AppActionContext) {
         let url = context.services.settings?.file.url ?? CmuxConfigFile.defaultURL()
-        context.services.registry.track(Task {
+        context.services.registry.trackOrRefuse(Task {
             do { try await Self.ensureFileExists(url, contents: "{\n}\n"); try context.open(url); return nil }
             catch { return ActionWorkFailure(RefusalStrings.describe(error)) }
         })
@@ -151,7 +151,7 @@ enum SettingsHandlers {
         let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config")
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) } ?? base.appending(path: "ghostty/config")
-        context.services.registry.track(Task {
+        context.services.registry.trackOrRefuse(Task {
             do { try await Self.ensureFileExists(url, contents: "") } catch { return ActionWorkFailure(RefusalStrings.describe(error)) }
             let urls = GhosttyRuntime.configFilesToOpen(own: url, loaded: GhosttyRuntime.shared.loadedConfigFiles)
             guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else {

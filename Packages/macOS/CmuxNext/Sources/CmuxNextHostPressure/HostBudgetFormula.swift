@@ -89,7 +89,7 @@ public struct HostBudgetFile: Decodable, Equatable, Sendable {
     public static func loadFormula(host: String, environment: [String: String] = ProcessInfo.processInfo.environment,
                                    home: URL = FileManager.default.homeDirectoryForCurrentUser) -> HostBudgetFormula {
         let url = path(environment: environment, home: home)
-        guard let data = try? Data(contentsOf: url), let file = try? HostPressureJSONDecoder.decode(Self.self, from: data) else {
+        guard let data = try? Data(contentsOf: url), let file = try? JSONDecoder().decode(Self.self, from: data) else {
             return HostBudgetFormula()
         }
         return file.formula(host: host)

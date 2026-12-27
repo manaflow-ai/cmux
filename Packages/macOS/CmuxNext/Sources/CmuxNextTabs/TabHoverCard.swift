@@ -90,14 +90,14 @@ final class TabHoverCardController: HoverCardSource {
     /// in over the placeholder: a fade that starts a frame after the card reads as a flicker in a sweep.
     // hover-timing: when a fetched picture fades in, not when the card shows (that is HoverIntentTiming's).
     static let instantPicture: Duration = .milliseconds(50)
-    private var memoryPressure: (any DispatchSourceMemoryPressure)?
+    private var memoryPressure: MainQueueMemoryPressure?
 
     init(coordinator: HoverCardCoordinator = HoverCardCoordinator()) {
         self.coordinator = coordinator
         #if DEBUG
         HoverCardGallery.register("tabs") { TabHoverCardGallery.cards() }
         #endif
-        memoryPressure = MainQueueMemoryPressure.start { [weak self] in
+        memoryPressure = MainQueueMemoryPressure { [weak self] in
             self?.thumbnails.removeAll()
             self?.lastReports.removeAll()
         }
@@ -332,14 +332,18 @@ extension TabHoverCardController {
     }
 }
 
-private enum MainQueueMemoryPressure {
-    static func start(onPressure: @escaping @MainActor () -> Void) -> any DispatchSourceMemoryPressure {
+private nonisolated final class MainQueueMemoryPressure: Sendable {
+    private let source: any DispatchSourceMemoryPressure
+
+    init(onPressure: @escaping @MainActor () -> Void) {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler {
             // main-proof: DispatchSource was created with queue: .main
             MainActor.assumeIsolated { onPressure() }
         }
         source.activate()
-        return source
+        self.source = source
     }
+
+    func cancel() { source.cancel() }
 }

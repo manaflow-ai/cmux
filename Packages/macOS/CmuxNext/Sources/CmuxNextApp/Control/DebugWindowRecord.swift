@@ -66,16 +66,16 @@ final class DebugWindowRecord {
         watch.activate()
     }
 
-    func start(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
+    func start(_ params: [String: JSONValue], services: AppServices) async -> JSONValue {
         guard running == nil else { return .object(["error": .string("a recording is running")]) }
         guard let window = DebugWindowSnapshot.window(params, services: services) else { return .object(["error": .string("no such window")]) }
-        guard let dir = params["dir"]?.stringValue.map({ ($0 as NSString).expandingTildeInPath }) else {
-            return .object(["error": .string("dir is required")])
-        }
+        guard let dir = params["dir"]?.stringValue.map({ ($0 as NSString).expandingTildeInPath }) else { return .object(["error": .string("dir is required")]) }
         let seconds = min(12, max(0.1, params["seconds"]?.doubleValue ?? 3))
+        do { try await Task.detached(priority: .userInitiated) { try FileManager.checked.createDirectory(atPath: dir, withIntermediateDirectories: true) }.value }
+        catch { return .object(["error": .string("cannot create \(dir)")]) }
+        guard running == nil else { return .object(["error": .string("a recording is running")]) }
         let recorder = Recorder(window: window, dir: URL(fileURLWithPath: dir), seconds: seconds, services: services) { [weak self] in self?.running = nil }
-        running = recorder
-        recorder.start()
+        running = recorder; recorder.start()
         return .object(["dir": .string(dir), "seconds": .number(seconds)])
     }
 

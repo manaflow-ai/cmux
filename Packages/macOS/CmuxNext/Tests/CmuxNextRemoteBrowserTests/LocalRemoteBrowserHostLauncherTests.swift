@@ -21,7 +21,8 @@ struct LocalRemoteBrowserHostLauncherTests {
         continuation.yield(Data("ing\":\"127.0.0.1:43210\"}\nextra\n".utf8))
         continuation.finish()
 
-        let listening = await LocalRemoteBrowserHostLauncher.readListeningLine(from: stream)
+        let launcher = LocalRemoteBrowserHostLauncher(executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], environment: [:])
+        let listening = await launcher.readListeningLine(from: stream)
         #expect(listening?.endpoint.port == 43210)
     }
 }

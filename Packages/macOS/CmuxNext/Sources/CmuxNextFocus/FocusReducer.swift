@@ -1,8 +1,3 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import CCmuxLayoutReducerFFI
 import Foundation
 
@@ -19,8 +14,8 @@ public nonisolated struct FocusReducer {
 
     public static func call<Request: Encodable, Response: Decodable>(_ operation: String, _ request: Request,
                                                              as: Response.Type) -> Response? {
-        guard let data = try? FocusJSONCoders.encode(request), let reply = call(operation, json: data) else { return nil }
-        return try? FocusJSONCoders.decode(Response.self, from: reply)
+        guard let data = try? JSONEncoder().encode(request), let reply = call(operation, json: data) else { return nil }
+        return try? JSONDecoder().decode(Response.self, from: reply)
     }
 
     /// One call with the request's JSON bytes as they are; the reply's JSON
@@ -49,40 +44,4 @@ public nonisolated struct FocusReducer {
         }
         return nil
     }
-}
-
-
-/// Thread-local cached `JSONEncoder` and `JSONDecoder` for `CmuxNextFocus` without adding a
-/// cross-module dependency edge.
-nonisolated enum FocusJSONCoders {
-    private final class Storage {
-        let encoder = JSONEncoder()
-        let decoder = JSONDecoder()
-    }
-
-    private static let tlsKey: pthread_key_t? = {
-        var key = pthread_key_t()
-        let status = pthread_key_create(&key) { raw in
-            #if canImport(Darwin)
-            Unmanaged<Storage>.fromOpaque(raw).release()
-            #else
-            if let raw { Unmanaged<Storage>.fromOpaque(raw).release() }
-            #endif
-        }
-        return status == 0 ? key : nil
-    }()
-
-    @inline(__always)
-    private static func storage() -> Storage {
-        guard let key = tlsKey else { return Storage() }
-        if let raw = pthread_getspecific(key) { return Unmanaged<Storage>.fromOpaque(raw).takeUnretainedValue() }
-        let created = Storage()
-        if pthread_setspecific(key, Unmanaged.passRetained(created).toOpaque()) != 0 {
-            Unmanaged.passUnretained(created).release()
-        }
-        return created
-    }
-
-    static func encode<T: Encodable>(_ value: T) throws -> Data { try storage().encoder.encode(value) }
-    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().decoder.decode(type, from: data) }
 }
