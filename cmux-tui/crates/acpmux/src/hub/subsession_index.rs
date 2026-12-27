@@ -234,7 +234,7 @@ impl Index {
 
 /// One width slot held by a start in flight; dropped (an error, a panic, a
 /// cancelled request) it frees the slot.
-pub(super) struct Reservation<'a> {
+pub(in crate::hub) struct Reservation<'a> {
     index: &'a Index,
     parent: &'a str,
 }
