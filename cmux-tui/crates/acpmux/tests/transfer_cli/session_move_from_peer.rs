@@ -166,6 +166,8 @@ async fn a_folder_from_another_machine_brings_no_repository() {
     }
     assert!(!at.join(".git").exists() && !at.join("nested/.git").exists());
     assert!(!at.join("nested/.GIT").exists());
+    // A move removes the other folder only after a complete copy, which this is not.
+    assert!(cwd.join(".git").exists() && cwd.join("nested/.git").exists(), "{row}");
 }
 
 /// A checkout with an origin goes to a worktree of its own. The chat's subfolder in it may be a

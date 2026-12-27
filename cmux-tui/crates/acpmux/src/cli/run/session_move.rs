@@ -68,6 +68,8 @@ mod hub;
 pub(crate) use hub::move_out;
 #[path = "session_move_link.rs"]
 mod link;
+#[path = "session_move_pack.rs"]
+mod pack;
 #[path = "session_move_peer.rs"]
 mod peer;
 
@@ -1068,6 +1070,14 @@ if [ -n "$branch" ]; then git -C "$d" symbolic-ref HEAD "refs/heads/$branch" && 
 else git -C "$d" fetch -q "$b" HEAD && git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 head=$(git -C "$d" rev-parse HEAD) || exit 1
 if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
+# The subfolder may go through a link in the bundle: look where the part that is there leads,
+# before anything is made.
+top=$(cd -- "$d" && pwd -P) || exit 1
+p=$d/$sub
+while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=$(dirname -- "$p"); done
+at=$(cd -- "$p" 2>/dev/null && pwd -P)
+case "/$sub/" in */../*) at=;; esac
+case "$at/" in "$top"/*) ;; *) echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5;; esac
 if [ -n "$sub" ]; then mkdir -p -- "$d/$sub" || exit 1; fi
 cd -- "$d/$sub" && pwd -P"#;
 
@@ -1344,7 +1354,9 @@ fi
 if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
   git -C "$dir" sparse-checkout add -- "$sub" >/dev/null 2>&1 || true
 fi
-cd -- "$dir/$sub" && pwd -P"#;
+top=$(cd -- "$dir" && pwd -P) && at=$(cd -- "$dir/$sub" && pwd -P) || exit 1
+# The checkout's own link may lead the subfolder anywhere on this machine.
+case "$at/" in "$top"/*) printf '%s\n' "$at";; *) echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5;; esac"#;
 
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.

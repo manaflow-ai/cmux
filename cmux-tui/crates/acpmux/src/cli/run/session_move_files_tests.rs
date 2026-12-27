@@ -157,3 +157,18 @@ fn a_bundles_subfolder_is_never_made_through_a_link() {
     let made = unbundle_folder("", &top.to_string_lossy(), "main", "a/b", &commit, &bundle);
     assert!(Path::new(&made.unwrap()).ends_with("plain-folder/a/b"));
 }
+
+/// Uncommitted work from another machine is applied after the folder is made: it can put a link
+/// where the chat's subfolder was.
+#[test]
+fn a_folder_that_became_a_link_is_not_the_chats_any_more() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let there = base.join("new/sub");
+    std::fs::create_dir_all(&there).unwrap();
+    still_there("", &there.to_string_lossy()).unwrap();
+    std::fs::remove_dir(&there).unwrap();
+    assert!(still_there("", &there.to_string_lossy()).is_err());
+    std::os::unix::fs::symlink(&base, &there).unwrap();
+    assert!(still_there("", &there.to_string_lossy()).is_err());
+}

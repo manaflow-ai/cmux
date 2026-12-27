@@ -1,0 +1,191 @@
+//! A folder's pack that another machine made (`acpmux session move --from HOST`), made again here
+//! from the parts a chat needs: files, folders and links. HOST could answer any bytes, so its own
+//! exclusions prove nothing; this runs here, before the pack goes to the target.
+//!
+//! No repository comes with it. A `.git/config` names programs (filters, `core.fsmonitor`,
+//! `core.sshCommand`, `core.hooksPath`, `include.path`, diff and credential helpers), and any
+//! `git status` in the folder would run them. History comes only as a bundle
+//! (`UNBUNDLE_SCRIPT`), fetched into a repository made there.
+
+use anyhow::{Result, bail};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Read as _;
+use std::path::{Component, Path, PathBuf};
+use tar::EntryType;
+
+/// The most a pack may hold unpacked, and the most entries it may have.
+pub(super) const MAX_UNPACKED: u64 = 2 << 30;
+const MAX_ENTRIES: usize = 500_000;
+
+/// What stayed out of a [`clean`]ed pack: repositories (their folders), and what is no plain file.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct LeftOut {
+    pub(super) repositories: BTreeSet<String>,
+    pub(super) other: Vec<String>,
+}
+
+/// A name as a file system that ignores case compares it, without the characters some of them
+/// ignore in a name (git's own `.git` check does the same).
+fn folded(name: &str) -> String {
+    let ignored = |c: char| matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}');
+    name.chars().filter(|c| !ignored(*c)).flat_map(char::to_lowercase).collect()
+}
+
+/// An entry's path inside the folder, and the same [`folded`], part by part. `None`: the folder
+/// itself.
+fn inside(path: &Path) -> Result<Option<(PathBuf, Vec<String>)>> {
+    let (mut plain, mut key) = (PathBuf::new(), Vec::new());
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => {
+                plain.push(name);
+                key.push(folded(&name.to_string_lossy()));
+            }
+            _ => bail!("the folder's files name a path outside it"),
+        }
+    }
+    Ok((!key.is_empty()).then_some((plain, key)))
+}
+
+/// What the whole pack holds, read before anything of it is taken: an entry's meaning can depend
+/// on a later one.
+#[derive(Default)]
+struct Seen {
+    links: HashSet<Vec<String>>,
+    entries: HashSet<Vec<String>>,
+    /// Folder -> the parts of a repository folder it holds.
+    parts: HashMap<Vec<String>, u8>,
+}
+
+const HEAD: u8 = 1;
+const OBJECTS: u8 = 2;
+const REFS: u8 = 4;
+const COMMON: u8 = 8;
+
+impl Seen {
+    fn add(&mut self, key: &[String], link: bool) -> Result<()> {
+        let again = !self.entries.insert(key.to_vec());
+        if link {
+            self.links.insert(key.to_vec());
+        }
+        if again && self.links.contains(key) {
+            bail!("the folder's files hold {} twice, once as a link", key.join("/"));
+        }
+        for (at, name) in key.iter().enumerate() {
+            let part = match name.as_str() {
+                "head" => HEAD,
+                "objects" => OBJECTS,
+                "refs" => REFS,
+                "commondir" => COMMON,
+                _ => continue,
+            };
+            *self.parts.entry(key[..at].to_vec()).or_default() |= part;
+        }
+        Ok(())
+    }
+
+    /// The folder of the repository `key` belongs to, when it is a part of one that must not
+    /// come: anything below `.git`, or the `HEAD` of a folder git takes for a repository by its
+    /// content. Without `HEAD` it is only files.
+    fn repository(&self, key: &[String]) -> Option<usize> {
+        if let Some(at) = key.iter().position(|name| name == ".git") {
+            return Some(at);
+        }
+        key.iter().enumerate().find_map(|(at, name)| {
+            let parts = self.parts.get(&key[..at]).copied().unwrap_or_default();
+            let whole = parts & COMMON != 0 || parts & (OBJECTS | REFS) == OBJECTS | REFS;
+            (name == "head" && whole).then_some(at)
+        })
+    }
+}
+
+/// `pack` (a `tar.gz`) made again with only files, folders and links in it, each inside the
+/// folder and none in a repository. Refused whole when an entry leaves the folder, goes through
+/// a link of the pack, or when it unpacks to more than `max` bytes.
+pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
+    let open = || tar::Archive::new(flate2::read::GzDecoder::new(pack).take(max + 1));
+    let mut seen = Seen::default();
+    let mut size = 0u64;
+    for (at, entry) in open().entries()?.enumerate() {
+        let entry = entry?;
+        // Counted from what each entry says: the bytes themselves are cut at `max` too.
+        size = size.saturating_add(entry.size()).saturating_add(512);
+        if size > max || at >= MAX_ENTRIES {
+            bail!("the folder's files are more than {max} bytes unpacked, or too many");
+        }
+        if let Some((_, key)) = inside(&entry.path()?)? {
+            seen.add(&key, entry.header().entry_type().is_symlink())?;
+        }
+    }
+    let mut left = LeftOut::default();
+    let mut kept: HashSet<PathBuf> = HashSet::new();
+    let mut out =
+        tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    for entry in open().entries()? {
+        let mut entry = entry?;
+        let Some((path, key)) = inside(&entry.path()?)? else { continue };
+        if (1..key.len()).any(|n| seen.links.contains(&key[..n])) {
+            bail!("the folder's files go through its link: {}", path.display());
+        }
+        if let Some(at) = seen.repository(&key) {
+            let folder: PathBuf = path.components().take(at).collect();
+            let folder = match folder.to_string_lossy() {
+                name if name.is_empty() => ".".to_owned(),
+                name => name.into_owned(),
+            };
+            left.repositories.insert(folder);
+            continue;
+        }
+        let kind = entry.header().entry_type();
+        // A file with holes, as a Mac's tar packs it: its bytes start with a map this reads not.
+        let holes = entry
+            .pax_extensions()?
+            .into_iter()
+            .flatten()
+            .any(|e| e.is_ok_and(|e| e.key_bytes().starts_with(b"GNU.sparse.")));
+        let link = entry.link_name()?.map(|l| l.into_owned());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_mode(entry.header().mode().unwrap_or(0o644) & 0o777);
+        header.set_mtime(entry.header().mtime().unwrap_or(0));
+        match (kind, link) {
+            (EntryType::Regular | EntryType::Continuous, _) if !holes => {
+                header.set_entry_type(EntryType::Regular);
+                header.set_size(entry.size());
+                out.append_data(&mut header, &path, &mut entry)?;
+            }
+            (EntryType::Directory, _) => {
+                header.set_size(0);
+                out.append_data(&mut header, &path, std::io::empty())?;
+            }
+            (EntryType::Symlink, Some(to)) => {
+                header.set_size(0);
+                out.append_link(&mut header, &path, to)?;
+            }
+            // Only to a file that came: a hard link names a path as the pack does.
+            (EntryType::Link, Some(to)) => match inside(&to)? {
+                Some((to, _)) if kept.contains(&to) => {
+                    header.set_size(0);
+                    out.append_link(&mut header, &path, to)?;
+                }
+                _ => {
+                    left.other.push(path.display().to_string());
+                    continue;
+                }
+            },
+            _ => {
+                left.other.push(path.display().to_string());
+                continue;
+            }
+        }
+        if kind != EntryType::Directory && kind != EntryType::Symlink {
+            kept.insert(path);
+        }
+    }
+    Ok((out.into_inner()?.finish()?, left))
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "session_move_pack_tests.rs"]
+mod tests;

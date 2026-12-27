@@ -100,6 +100,9 @@ pub(crate) enum Packed {
     TooBig(u64),
     /// The `tar.gz` bytes.
     Files(Vec<u8>),
+    /// The same without what another machine may not bring (`pack::clean`): no complete copy, so
+    /// the folder there is never removed after the move.
+    Part(Vec<u8>),
 }
 
 /// [`PACK_SCRIPT`] on the source (this machine, or the ssh host `ssh`) for `dir`.
@@ -138,7 +141,41 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
         "move: the folder's files are packed: {}",
         super::progress::megabytes(bytes.len() as u64)
     );
-    Ok(Packed::Files(bytes))
+    // Another machine's pack is its word: only the files in it are taken.
+    if ssh.is_none() {
+        return Ok(Packed::Files(bytes));
+    }
+    let (bytes, left) = super::pack::clean(&bytes, super::pack::MAX_UNPACKED)
+        .with_context(|| format!("the files of {} were not taken", dir.display()))?;
+    let some = |names: &mut dyn Iterator<Item = &String>| {
+        names.take(20).map(|n| n.escape_debug().to_string()).collect::<Vec<_>>().join(" ")
+    };
+    if left == super::pack::LeftOut::default() {
+        return Ok(Packed::Files(bytes));
+    }
+    if !left.repositories.is_empty() {
+        eprintln!(
+            "move: only files came, no git history or settings, from: {}",
+            some(&mut left.repositories.iter())
+        );
+    }
+    if !left.other.is_empty() {
+        eprintln!("move: did not come: {}", some(&mut left.other.iter()));
+    }
+    eprintln!("move: {} stays on the other machine", dir.display());
+    Ok(Packed::Part(bytes))
+}
+
+/// Prints where the folder on line 1 of stdin really is.
+const WHERE_SCRIPT: &str = r#"read -r d || exit 2; cd -- "$d" && pwd -P"#;
+
+/// Refuses `there` (a real path when the folder was made) once it is no longer that folder:
+/// uncommitted work from another machine can put a link in the place of the chat's subfolder.
+pub(crate) fn still_there(host: &str, there: &str) -> Result<()> {
+    if unpack_with(WHERE_SCRIPT, host, there, &[]).is_ok_and(|now| now == there) {
+        return Ok(());
+    }
+    bail!("the chat's subfolder leaves its new folder: pass --cwd")
 }
 
 /// [`UNPACK_SCRIPT`] on the ssh host `host` (this machine when empty); the folder there.

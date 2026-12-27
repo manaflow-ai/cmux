@@ -1,0 +1,137 @@
+use super::*;
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+
+enum Of<'a> {
+    File(&'a str),
+    Link(&'a str),
+    Hard(&'a str),
+    Fifo,
+}
+
+/// A pack as another machine may answer it: names are written raw, as no honest `tar` would.
+fn packed(entries: &[(&str, Of<'_>)]) -> Vec<u8> {
+    let mut out = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    for (name, of) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o4755);
+        header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+        let (kind, to, data) = match of {
+            Of::File(text) => (EntryType::Regular, "", *text),
+            Of::Link(to) => (EntryType::Symlink, *to, ""),
+            Of::Hard(to) => (EntryType::Link, *to, ""),
+            Of::Fifo => (EntryType::Fifo, "", ""),
+        };
+        header.set_entry_type(kind);
+        header.as_mut_bytes()[157..157 + to.len()].copy_from_slice(to.as_bytes());
+        header.set_size(data.len() as u64);
+        header.set_cksum();
+        out.append(&header, data.as_bytes()).unwrap();
+    }
+    out.into_inner().unwrap().finish().unwrap()
+}
+
+fn names(pack: &[u8]) -> Vec<String> {
+    let mut archive = tar::Archive::new(GzDecoder::new(pack));
+    let entries = archive.entries().unwrap();
+    entries.map(|e| e.unwrap().path().unwrap().display().to_string()).collect()
+}
+
+fn kept(entries: &[(&str, Of<'_>)]) -> (Vec<String>, LeftOut) {
+    let (pack, left) = clean(&packed(entries), 1 << 20).unwrap();
+    (names(&pack), left)
+}
+
+#[test]
+fn no_part_of_a_repository_comes_however_it_is_spelled() {
+    use Of::{File, Hard, Link};
+    let (names, left) = kept(&[
+        ("./a.txt", File("a")),
+        ("./.git/config", File("x")),
+        ("./sub/.GIT/hooks/post-checkout", File("x")),
+        ("./tree/.git", File("gitdir: ../elsewhere")),
+        ("./link/.git", Link("../a")),
+        ("./odd/.g\u{200c}it/config", File("x")),
+        ("./out", Hard("./.git/config")),
+        ("./.gitignore", File("target")),
+        ("./x.git/readme", File("kept")),
+    ]);
+    assert_eq!(names, ["a.txt", ".gitignore", "x.git/readme"]);
+    let folders: Vec<_> = left.repositories.iter().map(String::as_str).collect();
+    assert_eq!(folders, [".", "link", "odd", "sub", "tree"]);
+    assert_eq!(left.other, ["out"]);
+}
+
+/// git takes a folder for a repository by what it holds, whatever its name is.
+#[test]
+fn a_repository_with_a_plain_name_loses_what_makes_it_one() {
+    use Of::{File, Link};
+    let (names, left) = kept(&[
+        ("whole/Head", File("ref: refs/heads/main")),
+        ("whole/config", File("x")),
+        ("whole/objects/aa/b", File("x")),
+        ("whole/refs", Link("elsewhere")),
+        ("shared/HEAD", Link("refs/heads/main")),
+        ("shared/commondir", File("../whole")),
+        ("notes/HEAD", File("only a file")),
+        ("notes/objects/list", File("x")),
+    ]);
+    assert_eq!(
+        names,
+        [
+            "whole/config",
+            "whole/objects/aa/b",
+            "whole/refs",
+            "shared/commondir",
+            "notes/HEAD",
+            "notes/objects/list"
+        ]
+    );
+    assert_eq!(left.repositories, ["shared", "whole"].map(str::to_owned).into());
+}
+
+#[test]
+fn a_pack_that_writes_outside_its_folder_is_refused_whole() {
+    use Of::{File, Hard, Link};
+    for bad in [
+        &[("../out", File("x"))][..],
+        &[("a/../../out", File("x"))],
+        &[("/tmp/out", File("x"))],
+        &[("way", Link("/tmp")), ("way/out", File("x"))],
+        // Later in the pack, and in another case.
+        &[("Way/out", File("x")), ("way", Link("/tmp"))],
+        &[("f", Link("/tmp/out")), ("F", File("x"))],
+        &[("f", Hard("../out"))],
+    ] {
+        assert!(clean(&packed(bad), 1 << 20).is_err(), "{:?}", bad[0].0);
+    }
+}
+
+#[test]
+fn plain_links_stay_and_odd_files_and_modes_do_not() {
+    use Of::{Fifo, File, Hard, Link};
+    let (pack, left) = clean(
+        &packed(&[
+            ("run", File("#!/bin/sh")),
+            ("again", Hard("run")),
+            ("link", Link("run")),
+            ("pipe", Fifo),
+        ]),
+        1 << 20,
+    )
+    .unwrap();
+    assert_eq!(names(&pack), ["run", "again", "link"]);
+    assert_eq!(left.other, ["pipe"]);
+    let mut archive = tar::Archive::new(GzDecoder::new(&pack[..]));
+    let first = archive.entries().unwrap().next().unwrap().unwrap();
+    assert_eq!(first.header().mode().unwrap(), 0o755, "no set-uid bit");
+}
+
+#[test]
+fn a_small_pack_of_a_huge_file_is_refused() {
+    let big = "0".repeat(3 << 20);
+    let pack = packed(&[("big", Of::File(&big))]);
+    assert!(pack.len() < 1 << 20);
+    let why = format!("{:#}", clean(&pack, 1 << 20).unwrap_err());
+    assert!(why.contains("unpacked"), "{why}");
+    assert!(clean(&pack, 4 << 20).is_ok());
+}

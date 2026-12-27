@@ -93,6 +93,8 @@ async fn make(
     let mut packed: Option<Vec<u8>> = None;
     // The folder's files went (`packed` is moved into the unpack below).
     let mut packed_files = false;
+    // Some of the folder did not come (`files::Packed::Part`).
+    let mut partial = false;
     // The commit the target's folder is made at, whether the folder has uncommitted work, and
     // its checkout's top folder on the source.
     let mut base: Option<(String, bool, PathBuf)> = None;
@@ -186,8 +188,9 @@ async fn make(
                         move || files::pack_folder(ssh.as_deref(), &dir)
                     })
                     .await??;
+                    partial = matches!(read, files::Packed::Part(_));
                     match read {
-                        files::Packed::Files(bytes) => {
+                        files::Packed::Files(bytes) | files::Packed::Part(bytes) => {
                             record.set("filesCopied", json!(bytes.len()));
                             packed_files = true;
                             if let Some(Staged::Plain { there, .. }) = before {
@@ -452,7 +455,11 @@ async fn make(
     }) {
         tokio::task::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
-            move || apply_carry(&host, &there, &carry)
+            let theirs = source.ssh().is_some();
+            move || {
+                apply_carry(&host, &there, &carry)?;
+                if theirs { files::still_there(&host, &there) } else { Ok(()) }
+            }
         })
         .await??;
         if let Some(o) = outcome.as_mut() {
@@ -463,7 +470,8 @@ async fn make(
         o.cwd = Some(there.clone());
     }
     record.set("cwd", json!(there));
-    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carries_changes());
+    let same = !partial
+        && plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carries_changes());
     Ok(Made { record, same, staged: from.map(|made| made.at(there)) })
 }
 
