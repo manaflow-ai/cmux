@@ -19,9 +19,18 @@ public final class AppStore {
             return workspaceStorage
         }
         set {
+            // PROBE (scratch): the setter's steps, timed for the list bench.
+            var probeT = DispatchTime.now().uptimeNanoseconds
+            func probeStep(_ name: String) {
+                guard let hook = Self.probeStep else { return }
+                let now = DispatchTime.now().uptimeNanoseconds
+                hook(name, Double(now - probeT) / 1_000_000)
+                probeT = now
+            }
             // Every row shows this phone's fold of its group, never the Mac's (`WorkspaceGroupFolds`).
             var newValue = newValue
             groupFolds.apply(to: &newValue)
+            probeStep("ws.store.folds")
             // One pass: equal lists change nothing; rows changed where they were are noted by
             // id (`rowsChanged(since:)`), so what reads the list can update those rows alone.
             var inPlace: Set<String>? = []
@@ -43,9 +52,12 @@ public final class AppStore {
                 inPlace = nil
             }
             // Rows that came or went, for the Metal list's model (`RowSplice`): read before the rows are replaced.
+            probeStep("ws.store.compare")
             let splice = inPlace == nil && notesRowSplices
                 ? RowSplice.between(workspaceStorage, newValue, revision: workspacesRevision &+ 1) : nil
+            probeStep("ws.store.splice")
             withMutation(keyPath: \.workspaces) { workspaceStorage = newValue }
+            probeStep("ws.store.mutation")
             workspacesRevision &+= 1
             lastRowSplice = splice
             noteRowChange(inPlace)
@@ -55,8 +67,12 @@ public final class AppStore {
             } else {
                 refreshAttentionCount()
             }
+            probeStep("ws.store.after")
         }
     }
+
+    /// PROBE (scratch): the list bench's timer for the setter's steps.
+    public static var probeStep: (@MainActor (String, Double) -> Void)?
 
     /// One change of `workspaces` that only changed rows where they were (no row came, went or
     /// moved): the revision it made and the rows' ids.

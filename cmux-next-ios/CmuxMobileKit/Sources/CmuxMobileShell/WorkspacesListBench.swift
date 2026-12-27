@@ -526,6 +526,7 @@ final class WorkspacesListBench: NSObject {
         current = Ledger(record: record, started: CACurrentMediaTime(), memoryMax: Self.footprintMB())
         ListApplyProbe.shared.keepsFrameSteps = true
         _ = ListApplyProbe.shared.takeFrameSteps()
+        AppStore.probeStep = { ListApplyProbe.shared.record($0, ms: $1) }  // PROBE (scratch)
         mark("LISTBENCH-PHASE \(phase) start \(String(format: "%.3f", CACurrentMediaTime()))")
     }
 
