@@ -8,6 +8,7 @@ import Glibc
 /// Zero-regex pure-ASCII fast path for `ErrorRedactor.redact(_:)`.
 /// Produces bit-for-bit identical output to the `NSRegularExpression` pipeline on every ASCII input.
 package struct ErrorRedactorFastPath {
+    package init() {}
     static let redactedBytes: [UInt8] = Array("<redacted>".utf8)
     static let bearerRedactedBytes: [UInt8] = Array("Bearer <redacted>".utf8)
     static let jwtBytes: [UInt8] = Array("<jwt>".utf8)

@@ -2,7 +2,8 @@ import Foundation
 
 /// One hunk of a file's `git diff` as a patch `git apply` takes (cx-ncc.74): Stage hunk names the
 /// hunk by its lines; the patch is built only from the App's own read of the diff.
-package nonisolated enum AgentPaneGitHunk {
+package nonisolated struct AgentPaneGitHunk {
+    package nonisolated init() {}
     /// The header rows a one-file diff may have before its first hunk. Anything else (git's
     /// warnings share the read's output) refuses the patch rather than reaching `git apply`.
     private static let headerPrefixes = [
