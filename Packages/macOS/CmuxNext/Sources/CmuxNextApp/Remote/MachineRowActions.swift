@@ -52,14 +52,14 @@ extension AcpmuxPersonLine: JoinedDialLine {}
             mayDial: { if byPerson { true } else { await $0.askToOpen() } })
     }
 
-    static func joinLine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
+    static func joinLine(_ params: [String: CmuxNextSettings.JSONValue], _ services: AppServices) async throws -> CmuxNextSettings.JSONValue {
         if let refusal = ControlError.policyRefusal("device.join_line", disabled: services.registry.disabledFeatures) { throw refusal }
         return await services.addDevice.automationJoinLine(params, over: services.windows.active?.window)
     }
 
     /// `machine.open {machine}` (an id, `joined:<id>` or a name): `{machine, name}` once it is
     /// connected, or why it is not (`consent.required` when that Mac's person has not allowed this one).
-    static func openMachine(_ params: [String: JSONValue], _ services: AppServices) async throws -> JSONValue {
+    static func openMachine(_ params: [String: CmuxNextSettings.JSONValue], _ services: AppServices) async throws -> CmuxNextSettings.JSONValue {
         if let refusal = ControlError.policyRefusal("machine.open", disabled: services.registry.disabledFeatures) { throw refusal }
         guard let name = params["machine"]?.stringValue, !name.isEmpty else { throw ControlError(code: "invalid_params", message: "machine is required") }
         switch await MachineRowActions.openMac(name, byPerson: false, services: services) {
@@ -70,7 +70,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
         }
     }
 
-    static func machineRows(_ services: AppServices) -> JSONValue {
+    static func machineRows(_ services: AppServices) -> CmuxNextSettings.JSONValue {
         let rows = MachineSectionRow.rows(services.machines, health: services.machineHealth, joined: services.joinedMachines,
                                           signedIn: services.serverReach.signedIn.joinedByMachine), rules = SidebarBridgeRules()
         return ["machines": .array(rows.map { $0.automationJSON(linkState: rules.rowLink(connected: $0.isConnected, connecting: $0.isConnecting,

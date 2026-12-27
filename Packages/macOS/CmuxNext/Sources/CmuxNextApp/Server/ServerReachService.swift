@@ -63,13 +63,14 @@ final class ServerReachService {
     let signedIn = SignedInMachineRoutes()
     /// The way in to a joined Mac, by its peer id (``JoinedMacRoute``); nil in a test that dials none.
     private let joinedRoute: @MainActor (String) -> JoinedMacRoute?
+    private let presence: AppPresence?
 
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
          linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = ServerReachService.noLinkPeers, cli: URL? = nil,
          linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher,
-         joinedRoute: @escaping @MainActor (String) -> JoinedMacRoute? = { _ in nil }) {
-        self.joinedRoute = joinedRoute
+         joinedRoute: @escaping @MainActor (String) -> JoinedMacRoute? = { _ in nil }, presence: AppPresence? = nil) {
+        (self.joinedRoute, self.presence) = (joinedRoute, presence)
         (self.linkSetupFile, self.makeWatcher, self.cli) = (linkSetupFile, makeWatcher, cli)
         self.machines = machines
         self.mainWork = mainWork
@@ -99,20 +100,15 @@ final class ServerReachService {
                 }
             }
         })
+        // Back from a sleep counts too, for the Macs the person opened (one that refused is not asked: ``JoinedMacRoute``).
+        presence?.subscribe(self) { [weak self] event in
+            guard let self, event == .activated || event == .back else { return }
+            if event == .activated { refresh() }
+            guard !policyDisabled else { return }
+            for server in self.machines.servers(for: .connect) where server.autoConnect && (event == .activated || server.joinedRoute != nil) { server.wake() }
+        }
         observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                self?.refresh()
-                guard let self, !self.policyDisabled else { continue }
-                for server in self.machines.servers(for: .connect) where server.autoConnect { server.wake() }
-            }
-        })
-        observers.append(Task { [weak self] in
-            for await records in ObservationStream({ () -> [SessionRecord] in
-                let store = machines.local.store
-                return store.personal.isLoaded && !store.isProvisional ? store.personal.sessions : []
-            }) {
-                self?.restore(records)
-            }
+            for await records in ObservationStream({ [weak self] in self?.currentRecords() ?? [] }) { self?.restore(records) }
         })
         // A server on this Mac connects only once the home daemon's identity
         // is known, so the admit check can refuse a route back to it.
@@ -141,7 +137,7 @@ final class ServerReachService {
     }
 
     func stop() {
-        watchLink([])
+        watchLink([]); presence?.unsubscribe(self)
         for observer in observers { observer.cancel() }
         observers.removeAll()
         reading?.cancel()
