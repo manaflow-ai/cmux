@@ -20,7 +20,7 @@ const PAGE_EXT_RE = /\.(html?|php|aspx?)$/i;
 const FAST_WEB_HOST_RE =
   /^https?:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
 const FAST_WEB_PATH_RE =
-  /^https?:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*))?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
+  /^https?:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*))?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
 /// A source's link in the form it opens, by the page's one link policy (`replyHref.ts` `safeHref`:
 /// http(s) only, no user name or password), and its site; none for any other link.

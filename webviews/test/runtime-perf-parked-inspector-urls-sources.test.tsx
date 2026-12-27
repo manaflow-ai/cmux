@@ -155,6 +155,9 @@ describe("PR #2an runtime perf regressions", () => {
     expect(withoutLinks(tool, tool.output)).not.toContain("\n\n\n");
 
     expect(pagePathLabel("https://docs.example.com/en/docs/claude-code/hooks.html")).toBe("claude-code/hooks");
+    expect(pagePathLabel("https://example.com/a/%2e%2e/b.html")).toBe("b");
+    expect(pagePathLabel("https://example.com/a/%2e/b.html")).toBe("a/b");
+    expect(pagePathLabel("https://example.com/a/%2e./b.html")).toBe("b");
     expect(pagePathLabel("https://docs.example.com/")).toBe("");
     expect(pagePathLabel("https://docs.example.com")).toBe("");
     expect(pagePathLabel("https://docs.example.com/a/my%20page.php")).toBe("a/my page");

@@ -33,7 +33,7 @@ const LINE_SUFFIX_RE = /:\d+(?::\d+)?$/;
 const LABEL_CLEAN_RE = /\*\*|__|:/g;
 const INLINE_MEDIA_HINT = /\.(?:png|jpe?g|gif|webp|svg|mp4|m4v|mov|webm)(?![A-Za-z0-9])/i;
 const FAST_HTTPS_PATH_RE =
-  /^https:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*))?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
+  /^https:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*))?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
 /// Whether `path` (no line suffix) is a local file the reply draws inline: a raster image or an SVG
 /// (the host rebuilds an SVG without script before the page sees it), or a video.

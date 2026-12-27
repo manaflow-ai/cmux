@@ -44,7 +44,15 @@ function useWireEntries(wire: AcpWireLog): WireEntry[] {
     };
     const unsubscribe = wire.subscribe(schedule);
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
+      if (hidden) {
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          frame = undefined;
+          pending = true;
+        }
+        return;
+      }
+      if (pending) {
         pending = false;
         schedule();
       }
