@@ -138,6 +138,27 @@ describe("Wave 50 — Zero-recalc interfaceScale, shared scale-change hub & clou
 
       win.dispatchEvent(new dom.window.Event(INTERFACE_SCALE_EVENT));
       expect(heard).toBe(10);
+
+      // A throwing listener must not block subsequent listeners or computed-scale cache invalidation.
+      const realError = console.error;
+      const reported: unknown[] = [];
+      console.error = (...args: unknown[]) => reported.push(args);
+      let healthyHeard = 0;
+      const stopThrow = onInterfaceScaleChange(() => {
+        throw new Error("boom");
+      }, win);
+      const stopHealthy = onInterfaceScaleChange(() => {
+        healthyHeard += 1;
+      }, win);
+      try {
+        win.dispatchEvent(new dom.window.Event(INTERFACE_SCALE_EVENT));
+        expect(healthyHeard).toBe(1);
+        expect(reported.length).toBe(1);
+      } finally {
+        stopThrow();
+        stopHealthy();
+        console.error = realError;
+      }
     }),
   );
 

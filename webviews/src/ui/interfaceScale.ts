@@ -99,7 +99,14 @@ export function onInterfaceScaleChange(listener: () => void, view?: Window | nul
   if (!hub) {
     const listeners = new Set<() => void>();
     const dispatch = () => {
-      for (const fn of Array.from(listeners)) fn();
+      for (const fn of Array.from(listeners)) {
+        if (!listeners.has(fn)) continue;
+        try {
+          fn();
+        } catch (error) {
+          console.error("[interfaceScale] scale change listener failed:", error);
+        }
+      }
     };
     hub = { listeners, dispatch };
     scaleHubs.set(win, hub);
