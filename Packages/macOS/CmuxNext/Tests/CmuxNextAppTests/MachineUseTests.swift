@@ -223,8 +223,10 @@ struct MachineUseTests {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/CmuxNextApp", isDirectory: true)
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        // Simple boundaries: by the default Unicode rule a dot between two letters ends no word, so `machines.daemons` has none.
         let named = try Regex(#"\b(?:daemons|remoteDaemons|servers|allWorkspaces)\(\s*for: \.(\w+)\s*\)"#, as: (Substring, Substring).self)
-        let first = try Regex(#"\.firstRemote\b"#)
+            .wordBoundaryKind(.simple)
+        let first = try Regex(#"\.firstRemote\b"#).wordBoundaryKind(.simple)
         var found: [String: String] = [:]
         for case let file as URL in files where file.pathExtension == "swift" {
             let text = try String(contentsOf: file, encoding: .utf8)
