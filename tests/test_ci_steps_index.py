@@ -708,5 +708,122 @@ class PythonReadingChangesShardKeyTests(unittest.TestCase):
                     {},
                 )
 
+
+class ShellGuardsReadingChangesStepKeyTests(unittest.TestCase):
+    """Narrowed step key for shell-guards-reading-changes hashes only the selected guards and
+    their specific read files/helpers/submodules, with zero false hits."""
+
+    def _make_repo(self, root: Path) -> tuple[ci_steps.Table, list[tuple[str, str, str]]]:
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / "tests").mkdir(parents=True)
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "docs").mkdir(parents=True)
+        (root / ".github/workflows/ci-guards.yml").write_text(
+            "jobs:\n  g:\n    steps:\n"
+            "      - run: bash tests/test_guard_alpha.sh\n"
+            "      - run: bash tests/test_guard_beta.sh\n"
+            "      - run: bash tests/test_guard_diff.sh\n",
+            encoding="utf-8",
+        )
+        (root / "scripts/helper_alpha.sh").write_text("cat docs/alpha.md\n", encoding="utf-8")
+        (root / "tests/test_guard_alpha.sh").write_text(
+            "#!/usr/bin/env bash\n# reads-submodule: ghostty\nsource scripts/helper_alpha.sh\n",
+            encoding="utf-8",
+        )
+        (root / "tests/test_guard_beta.sh").write_text(
+            "#!/usr/bin/env bash\ncat docs/beta.md\n",
+            encoding="utf-8",
+        )
+        (root / "tests/test_guard_diff.sh").write_text(
+            "#!/usr/bin/env bash\ncat docs/diff_target.md\necho $CI_PATHS_FILE\n",
+            encoding="utf-8",
+        )
+        (root / "docs/alpha.md").write_text("alpha\n", encoding="utf-8")
+        (root / "docs/beta.md").write_text("beta\n", encoding="utf-8")
+        (root / "docs/diff_target.md").write_text("diff\n", encoding="utf-8")
+        (root / ".gitmodules").write_text("[submodule \"ghostty\"]\n  path = ghostty\n", encoding="utf-8")
+        (root / "scripts/ci/shell_guards_reading_changes.py").write_text("# runner\n", encoding="utf-8")
+        (root / "scripts/ci/new_red_only.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        files = [
+            (".github/workflows/ci-guards.yml", "100644", "wf1"),
+            (".gitmodules", "100644", "gm1"),
+            ("docs/alpha.md", "100644", "a1"),
+            ("docs/beta.md", "100644", "b1"),
+            ("docs/diff_target.md", "100644", "d1"),
+            ("ghostty", "160000", "sub1"),
+            ("scripts/ci/new_red_only.sh", "100755", "nr1"),
+            ("scripts/ci/shell_guards_reading_changes.py", "100755", "sg1"),
+            ("scripts/helper_alpha.sh", "100755", "ha1"),
+            ("tests/test_guard_alpha.sh", "100755", "ga1"),
+            ("tests/test_guard_beta.sh", "100755", "gb1"),
+            ("tests/test_guard_diff.sh", "100755", "gd1"),
+        ]
+        own = ("scripts/ci/new_red_only.sh", "scripts/ci/shell_guards_reading_changes.py")
+        derived = (
+            "docs/alpha.md", "docs/beta.md", "docs/diff_target.md",
+            "scripts/helper_alpha.sh", "tests/test_guard_alpha.sh",
+            "tests/test_guard_beta.sh", "tests/test_guard_diff.sh",
+        )
+        step = ci_steps.Step(
+            name="shell-guards-reading-changes",
+            job="linux",
+            run="bash scripts/ci/new_red_only.sh shell-guards-reading-changes -- python3 scripts/ci/shell_guards_reading_changes.py",
+            inputs=own + derived,
+            inputs_from="ci/shell-guard-reads.txt",
+        )
+        table = ci_steps.Table(
+            jobs={"linux": "Linux"},
+            steps={step.name: step},
+            setup={},
+            raw_inputs={step.name: own},
+        )
+        return table, files
+
+    def _key(self, root: Path, table: ci_steps.Table, files: list[tuple[str, str, str]], paths: list[str]) -> str:
+        step = table.steps["shell-guards-reading-changes"]
+        scope = ci_steps._shell_guards_reading_changes_scope(root, paths, files)
+        index = ci_steps.TrackedFilesIndex(files)
+        k_idx = ci_steps.step_key(step, table, files, "tree0", paths, {}, {}, guard_scope=scope, _index=index)
+        k_lin = ci_steps.step_key(step, table, files, "tree0", paths, {}, {}, guard_scope=scope, _index=None)
+        self.assertEqual(k_idx, k_lin)
+        return k_idx
+
+    def test_zero_and_active_guard_hits_and_real_dependency_invalidations(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cmux-sgrc-key-") as td:
+            root = Path(td)
+            table, files = self._make_repo(root)
+
+            # 0 guards selected: unrelated edits in ci/shell-guard-reads.txt keep exact same key!
+            k_zero_1 = self._key(root, table, files, ["README.md"])
+            files_beta_edit = [(p, m, "b2" if p == "docs/beta.md" else o) for p, m, o in files]
+            k_zero_2 = self._key(root, table, files_beta_edit, ["OTHER.md"])
+            self.assertEqual(k_zero_1, k_zero_2)
+
+            # Editing runner script invalidates even 0-guard key!
+            files_runner_edit = [(p, m, "sg2" if p == "scripts/ci/shell_guards_reading_changes.py" else o) for p, m, o in files]
+            self.assertNotEqual(k_zero_1, self._key(root, table, files_runner_edit, ["README.md"]))
+
+            # Active guard (test_guard_alpha.sh via docs/alpha.md):
+            k_alpha = self._key(root, table, files, ["docs/alpha.md"])
+            self.assertNotEqual(k_alpha, k_zero_1)
+
+            # Unrelated docs/beta.md edit does NOT bust alpha guard key!
+            self.assertEqual(k_alpha, self._key(root, table, files_beta_edit, ["docs/alpha.md"]))
+
+            # Editing docs/alpha.md, scripts/helper_alpha.sh, test_guard_alpha.sh, or ghostty submodule MUST bust!
+            for target, new_oid in (
+                ("docs/alpha.md", "a2"),
+                ("scripts/helper_alpha.sh", "ha2"),
+                ("tests/test_guard_alpha.sh", "ga2"),
+                ("ghostty", "sub2"),
+            ):
+                mutated = [(p, m, new_oid if p == target else o) for p, m, o in files]
+                self.assertNotEqual(k_alpha, self._key(root, table, mutated, ["docs/alpha.md"]), f"{target} must invalidate")
+
+            # Diff-sensitive guard (test_guard_diff.sh reads $CI_PATHS_FILE) MUST invalidate when paths change!
+            k_diff1 = self._key(root, table, files, ["docs/diff_target.md"])
+            k_diff2 = self._key(root, table, files, ["docs/diff_target.md", "README.md"])
+            self.assertNotEqual(k_diff1, k_diff2)
+
 if __name__ == "__main__":
     unittest.main()

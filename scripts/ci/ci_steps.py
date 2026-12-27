@@ -1717,8 +1717,37 @@ _PTRC_CORE_INPUTS: tuple[str, ...] = (
 )
 
 
+_SGRC_CORE_INPUTS: tuple[str, ...] = (
+    "scripts/ci/shell_guards_reading_changes.py",
+    "scripts/ci/ci_process_tree.py",
+    "scripts/ci/new_red_only.sh",
+    "scripts/ci/new_red_only_base_cache.py",
+    ".github/workflows/ci-guards.yml",
+)
+
+
 def _is_python_reading_changes_step(step: Step) -> bool:
     return step.name == "python-tests-reading-changes" or step.name.startswith("python-tests-reading-changes-")
+
+
+def _shell_guards_reading_changes_scope(
+    root: Path,
+    paths: list[str] | None,
+    files: list[tuple[str, str, str]],
+) -> tuple[tuple[str, ...], tuple[str, ...], bool] | None:
+    if paths is None:
+        return None
+    try:
+        import shell_guards_reading_changes as sgrc
+    except ImportError:
+        return None
+    helper = getattr(sgrc, "step_key_scope", None)
+    if not callable(helper):
+        return None
+    try:
+        return helper(root, paths, inventory=[p for p, _mode, _oid in files])
+    except Exception:
+        return None
 
 
 def _python_reading_changes_shard_scopes(
@@ -1756,6 +1785,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
              covered: list[str] | None = None,
              built_hashes: list[list[str]] | None = None,
              shard_scope: tuple[tuple[str, ...], tuple[str, ...], bool] | None = None,
+             guard_scope: tuple[tuple[str, ...], tuple[str, ...], bool] | None = None,
              _index: TrackedFilesIndex | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
@@ -1767,12 +1797,29 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         and _is_python_reading_changes_step(step)
         and step.name in table.raw_inputs
     )
+    use_guard_scope = (
+        not use_shard_scope
+        and guard_scope is not None
+        and step.name == "shell-guards-reading-changes"
+        and step.name in table.raw_inputs
+    )
     if use_shard_scope:
         selected_tests, extra_globs, reads_changed = shard_scope
         effective_inputs = tuple(dict.fromkeys((*table.raw_inputs[step.name], *_PTRC_CORE_INPUTS, *extra_globs)))
         if _index is not None:
             files_json_bytes = _index.match_json_bytes(effective_inputs, step.ignore)
             matched: list | str = ""
+        else:
+            matches = input_matcher(effective_inputs)
+            kept = ignore_filter(step)
+            matched = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
+        changed = sorted(paths) if (reads_changed and paths is not None) else None
+    elif use_guard_scope:
+        selected_guards, extra_globs, reads_changed = guard_scope
+        effective_inputs = tuple(dict.fromkeys((*table.raw_inputs[step.name], *_SGRC_CORE_INPUTS, *extra_globs)))
+        if _index is not None:
+            files_json_bytes = _index.match_json_bytes(effective_inputs, step.ignore)
+            matched = ""
         else:
             matches = input_matcher(effective_inputs)
             kept = ignore_filter(step)
@@ -1799,7 +1846,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         matched = tree
         changed = None if paths is None else sorted(paths)
     step_doc = {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in UNKEYED_FIELDS}
-    if use_shard_scope:
+    if use_shard_scope or use_guard_scope:
         step_doc["inputs"] = effective_inputs
     doc = {
         "v": STEP_KEY_VERSION,
@@ -1813,6 +1860,8 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
     }
     if use_shard_scope:
         doc["shard_scope"] = {"v": 1, "selected_tests": list(selected_tests)}
+    elif use_guard_scope:
+        doc["guard_scope"] = {"v": 1, "selected_guards": list(selected_guards)}
     elif covered and step.name.startswith("python-tests-reading-changes"):
         doc["covered"] = covered
     if built_hashes:
@@ -3363,6 +3412,18 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         if ptrc_candidates
         else {}
     )
+    has_sgrc = any(
+        paths is not None
+        and s.name == "shell-guards-reading-changes"
+        and s.inputs_from == "ci/shell-guard-reads.txt"
+        and s.name in table.raw_inputs
+        for s in ready_candidates
+    )
+    shell_guard_scope = (
+        _shell_guards_reading_changes_scope(root, paths, files)
+        if has_sgrc
+        else None
+    )
     keys = {}
     for s in ready_candidates:
         step_paths = (
@@ -3377,6 +3438,11 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
             covered=covered if s.name.startswith("python-tests-reading-changes") else None,
             built_hashes=ready_built_hashes.get(s.name),
             shard_scope=shard_scopes.get(s.name) if step_paths is not None else None,
+            guard_scope=(
+                shell_guard_scope
+                if (s.name == "shell-guards-reading-changes" and step_paths is not None)
+                else None
+            ),
             _index=index,
         )
     audit_flags = {s.name: audited(keys[s.name], env) for s in ready_candidates}

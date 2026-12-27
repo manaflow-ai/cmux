@@ -22,6 +22,7 @@ pull request until someone ran --write by hand (Leo, 2026-10-21: "don't commit g
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
@@ -172,6 +173,59 @@ def render(root: Path = ROOT) -> str:
             "# shell guard of .github/workflows/ci-guards.yml reads. ci_steps.load builds the same list for\n"
             "# shell-guards-reading-changes' `inputs_from`; nothing reads this file.\n"
             + "".join(f"{p}\n" for p in derived_inputs(root)))
+
+
+_DIFF_SENSITIVE_MARKERS = (
+    "CI_PATHS_FILE",
+    "CMUX_GUARDS_BASE_SHA",
+    "CMUX_GUARDS_HEAD_SHA",
+    "git diff",
+    "HEAD^",
+)
+
+
+def step_key_scope(
+    root: Path,
+    paths: Sequence[str],
+    inventory: Sequence[str] | None = None,
+) -> tuple[tuple[str, ...], tuple[str, ...], bool] | None:
+    """Resolve `(selected_guards, extra_input_globs, reads_changed)` for `ci_steps.step_key`.
+
+    Narrows `shell-guards-reading-changes` to ONLY the shell guards selected for PATHS plus the
+    exact files/helpers/submodules those guards read. Returns None to fail closed on any unreadable
+    selected guard.
+    """
+    files = sorted({p.strip() for p in paths if p and p.strip()})
+    file_set = set(inventory) if inventory is not None else tracked(root)
+    closures = reads(root, files=file_set)
+    chosen = select(files, root, closures=closures)
+    selected_guards = tuple(g for g, _ in chosen)
+    if not selected_guards:
+        return ((), (), False)
+
+    globs: set[str] = set()
+    reads_changed = False
+    for guard in selected_guards:
+        closure = closures.get(guard, {guard})
+        globs.update(closure)
+        subs = submodules_read(guard, root, closure)
+        if subs:
+            globs.add(".gitmodules")
+            globs.update(subs)
+        for rel in sorted(closure | {guard}):
+            if rel != guard and not rel.endswith(FOLLOWED):
+                continue
+            try:
+                text = (root / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                if rel == guard:
+                    return None
+                continue
+            if any(marker in text for marker in _DIFF_SENSITIVE_MARKERS):
+                reads_changed = True
+    if reads_changed:
+        globs.update(files)
+    return (selected_guards, tuple(sorted(globs)), reads_changed)
 
 
 def select(changed: list[str], root: Path = ROOT, *,
