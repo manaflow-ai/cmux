@@ -252,6 +252,17 @@ mod calls {
             Ok(parsed) => parsed,
             Err(error) => return send_resource_response(writer, id, operation, Err(error)),
         };
+        if call.call == "owner.op"
+            && cmux_config::managed::locked("DisableAICredentialUpload")
+            && owner_op_saves_ai_credential(&call.args)
+        {
+            let error = ResourceError::operation_failed(
+                operation.wire_name(),
+                "policy.credential_upload_disabled",
+                json!({"message": "AI credentials are not allowed by your organization"}),
+            );
+            return send_resource_response(writer, id, operation, Err(error));
+        }
         // A hand-off wait outlives its request (`message_writer/long_connection.rs`): a terminal's
         // connection leaves the short lane first, or 48 waiting agents keep every hook and typed
         // command out. A one-shot check (`timeoutMs` 0) ends at once and is no long work.
@@ -318,6 +329,19 @@ mod calls {
 
     fn invalid(field: &str, reason: &str) -> ResourceError {
         ResourceError::validation_invalid(Some(field), reason)
+    }
+
+    fn owner_op_saves_ai_credential(args: &Map<String, Value>) -> bool {
+        let body = args
+            .get("body")
+            .or_else(|| args.get("body_json"))
+            .and_then(|body| match body {
+                Value::Object(body) => Some(body.clone()),
+                Value::String(body) => serde_json::from_str(body).ok(),
+                _ => None,
+            });
+        body.and_then(|body| body.get("op").and_then(Value::as_str).map(|op| op == "team.agent_key.set"))
+            .unwrap_or(false)
     }
 
     fn text(fields: &Map<String, Value>, name: &str) -> Option<String> {
