@@ -233,7 +233,10 @@ fn move_targets_surfaces_paused_cloud_v3_peers_without_auto_picking_them() {
     assert_eq!(stage["status"], PAUSED_CLOUD_STATUS);
     assert_eq!(stage["paused"], true);
     assert!(stage.get("cloudRegistryId").is_none());
-    assert!(stage["reason"].is_null());
+    assert_eq!(
+        stage["reason"], "Moving to this machine requires an SSH connection",
+        "ws-only paused Cloud peer stays visible without offering an unwakeable SSH move"
+    );
 
     // Connected rows keep their exact shape without a spurious `paused` flag.
     assert!(target(&reply, "connected-box").get("paused").is_none());

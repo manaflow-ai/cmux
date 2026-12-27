@@ -93,13 +93,12 @@ pub(crate) fn targets(
             let name = row.get("name")?.as_str()?;
             let paused = is_paused_cloud_peer(row);
             let host = by_name.get(name).copied().unwrap_or(&Value::Null);
-            let ssh = row
-                .get("url")
-                .and_then(Value::as_str)
-                .is_some_and(|url| crate::hub_parts::ssh::ssh_target(url).is_ok());
+            let url = row.get("url").and_then(Value::as_str).filter(|u| !u.is_empty());
+            let ssh = url.is_some_and(|url| crate::hub_parts::ssh::ssh_target(url).is_ok());
+            let paused_ssh_capable = paused && (ssh || url.is_none());
             let reason = if let Some(reason) = source_reason {
                 Some(reason.to_owned())
-            } else if paused || ssh {
+            } else if paused_ssh_capable || ssh {
                 super::held(registry, name)
             } else {
                 Some("Moving to this machine requires an SSH connection".to_owned())

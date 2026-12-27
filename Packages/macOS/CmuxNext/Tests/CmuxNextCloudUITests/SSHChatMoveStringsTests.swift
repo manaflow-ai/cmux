@@ -64,6 +64,7 @@ import Testing
         #expect(SSHChatMoveStrings.movingBatch(2, of: 4, to: "cloud-dev") == "Moving 2 of 4 chats to cloud-dev…")
         #expect(SSHChatMoveStrings.movedBatch(3, of: 3, to: "cloud-dev") == "Moved 3 chats to cloud-dev")
         #expect(SSHChatMoveStrings.movedBatch(2, of: 3, to: "cloud-dev") == "Moved 2 of 3 chats to cloud-dev")
-        #expect(SSHChatMoveStrings.wakeFailed("cloud-dev", detail: "quota reached") == "Could not wake cloud-dev: quota reached")
+        #expect(SSHChatMoveStrings.wakeFailed("cloud-dev") == "Could not wake cloud-dev.")
+        #expect(SSHChatMoveStrings.pausedWakesOnMove == "Paused · wakes on move")
     }
 }

@@ -131,10 +131,10 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
         return (false, nil)
     }
 
-    /// Resolves the Cloud machine id to pass to `cloud.machine.connect` for a paused Cloud V3 peer.
-    /// Prefers an explicit `cloudRegistryID`, then a unique case-insensitive id or name match in
-    /// `listedMachines` (failing closed on duplicate names), then `target` itself when it already
-    /// carries a Cloud VM id prefix (`vm_` or `vm-`).
+    /// Resolves the authoritative Cloud machine id to pass to `cloud.machine.connect` for a paused
+    /// Cloud V3 peer. Uses only explicit `cloudRegistryID`, an exact `id` match in `listedMachines`,
+    /// or `target` itself when it carries a Cloud VM id prefix (`vm_` or `vm-`). Never guesses by
+    /// display name (fails closed instead).
     public static func resolveCloudMachineID(target: String, cloudRegistryID: String?,
                                              listedMachines: [(id: String, name: String)]) -> String? {
         if let explicit = cloudRegistryID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
@@ -145,9 +145,6 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
         let lowered = wanted.lowercased()
         let byID = listedMachines.filter { $0.id.lowercased() == lowered }
         if byID.count == 1 { return byID[0].id }
-        let byName = listedMachines.filter { $0.name.lowercased() == lowered }
-        if byName.count == 1 { return byName[0].id }
-        if byName.count > 1 { return nil }
         if lowered.hasPrefix("vm_") || lowered.hasPrefix("vm-") { return wanted }
         return nil
     }

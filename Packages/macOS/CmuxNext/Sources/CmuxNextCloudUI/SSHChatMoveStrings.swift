@@ -164,16 +164,14 @@ public struct SSHChatMoveStrings {
                               table: "Cloud", bundle: .localizedModule), agent, machine, command)
     }
 
-    public static func wakeFailed(_ target: String, detail: String? = nil) -> String {
-        let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if trimmed.isEmpty {
-            return String(format: String(localized: "cloud.sshMove.wakeFailed",
-                                         defaultValue: "Could not wake %@.",
-                                         table: "Cloud", bundle: .localizedModule), target)
-        }
-        return String(format: String(localized: "cloud.sshMove.wakeFailedDetail",
-                                     defaultValue: "Could not wake %@: %@",
-                                     table: "Cloud", bundle: .localizedModule), target, trimmed)
+    public static var pausedWakesOnMove: String {
+        String(localized: "cloud.sshMove.pausedWakesOnMove", defaultValue: "Paused · wakes on move", table: "Cloud", bundle: .localizedModule)
+    }
+
+    public static func wakeFailed(_ target: String) -> String {
+        String(format: String(localized: "cloud.sshMove.wakeFailed",
+                              defaultValue: "Could not wake %@.",
+                              table: "Cloud", bundle: .localizedModule), target)
     }
 
     public static func waking(_ target: String) -> String {

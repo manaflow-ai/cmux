@@ -3,12 +3,11 @@ public import CmuxNextCloud
 public import CmuxNextDesign
 import Foundation
 
-/// Single-chat and batch move UI orchestration: auto-waking paused Cloud V3 machines on strictly
-/// user-initiated moves, showing progress toasts, presenting turn/dirty confirmations, and
+/// Scoped UI coordinator for single-chat and batch moves: auto-waking paused Cloud V3 machines on
+/// strictly user-initiated moves, showing progress toasts, presenting turn/dirty confirmations, and
 /// formatting actionable auth refusals.
 @MainActor
-public struct SSHChatMoveFlow {
-    public init() {}
+public struct SSHChatMoveFlow: Sendable {
     public struct SingleResult: Sendable, Equatable {
         public var movedSession: String?
         public var errorMessage: String?
@@ -22,14 +21,25 @@ public struct SSHChatMoveFlow {
         }
     }
 
-    public static func showToast(
+    private let window: @MainActor () -> NSWindow?
+    private let appOps: CloudAppOp
+    private let readPeers: SSHChatMoveWake.ReadPeers
+
+    public init(
+        window: @escaping @MainActor () -> NSWindow?,
+        appOps: @escaping CloudAppOp,
+        readPeers: @escaping SSHChatMoveWake.ReadPeers
+    ) {
+        (self.window, self.appOps, self.readPeers) = (window, appOps, readPeers)
+    }
+
+    public func showToast(
         id: String,
         message: String,
         working: Bool,
-        tone: CmuxToastTone = .neutral,
-        in window: NSWindow?
+        tone: CmuxToastTone = .neutral
     ) {
-        guard let window else { return }
+        guard let hostWindow = window() else { return }
         let toast = CmuxToast(
             id: id,
             kind: "chat.move",
@@ -40,20 +50,19 @@ public struct SSHChatMoveFlow {
             working: working,
             cause: .person
         )
-        _ = CmuxToastCenter.shared.show(toast, in: window)
+        _ = CmuxToastCenter.shared.show(toast, in: hostWindow)
     }
 
-    public static func closeToast(id: String) {
+    public func closeToast(id: String) {
         CmuxToastCenter.shared.close(id: id)
     }
 
     /// Presents the single running-turn or dirty-worktree confirmation dialog and returns updated
     /// move options, or nil when cancelled.
-    public static func confirm(
+    public func confirm(
         code: String,
         dirty: Bool?,
-        options: CloudMoveTargetRules.MoveOptions,
-        in window: NSWindow?
+        options: CloudMoveTargetRules.MoveOptions
     ) async -> CloudMoveTargetRules.MoveOptions? {
         let running = code == "running_turn"
         let buttons: [CmuxDialogButton] = running
@@ -66,7 +75,7 @@ public struct SSHChatMoveFlow {
             buttons: buttons,
             identifier: "chat.move.confirm"
         )
-        let scope: CmuxDialogScope = window.map(CmuxDialogScope.window) ?? .app
+        let scope: CmuxDialogScope = window().map(CmuxDialogScope.window) ?? .app
         let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
         guard !answer.isCancel, !answer.isDismissal else { return nil }
         var confirmed = options
@@ -78,7 +87,7 @@ public struct SSHChatMoveFlow {
 
     /// Runs a single chat move: auto-wakes a paused Cloud V3 target via `cloud.machine.connect`,
     /// shows working progress toasts, prompts once for confirmation if needed, and formats failures.
-    public static func runSingle(
+    public func runSingle(
         toastID: String,
         target: String,
         initialChat: CloudMoveTargetRules.Chat,
@@ -86,9 +95,6 @@ public struct SSHChatMoveFlow {
         cachedCloudRegistryIDs: [String: String?],
         options: CloudMoveTargetRules.MoveOptions,
         interactive: Bool,
-        window: @escaping @MainActor () -> NSWindow?,
-        appOps: @escaping CloudAppOp,
-        readPeers: @escaping SSHChatMoveWake.ReadPeers,
         refreshChatAfterWake: @escaping @MainActor () async -> CloudMoveTargetRules.Chat?,
         runMove: @escaping SSHChatBatchMove.RunOne
     ) async -> SingleResult {
@@ -105,7 +111,7 @@ public struct SSHChatMoveFlow {
         )
         if pausedInfo.isPaused && !options.dryRun {
             if interactive {
-                showToast(id: toastID, message: SSHChatMoveStrings.waking(target), working: true, in: window())
+                showToast(id: toastID, message: SSHChatMoveStrings.waking(target), working: true)
             }
             switch await SSHChatMoveWake().attach(
                 target: target, cloudRegistryID: pausedInfo.cloudRegistryID,
@@ -115,14 +121,13 @@ public struct SSHChatMoveFlow {
                 peers = refreshed
                 woke = true
                 if let updated = await refreshChatAfterWake() { chat = updated }
-            case .failure(let error):
-                let detail = error.message.isEmpty ? nil : error.message
-                return SingleResult(errorMessage: SSHChatMoveStrings.wakeFailed(target, detail: detail))
+            case .failure:
+                return SingleResult(errorMessage: SSHChatMoveStrings.wakeFailed(target))
             }
         }
 
         if interactive && !options.dryRun {
-            showToast(id: toastID, message: SSHChatMoveStrings.moving(target), working: true, in: window())
+            showToast(id: toastID, message: SSHChatMoveStrings.moving(target), working: true)
         }
 
         let wirePeers = peers.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) }
@@ -132,11 +137,11 @@ public struct SSHChatMoveFlow {
             guard interactive else {
                 return SingleResult(errorMessage: SSHChatMoveStrings.message(outcome, target: target), wokePausedTarget: woke)
             }
-            guard let confirmed = await confirm(code: code, dirty: dirty, options: options, in: window()) else {
+            guard let confirmed = await confirm(code: code, dirty: dirty, options: options) else {
                 return SingleResult(wokePausedTarget: woke, cancelled: true)
             }
             if !options.dryRun {
-                showToast(id: toastID, message: SSHChatMoveStrings.moving(target), working: true, in: window())
+                showToast(id: toastID, message: SSHChatMoveStrings.moving(target), working: true)
             }
             outcome = await runMove(chat, target, wirePeers, confirmed)
         }
@@ -150,21 +155,18 @@ public struct SSHChatMoveFlow {
 
     /// Runs a workspace/pane batch move: wakes a paused Cloud V3 target once, updates progress
     /// toasts per chat, and shows a summary toast on completion.
-    public static func runBatch(
+    public func runBatch(
         items: [SSHChatBatchMove.Item],
         to target: String,
         initialPeers: [CloudMoveTargetRules.PeerState],
         options: CloudMoveTargetRules.MoveOptions = .init(),
         interactive: Bool = true,
-        window: @escaping @MainActor () -> NSWindow?,
-        appOps: @escaping CloudAppOp,
-        readPeers: @escaping SSHChatMoveWake.ReadPeers,
         runMove: @escaping SSHChatBatchMove.RunOne,
         onMoved: (@MainActor (SSHChatBatchMove.MovedItem) async -> Void)? = nil
     ) async -> SSHChatBatchMove.Report {
         let toastID = "chat.move.batch"
         guard !items.isEmpty else {
-            if interactive { showToast(id: toastID, message: SSHChatMoveStrings.noMovableChats, working: false, in: window()) }
+            if interactive { showToast(id: toastID, message: SSHChatMoveStrings.noMovableChats, working: false) }
             return SSHChatBatchMove.Report()
         }
 
@@ -178,12 +180,16 @@ public struct SSHChatMoveFlow {
         )
         let cloudRegistryID = pausedInfo.cloudRegistryID
         let dryRun = options.dryRun
+        let appOps = self.appOps
+        let readPeers = self.readPeers
+        let flow = self
+
         let wake: SSHChatBatchMove.Wake?
         if pausedInfo.isPaused && !dryRun {
             wake = { @Sendable () async -> Result<[CloudMoveTargetRules.Peer], SSHMoveRefusal> in
                 if interactive {
                     let message = await SSHChatMoveStrings.waking(target)
-                    await showToast(id: toastID, message: message, working: true, in: await window())
+                    await flow.showToast(id: toastID, message: message, working: true)
                 }
                 switch await SSHChatMoveWake().attach(
                     target: target, cloudRegistryID: cloudRegistryID,
@@ -191,9 +197,8 @@ public struct SSHChatMoveFlow {
                 ) {
                 case .success(let refreshed):
                     return .success(refreshed.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) })
-                case .failure(let error):
-                    let detail = error.message.isEmpty ? nil : error.message
-                    let message = await SSHChatMoveStrings.wakeFailed(target, detail: detail)
+                case .failure:
+                    let message = await SSHChatMoveStrings.wakeFailed(target)
                     return .failure(SSHMoveRefusal(message: message))
                 }
             }
@@ -210,17 +215,17 @@ public struct SSHChatMoveFlow {
             progress: { @Sendable current, total, _ in
                 guard interactive, !dryRun else { return }
                 let message = await SSHChatMoveStrings.movingBatch(current, of: total, to: target)
-                await showToast(id: toastID, message: message, working: true, in: await window())
+                await flow.showToast(id: toastID, message: message, working: true)
             },
             move: runMove
         )
 
-        if !options.dryRun, let onMoved {
+        if !dryRun, let onMoved {
             for moved in report.moved { await onMoved(moved) }
         }
-        if interactive && !options.dryRun && report.wakeError == nil && !report.moved.isEmpty {
+        if interactive && !dryRun && report.wakeError == nil && !report.moved.isEmpty {
             showToast(id: toastID, message: SSHChatMoveStrings.movedBatch(report.moved.count, of: report.attemptedCount, to: target),
-                      working: false, tone: .success, in: window())
+                      working: false, tone: .success)
             toastFinished = true
         }
         return report

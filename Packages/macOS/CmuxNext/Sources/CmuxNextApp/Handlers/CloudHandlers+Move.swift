@@ -53,16 +53,16 @@ extension CloudHandlers {
                     guard let data = try? await acpmux.catalogCall("_acpmux/move_targets", params: params),
                           let reply = await CloudMoveTargetRules().paletteReply(data) else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
                     pausedCloudTargets = reply.pausedCloudRegistryIDs
-                    moveChoices = reply.selectableTargets.map { ActionEnumCase(value: $0.id, title: $0.label, subtitle: $0.status) }
+                    moveChoices = reply.selectableTargets.map { ActionEnumCase(value: $0.id, title: $0.label, subtitle: $0.isPausedCloudTarget ? SSHChatMoveStrings.pausedWakesOnMove : $0.status) }
                     return registry.ask("agent.moveToMachine", pinned, ActionArgumentAsk(argument: "machine")) ? nil : ActionWorkFailure(SSHChatMoveStrings.failed)
                 }
                 let destination = target ?? "", toastID = "chat.move.\(key.key)"
+                let flow = SSHChatMoveFlow(window: { services.windows.active?.window }, appOps: services.cloud.appOps,
+                                           readPeers: { CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []) })
                 let run = SSHChatMoveRun(executable: acpmux.executable, environment: await SSHService.environment().merging(acpmux.childEnvironment) { $1 })
-                let result = await SSHChatMoveFlow.runSingle(
+                let result = await flow.runSingle(
                     toastID: toastID, target: destination, initialChat: chat, initialPeers: peerStates,
                     cachedCloudRegistryIDs: pausedCloudTargets, options: options, interactive: interactive,
-                    window: { services.windows.active?.window }, appOps: services.cloud.appOps,
-                    readPeers: { CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []) },
                     refreshChatAfterWake: { _ = await services.devices.readDevicesIfNeeded(); return CloudMoveTargets.chat(record: record, machine: key.machine, services: services) },
                     runMove: { await run.run($0, to: $1, peers: $2, options: $3) }
                 )
@@ -71,11 +71,11 @@ extension CloudHandlers {
                 guard let moved = result.movedSession else { return ActionWorkFailure(result.errorMessage ?? SSHChatMoveStrings.failed) }
                 if options.dryRun { return nil }
                 guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else {
-                    if interactive { SSHChatMoveFlow.closeToast(id: toastID) }
+                    if interactive { flow.closeToast(id: toastID) }
                     return ActionWorkFailure(SSHChatMoveStrings.tabFailed)
                 }
                 try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
-                if interactive { SSHChatMoveFlow.showToast(id: toastID, message: SSHChatMoveStrings.moved(destination), working: false, tone: .success, in: services.windows.active?.window) }
+                if interactive { flow.showToast(id: toastID, message: SSHChatMoveStrings.moved(destination), working: false, tone: .success) }
                 return nil
             }
         }
@@ -88,12 +88,12 @@ extension CloudHandlers {
         guard let acpmux = QuitAgents.environment(services) else { return SSHChatBatchMove.Report(wakeError: SSHChatMoveStrings.failed) }
         let entries = CloudMoveTargets.activeChats(in: tabs, services: services), peerList = AcpmuxPeerList(socketPath: acpmux.socketPath)
         let tabsByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.item.id, $0.tab) })
+        let flow = SSHChatMoveFlow(window: { services.windows.active?.window }, appOps: services.cloud.appOps,
+                                   readPeers: { CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []) })
         let run = SSHChatMoveRun(executable: acpmux.executable, environment: await SSHService.environment().merging(acpmux.childEnvironment) { $1 })
-        return await SSHChatMoveFlow.runBatch(
+        return await flow.runBatch(
             items: entries.map(\.item), to: target, initialPeers: CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []),
-            options: options, interactive: interactive, window: { services.windows.active?.window }, appOps: services.cloud.appOps,
-            readPeers: { CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []) },
-            runMove: { await run.run($0, to: $1, peers: $2, options: $3) },
+            options: options, interactive: interactive, runMove: { await run.run($0, to: $1, peers: $2, options: $3) },
             onMoved: { moved in
                 guard let tab = tabsByID[moved.id], (try? await services.sessionTransfer.openChat(moved.session, title: moved.title)) != nil else { return }
                 try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)

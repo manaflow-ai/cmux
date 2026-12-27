@@ -31,13 +31,14 @@ import Testing
         #expect(!reply.targets[0].isPausedCloudTarget)
     }
 
-    @Test func resolveCloudMachineIDPrefersExplicitThenUniqueMatchAndFailsClosedOnAmbiguity() {
+    @Test func resolveCloudMachineIDUsesAuthoritativeIdentityOnlyAndFailsClosedOnDisplayNames() {
         let listed = [(id: "vm_one", name: "dev-box"), (id: "vm_dup1", name: "shared"), (id: "vm_dup2", name: "shared")]
         #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "shared", cloudRegistryID: "vm_explicit", listedMachines: listed) == "vm_explicit")
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "DEV-BOX", cloudRegistryID: nil, listedMachines: listed) == "vm_one")
         #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "vm_one", cloudRegistryID: nil, listedMachines: listed) == "vm_one")
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "shared", cloudRegistryID: nil, listedMachines: listed) == nil)
         #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "vm_direct99", cloudRegistryID: nil, listedMachines: []) == "vm_direct99")
+        // Display-name guessing is forbidden: fails closed when cloudRegistryID is absent.
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "DEV-BOX", cloudRegistryID: nil, listedMachines: listed) == nil)
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "shared", cloudRegistryID: nil, listedMachines: listed) == nil)
         #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "unknown-host", cloudRegistryID: nil, listedMachines: listed) == nil)
     }
 
@@ -197,15 +198,12 @@ import Testing
             }
         }
         let fake = FakeOps()
-        let wake = SSHChatMoveWake(maxChecks: 3, pollInterval: .milliseconds(1))
+        let wake = SSHChatMoveWake(maxChecks: 3, waitStep: {})
         let result = await wake.attach(
             target: "cloud-dev",
-            cloudRegistryID: nil,
+            cloudRegistryID: "vm_dev123",
             appOps: { op, args, _, origin in
                 await fake.record(op: op, machine: args["machine"]?.stringValue, origin: origin)
-                if op == "cloud.machine.list" {
-                    return .object(["machines": .array([.object(["id": .string("vm_dev123"), "name": .string("cloud-dev")])])])
-                }
                 return .object(["state": .string("up")])
             },
             readPeers: { await fake.nextPeers() }
@@ -217,8 +215,20 @@ import Testing
         }
         #expect(refreshed.first?.connected == true)
         let calls = await fake.calls
-        #expect(calls.count == 2)
-        #expect(calls[0].op == "cloud.machine.list" && calls[0].origin == .script)
-        #expect(calls[1].op == "cloud.machine.connect" && calls[1].machine == "vm_dev123" && calls[1].origin == .user)
+        #expect(calls.count == 1)
+        #expect(calls[0].op == "cloud.machine.connect" && calls[0].machine == "vm_dev123" && calls[0].origin == .user)
+
+        // Fails closed when peer never reports connected after connect.
+        let neverConnected = await wake.attach(
+            target: "cloud-dev",
+            cloudRegistryID: "vm_dev123",
+            appOps: { _, _, _, _ in .object(["state": .string("up")]) },
+            readPeers: { [CloudMoveTargetRules.PeerState(name: "cloud-dev", url: "ssh://cloud-dev", connected: false, state: "offline", link: "paused", leased: true)] }
+        )
+        if case .failure(let refusal) = neverConnected {
+            #expect(refusal.message == "wake_failed")
+        } else {
+            Issue.record("expected wake attach to fail closed when peer stays disconnected")
+        }
     }
 }
