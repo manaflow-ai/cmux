@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "build": "5213836738101",
+  "notes": "notes/5213836738101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90068,
+      "title": "perf(webviews): park-aware visibility lifecycle in agent-session/swipe and zero-JSON injective keys",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90068/hv-fbc8cdfe19d0-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90087,
+      "title": "perf(webviews): park-aware lanes/host-retry/agent-session guards, true LRU caches, zero-JSON cloudStartMark",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90094,
+      "title": "perf(release): Wave 1 — parallel toolchain & DMG preflight, HTTP keep-alive & O(N) nightly prune, fast stage-resume & mmap build lookup",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90077,
+      "title": "perf(cmux-next): cache PaletteToggleBadge/NativeNewTabRow CoreText & CoreUI lookups, adopt HexEncoding across 21 files",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89805,
+      "title": "perf(runtime): freeze hidden working chats/new tabs and coalesce beside/scroller/spinner rAFs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89805/hv-9e133a03ae34-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90083,
+      "title": "perf(webviews): replace 10 whole-cache clear cliffs with O(1) LRU/oldest eviction and zero-JSON keepCountKey",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90083/hv-eb8840e8c196-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90065,
+      "title": "perf(acpmux): store outbox Proof records as zstd-compressed JSON bytes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90078,
+      "title": "perf(webviews): trim 10 conversation string caches on hidden tabs and defer chatStore parsing while parked",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90078/hv-a1af1461b7f8-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90073,
+      "title": "perf(webviews): park-aware animation/settle/key lifecycle and skip-unchanged storage writes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90073/hv-b7d656ee2090-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90069,
+      "title": "fix(webviews): guard CopyButton, CreateAgentCard, BackgroundTaskOutputView, HelpSheet, and TaskGoalStrip interactions",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90069/hv-d71071eaa74d-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90056,
+      "title": "fix(webviews): guard SavedEnvironmentPanel IME/save, InferenceConsentDialog, MachineShare, BrowserSignInGate, and HarnessStatusCard copy",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90056/hv-eb6f3668ac21-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90055,
+      "title": "build(rust): consolidate optchat-chief, cmux-app-ffi, and cmux-tui test binaries from 62 to 42 (wave 58)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
