@@ -7,7 +7,16 @@
 use anyhow::{Result, anyhow};
 use std::process::Stdio;
 
-use super::command::AppOpenArgs;
+use clap::Args;
+
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct AppOpenArgs {
+    /// The existing acpmux session to open in cmux.
+    pub session: String,
+    /// App-owned flags such as --target, --host, --focus or --group.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub options: Vec<String>,
+}
 
 pub async fn run(args: AppOpenArgs, tab: bool, json_out: bool) -> Result<()> {
     // The app's own CLI, never a bare `cmux` that may be classic's (ask-3b6366d31e).
