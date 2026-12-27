@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "build": "5207605971801",
+  "notes": "notes/5207605971801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89788,
+      "title": "perf(macos): offload HandsEngine spawn, batch acpmux feeds, cache PR link detector, extend TLS JSONCoders, and guard didSet (wave 19)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89788/hv-944ffeb3b2d6-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89941,
+      "title": "perf(webviews): wave 43 zero-stringify hostGlass, hoisted liveBackground media queries, hoverMarquee two-phase batching, memoized localStorage reads, and bounded LRU caches",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89941/hv-63573643faf1-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89958,
+      "title": "perf(code-index): O(1) indexed test/symbol lookups, raw-fd reads, and sweep-line SCIP verification",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89943,
+      "title": "perf(cmux-api-compat): algebraic Move/Convert fusion, zero-DOM scalar leaf streaming, and partial-object slow-key extraction (Wave 22B)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
