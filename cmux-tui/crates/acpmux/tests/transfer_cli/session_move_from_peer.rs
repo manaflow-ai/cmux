@@ -125,6 +125,7 @@ async fn files_from_another_machine_go_into_a_new_folder() {
         let mut dst = Rpc::connect(&here.socket).await;
         let info = dst.call("_acpmux/info", json!({"sessionId": id})).await;
         assert_eq!(info["cwd"], row["cwd"], "{info}");
+        assert!(!row["cwd"].as_str().unwrap().ends_with('/'), "{row}");
     }
 }
 
