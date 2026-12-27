@@ -440,6 +440,7 @@ where
         }
     };
     let download = async move {
+        const COALESCE_LIMIT_BYTES: usize = 64 * 1024;
         let mut assembler = crate::mux_codec::MuxLineAssembler::<
             Option<crate::service::StreamBudget>,
         >::with_maximum(MAX_MUX_DOWNLOAD_LINE_BYTES)
@@ -449,16 +450,47 @@ where
         // local socket sees it. Off by default: lines pass through untouched.
         let mut resume_order = crate::mux_resume_order::snapshot_resume_from_env()
             .then(crate::mux_resume_order::SnapshotResumeOrder::default);
+        let mut coalesce: Vec<u8> = Vec::new();
         loop {
             let chunk = if let Some(chunk) = initial.pop_front() {
                 Some(chunk)
             } else {
                 remote.receive().await?
             };
-            let Some(mut chunk) = chunk else { break };
-            if !chunk.payload.is_empty() {
-                let budget = chunk.take_budget();
-                if let Some(line) = assembler.push_retaining(chunk.lane, chunk.payload, budget)? {
+            let Some(mut first) = chunk else { break };
+            let mut end_stream = first.finished || first.reset;
+            let first_line = if first.payload.is_empty() {
+                None
+            } else {
+                let budget = first.take_budget();
+                assembler.push_retaining(first.lane, first.payload, budget)?
+            };
+            // Probe for a second already-ready chunk without awaiting. Single
+            // interactive replies go straight to `write_all` with zero extra
+            // copy or latency; bursts of output lines coalesce into one write.
+            // Any error observed while probing is surfaced only after flushing
+            // already-assembled lines so delivery order stays exact.
+            let mut pending_err: Option<BridgeError> = None;
+            let second = if end_stream {
+                None
+            } else if let Some(chunk) = initial.pop_front() {
+                Some(chunk)
+            } else {
+                match remote.try_receive() {
+                    Ok(crate::service::TryReceive::Chunk(chunk)) => Some(chunk),
+                    Ok(crate::service::TryReceive::Empty) => None,
+                    Ok(crate::service::TryReceive::Closed) => {
+                        end_stream = true;
+                        None
+                    }
+                    Err(error) => {
+                        pending_err = Some(error.into());
+                        None
+                    }
+                }
+            };
+            if second.is_none() {
+                if let Some(line) = first_line {
                     match resume_order.as_mut() {
                         Some(order) => {
                             for ordered in order.admit(line.payload()) {
@@ -468,8 +500,74 @@ where
                         None => local_writer.write_all(line.payload()).await?,
                     }
                 }
+                if let Some(error) = pending_err {
+                    return Err(error);
+                }
+                if end_stream {
+                    break;
+                }
+                continue;
             }
-            if chunk.finished || chunk.reset {
+            coalesce.clear();
+            if let Some(line) = first_line {
+                match resume_order.as_mut() {
+                    Some(order) => {
+                        for ordered in order.admit(line.payload()) {
+                            coalesce.extend_from_slice(&ordered);
+                        }
+                    }
+                    None => coalesce.extend_from_slice(line.payload()),
+                }
+            }
+            let mut next = second;
+            while let Some(mut chunk) = next {
+                if !chunk.payload.is_empty() {
+                    let budget = chunk.take_budget();
+                    if let Some(line) =
+                        assembler.push_retaining(chunk.lane, chunk.payload, budget)?
+                    {
+                        match resume_order.as_mut() {
+                            Some(order) => {
+                                for ordered in order.admit(line.payload()) {
+                                    coalesce.extend_from_slice(&ordered);
+                                }
+                            }
+                            None => coalesce.extend_from_slice(line.payload()),
+                        }
+                    }
+                }
+                if chunk.finished || chunk.reset {
+                    end_stream = true;
+                    break;
+                }
+                if coalesce.len() >= COALESCE_LIMIT_BYTES {
+                    break;
+                }
+                next = if let Some(chunk) = initial.pop_front() {
+                    Some(chunk)
+                } else {
+                    match remote.try_receive() {
+                        Ok(crate::service::TryReceive::Chunk(chunk)) => Some(chunk),
+                        Ok(crate::service::TryReceive::Empty) => None,
+                        Ok(crate::service::TryReceive::Closed) => {
+                            end_stream = true;
+                            None
+                        }
+                        Err(error) => {
+                            pending_err = Some(error.into());
+                            None
+                        }
+                    }
+                };
+            }
+            if !coalesce.is_empty() {
+                local_writer.write_all(&coalesce).await?;
+                coalesce.clear();
+            }
+            if let Some(error) = pending_err {
+                return Err(error);
+            }
+            if end_stream {
                 break;
             }
         }
