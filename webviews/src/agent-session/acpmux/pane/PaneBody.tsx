@@ -48,8 +48,6 @@ import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
-import { PastChat } from "../PastChat";
-import { ComputerUsePreviewCard } from "../computerUse/ComputerUsePreviewCard";
 import type { ComputerUsePreviewMove } from "../computerUse/computerUsePreview";
 import { translate, type Translate } from "../i18n";
 import { LINK_DOWN_SAID_MS } from "../afterDelay";
@@ -59,7 +57,14 @@ import type { ReadInspectorHistory } from "../InspectorTiming";
 import { Inspector } from "../lazyScreens";
 import { SummaryButton } from "../summary/SummaryButton";
 import { chatProcessesHere } from "../processTerminal";
-import { ArtifactPanel, BackgroundTasksPanel, NewTabAppSlot, WorkflowSideTab } from "../lazyScreens";
+import {
+  ArtifactPanel,
+  BackgroundTasksPanel,
+  ComputerUsePreviewCard,
+  NewTabAppSlot,
+  PastChat,
+  WorkflowSideTab,
+} from "../lazyScreens";
 import { AgentTonesContext } from "../subagents/agentTones";
 import { isWaitingForWords, type Dictation, type DictationField } from "../dictation";
 import { DictationMic } from "../DictationMic";

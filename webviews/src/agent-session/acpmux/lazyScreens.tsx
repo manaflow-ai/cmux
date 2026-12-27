@@ -13,8 +13,14 @@ import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react"
 import {
   loadArtifactPanel,
   loadedArtifactPanel,
+  loadCloudOptionsMenu,
+  loadedCloudOptionsMenu,
+  loadComputerUsePreviewCard,
+  loadedComputerUsePreviewCard,
   loadNewTabAppSlot,
   loadedNewTabAppSlot,
+  loadPastChat,
+  loadedPastChat,
   loadWorkflowSideTab,
   loadedWorkflowSideTab,
 } from "./lazyAgentPaneChunks";
@@ -32,6 +38,9 @@ import type { SandboxRunView as SandboxRunViewScreen } from "./SandboxRunView";
 import type { WorkflowSideTab as WorkflowSideTabScreen } from "./summary/WorkflowSideTab";
 import type { ArtifactPanel as ArtifactPanelScreen } from "./conversation/ArtifactPanel";
 import type { NewTabAppSlot as NewTabAppSlotScreen } from "./newtab/NewTabAppSlot";
+import type { ComputerUsePreviewCard as ComputerUsePreviewCardScreen } from "./computerUse/ComputerUsePreviewCard";
+import type { PastChat as PastChatScreen } from "./PastChat";
+import type { CloudOptionsMenu as CloudOptionsMenuScreen } from "./cloudOptions/CloudOptionsMenu";
 
 /// The slot a body screen fills, held empty until its chunk arrives.
 function BodySlot({ className }: { className: string }) {
@@ -209,5 +218,66 @@ export function NewTabAppSlot(props: ComponentProps<typeof NewTabAppSlotScreen>)
   }, [mod]);
   if (!mod) return null;
   const Loaded = mod.NewTabAppSlot;
+  return <Loaded {...props} />;
+}
+
+export function ComputerUsePreviewCard(props: ComponentProps<typeof ComputerUsePreviewCardScreen>) {
+  const [mod, setMod] = useState(loadedComputerUsePreviewCard);
+  const wanted = props.preview !== null;
+  useEffect(() => {
+    if (mod || !wanted) return;
+    let live = true;
+    void loadComputerUsePreviewCard().then(
+      (loaded) => {
+        if (live) setMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mod, wanted]);
+  if (!mod) return null;
+  const Loaded = mod.ComputerUsePreviewCard;
+  return <Loaded {...props} />;
+}
+
+export function PastChat(props: ComponentProps<typeof PastChatScreen>) {
+  const [mod, setMod] = useState(loadedPastChat);
+  useEffect(() => {
+    if (mod) return;
+    let live = true;
+    void loadPastChat().then(
+      (loaded) => {
+        if (live) setMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mod]);
+  if (!mod) return null;
+  const Loaded = mod.PastChat;
+  return <Loaded {...props} />;
+}
+
+export function CloudOptionsMenu(props: ComponentProps<typeof CloudOptionsMenuScreen>) {
+  const [mod, setMod] = useState(loadedCloudOptionsMenu);
+  useEffect(() => {
+    if (mod) return;
+    let live = true;
+    void loadCloudOptionsMenu().then(
+      (loaded) => {
+        if (live) setMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mod]);
+  if (!mod) return null;
+  const Loaded = mod.CloudOptionsMenu;
   return <Loaded {...props} />;
 }

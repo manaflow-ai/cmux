@@ -1,7 +1,7 @@
-// Verifies that heavy non-first-frame agent-pane modules (MarkdownField/Milkdown+ProseMirror,
-// ModelPicker+QuickModelColumns+search/engine, LocationPickerCombobox+ui/Combobox, ThreadMinimap,
-// ChatFindBar, SceneRenderer/panels, WorkflowSideTab, ArtifactPanel, AnnotationOverlay) stay out
-// of pane.js's eager static import closure and keep loading cleanly via lazyChunk.
+// Verifies that heavy non-first-frame agent-pane modules (ModelPicker+QuickModelColumns+search/engine,
+// LocationPickerCombobox+ui/Combobox, ComposerQueue, CloudOptionsMenu, ThreadMinimap, ChatFindBar,
+// SceneRenderer/panels, WorkflowSideTab, ArtifactPanel, ComputerUsePreviewCard, PastChat,
+// AnnotationOverlay) stay out of pane.js's eager static import closure and keep loading cleanly via lazyChunk.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -9,20 +9,26 @@ import {
   loadAnnotationOverlay,
   loadArtifactPanel,
   loadChatFindBar,
+  loadCloudOptionsMenu,
+  loadComposerQueue,
+  loadComputerUsePreviewCard,
   loadLocationPickerCombobox,
-  loadMarkdownField,
   loadModelPicker,
   loadNewTabAppSlot,
+  loadPastChat,
   loadScenePanels,
   loadThreadMinimap,
   loadWorkflowSideTab,
   loadedAnnotationOverlay,
   loadedArtifactPanel,
   loadedChatFindBar,
+  loadedCloudOptionsMenu,
+  loadedComposerQueue,
+  loadedComputerUsePreviewCard,
   loadedLocationPickerCombobox,
-  loadedMarkdownField,
   loadedModelPicker,
   loadedNewTabAppSlot,
+  loadedPastChat,
   loadedScenePanels,
   loadedThreadMinimap,
   loadedWorkflowSideTab,
@@ -66,7 +72,6 @@ describe("agent-pane cold-open lazy splits", () => {
     const closure = staticClosure(entry);
     expect(closure.size).toBeGreaterThan(500);
     const mustBeLazy = [
-      "src/agent-session/acpmux/MarkdownField.tsx",
       "src/agent-session/acpmux/ModelPicker.tsx",
       "src/agent-session/acpmux/QuickModelColumns.tsx",
       "src/agent-session/acpmux/QuickModelMenu.tsx",
@@ -74,6 +79,8 @@ describe("agent-pane cold-open lazy splits", () => {
       "src/search/engine.ts",
       "src/agent-session/acpmux/LocationPickerCombobox.tsx",
       "src/ui/Combobox.tsx",
+      "src/agent-session/acpmux/ComposerQueue.tsx",
+      "src/agent-session/acpmux/cloudOptions/CloudOptionsMenu.tsx",
       "src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx",
       "src/agent-session/acpmux/conversation/ChatFindBar.tsx",
       "src/apps/scene/panels.tsx",
@@ -81,6 +88,8 @@ describe("agent-pane cold-open lazy splits", () => {
       "src/agent-session/acpmux/newtab/NewTabAppSlot.tsx",
       "src/agent-session/acpmux/summary/WorkflowSideTab.tsx",
       "src/agent-session/acpmux/conversation/ArtifactPanel.tsx",
+      "src/agent-session/acpmux/computerUse/ComputerUsePreviewCard.tsx",
+      "src/agent-session/acpmux/PastChat.tsx",
       "src/annotations/AnnotationOverlay.tsx",
     ];
     for (const rel of mustBeLazy) {
@@ -90,35 +99,43 @@ describe("agent-pane cold-open lazy splits", () => {
 
   test("all lazyChunk loaders resolve their modules and populate cached getters", async () => {
     const [
-      markdownField,
       modelPicker,
       locationCombobox,
+      composerQueue,
+      cloudOptionsMenu,
       threadMinimap,
       chatFindBar,
       workflowSideTab,
       artifactPanel,
+      computerUsePreviewCard,
+      pastChat,
       newTabAppSlot,
       scenePanels,
       annotationOverlay,
     ] = await Promise.all([
-      loadMarkdownField(),
       loadModelPicker(),
       loadLocationPickerCombobox(),
+      loadComposerQueue(),
+      loadCloudOptionsMenu(),
       loadThreadMinimap(),
       loadChatFindBar(),
       loadWorkflowSideTab(),
       loadArtifactPanel(),
+      loadComputerUsePreviewCard(),
+      loadPastChat(),
       loadNewTabAppSlot(),
       loadScenePanels(),
       loadAnnotationOverlay(),
     ]);
 
-    expect(typeof markdownField.MarkdownField).toBe("object");
-    expect(loadedMarkdownField()).toBe(markdownField);
     expect(typeof modelPicker.ModelPicker).toBe("function");
     expect(loadedModelPicker()).toBe(modelPicker);
     expect(typeof locationCombobox.LocationPickerCombobox).toBe("function");
     expect(loadedLocationPickerCombobox()).toBe(locationCombobox);
+    expect(typeof composerQueue.ComposerQueue).toBe("object");
+    expect(loadedComposerQueue()).toBe(composerQueue);
+    expect(typeof cloudOptionsMenu.CloudOptionsMenu).toBe("function");
+    expect(loadedCloudOptionsMenu()).toBe(cloudOptionsMenu);
     expect(typeof threadMinimap.ThreadMinimap).toBe("function");
     expect(loadedThreadMinimap()).toBe(threadMinimap);
     expect(typeof chatFindBar.ChatFindBar).toBe("function");
@@ -127,6 +144,10 @@ describe("agent-pane cold-open lazy splits", () => {
     expect(loadedWorkflowSideTab()).toBe(workflowSideTab);
     expect(typeof artifactPanel.ArtifactPanel).toBe("function");
     expect(loadedArtifactPanel()).toBe(artifactPanel);
+    expect(typeof computerUsePreviewCard.ComputerUsePreviewCard).toBe("function");
+    expect(loadedComputerUsePreviewCard()).toBe(computerUsePreviewCard);
+    expect(typeof pastChat.PastChat).toBe("function");
+    expect(loadedPastChat()).toBe(pastChat);
     expect(typeof newTabAppSlot.NewTabAppSlot).toBe("function");
     expect(loadedNewTabAppSlot()).toBe(newTabAppSlot);
     expect(typeof scenePanels.SceneMount).toBe("function");

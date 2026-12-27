@@ -87,7 +87,7 @@ import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "./sessio
 import { translate as t, useT } from "./i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
-import { CloudOptionsMenu } from "./cloudOptions/CloudOptionsMenu";
+import { CloudOptionsMenu } from "./lazyScreens";
 import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
