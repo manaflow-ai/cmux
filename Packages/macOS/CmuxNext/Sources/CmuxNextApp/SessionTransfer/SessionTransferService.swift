@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSessionTransfer
 import CmuxNextSettings
 import CmuxNextWakeups
@@ -80,27 +81,10 @@ final class SessionTransferService {
         try await connection.closeTabs(ids, endTerminals: true)
     }
 
-    /// Each local terminal's foreground program by surface, for `session.transfer.list`'s
-    /// `idle` and `foreground_program`, asked at once with a short deadline. A nil program:
-    /// its shell only. A terminal missing from it did not answer or reported no foreground,
-    /// so a taker treats it as busy: a move ends it, so unlike a close, no answer is not idle.
+    /// Each local terminal's foreground program by surface (``ForegroundPrograms``).
     func foregroundPrograms(_ surfaces: [String]) async -> [String: String?] {
-        guard let connection = services?.daemon.connection else { return [:] }
-        return await withTaskGroup(of: (String, String??).self) { group in
-            for surface in surfaces {
-                guard let id = UInt64(surface).map(SurfaceID.init(rawValue:)) else { continue }
-                group.addTask {
-                    let info = await connection.readProcessInfo(id, timeout: .milliseconds(500))
-                    guard let info, info.foregroundExecutable?.isEmpty == false else { return (surface, nil) }
-                    return (surface, .some(info.runningProgram))
-                }
-            }
-            var programs: [String: String?] = [:]
-            for await (surface, program) in group {
-                if let program { programs[surface] = .some(program) }
-            }
-            return programs
-        }
+        guard let daemon = services?.daemon else { return [:] }
+        return await ForegroundPrograms.read(surfaces, over: daemon.connection, in: daemon.store)
     }
 
     /// The sibling builds and their movable sessions, for `session.transfer.peers` and `.pull`.
