@@ -28,7 +28,7 @@ impl Hub {
     /// Returns the child's effective parent after following any successors.
     pub(in crate::hub) fn settle_and_follow_reparent(
         &self,
-        slot: crate::hub::subsession_index::Reservation<'_>,
+        slot: crate::hub::subsessions::Reservation<'_>,
         parent: &Arc<Session>,
         child: &Arc<Session>,
     ) -> Arc<Session> {

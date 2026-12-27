@@ -300,11 +300,9 @@ pub(super) fn route_origin_refused() -> RpcError {
     .with_data(json!({"reason": "route.origin_refused"}))
 }
 
-pub(super) fn route_peer_add_refused(detail: &str) -> RpcError {
-    RpcError::invalid_params(format!(
-        "peer route/add supports only direct-subscription isolated homes for official subscription CLIs: {detail}"
-    ))
-    .with_data(json!({"reason": "route.peer_add_refused"}))
+pub(super) fn route_peer_add_refused(user_message: &str, diagnostic: &str) -> RpcError {
+    tracing::warn!(reason = "route.peer_add_refused", detail = %diagnostic, "refused remote account add");
+    RpcError::invalid_params(user_message).with_data(json!({"reason": "route.peer_add_refused"}))
 }
 
 fn has_session_id(params: &Value) -> bool {
@@ -343,40 +341,71 @@ pub(super) fn peer_direct_subscription_add(params: &Value) -> bool {
     validate_peer_add_params(params).is_ok()
 }
 
+const REMOTE_SUBSCRIPTION_ONLY_MSG: &str = "Remote machines only accept separate subscription accounts from here. Choose a subscription provider, or add an API key directly on that machine.";
+const REMOTE_ACCOUNT_FOLDER_MSG: &str = "Remote accounts must use a separate folder inside that machine's accounts directory. Leave the folder default or choose a simple account name.";
+const REMOTE_ACCOUNT_NAME_MSG: &str = "That account name contains unsupported characters. Use letters, numbers, dashes, dots, or underscores.";
+
 pub(super) fn validate_peer_add_params(params: &Value) -> Result<(), RpcError> {
     let Some(obj) = params.as_object() else {
-        return Err(route_peer_add_refused("params must be an object"));
+        return Err(route_peer_add_refused(
+            "Could not add this account on the remote machine. Open Add account and choose a subscription provider.",
+            "params must be an object",
+        ));
     };
     if obj.get("kind").and_then(Value::as_str) != Some("direct-subscription") {
-        return Err(route_peer_add_refused("kind must be direct-subscription"));
+        return Err(route_peer_add_refused(
+            REMOTE_SUBSCRIPTION_ONLY_MSG,
+            "kind must be direct-subscription",
+        ));
     }
     if obj.get("replace").and_then(Value::as_bool) == Some(true) {
-        return Err(route_peer_add_refused("replace is not permitted over peer forwarding"));
+        return Err(route_peer_add_refused(
+            "Existing accounts on a remote machine cannot be overwritten from here. Choose a new account name instead.",
+            "replace is not permitted over peer forwarding",
+        ));
     }
     for key in PEER_ADD_FORBIDDEN_KEYS {
         if obj.get(*key).is_some_and(|v| !v.is_null()) {
-            return Err(route_peer_add_refused(&format!("{key} is not permitted")));
+            return Err(route_peer_add_refused(
+                REMOTE_SUBSCRIPTION_ONLY_MSG,
+                &format!("{key} is not permitted"),
+            ));
         }
     }
     let Some(families) = obj.get("families").and_then(Value::as_array) else {
-        return Err(route_peer_add_refused("families must name one subscription CLI"));
+        return Err(route_peer_add_refused(
+            "Choose one subscription provider to add on the remote machine.",
+            "families must name one subscription CLI",
+        ));
     };
     let [family] = families.as_slice() else {
-        return Err(route_peer_add_refused("families must contain exactly one family"));
+        return Err(route_peer_add_refused(
+            "Choose a single subscription provider to add on the remote machine.",
+            "families must contain exactly one family",
+        ));
     };
     let Some(family) = family.as_str() else {
-        return Err(route_peer_add_refused("family must be a string"));
+        return Err(route_peer_add_refused(
+            "Choose one subscription provider to add on the remote machine.",
+            "family must be a string",
+        ));
     };
     if !PEER_SUBSCRIPTION_FAMILIES.contains(&family) {
-        return Err(route_peer_add_refused(&format!("unsupported family {family:?}")));
+        return Err(route_peer_add_refused(
+            "Only Claude, ChatGPT, Antigravity, and Gemini subscription accounts can be added on a remote machine from here. Choose one of those providers.",
+            &format!("unsupported family {family:?}"),
+        ));
     }
     if obj.get("shadow").and_then(Value::as_bool) == Some(true) && family != "codex" {
-        return Err(route_peer_add_refused("shadow is only supported for codex"));
+        return Err(route_peer_add_refused(
+            "This account option is only available for ChatGPT accounts on a remote machine. Choose ChatGPT or add a standard subscription account.",
+            "shadow is only supported for codex",
+        ));
     }
     if let Some(id) = obj.get("id").and_then(Value::as_str)
         && !safe_account_leaf(id)
     {
-        return Err(route_peer_add_refused("invalid route id"));
+        return Err(route_peer_add_refused(REMOTE_ACCOUNT_NAME_MSG, "invalid route id"));
     }
     Ok(())
 }
@@ -389,18 +418,21 @@ fn resolve_peer_direct_subscription_file(
 ) -> Result<routes::RouteFile, RpcError> {
     validate_peer_add_params(params)?;
     if !safe_account_leaf(id) {
-        return Err(route_peer_add_refused("invalid route id"));
+        return Err(route_peer_add_refused(REMOTE_ACCOUNT_NAME_MSG, "invalid route id"));
     }
     let default_home = crate::agent_login::account::account_home(user_home, id);
     let accounts_root = default_home
         .parent()
-        .ok_or_else(|| route_peer_add_refused("invalid accounts root"))?
+        .ok_or_else(|| route_peer_add_refused(REMOTE_ACCOUNT_FOLDER_MSG, "invalid accounts root"))?
         .to_path_buf();
     let tilde_prefix = format!(
         "~/{}/",
         accounts_root
             .strip_prefix(user_home)
-            .map_err(|_| route_peer_add_refused("invalid accounts root"))?
+            .map_err(|_| route_peer_add_refused(
+                REMOTE_ACCOUNT_FOLDER_MSG,
+                "invalid accounts root"
+            ))?
             .display()
     );
     let target_home = match params.get("accountHome") {
@@ -409,6 +441,7 @@ fn resolve_peer_direct_subscription_file(
             if let Some(leaf) = raw.strip_prefix(&tilde_prefix) {
                 if !safe_account_leaf(leaf) {
                     return Err(route_peer_add_refused(
+                        REMOTE_ACCOUNT_FOLDER_MSG,
                         "accountHome must stay directly under the peer accounts folder",
                     ));
                 }
@@ -421,19 +454,28 @@ fn resolve_peer_direct_subscription_file(
                     || !safe_account_leaf(leaf)
                 {
                     return Err(route_peer_add_refused(
+                        REMOTE_ACCOUNT_FOLDER_MSG,
                         "accountHome must stay directly under the peer accounts folder",
                     ));
                 }
                 crate::agent_login::account::account_home(user_home, leaf)
             }
         }
-        Some(_) => return Err(route_peer_add_refused("accountHome must be a string")),
+        Some(_) => {
+            return Err(route_peer_add_refused(
+                REMOTE_ACCOUNT_FOLDER_MSG,
+                "accountHome must be a string",
+            ));
+        }
     };
     for check in [&accounts_root, &target_home] {
         if let Ok(meta) = std::fs::symlink_metadata(check)
             && meta.file_type().is_symlink()
         {
-            return Err(route_peer_add_refused("accountHome cannot traverse a symlink"));
+            return Err(route_peer_add_refused(
+                REMOTE_ACCOUNT_FOLDER_MSG,
+                "accountHome cannot traverse a symlink",
+            ));
         }
     }
     let mut sanitized = json!({

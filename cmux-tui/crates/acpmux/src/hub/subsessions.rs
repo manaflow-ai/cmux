@@ -92,12 +92,12 @@ use cmux_json::JsonSet as _;
 
 #[path = "subsession_index.rs"]
 mod index;
-pub use index::Index;
-
 pub use crate::subsession_settings::{
     Catalog, NumberSetting, SETTING_ANSWER_QUESTIONS, SETTING_ENABLED, SETTING_MAX_CHILDREN,
     SETTING_MAX_DEPTH, SETTING_MAX_RUNNING, catalog, enabled,
 };
+pub use index::Index;
+pub(in crate::hub) use index::Reservation;
 
 /// Longest short name, in characters.
 const MAX_SHORT_NAME: usize = 40;
