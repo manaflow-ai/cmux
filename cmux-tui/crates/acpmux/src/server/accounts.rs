@@ -25,11 +25,14 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::Origin;
+use super::{Conn, Origin};
 use crate::hub::Hub;
 use crate::routes::{self, Route, RouteKind};
 use crate::rpc::{RpcError, method};
 
+pub(crate) mod peer;
+pub const PEER_FEATURE: &str = peer::FEATURE;
+pub(super) use peer::selects_peer;
 mod usage;
 
 /// The listed id of the Claude Code CLI's own login (not a route).
@@ -39,17 +42,22 @@ pub(super) const ANTIGRAVITY_LOGIN_ID: &str = "antigravity-login";
 
 pub(super) async fn handle(
     hub: &Arc<Hub>,
-    origin: Origin,
+    conn: &Conn,
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
     if m == method::MUX_ACCOUNT_USAGE {
-        return usage::handle(hub, origin, params).await;
+        return usage::handle(hub, conn, params).await;
     }
-    if origin.web_class() {
-        return Err(RpcError::invalid_params(
-            "accounts are read only from the local app or the unix socket",
-        ));
+    if m == method::MUX_ACCOUNTS && params.get("peer").is_some() {
+        return peer::forward(hub, conn, m, params, true).await;
+    }
+    let origin = conn.origin;
+    if origin == Origin::Web
+        || (origin == Origin::Peer
+            && (m != method::MUX_ACCOUNTS || !peer::peer_allowed(conn, params)))
+    {
+        return Err(peer::origin_refused());
     }
     let (dir, state) = routes::places(&*hub.config.read().await);
     match m {
@@ -79,9 +87,18 @@ pub(super) async fn handle(
             let (listed, github) = tokio::join!(listed, github);
             let mut list = listed.map_err(|e| RpcError::internal(e.to_string()))?;
             list.extend(github);
-            Ok(json!({"accounts": list}))
+            let mut reply = json!({"accounts": list});
+            if origin == Origin::Peer {
+                peer::strip_peer_sensitive(&mut reply);
+            }
+            Ok(reply)
         }
         _ => {
+            if params.get("peer").is_some() {
+                return Err(RpcError::invalid_params(
+                    "peer is supported only for read-only account inspection",
+                ));
+            }
             if origin != Origin::Local {
                 return Err(RpcError::invalid_params(
                     "turning an account on or off changes where chats go: only the unix socket may ask",

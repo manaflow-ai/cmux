@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 
 use crate::hub::Hub;
 use crate::routes::{self, RouteKind};
-use crate::rpc::RpcError;
-use crate::server::Origin;
+use crate::rpc::{RpcError, method};
+use crate::server::{Conn, Origin};
 
 #[path = "antigravity_usage.rs"]
 mod antigravity_usage;
@@ -203,15 +203,20 @@ enum Target {
     Skip(&'static str),
 }
 
-pub(super) async fn handle(
-    hub: &Arc<Hub>,
-    origin: Origin,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    if origin.web_class() {
-        return Err(RpcError::invalid_params(
-            "account usage is read only from the local app or the unix socket",
-        ));
+pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    if params.get("peer").is_some() {
+        return super::peer::forward(hub, conn, method::MUX_ACCOUNT_USAGE, params, true).await;
+    }
+    if conn.origin == Origin::Web {
+        return Err(super::peer::origin_refused());
+    }
+    if conn.origin == Origin::Peer {
+        if !super::peer::peer_allowed(conn, params) {
+            return Err(super::peer::origin_refused());
+        }
+        if params.get("claudeCredentials").is_some() {
+            return Err(super::peer::credentials_refused());
+        }
     }
     let id = params
         .get("id")

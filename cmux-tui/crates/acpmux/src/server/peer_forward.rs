@@ -26,7 +26,7 @@ pub(super) fn refuse_peer_selector(
     let selects = match m {
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => params.get("peer").is_some(),
         method::SESSION_NEW => params.pointer("/_meta/acpmux/peer").is_some(),
-        _ => false,
+        _ => super::accounts::selects_peer(m, params),
     };
     if origin == Origin::Peer && selects {
         return Err(RpcError::invalid_params("a peer cannot select another peer on this daemon")

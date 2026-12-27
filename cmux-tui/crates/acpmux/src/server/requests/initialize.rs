@@ -244,6 +244,7 @@ const FEATURES: &[&str] = &[
     crate::prompt_uploads::FEATURE,
     crate::request_cancel::FEATURE,
     crate::sender_token::FEATURE,
+    super::super::accounts::PEER_FEATURE,
     super::super::bg_rearm::FEATURE,
     super::super::client_features::UNSENT_FEATURE,
     super::super::dual_requests::FEATURE,

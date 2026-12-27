@@ -191,6 +191,11 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
     },
     PeerFeature { id: crate::hub::list_tee::HUB_ROWS_FEATURE, gates: &[] },
     PeerFeature { id: crate::author::QUEUE_GET_FEATURE, gates: &[m::MUX_QUEUE_GET] },
+    // Owner-forwarded peer account listing and usage (`server/accounts/peer.rs`).
+    PeerFeature {
+        id: crate::server::accounts::PEER_FEATURE,
+        gates: &[m::MUX_ACCOUNTS, m::MUX_ACCOUNT_USAGE],
+    },
     // A session move's wait handoff (`server/bg_rearm.rs`).
     PeerFeature { id: crate::server::bg_rearm::FEATURE, gates: &[m::MUX_BG_REARM] },
     // Listed to a local client only (`server/requests/initialize.rs`). A daemon that does not list

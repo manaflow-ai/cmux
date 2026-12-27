@@ -1,6 +1,6 @@
-//! `acpmux account sign-in|sign-out|switch|remove|list|readiness`: the subscription and GitHub accounts this
-//! machine's agents run on, through the daemon's `_acpmux/account/*` methods (Leo, 2026-11-22:
-//! "this is simply logins, done righr").
+//! `acpmux account sign-in|sign-out|switch|remove|list|readiness|usage`: the subscription and
+//! GitHub accounts this machine's (or a connected `--peer`'s) agents run on, through the daemon's
+//! `_acpmux/account/*` methods (Leo, 2026-11-22: "this is simply logins, done righr").
 //!
 //! - `sign-in --account ID`: sign that account in again; `--family codex|claude|github`: add
 //!   one (`--name` names it). Prints the link and code, then waits for the browser; Ctrl-C
@@ -10,17 +10,29 @@
 //! - `sign-out ID`: the CLI's own logout in the account's home; the account stays listed.
 //! - `switch ID`: make it its family's default (GitHub: gh's active account).
 //! - `remove ID`: drop its route (its login folder stays), or sign it out of gh.
-//! - `list`: every account, from `_acpmux/accounts`.
-//! - `readiness`: GitHub, Codex and Claude each installed, signed in, and on which account.
+//! - `list [--peer NAME] [--family FAMILY]`: every account, from `_acpmux/accounts`.
+//! - `readiness [--peer NAME]`: GitHub, Codex and Claude each installed, signed in, and on which
+//!   account.
+//! - `usage [ID] [--peer NAME] [--kept-only]`: 5-hour and weekly plan usage limits, from
+//!   `_acpmux/account/usage`.
 
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 
 use anyhow::{Result, bail};
-use clap::Subcommand;
-use serde_json::{Value, json};
+use clap::{Args, Subcommand};
+use serde_json::{Map, Value, json};
 
 use crate::output::print_json;
 use crate::rpc::method;
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct AccountArgs {
+    /// Inspect accounts, readiness, or usage on a connected peer machine (read-only).
+    #[arg(long, global = true)]
+    pub peer: Option<String>,
+    #[command(subcommand)]
+    pub cmd: AccountCmd,
+}
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum AccountCmd {
@@ -46,12 +58,78 @@ pub enum AccountCmd {
     Remove { id: String },
     /// Every account: id, family, name, signed in, default.
     #[command(alias = "ls")]
-    List,
+    List {
+        /// Filter to one family (codex, claude, antigravity, github, ...).
+        #[arg(long)]
+        family: Option<String>,
+    },
     /// Whether GitHub, Codex and Claude are installed and signed in, and on which account.
     Readiness,
+    /// Plan usage limits (5-hour and weekly windows) for one account or every signed-in account.
+    Usage {
+        /// Account id from `acpmux account list` (omit to query every signed-in subscription account).
+        id: Option<String>,
+        /// Return the last kept usage numbers without running a live refresh.
+        #[arg(long)]
+        kept_only: bool,
+    },
 }
 
-pub async fn run(cmd: AccountCmd, json_out: bool) -> Result<()> {
+fn require_local_peer(peer: &Option<String>) -> Result<()> {
+    if peer.is_some() {
+        bail!("--peer is supported only for read-only inspection (list, readiness, usage)");
+    }
+    Ok(())
+}
+
+pub fn list_params(peer: Option<&str>, family: Option<&str>) -> Value {
+    let mut params = Map::new();
+    if let Some(peer) = peer {
+        params.insert("peer".to_owned(), json!(peer));
+    }
+    if let Some(family) = family {
+        params.insert("family".to_owned(), json!(family));
+    }
+    Value::Object(params)
+}
+
+pub fn readiness_params(peer: Option<&str>) -> Value {
+    let mut params = Map::new();
+    if let Some(peer) = peer {
+        params.insert("peer".to_owned(), json!(peer));
+    }
+    Value::Object(params)
+}
+
+pub fn usage_params(id: &str, peer: Option<&str>, kept_only: bool) -> Value {
+    let mut params = Map::new();
+    params.insert("id".to_owned(), json!(id));
+    if let Some(peer) = peer {
+        params.insert("peer".to_owned(), json!(peer));
+    }
+    if kept_only {
+        params.insert("keptOnly".to_owned(), json!(true));
+    }
+    Value::Object(params)
+}
+
+/// Whether an account row from `_acpmux/accounts` is a signed-in subscription account whose plan
+/// usage limits `_acpmux/account/usage` can read.
+pub fn account_supports_usage(account: &Value) -> bool {
+    flag(account, "signedIn")
+        && !flag(account, "key")
+        && matches!(text(account, "family"), Some("codex" | "claude" | "antigravity"))
+}
+
+pub async fn run(args: AccountArgs, json_out: bool) -> Result<()> {
+    let AccountArgs { peer, cmd } = args;
+    match &cmd {
+        AccountCmd::SignIn { .. }
+        | AccountCmd::SignOut { .. }
+        | AccountCmd::Switch { .. }
+        | AccountCmd::Remove { .. } => require_local_peer(&peer)?,
+        AccountCmd::List { .. } | AccountCmd::Readiness | AccountCmd::Usage { .. } => {}
+    }
     let client = crate::daemon::connect(true).await?;
     match cmd {
         AccountCmd::SignIn { account, family, name } => {
@@ -140,7 +218,9 @@ pub async fn run(cmd: AccountCmd, json_out: bool) -> Result<()> {
             Ok(())
         }
         AccountCmd::Readiness => {
-            let reply = client.request(method::MUX_ACCOUNT_READINESS, json!({})).await?;
+            let reply = client
+                .request(method::MUX_ACCOUNT_READINESS, readiness_params(peer.as_deref()))
+                .await?;
             if json_out {
                 print_json(&reply);
                 return Ok(());
@@ -150,14 +230,69 @@ pub async fn run(cmd: AccountCmd, json_out: bool) -> Result<()> {
             }
             Ok(())
         }
-        AccountCmd::List => {
-            let reply = client.request(method::MUX_ACCOUNTS, json!({})).await?;
+        AccountCmd::List { family } => {
+            let reply = client
+                .request(method::MUX_ACCOUNTS, list_params(peer.as_deref(), family.as_deref()))
+                .await?;
             if json_out {
                 print_json(&reply);
                 return Ok(());
             }
             for row in rows(&reply) {
                 println!("{row}");
+            }
+            Ok(())
+        }
+        AccountCmd::Usage { id: Some(id), kept_only } => {
+            let reply = client
+                .request(method::MUX_ACCOUNT_USAGE, usage_params(&id, peer.as_deref(), kept_only))
+                .await?;
+            if json_out {
+                print_json(&reply);
+                return Ok(());
+            }
+            println!("{}", usage_line(&reply));
+            Ok(())
+        }
+        AccountCmd::Usage { id: None, kept_only } => {
+            let listed =
+                client.request(method::MUX_ACCOUNTS, list_params(peer.as_deref(), None)).await?;
+            let ids: Vec<String> = listed
+                .get("accounts")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|a| account_supports_usage(a))
+                .filter_map(|a| text(a, "id").map(str::to_owned))
+                .collect();
+            let mut results = Vec::with_capacity(ids.len());
+            for id in ids {
+                let params = usage_params(&id, peer.as_deref(), kept_only);
+                let reply = match client.request(method::MUX_ACCOUNT_USAGE, params).await {
+                    Ok(reply) => reply,
+                    Err(err) => json!({
+                        "id": id,
+                        "usageLimits": Value::Null,
+                        "error": err.to_string(),
+                    }),
+                };
+                results.push(reply);
+            }
+            if json_out {
+                let mut out = Map::new();
+                if let Some(peer) = peer {
+                    out.insert("peer".to_owned(), json!(peer));
+                }
+                out.insert("usage".to_owned(), Value::Array(results));
+                print_json(&Value::Object(out));
+                return Ok(());
+            }
+            if results.is_empty() {
+                println!("no signed-in subscription accounts");
+                return Ok(());
+            }
+            for reply in &results {
+                println!("{}", usage_line(reply));
             }
             Ok(())
         }
@@ -227,6 +362,79 @@ pub fn rows(reply: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+fn format_percent(used: f64) -> String {
+    let rounded = (used * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 1e-6 {
+        format!("{}%", rounded.round() as i64)
+    } else {
+        format!("{rounded:.1}%")
+    }
+}
+
+fn format_reset(secs: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp(secs, 0).map(|t| t.format("%Y-%m-%d %H:%MZ").to_string())
+}
+
+fn window_label(window: &Value) -> &str {
+    match text(window, "id") {
+        Some("session") => "5h",
+        Some("weekly") => "7d",
+        Some(other) => other,
+        None => match window.get("windowMins").and_then(Value::as_u64) {
+            Some(300) => "5h",
+            Some(10080) => "7d",
+            _ => "window",
+        },
+    }
+}
+
+/// One line per `_acpmux/account/usage` reply: account id, 5h/7d windows & reset times, plan,
+/// and skipped/kept/stale state.
+pub fn usage_line(reply: &Value) -> String {
+    let id = text(reply, "id").unwrap_or("(unknown)");
+    if let Some(why) = text(reply, "skipped") {
+        return format!("{id:<28} skipped ({why})");
+    }
+    let limits = reply.get("usageLimits").filter(|v| !v.is_null());
+    let mut parts = Vec::new();
+    if let Some(limits) = limits {
+        if let Some(windows) = limits.get("windows").and_then(Value::as_array) {
+            for window in windows {
+                let label = window_label(window);
+                let pct = window
+                    .get("usedPercent")
+                    .and_then(Value::as_f64)
+                    .map(format_percent)
+                    .unwrap_or_else(|| "?".to_owned());
+                let reset = window
+                    .get("resetsAt")
+                    .and_then(Value::as_i64)
+                    .and_then(format_reset)
+                    .map(|r| format!(" (resets {r})"))
+                    .unwrap_or_default();
+                parts.push(format!("{label} {pct}{reset}"));
+            }
+        }
+        if let Some(plan) = text(limits, "plan") {
+            parts.push(format!("[{plan}]"));
+        }
+    }
+    if parts.is_empty() {
+        parts.push("no usage data".to_owned());
+    }
+    if flag(reply, "stale") {
+        match text(reply, "error") {
+            Some(err) => parts.push(format!("(stale: {err})")),
+            None => parts.push("(stale)".to_owned()),
+        }
+    } else if flag(reply, "kept") {
+        parts.push("(kept)".to_owned());
+    } else if let Some(err) = text(reply, "error") {
+        parts.push(format!("(error: {err})"));
+    }
+    format!("{id:<28} {}", parts.join("  "))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
