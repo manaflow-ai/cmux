@@ -132,7 +132,7 @@ async function card(answer: Record<string, unknown>, url = PR_URL, known = KNOWN
   return { element, body: element.querySelector<HTMLElement>(".acpmux-pr-card__body")!, calls, act };
 }
 
-test("the card prioritizes the title, state glyph and byline, checks, diff, and provenance", async () => {
+test("the card leads with its reference and state, then the title, byline, checks, diff and branches", async () => {
   const { body } = await card({ pullRequest: pullRequest(), fetchedAt: Date.now() / 1000 - 5 });
   const text = body.textContent ?? "";
   expect(body.querySelector(".acpmux-pr-card__state")).toBeNull();
@@ -142,12 +142,21 @@ test("the card prioritizes the title, state glyph and byline, checks, diff, and 
   expect(text).toContain("manaflow-ai/cmux#22777");
   expect(text).toContain("One pull request card for every pull request cmux mentions");
   expect(text).toContain("teamleaderleo");
-  expect(text).toContain("updated 3 minutes ago");
+  // The time sits beside the author with no "updated" (Leo 2026-12-16: the card was too wide).
+  expect(body.querySelector(".acpmux-pr-card__when")?.textContent).toBe("3 minutes ago");
+  // Line one, as GitHub's own card: the glyph, owner/repo#N and the state in words.
+  const meta = body.querySelector(".acpmux-pr-card__meta")!;
+  expect(meta.querySelector(".acpmux-pr-card__ref")?.textContent).toBe("manaflow-ai/cmux#22777");
+  expect(meta.querySelector(".acpmux-pr-card__pill")?.textContent).toBe("Open");
+  expect(meta.querySelector(".acpmux-pr-card__pill")?.getAttribute("data-state")).toBe("open");
+  // The details sit under one hairline, the branch reading head → base.
+  expect(body.querySelector(".acpmux-pr-card__details .acpmux-pr-card__checks")).not.toBeNull();
+  expect(body.querySelector(".acpmux-pr-card__branch[data-base]")?.textContent).toBe("feat-cmux-next");
   expect(body.querySelector(".acpmux-pr-card__monogram")?.textContent).toBe("T");
   expect(body.querySelector(".acpmux-pr-card__branch")?.textContent).toBe("cmux/pr-cards");
   expect(body.querySelector(".acpmux-pr-card__branches")?.hasAttribute("title")).toBe(false);
   expect(body.querySelector(".acpmux-pr-card__branches")?.tagName).toBe("BUTTON");
-  expect(body.querySelector(".acpmux-pr-card__facts .acpmux-pr-card__copyBtn")).toBeNull();
+  expect(body.querySelector(".acpmux-pr-card__meta .acpmux-pr-card__copyBtn")).toBeNull();
   expect(body.querySelector(".acpmux-pr-card__checks .acpmux-pr-card__sr")?.textContent).toBe(
     "89 of 100 checks passed, 1 failing",
   );
@@ -237,17 +246,27 @@ test("a card whose address is not a pull request link keeps owner/repo#N as text
   await act(async () => root.unmount());
 });
 
-test("the diff breakdown stays inline without a nested card", async () => {
+test("the diff is one bar split by kind, the kinds named on hover", async () => {
   const { body } = await card({ pullRequest: pullRequest(), fetchedAt: Date.now() / 1000 - 5 });
   expect(body.querySelector(".acpmux-pr-card__kinds")).toBeNull();
   expect(body.querySelector(".acpmux-pr-card__lines")?.tagName).toBe("SPAN");
-  expect(body.querySelector(".acpmux-pr-card__breakdown")?.textContent).toContain(
-    "Code240Tests150Mocks15Docs11Generated1,020",
+  // No row of its own for the kinds: they name the bar's parts on hover.
+  expect(body.querySelector(".acpmux-pr-card__breakdown")).toBeNull();
+  expect(body.querySelector(".acpmux-pr-card__kindBar")?.getAttribute("title")).toBe(
+    "Code 240 · Tests 150 · Mocks 15 · Docs 11 · Generated 1,020",
   );
   // One bar split by kind (Leo 2026-11-07), each part as wide as its kind's changed lines.
   const parts = [...body.querySelectorAll<HTMLElement>(".acpmux-pr-card__barPart")];
   expect(parts.map((part) => part.dataset.kind)).toEqual(["code", "tests", "mocks", "docs", "generated"]);
   expect(Number(parts[4]!.style.flexGrow)).toBeGreaterThan(Number(parts[0]!.style.flexGrow));
+});
+
+test("the changes placeholder uses the loaded bar height", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const styles = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chips/linkCard.css"), "utf8");
+  expect(styles).toContain(".acpmux-pr-card__kindBar{display:flex;gap:var(--grid-half-step);block-size:3px");
+  expect(styles).toContain(".acpmux-pr-card__changes[data-placeholder] .acpmux-pr-card__bar{height:3px}");
 });
 
 test("one file counts as singular and code-only changes do not show a no-tests pill", async () => {
@@ -272,7 +291,7 @@ test("a truncated file read says the inline breakdown is partial", async () => {
     fetchedAt: Date.now() / 1000 - 5,
   });
   // Said beside the numbers, with the real total (Leo 2026-11-07), never a bare "the first 2 files".
-  expect(body.querySelector(".acpmux-pr-card__kindPartial")?.textContent).toBe("from 2 of 3 files");
+  expect(body.querySelector(".acpmux-pr-card__kindBar")?.getAttribute("title")).toContain("from 2 of 3 files");
 });
 
 test("an answer cmux read a while ago says its age instead of looking current", async () => {

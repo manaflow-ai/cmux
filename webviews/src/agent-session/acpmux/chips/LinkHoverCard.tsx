@@ -13,9 +13,10 @@
 // card's rect, so a 2 px rise rewrote the transcript's blur filter on every frame of the fade, and
 // the display compositor redrew the whole filtered transcript each time. It leaves with the
 // tooltip's short fade, which moves nothing. A menu opens on the click with no fade either.
-// A pull request's head also has a quiet Review left of Open (review from link, prReview.ts): a side
-// chat reviews it in its own worktree and leaves drafts in the diff viewer for the person to post.
-// Open keeps its place at the row's end.
+// A pull request's card draws its own first line (PullRequestCard.tsx): glyph, owner/repo#N and the
+// state, then Review (review from link, prReview.ts: a side chat reviews it in its own worktree and
+// leaves drafts in the diff viewer) and Open with its chevron as quiet icon buttons at the line's
+// end (Leo 2026-12-16: the header's Review and Open were "maybe a bit too big", the card "too wide").
 import { useEffect, type PointerEvent, type ReactNode } from "react";
 import { AnchoredCard } from "../../../ui/Tooltip";
 import { OpenInMenu } from "../previewCard/OpenInMenu";
@@ -24,6 +25,7 @@ import { useT } from "../i18n";
 import { callChipHost } from "./host";
 import { redactUrlText } from "./linkDisplay";
 import { PullRequestCardBody, type KnownPullRequest } from "./PullRequestCard";
+import { Icon } from "../icons/Icon";
 import type { HoverCard } from "./useHoverCard";
 // The card's rules, for every page that shows it (the agent pane, the changelog).
 import "./linkCard.css";
@@ -106,11 +108,6 @@ export function LinkHoverCard({
         <span className="cv-link-preview__site">{title}</span>
         {address && <span className="cv-link-preview__target">{address}</span>}
       </span>
-      {reviewable && (
-        <button type="button" className="cv-link-preview__open cv-link-preview__review" onClick={onReview}>
-          {t("prCard.review")}
-        </button>
-      )}
       {!readOnly && (
         // One split control (Leo 2026-11-07: "the open and open in, why don't we just combine both
         // of those?"): Open takes the click to a cmux tab, the chevron offers the other targets.
@@ -123,6 +120,38 @@ export function LinkHoverCard({
         </span>
       )}
     </div>
+  );
+  // A pull request's actions stay reachable but never lead its card (Leo 2026-12-16, of the
+  // header's Review and Open: "maybe a bit too big?"): quiet 20 px icon buttons named by tooltip at
+  // the end of the card's first line, after the state.
+  const prActions = (
+    <>
+      {reviewable && (
+        <button
+          type="button"
+          className="cv-link-preview__open cv-link-preview__review acpmux-pr-card__icon"
+          title={t("prCard.review")}
+          aria-label={t("prCard.review")}
+          onClick={onReview}
+        >
+          <Icon name="action.review" size={16} />
+        </button>
+      )}
+      {!readOnly && (
+        <span className="cv-link-preview__split">
+          <button
+            type="button"
+            className="cv-link-preview__open acpmux-pr-card__icon"
+            title={t("image.open")}
+            aria-label={t("image.open")}
+            onClick={onOpen}
+          >
+            <Icon name="link.external" size={16} />
+          </button>
+          <OpenInMenu url={href} onOpenInPane={openLink} onOpenChange={hover.menuChanged} chevron />
+        </span>
+      )}
+    </>
   );
   return (
     <AnchoredCard
@@ -146,7 +175,7 @@ export function LinkHoverCard({
     >
       <div className="cv-link-preview__content" {...hover.card}>
         {pullRequest ? (
-          <PullRequestCardBody url={href} known={pullRequest} open={hover.open} head={head} />
+          <PullRequestCardBody url={href} known={pullRequest} open={hover.open} actions={prActions} />
         ) : (
           head(siteTitle ?? host, mark, addressBeyond(href, host, siteTitle ?? host))
         )}
