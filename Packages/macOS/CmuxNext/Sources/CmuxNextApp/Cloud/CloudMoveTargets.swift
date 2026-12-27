@@ -4,14 +4,14 @@ import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextRemote
 import CmuxNextServer
+import CmuxNextTabs
 
 /// Where a started chat's Move to… can take it (SSH machines and acpmux peers via ``SSHChatMoveRun``).
 @MainActor
 enum CloudMoveTargets {
     static func chat(for key: AgentTabKey, services: AppServices) -> CloudMoveTargetRules.Chat? {
         guard var record = services.agentTabs.record(for: key)?.record else { return nil }
-        record.session = record.session ?? services.agentTabs.sessions[key]
-        return chat(record: record, machine: key.machine, services: services)
+        record.session = record.session ?? services.agentTabs.sessions[key]; return chat(record: record, machine: key.machine, services: services)
     }
 
     static func chat(record: AgentSessionRef?, machine: String, services: AppServices) -> CloudMoveTargetRules.Chat? {

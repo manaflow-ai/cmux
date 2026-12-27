@@ -13,4 +13,20 @@ struct AgentPaneSessionInfoMenuTests {
         #expect(decoded.action == "environment.machine:target:local")
         #expect(decoded.disabled == false)
     }
+
+    @Test func headerStateTracksAndEncodesMoveTargets() {
+        var before = AgentPaneHeaderState(sessionInfo: true)
+        var after = before
+        #expect(before.shows(after))
+        #expect(!AgentPageEvent.headerState(before).value.compactText.contains(#""moveTargets""#))
+
+        after.moveTargets = [AgentPaneMoveTarget(id: "peer:cloud-box", label: "cloud-box", status: "Connected", kind: "ssh")]
+        #expect(!before.shows(after))
+        let encoded = AgentPageEvent.headerState(after).value.compactText
+        #expect(encoded.contains(#""moveTargets""#))
+        #expect(encoded.contains(#""peer:cloud-box""#))
+
+        before.moveTargets = after.moveTargets
+        #expect(before.shows(after))
+    }
 }

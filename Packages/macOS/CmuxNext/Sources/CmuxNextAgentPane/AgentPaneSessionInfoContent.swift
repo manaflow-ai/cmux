@@ -744,7 +744,7 @@ private final class SessionInfoWaveView: NSView {
 final class SessionInfoLineView: NSView, NSMenuDelegate {
     override var isFlipped: Bool { true }
     private(set) var line: SessionInfoLine
-    private var ink: SessionInfoInk
+    var ink: SessionInfoInk
     private var glyph: NSView?
     private var grip: SessionInfoGripView?
     /// The grip's box fill: lit only while the pointer is on the grip or it drags.

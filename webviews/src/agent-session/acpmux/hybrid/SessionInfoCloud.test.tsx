@@ -8,6 +8,7 @@ import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { MOVES } from "../place/fixtures";
 import { isRawMachineId, machineDisplayName } from "../machineCardText";
+import { setHeaderState } from "../header/headerState";
 import { machineMenuEntries } from "../machine/sessionMachineMoves";
 import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
@@ -402,4 +403,38 @@ test("machineMenuEntries surfaces bidirectional Move to <machine> and Move to Lo
   ]);
   fromRemote[0]!.run();
   expect(moved).toEqual(["peer:cloud-box", "local"]);
+});
+
+test("EnvironmentSection does not render an empty machine dropdown for local-only or self-only moveTargets", () => {
+  setHeaderState({
+    moves: [],
+    moveTargets: [
+      { id: "local", label: "Studio Mac", kind: "local" },
+      { id: "Studio Mac", label: "Studio Mac", kind: "ssh" },
+    ],
+  });
+  const localOnly = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(localOnly.querySelector('[data-menu="Machine"]')).toBeNull();
+
+  setHeaderState({
+    moves: [],
+    moveTargets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh", status: "Connected" }],
+  });
+  const withPeer = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(withPeer.querySelector('[data-menu="Machine"]')).not.toBeNull();
+  setHeaderState({ moves: [], moveTargets: [] });
 });

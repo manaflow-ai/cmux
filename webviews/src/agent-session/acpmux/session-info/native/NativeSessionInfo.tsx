@@ -372,7 +372,16 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const sessionForMenu = summary?.sessionId;
   useEffect(() => {
     if (!shown || !sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return;
-    void callNative("pane.tabState", { refresh: true }).then(setHeaderState, () => undefined);
+    let cancelled = false;
+    void callNative("pane.tabState", { refresh: true }).then(
+      (state) => {
+        if (!cancelled) setHeaderState(state);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [shown, sessionForMenu]);
   const machineMenu = useMemo(() => {
     if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;

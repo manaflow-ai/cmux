@@ -20,7 +20,7 @@ extension CloudHandlers {
         services.agentTabs.localPaths = { [weak services] tab in services.map { AgentPeerUploads.target(tab: tab, services: $0) == nil && $0.agentTabs.gitLink?(tab)?.isLocal == true } ?? false }
         services.agentTabs.machineTargets = { [weak services] key in
             guard let services else { return [] }
-            if services.devices.listing == nil { services.devices.refreshForPeerChange() }
+            services.devices.warmDevicesIfNeeded()
             guard let chat = CloudMoveTargets.chat(for: key, services: services) else { return [] }
             return CloudMoveTargetRules().targets(chat).map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) }
         }
