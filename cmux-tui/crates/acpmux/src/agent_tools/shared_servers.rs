@@ -202,6 +202,7 @@ pub fn claude(
     env: &BTreeMap<String, String>,
     cwd: &Path,
     taken: &BTreeSet<String>,
+    loads: impl Fn(&str) -> bool,
     home: &Path,
     session: &str,
 ) -> Map<String, Value> {
@@ -211,7 +212,7 @@ pub fn claude(
         return Map::new();
     }
     let claude = project_mcp::Claude::of(env, cwd);
-    claude_with(&claude, &share, env, cwd, taken, |name, spec| {
+    claude_with(&claude, &share, env, cwd, taken, loads, |name, spec| {
         if route.hub.is_some() {
             let at = route.http(home, name, spec, env)?;
             let headers = json!({"Authorization": at.authorization});
@@ -223,13 +224,16 @@ pub fn claude(
     })
 }
 
-/// [`claude`] over `claude`'s files, each entry made by `entry` from its spec.
+/// [`claude`] over `claude`'s files, each entry made by `entry` from its spec. `loads`: whether
+/// the launch loads a setting source (`user`, `project`, `local`); Claude Code starts no server
+/// of one it does not.
 pub fn claude_with(
     claude: &project_mcp::Claude,
     share: &Share,
     env: &BTreeMap<String, String>,
     cwd: &Path,
     taken: &BTreeSet<String>,
+    loads: impl Fn(&str) -> bool,
     entry: impl Fn(&str, &Spec) -> Option<Value>,
 ) -> Map<String, Value> {
     let mut out = Map::new();
@@ -257,16 +261,16 @@ pub fn claude_with(
         .collect();
     // Claude's precedence: local, then project, then user. The first a name has is the one.
     let mut candidates: Vec<(String, Value)> = Vec::new();
-    for p in &projects {
+    for p in projects.iter().filter(|_| loads("local")) {
         for (name, server) in p.get("mcpServers").and_then(Value::as_object).into_iter().flatten() {
             candidates.push((name.clone(), server.clone()));
         }
     }
-    let folders: Vec<&Path> = real.ancestors().collect();
+    let folders: Vec<&Path> = real.ancestors().filter(|_| loads("project")).collect();
     for (name, server, _) in project_mcp::started(&real, claude, &folders) {
         candidates.push((name, server));
     }
-    for config in &configs {
+    for config in configs.iter().filter(|_| loads("user")) {
         for (name, server) in
             config.get("mcpServers").and_then(Value::as_object).into_iter().flatten()
         {

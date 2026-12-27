@@ -53,7 +53,8 @@ fn only_a_restricted_chat_gets_the_args() {
     let mut meta = meta();
     assert!(claude_args(&meta, false).is_empty());
     let kept_off = ["--setting-sources", "user", "--strict-mcp-config"];
-    assert_eq!(claude_args(&meta, true), kept_off);
+    assert_eq!(claude_args(&meta, true), ["--setting-sources", "user"]);
     meta.restricted = true;
     assert_eq!(claude_args(&meta, false), kept_off);
+    assert_eq!(claude_args(&meta, true), kept_off);
 }

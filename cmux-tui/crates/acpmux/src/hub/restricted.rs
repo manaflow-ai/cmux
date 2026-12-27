@@ -97,11 +97,18 @@ pub(crate) fn unsupported(harness: &str) -> RpcError {
 /// The Claude Code args a restricted chat's every start gets, and any chat's in a folder answered
 /// Don't trust (`untrusted`): Claude Code under `-p` asks nothing before it runs what a folder
 /// ships, and the trust gate stops only the app's prompts. None for any other chat.
+///
+/// `--setting-sources user` alone keeps the folder's settings, hooks and `.mcp.json` servers off
+/// and loads the person's settings, hooks and MCP servers (measured on Claude Code 2.1.358, with
+/// a server and a hook of each kind). A server the person added for that one folder (local
+/// scope) stays off: its source is also the folder's `.claude/settings.local.json`.
 pub(crate) fn claude_args(meta: &crate::store::SessionMeta, untrusted: bool) -> Vec<String> {
-    if !(meta.restricted || untrusted) {
-        return Vec::new();
-    }
-    ["--setting-sources", "user", "--strict-mcp-config"].map(str::to_owned).into()
+    let args: &[&str] = match (meta.restricted, untrusted) {
+        (true, _) => &["--setting-sources", "user", "--strict-mcp-config"],
+        (false, true) => &["--setting-sources", "user"],
+        (false, false) => &[],
+    };
+    args.iter().map(|&arg| arg.to_owned()).collect()
 }
 
 impl Hub {

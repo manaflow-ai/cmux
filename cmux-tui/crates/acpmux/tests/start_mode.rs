@@ -195,7 +195,8 @@ async fn a_new_chat_starts_in_each_harness_full_access_mode() {
 
 /// In a folder recorded as not trusted, Claude Code starts without the folder's own settings,
 /// hooks and MCP servers: under `-p` it asks nothing before it runs them. The trust gate stops
-/// only the app's prompts, so this holds for a prompt from a terminal too.
+/// only the app's prompts, so this holds for a prompt from a terminal too. The person's own
+/// settings and MCP servers still load there: nothing turns every configured server off.
 #[tokio::test]
 async fn claude_starts_without_an_untrusted_folders_settings_and_servers() {
     let dir = home("untrusted", json!({}));
@@ -210,7 +211,6 @@ async fn claude_starts_without_an_untrusted_folders_settings_and_servers() {
     let daemon = hub(&dir);
     daemon.set_trust_gate(Some(paths.clone()));
     let mut cli = Client::new(&daemon, Origin::Local, ConnAuth::LocalSocket);
-    let kept_off = ["--setting-sources", "--strict-mcp-config"];
     for (level, off) in [("untrusted", true), ("trusted", false), ("unknown", false)] {
         acpmux::trust::set(&paths, &dir.join("work").to_string_lossy(), level).unwrap();
         let r = cli.new_chat(&dir, "claude").await;
@@ -222,9 +222,11 @@ async fn claude_starts_without_an_untrusted_folders_settings_and_servers() {
         // The fake answers with its own argv.
         let said = Value::Array(std::mem::take(&mut cli.3)).to_string();
         assert!(said.contains("--input-format"), "{level}: no argv in {said}");
-        for flag in kept_off {
-            assert_eq!(said.contains(flag), off, "{level}: {flag}: {said}");
-        }
+        // The argv is JSON text in a JSON text.
+        let said = said.replace('\\', "");
+        let only_user = r#""--setting-sources", "user""#;
+        assert_eq!(said.contains(only_user), off, "{level}: {said}");
+        assert!(!said.contains("--strict-mcp-config"), "{level}: {said}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

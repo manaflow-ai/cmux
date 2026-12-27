@@ -1073,8 +1073,14 @@ pub(crate) fn claude_args_and_hooks_for(
     // Under `--strict-mcp-config` Claude starts no project server; a remote origin's config
     // stays empty (`left_out`).
     let strict = args.iter().any(|a| a == "--strict-mcp-config");
-    let project_servers =
-        if remote_origin || strict { Map::new() } else { project_servers_at_head(env, cwd) };
+    // Nor one of a source that `--setting-sources` leaves out.
+    let sources = crate::hook_owned_settings::sources(args);
+    let loads = |source: &str| sources.as_ref().is_none_or(|s| s.iter().any(|s| s == source));
+    let project_servers = if remote_origin || strict || !loads("project") {
+        Map::new()
+    } else {
+        project_servers_at_head(env, cwd)
+    };
     // The person's own servers they share run once for every chat (`mcp_pool.rs`); a server
     // wrapped for a checkout still filling stays wrapped.
     #[cfg(unix)]
@@ -1082,7 +1088,7 @@ pub(crate) fn claude_args_and_hooks_for(
         Map::new()
     } else {
         let taken = project_servers.keys().cloned().collect();
-        shared_servers::claude(env, cwd, &taken, &crate::config::home(), session_id)
+        shared_servers::claude(env, cwd, &taken, loads, &crate::config::home(), session_id)
     };
     #[cfg(not(unix))]
     let shared = Map::new();
