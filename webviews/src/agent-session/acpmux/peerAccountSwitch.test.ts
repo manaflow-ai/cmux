@@ -46,49 +46,133 @@ describe("canSwitchPeerChatAccounts", () => {
     expect(canSwitchPeerChatAccounts({ ...base, sessionId: undefined })).toBe(false);
     expect(canSwitchPeerChatAccounts({ ...base, peerConnected: { "leo-home": false } })).toBe(false);
     expect(canSwitchPeerChatAccounts({ ...base, daemonSupportsPeerAccountSwitch: false })).toBe(false);
+    expect(canSwitchPeerChatAccounts({ ...base, summary: { sessionId: "sess-1", harness: "claude" } })).toBe(false);
   });
 });
 
 describe("buildPeerChatAccounts", () => {
-  test("scopes remote chat accounts to list and set only (never local defaults or add)", async () => {
+  test("omits local-only listFamily, setDefault, and logIn, while wiring scoped signIn and direct-subscription add", async () => {
     const routes = mock(async (_sessionId: string) => ({
       family: "claude",
-      active: { routeId: "claude-work", scope: "chat" },
+      active: { routeId: "claude-work" },
       routes: [
         { id: "claude-work", name: "Work", kind: "direct-subscription", serves: true, enabled: true, signedIn: true },
-        { id: "claude-home", name: "Home", kind: "direct-subscription", serves: true, enabled: true, signedIn: true },
       ],
     }));
-    const set = mock(async (_sessionId: string, _routeId: string | null) => undefined);
+    const set = mock(async (_sessionId: string, _routeId: string | null) => {});
+    const minimal = buildPeerChatAccounts({ sessionId: () => "sess-1", routes, set });
 
-    const accounts = buildPeerChatAccounts({ routes, set });
-    expect(accounts.listFamily).toBeUndefined();
-    expect(accounts.setDefault).toBeUndefined();
-    expect(accounts.add).toBeUndefined();
-    expect(accounts.signIn).toBeUndefined();
-    expect(accounts.logIn).toBeUndefined();
+    expect(minimal.listFamily).toBeUndefined();
+    expect(minimal.setDefault).toBeUndefined();
+    expect(minimal.add).toBeUndefined();
+    expect(minimal.signIn).toBeUndefined();
+    expect(minimal.logIn).toBeUndefined();
 
-    const listed = await accounts.list("sess-1");
+    const list = await minimal.list("sess-1");
     expect(routes).toHaveBeenCalledWith("sess-1");
-    expect(listed.active).toBe("claude-work");
-    expect(listed.accounts.map((a) => a.id)).toEqual(["claude-work", "claude-home"]);
+    expect(list.family).toBe("claude");
+    expect(list.active).toBe("claude-work");
+    expect(list.accounts.map((a) => a.id)).toEqual(["claude-work"]);
 
-    await accounts.set("sess-1", "claude-home");
-    expect(set).toHaveBeenCalledWith("sess-1", "claude-home");
+    await minimal.set("sess-1", "claude-work");
+    expect(set).toHaveBeenCalledWith("sess-1", "claude-work");
+
+    const startCalls: unknown[][] = [];
+    const finishCalls: unknown[][] = [];
+    const openedOnMachine: string[] = [];
+    const openedFallback: string[] = [];
+    const addedPayloads: unknown[] = [];
+    let refreshed = 0;
+
+    const full = buildPeerChatAccounts({
+      sessionId: () => "sess-1",
+      routes,
+      set,
+      client: () => ({
+        accountSignInStart: async (...args) => {
+          startCalls.push(args);
+          return {
+            account: "codex-2",
+            loginId: "login-codex",
+            url: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            autoUrl:
+              "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
+            callbackPort: 1455,
+            needsCode: false,
+            expiresAtMs: Date.now() + 60_000,
+            added: true,
+          };
+        },
+        accountSignInFinish: async (...args) => {
+          finishCalls.push(args);
+          return { signedIn: true, account: "codex-2" };
+        },
+        accountSignInCancel: async () => ({ cancelled: true }),
+      }),
+      openOnMachine: async (url) => {
+        openedOnMachine.push(url);
+        return true;
+      },
+      openURL: (url) => openedFallback.push(url),
+      onSignedIn: () => {
+        refreshed += 1;
+      },
+      canAdd: true,
+      addOnPeer: async (account) => {
+        addedPayloads.push(account);
+      },
+    });
+
+    expect(full.listFamily).toBeUndefined();
+    expect(full.setDefault).toBeUndefined();
+    expect(full.logIn).toBeUndefined();
+    expect(full.addSubscriptionOnly).toBe(true);
+
+    const started = await full.signIn!.run({ action: "signInStart", family: "codex", name: "Work" });
+    expect(started.ok).toBe(true);
+    expect(startCalls).toEqual([["codex", "sess-1", "Work", "browser"]]);
+    expect(openedOnMachine).toHaveLength(1);
+    expect(openedFallback).toHaveLength(0);
+
+    const finished = await full.signIn!.run({ action: "signInFinish", loginId: "login-codex" });
+    expect(finished.ok).toBe(true);
+    expect(finishCalls).toEqual([["login-codex", "sess-1", undefined]]);
+    expect(refreshed).toBe(1);
+
+    await full.add!({
+      id: "claude-2",
+      kind: "direct-subscription",
+      family: "claude",
+      name: "Work",
+      accountHome: "~/.cmux/accounts/claude-2",
+    });
+    expect(addedPayloads).toEqual([
+      {
+        id: "claude-2",
+        kind: "direct-subscription",
+        family: "claude",
+        name: "Work",
+        accountHome: "~/.cmux/accounts/claude-2",
+        sessionId: "sess-1",
+      },
+    ]);
+    expect(refreshed).toBe(2);
+
+    await expect(
+      full.add!({ id: "key-1", kind: "direct-api-key", family: "claude", secret: "sk-ant-123" }),
+    ).rejects.toThrow("peer.account_add_unsupported");
   });
 });
 
 describe("canShowQuickAccount", () => {
   const peerAccounts = buildPeerChatAccounts({
-    routes: async () => ({ routes: [] }),
-    set: async () => undefined,
+    sessionId: () => "sess-1",
+    routes: async () => ({}),
+    set: async () => {},
   });
-  const localAccounts = {
-    ...peerAccounts,
-    listFamily: async () => ({ accounts: [] }),
-  };
+  const localAccounts = { ...peerAccounts, listFamily: async () => ({ accounts: [] }) };
 
-  test("shows for local fresh and started chats", () => {
+  test("shows for local chats and owner-connected peer / Cloud V3 chats with a session", () => {
     expect(
       canShowQuickAccount({
         menuAccountRow: true,
@@ -98,18 +182,6 @@ describe("canShowQuickAccount", () => {
         summary: { harness: "claude" },
       }),
     ).toBe(true);
-    expect(
-      canShowQuickAccount({
-        menuAccountRow: true,
-        chatAccounts: localAccounts,
-        origin: "local",
-        onCloud: false,
-        summary: { sessionId: "local-1", harness: "claude" },
-      }),
-    ).toBe(true);
-  });
-
-  test("shows for started owner-connected peer / Cloud V3 chats", () => {
     expect(
       canShowQuickAccount({
         menuAccountRow: true,

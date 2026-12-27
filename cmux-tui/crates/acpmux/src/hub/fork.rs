@@ -1575,6 +1575,13 @@ impl Hub {
         } else if let Err(e) = self.child_for(&new).await {
             tracing::warn!(session = %new.id, "fork child start failed: {e}");
         }
+        if route_override.is_some()
+            && before.is_none()
+            && through.is_none()
+            && new.read_meta(|m| m.subsession.is_none())
+        {
+            self.reparent_open_subsessions(session, &new);
+        }
         Ok(new)
     }
 }

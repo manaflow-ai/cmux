@@ -93,6 +93,42 @@ impl Index {
         short
     }
 
+    /// Moves an open child's index entries from `old_parent` to `new_parent` (account-switch
+    /// fork reparenting). Keeps `short_name` reserved on `old_parent` so historical names are
+    /// never reused there, and also claims `short_name` on `new_parent`.
+    pub(in crate::hub) fn reparent(
+        &self,
+        old_parent: &str,
+        new_parent: &str,
+        child: &str,
+        short_name: &str,
+        status: SessionStatus,
+    ) {
+        if old_parent == new_parent {
+            return;
+        }
+        let mut s = self.lock();
+        if note(&mut s.open, old_parent, child, false) {
+            if s.open.contains_key(old_parent) {
+                s.changes += 1;
+                let changes = s.changes;
+                s.open_changes.insert(old_parent.to_owned(), changes);
+            } else {
+                s.open_changes.remove(old_parent);
+            }
+        }
+        note(&mut s.live, old_parent, child, false);
+        if note(&mut s.open, new_parent, child, status != SessionStatus::Closed) {
+            s.changes += 1;
+            let changes = s.changes;
+            s.open_changes.insert(new_parent.to_owned(), changes);
+        }
+        note(&mut s.live, new_parent, child, holds_width_slot(status));
+        if !short_name.is_empty() {
+            s.names.entry(new_parent.to_owned()).or_default().insert(short_name.to_owned());
+        }
+    }
+
     /// The open (not closed) children of `parent`.
     pub(in crate::hub) fn open_children(&self, parent: &str) -> Vec<String> {
         self.lock().open.get(parent).map(|s| s.iter().cloned().collect()).unwrap_or_default()

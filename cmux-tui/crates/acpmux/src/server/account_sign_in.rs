@@ -486,7 +486,7 @@ pub(super) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    if !allowed(conn.origin, conn.auth, params) {
+    if conn.caller().is_some() || conn.agent_side() || !allowed(conn.origin, conn.auth, params) {
         return Err(refused());
     }
     // A named chat this daemon does not have (module docs); a cancel stops a sign-in by its id.
