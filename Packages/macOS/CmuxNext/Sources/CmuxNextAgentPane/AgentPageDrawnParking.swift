@@ -82,6 +82,12 @@ public final class AgentPageDrawnParking: NSView {
         view.superview?.superview as? AgentPageDrawnParking
     }
 
+    /// Whether taking `view` back from drawn parking at `frame` can wait for a move frame without a saved cover picture.
+    public static func mayWaitForMove(_ view: NSView, at frame: NSRect) -> Bool {
+        guard holding(view) != nil, !view.isHidden else { return false }
+        return abs(view.frame.width - frame.width) > 0.5 || abs(view.frame.height - frame.height) > 0.5
+    }
+
     /// The chats drawn here now (tests, debug).
     public var drawnCount: Int { entries.filter { !$0.hidden }.count }
 
