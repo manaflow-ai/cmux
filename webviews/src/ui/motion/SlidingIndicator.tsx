@@ -18,6 +18,7 @@
 // font load); it is disconnected on unmount. A size change during a slide is held until the slide
 // finishes, then re-placed with no motion, so the highlight never ends off its item.
 import { observeElementsResize } from "../sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { type CSSProperties, type RefObject, useLayoutEffect, useRef } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SPRING, MOTION_SPRING_STEP } from "../../motion/scale.generated";
 import { cx } from "../cx";
@@ -144,20 +145,34 @@ export function useSlidingIndicator(
       element.style.height = `${target.h}px`;
       element.style.transform = `translate(${target.x}px, ${target.y}px)`;
     };
-    settle.current = () => {
+    const place = () => {
       const target = readTarget();
       if (target) applyBox(target);
     };
+    settle.current = place;
     // During a slide the box is read again when it finishes (onfinish calls settle).
     const targets: Element[] = [parent];
     for (const child of parent.children) if (child !== element) targets.push(child);
+    const doc = parent.ownerDocument;
+    let pending = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (!slide.current) place();
+      }
+    }, doc);
     const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (slide.current) return;
       const target = readTarget();
       if (!target) return;
       return () => applyBox(target);
     });
     return () => {
+      stopVisibility();
       stopResize();
       settle.current = null;
     };
