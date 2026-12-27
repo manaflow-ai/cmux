@@ -99,7 +99,12 @@ export function includedUpstream(env: Env): string | null {
 
 /** Upstream base for a credential. `path` is the API path after `/v1` (e.g. `/messages`). */
 export function upstreamUrl(env: Env, cred: Credential, path: string, search: string): string {
-  if (cred.kind === "included") return `${includedUpstream(env) ?? ""}/v1${path}${search}`;
+  if (cred.kind === "included") {
+    // Older routers ignore the mode header on the ordinary path. Keep the entire conversation
+    // on the mode-required endpoint, including token estimates and retries after a 401.
+    const prefix = path === "/messages" || path === "/messages/count_tokens" ? "/pinned" : "";
+    return `${includedUpstream(env) ?? ""}${prefix}/v1${path}${search}`;
+  }
   if (cred.family === "anthropic") return `${trim(env.CLOUD_TS_ANTHROPIC_UPSTREAM ?? "https://api.anthropic.com")}/v1${path}${search}`;
   if (cred.kind === "plan") return `${trim(env.CLOUD_TS_CHATGPT_UPSTREAM ?? "https://chatgpt.com/backend-api/codex")}${path}${search}`;
   return `${trim(env.CLOUD_TS_OPENAI_UPSTREAM ?? "https://api.openai.com/v1")}${path}${search}`;
