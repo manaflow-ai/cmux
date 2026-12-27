@@ -114,7 +114,11 @@ export function OverviewView({ read, locale, t }: { read: AuditRead; locale: str
 
 /// A bar per day, scaled to the range's highest day; a day with nothing is a gap.
 function Spark({ values, label }: { values: (number | null)[]; label: string }) {
-  const high = Math.max(0, ...values.map((value) => value ?? 0));
+  let high = 0;
+  for (let i = 0; i < values.length; i += 1) {
+    const value = values[i] ?? 0;
+    if (value > high) high = value;
+  }
   return (
     <svg className="tma-spark" aria-label={label} viewBox={`0 0 ${values.length * 4} 24`} preserveAspectRatio="none">
       {values.map((value, index) => {
@@ -175,7 +179,11 @@ function perPrLines(rows: readonly TeamAuditRow[], team: number | undefined): Pe
 function PerPrTable({ title, read, locale, t }: { title: StringKey; read: AuditRead; locale: string; t: Translate }) {
   const reply = read.reply;
   const lines = reply && auditHasRows(reply) ? perPrLines(reply.rows, reply.totals.minutesPerPr) : [];
-  const longest = Math.max(0, ...lines.map((line) => line.agent ?? 0));
+  let longest = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const agent = lines[i]!.agent ?? 0;
+    if (agent > longest) longest = agent;
+  }
   const status = readStatus(read, t);
   const group = reply?.groupBy ?? "project";
   return (
