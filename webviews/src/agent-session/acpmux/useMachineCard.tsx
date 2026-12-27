@@ -1,10 +1,16 @@
 import { useMemo } from "react";
 import { useT } from "./i18n";
 import { peerCloudMachine } from "./peerCloudMachine";
-import { cloudMachinesHost, runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
+import {
+  cloudMachinesHost,
+  refreshCloudMachines,
+  runCloudMachine,
+  useCloudMachines,
+  type CloudMachine,
+} from "./cloudMachines";
 import type { MachineResources } from "./machineResources";
 import { machineCard, machineCardDot, type MachineCardModel, type PickerCard } from "./machineCardModel";
-import { MachineCard, WakeIcon } from "./MachineCard";
+import { MachineCard, ReconnectIcon, WakeIcon } from "./MachineCard";
 import { isRawMachineId, machineDisplayName, machineStatusWord } from "./machineCardText";
 
 /// The chip's machine, as ComposerContext knows it (its `Computer` row).
@@ -32,11 +38,13 @@ export function useMachineCard(
   computer: MachineCardComputer | undefined,
   enabled: boolean,
   call: Call = cloudMachinesHost,
+  onReconnect?: (peer: string) => Promise<unknown> | void,
 ): {
   card?: PickerCard;
   dot?: { live: boolean; sleep?: "paused" | "resuming"; words: string };
   model?: MachineCardModel;
   wake?: () => void;
+  reconnect?: () => void;
 } {
   const t = useT();
   const machines = useCloudMachines();
@@ -55,23 +63,44 @@ export function useMachineCard(
     return cloud.noReadings && card.usage.kind === "unread" ? { ...card, usage: { kind: "asleep" as const } } : card;
   }, [cloud, machine]);
   if (!model) return {};
-  const dot = machineCardDot(model.status);
-  const wake =
+  const dot = machineCardDot(model.status, model.needsReconnect);
+  const dotWords = model.needsReconnect
+    ? t("machineLink.offline")
+    : model.status
+      ? machineStatusWord(model.status, t)
+      : undefined;
+  const wakeAction =
     machine && model.status === "paused"
-      ? [
-          {
-            id: "wake",
-            text: t("machineCard.wake"),
-            icon: <WakeIcon />,
-            run: () => void runCloudMachine(machine, call),
+      ? {
+          id: "wake",
+          text: t("machineCard.wake"),
+          icon: <WakeIcon />,
+          run: () => void runCloudMachine(machine, call),
+        }
+      : undefined;
+  const reconnectAction =
+    machine && model.needsReconnect && cloud
+      ? {
+          id: "reconnect",
+          text: t("machineCard.reconnect"),
+          icon: <ReconnectIcon />,
+          run: () => {
+            if (onReconnect) {
+              void Promise.resolve(onReconnect(cloud.id)).catch(() => undefined);
+              void refreshCloudMachines(call);
+            } else {
+              void runCloudMachine(machine, call);
+            }
           },
-        ]
-      : [];
+        }
+      : undefined;
+  const actions = wakeAction ? [wakeAction] : reconnectAction ? [reconnectAction] : [];
   return {
-    card: { header: <MachineCard model={model} />, actions: wake, continueOn: t("machineCard.continueOn") },
+    card: { header: <MachineCard model={model} />, actions, continueOn: t("machineCard.continueOn") },
     model,
-    ...(wake[0] ? { wake: wake[0].run } : {}),
-    ...(dot && model.status ? { dot: { ...dot, words: machineStatusWord(model.status, t) } } : {}),
+    ...(wakeAction ? { wake: wakeAction.run } : {}),
+    ...(reconnectAction ? { reconnect: reconnectAction.run } : {}),
+    ...(dot && dotWords ? { dot: { ...dot, words: dotWords } } : {}),
   };
 }
 

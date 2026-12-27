@@ -28,6 +28,9 @@ export type MachineCardModel = {
   specs?: { cpu?: number; memoryGB?: number; diskGB?: number };
   /// Absent when neither the account's record nor acpmux's link says (the card then shows no dot).
   status?: MachineCardStatus;
+  /// The Cloud VM is running (`ready` or `running`), while acpmux's peer link is disconnected:
+  /// offer a one-click Reconnect action instead of leaving the user with no recovery action.
+  needsReconnect?: true;
   /// What the usage section shows: the readings while the machine is awake and read, `unread` while
   /// it is awake with no reading yet, `asleep` while it is not awake (a reading from before it
   /// paused would be stale, so none is shown).
@@ -38,12 +41,21 @@ export type MachineCardModel = {
 };
 
 /// The state of `machine` (the account's record), else of acpmux's link to it (`connected`).
+/// Whether a running Cloud VM (`ready` or `running`) has a dropped peer link (`connected === false`),
+/// e.g. after Mac sleep or a network switch, so MachineCard offers a one-click Reconnect action.
+export function machineNeedsReconnect(
+  machine: Pick<CloudMachine, "stage"> | undefined,
+  connected: boolean | undefined,
+): boolean {
+  return machine !== undefined && (machine.stage === "ready" || machine.stage === "running") && connected === false;
+}
+
 export function machineCardStatus(
   machine: Pick<CloudMachine, "stage"> | undefined,
   connected: boolean | undefined,
 ): MachineCardStatus | undefined {
   if (machine) {
-    if (machine.stage === "ready") return "awake";
+    if (machine.stage === "ready" || machine.stage === "running") return "awake";
     if (machine.stage === "paused") return "paused";
     if (machine.stage === "failed") return "failed";
     if (STARTING.has(machine.stage)) return "starting";
@@ -53,10 +65,12 @@ export function machineCardStatus(
 }
 
 /// The chip's dot for `status` (ComposerContext LocationFace `live` / `sleep`): filled while awake,
-/// a ring while paused or failed, the spinner while starting; none when the state is unknown.
+/// a ring while paused, failed, or disconnected, the spinner while starting; none when unknown.
 export function machineCardDot(
   status: MachineCardStatus | undefined,
+  needsReconnect = false,
 ): { live: boolean; sleep?: "paused" | "resuming" } | undefined {
+  if (needsReconnect) return { live: false };
   switch (status) {
     case "awake":
       return { live: true };
@@ -101,9 +115,15 @@ export function machineCard({
   resources?: MachineResources;
 }): MachineCardModel {
   const status = machineCardStatus(machine, connected);
+  const needsReconnect = machineNeedsReconnect(machine, connected);
   const specs = machineCardSpecs(machine?.size);
-  const base = { name, ...(specs ? { specs } : {}), ...(status ? { status } : {}) };
-  if (status !== "awake") return { ...base, usage: { kind: "asleep" } };
+  const base = {
+    name,
+    ...(specs ? { specs } : {}),
+    ...(status ? { status } : {}),
+    ...(needsReconnect ? { needsReconnect: true as const } : {}),
+  };
+  if (status !== "awake" || needsReconnect) return { ...base, usage: { kind: "asleep" } };
   if (!resources) return { ...base, usage: { kind: "unread" } };
   // The one-minute load against the cores (acpmux's own reading of the machine). A load past the
   // cores fills the bar; the number says how far past.

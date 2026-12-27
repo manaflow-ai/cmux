@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay, useLinkDownSaid } from "./afterDelay";
 import type { ChatUnavailable, OfflineWhy } from "./chatUnavailable";
+import { cloudWakeStageKey, type CloudWakeStage } from "./cloudWake";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { relativeTime } from "./conversation/relativeTime";
 import { currentLanguage, useT } from "./i18n";
@@ -35,6 +36,7 @@ export function ChatUnavailableState({
   now = Date.now(),
   onResumeMachine,
   resuming = false,
+  wakeStage,
   resumeLong = false,
   error,
   onRemove,
@@ -53,6 +55,8 @@ export function ChatUnavailableState({
   now?: number;
   onResumeMachine?(): void;
   resuming?: boolean;
+  /// Current wake progress stage (`wakingVm` -> `connectingLink`) while a Cloud machine resumes.
+  wakeStage?: CloudWakeStage;
   /// The resume has run past useCloudChatRecovery's RESUME_SLOW_MS: one line says it is taking longer
   /// than usual, and Resume machine is enabled again (Resume from Transcript is the other way out).
   resumeLong?: boolean;
@@ -111,9 +115,12 @@ export function ChatUnavailableState({
   let title: string;
   let detail: string | undefined;
   let action: { label: string; run(): void; kind: string } | undefined;
+  const activeWakeStage = unavailable.reason === "paused" && resuming ? wakeStage : undefined;
   if (unavailable.reason === "paused") {
     title = t("unavailable.paused.title");
-    detail = t("unavailable.paused.detail", { machine: named ?? machine ?? "" });
+    detail = activeWakeStage
+      ? t(cloudWakeStageKey(activeWakeStage))
+      : t("unavailable.paused.detail", { machine: named ?? machine ?? "" });
     if (onResumeMachine)
       action = {
         label: t("unavailable.resumeMachine"),
@@ -203,7 +210,11 @@ export function ChatUnavailableState({
             {error}
           </p>
         )}
-        {detail && <p className="acpmux-watch-hint">{detail}</p>}
+        {detail && (
+          <p className="acpmux-watch-hint" data-wake-stage={activeWakeStage}>
+            {detail}
+          </p>
+        )}
         {resumeLong && <p className="acpmux-watch-hint">{t("unavailable.resumeSlow")}</p>}
         {actions}
       </div>
@@ -259,7 +270,11 @@ export function ChatUnavailableState({
             {error}
           </p>
         )}
-        {detail && <p className="acpmux-unavailable-detail">{detail}</p>}
+        {detail && (
+          <p className="acpmux-unavailable-detail" data-wake-stage={activeWakeStage}>
+            {detail}
+          </p>
+        )}
         {resumeLong && <p className="acpmux-unavailable-detail">{t("unavailable.resumeSlow")}</p>}
         {session && (
           <p className="acpmux-unavailable-detail acpmux-unavailable-session">

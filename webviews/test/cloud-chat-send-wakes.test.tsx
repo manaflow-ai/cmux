@@ -27,7 +27,8 @@ Object.assign(globals, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useTrustHeldPrompts } = await import("../src/agent-session/acpmux/trustHeld");
-const { cloudSendWakes, cloudTypingWakes } = await import("../src/agent-session/acpmux/cloudWake");
+const { cloudSendWakes, cloudTypingWakes, cloudWakeStage, cloudWakeStageKey } =
+  await import("../src/agent-session/acpmux/cloudWake");
 type Held = ReturnType<typeof useTrustHeldPrompts>;
 type Entry = Parameters<Parameters<typeof useTrustHeldPrompts>[0]["send"]>[0];
 
@@ -62,6 +63,20 @@ test("typing wakes a paused Cloud machine once per sleep, before any send", () =
   expect(cloudTypingWakes({ ...live, asleep: true, woke: undefined })).toBeUndefined();
   expect(cloudTypingWakes({ ...asleep, cloud: false })).toBeUndefined();
   expect(cloudTypingWakes({ ...asleep, chat: undefined })).toBeUndefined();
+});
+
+test("cloudWakeStage distinguishes waking VM from connecting peer link", () => {
+  expect(cloudWakeStage({ resuming: false, machineStage: "paused", recovery: "paused" })).toBeUndefined();
+  for (const stage of [undefined, "paused", "failed", "requesting", "creating", "booting", "resuming"]) {
+    expect(cloudWakeStage({ resuming: true, machineStage: stage, recovery: "paused" })).toBe("wakingVm");
+  }
+  expect(cloudWakeStage({ resuming: true, machineStage: "booting", recovery: "live" })).toBe("wakingVm");
+  for (const stage of ["connecting", "ready", "running"]) {
+    expect(cloudWakeStage({ resuming: true, machineStage: stage, recovery: "live" })).toBe("connectingLink");
+  }
+  expect(cloudWakeStage({ resuming: true, machineStage: undefined, recovery: "live" })).toBe("connectingLink");
+  expect(cloudWakeStageKey("wakingVm")).toBe("unavailable.wake.wakingVm");
+  expect(cloudWakeStageKey("connectingLink")).toBe("unavailable.wake.connectingLink");
 });
 
 let shown: Held | undefined;

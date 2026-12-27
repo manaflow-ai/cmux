@@ -2,7 +2,13 @@
 // a number it does not have, and shows no usage for a machine that is not awake.
 import { describe, expect, test } from "bun:test";
 import { cloudMachinesFromReply, cloudMachineSize } from "./cloudMachines";
-import { machineCard, machineCardDot, machineCardSpecs, machineCardStatus } from "./machineCardModel";
+import {
+  machineCard,
+  machineCardDot,
+  machineCardSpecs,
+  machineCardStatus,
+  machineNeedsReconnect,
+} from "./machineCardModel";
 
 const size = { cpu: 4, memoryMb: 16384, diskMb: 65536 };
 const reading = { ramFreeGB: 12.9, load1: 0.4, coresBusy: 0, cores: 4, busy: false, lowMemory: false };
@@ -10,6 +16,7 @@ const reading = { ramFreeGB: 12.9, load1: 0.4, coresBusy: 0, cores: 4, busy: fal
 describe("machine card status", () => {
   test("the account's stage says it; acpmux's link only when there is no record", () => {
     expect(machineCardStatus({ stage: "ready" }, false)).toBe("awake");
+    expect(machineCardStatus({ stage: "running" }, false)).toBe("awake");
     expect(machineCardStatus({ stage: "paused" }, false)).toBe("paused");
     for (const stage of ["requesting", "creating", "booting", "connecting", "resuming"])
       expect(machineCardStatus({ stage }, false)).toBe("starting");
@@ -105,5 +112,25 @@ describe("machine card usage", () => {
 
   test("a machine nothing says anything of has no status and no usage", () => {
     expect(machineCard({ name: "box" })).toEqual({ name: "box", usage: { kind: "asleep" } });
+  });
+
+  test("running or ready VM with dropped peer link sets needsReconnect and hides stale readings", () => {
+    for (const stage of ["ready", "running"]) {
+      expect(machineNeedsReconnect({ stage }, false)).toBe(true);
+      expect(machineNeedsReconnect({ stage }, true)).toBe(false);
+      expect(machineNeedsReconnect({ stage }, undefined)).toBe(false);
+      const card = machineCard({
+        name: "box",
+        machine: { id: "vm", name: "box", stage, size },
+        connected: false,
+        resources: reading,
+      });
+      expect(card.status).toBe("awake");
+      expect(card.needsReconnect).toBe(true);
+      expect(card.usage).toEqual({ kind: "asleep" });
+    }
+    expect(machineNeedsReconnect({ stage: "paused" }, false)).toBe(false);
+    expect(machineNeedsReconnect(undefined, false)).toBe(false);
+    expect(machineCardDot("awake", true)).toEqual({ live: false });
   });
 });
