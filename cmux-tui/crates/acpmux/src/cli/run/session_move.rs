@@ -49,6 +49,11 @@
 //!    moved chat never runs here again (`hub/lifecycle.rs`), so there is one writer. `resolve`
 //!    and agent links follow it (`hub/locate.rs`).
 
+/// `eprintln!` for words that another machine may have written.
+macro_rules! tell {
+    ($($words:tt)*) => { eprintln!("{}", $crate::cli::run::session_move::quiet::shown(&format!($($words)*))) };
+}
+
 use super::move_end::{MoveEnd, Reach};
 use super::*;
 use crate::cli::session_move_carry::{self as carry, Carry};
@@ -68,8 +73,22 @@ mod hub;
 pub(crate) use hub::move_out;
 #[path = "session_move_link.rs"]
 mod link;
+#[path = "session_move_look.rs"]
+mod look;
+#[path = "session_move_pack.rs"]
+mod pack;
+#[path = "session_move_patch.rs"]
+mod patch;
 #[path = "session_move_peer.rs"]
 mod peer;
+#[path = "session_move_private.rs"]
+mod private;
+#[path = "session_move_quiet.rs"]
+mod quiet;
+#[path = "session_move_remove.rs"]
+mod remove;
+#[path = "session_move_watch.rs"]
+mod watch;
 
 #[path = "session_move_interrupts.rs"]
 mod interrupts;
@@ -122,7 +141,7 @@ const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// sat 12 minutes with no output).
 async fn waiting<T>(chat: &str, step: &str, fut: impl std::future::Future<Output = T>) -> T {
     progress_every(PROGRESS_EVERY, fut, |secs| {
-        eprintln!("{}{}", progress_line(chat, step, secs), progress::suffix());
+        tell!("{}{}", progress_line(chat, step, secs), progress::suffix());
     })
     .await
 }
@@ -348,7 +367,7 @@ async fn settle_arrivals(observer: &Client, outcomes: &mut [Outcome]) {
         let why = late.iter().find(|(id, _)| o.there.as_deref() == Some(id.as_str()));
         o.reachable = Some(why.is_none());
         if let Some((_, why)) = why {
-            eprintln!(
+            tell!(
                 "move: {}: moved to {}, but this machine does not list it reachable there \
                  ({why}); it runs there, and `acpmux ls` shows it once the link is up",
                 o.name,
@@ -581,7 +600,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             let host = outcome.host.as_deref().unwrap_or_default();
             if let Some(line) = target_ask::lacking_text(&outcome.name, host, &outcome.env_lacking)
             {
-                eprintln!("{line}");
+                tell!("{line}");
             }
             print_outcome(&outcome, args.dry_run);
         }
@@ -659,11 +678,17 @@ fn print_outcome(o: &Outcome, dry_run: bool) {
     let cwd = o.cwd.as_deref().unwrap_or("?");
     match &o.error {
         Some(e) if o.moved => {
-            eprintln!("{} ({}): moved to {host} in {cwd}; {e}", o.name, o.session)
+            tell!("{} ({}): moved to {host} in {cwd}; {e}", o.name, o.session)
         }
-        Some(e) => eprintln!("{} ({}): not moved: {e}", o.name, o.session),
-        None if dry_run => println!("{} ({}): would move to {host} in {cwd}", o.name, o.session),
-        None => println!("{} ({}): moved to {host} in {cwd}{}", o.name, o.session, carried_text(o)),
+        Some(e) => tell!("{} ({}): not moved: {e}", o.name, o.session),
+        None => {
+            let name = quiet::shown(&o.name);
+            if dry_run {
+                println!("{name} ({}): would move to {host} in {cwd}", o.session);
+            } else {
+                println!("{name} ({}): moved to {host} in {cwd}{}", o.session, carried_text(o));
+            }
+        }
     }
 }
 
@@ -740,7 +765,7 @@ pub(super) async fn end_stale(
             Err(e) => {
                 failed += 1;
                 if !json_out {
-                    eprintln!("{key}: not ended: {e:#}");
+                    tell!("{key}: not ended: {e:#}");
                 }
                 rows.push(json!({"sessionId": key, "error": format!("{e:#}")}));
             }
@@ -851,7 +876,7 @@ async fn move_one_from(
     if !args.dry_run {
         let row = receipt::record(&o, source, started, &started_at);
         if let Err(e) = receipt::append(&row) {
-            eprintln!("move: could not save move receipt: {e:#}");
+            tell!("move: could not save move receipt: {e:#}");
         }
         tracing::info!(receipt = %row, "session move receipt");
         o.receipt = Some(row);
@@ -872,7 +897,9 @@ async fn checkout_unless_named(
     let ssh = source.ssh().map(str::to_owned);
     tokio::task::spawn_blocking(move || match ssh {
         None => checkout_of(&cwd),
-        Some(ssh) => checkout_on(&ssh, &cwd),
+        // Another machine's checkout goes as a bundle into a repository made here, whatever its
+        // origin (`session_move_private.rs`).
+        Some(ssh) => checkout_on(&ssh, &cwd).map(|c| c.map(|c| Checkout { origin: None, ..c })),
     })
     .await?
 }
@@ -1016,16 +1043,19 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
 
 /// Applies `carry` in the chat's new folder `there` on the ssh host `host` (this machine when
 /// empty), through [`carry::APPLY_SCRIPT`].
-fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
+/// `theirs`: another machine made them, so they are measured first and git runs [`quiet::alone`].
+fn apply_carry(host: &str, there: &str, carry: &Carry, theirs: bool) -> Result<()> {
     let input = carry::apply_input(there, carry)?;
-    let out = if host.is_empty() {
-        run_here(carry::APPLY_SCRIPT, &input)?
+    let script = carry::APPLY_SCRIPT;
+    let out = if theirs {
+        for made in [&carry.staged_patch, &carry.patch] {
+            patch::check(made, pack::MAX_UNPACKED)?;
+        }
+        watch::run(&quiet::alone(patch::APPLY), &input, Path::new(there))?
+    } else if host.is_empty() {
+        run_here(script, &input)?
     } else {
-        crate::hosts::Remote::exec(
-            &crate::hosts::SshRemote(host),
-            carry::APPLY_SCRIPT,
-            Some(&input),
-        )?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input))?
     };
     if !out.ok {
         let host = if host.is_empty() { "this machine" } else { host };
@@ -1063,11 +1093,39 @@ b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git init -q -- "$d" >/dev/null || exit 1
+# Another machine's: git writes each file as it keeps it (`session_move_quiet.rs`).
+if [ -n "$limit" ]; then acpmux_as_kept "$d" || exit 1; fi
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
+if [ -z "$branch" ]; then git -C "$d" fetch -q "$b" HEAD || exit 1; fi
+# Another machine's: what its checkout would write, counted before any of it is written. A tree
+# can name itself many times over, so the count stops at the limit. Its folders count too: a tree
+# with no file at all can still have no end.
+if [ -n "$limit" ]; then
+  git -C "$d" ls-tree -r -t -l "${branch:+refs/heads/}${branch:-$at}" | awk -v max="$limit" -v most="$most" '
+    { files++; if ($4 != "-") size += $4; if (size > max || files > most) { bad = 1; exit } } END { exit bad }' \
+    || { echo "its checkout is more than $((limit >> 30)) GiB or $most files" >&2; exit 6; }
+fi
 if [ -n "$branch" ]; then git -C "$d" symbolic-ref HEAD "refs/heads/$branch" && git -C "$d" reset -q --hard || exit 1
-else git -C "$d" fetch -q "$b" HEAD && git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
+else git -C "$d" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1; fi
 head=$(git -C "$d" rev-parse HEAD) || exit 1
 if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2; exit 4; fi
+# The subfolder may go through a link in the bundle: look where the part that is there leads,
+# before anything is made.
+top=$(cd -- "$d" && pwd -P) || exit 1
+if [ -n "$limit" ]; then
+  # Another machine's link is not even asked where it leads.
+  rest=$sub p=$d
+  while [ -n "$rest" ]; do
+    p=$p/${rest%%/*}
+    case "$rest" in */*) rest=${rest#*/};; *) rest=;; esac
+    if [ -L "$p" ] || [ "${p##*/}" = .. ]; then echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5; fi
+  done
+fi
+p=$d/$sub
+while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=$(dirname -- "$p"); done
+at=$(cd -- "$p" 2>/dev/null && pwd -P)
+case "/$sub/" in */../*) at=;; esac
+case "$at/" in "$top"/*) ;; *) echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5;; esac
 if [ -n "$sub" ]; then mkdir -p -- "$d/$sub" || exit 1; fi
 cd -- "$d/$sub" && pwd -P"#;
 
@@ -1108,6 +1166,8 @@ fn parse_bundle(out: &crate::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
 
 /// Makes the bundled checkout `top` on `branch` at `commit` on the ssh host `host` (this machine
 /// when empty) through [`UNBUNDLE_SCRIPT`]; returns the chat's folder there (`subdir` inside).
+/// `theirs`: another machine made the bundle, so its checkout is measured first and git runs
+/// [`quiet::alone`].
 fn unbundle_folder(
     host: &str,
     top: &str,
@@ -1115,18 +1175,23 @@ fn unbundle_folder(
     subdir: &str,
     commit: &str,
     bundle: &[u8],
+    theirs: bool,
 ) -> Result<String> {
     let mut input = format!("{top}\n{branch}\n{commit}\n{subdir}\n").into_bytes();
     input.extend_from_slice(bundle);
-    let out = if host.is_empty() {
-        run_here(UNBUNDLE_SCRIPT, &input)?
+    let limit = if theirs { pack::MAX_UNPACKED.to_string() } else { String::new() };
+    let mut script = format!("limit={limit} most={}\n{UNBUNDLE_SCRIPT}", pack::MAX_ENTRIES);
+    if theirs {
+        script = quiet::alone(&script);
+    }
+    let script = &script;
+    let out = if theirs {
+        watch::run(script, &input, Path::new(top))?
+    } else if host.is_empty() {
+        run_here(script, &input)?
     } else {
         progress::begin("the checkout's bundle", input.len() as u64);
-        let out = crate::hosts::Remote::exec(
-            &crate::hosts::SshRemote(host),
-            UNBUNDLE_SCRIPT,
-            Some(&input),
-        );
+        let out = crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input));
         progress::end();
         out?
     };
@@ -1333,10 +1398,12 @@ else
   base="$HOME/Projects/checkouts/$(printf '%s' "$repo" | tr / -)"
   mkdir -p -- "$base" || exit 1
   dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
-  git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
+  git clone -q ${theirs:+--no-checkout} --branch "$branch" -- "$url" "$dir" || exit 1
 fi
+if [ -n "${theirs:-}" ]; then
+  their_files || exit 1
 # Its submodules, as the chat had them: a fresh worktree or clone leaves them empty.
-if [ -f "$dir/.gitmodules" ]; then
+elif [ -f "$dir/.gitmodules" ]; then
   git -C "$dir" submodule update --init --recursive -q >/dev/null 2>&1 \
     || echo "acpmux move: its submodules were not checked out: run git submodule update --init there" >&2
 fi
@@ -1344,11 +1411,71 @@ fi
 if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
   git -C "$dir" sparse-checkout add -- "$sub" >/dev/null 2>&1 || true
 fi
-cd -- "$dir/$sub" && pwd -P"#;
+top=$(cd -- "$dir" && pwd -P) && at=$(cd -- "$dir/$sub" && pwd -P) || exit 1
+# The checkout's own link may lead the subfolder anywhere on this machine.
+case "$at/" in "$top"/*) printf '%s\n' "$at";; *) echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5;; esac"#;
+
+/// A folder `script` for a branch that another machine named (a hub move). It starts no program
+/// that the person's settings name by a path in the checkout (`quiet::from_origin`: filters too),
+/// and asks no server that the branch's own files name ([`THEIRS`]).
+fn from_hub(script: &str) -> String {
+    quiet::from_origin(&format!("{THEIRS}{script}"))
+}
+
+/// It ends at once when this machine's git (before 2.31) takes no settings from the environment:
+/// the git that `wt` or git itself starts would not know them.
+///
+/// `their_files` writes the files of a checkout that has none (a clone), or that has its Git LFS
+/// files as pointers (`wt`). Only git writes: git-lfs before 3.7.1 follows links when it writes by
+/// itself (`git lfs pull`, CVE-2025-26625). git-lfs reads its server from `.lfsconfig`, so the
+/// commit is asked for one before the first file is there. A Mac's disk also takes letters that
+/// are not ASCII for that name, so a name with such letters and no others than its own counts.
+const THEIRS: &str = r#"theirs=1
+set -- core.hooksPath=/dev/null core.fsmonitor=false submodule.recurse=false fetch.recurseSubmodules=false
+n=${GIT_CONFIG_COUNT:-0}
+for setting in "$@"; do
+  export "GIT_CONFIG_KEY_$n=${setting%%=*}" "GIT_CONFIG_VALUE_$n=${setting#*=}"
+  n=$((n + 1)); export GIT_CONFIG_COUNT=$n
+done
+[ "$(git config core.hooksPath)" = /dev/null ] \
+  || { echo "acpmux move: git is too old here to make a checkout for a hub move: it needs 2.31 or later" >&2; exit 7; }
+pointers=${GIT_LFS_SKIP_SMUDGE:-}
+export GIT_LFS_SKIP_SMUDGE=1
+their_files() {
+  if [ -n "$(git -C "$dir" ls-tree HEAD -- .gitmodules)" ]; then
+    echo "acpmux move: its submodules were not fetched: run git submodule update --init there, if you know them" >&2
+  fi
+  if git -C "$dir" config --get-regexp '^filter[.]lfs[.](smudge|process)$' >/dev/null && [ "$pointers" != 1 ]; then
+    if git -C "$dir" -c core.quotePath=true ls-tree --name-only HEAD | sed 's/\\[0-7][0-7][0-7]//g' \
+      | LC_ALL=C grep -qixE '[.]lfsconfig|"[lfsconig]*[.][.lfsconig]*"'; then
+      echo "acpmux move: its Git LFS files stay pointers, since its .lfsconfig names a server. If you know it, run git lfs pull there, with git-lfs 3.7.1 or later" >&2
+    elif [ -z "$(git -C "$dir" ls-files | head -n 1)" ] \
+      || [ -n "$(git -C "$dir" ls-files -- ':(attr:filter=lfs)' | head -n 1)" ]; then
+      # git writes a file again only when it does not know it.
+      unset GIT_LFS_SKIP_SMUDGE
+      git -C "$dir" read-tree --empty && git -C "$dir" reset -q --hard && return
+      export GIT_LFS_SKIP_SMUDGE=1
+      echo "acpmux move: its Git LFS files stay pointers, since they could not be fetched: run git lfs pull there, with git-lfs 3.7.1 or later" >&2
+      git -C "$dir" read-tree --empty
+    fi
+  fi
+  [ -n "$(git -C "$dir" ls-files | head -n 1)" ] || git -C "$dir" reset -q --hard
+}
+"#;
 
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
 fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Result<String> {
+    prepare_folder_with(host, folder, at, str::to_owned)
+}
+
+/// [`prepare_folder`], its script as `guard` gives it.
+fn prepare_folder_with(
+    host: &str,
+    folder: &Folder,
+    at: Option<(&str, &str)>,
+    guard: fn(&str) -> String,
+) -> Result<String> {
     let (script, input) = match folder {
         Folder::Plain { cwd } => (PLAIN_SCRIPT, format!("{cwd}\n")),
         Folder::Worktree { repo, url, branch, subdir, .. } => {
@@ -1358,6 +1485,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
         // Its bundle comes with it: `unbundle_folder` makes it.
         Folder::Bundle { top, .. } => bail!("{top} is made from its bundle, which was not read"),
     };
+    let script = &guard(script);
     let out = if host.is_empty() {
         run_here(script, input.as_bytes())?
     } else {
@@ -1368,7 +1496,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
         return Err(folder_failure(host, &out));
     }
     for note in out.stderr.lines().filter_map(|l| l.strip_prefix(FOLDER_NOTE)) {
-        eprintln!("move: {host}: {}", note.trim());
+        tell!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
     if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
@@ -1378,9 +1506,17 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
 }
 
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
-/// over ssh makes it there, and returns its path.
+/// over ssh makes it there, and returns its path. Another machine named its branch.
 pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
-    prepare_folder("", folder, None)
+    prepare_folder_here_as(folder, from_hub)
+}
+
+fn prepare_folder_here_as(folder: &Folder, guard: fn(&str) -> String) -> Result<String> {
+    let there = prepare_folder_with("", folder, None, guard)?;
+    if matches!(folder, Folder::Worktree { .. }) {
+        look::still_there("", &there)?;
+    }
+    Ok(there)
 }
 
 /// Explain a remote folder command failure without dropping the only useful diagnostic. SSH
@@ -1567,7 +1703,7 @@ impl Targets {
                     auto_refusal(n, self.target(n).is_some(), registry.as_ref())
                 });
                 for line in outdated_lines(&hosts, &order) {
-                    eprintln!("{line}");
+                    tell!("{line}");
                 }
                 let tries: Vec<Target> = order.iter().filter_map(|n| self.target(n)).collect();
                 let floors: HashMap<String, u64> = tries
@@ -1603,10 +1739,10 @@ impl Targets {
                     self.unreachable.insert(name.clone(), why.clone());
                 }
                 for (name, why) in &skipped {
-                    eprintln!("auto: passed over {name}: {why}");
+                    tell!("auto: passed over {name}: {why}");
                 }
                 if let Some(warning) = &walked.warning {
-                    eprintln!("auto: {warning}");
+                    tell!("auto: {warning}");
                 }
                 walked.pick.ok_or_else(|| {
                     anyhow!(
@@ -1814,6 +1950,9 @@ fn sum_tree_sizes(listing: &[u8]) -> u64 {
         .sum()
 }
 
+#[cfg(test)]
+#[path = "session_move_origin_tests.rs"]
+mod origin_tests;
 #[cfg(test)]
 #[path = "session_move_tests.rs"]
 mod tests;

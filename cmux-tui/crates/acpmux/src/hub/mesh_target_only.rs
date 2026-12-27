@@ -82,8 +82,20 @@ pub(super) fn settle_move(meta: &mut SessionMeta) {
         let options: Vec<Value> = options.iter().filter(kept).cloned().collect();
         meta.config_options = Some(json!(options).into());
     }
+    hold_move(meta);
+}
+
+/// What waits in a chat another machine wrote runs once the person here continues the chat
+/// (`session_hold.rs` `HELD_MOVED`).
+pub(super) fn hold_move(meta: &mut SessionMeta) {
     let held = Tag { value: super::session_hold::HELD_MOVED.to_owned(), expires_at: None };
     meta.tags.insert(super::session_hold::TAG.to_owned(), held);
+}
+
+/// Whether the `session.json` `meta` is of a chat [`hold_move`] held.
+pub(super) fn moved_held(meta: &Value) -> bool {
+    meta.pointer("/tags/acpmux.sessionHold/value").and_then(Value::as_str)
+        == Some(super::session_hold::HELD_MOVED)
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

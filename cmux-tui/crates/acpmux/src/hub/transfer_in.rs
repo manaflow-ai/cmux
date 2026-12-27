@@ -385,10 +385,7 @@ impl Hub {
     pub(super) async fn transfer_preflight(&self, params: &Value) -> Result<Value, RpcError> {
         let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
         manifest_epoch(&manifest)?;
-        let guard = match params.get("guard") {
-            Some(g) => Some(Guard::parse(g).await?),
-            None => None,
-        };
+        let guard = Guard::asked(params).await?;
         let lands =
             self.receive_admission(&manifest, guard.as_ref(), as_harness_of(params), true).await?;
         let as_harness = lands.as_deref();
@@ -512,11 +509,7 @@ impl Hub {
     ) -> Result<Value, RpcError> {
         let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
         manifest_epoch(&manifest)?;
-        let guard = match (pulled, params.get("guard")) {
-            (Some(g), _) => Some(g),
-            (None, Some(g)) => Some(Guard::parse(g).await?),
-            (None, None) => None,
-        };
+        let guard = if pulled.is_some() { pulled } else { Guard::asked(params).await? };
         let lands =
             self.receive_admission(&manifest, guard.as_ref(), as_harness_of(params), false).await?;
         let as_harness = lands.as_deref();
@@ -570,6 +563,9 @@ impl Hub {
         }
         if guard.is_some() {
             answer.set("guarded", json!(true));
+        }
+        if guard.as_ref().is_some_and(|g| g.from_peer) {
+            answer.set(crate::from_peer::FROM_PEER, json!(true));
         }
         Ok(answer)
     }
@@ -706,7 +702,7 @@ impl Hub {
         let incoming_epoch = manifest_epoch(&manifest)?;
         let incoming_floor = incoming_epoch.unwrap_or(0);
         require_epoch(incoming_floor, parse_epoch(params.get("epoch"))?)?;
-        let guard = Guard::stored(&dir)?;
+        let mut guard = Guard::stored(&dir)?;
         let staged = Self::staged_prefix(&dir, &manifest)?;
         let bundle = dir.join("bundle");
         for (path, size) in &files {
@@ -739,6 +735,9 @@ impl Hub {
         let mut bundle_meta = bundle_meta;
         if let Some(name) = manifest["asHarness"].as_str().filter(|n| *n != bundle_meta.harness) {
             self.land_on_harness(&bundle, &mut bundle_meta, name).await?;
+        }
+        if let Some(g) = guard.as_mut() {
+            g.root_at(text("cwd")).await?;
         }
         // After the harness is settled: the login must serve the agent the chat lands on.
         if let Some(credential) = &credential {
@@ -807,7 +806,7 @@ impl Hub {
         // only for the person's own move. Any other keeps the old folder, which a start here
         // reads as no record, so it records anew (`session_manifest.rs`).
         let same_folder = params.get("sameFolder") == Some(&Value::Bool(true))
-            && guard.as_ref().is_none_or(|g| g.owner);
+            && guard.as_ref().is_none_or(|g| g.owner && !g.from_peer);
         // One read and one write of session.json for every edit here: each write is a
         // durable replace (a sync), and two of them sat in the freeze.
         {
@@ -825,17 +824,18 @@ impl Hub {
                         crate::session_manifest::rebind(&mut meta, &cwd);
                     }
                 }
-                // Its agent memory follows it (`memory_follow.rs`): after the guard, which
-                // clears the env a bundle brings, the move's own answer says whether the chat
-                // had memory.
-                crate::memory_follow::apply_to_meta(&mut meta, &manifest);
+                // Its agent memory follows it (`memory_follow.rs`), after the guard cleared the
+                // bundle's env. It names a route for a command here: a held chat takes none.
+                let held = super::mesh_target_only::moved_held(&meta);
+                let memory = if held { &Value::Null } else { &manifest };
+                crate::memory_follow::apply_to_meta(&mut meta, memory);
                 Ok(crate::home_fs::write(&path, serde_json::to_vec_pretty(&meta)?)?)
             });
             edited.map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
         }
         steps.step("meta_edits");
         if let Some(old) = old.as_ref() {
-            if let Some(g) = &guard
+            if let Some(g) = guard.as_ref().filter(|g| !g.from_peer)
                 && g.folder(&old.read_meta(|m| m.cwd.clone()).to_string_lossy()).await.is_none()
             {
                 return Err(transfer_error(

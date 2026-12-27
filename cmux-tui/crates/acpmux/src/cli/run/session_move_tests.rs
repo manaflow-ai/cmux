@@ -1200,9 +1200,9 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
         carry::snapshot_excluding(&|script, input| run_here(script, input), &c.top, true, &[])
             .unwrap();
     carry::check_base(&read, &commit).unwrap();
-    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
+    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle, false).unwrap();
     assert_eq!(Path::new(&there), target_home.join("scratch/demo/sub"));
-    apply_carry("", &there, &read).unwrap();
+    apply_carry("", &there, &read, false).unwrap();
 
     let new = target_home.join("scratch/demo");
     assert_eq!(git(&new, &["rev-parse", "HEAD"]), head);
@@ -1215,7 +1215,7 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
     assert_eq!(git(&src, &["rev-parse", "HEAD"]), head, "the source is as it was");
 
     // The folder is taken now: a second move makes a fresh one beside it, never into it.
-    let again = unbundle_folder("", top, branch, "", &commit, &bundle).unwrap();
+    let again = unbundle_folder("", top, branch, "", &commit, &bundle, false).unwrap();
     assert_ne!(Path::new(&again), new.as_path());
     assert!(again.starts_with(&format!("{top}.moved.")), "{again}");
     assert_eq!(std::fs::read_to_string(new.join("sub/a.txt")).unwrap(), "a2", "untouched");

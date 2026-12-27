@@ -62,6 +62,35 @@ cat >"$b" || exit 1
 tar -xzf "$b" -C "$d" || exit 1
 cd -- "$d" && pwd -P"#;
 
+/// Makes a new folder for a chat read from another machine: its name on stdin, under this
+/// machine's `~/Projects/moved`. Prints its real path.
+pub(crate) const FRESH_SCRIPT: &str = r#"read -r name || exit 2
+case "$name" in ''|.*|-*|*/*) exit 2;; esac
+root="$HOME/Projects/moved"
+mkdir -p -- "$root" && d=$(mktemp -d "$root/$name.XXXXXX") && cd -- "$d" && pwd -P"#;
+
+/// Where [`fresh_folder`] makes them, as a dry run says it.
+pub(crate) const FRESH_ROOT: &str = "~/Projects/moved";
+
+/// The name of the new folder for the chat whose folder was `cwd` on the other machine: its last
+/// part, plain and never hidden.
+pub(super) fn fresh_name(cwd: &Path) -> String {
+    let last = cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let plain: String =
+        last.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(40).collect();
+    match plain.trim_start_matches(['.', '-']) {
+        "" => "chat".to_owned(),
+        name => name.to_owned(),
+    }
+}
+
+/// A new folder on the ssh host `host` (this machine when empty) for a chat whose folder was
+/// `cwd` on another machine. That machine names no folder here: its files would land over what
+/// is there (`~/.config/git`), so they go into a folder that held nothing, or into `--cwd`.
+pub(crate) fn fresh_folder(host: &str, cwd: &Path) -> Result<String> {
+    unpack_with(FRESH_SCRIPT, host, &fresh_name(cwd), &[])
+}
+
 /// What [`pack_folder`] read.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Packed {
@@ -71,11 +100,13 @@ pub(crate) enum Packed {
     TooBig(u64),
     /// The `tar.gz` bytes.
     Files(Vec<u8>),
+    /// The same without what another machine may not bring (`pack::clean`): no complete copy, so
+    /// the folder there is never removed after the move.
+    Part(Vec<u8>),
 }
 
 /// [`PACK_SCRIPT`] on the source (this machine, or the ssh host `ssh`) for `dir`.
 pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
-    use base64::Engine as _;
     let input = format!("{}\n{MAX_BYTES}\n", dir.display());
     let out = match ssh {
         None => run_here(PACK_SCRIPT, input.as_bytes())?,
@@ -90,7 +121,7 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
         bail!("packing {} failed: {last}", dir.display());
     }
     for note in out.stderr.lines().filter_map(|l| l.strip_prefix(FOLDER_NOTE)) {
-        eprintln!("move: {note}");
+        tell!("move: {note}");
     }
     let mut lines = out.stdout.lines();
     let first = lines.next().unwrap_or_default().trim();
@@ -103,13 +134,30 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     if !first.starts_with("ok ") {
         bail!("packing {} answered {first:?}", dir.display());
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(lines.next().unwrap_or_default().trim())?;
-    eprintln!(
+    let bytes = answered(lines.next().unwrap_or_default().trim())?;
+    tell!(
         "move: the folder's files are packed: {}",
         super::progress::megabytes(bytes.len() as u64)
     );
-    Ok(Packed::Files(bytes))
+    // Another machine's pack is its word: only the files in it are taken.
+    if ssh.is_none() {
+        return Ok(Packed::Files(bytes));
+    }
+    let (bytes, left) = super::pack::clean(&bytes, super::pack::MAX_UNPACKED)
+        .with_context(|| format!("the files of {} were not taken", dir.display()))?;
+    let Some(notice) = left.notice(dir) else { return Ok(Packed::Files(bytes)) };
+    tell!("move: {notice}");
+    Ok(Packed::Part(bytes))
+}
+
+/// The pack in [`PACK_SCRIPT`]'s answer, at most [`MAX_BYTES`].
+fn answered(text: &str) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    // The other machine measured it; this is what it really answered.
+    if text.len() as u64 > MAX_BYTES.div_ceil(3).saturating_mul(4) {
+        bail!("it answered more than the {} a move carries", super::progress::megabytes(MAX_BYTES));
+    }
+    Ok(base64::engine::general_purpose::STANDARD.decode(text)?)
 }
 
 /// [`UNPACK_SCRIPT`] on the ssh host `host` (this machine when empty); the folder there.
@@ -150,7 +198,7 @@ fn unpack_with(script: &str, host: &str, cwd: &str, pack: &[u8]) -> Result<Strin
         return Err(folder_failure(host, &out));
     }
     for note in out.stderr.lines().filter_map(|l| l.strip_prefix(FOLDER_NOTE)) {
-        eprintln!("move: {host}: {}", note.trim());
+        tell!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
     if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {

@@ -117,3 +117,112 @@ fn trust_read_takes_no_file_at_once() {
     assert_eq!(parsed, None);
     assert_eq!((reads, waits), (1, vec![]));
 }
+
+/// Claude Code starts without a folder's settings when the record answers Don't trust
+/// (`hub/restricted.rs`). A record that cannot be read may hold that answer.
+#[test]
+fn a_record_that_cannot_be_read_holds_every_folder_as_not_trusted() {
+    let (root, paths, work) = scratch("unread");
+    let cwd = work.to_string_lossy().into_owned();
+    assert!(!untrusted(&paths, &cwd), "no record is no answer");
+    set(&paths, &cwd, "trusted").unwrap();
+    assert!(!untrusted(&paths, &cwd));
+    set(&paths, &cwd, "untrusted").unwrap();
+    assert!(untrusted(&paths, &cwd));
+    std::fs::write(&paths.record, "{\"/a\": ").unwrap();
+    assert!(untrusted(&paths, &cwd), "a damaged record");
+    std::fs::remove_file(&paths.record).unwrap();
+    std::fs::create_dir(&paths.record).unwrap();
+    assert!(untrusted(&paths, &cwd), "a record that is no file");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A checkout made here for another machine's chat waits, unless an answer covers it.
+#[test]
+fn a_new_folder_waits_unless_an_answer_covers_it() {
+    let (root, paths, work) = scratch("hold");
+    let made = work.join("made");
+    std::fs::create_dir_all(made.join("sub")).unwrap();
+    std::fs::create_dir_all(made.join(".git")).unwrap();
+    let sub = made.join("sub").to_string_lossy().into_owned();
+    hold_new(&paths, &sub).unwrap();
+    for folder in [&made, &made.join("sub"), &made.join("other")] {
+        assert!(untrusted(&paths, &folder.to_string_lossy()), "{folder:?}");
+    }
+    assert!(!untrusted(&paths, &work.to_string_lossy()), "nothing above it");
+    // The person's answer for its repository holds.
+    std::fs::remove_file(&paths.record).unwrap();
+    set(&paths, &made.to_string_lossy(), "trusted").unwrap();
+    hold_new(&paths, &sub).unwrap();
+    assert!(!untrusted(&paths, &sub));
+    std::fs::write(&paths.record, "{").unwrap();
+    assert!(hold_new(&paths, &sub).is_err(), "no move into a folder that cannot be held");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A move puts another machine's files in `~/Projects/moved`. No agent's own level answers for a
+/// folder there, as Claude Code's for a folder above does: only an answer for it, or for a folder
+/// above it there.
+#[test]
+fn a_moved_folder_is_trusted_by_an_answer_only() {
+    let (root, paths, _) = scratch("moved");
+    let moved = root.join(crate::trust_auto::MOVED);
+    let (top, deep) = (moved.join("work.x1"), moved.join("work.x1/a/b"));
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::create_dir_all(root.join("Projects/movedon")).unwrap();
+    std::fs::write(&paths.claude_json, trusting(&root.join("Projects"))).unwrap();
+    std::fs::write(
+        &paths.codex_config,
+        format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", top.display()),
+    )
+    .unwrap();
+    let level = |folder: &Path| {
+        let got = get_at(&paths, &folder.to_string_lossy(), Some(&root)).unwrap();
+        assert_eq!(
+            level_in(&got, "claude", true),
+            level_in(&got, "claude", false),
+            "the same for a Web client"
+        );
+        level_in(&got, "claude", true)
+    };
+    let set = |folder: &Path, level: &str| {
+        set(&paths, &folder.to_string_lossy(), level).unwrap();
+    };
+    for folder in [&top, &top.join("a"), &deep] {
+        assert_eq!(level(folder), Level::Untrusted, "{folder:?}");
+    }
+    for folder in [&moved, &root.join("Projects/movedon")] {
+        assert_eq!(level(folder), Level::Trusted, "{folder:?} is the person's own");
+    }
+    set(&top, "trusted");
+    assert_eq!(level(&deep), Level::Trusted, "the nearest answer");
+    set(&top.join("a"), "untrusted");
+    assert_eq!((level(&deep), level(&top)), (Level::Untrusted, Level::Trusted));
+    // An answer that is no word acpmux writes is none, and so is a lost record.
+    let odd = serde_json::to_string(&json!({top.to_str().unwrap(): "yes"})).unwrap();
+    std::fs::write(&paths.record, odd).unwrap();
+    assert_eq!(level(&deep), Level::Untrusted);
+    std::fs::remove_file(&paths.record).unwrap();
+    assert_eq!(level(&deep), Level::Untrusted);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The other machine chose what is in it. What an agent trusts, for it or a folder above, was
+/// answered before that came.
+#[test]
+fn an_agents_trust_is_no_answer_for_a_new_folder() {
+    let (root, paths, work) = scratch("hold-agents");
+    let made = work.join("made").to_string_lossy().into_owned();
+    std::fs::create_dir_all(&made).unwrap();
+    std::fs::write(&paths.claude_json, trusting(&work)).unwrap();
+    let text = format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", work.display());
+    std::fs::write(&paths.codex_config, text).unwrap();
+    assert!(!untrusted(&paths, &made));
+    hold_new(&paths, &made).unwrap();
+    assert!(untrusted(&paths, &made));
+    // The person's answer for it holds, also at the next move.
+    set(&paths, &made, "trusted").unwrap();
+    hold_new(&paths, &made).unwrap();
+    assert!(!untrusted(&paths, &made));
+    let _ = std::fs::remove_dir_all(&root);
+}

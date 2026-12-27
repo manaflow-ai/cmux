@@ -278,12 +278,9 @@ fn named_folder(
     if !repo_ok {
         return Err(bad("`repo` must be owner/name"));
     }
-    let url_ok = url.len() <= 400
-        && (url.starts_with("https://") || url.starts_with("ssh://") || url.starts_with("git@"))
-        && url.bytes().all(|b| b.is_ascii_graphic());
-    if !url_ok {
-        return Err(bad("`url` must be an https or ssh git remote"));
-    }
+    let Some(url) = crate::session_move_plan::known_remote(repo, url) else {
+        return Err(bad(&crate::session_move_plan::no_known_remote(repo)));
+    };
     if branch.starts_with('-') || !crate::hosts::plain_path(&format!("/{branch}")) {
         return Err(bad("`branch` is not a plain branch name"));
     }
@@ -292,7 +289,7 @@ fn named_folder(
     }
     Ok(Folder::Worktree {
         repo: repo.to_owned(),
-        url: url.to_owned(),
+        url,
         branch: branch.to_owned(),
         subdir: subdir.to_owned(),
         dirty: false,
@@ -344,21 +341,33 @@ impl Hub {
         let folder = folder
             .and_then(Value::as_object)
             .ok_or_else(|| RpcError::invalid_params("move: `folder` is required"))?;
+        let outside =
+            |path: &str| pull_error("cwd", format!("{path:?} is not a folder under webRoots here"));
         let path = match folder.get("cwd").and_then(Value::as_str) {
             Some(cwd) => cwd.to_owned(),
             None => {
                 let made = named_folder(folder)?;
-                tokio::task::spawn_blocking(move || {
+                let checkout = matches!(made, crate::session_move_plan::Folder::Worktree { .. });
+                if let crate::session_move_plan::Folder::Plain { cwd } = &made
+                    && !guard.would_hold(Path::new(cwd)).await
+                {
+                    return Err(outside(cwd));
+                }
+                let path = tokio::task::spawn_blocking(move || {
                     crate::cli::run::session_move::prepare_folder_here(&made)
                 })
                 .await
                 .map_err(|e| RpcError::internal(format!("move: folder: {e}")))?
-                .map_err(|e| pull_error("folder", format!("{e:#}")))?
+                .map_err(|e| pull_error("folder", format!("{e:#}")))?;
+                if checkout {
+                    self.hold_moved_folder(&path).await?;
+                }
+                path
             }
         };
         match guard.folder(&path).await {
             Some(canonical) => Ok(canonical.to_string_lossy().into_owned()),
-            None => Err(pull_error("cwd", format!("{path:?} is not a folder under webRoots here"))),
+            None => Err(outside(&path)),
         }
     }
 

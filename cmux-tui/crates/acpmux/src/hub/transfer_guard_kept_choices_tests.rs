@@ -10,6 +10,7 @@ async fn own_move(hub: &Arc<Hub>, dir: &std::path::Path, mode: &str) -> Arc<Sess
         roots: vec![work_in(dir)],
         owner: true,
         vm_boundary: false,
+        from_peer: false,
     };
     hub.guard_session(&bundle, &guard, None, &json!({}), None).await.unwrap();
     let guarded = GuardedImport { guard: &guard, replace_native: false };
@@ -116,6 +117,7 @@ async fn a_move_that_must_ask_refuses_a_chat_in_full_access() {
         roots: vec![work_in(&dir)],
         owner: false,
         vm_boundary: false,
+        from_peer: false,
     };
     let refused = hub.guard_session(&bundle, &guard, None, &json!({}), None).await.err().unwrap();
     assert!(refused.message.contains("bypassPermissions"), "{}", refused.message);

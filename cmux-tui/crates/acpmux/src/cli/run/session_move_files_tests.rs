@@ -1,3 +1,4 @@
+use super::super::look::still_there;
 use super::*;
 
 fn write(p: &Path, text: &str) {
@@ -126,4 +127,104 @@ fn ai_provider_oauth_credentials_and_acpmux_state_are_never_packed() {
     assert!(!there.join(".acpmux").exists());
     assert!(!there.join("cert.p12").exists());
     assert!(!there.join("id_ecdsa").exists());
+}
+
+/// A bundle from another machine: its subfolder's way goes through a link it holds. Nothing is
+/// made where the link leads.
+#[test]
+fn a_bundles_subfolder_is_never_made_through_a_link() {
+    let base = tempfile::tempdir().unwrap();
+    let (src, mine) = (base.path().join("src"), base.path().join("mine"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&mine).unwrap();
+    let run = |args: &[&str]| {
+        let mut git = StdCommand::new("git");
+        git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args);
+        assert!(git.current_dir(&src).status().unwrap().success(), "{args:?}");
+    };
+    run(&["init", "-q", "-b", "main"]);
+    std::os::unix::fs::symlink(&mine, src.join("way")).unwrap();
+    run(&["add", "way"]);
+    run(&["commit", "-qm", "one"]);
+    let (commit, bundle) = read_bundle(None, &src).unwrap();
+    for sub in ["way/made", "../made", "new/../../made"] {
+        let top = base.path().join("new-folder");
+        let made = unbundle_folder("", &top.to_string_lossy(), "main", sub, &commit, &bundle, true);
+        let why = format!("{:#}", made.expect_err(sub));
+        assert!(why.contains("leaves its new folder"), "{sub}: {why}");
+        assert!(!mine.join("made").exists() && !base.path().join("made").exists(), "{sub}");
+    }
+    let top = base.path().join("plain-folder");
+    let made = unbundle_folder("", &top.to_string_lossy(), "main", "a/b", &commit, &bundle, true);
+    assert!(Path::new(&made.unwrap()).ends_with("plain-folder/a/b"));
+}
+
+/// Uncommitted work from another machine is applied after the folder is made: it can put a link
+/// where the chat's subfolder was.
+#[test]
+fn a_folder_that_became_a_link_is_not_the_chats_any_more() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let there = base.join("new/sub");
+    std::fs::create_dir_all(&there).unwrap();
+    still_there("", &there.to_string_lossy()).unwrap();
+    std::fs::remove_dir(&there).unwrap();
+    assert!(still_there("", &there.to_string_lossy()).is_err());
+    std::os::unix::fs::symlink(&base, &there).unwrap();
+    assert!(still_there("", &there.to_string_lossy()).is_err());
+}
+
+/// A small bundle can hold a tree of any size: each folder of it names the one below ten times.
+/// Another machine's is measured before anything is checked out, and the count stops at the limit.
+#[test]
+fn another_machines_huge_bundle_is_refused_before_its_checkout() {
+    let base = tempfile::tempdir().unwrap();
+    let src = base.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let run = |args: &[&str], input: &str| {
+        use std::io::Write as _;
+        let mut git = StdCommand::new("git");
+        git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args);
+        let mut child = git
+            .current_dir(&src)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run(&["init", "-q", "-b", "main"], "");
+    let file = format!("100644 blob {}", run(&["hash-object", "-w", "--stdin"], "x"));
+    let empty = format!("040000 tree {}", run(&["mktree"], ""));
+    // A million files, and a million folders with no file in any of them.
+    for (what, mut below) in [("files", file), ("folders", empty)] {
+        for _ in 0..6 {
+            let rows: String = (0..10).map(|n| format!("{below}\t{n}\n")).collect();
+            below = format!("040000 tree {}", run(&["mktree"], &rows));
+        }
+        let tree = below.rsplit(' ').next().unwrap().to_owned();
+        let commit = run(&["commit-tree", &tree, "-m", "one"], "");
+        run(&["update-ref", "refs/heads/main", &commit], "");
+        let (at, bundle) = read_bundle(None, &src).unwrap();
+        assert!(bundle.len() < 64 << 10);
+        for branch in ["main", ""] {
+            let top = base.path().join(format!("{what}-{branch}"));
+            let made = unbundle_folder("", &top.to_string_lossy(), branch, "", &at, &bundle, true);
+            let why = format!("{:#}", made.expect_err(what));
+            assert!(why.contains("more than 2 GiB or 500000 files"), "{why}");
+            assert_eq!(std::fs::read_dir(&top).unwrap().count(), 1, "only its .git was made");
+        }
+    }
+}
+
+/// The other machine measures its pack itself: what it answers is measured again here.
+#[test]
+fn an_answer_over_the_limit_is_refused_whatever_the_other_machine_said() {
+    let most = (MAX_BYTES as usize).div_ceil(3) * 4;
+    assert!(answered("AAAA").is_ok());
+    let why = format!("{:#}", answered(&"A".repeat(most + 4)).expect_err("over the limit"));
+    assert!(why.contains("more than"), "{why}");
 }

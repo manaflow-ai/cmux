@@ -956,6 +956,7 @@ impl Hub {
         m: &str,
         params: &Value,
     ) -> Result<(), RpcError> {
+        super::session_hold::moved_hold_check(self, m, params)?;
         match m {
             method::SESSION_NEW if starts_modes => {
                 self.named_policy_check(caller, params).await?;
@@ -1075,8 +1076,7 @@ impl Hub {
                     ))
                 }
             }
-            // The handoff target tag decides which session a handoff adopts; the agent hold tag
-            // holds a manager's messages (`agent_hold.rs`), which its manager must not lift.
+            // The handoff target (which session a handoff adopts), and the hold of `agent_hold.rs`.
             method::MUX_TAG => {
                 let guarded =
                     |k: &str| k == super::handoff::TARGET_TAG || k == super::agent_hold::HOLD_TAG;

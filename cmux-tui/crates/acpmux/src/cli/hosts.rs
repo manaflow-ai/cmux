@@ -173,13 +173,62 @@ impl SshRemote<'_> {
                 STDIN_SENT.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        let out = child.wait_with_output().with_context(|| format!("ssh {}", self.0))?;
+        let out = answer(child, MAX_ANSWER).with_context(|| format!("ssh {}", self.0))?;
         Ok(RemoteOut {
             ok: out.status.success(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         })
     }
+}
+
+/// The most a script on another machine may print: it is all kept in memory here. A folder's or a
+/// checkout's 1 GiB in base64.
+const MAX_ANSWER: u64 = 1 << 30 | 1 << 29;
+
+/// Waits for `child`, whose stdout and stderr are pipes, and stops it once both together are more
+/// than `most` bytes: what it says of itself comes too late for that.
+fn answer(mut child: Child, most: u64) -> Result<std::process::Output> {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let read = |pipe: Option<&mut dyn Read>, both: &AtomicU64| -> std::io::Result<Vec<u8>> {
+        let (mut bytes, mut chunk) = (Vec::new(), vec![0; 64 << 10]);
+        let Some(pipe) = pipe else { return Ok(bytes) };
+        loop {
+            let got = match pipe.read(&mut chunk) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                got => got?,
+            };
+            let all = both.fetch_add(got as u64, Ordering::Relaxed).saturating_add(got as u64);
+            if got == 0 || all > most {
+                return Ok(bytes);
+            }
+            bytes.extend(chunk.iter().take(got));
+        }
+    };
+    let (mut stdout, mut stderr) = (child.stdout.take(), child.stderr.take());
+    let both = AtomicU64::new(0);
+    let over = || both.load(Ordering::Relaxed) > most;
+    // Both at once. A pipe that is no longer read ends the program that writes it.
+    let (stdout, stderr) = std::thread::scope(|scope| {
+        let err = scope.spawn(|| {
+            let mut pipe = stderr.take();
+            read(pipe.as_mut().map(|p| p as &mut dyn Read), &both)
+        });
+        let mut pipe = stdout.take();
+        let out = read(pipe.as_mut().map(|p| p as &mut dyn Read), &both);
+        // Before the wait: a program that still writes it holds the other one open.
+        drop(pipe);
+        if over() || out.is_err() {
+            let _ = child.kill();
+        }
+        (out, err.join().unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into())))
+    });
+    let status = child.wait()?;
+    if over() {
+        return Err(anyhow!("it answered more than {most} bytes"));
+    }
+    Ok(std::process::Output { status, stdout: stdout?, stderr: stderr? })
 }
 
 /// Bytes of stdin every [`SshRemote`] exec has handed to ssh so far (for a move's sync progress).

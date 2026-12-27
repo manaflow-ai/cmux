@@ -116,11 +116,14 @@ async fn a_move_from_the_copy_lands_as_a_chat_with_its_transcript_and_name() {
     let new_id = uuid::Uuid::now_v7().to_string();
     let bundle = bundle_from_snapshot(&snapshot(&cwd_text), &new_id, None, 7).unwrap();
     let from = json!({"sessionId": "vm-1/old", "snapshot": true});
-    let moved = send_bundle(&client, &bundle, from).await.unwrap();
+    let moved = send_bundle(&client, &bundle, &cwd_text, from).await.unwrap();
     assert_eq!(moved["sessionId"], new_id.as_str(), "{moved}");
     assert_eq!(moved["name"], "fix-the-login", "{moved}");
     let session = hub.resolve(&new_id).unwrap();
     assert_eq!(session.meta().cwd, cwd);
+    // The copy is the other machine's word: it asks here and waits for the person.
+    assert_eq!(session.meta().permission_policy.as_deref(), Some("ask"));
+    assert!(hub.session_held(&session));
     let events = hub.events(&new_id, 0, 100).unwrap();
     let texts: Vec<&str> = events.iter().filter_map(|e| e.msg["text"].as_str()).collect();
     assert_eq!(texts, ["the question", "the answer"], "{events:?}");

@@ -524,22 +524,6 @@ impl Hub {
         if let Some(base) = manifest.get("base").filter(|b| !b.is_null()) {
             self.check_base(id, base)?;
         }
-        self.sweep();
-        // A resumed stage takes up the chat's unfinished one, with this manifest, and says what
-        // it holds (`transfer_live.rs`).
-        if params.get("resume").and_then(Value::as_bool) == Some(true) {
-            let base = manifest.get("base").cloned().unwrap_or(Value::Null);
-            if let Some((stage_id, dir)) = super::transfer_live::resumable_stage(id, &base)
-                && let Some(have) = super::transfer_live::stage_holds(&dir, &manifest)
-            {
-                crate::home_fs::write(dir.join("manifest.json"), manifest.to_string())
-                    .map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
-                super::super::transfer_watch::note_activity(&dir, None);
-                let _ = crate::home_fs::write(dir.join("alive"), "0");
-                return Ok(json!({"receiveId": stage_id, "stageId": stage_id, "sessionId": id,
-                                 "resumed": true, "have": have}));
-            }
-        }
         // `control`: the guard a guarded receive will take this stage under (a cmux daemon's
         // `agent-transfer-stage`), so its records are rewritten for it as a hub move's are.
         let control = match params.get("control") {
@@ -551,6 +535,24 @@ impl Hub {
                     .ok_or_else(|| RpcError::invalid_params("transfer: control is peer or web"))?,
             ),
         };
+        self.sweep();
+        // A resumed stage takes up the chat's unfinished one, with this manifest, and says what
+        // it holds (`transfer_live.rs`).
+        if params.get("resume").and_then(Value::as_bool) == Some(true) {
+            let base = manifest.get("base").cloned().unwrap_or(Value::Null);
+            if let Some((stage_id, dir)) = super::transfer_live::resumable_stage(id, &base)
+                && super::super::transfer_hub_precopy::stage_control(&dir).map(Control::as_str)
+                    == control
+                && let Some(have) = super::transfer_live::stage_holds(&dir, &manifest)
+            {
+                crate::home_fs::write(dir.join("manifest.json"), manifest.to_string())
+                    .map_err(|e| RpcError::internal(format!("transfer: {e}")))?;
+                super::super::transfer_watch::note_activity(&dir, None);
+                let _ = crate::home_fs::write(dir.join("alive"), "0");
+                return Ok(json!({"receiveId": stage_id, "stageId": stage_id, "sessionId": id,
+                                 "resumed": true, "have": have}));
+            }
+        }
         let stage_id = uuid::Uuid::now_v7().to_string();
         let dir = transfers_dir().join(format!("in-{stage_id}"));
         crate::home_fs::create_dirs(dir.join("bundle"))

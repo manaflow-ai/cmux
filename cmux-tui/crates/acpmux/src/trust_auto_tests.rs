@@ -200,3 +200,28 @@ fn a_root_that_is_the_filesystem_root_trusts_nothing_extra() {
     let auto = rules(json!({"agents": {"trust": {"autoTrust": true, "projectRoots": ["/"]}}}));
     assert_eq!(auto.reason(d.to_str().unwrap()), None);
 }
+
+/// A move puts another machine's files in `~/Projects/moved`: no rule answers for them, whether
+/// the person named that folder, one above it, or the owner in the remote that came with them.
+#[test]
+fn a_folder_that_came_from_another_machine_is_trusted_by_no_rule() {
+    let home = scratch("moved");
+    let came = home.join("Projects/moved/work.x1/sub");
+    std::fs::create_dir_all(&came).unwrap();
+    std::fs::create_dir_all(home.join("Projects/movedon")).unwrap();
+    repo(&home.join("Projects/moved/repo.x2"), &[("origin", "git@github.com:me/x.git")]);
+    std::os::unix::fs::symlink(home.join("Projects/moved"), home.join("Projects/link")).unwrap();
+    for root in ["~/Projects", "~/Projects/moved", "~/Projects/link", "~/Projects/moved/work.x1"] {
+        let auto = rules_at(
+            &home,
+            json!({"agents": {"trust": {"autoTrust": true, "projectRoots": [root], "ownOrgs": ["me"]}}}),
+        );
+        for folder in ["moved/work.x1/sub", "moved/work.x1", "link/work.x1", "moved/repo.x2"] {
+            let folder = home.join("Projects").join(folder);
+            assert_eq!(auto.reason(folder.to_str().unwrap()), None, "{root}: {folder:?}");
+        }
+        let near = auto.reason(home.join("Projects/movedon").to_str().unwrap());
+        assert_eq!(near.is_some(), root == "~/Projects", "{root}: {near:?}");
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -67,7 +67,7 @@ fn roundtrip_move_from_main_to_detached_snapshot_and_back_preserves_dirty_worktr
     };
     let mac_b = run_worktree(&base.path().join("home-b"), "main", &dest1, &head);
     drop_ref(&mac_a, &dest1, None);
-    apply_carry("", &mac_b.to_string_lossy(), &carry1).unwrap();
+    apply_carry("", &mac_b.to_string_lossy(), &carry1, false).unwrap();
     assert_eq!(git(&mac_b, &["rev-parse", "HEAD"]), head);
     assert_eq!(std::fs::read_to_string(mac_b.join("app.txt")).unwrap(), "v2-dirty-a\n");
 
@@ -92,7 +92,7 @@ fn roundtrip_move_from_main_to_detached_snapshot_and_back_preserves_dirty_worktr
 
     let mac_a_back = run_worktree(&base.path().join("home-a-back"), "", &dest2, &head);
     drop_ref(&mac_b, &dest2, None);
-    apply_carry("", &mac_a_back.to_string_lossy(), &carry2).unwrap();
+    apply_carry("", &mac_a_back.to_string_lossy(), &carry2, false).unwrap();
 
     assert_eq!(git(&mac_a_back, &["rev-parse", "HEAD"]), head);
     assert_eq!(std::fs::read_to_string(mac_a_back.join("app.txt")).unwrap(), "v2-dirty-b\n");
@@ -147,8 +147,8 @@ fn detached_bundle_roundtrip_preserves_detached_commit_and_dirty_files() {
     let (commit, bundle) = read_bundle(None, &c.top).unwrap();
     assert_eq!(commit, head);
     let read = carry::snapshot_excluding(&|s, i| run_here(s, i), &c.top, true, &[]).unwrap();
-    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
-    apply_carry("", &there, &read).unwrap();
+    let there = unbundle_folder("", top, branch, subdir, &commit, &bundle, false).unwrap();
+    apply_carry("", &there, &read, false).unwrap();
 
     let dst = PathBuf::from(&there);
     assert_eq!(git(&dst, &["rev-parse", "HEAD"]), head);

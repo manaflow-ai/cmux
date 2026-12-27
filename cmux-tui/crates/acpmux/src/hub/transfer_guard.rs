@@ -19,7 +19,12 @@
 
 use super::*;
 use crate::config::HarnessKind;
+use crate::from_peer::FROM_PEER;
 use cmux_json::JsonSet as _;
+
+#[path = "transfer_guard_folders.rs"]
+mod folders;
+use folders::{checked_folder, checked_root, home_and_stores, spelled, spelled_ahead};
 
 /// Marker written beside `bundle/` inside a receive directory by local unix-socket
 /// `_acpmux/transfer_receive` when an unguarded caller explicitly asserted `vmBoundary: true`.
@@ -256,9 +261,69 @@ pub(super) struct Guard {
     /// it runs as the Cloud chats started there do, not in the bwrap sandbox, which refuses the
     /// projected folder Move to Cloud mounts (`fuse.cmux`, a non-local filesystem).
     pub(super) vm_boundary: bool,
+    /// The chat's file is another machine's word ([`FROM_PEER`], [`Guard::from_peer`]): the chat
+    /// asks and waits for the person here (`mesh_target_only.rs` `settle_move`), as one from a
+    /// target-only machine. Its only root is the folder the finish names.
+    pub(super) from_peer: bool,
 }
 
 impl Guard {
+    /// The guard `params` ask for: their `guard`, else a [`FROM_PEER`] one, else none.
+    pub(super) async fn asked(params: &Value) -> Result<Option<Guard>, RpcError> {
+        let from_peer = match params.get(FROM_PEER) {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) => true,
+            Some(other) => {
+                return Err(guard_error("guard", format!("{FROM_PEER} is a boolean, not {other}")));
+            }
+        };
+        match params.get("guard") {
+            Some(_) if from_peer => {
+                Err(guard_error("guard", format!("{FROM_PEER} makes its own guard")))
+            }
+            Some(guard) => Ok(Some(Guard::parse(guard).await?)),
+            None if from_peer => Ok(Some(Guard::from_peer(
+                params.get(super::vm_boundary::FIELD) == Some(&Value::Bool(true)),
+            ))),
+            None => Ok(None),
+        }
+    }
+
+    /// The guard of a chat read from another machine. At a VM boundary (`vm_boundary`) it lands
+    /// as Move to Cloud's does; elsewhere as a hub move's, whose origin the chat keeps.
+    pub(super) fn from_peer(vm_boundary: bool) -> Guard {
+        let owner = !vm_boundary;
+        Guard { control: Control::Peer, roots: Vec::new(), owner, vm_boundary, from_peer: true }
+    }
+
+    /// A [`Guard::from_peer`]'s root is the folder the person's client named at the finish
+    /// (`cwd`), never the one the chat's file names; any other guard keeps its own. Refused when
+    /// it is not here, and where no root may be ([`checked_folder`]); it may be outside the home
+    /// folder, as the person named it.
+    pub(super) async fn root_at(&mut self, cwd: Option<&str>) -> Result<(), RpcError> {
+        if !self.from_peer {
+            return Ok(());
+        }
+        let missing = |what: &str| {
+            guard_error("cwd", what).with_data(json!({"reason": "cwd_missing", "cwd": cwd}))
+        };
+        let Some(cwd) = cwd else {
+            return Err(missing("a chat read from another machine lands only in a named folder"));
+        };
+        if !Path::new(cwd).is_absolute() {
+            return Err(missing("the chat's folder is not here; pass cwd"));
+        }
+        let root = spelled(Path::new(cwd)).await.filter(|root| root.is_dir());
+        let root = root.ok_or_else(|| missing("the chat's folder is not here; pass cwd"))?;
+        let (home, stores) = home_and_stores().await?;
+        if let Err(why) = checked_folder(&root, &home, &stores) {
+            return Err(guard_error("cwd", format!("{cwd:?} {why}; pass another cwd"))
+                .with_data(json!({"reason": "cwd_refused", "cwd": cwd})));
+        }
+        self.roots = vec![root];
+        Ok(())
+    }
+
     /// `_acpmux/transfer_receive`'s `guard`, checked: `{control, roots}` and, for `peer` only,
     /// `vmBoundary` (a boolean).
     pub(super) async fn parse(v: &Value) -> Result<Guard, RpcError> {
@@ -300,7 +365,7 @@ impl Guard {
             }
             Some(other) => return Err(bad(format!("vmBoundary must be a boolean, not {other}"))),
         };
-        Ok(Guard { control, roots, owner: false, vm_boundary })
+        Ok(Guard { control, roots, owner: false, vm_boundary, from_peer: false })
     }
 
     /// The guard of a same-person hub move (`transfer_pull.rs` `hub_move_guard`), built from
@@ -310,7 +375,13 @@ impl Guard {
     /// and finish are held to the same roots; nothing outside the home folder is ever a root.
     pub(super) async fn hub_move(web_roots: &[String], home: bool) -> Result<Guard, RpcError> {
         let mut guard = if web_roots.is_empty() {
-            Guard { control: Control::Peer, roots: Vec::new(), owner: true, vm_boundary: false }
+            Guard {
+                control: Control::Peer,
+                roots: Vec::new(),
+                owner: true,
+                vm_boundary: false,
+                from_peer: false,
+            }
         } else {
             let mut g = Guard::from_config_roots(web_roots).await?;
             g.owner = true;
@@ -357,7 +428,13 @@ impl Guard {
         if !skipped.is_empty() {
             tracing::warn!("hub move guard left out webRoots: {}", skipped.join("; "));
         }
-        Ok(Guard { control: Control::Peer, roots, owner: false, vm_boundary: false })
+        Ok(Guard {
+            control: Control::Peer,
+            roots,
+            owner: false,
+            vm_boundary: false,
+            from_peer: false,
+        })
     }
 
     pub(super) fn to_value(&self) -> Value {
@@ -367,6 +444,9 @@ impl Guard {
         }
         if self.vm_boundary {
             v["vmBoundary"] = json!(true);
+        }
+        if let Some(fields) = v.as_object_mut().filter(|_| self.from_peer) {
+            fields.insert(FROM_PEER.to_owned(), json!(true));
         }
         v
     }
@@ -394,12 +474,20 @@ impl Guard {
             .flatten()
             .filter_map(|r| r.as_str().map(PathBuf::from))
             .collect();
-        if roots.is_empty() {
+        let from_peer =
+            control == Control::Peer && v.get(FROM_PEER).and_then(Value::as_bool) == Some(true);
+        if roots.is_empty() && !from_peer {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
         let owner = control == Control::Peer && v["owner"] == true;
         let vm_boundary = control == Control::Peer && v["vmBoundary"] == true;
-        Ok(Some(Guard { control, roots, owner, vm_boundary }))
+        Ok(Some(Guard { control, roots, owner, vm_boundary, from_peer }))
+    }
+
+    /// Whether the folder `path`, which may not be there yet, would be under one of the roots:
+    /// asked before it is made, so a refused move leaves no folder behind.
+    pub(super) async fn would_hold(&self, path: &Path) -> bool {
+        spelled_ahead(path).await.is_some_and(|p| self.roots.iter().any(|r| p.starts_with(r)))
     }
 
     /// The canonical form of `path` when it is a folder under one of the roots.
@@ -411,47 +499,6 @@ impl Guard {
         let inside = canonical.is_dir() && self.roots.iter().any(|r| canonical.starts_with(r));
         inside.then_some(canonical)
     }
-}
-
-/// This daemon's home folder and the agent stores no root may hold, as the filesystem spells them.
-async fn home_and_stores() -> Result<(PathBuf, Vec<PathBuf>), RpcError> {
-    let home = match dirs::home_dir() {
-        Some(h) => {
-            let spelling = spelled(&h).await;
-            spelling.unwrap_or(h)
-        }
-        None => return Err(guard_error("guard", "this daemon has no home folder")),
-    };
-    let mut stores = Vec::new();
-    for store in [home.join(".claude"), home.join(".codex"), crate::config::home()] {
-        let spelling = spelled(&store).await;
-        stores.push(spelling.unwrap_or(store));
-    }
-    Ok((home, stores))
-}
-
-/// `path` resolved and spelled as the filesystem stores it (`remote_guard.rs`).
-async fn spelled(path: &Path) -> Option<PathBuf> {
-    crate::server::remote_guard::fs_spelling(&path.to_string_lossy()).await
-}
-
-async fn checked_root(s: &str, home: &Path, stores: &[PathBuf]) -> Result<PathBuf, &'static str> {
-    if !Path::new(s).is_absolute() {
-        return Err("is not absolute");
-    }
-    let root = spelled(Path::new(s)).await.ok_or("does not exist")?;
-    if !root.is_dir() {
-        return Err("is not a folder");
-    }
-    let rel = root.strip_prefix(home).map_err(|_| "is not under the home folder")?;
-    let first = rel.components().next().ok_or("is the home folder")?;
-    if first.as_os_str().to_string_lossy().starts_with('.') {
-        return Err("is in a hidden folder of the home folder");
-    }
-    if stores.iter().any(|s| s.starts_with(&root)) {
-        return Err("holds an agent's store or acpmux's home");
-    }
-    Ok(root)
 }
 
 /// Whether a guarded move takes the bundle file `path`: `Some(true)` for an agent store file,
@@ -673,6 +720,10 @@ impl Hub {
         meta.cwd = guard.folder(&wanted).await.ok_or_else(|| {
             guard_error("cwd", format!("{wanted:?} is not a folder under the move's roots"))
         })?;
+        if guard.from_peer {
+            // Its root is this folder, kept as the client spelled it: the client reads it back.
+            meta.cwd = PathBuf::from(&wanted);
+        }
         {
             let cfg = self.config.read().await;
             let profile =
@@ -757,8 +808,13 @@ impl Hub {
             }
         }
         meta.additional_directories = super::additional_dirs::without_cwd(dirs, &meta.cwd);
-        if from["daemonId"].as_str().is_some_and(|key| self.mesh_target_only(key)) {
+        if guard.from_peer
+            || from["daemonId"].as_str().is_some_and(|key| self.mesh_target_only(key))
+        {
             super::mesh_target_only::settle_move(&mut meta);
+        } else if guard.control == Control::Web {
+            // Brought back from another machine: it asks already (above), and waits too.
+            super::mesh_target_only::hold_move(&mut meta);
         }
         // The person's own move keeps the chat's origin: one they started is still theirs here,
         // so its local prompts are owner prompts (the super-highway goal: a chat moves between

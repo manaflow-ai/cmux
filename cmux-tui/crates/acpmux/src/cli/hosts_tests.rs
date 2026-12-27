@@ -778,3 +778,23 @@ fn a_masked_unit_with_no_daemon_refuses_before_it_starts_one() {
         run.calls
     );
 }
+
+/// Another machine's script can print without end: it is stopped, not kept in memory.
+#[cfg(unix)]
+#[test]
+fn an_answer_past_the_limit_is_stopped() {
+    let run = |script: &str| {
+        let mut sh = Command::new("/bin/sh");
+        sh.args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        answer(sh.spawn().unwrap(), 100_000)
+    };
+    let out = run("head -c 99996 /dev/zero; echo why >&2; exit 3").unwrap();
+    assert_eq!((out.stdout.len(), out.stderr.as_slice()), (99_996, &b"why\n"[..]));
+    assert_eq!(out.status.code(), Some(3));
+    // The two count together.
+    let both = "head -c 60000 /dev/zero; head -c 60000 /dev/zero >&2";
+    for endless in ["yes", "yes >&2", "yes & yes >&2", both] {
+        let why = run(endless).expect_err(endless).to_string();
+        assert!(why.contains("more than 100000 bytes"), "{why}");
+    }
+}

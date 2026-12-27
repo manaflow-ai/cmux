@@ -17,6 +17,8 @@ pub(super) struct FolderOf<'a> {
     pub(super) remote: &'a RemoteDaemon,
     pub(super) args: &'a MoveArgs,
     pub(super) source: &'a Source,
+    /// Where another machine's files are put together (`session_move_private.rs`), when they are.
+    pub(super) private: Option<&'a Path>,
 }
 
 /// What one pass made: the move's record (`movedTo`), whether the folder there is the chat's
@@ -70,7 +72,7 @@ async fn make(
     before: Option<&Staged>,
     staging: bool,
 ) -> Result<Made> {
-    let FolderOf { cwd, home, target, remote, args, source } = *of;
+    let FolderOf { cwd, home, target, remote, args, source, private } = *of;
     let reading = std::time::Instant::now();
     let checkout = checkout_unless_named(cwd, args, source).await?;
     let mut folder = plan::plan_folder(
@@ -82,6 +84,12 @@ async fn make(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
+    // Another machine's word for the folder is not taken: its files go into a new one.
+    if let (Some(tree), Folder::Plain { cwd: at } | Folder::Bundle { top: at, .. }) =
+        (private, &mut folder)
+    {
+        *at = tree.to_string_lossy().into_owned();
+    }
     let mut record = json!({"host": target.name});
     let mut carry = None;
     let mut at = None;
@@ -89,6 +97,8 @@ async fn make(
     let mut packed: Option<Vec<u8>> = None;
     // The folder's files went (`packed` is moved into the unpack below).
     let mut packed_files = false;
+    // Some of the folder did not come (`files::Packed::Part`).
+    let mut partial = false;
     // The commit the target's folder is made at, whether the folder has uncommitted work, and
     // its checkout's top folder on the source.
     let mut base: Option<(String, bool, PathBuf)> = None;
@@ -182,8 +192,9 @@ async fn make(
                         move || files::pack_folder(ssh.as_deref(), &dir)
                     })
                     .await??;
+                    partial = matches!(read, files::Packed::Part(_));
                     match read {
-                        files::Packed::Files(bytes) => {
+                        files::Packed::Files(bytes) | files::Packed::Part(bytes) => {
                             record.set("filesCopied", json!(bytes.len()));
                             packed_files = true;
                             if let Some(Staged::Plain { there, .. }) = before {
@@ -197,7 +208,7 @@ async fn make(
                         }
                         // The named folder is the chat's folder there as it is: a move that named it
                         // never needed these files, so a folder too big to carry is only said.
-                        files::Packed::TooBig(n) if named => eprintln!(
+                        files::Packed::TooBig(n) if named => tell!(
                             "move: {} is {n} bytes packed, over the {} a move carries: its files stay here",
                             cwd.display(),
                             files::MAX_BYTES
@@ -367,6 +378,7 @@ async fn make(
             tokio::task::spawn_blocking({
                 let (host, folder) = (target.ssh.clone(), folder.clone());
                 let named = args.cwd.is_some();
+                let theirs = private.is_some();
                 let pin = at.as_ref().map(|(r, c, _)| (r.clone(), c.clone()));
                 move || {
                     if let Some(dir) = stale {
@@ -389,7 +401,7 @@ async fn make(
                         match updated {
                             Ok(there) => return Ok(there),
                             // The folder made ahead stays as it is; the chat gets a fresh one.
-                            Err(e) => eprintln!("move: {e:#}; making its folder again"),
+                            Err(e) => tell!("move: {e:#}; making its folder again"),
                         }
                     }
                     match (&folder, bundle) {
@@ -400,7 +412,7 @@ async fn make(
                             files::unpack_folder(&host, cwd, packed.as_deref().unwrap_or_default())
                         }
                         (Folder::Bundle { top, branch, subdir, .. }, Some((commit, bytes))) => {
-                            unbundle_folder(&host, top, branch, subdir, &commit, &bytes)
+                            unbundle_folder(&host, top, branch, subdir, &commit, &bytes, theirs)
                         }
                         _ => prepare_folder(
                             &host,
@@ -431,8 +443,12 @@ async fn make(
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
         tokio::task::spawn_blocking({
-            let (host, there) = (target.ssh.clone(), there.clone());
-            move || apply_carry(&host, &there, &carry)
+            // git runs in the top folder of another machine's files, whose repository was made
+            // here: a folder below it can look like one of its own.
+            let at = private.map_or_else(|| there.clone(), |tree| tree.display().to_string());
+            let host = target.ssh.clone();
+            let theirs = private.is_some();
+            move || apply_carry(&host, &at, &carry, theirs)
         })
         .await??;
         if let Some(o) = outcome.as_mut() {
@@ -443,7 +459,8 @@ async fn make(
         o.cwd = Some(there.clone());
     }
     record.set("cwd", json!(there));
-    let same = plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carries_changes());
+    let same = !partial
+        && plan::same_folder(&folder, args.cwd.is_some(), packed_files, args.carries_changes());
     Ok(Made { record, same, staged: from.map(|made| made.at(there)) })
 }
 

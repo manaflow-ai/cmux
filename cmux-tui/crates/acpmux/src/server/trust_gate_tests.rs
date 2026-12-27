@@ -34,3 +34,27 @@ fn a_restricted_chat_passes_only_dont_trust() {
     assert!(is_pending(&pending));
     assert!(restricted_passes(refusal("trust.peer_unsupported")).is_err());
 }
+
+/// A chat that already works in its folder is not held by an open question, but by a record that
+/// cannot be read: it can hold Don't trust.
+#[tokio::test]
+async fn a_damaged_record_holds_a_chat_that_already_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::trust::Paths {
+        claude_json: dir.path().join("claude.json"),
+        codex_config: dir.path().join("config.toml"),
+        record: dir.path().join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    };
+    let answered = async || {
+        let cwd = dir.path().to_string_lossy().into_owned();
+        folder_answered(paths.clone(), cwd, "claude".into(), false).await
+    };
+    pending_passes(answered().await).expect("no answer yet");
+    std::fs::write(&paths.record, "{").unwrap();
+    let held = pending_passes(answered().await).expect_err("the record is damaged");
+    assert!(is_pending(&held), "the app draws its question");
+    assert!(held.message.contains("is damaged"), "it says why: {}", held.message);
+}

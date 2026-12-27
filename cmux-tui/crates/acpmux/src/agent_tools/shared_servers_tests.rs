@@ -29,8 +29,13 @@ impl World {
     }
 
     fn shared(&self, share: &Share) -> Map<String, Value> {
+        self.shared_from(share, |_| true)
+    }
+
+    /// The same for a launch that loads only the setting sources `loads` says.
+    fn shared_from(&self, share: &Share, loads: impl Fn(&str) -> bool) -> Map<String, Value> {
         let taken = BTreeSet::from(["cmux".to_owned()]);
-        claude_with(&self.claude, share, &BTreeMap::new(), &self.chat, &taken, |_, spec| {
+        claude_with(&self.claude, share, &BTreeMap::new(), &self.chat, &taken, loads, |_, spec| {
             Some(serde_json::to_value(spec).unwrap())
         })
     }
@@ -90,6 +95,12 @@ fn claude_shares_user_local_and_project_servers_by_their_precedence() {
     let only = w.shared(&Share::Names(BTreeSet::from(["proj".to_owned()])));
     assert_eq!(only.keys().collect::<Vec<_>>(), ["proj"]);
     assert!(w.shared(&Share::None).is_empty());
+    // A launch that loads only the person's settings gets none of the folder's servers, and the
+    // person's own of the same name.
+    let user = w.shared_from(&Share::All, |source| source == "user");
+    assert_eq!(user.keys().collect::<Vec<_>>(), ["fs", "proj"]);
+    assert_eq!(user["fs"]["args"], json!(["-y", "fs-user"]));
+    assert_eq!(user["proj"]["command"], "user-proj");
 }
 
 #[test]

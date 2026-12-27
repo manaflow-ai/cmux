@@ -94,12 +94,50 @@ pub(crate) fn unsupported(harness: &str) -> RpcError {
     .with_data(json!({"reason": "restricted.unsupported", "harness": harness}))
 }
 
-/// The Claude Code args a restricted chat's every start gets; none for any other chat.
-pub(crate) fn claude_args(meta: &crate::store::SessionMeta) -> Vec<String> {
-    if !meta.restricted {
-        return Vec::new();
+/// The Claude Code args a restricted chat's every start gets, and any chat's in a folder answered
+/// Don't trust (`untrusted`): Claude Code under `-p` asks nothing before it runs what a folder
+/// ships, and the trust gate stops only the app's prompts. None for any other chat.
+///
+/// `--setting-sources user` alone keeps the folder's settings, hooks and `.mcp.json` servers off
+/// and loads the person's settings, hooks and MCP servers (measured on Claude Code 2.1.358, with
+/// a server and a hook of each kind). A server the person added for that one folder (local
+/// scope) stays off: its source is also the folder's `.claude/settings.local.json`.
+pub(crate) fn claude_args(meta: &crate::store::SessionMeta, untrusted: bool) -> Vec<String> {
+    let args: &[&str] = match (meta.restricted, untrusted) {
+        (true, _) => &["--setting-sources", "user", "--strict-mcp-config"],
+        (false, true) => &["--setting-sources", "user"],
+        (false, false) => &[],
+    };
+    args.iter().map(|&arg| arg.to_owned()).collect()
+}
+
+impl Hub {
+    /// Whether acpmux's own record answers Don't trust for the folder of `meta`'s chat: the
+    /// person's answer, or a move's for a folder that came from another machine
+    /// (`cli/run/session_move_private.rs`).
+    pub(super) async fn folder_untrusted(&self, meta: &crate::store::SessionMeta) -> bool {
+        let Some(paths) = self.trust_gate() else { return false };
+        let cwd = meta.cwd.to_string_lossy().into_owned();
+        tokio::task::spawn_blocking(move || crate::trust::untrusted(&paths, &cwd))
+            .await
+            .unwrap_or(true)
     }
-    ["--setting-sources", "user", "--strict-mcp-config"].map(str::to_owned).into()
+
+    /// The folder `cwd` was made here for a chat that came through the hub: it waits for the
+    /// person's trust like one that came over ssh, unless an answer covers it. The app answers for
+    /// a chat on another machine too (`acp.trust.set` with `peer`).
+    pub(super) async fn hold_moved_folder(&self, cwd: &str) -> Result<(), RpcError> {
+        let Some(paths) = self.trust_gate() else { return Ok(()) };
+        let cwd = cwd.to_owned();
+        tokio::task::spawn_blocking(move || crate::trust::hold_new(&paths, &cwd))
+            .await
+            .map_err(|e| RpcError::internal(format!("move: trust: {e}")))?
+            .map_err(|e| match e {
+                crate::trust::Failure::Invalid(why) | crate::trust::Failure::Record(why) => {
+                    RpcError::internal(format!("move: trust: {why}"))
+                }
+            })
+    }
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

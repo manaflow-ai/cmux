@@ -91,3 +91,36 @@ fn a_checkouts_changes_and_commits_no_remote_holds_are_counted() {
     assert_eq!(f.changed, Some(1));
     assert_eq!(f.unpushed, Some(1), "the one commit is on no remote-tracking ref");
 }
+
+/// Nobody may have answered for the folder yet, and a setting can name a program in it.
+#[cfg(unix)]
+#[test]
+fn counting_a_checkouts_changes_starts_no_program_of_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| super::super::wip_ref::git(dir.path(), None, args).unwrap();
+    git(&["init", "-q"]);
+    let hooks = dir.path().join(".githooks");
+    std::fs::create_dir(&hooks).unwrap();
+    for name in ["post-index-change", "monitor"] {
+        let at = hooks.join(name);
+        std::fs::write(&at, "#!/bin/sh\necho \"$0\" >>.git/ran\n").unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    git(&["config", "core.hooksPath", ".githooks"]);
+    git(&["config", "core.fsmonitor", ".githooks/monitor"]);
+    // The same text at another time: git writes its index again.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().append(true).open(hooks.join("monitor")).unwrap();
+    file.set_modified(old).unwrap();
+    let index = std::fs::read(dir.path().join(".git/index")).unwrap();
+    assert_eq!(files_of(dir.path()).changed, Some(0));
+    // git 2.54 and later start hooks that settings name when they write it, whatever the folder of
+    // the hooks is.
+    let after = std::fs::read(dir.path().join(".git/index")).unwrap();
+    assert!(index == after, "the index was written again");
+    let ran = std::fs::read_to_string(dir.path().join(".git/ran")).unwrap_or_default();
+    assert_eq!(ran, "");
+}
