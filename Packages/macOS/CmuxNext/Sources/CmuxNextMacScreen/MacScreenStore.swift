@@ -100,11 +100,12 @@ public final class MacScreenStore {
             ?? URL(filePath: NSTemporaryDirectory())
         let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
         let service = "\(bundle).mac-screen"
-        return MacScreenStore(file: support.appending(path: bundle).appending(path: "mac-screen.json"), removeLinkPairings: {
-            _ = loginKeychain.withoutUI {
-                SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
-            }
-        })
+        return MacScreenStore(file: support.appending(path: bundle).appending(path: "mac-screen.json"),
+                              removeLinkPairings: { Self.deleteLinkPairings(service, loginKeychain) })
+    }
+
+    private nonisolated static func deleteLinkPairings(_ service: String, _ loginKeychain: LoginKeychain) {
+        _ = loginKeychain.withoutUI { SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary) }
     }
 
     /// Reads the file off the main thread, once; later calls wait for the

@@ -9,6 +9,7 @@
 // What a call holds is read once per tool-call snapshot (`execView`, a WeakMap on the immutable
 // tool object), never per render or per streamed token; a title is that summary put into words.
 import type { StringKey, Translate } from "../i18n";
+import { createStringLru } from "./jsonParseCache";
 import type { AcpmuxActivity } from "../model";
 import type { McpCall, McpNames } from "./mcpCalls";
 import { losesNumbers } from "./toolResult";
@@ -20,9 +21,46 @@ type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const EXEC = "cmux_exec";
 const DOCS = "cmux_docs";
 
+const WS_CHAR_RE = /\s/;
+
+function isWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+  if (c < 160) return false;
+  return WS_CHAR_RE.test(text[index]!);
+}
+
+function isWordChar(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95;
+}
+
+function isLineTerminator(c: number): boolean {
+  return c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
+}
+
+function matchLowerAt(text: string, pos: number, word: string): boolean {
+  const wlen = word.length;
+  if (pos + wlen > text.length) return false;
+  for (let i = 0; i < wlen; i += 1) {
+    const c = text.charCodeAt(pos + i);
+    const lo = c >= 65 && c <= 90 ? c + 32 : c;
+    if (lo !== word.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 /// The cmux server's MCP name: Claude Code's `mcp__cmux__…`, Codex's `cmux.…`, and any harness
-/// that names it `cmux-next` or `cmux_app`.
-const CMUX_SERVER = /^cmux(?:[-_](?:next|app|dev))?$/i;
+/// that names it `cmux-next` or `cmux_app`. Matches /^cmux(?:[-_](?:next|app|dev))?$/i.
+function isCmuxServer(server: string): boolean {
+  const len = server.length;
+  if (len !== 4 && len !== 8 && len !== 9) return false;
+  if (!matchLowerAt(server, 0, "cmux")) return false;
+  if (len === 4) return true;
+  const sep = server.charCodeAt(4);
+  if (sep !== 45 && sep !== 95) return false;
+  if (len === 9) return matchLowerAt(server, 5, "next");
+  return matchLowerAt(server, 5, "app") || matchLowerAt(server, 5, "dev");
+}
 
 /// Tool families that are the cmux server's own (its daemon and app tools). Other families the
 /// server folds in (`cua_*`, `subsessions_*`, `secrets_*`, `forum_*`, `acpmux_*`) belong to other
@@ -102,30 +140,110 @@ const GENERIC: Record<string, "read" | "list" | "search" | "create" | "update" |
   remove: "delete",
 };
 
+function isNameSepAt(name: string, index: number): boolean {
+  const c = name.charCodeAt(index);
+  return c === 95 || c === 46 || c === 45 || isWsAt(name, index);
+}
+
+function firstWordOf(name: string): string {
+  const len = name.length;
+  let start = 0;
+  while (start < len && isNameSepAt(name, start)) start += 1;
+  if (start >= len) return "";
+  let end = start + 1;
+  while (end < len && !isNameSepAt(name, end)) end += 1;
+  return start === 0 && end === len ? name : name.slice(start, end);
+}
+
+function nameWords(name: string): string[] {
+  const words: string[] = [];
+  const len = name.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && isNameSepAt(name, i)) i += 1;
+    if (i >= len) break;
+    const start = i;
+    i += 1;
+    while (i < len && !isNameSepAt(name, i)) i += 1;
+    words.push(name.slice(start, i));
+  }
+  return words;
+}
+
+type GenericInfo = { action: (typeof GENERIC)[string]; noun: string } | null;
+const NAME_CACHE_GEN_LIMIT = 256;
+let genericCacheCurrent = new Map<string, GenericInfo>();
+let genericCachePrevious = new Map<string, GenericInfo>();
+let spokenCacheCurrent = new Map<string, string>();
+let spokenCachePrevious = new Map<string, string>();
+
 /// A tool name's words: `tab_create_terminal` is "tab create terminal".
-const nameWords = (name: string) => name.split(/[_.\-\s]+/).filter(Boolean);
-const spoken = (name: string) => nameWords(name).join(" ") || name;
+function spoken(name: string): string {
+  const cur = spokenCacheCurrent.get(name);
+  if (cur !== undefined) return cur;
+  const prev = spokenCachePrevious.get(name);
+  if (prev !== undefined) {
+    setSpokenCache(name, prev);
+    return prev;
+  }
+  const result = nameWords(name).join(" ") || name;
+  setSpokenCache(name, result);
+  return result;
+}
+
+function setSpokenCache(name: string, value: string): void {
+  if (spokenCacheCurrent.size >= NAME_CACHE_GEN_LIMIT) {
+    spokenCachePrevious = spokenCacheCurrent;
+    spokenCacheCurrent = new Map<string, string>();
+  }
+  spokenCacheCurrent.set(name, value);
+}
+
+function setGenericCache(name: string, value: GenericInfo): void {
+  if (genericCacheCurrent.size >= NAME_CACHE_GEN_LIMIT) {
+    genericCachePrevious = genericCacheCurrent;
+    genericCacheCurrent = new Map<string, GenericInfo>();
+  }
+  genericCacheCurrent.set(name, value);
+}
 
 /// Whether `call` is the cmux server's own: `cmux_exec`, `cmux_docs`, or one of its tools the
 /// transcript knows how to say.
 export function isCmuxCall(call: McpCall): boolean {
-  if (!CMUX_SERVER.test(call.server)) return false;
+  if (!isCmuxServer(call.server)) return false;
   if (call.tool === EXEC || call.tool === DOCS) return true;
-  return OWN_FAMILIES.has(nameWords(call.tool)[0] ?? "") && (call.tool in VERBS || genericOf(call.tool) !== undefined);
+  return OWN_FAMILIES.has(firstWordOf(call.tool)) && (call.tool in VERBS || genericOf(call.tool) !== undefined);
 }
 
 /// Whether `call` runs a cmux script, which draws its own row even beside another script.
 export function isCmuxExec(call: McpCall): boolean {
-  return CMUX_SERVER.test(call.server) && call.tool === EXEC;
+  return isCmuxServer(call.server) && call.tool === EXEC;
 }
 
 function genericOf(name: string): { action: (typeof GENERIC)[string]; noun: string } | undefined {
+  const cur = genericCacheCurrent.get(name);
+  if (cur !== undefined) return cur ?? undefined;
+  const prev = genericCachePrevious.get(name);
+  if (prev !== undefined) {
+    setGenericCache(name, prev);
+    return prev ?? undefined;
+  }
   const words = nameWords(name);
+  let found: GenericInfo = null;
   for (let at = words.length - 1; at > 0; at--) {
     const action = GENERIC[words[at]!];
-    if (action) return { action, noun: [...words.slice(0, at), ...words.slice(at + 1)].join(" ") };
+    if (action) {
+      let noun = "";
+      for (let i = 0; i < words.length; i += 1) {
+        if (i === at) continue;
+        noun = noun ? `${noun} ${words[i]!}` : words[i]!;
+      }
+      found = { action, noun };
+      break;
+    }
   }
-  return undefined;
+  setGenericCache(name, found);
+  return found ?? undefined;
 }
 
 /// One record of a script's `call_log` (code_mode.rs `exec`): the tool it called and how it went.
@@ -164,11 +282,65 @@ const viewCache = new WeakMap<Tool, ExecView>();
 /// below it, code_mode.rs `fit`).
 const MAX_ANSWER_CHARS = 1_000_000;
 
-/// The call's script and answer. `args` is the call's arguments (mcpCalls.ts `mcpCall`).
-const DOCS_QUERY_RE = /cmux\.docs\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.){1,80})\1/g;
-const DOCS_CALL_RE = /\bcmux\.docs\s*\(/;
-const SCRIPT_CALLS_RE =
-  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+/// Zero-regex scan for `\bcmux\.docs\s*\(` and `/cmux\.docs\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.){1,80})\1/g`.
+function scanDocs(source: string): { docs: boolean; docsQuery?: string } {
+  const len = source.length;
+  let pos = source.indexOf("cmux.docs");
+  if (pos < 0) return { docs: false };
+  let docs = false;
+  let only: string | undefined;
+  let multiple = false;
+  while (pos >= 0) {
+    const after = pos + 9;
+    // Check DOCS_CALL_RE: /\bcmux\.docs\s*\(/
+    if (!docs && (pos === 0 || !isWordChar(source.charCodeAt(pos - 1)))) {
+      let k = after;
+      while (k < len && isWsAt(source, k)) k += 1;
+      if (k < len && source.charCodeAt(k) === 40) docs = true;
+    }
+    // Check DOCS_QUERY_RE: /cmux\.docs\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.){1,80})\1/g
+    if (!multiple && after < len && source.charCodeAt(after) === 40) {
+      let k = after + 1;
+      while (k < len && isWsAt(source, k)) k += 1;
+      if (k < len) {
+        const quote = source.charCodeAt(k);
+        if (quote === 34 || quote === 39 || quote === 96) {
+          const qStart = k + 1;
+          let j = qStart;
+          let items = 0;
+          let matched = false;
+          while (j < len && items < 80) {
+            const c = source.charCodeAt(j);
+            if (c === quote) {
+              matched = items >= 1;
+              break;
+            }
+            if (c === 92) {
+              if (j + 1 >= len || isLineTerminator(source.charCodeAt(j + 1))) break;
+              j += 2;
+              items += 1;
+            } else if (c === 10) {
+              break;
+            } else {
+              j += 1;
+              items += 1;
+            }
+          }
+          if (!matched && items === 80 && j < len && source.charCodeAt(j) === quote) matched = true;
+          if (matched) {
+            const q = source.slice(qStart, j);
+            if (only === undefined) only = q;
+            else if (only !== q) multiple = true;
+            pos = source.indexOf("cmux.docs", j + 1);
+            continue;
+          }
+        }
+      }
+    }
+    pos = source.indexOf("cmux.docs", after);
+  }
+  return only !== undefined && !multiple ? { docs, docsQuery: only } : { docs };
+}
 
 export function execView(tool: Tool, args: unknown): ExecView {
   const cached = viewCache.get(tool);
@@ -176,23 +348,7 @@ export function execView(tool: Tool, args: unknown): ExecView {
   const script = isRecord(args) && typeof args.script === "string" ? args.script : undefined;
   const source = script ?? "";
   const answer = !isRunningTool(tool) && tool.output ? readAnswer(tool.output) : undefined;
-  let docs = false;
-  let docsQuery: string | undefined;
-  if (source.includes("cmux.docs")) {
-    docs = DOCS_CALL_RE.test(source);
-    let only: string | undefined;
-    let multiple = false;
-    DOCS_QUERY_RE.lastIndex = 0;
-    for (let m = DOCS_QUERY_RE.exec(source); m !== null; m = DOCS_QUERY_RE.exec(source)) {
-      const q = m[2]!;
-      if (only === undefined) only = q;
-      else if (only !== q) {
-        multiple = true;
-        break;
-      }
-    }
-    if (only !== undefined && !multiple) docsQuery = only;
-  }
+  const { docs, docsQuery } = scanDocs(source);
   const view: ExecView = {
     ...(script !== undefined && { script }),
     scriptCalls: scriptCalls(source),
@@ -207,6 +363,9 @@ export function execView(tool: Tool, args: unknown): ExecView {
 }
 
 const isRunningTool = (tool: Tool) => tool.status === "pending" || tool.status === "in_progress";
+
+const SCRIPT_CALLS_RE =
+  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
 
 /// The tools a script's source calls, in order, each once: `cmux.call("name", …)`,
 /// `cmux.<name>(…)`, and `cu.<name>(…)` (the Computer Use prelude namespace, normalized to
@@ -241,7 +400,8 @@ export function readAnswer(output: string): ExecView["answer"] {
   if (layers.exact && losesNumbers(output)) layers.exact = false;
   const records = Array.isArray(found.call_log) ? found.call_log : [];
   const callLog: ExecCall[] = [];
-  for (const record of records) {
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
     if (!isRecord(record) || typeof record.name !== "string") continue;
     callLog.push({
       name: record.name,
@@ -250,7 +410,13 @@ export function readAnswer(output: string): ExecView["answer"] {
       ...(isRecord(record.shown) && { shown: record.shown }),
     });
   }
-  const logs = Array.isArray(found.logs) ? found.logs.filter((line): line is string => typeof line === "string") : [];
+  const logs: string[] = [];
+  if (Array.isArray(found.logs)) {
+    for (let i = 0; i < found.logs.length; i += 1) {
+      const line = found.logs[i];
+      if (typeof line === "string") logs.push(line);
+    }
+  }
   return {
     calls: typeof found.calls === "number" && Number.isFinite(found.calls) ? found.calls : callLog.length,
     callLog,
@@ -263,18 +429,28 @@ export function readAnswer(output: string): ExecView["answer"] {
   };
 }
 
+function startsWithBrace(value: string): boolean {
+  const len = value.length;
+  let i = 0;
+  while (i < len && isWsAt(value, i)) i += 1;
+  return i < len && value.charCodeAt(i) === 123;
+}
+
+const ANSWER_KEYS = ["structuredContent", "content", "text", "output", "result"] as const;
+
 function findAnswer(value: unknown, depth: number, layers: { exact: boolean }): Record<string, unknown> | undefined {
   if (depth > 5) return undefined;
   if (typeof value === "string") {
-    if (!/^\s*\{/.test(value)) return undefined;
+    if (!startsWithBrace(value)) return undefined;
     const parsed = parse(value);
     const found = findAnswer(parsed, depth + 1, layers);
     if (found && losesNumbers(value)) layers.exact = false;
     return found;
   }
   if (Array.isArray(value)) {
-    for (const entry of value.slice(0, 8)) {
-      const found = findAnswer(entry, depth + 1, layers);
+    const limit = Math.min(value.length, 8);
+    for (let i = 0; i < limit; i += 1) {
+      const found = findAnswer(value[i], depth + 1, layers);
       if (found) return found;
     }
     return undefined;
@@ -283,7 +459,8 @@ function findAnswer(value: unknown, depth: number, layers: { exact: boolean }): 
   if (Array.isArray(value.call_log) || (typeof value.calls === "number" && ("result" in value || "error" in value)))
     return value;
   // The MCP result: its structured content first (the answer itself), then its blocks' text.
-  for (const key of ["structuredContent", "content", "text", "output", "result"]) {
+  for (let i = 0; i < ANSWER_KEYS.length; i += 1) {
+    const key = ANSWER_KEYS[i]!;
     if (!(key in value)) continue;
     const found = findAnswer(value[key], depth + 1, layers);
     if (found) return found;
@@ -291,11 +468,99 @@ function findAnswer(value: unknown, depth: number, layers: { exact: boolean }): 
   return undefined;
 }
 
+function isHexChar(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+}
+
+function isCrockfordChar(c: number): boolean {
+  if (c >= 48 && c <= 57) return true;
+  const up = c >= 97 && c <= 122 ? c - 32 : c;
+  return up >= 65 && up <= 90 && up !== 73 && up !== 76 && up !== 79 && up !== 85;
+}
+
 /// A selector the server resolves (`current`, `focused`) or a public id, never a name to show.
-const NOT_A_NAME = /^(?:current|focused|ws_[\w-]+|[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9A-HJKMNP-TV-Z]{26})$/i;
-const WORKSPACE_PROP_RE = /\bworkspace\s*:\s*(["'`])([^"'`\n\\]{1,80})\1/g;
-const WORKSPACE_LIST_RE = /\bworkspace_list\b/;
-const TITLE_EQ_RE = /\.(?:title|name)\s*===?\s*(["'`])([^"'`\n\\]{1,80})\1/g;
+/// Matches /^(?:current|focused|ws_[\w-]+|[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9A-HJKMNP-TV-Z]{26})$/i.
+function isNotAName(value: string): boolean {
+  const len = value.length;
+  if (len === 7 && (matchLowerAt(value, 0, "current") || matchLowerAt(value, 0, "focused"))) return true;
+  if (len >= 4 && matchLowerAt(value, 0, "ws_")) {
+    for (let i = 3; i < len; i += 1) {
+      const c = value.charCodeAt(i);
+      if (!isWordChar(c) && c !== 45) return false;
+    }
+    return true;
+  }
+  if (len >= 36 && value.charCodeAt(8) === 45) {
+    let ok = true;
+    for (let i = 0; i < 8; i += 1) {
+      if (!isHexChar(value.charCodeAt(i))) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      for (let i = 9; i < len; i += 1) {
+        const c = value.charCodeAt(i);
+        if (!isHexChar(c) && c !== 45) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return true;
+    }
+  }
+  if (len === 26) {
+    for (let i = 0; i < 26; i += 1) {
+      if (!isCrockfordChar(value.charCodeAt(i))) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// Reads `(["'`])([^"'`\n\\]{1,80})\1` starting at `pos`. Returns `{ value, end }` or undefined.
+function readSimpleQuoted(source: string, pos: number, len: number): { value: string; end: number } | undefined {
+  if (pos >= len) return undefined;
+  const quote = source.charCodeAt(pos);
+  if (quote !== 34 && quote !== 39 && quote !== 96) return undefined;
+  const start = pos + 1;
+  const maxEnd = Math.min(len, start + 80);
+  let j = start;
+  while (j < maxEnd) {
+    const c = source.charCodeAt(j);
+    if (c === quote) {
+      return j > start ? { value: source.slice(start, j), end: j + 1 } : undefined;
+    }
+    if (c === 34 || c === 39 || c === 96 || c === 10 || c === 92) return undefined;
+    j += 1;
+  }
+  if (j < len && source.charCodeAt(j) === quote) {
+    return { value: source.slice(start, j), end: j + 1 };
+  }
+  return undefined;
+}
+
+function scanEqQuoted(source: string, needle: string, add: (value: unknown) => void): void {
+  const len = source.length;
+  const nlen = needle.length;
+  let pos = source.indexOf(needle);
+  while (pos >= 0) {
+    let k = pos + nlen;
+    while (k < len && isWsAt(source, k)) k += 1;
+    if (k + 1 < len && source.charCodeAt(k) === 61 && source.charCodeAt(k + 1) === 61) {
+      k += 2;
+      if (k < len && source.charCodeAt(k) === 61) k += 1;
+      while (k < len && isWsAt(source, k)) k += 1;
+      const q = readSimpleQuoted(source, k, len);
+      if (q) {
+        add(q.value);
+        pos = source.indexOf(needle, q.end);
+        continue;
+      }
+    }
+    pos = source.indexOf(needle, pos + nlen);
+  }
+}
 
 /// The one workspace a script names: a `workspace: "Leads"` argument, the title it looks a
 /// workspace up by (`w.title === "Leads"`), or a workspace its result names. Nil when it names
@@ -305,21 +570,48 @@ function workspaceName(source: string, result: unknown): string | undefined {
   const add = (value: unknown) => {
     if (typeof value !== "string") return;
     const name = value.trim();
-    if (name && name.length <= 80 && !NOT_A_NAME.test(name) && !name.includes("${")) names.add(name);
+    if (name && name.length <= 80 && !isNotAName(name) && !name.includes("${")) names.add(name);
   };
-  if (source.includes("workspace")) {
-    WORKSPACE_PROP_RE.lastIndex = 0;
-    for (let match = WORKSPACE_PROP_RE.exec(source); match !== null; match = WORKSPACE_PROP_RE.exec(source)) {
-      add(match[2]);
-    }
-    if (WORKSPACE_LIST_RE.test(source) && (source.includes(".title") || source.includes(".name"))) {
-      TITLE_EQ_RE.lastIndex = 0;
-      for (let match = TITLE_EQ_RE.exec(source); match !== null; match = TITLE_EQ_RE.exec(source)) {
-        add(match[2]);
+  let pos = source.indexOf("workspace");
+  if (pos >= 0) {
+    const len = source.length;
+    let hasWorkspaceList = false;
+    while (pos >= 0) {
+      const beforeOk = pos === 0 || !isWordChar(source.charCodeAt(pos - 1));
+      if (beforeOk) {
+        // Check `\bworkspace_list\b`
+        if (
+          !hasWorkspaceList &&
+          pos + 14 <= len &&
+          source.startsWith("workspace_list", pos) &&
+          (pos + 14 >= len || !isWordChar(source.charCodeAt(pos + 14)))
+        ) {
+          hasWorkspaceList = true;
+        }
+        // Check `\bworkspace\s*:\s*(["'`])([^"'`\n\\]{1,80})\1`
+        let k = pos + 9;
+        if (k >= len || !isWordChar(source.charCodeAt(k))) {
+          while (k < len && isWsAt(source, k)) k += 1;
+          if (k < len && source.charCodeAt(k) === 58) {
+            k += 1;
+            while (k < len && isWsAt(source, k)) k += 1;
+            const q = readSimpleQuoted(source, k, len);
+            if (q) {
+              add(q.value);
+              pos = source.indexOf("workspace", q.end);
+              continue;
+            }
+          }
+        }
       }
+      pos = source.indexOf("workspace", pos + 9);
+    }
+    if (hasWorkspaceList) {
+      scanEqQuoted(source, ".title", add);
+      scanEqQuoted(source, ".name", add);
     }
   }
-  if (!names.size && isRecord(result)) {
+  if (isRecord(result)) {
     for (const key of ["workspace", "workspace_title", "workspaceTitle", "workspace_name", "workspaceName"]) {
       const value = result[key];
       add(isRecord(value) ? (value.title ?? value.name) : value);
@@ -334,7 +626,8 @@ function argWorkspace(args: unknown, names: McpNames): string | undefined {
   const value = args.workspace ?? args.workspace_id;
   if (typeof value !== "string") return undefined;
   if (names.has(value)) return names.get(value);
-  return NOT_A_NAME.test(value.trim()) ? undefined : value.trim();
+  const trimmed = value.trim();
+  return isNotAName(trimmed) ? undefined : trimmed;
 }
 
 /// One step of a title: the verb entry (or a generic name), how many times it ran.
@@ -344,7 +637,8 @@ type Step = { name: string; count: number; verb?: Verb };
 /// counts only when none of its kind went through.
 function finishedSteps(callLog: readonly ExecCall[]): Step[] {
   const steps = new Map<Verb | string, Step & { ok: number }>();
-  for (const call of callLog) {
+  for (let i = 0; i < callLog.length; i += 1) {
+    const call = callLog[i]!;
     const entry = VERBS[call.name];
     const key = entry ?? call.name;
     let step = steps.get(key);
@@ -355,18 +649,34 @@ function finishedSteps(callLog: readonly ExecCall[]): Step[] {
     step.count += 1;
     if (call.ok) step.ok += 1;
   }
-  return [...steps.values()].map(({ ok, ...step }) => ({ ...step, count: ok || step.count }));
+  const out: Step[] = [];
+  for (const s of steps.values()) {
+    out.push({ name: s.name, count: s.ok || s.count, ...(s.verb && { verb: s.verb }) });
+  }
+  return out;
 }
 
 /// A change outranks a lookup; among changes the one done most times; then the first.
 function mainStep(steps: readonly Step[]): { main: Step; others: number } | undefined {
-  const known = steps.filter((step) => step.verb || genericOf(step.name));
-  if (!known.length) return undefined;
-  const changes = known.filter((step) => step.verb?.change ?? isGenericChange(step.name));
-  const pool = changes.length ? changes : known;
-  let main = pool[0]!;
-  for (const step of pool) if (step.count > main.count) main = step;
-  return { main, others: pool.length - 1 };
+  let bestChange: Step | undefined;
+  let changeCount = 0;
+  let bestAny: Step | undefined;
+  let knownCount = 0;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    const known = step.verb !== undefined || genericOf(step.name) !== undefined;
+    if (!known) continue;
+    knownCount += 1;
+    if (!bestAny || step.count > bestAny.count) bestAny = step;
+    const isChange = step.verb ? step.verb.change : isGenericChange(step.name);
+    if (isChange) {
+      changeCount += 1;
+      if (!bestChange || step.count > bestChange.count) bestChange = step;
+    }
+  }
+  if (knownCount === 0) return undefined;
+  if (bestChange) return { main: bestChange, others: changeCount - 1 };
+  return { main: bestAny!, others: knownCount - 1 };
 }
 
 const isGenericChange = (name: string) => {
@@ -391,8 +701,23 @@ function withOthers(t: Translate, line: string, others: number): string {
   return others > 0 ? t("tools.cmux.andMore", { action: line, n: others }) : line;
 }
 
+const execTitleCache = new WeakMap<ExecView, Map<Translate, { running?: string; done?: string }>>();
+
 /// A `cmux_exec` call's title.
 export function execTitle(t: Translate, view: ExecView, running: boolean): string {
+  let byLang = execTitleCache.get(view);
+  let entry = byLang?.get(t);
+  const cached = running ? entry?.running : entry?.done;
+  if (cached !== undefined) return cached;
+  const computed = computeExecTitle(t, view, running);
+  if (!byLang) execTitleCache.set(view, (byLang = new Map()));
+  if (!entry) byLang.set(t, (entry = {}));
+  if (running) entry.running = computed;
+  else entry.done = computed;
+  return computed;
+}
+
+function computeExecTitle(t: Translate, view: ExecView, running: boolean): string {
   const answer = view.answer;
   if (!running && answer) {
     // The server keeps only the first calls of a long script (`call_log_truncated`): a count from a
@@ -419,12 +744,15 @@ export function execTitle(t: Translate, view: ExecView, running: boolean): strin
 /// Script names that share a verb entry, as one step.
 function dedupeSteps(steps: Step[]): Step[] {
   const seen = new Set<Verb | string>();
-  return steps.filter((step) => {
+  const out: Step[] = [];
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
     const key = step.verb ?? step.name;
-    if (seen.has(key)) return false;
+    if (seen.has(key)) continue;
     seen.add(key);
-    return true;
-  });
+    out.push(step);
+  }
+  return out;
 }
 
 function docsLine(t: Translate, query: string | undefined, running: boolean): string {
@@ -476,6 +804,8 @@ export function cmuxTitle(
   return title;
 }
 
+const parsedExecJsonCache = createStringLru<unknown>(256);
+
 function parse(text: string): unknown {
   let i = 0;
   const len = text.length;
@@ -498,11 +828,13 @@ function parse(text: string): unknown {
   ) {
     return undefined;
   }
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
+  return parsedExecJsonCache.getOrCompute(text, (raw) => {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -510,21 +842,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /// What an opened `cmux_exec` row draws, in order (McpCallRows.tsx `CmuxExecDetails`); Find in
-/// Chat reads the same text (chatFind.ts).
+/// Chat reads the same pieces (`execText`).
 export type ExecParts = {
   script?: string;
-  /// Each tool it called, once, with how many times and how many of those failed.
   calls: { name: string; count: number; failed: number }[];
   result?: TreeLine[];
   error?: TreeLine[];
   logs?: string;
-  /// Whether the response is shown as it came instead (no answer to read, or one with a number
-  /// a double would round).
+  /// True when the response could not be read as an exact answer (an error text, a cut response,
+  /// or one with a 64-bit id a double would round): the opened row shows the raw response instead.
   rawResponse: boolean;
 };
 
 const partsCache = new WeakMap<ExecView, ExecParts>();
 
+/// The pieces of an opened `cmux_exec` row, read once per `ExecView`. `clean` drops what a host
+/// injected into text (`mcpCalls.ts` `cleanText`).
 export function execParts(view: ExecView, clean: (text: string) => string): ExecParts {
   const cached = partsCache.get(view);
   if (cached) return cached;

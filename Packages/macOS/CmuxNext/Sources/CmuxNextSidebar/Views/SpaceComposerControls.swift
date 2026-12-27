@@ -6,7 +6,7 @@ import CmuxNextDesign
 final class SpaceComposerRow: NSView {
     var onPress: ((SpaceComposerRow) -> Void)?
     /// No fill at rest (the name row's icon slot, inside the row's own fill).
-    var restsClear = false { didSet { needsDisplay = true } }
+    var restsClear = false { didSet { if restsClear != oldValue { needsDisplay = true } } }
     private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
     private var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?

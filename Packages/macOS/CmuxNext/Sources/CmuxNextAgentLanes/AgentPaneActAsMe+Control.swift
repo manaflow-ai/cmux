@@ -1,7 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import CmuxNextAgentPane
 public import CmuxNextControl
-import CmuxNextSettings
+import CmuxNextPageContract
 
 extension AgentPaneActAsMe {
     /// `debug.act_as_me {action}` (DEBUG and bench builds), for captures of the consent card: `ask` shows it as an

@@ -284,9 +284,7 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
     public var items: [String: SidebarDocItem] = [:]
 
     public init(revision: UInt64 = 0, sections: [String: SidebarDocSection] = [:], items: [String: SidebarDocItem] = [:]) {
-        self.revision = revision
-        self.sections = sections
-        self.items = items
+        (self.revision, self.sections, self.items) = (revision, sections, items)
     }
 
     /// The item that places `ref`, or nil.
@@ -308,6 +306,8 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
     public init(document data: Data) throws {
         let wire = try JSONCoders.decode(SidebarDocWire.Document.self, from: data)
         revision = wire.revision.value ?? 0
+        sections.reserveCapacity(wire.sections.count)
+        items.reserveCapacity(wire.items.count)
         for section in wire.sections.compactMap(\.value) { sections[section.id] = section.record }
         for item in wire.items.compactMap(\.value) { items[item.id] = item.record }
     }

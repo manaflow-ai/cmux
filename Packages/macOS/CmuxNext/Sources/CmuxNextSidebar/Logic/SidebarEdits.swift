@@ -175,6 +175,11 @@ public nonisolated enum SidebarEdits {
         }
     }
 
+    /// Whether `section` lists `ws` loose already, whatever its machine (a `cmux ssh` workspace among this Mac's rows): it reorders there.
+    static func listsLoose(_ ws: SidebarWorkspace, in section: SidebarSection) -> Bool {
+        section.nodes.contains { $0.id == .workspace(ws.id) }
+    }
+
     /// Whether a drag's look may show rows in a group of `section`: a machine's groups, and a document section's (a
     /// pinned group is a group of the Pinned section, a custom section lists its own). Favorites lists no group. The
     /// look refused every group outside a machine, so a row held in a pinned group, or over one, opened no gap
@@ -197,7 +202,7 @@ public nonisolated enum SidebarEdits {
         let ordered = treeOrder(ids, in: sections)
         guard !ordered.isEmpty else { return false }
         let moving = ordered.compactMap { workspace($0, in: sections) }
-        guard moving.allSatisfy({ canPlace($0, in: sections[s]) }) else { return false }
+        guard moving.allSatisfy({ canPlace($0, in: sections[s]) || position.group == nil && listsLoose($0, in: sections[s]) }) else { return false }
         if let group = position.group {
             guard sections[s].nodes.contains(where: { $0.id == .group(group) }) else { return false }
         }
