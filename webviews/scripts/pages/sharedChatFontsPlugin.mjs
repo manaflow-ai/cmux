@@ -6,7 +6,7 @@
 // APFS blocks) of identical `.woff2` bytes.
 //
 // Rewrite `chatFonts/faces.ts` per-face dynamic `.woff2` imports during the pages bundle build to
-// resolve directly to `"/chat-font/<Name>.woff2"`, which `SettingsChatFonts` serves from the
+// resolve directly to `"/chat-font/<Name>.woff2"`, which `ChatFontChunkReader` serves from the
 // bundled `CmuxNextAgentPane` chunks under `cmux-page://cmux.settings/chat-font/<Name>.woff2`
 // (`PageCSP` already allows `font-src 'self' data:`). `chatFonts/faces.ts` itself stays untouched
 // so `agent-pane`, standalone `acpmux`, Vite dev, and `chat-font-faces-chunks.test.ts` keep their
@@ -18,7 +18,7 @@ const FACES_SUFFIX = `${path.sep}agent-session${path.sep}acpmux${path.sep}chatFo
 const WOFF2_IMPORT = /import\(\s*["']\.\/([A-Za-z0-9_-]+)\.woff2["']\s*\)/g;
 const MIN_EXPECTED_FACES = 8;
 
-/** Prefix served by `SettingsChatFonts` (`PageDescriptor.settings.dynamicPrefixes`). */
+/** Prefix served by `ChatFontChunkReader` (`PageDescriptor.settings.dynamicPrefixes`). */
 export const SHARED_CHAT_FONT_PREFIX = "/chat-font/";
 
 /**

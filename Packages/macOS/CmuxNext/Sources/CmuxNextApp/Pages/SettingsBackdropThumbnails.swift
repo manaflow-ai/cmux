@@ -19,18 +19,15 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
     private let userImages: BackdropUserImages?
     private let museum: MuseumArtSession?
     private let iconPNG: ((String) async -> Data?)?
-    private let chatFonts: SettingsChatFonts
     static let maxCacheEntries = 128
     private(set) var cache: [String: Data] = [:]
 
     init(choices: [BackdropSelection], currentChoices: (@MainActor () -> [BackdropSelection])? = nil,
-         userImages: BackdropUserImages?, museum: MuseumArtSession? = nil,
-         chatFonts: SettingsChatFonts = SettingsChatFonts(), iconPNG: ((String) async -> Data?)? = nil) {
+         userImages: BackdropUserImages?, museum: MuseumArtSession? = nil, iconPNG: ((String) async -> Data?)? = nil) {
         allowed = Set(choices.map(\.id))
         self.currentChoices = currentChoices
         self.userImages = userImages
         self.museum = museum
-        self.chatFonts = chatFonts
         self.iconPNG = iconPNG
     }
 
@@ -48,15 +45,6 @@ final class SettingsBackdropThumbnails: PageDynamicResourceSource {
             guard let data = await iconPNG?(icon) else { return nil }
             storeCache(key, data)
             return PageResource(data: data, mimeType: "image/png")
-        }
-        // Settings > Interface Font: serve bundled chat UI faces from CmuxNextAgentPane chunks.
-        if request.prefix == SettingsChatFonts.prefix, request.path.count == 1,
-           let name = request.path[0].removingPercentEncoding {
-            let key = SettingsChatFonts.prefix + "/" + name
-            if let data = cache[key] { return PageResource(data: data, mimeType: "font/woff2") }
-            guard let data = await chatFonts.woff2(named: name) else { return nil }
-            storeCache(key, data)
-            return PageResource(data: data, mimeType: "font/woff2")
         }
         // Settings > Menus: a row's SF Symbol (MenuSymbolImages); the category sidebar's, bold.
         if let weight = MenuSymbolImages.weight(prefix: request.prefix), request.path.count == 1, let name = request.path[0].removingPercentEncoding {
