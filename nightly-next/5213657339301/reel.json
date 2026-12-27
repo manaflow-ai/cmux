@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "build": "5213657339301",
+  "notes": "notes/5213657339301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90012,
+      "title": "perf(webviews): wave 45 — consolidate shared storage listeners, memoize lastPick storage reads, passive resize & cached narrow-viewport matchMedia",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90012/hv-86e9ae49e9e3-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90059,
+      "title": "perf(cmux-cloud-disk): zero-alloc health/chat/eviction parsing, stack widths & NumBuf formatting, and 17->0 panic-ratchet",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90082,
+      "title": "perf(webviews): park-aware App/Composer/TanStack/firstLoadWatch lifecycle and Markdown Shiki LRU",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90082/hv-0d0b0e0d81b6-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90005,
+      "title": "perf(cmux-next): cache CoreUI SF Symbols in ActionRegistry/TabSymbolCache/FileExplorerCell and fast-path TitlebarHistoryMenu",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90061,
+      "title": "perf(webviews): park-aware visibility wakes, cached Highlight RegExp, O(N) Set lookups, and skip-unchanged blockWrap writes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90061/hv-f56c17ade995-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90074,
+      "title": "perf(agent-icons): optimize generation and imports with exact simplify parity",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90084,
+      "title": "fix(media): make parallel polish outputs collision-safe and failure-complete",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90067,
+      "title": "perf(cmux-no-checkout): zero-DOM tree, O(|patterns|) files, iterative glob, projection syscalls, 20->0 panic-ratchet (Wave 80)",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90067/hv-689b31a16a68-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
