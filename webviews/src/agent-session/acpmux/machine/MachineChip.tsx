@@ -259,26 +259,28 @@ export function MachineChipView({
   const wordKey = STATE_WORDS[state];
   const word = wordKey ? t(wordKey) : undefined;
   const thisMac = shownMachineName(localName) ?? t("place.thisMac");
-  // The person's devices by name: this Mac (Bring Back) first, then each other non-local device.
+  // The person's devices by name: Move to Local first when running remotely, then each other non-local device.
+  const localTarget = where.kind !== "local" ? targets.find((target) => target.kind === "local") : undefined;
   const devices = otherMoveTargets(targets, where, name);
   const modes = choices ? machinePlaceModes(choices.modes) : [];
   const row = trigger === "row";
-  // Session Info's chooser: the choices are the moves. Cloud is Move to Cloud and Local is Bring Back, so neither
+  // Session Info's chooser: the choices are the moves. Cloud is Move to Cloud and Local is Move to Local, so neither
   // is offered twice; other devices by name keep their submenu.
   const chooserOn = row && choices !== undefined && modes.length > 0;
   const choiceMoves = {
     toCloud: chooserOn && modes.includes("cloud"),
     bringBack: chooserOn && modes.includes("local"),
   };
+  const showBringBack = offloads.includes("bringBack") && !choiceMoves.bringBack;
+  const showLocalTarget = Boolean(localTarget && !showBringBack && !choiceMoves.bringBack);
   const rows = machineMenuRows({
     onCloud,
     move,
     status: place?.status,
     canMoveToCloud: offloads.includes("move") && !choiceMoves.toCloud,
-    canBringBack: offloads.includes("bringBack") && !choiceMoves.bringBack,
+    canBringBack: showBringBack || showLocalTarget,
     devices: devices.length,
   });
-  const showBringBack = offloads.includes("bringBack") && !choiceMoves.bringBack;
   // On Cloud with Local among the choices, "no device to move to" is not true: Local is one.
   if (chooserOn && choiceMoves.bringBack) rows.nowhere = false;
   const moving = move?.state === "moving" || place?.status?.phase === "moving";
@@ -402,10 +404,19 @@ export function MachineChipView({
             {showBringBack && (
               <MenuItem
                 data-value="machine-move-local"
-                {...refused(offloadReasons.bringBack)}
+                {...(offloadReasons.bringBack ? refused(offloadReasons.bringBack) : { subtitle: thisMac })}
                 onSelect={() => actions.move("bringBack")}
               >
-                <MenuName className="acpmux-machine-menu-row-name">{thisMac}</MenuName>
+                <MenuName className="acpmux-machine-menu-row-name">{t("composer.bringBackLocal")}</MenuName>
+              </MenuItem>
+            )}
+            {showLocalTarget && localTarget && (
+              <MenuItem
+                data-value="machine-move-local"
+                {...(localTarget.reason ? refused(localTarget.reason) : { subtitle: thisMac })}
+                onSelect={() => actions.moveTo(localTarget.id)}
+              >
+                <MenuName className="acpmux-machine-menu-row-name">{t("composer.bringBackLocal")}</MenuName>
               </MenuItem>
             )}
             {devices.map((target) => {
