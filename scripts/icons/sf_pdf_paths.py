@@ -3,14 +3,27 @@
 absolute SVG path data in the page's top-left coordinates. Usage: pdf2path.py DIR > paths.json"""
 import json, re, sys, zlib, os
 
+_OBJ_RE = re.compile(rb"(\d+) 0 obj(.*?)endobj", re.S)
+_STREAM_RE = re.compile(rb"stream\r?\n(.*)\r?\nendstream", re.S)
+_XOBJ_REF_RE = re.compile(rb"/XObject\s*(\d+) 0 R")
+_XOBJ_DICT_RE = re.compile(rb"/XObject\s*<<(.*?)>>", re.S)
+_XOBJ_ENTRY_RE = re.compile(rb"/(\S+?)\s+(\d+) 0 R")
+_RES_REF_RE = re.compile(rb"/Resources\s*(\d+) 0 R")
+_RES_DICT_RE = re.compile(rb"/Resources\s*(<<.*>>)", re.S)
+_MATRIX_RE = re.compile(rb"/Matrix\s*\[([^\]]*)\]")
+_PAGE_RE = re.compile(rb"/Type\s*/Page[^s]")
+_MEDIABOX_RE = re.compile(rb"/MediaBox\s*\[([^\]]*)\]")
+_CONTENTS_RE = re.compile(rb"/Contents\s*(\d+) 0 R")
+_NUM_FIRST_BYTES = frozenset(b"0123456789-.")
+
 def objects(data):
     objs = {}
-    for m in re.finditer(rb"(\d+) 0 obj(.*?)endobj", data, re.S):
+    for m in _OBJ_RE.finditer(data):
         objs[int(m.group(1))] = m.group(2)
     return objs
 
 def stream_of(body):
-    m = re.search(rb"stream\r?\n(.*)\r?\nendstream", body, re.S)
+    m = _STREAM_RE.search(body)
     if not m:
         return None
     raw = m.group(1)
@@ -24,20 +37,24 @@ def dict_part(body):
 
 def resolve_xobjects(objs, dict_bytes):
     out = {}
-    m = re.search(rb"/XObject\s*(\d+) 0 R", dict_bytes)
+    if b"/XObject" not in dict_bytes:
+        return out
+    m = _XOBJ_REF_RE.search(dict_bytes)
     if m:
         dict_bytes = objs[int(m.group(1))]
-    m = re.search(rb"/XObject\s*<<(.*?)>>", dict_bytes, re.S)
+    m = _XOBJ_DICT_RE.search(dict_bytes)
     if m:
-        for name, num in re.findall(rb"/(\S+?)\s+(\d+) 0 R", m.group(1)):
+        for name, num in _XOBJ_ENTRY_RE.findall(m.group(1)):
             out[name.decode()] = int(num)
     return out
 
 def resources_of(objs, dict_bytes):
-    m = re.search(rb"/Resources\s*(\d+) 0 R", dict_bytes)
+    if b"/Resources" not in dict_bytes:
+        return b""
+    m = _RES_REF_RE.search(dict_bytes)
     if m:
         return objs[int(m.group(1))]
-    m = re.search(rb"/Resources\s*(<<.*>>)", dict_bytes, re.S)
+    m = _RES_DICT_RE.search(dict_bytes)
     return m.group(1) if m else b""
 
 def mul(a, b):
@@ -58,12 +75,14 @@ def run(objs, content, resources, ctm, fills, depth=0):
     cur = None
     gs = [ctm]
     m = ctm
+    num_first = _NUM_FIRST_BYTES
     for t in TOK.findall(content):
-        try:
-            stack.append(float(t))
-            continue
-        except ValueError:
-            pass
+        if t[0] in num_first:
+            try:
+                stack.append(float(t))
+                continue
+            except ValueError:
+                pass
         op = t.decode(errors="replace")
         if op.startswith("/"):
             stack.append(op[1:])
@@ -109,7 +128,7 @@ def run(objs, content, resources, ctm, fills, depth=0):
                 body = objs[num]
                 d = dict_part(body)
                 if b"/Form" in d:
-                    fm = re.search(rb"/Matrix\s*\[([^\]]*)\]", d)
+                    fm = _MATRIX_RE.search(d)
                     fmat = tuple(float(v) for v in fm.group(1).split()) if fm else (1, 0, 0, 1, 0, 0)
                     run(objs, stream_of(body) or b"", resources_of(objs, d) or d, mul(fmat, m), fills, depth + 1)
                 elif b"/Image" in d:
@@ -119,15 +138,16 @@ def run(objs, content, resources, ctm, fills, depth=0):
     return fills
 
 def page(path):
-    data = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        data = fh.read()
     objs = objects(data)
     for num, body in objs.items():
         d = dict_part(body)
-        if re.search(rb"/Type\s*/Page[^s]", d):
+        if _PAGE_RE.search(d):
             # A page may inherit its MediaBox from its /Pages parent (CoreGraphics writes it there).
-            mb = re.search(rb"/MediaBox\s*\[([^\]]*)\]", d) or re.search(rb"/MediaBox\s*\[([^\]]*)\]", data)
+            mb = _MEDIABOX_RE.search(d) or _MEDIABOX_RE.search(data)
             box = [float(v) for v in mb.group(1).split()]
-            cm = re.search(rb"/Contents\s*(\d+) 0 R", d)
+            cm = _CONTENTS_RE.search(d)
             content = stream_of(objs[int(cm.group(1))])
             res = resources_of(objs, d)
             fills = run(objs, content, res, (1, 0, 0, 1, 0, 0), [])
@@ -136,25 +156,34 @@ def page(path):
 
 def svg(path_ops, height):
     out = []
-    f = lambda p: f"{p[0]:.3f} {height - p[1]:.3f}"
+    append = out.append
     for op in path_ops:
-        if op[0] == "Z":
-            out.append("Z")
-        elif op[0] in "ML":
-            out.append(f"{op[0]}{f(op[1])}")
+        kind = op[0]
+        if kind == "Z":
+            append("Z")
+        elif kind in "ML":
+            p = op[1]
+            append(f"{kind}{p[0]:.3f} {height - p[1]:.3f}")
         else:
-            out.append("C" + " ".join(f(p) for p in op[1:]))
+            p1, p2, p3 = op[1], op[2], op[3]
+            append(f"C{p1[0]:.3f} {height - p1[1]:.3f} {p2[0]:.3f} {height - p2[1]:.3f} {p3[0]:.3f} {height - p3[1]:.3f}")
     return " ".join(out)
 
-result = {}
-d = sys.argv[1]
-for name in sorted(os.listdir(d)):
-    if not name.endswith(".pdf"):
-        continue
-    box, fills = page(os.path.join(d, name))
-    h = box[3]
-    result[name[:-4]] = {
-        "width": box[2], "height": h,
-        "layers": [{"rule": x["rule"], "d": svg(x["path"], h) if "path" in x else ""} for x in fills],
-    }
-json.dump(result, sys.stdout, indent=1)
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    result = {}
+    d = argv[0]
+    for name in sorted(os.listdir(d)):
+        if not name.endswith(".pdf"):
+            continue
+        box, fills = page(os.path.join(d, name))
+        h = box[3]
+        result[name[:-4]] = {
+            "width": box[2], "height": h,
+            "layers": [{"rule": x["rule"], "d": svg(x["path"], h) if "path" in x else ""} for x in fills],
+        }
+    json.dump(result, sys.stdout, indent=1)
+
+
+if __name__ == "__main__":
+    main()
