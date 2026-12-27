@@ -1,6 +1,6 @@
 /// Loose workspaces that another machine's list holds (`cmux ssh` puts its workspace where Cmd-N would).
 extension SidebarDocProjection {
-    public struct Guest: Hashable, Sendable {
+    public nonisolated struct Guest: Hashable, Sendable {
         public var workspaceID: String
         public var item: String
         public var list: String
@@ -9,7 +9,7 @@ extension SidebarDocProjection {
         public var after: String?
     }
 
-    static func guests(_ machines: [String: [Node]]) -> [String: [Guest]] {
+    nonisolated static func guests(_ machines: [String: [Node]]) -> [String: [Guest]] {
         var guests: [String: [Guest]] = [:]
         for (list, nodes) in machines.sorted(by: { $0.key < $1.key }) {
             var after: String?
