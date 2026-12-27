@@ -18,7 +18,8 @@ final class GestureConflictUITests: XCTestCase {
     // MARK: Composer: a vertical drag through a long draft scrolls the draft
 
     /// The pushed agent chat (internal dock): dragging a long draft down to read its start keeps
-    /// the keyboard up and the composer where it is; only the text moves.
+    /// the keyboard up and the composer where it is; only the text moves — preventing a drag down
+    /// from lowering the keyboard instead of scrolling the draft (Leo's 2026-11-23 report).
     @MainActor
     func testChat_ComposerLongDraft_DragDown_ScrollsText() {
         let app = launch(demo: "kbd-chat")
