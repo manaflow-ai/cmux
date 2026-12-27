@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_macos_type_check.py"
+lane = "linux-guard"

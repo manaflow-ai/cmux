@@ -876,23 +876,22 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("docs/x.md", "cmux-tui/crates/acpmux/src/lib.rs"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
-    def test_computer_use_macos_check_routes_the_screen_helper_sources(self) -> None:
-        # #85807 broke cmux-computer-use's macOS compile with no check reading it; the nightly shipped without
-        # its Screen Sharing helper. The landing head now checks the crate for aarch64-apple-darwin.
+    def test_macos_type_check_routes_every_rust_source(self) -> None:
+        # The Linux jobs do not compile code behind cfg(target_os = "macos"): #85807 broke cmux-computer-use there and
+        # the nightly shipped without its Screen Sharing helper; cmux-app-surface did not compile from #84485 to #89083.
         table = ci_steps.load()
-        name = "computer-use-macos-check"
+        name = "macos-type-check"
         step = table.steps[name]
         self.assertEqual(step.job, "linux")
-        self.assertTrue(step.land_gate and step.blocks and step.alone)
+        self.assertTrue(step.land_gate and step.blocks and not step.alone)
         self.assertEqual(set(step.needs), {"rust"})
-        self.assertIn("cargo check --locked -p cmux-computer-use --lib --target aarch64-apple-darwin", step.run)
+        self.assertIn("new_red_only.sh macos-type-check -- python3 scripts/macos_type_check.py check", step.run)
         for path in ("cmux-tui/crates/cmux-computer-use/src/platform/macos/actions/hand_back.rs",
-                     "cmux-tui/crates/cmux-computer-use/src/platform/macos/mod.rs",
-                     "cmux-tui/crates/cmux-computer-use/Cargo.toml",
-                     "cmux-tui/Cargo.lock", "ci/steps.d/computer-use-macos-check.toml"):
+                     "cmux-tui/crates/cmux-computer-use/Cargo.toml", "cmux-tui/crates/cmux-app-surface/src/mac/port.rs",
+                     "cmux-tui/Cargo.lock", "ci/steps.d/macos-type-check.toml"):
             with self.subTest(path=path):
                 self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
-        for path in ("docs/x.md", "cmux-tui/crates/cmux-view-rows/src/lib.rs"):
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-view-rows/README.md", "web/app/page.tsx"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
     def test_computer_use_lib_gate_routes_its_crate_and_build_inputs(self) -> None:
@@ -943,7 +942,7 @@ class NightlyGateTest(unittest.TestCase):
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "ios-link-echo-budget", "macos-type-check", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                 "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
@@ -1075,8 +1074,8 @@ class NightlyGateTest(unittest.TestCase):
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety", "android-parity",
-                                 "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "computer-use-macos-check", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                 "ios-link-echo-budget", "macos-type-check", "phone-speed-icount"],
+                            "cmux-tui/Cargo.lock": ["rust-notices", "acpmux-client-unit", "android-parity", "cmux-computer-use-lib", "cmux-next-tui-extracted-crates", "cmux-rd-link-net", "cmux-view-rows-unit", "ios-link-echo-budget", "macos-type-check", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "session-move-tests", "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, [*self.reading_parts([path]), "phone-speed-icount"])
                 self.assertEqual(only, expected)
