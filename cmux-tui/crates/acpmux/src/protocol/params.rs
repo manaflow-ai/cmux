@@ -85,7 +85,7 @@ pub(crate) fn check_reserved_route(params: &Value) -> Result<(), crate::rpc::Rpc
     let meta = params.get("_meta").and_then(|m| m.get("acpmux"));
     if meta.and_then(|m| m.get(RESERVED_INFERENCE.id)).is_some() {
         return Err(crate::rpc::RpcError::invalid_params(
-            "Update cmux to use this inference mode.",
+            "This host cannot use that inference mode.",
         ));
     }
     Ok(())

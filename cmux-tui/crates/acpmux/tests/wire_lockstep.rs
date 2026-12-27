@@ -612,7 +612,7 @@ async fn relay_only_inference_is_never_advertised_or_dropped() {
             let params = json!({"_meta": {"acpmux": {"inferenceMode": mode}}});
             let reply = c.call(id, method, params).await;
             assert_eq!(reply["error"]["code"], -32602, "{method}: {reply}");
-            assert_eq!(reply["error"]["message"], "Update cmux to use this inference mode.");
+            assert_eq!(reply["error"]["message"], "This host cannot use that inference mode.");
             id += 1;
         }
     }
