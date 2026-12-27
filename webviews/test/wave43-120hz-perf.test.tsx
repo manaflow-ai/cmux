@@ -416,22 +416,56 @@ describe("Wave 43: Bounded LRU RAM caches (cloudV2Place & draftStash)", () => {
     resetCloudV2Place();
   });
 
-  test("draftStash bounds stacks and changes maps to MAX_STASH_CHATS", async () => {
-    const { MAX_STASH_CHATS, draftStashCacheSizesForTests, resetStashForTests, setStashTransport, stashDraft } =
-      await import("../src/agent-session/acpmux/composer/draftStash");
+  test("draftStash bounds stacks and changes maps to MAX_STASH_CHATS while protecting in-flight refreshStash reads", async () => {
+    const {
+      MAX_STASH_CHATS,
+      draftStashCacheSizesForTests,
+      refreshStash,
+      resetStashForTests,
+      setStashTransport,
+      stashDraft,
+      stashedNow,
+    } = await import("../src/agent-session/acpmux/composer/draftStash");
     resetStashForTests();
+
+    let resolveDelayedRead!: (value: unknown) => void;
+    let listCallsForTarget = 0;
     setStashTransport({
-      list: async () => [],
+      list: (chat) => {
+        if (chat === "delayed-chat") {
+          listCallsForTarget += 1;
+          if (listCallsForTarget === 1) {
+            return new Promise((resolve) => {
+              resolveDelayedRead = resolve;
+            });
+          }
+          return Promise.resolve({
+            drafts: [{ id: "d-fresh", text: "fresh-draft", at: 2, attachments: [] }],
+          });
+        }
+        return Promise.resolve({ drafts: [] });
+      },
       push: async (_chat, text) => ({ draft: { id: `d-${text}`, text, at: Date.now(), attachments: [] } }),
       get: async () => undefined,
       drop: async () => true,
       move: async () => ({}),
     });
 
+    // Start a list read for delayed-chat, then stash a draft and overflow the cache with > MAX_STASH_CHATS other chats.
+    const inFlightRead = refreshStash("delayed-chat");
+    await stashDraft("delayed-chat", "fresh-draft", []);
     for (let i = 0; i < MAX_STASH_CHATS + 40; i += 1) {
       await stashDraft(`stash-chat-${i}`, `draft-${i}`, []);
     }
 
+    // Delayed empty reply must NOT overwrite delayed-chat's fresh stash; it detects the change and re-reads.
+    resolveDelayedRead({ drafts: [] });
+    await inFlightRead;
+    expect(listCallsForTarget).toBe(2);
+    expect(stashedNow("delayed-chat").map((d) => d.text)).toEqual(["fresh-draft"]);
+
+    // Once no read is in flight, both caches stay strictly bounded after one more stash.
+    await stashDraft("stash-chat-final", "final", []);
     const sizes = draftStashCacheSizesForTests();
     expect(sizes.stacks).toBe(MAX_STASH_CHATS);
     expect(sizes.changes).toBe(MAX_STASH_CHATS);

@@ -44,7 +44,7 @@ function pruneChatMap<V>(map: Map<string, V>): void {
   if (map.size <= MAX_STASH_CHATS) return;
   for (const key of map.keys()) {
     if (map.size <= MAX_STASH_CHATS) break;
-    if (wanted.has(key) || pushes.has(key) || moving.has(key)) continue;
+    if (wanted.has(key) || pushes.has(key) || moving.has(key) || reading.has(key)) continue;
     map.delete(key);
   }
 }
@@ -96,12 +96,16 @@ export function setStashTransport(next: StashTransport | undefined): void {
 /// before the chat got its session is moved too, never left behind.
 const pushes = new Map<string, Set<Promise<unknown>>>();
 
+/// In-flight `refreshStash` read counts per chat so `changes` tokens are never evicted while a read is pending.
+const reading = new Map<string, number>();
+/// Strictly monotonic mutation token so an evicted entry can never match a prior read token.
+let nextChangeToken = 1;
 /// Pushes and drops begun or ended, per chat: a list read while one was out may not hold it.
 const changes = new Map<string, number>();
 const changed = (chat: string) => {
-  const next = (changes.get(chat) ?? 0) + 1;
+  const token = nextChangeToken++;
   changes.delete(chat);
-  changes.set(chat, next);
+  changes.set(chat, token);
   pruneChatMap(changes);
 };
 
@@ -117,15 +121,25 @@ export const draftStashCacheSizesForTests = (): { stacks: number; changes: numbe
 export function refreshStash(chat: string): Promise<boolean> {
   const link = transport;
   if (!link) return Promise.resolve(false);
-  const at = changes.get(chat) ?? 0;
+  const at = changes.get(chat);
+  reading.set(chat, (reading.get(chat) ?? 0) + 1);
+  const release = () => {
+    const left = (reading.get(chat) ?? 1) - 1;
+    if (left <= 0) reading.delete(chat);
+    else reading.set(chat, left);
+  };
   return link.list(chat).then(
     (answer) => {
+      release();
       if (link !== transport) return false;
-      if (at !== (changes.get(chat) ?? 0)) return refreshStash(chat);
+      if (at !== changes.get(chat)) return refreshStash(chat);
       setStack(chat, draftsFrom(answer));
       return true;
     },
-    () => false,
+    () => {
+      release();
+      return false;
+    },
   );
 }
 
@@ -353,6 +367,7 @@ export function resetStashForTests(next?: StashTransport): void {
   stacks.clear();
   wanted.clear();
   changes.clear();
+  reading.clear();
   moves.clear();
   moving.clear();
   pushes.clear();
