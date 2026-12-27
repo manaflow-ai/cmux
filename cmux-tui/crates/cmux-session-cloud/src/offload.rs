@@ -12,8 +12,53 @@ use crate::seal;
 use crate::store::MAX_BLOB;
 use crate::stub::{self, Stub};
 use anyhow::{Context, bail};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Returned when an archive exceeds the sync store's 64 MiB single-blob cap ([`MAX_BLOB`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooLarge {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub sealed: bool,
+}
+
+impl TooLarge {
+    pub fn sealed(path: impl Into<PathBuf>, bytes: u64) -> Self {
+        Self { path: path.into(), bytes, sealed: true }
+    }
+
+    pub fn unsealed(path: impl Into<PathBuf>, bytes: u64) -> Self {
+        Self { path: path.into(), bytes, sealed: false }
+    }
+}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.sealed {
+            write!(
+                f,
+                "{} seals to {} bytes, over the store's 64 MiB blob",
+                self.path.display(),
+                self.bytes
+            )
+        } else {
+            write!(
+                f,
+                "{} is {} bytes, over the store's 64 MiB blob",
+                self.path.display(),
+                self.bytes
+            )
+        }
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
+/// Whether `err` is [`TooLarge`] (the file exceeds the store's 64 MiB blob cap).
+pub fn is_too_large(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<TooLarge>().is_some()
+}
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -27,7 +72,7 @@ pub fn upload(file: &Path, cloud: &Cloud) -> anyhow::Result<Stub> {
     let sealed = seal::seal(&cloud.key, &plain)?;
     if sealed.len() > MAX_BLOB {
         // A chat past 64 MiB of archive needs parts; until then it stays local.
-        bail!("{} seals to {} bytes, over the store's 64 MiB blob", file.display(), sealed.len());
+        return Err(TooLarge::sealed(file, sealed.len() as u64).into());
     }
     let blob = crate::sha256_hex(&sealed);
     cloud.store.put(&blob, &sealed)?;
