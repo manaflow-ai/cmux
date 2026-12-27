@@ -688,6 +688,66 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
   },
 );
 
+test.each(["draft", "started"])("the local cmux tab pins Free before the Particle pick (%s)", async (chatState) => {
+  root = createRoot(installDom());
+  const draft = chatState === "draft";
+  const target = { place: "local" as const, agent: "claude", model: particle };
+  const changed: unknown[] = [];
+  const snapshot: AcpmuxSnapshot = {
+    ...chat(false),
+    catalog: [
+      ...CATALOG,
+      {
+        id: "cmux",
+        name: "cmux",
+        endpoint: true,
+        requiresInferenceMode: true,
+        models: [{ id: "stale", name: "Stale discovery model" }],
+      },
+    ],
+    summary: draft
+      ? { sessionId: "", harness: "claude", model: "opus", turnCount: 0 }
+      : { sessionId: "local-particle", harness: "cmux", model: "stale", inferenceMode: "free", turnCount: 1 },
+  };
+  try {
+    cloudInference.clearDraftModes();
+    cloudInference.hear({ "cmux.cloud": { inference: sharedStatus(true) } });
+    await act(async () => {
+      root!.render(
+        <ComposerPickers
+          snapshot={snapshot}
+          harnessesListed
+          showPlan
+          onModel={(id) => changed.push(["model", id, cloudInference.draftModeFor(target)])}
+          onHarness={(id, model) => changed.push(["harness", id, model, cloudInference.draftModeFor(target)])}
+          onMode={() => undefined}
+          onEffort={() => undefined}
+        />,
+      );
+    });
+
+    await act(async () => {
+      document.querySelector<HTMLElement>(".acpmux-model-name")!.click();
+    });
+    const tab = document.querySelector<HTMLElement>('[role="tab"][aria-label="cmux"]');
+    expect(tab?.querySelector('[data-agent="cmux"]')).toBeTruthy();
+    await act(async () => tab!.click());
+    expect(cloudInference.draftModeFor(target)).toBeUndefined();
+    // An existing chat can still name its previous model on its chip, but the picker may only offer live rows.
+    const rows = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(rows.some((option) => option.textContent?.includes("Stale discovery model"))).toBe(false);
+    const row = rows.find((option) => option.textContent?.includes("Particle-1"));
+    expect(row).toBeTruthy();
+    await act(async () => row!.click());
+
+    expect(changed).toEqual([draft ? ["harness", "cmux", particle, "free"] : ["model", particle, "free"]]);
+    expect(cloudInference.draftModeFor({ ...target, place: "cloud" })).toBeUndefined();
+  } finally {
+    await teardown();
+    cloudInference.clearDraftModes();
+  }
+});
+
 test("a clean Mac with no default can discover cmux before installing an agent", async () => {
   root = createRoot(installDom());
   setCloudMachinesForTestAccount(false);
