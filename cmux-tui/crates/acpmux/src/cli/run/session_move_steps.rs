@@ -342,8 +342,35 @@ pub(super) async fn move_steps(
         }
     };
     o.stages.add_duration("precopy", precopy_elapsed);
-    if ahead.is_some() {
+    if let Some(staged_folder) = ahead.as_ref() {
         o.stages.add_duration("prestage", prestage_elapsed);
+        // Speculatively warm a spare harness in the pre-staged target folder while freeze, carry,
+        // and final history delta copy run, overlapping target CLI startup (~1.3-3.1s) off the
+        // post-move critical path. Strictly best-effort: never blocks or fails the move.
+        let prewarm_harness = args.as_harness.as_deref().unwrap_or(&harness);
+        let prewarm_cwd = staged_folder.there();
+        if !prewarm_harness.is_empty() && !prewarm_cwd.is_empty() {
+            let mut params = json!({
+                "harness": prewarm_harness,
+                "cwd": prewarm_cwd,
+                "immediate": true,
+            });
+            if let Some(preset) = info.get("preset").and_then(Value::as_str) {
+                params["preset"] = json!(preset);
+            }
+            if let Some(model) = info
+                .pointer("/models/currentModelId")
+                .or_else(|| info.get("model"))
+                .and_then(Value::as_str)
+            {
+                params["model"] = json!(model);
+            }
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                dst_end.client().request(method::MUX_PREWARM, params),
+            )
+            .await;
+        }
     }
     if let Some(data) = &lane_data {
         o.data_bytes = Some((data.bytes_copied, data.bytes_delta));

@@ -48,6 +48,15 @@ impl Staged {
         }
         self
     }
+
+    /// The folder path created on the target machine before the freeze.
+    pub(super) fn there(&self) -> &str {
+        match self {
+            Staged::Plain { there, .. }
+            | Staged::Worktree { there, .. }
+            | Staged::Bundle { there, .. } => there,
+        }
+    }
 }
 
 /// The most entries a plain folder's tree is read for: a larger one is not staged.
