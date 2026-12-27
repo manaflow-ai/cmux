@@ -28,18 +28,27 @@ extension MetalListView {
     /// and the system drag's lift out of that menu takes the same image: drawn again at the lift, a render and a read
     /// back on the main thread, the slot stood empty for 35 ms after the card began to move and the drag stalled 70 ms
     /// (the parity run at 9a515e4d), where the UICollectionView's slot dims at once. Kept by layout key, so the held
-    /// row's pressed and unpressed images are both at hand (`primeLiftImage`).
+    /// row's pressed and unpressed images are both at hand (`highlightImage`).
     func rowImage(_ id: String) -> CGImage? {
         guard let display = previewDisplay(id) else { return nil }
         return rowImage(id, display: display)
     }
 
     func rowImage(_ id: String, display: ListRowDisplay) -> CGImage? {
+        drawRowImages(id, [display])
+        return rowImageCache?.id == id ? rowImageCache?.images[display.key] : nil
+    }
+
+    /// Draws the images of row `id` the cache lacks for `displays`, all in one offscreen pass (`renderRows`).
+    func drawRowImages(_ id: String, _ displays: [ListRowDisplay]) {
         if rowImageCache?.id != id { rowImageCache = (id, [:]) }
-        if let image = rowImageCache?.images[display.key] { return image }
-        guard let image = surface.renderRow(id, display: display) else { return nil }
-        rowImageCache?.images[display.key] = image
-        return image
+        var missing: [ListRowDisplay] = []
+        for display in displays where rowImageCache?.images[display.key] == nil
+            && !missing.contains(where: { $0.key == display.key }) {
+            missing.append(display)
+        }
+        guard !missing.isEmpty, let images = surface.renderRows(id, displays: missing) else { return }
+        for (display, image) in zip(missing, images) { rowImageCache?.images[display.key] = image }
     }
 
     /// The display a preview of `id` draws: the row's now, a state set since the last frame included (a press let go
@@ -49,12 +58,16 @@ extension MetalListView {
         return engine.display(id)
     }
 
-    /// A held row's preview shows it pressed, as the collection view's cell under the finger; the lift lets the press
-    /// go and the drag takes the row unpressed. That image is drawn here, as the menu's highlight starts, so the lift
-    /// finds it drawn (`rowImage`).
-    func primeLiftImage(_ id: String) {
-        guard engine.state(of: id).contains(.pressed), let display = engine.display(id, without: .pressed) else { return }
-        _ = rowImage(id, display: display)
+    /// The menu's highlight preview of `id`: the row as it is now. A held row shows pressed, as the collection view's
+    /// cell under the finger; the lift lets the press go and the drag takes the row unpressed. Both images are drawn
+    /// here in one pass (`drawRowImages`), so the lift finds its image drawn and the hold waits for the GPU once, as
+    /// before the press showed.
+    func highlightImage(_ id: String) -> CGImage? {
+        guard let display = previewDisplay(id) else { return nil }
+        var displays = [display]
+        if display.key.state.contains(.pressed), let lift = engine.display(id, without: .pressed) { displays.append(lift) }
+        drawRowImages(id, displays)
+        return rowImageCache?.id == id ? rowImageCache?.images[display.key] : nil
     }
 
     /// After a frame: each preview the system shows draws its row as the list has it now. A UICollectionView's menu

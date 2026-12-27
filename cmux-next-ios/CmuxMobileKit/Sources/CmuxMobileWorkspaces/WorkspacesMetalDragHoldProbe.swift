@@ -32,6 +32,8 @@ import os
     private var shownList = ""
     private var shownUntil = 0.0
     private var watching: Bool { dragging || CACurrentMediaTime() < shownUntil }
+    /// When the Metal list's held row began to show its press (`holding`), 0 when none is held.
+    private var heldSince = 0.0
 
     /// Watches the main run loop's wakes and waits, once.
     func install() {
@@ -69,6 +71,11 @@ import os
         }
         guard wokeAt > 0 else { return }
         let turn = now - wokeAt
+        if heldSince > 0, turn > 0.03 {
+            let line = "MAIN-HOLD list=metal phase=hold busy=\(Int((turn * 1000).rounded()))ms "
+                + "at=+\(Int(((wokeAt - heldSince) * 1000).rounded()))ms"
+            log.notice("\(line, privacy: .public)")
+        }
         if dragging, turn > 0.05 {
             busy.append((wokeAt, now))
             if busy.count > 32 { busy.removeFirst(busy.count - 32) }
@@ -86,6 +93,16 @@ import os
                 + "host=[\(inside.joined(separator: "; "))]"
             log.notice("\(line, privacy: .public)")
         }
+    }
+
+    /// A finger holds a Metal row, its press showing, until the row lifts, its menu shows or the finger lets go
+    /// (`WorkspacesMetalController.menuHold`): each main run loop turn over 30 ms in that time logs
+    /// `MAIN-HOLD list=metal phase=hold busy=N ms at=+N ms` (from the press). The work there (the press's frame, the
+    /// menu's highlight preview) comes before the system's drag lift; a hold at fed7918e whose move came before its
+    /// lift neither lifted the row nor showed its menu.
+    func holding(_ on: Bool) {
+        install()
+        heldSince = on ? CACurrentMediaTime() : 0
     }
 
     /// Times `body` while a row is dragged, or just after a list joined a window (`shown`).

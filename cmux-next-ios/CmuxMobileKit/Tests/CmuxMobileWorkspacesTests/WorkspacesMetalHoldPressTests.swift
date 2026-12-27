@@ -109,21 +109,44 @@ import UIKit
         let interaction = UIContextMenuInteraction(delegate: list)
         let configuration = try #require(try hold(list, interaction, on: id))
         _ = list.drawWithCommit()
+        let before = list.surface.rowRenders
         let highlight = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
                                                                  highlightPreviewForItemWithIdentifier: id as NSString))
+        // One pass draws both images: the hold waits for the GPU once, as before the press showed (two passes, behind
+        // the press's frame, and a drag at fed7918e failed to lift).
+        #expect(list.surface.rowRenders == before + 1, "the pressed and the unpressed image are drawn in one pass")
         let pressedBytes = bytes((highlight.view as? UIImageView)?.image)
 
         // The lift lets the press go; no frame is drawn before the preview is asked for again.
         list.onMenuHold?(nil)
         #expect(list.engine.pressedID == nil)
-        let rendered = list.surface.rowsRendered
+        let rendered = list.surface.rowRenders
         let lifted = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
                                                               dismissalPreviewForItemWithIdentifier: id as NSString))
-        #expect(list.surface.rowsRendered == rendered, "the unpressed image was drawn at the highlight, not now")
+        #expect(list.surface.rowRenders == rendered, "the unpressed image was drawn at the highlight, not now")
         let liftedBytes = bytes((lifted.view as? UIImageView)?.image)
         #expect(liftedBytes != pressedBytes, "the lift takes the row without its press")
         let unpressed = try #require(list.surface.renderRow(id, display: list.engine.display(id)))
         #expect(liftedBytes == bytes(UIImage(cgImage: unpressed)), "the row as drawn unpressed")
+    }
+
+    @Test func rowsDrawnInOnePassAreThePixelsOfAPassEach() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("o")
+        list.engine.setPressed(id)
+        let pressed = try #require(list.engine.display(id))
+        let plain = try #require(list.engine.display(id, without: .pressed))
+        #expect(pressed.key != plain.key)
+        let together = try #require(list.surface.renderRows(id, displays: [pressed, plain]))
+        #expect(together.count == 2)
+        let alonePressed = try #require(list.surface.renderRows(id, displays: [pressed])?.first)
+        let alonePlain = try #require(list.surface.renderRows(id, displays: [plain])?.first)
+        #expect(together[0].width == alonePressed.width && together[0].height == alonePressed.height)
+        #expect(bytes(UIImage(cgImage: together[0])) == bytes(UIImage(cgImage: alonePressed)), "the pressed row's pixels")
+        #expect(bytes(UIImage(cgImage: together[1])) == bytes(UIImage(cgImage: alonePlain)), "the unpressed row's pixels")
+        #expect(bytes(UIImage(cgImage: together[0])) != bytes(UIImage(cgImage: together[1])))
     }
 
     @Test func aHeldGroupHeaderKeepsToItsOwnPressAndAHoldsEndLeavesIt() throws {

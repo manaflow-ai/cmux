@@ -22,11 +22,17 @@ extension WorkspacesMetalController {
             guard let held = holdPress.rowID else { return }
             holdPress.rowID = nil
             if pressedID == held { clearPress() }
+            #if DEBUG
+            WorkspacesMetalDragHoldProbe.shared.holding(false)
+            #endif
             return
         }
         guard pressedID == nil, swipe == nil, list?.engine.isDragging == false,
               let item = items[id], case .row = item else { return }
         holdPress.rowID = id
+        #if DEBUG
+        WorkspacesMetalDragHoldProbe.shared.holding(true)
+        #endif
         pressedID = id
         showPress(id)
         metal?.pressBegan(id, item)
