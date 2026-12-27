@@ -30,16 +30,34 @@ enum Interposer {
         return Int(bitPattern: handle)
     }
 
+    /// A previously loaded patch image: tracked so later patches (e.g. edits to a newly added Swift file)
+    /// can repoint calls inside earlier patches as well as the main executable, and check layout changes
+    /// on types introduced by earlier patches.
+    struct LoadedImage: Sendable {
+        var headerBits: UInt
+        var slide: Int
+        var handleBits: Int
+
+        var header: UnsafePointer<mach_header>? { UnsafePointer<mach_header>(bitPattern: headerBits) }
+        var handle: UnsafeMutableRawPointer? { UnsafeMutableRawPointer(bitPattern: handleBits) }
+    }
+
     /// One applied patch: each function it replaced, with its new code and the code it replaced
-    /// (the executable's, or an earlier patch's). Rollback repoints `after` back to `before`.
+    /// (the executable's, or an earlier patch's), plus any brand-new functions introduced by a new
+    /// Swift file and this patch's own loaded image. Rollback repoints `after` back to `before` and
+    /// drops `introduced` from `current`.
     struct Applied {
         var after: [String: UnsafeRawPointer]
         var before: [String: UnsafeRawPointer]
+        var introduced: [String]
+        var image: LoadedImage
     }
 
-    /// `current` holds each replaced function's newest code: dyld repoints the bindings that hold the
-    /// replacee, which after the first patch is that patch's copy, not the executable's.
-    static func apply(handle bits: Int, dylib path: String, current: inout [String: UnsafeRawPointer]) throws -> Applied {
+    /// `current` holds each patched or patch-introduced function's newest code: dyld repoints the
+    /// bindings that hold the replacee across both the main executable and any previously loaded
+    /// patch images (`priorImages`), so functions introduced in a new Swift file can be patched again.
+    static func apply(handle bits: Int, dylib path: String, current: inout [String: UnsafeRawPointer],
+                      priorImages: [LoadedImage] = []) throws -> Applied {
         guard let handle = UnsafeMutableRawPointer(bitPattern: bits) else { throw LiveCodeError.open("no handle") }
         guard let index = (0..<_dyld_image_count()).last(where: { String(cString: _dyld_get_image_name($0)) == path
             || URL(fileURLWithPath: String(cString: _dyld_get_image_name($0))).resolvingSymlinksInPath().path == URL(fileURLWithPath: path).resolvingSymlinksInPath().path
@@ -47,7 +65,7 @@ enum Interposer {
         let interpose = dynamicInterpose()
         let mainOnly = UnsafeMutableRawPointer(bitPattern: -5) // RTLD_MAIN_ONLY
         let slide = _dyld_get_image_vmaddr_slide(index)
-        let changed = layoutChanges(header: header, slide: slide, patch: handle, mainOnly: mainOnly)
+        let changed = layoutChanges(header: header, slide: slide, patch: handle, mainOnly: mainOnly, priorImages: priorImages)
         // A refused patch stays loaded (no dlclose); nothing points at it, and the next patch has a new name.
         guard changed.isEmpty else { throw LiveCodeError.layoutChanged(changed) }
         let retyped = opaqueTypeChanges(header: header, slide: slide, mainOnly: mainOnly)
@@ -55,31 +73,50 @@ enum Interposer {
         var tuples: [Tuple] = []
         var replaced: [String: UnsafeRawPointer] = [:]
         var before: [String: UnsafeRawPointer] = [:]
+        var defined: [String: UnsafeRawPointer] = [:]
+        var introduced: [String] = []
         for (name, address) in codeSymbols(header: header, slide: slide) {
-            // Swift functions only, that the executable also defines.
-            guard name.hasPrefix("_$s"), let old = dlsym(mainOnly, String(name.dropFirst())), UnsafeRawPointer(old) != address else { continue }
-            let original = UnsafeRawPointer(old)
-            tuples.append(Tuple(replacement: address, replacee: original))
-            // An earlier patch's copy is what the bindings hold now: repoint that too.
-            if let previous = current[name], previous != original, previous != address {
-                tuples.append(Tuple(replacement: address, replacee: previous))
+            // Swift functions defined by the patch: match against the executable OR an earlier patch
+            // (so a new Swift file introduced by patch 1 can itself be patched by patch 2).
+            guard name.hasPrefix("_$s") else { continue }
+            defined[name] = address
+            let original = dlsym(mainOnly, String(name.dropFirst())).map { UnsafeRawPointer($0) }
+            let previous = current[name]
+            var didReplace = false
+            if let original, original != address {
+                tuples.append(Tuple(replacement: address, replacee: original))
+                didReplace = true
             }
-            replaced[name] = address
-            before[name] = current[name] ?? original
+            if let previous, previous != original, previous != address {
+                tuples.append(Tuple(replacement: address, replacee: previous))
+                didReplace = true
+            }
+            if didReplace {
+                replaced[name] = address
+                before[name] = previous ?? original
+            } else if original == nil, previous == nil {
+                introduced.append(name)
+            }
         }
         guard !tuples.isEmpty else { throw LiveCodeError.nothingToReplace }
-        try repoint(tuples, to: replaced, interpose: interpose)
-        current.merge(replaced) { $1 }
-        return Applied(after: replaced, before: before)
+        try repoint(tuples, to: replaced, interpose: interpose, priorImages: priorImages)
+        current.merge(defined) { $1 }
+        let image = LoadedImage(headerBits: UInt(bitPattern: header), slide: slide, handleBits: bits)
+        return Applied(after: replaced, before: before, introduced: introduced, image: image)
     }
 
     /// Undoes `patch`, the newest applied: every function it replaced runs the code it replaced
-    /// again. The patch's image stays loaded (no dlclose); nothing points at it.
-    static func revert(_ patch: Applied, current: inout [String: UnsafeRawPointer]) throws -> Int {
+    /// again, and symbols it newly introduced are removed from `current`. The patch's image stays
+    /// loaded (no dlclose); nothing points at it.
+    static func revert(_ patch: Applied, current: inout [String: UnsafeRawPointer],
+                       priorImages: [LoadedImage] = []) throws -> Int {
         let tuples = patch.after.compactMap { name, now in patch.before[name].map { Tuple(replacement: $0, replacee: now) } }
         guard !tuples.isEmpty else { throw LiveCodeError.nothingToReplace }
-        try repoint(tuples, to: patch.before, interpose: dynamicInterpose())
+        try repoint(tuples, to: patch.before, interpose: dynamicInterpose(), priorImages: priorImages)
         current.merge(patch.before) { $1 }
+        for name in patch.introduced {
+            current.removeValue(forKey: name)
+        }
         return tuples.count
     }
 
@@ -93,22 +130,36 @@ enum Interposer {
     /// Whether this process's dyld has `dyld_dynamic_interpose` (the engine logs it when it starts).
     static var hasDynamicInterpose: Bool { dynamicInterpose() != nil }
 
-    /// Hands `tuples` to dyld, then repoints the executable's already bound pointers to `targets`.
-    private static func repoint(_ tuples: [Tuple], to targets: [String: UnsafeRawPointer], interpose: DynamicInterpose?) throws {
+    /// Hands `tuples` to dyld, then repoints the executable's and every prior patch image's already bound
+    /// pointers to `targets`.
+    private static func repoint(_ tuples: [Tuple], to targets: [String: UnsafeRawPointer], interpose: DynamicInterpose?,
+                                priorImages: [LoadedImage] = []) throws {
         guard let main = _dyld_get_image_header(0) else { throw LiveCodeError.noImage }
-        if let interpose {
-            tuples.withUnsafeBytes { bytes in
-                if let base = bytes.baseAddress { interpose(main, base, tuples.count) }
+        var images: [(UnsafePointer<mach_header>, Int)] = [(main, _dyld_get_image_vmaddr_slide(0))]
+        for prior in priorImages {
+            if let header = prior.header {
+                images.append((header, prior.slide))
             }
         }
-        // dyld_dynamic_interpose leaves a pointer that is already bound on the old code: a `body`
-        // SwiftUI called before this patch kept drawing the build's view. Repoint those too.
-        let rebound = rebind(header: main, slide: _dyld_get_image_vmaddr_slide(0), to: targets)
+        var totalWritten = 0
+        var totalFailed = 0
+        for (header, slide) in images {
+            if let interpose {
+                tuples.withUnsafeBytes { bytes in
+                    if let base = bytes.baseAddress { interpose(header, base, tuples.count) }
+                }
+            }
+            // dyld_dynamic_interpose leaves a pointer that is already bound on the old code: a `body`
+            // SwiftUI called before this patch kept drawing the build's view. Repoint those too.
+            let rebound = rebind(header: header, slide: slide, to: targets)
+            totalWritten += rebound.written
+            totalFailed += rebound.failed
+        }
         // Without dyld_dynamic_interpose the rebind is the whole repoint: none written, no call changed.
-        if interpose == nil, rebound.written == 0 { throw LiveCodeError.noInterposer }
-        if rebound.failed > 0 {
+        if interpose == nil, totalWritten == 0 { throw LiveCodeError.noInterposer }
+        if totalFailed > 0 {
             // Those calls still reach the old code: say so rather than report a clean patch.
-            FileHandle.standardError.write(Data("cmux live code: \(rebound.failed) symbol pointers stayed on the old code (mprotect failed)\n".utf8))
+            FileHandle.standardError.write(Data("cmux live code: \(totalFailed) symbol pointers stayed on the old code (mprotect failed)\n".utf8))
         }
     }
 
@@ -182,13 +233,15 @@ enum Interposer {
     /// through its metadata accessor (`…Ma`, request 0: complete), so a layout the runtime fills in
     /// (a field of a resilient type, such as SwiftUI's `State` or Foundation's `Date`) is compared too.
     static func layoutChanges(header: UnsafePointer<mach_header>, slide: Int, patch: UnsafeMutableRawPointer,
-                              mainOnly: UnsafeMutableRawPointer?) -> [String] {
+                              mainOnly: UnsafeMutableRawPointer?, priorImages: [LoadedImage] = []) -> [String] {
         var changed: [String] = []
         for (name, _) in symbols(header: header, slide: slide, code: false) {
             let kind = name.suffix(2)
             guard name.hasPrefix("_$s"), kind == "VN" || kind == "ON" || kind == "CN" else { continue }
             let accessor = String(name.dropFirst().dropLast()) + "Ma"
-            guard let ours = dlsym(mainOnly, accessor), let theirs = dlsym(patch, accessor), ours != theirs,
+            let ours = dlsym(mainOnly, accessor)
+                ?? priorImages.reversed().lazy.compactMap { $0.handle.flatMap { dlsym($0, accessor) } }.first
+            guard let ours, let theirs = dlsym(patch, accessor), ours != theirs,
                   let old = unsafeBitCast(ours, to: MetadataAccessor.self)(0),
                   let new = unsafeBitCast(theirs, to: MetadataAccessor.self)(0) else { continue }
             if kind == "CN" {
