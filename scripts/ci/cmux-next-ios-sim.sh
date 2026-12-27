@@ -884,11 +884,18 @@ fi
 xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
+launch_boot_pid=""  # background sim_boot_and_wait for $udid overlapped with the build
 enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
 simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
 cleanup() {
   local result=$? enospc_line="" enospc_said=0
+  if [[ -n "${launch_boot_pid:-}" ]]; then
+    pkill -P "$launch_boot_pid" 2>/dev/null || true
+    kill "$launch_boot_pid" 2>/dev/null || true
+    wait "$launch_boot_pid" 2>/dev/null || true
+    launch_boot_pid=""
+  fi
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
   # The full-disk watch's verdict (ios_sim_enospc.py), asked before anything here frees space: the simulator set this
   # removes can be the space that ran out, and a scan after it found a disk with room (review of cmux#74521: the step
@@ -1255,6 +1262,12 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
   python3 -I scripts/ci/sim_proc_bound.py watch --set-dir "$sims" --udids "$work/sim-proc-udids" \
     --cap "${CMUX_SIM_PROC_CAP:-400}" --report "$work/sim-proc-bound.json" >/dev/null 2>&1 &
   sim_proc_watch=$!
+  # Overlap the launch-check simulator boot (and host boot-lock wait) with FFI + xcodegen + xcodebuild:
+  # nothing in the build touches $sims/$udid, and cleanup() stops this process before tearing down $sims.
+  if [[ -n "$udid" && "${CMUX_IOS_SIM_PREBOOT_LAUNCH:-1}" != 0 ]]; then
+    sim_boot_and_wait --set "$sims" "$udid" >"$work/launch-sim-boot.log" 2>&1 &
+    launch_boot_pid=$!
+  fi
 fi
 # A device type with two displays (iPhone Duo, the iOS 27.2 runtime's fallback phone) refuses
 # `io UDID screenshot` and `recordVideo` with "Cannot choose between 2 displays" (exit 22) unless
@@ -1900,7 +1913,17 @@ if [[ $kit_only_run -eq 1 ]]; then
     note "- device: $device_name ($device_type), the default"
   fi
 else
-sim_boot_and_wait --set "$sims" "$udid"
+if [[ -n "${launch_boot_pid:-}" ]]; then
+  launch_boot_rc=0
+  wait "$launch_boot_pid" || launch_boot_rc=$?
+  launch_boot_pid=""
+  [[ ! -s "$work/launch-sim-boot.log" ]] || cat "$work/launch-sim-boot.log" >&2
+  if [[ $launch_boot_rc -ne 0 ]]; then
+    sim_boot_and_wait --set "$sims" "$udid"
+  fi
+else
+  sim_boot_and_wait --set "$sims" "$udid"
+fi
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
   note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
 elif [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 ]]; then
@@ -1932,9 +1955,13 @@ for _ in $(seq 60); do
   settle_last="$settle_hash"
   sleep 0.5
 done
-rm -f "$settle_png"
-[ "$settle_same" -ge 2 ] || note "- launch: the screen never held still in 30 s; captured as it is"
-simctl io "$udid" screenshot "$out/screens/launch.png" >/dev/null
+if [ "$settle_same" -ge 2 ] && [ -s "$settle_png" ]; then
+  mv -f "$settle_png" "$out/screens/launch.png"
+else
+  rm -f "$settle_png"
+  note "- launch: the screen never held still in 30 s; captured as it is"
+  simctl io "$udid" screenshot "$out/screens/launch.png" >/dev/null
+fi
 simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
 note "- launch: ok, screens/launch.png"
 # What the app itself read: its DEBUG launch line (CmuxMobileApp.init), from the simulator's log.

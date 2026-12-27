@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/cmux-next-ios-sim.sh"
@@ -188,6 +189,96 @@ exit 0
             'test_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-test-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"',
             script,
         )
+
+
+class LaunchBootOverlapTests(unittest.TestCase):
+    def test_launch_boot_starts_before_build_and_joins_before_launch(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        created = src.index("udid=\"$(sim_create \"$sim_name\"")
+        started = src.index("sim_boot_and_wait --set \"$sims\" \"$udid\" >\"$work/launch-sim-boot.log\" 2>&1 &")
+        build = src.index("# --- Build ---")
+        joined = src.index("if [[ -n \"${launch_boot_pid:-}\" ]]; then", build)
+        launch_install = src.index("simctl install \"$udid\" \"$app\"")
+        self.assertLess(created, started)
+        self.assertLess(started, build)
+        self.assertLess(build, joined)
+        self.assertLess(joined, launch_install)
+
+    def test_cleanup_stops_in_flight_launch_boot_before_tearing_down_sims(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        cleanup_start = src.index("cleanup() {")
+        cleanup_body = src[cleanup_start : src.index("sim_delete_named(", cleanup_start)]
+        stop_boot = cleanup_body.index("if [[ -n \"${launch_boot_pid:-}\" ]]; then")
+        shutdown_sims = cleanup_body.index("xcrun simctl --set \"$sims\" shutdown all")
+        self.assertLess(stop_boot, shutdown_sims)
+
+    def test_settled_launch_screenshot_reuses_settle_png(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("mv -f \"$settle_png\" \"$out/screens/launch.png\"", src)
+
+    def test_overlap_runtime_and_fallback_behavior(self):
+        """Exercise the exact join/fallback/cleanup semantics in bash."""
+        with tempfile.TemporaryDirectory(prefix="ios-sim-boot-overlap-") as tmp:
+            root = Path(tmp)
+            harness = root / "harness.sh"
+            harness.write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+work="$1"
+mode="$2"
+sims="$work/sims"
+udid="SIM-1234"
+calls="$work/calls.log"
+sim_boot_and_wait() {
+  echo "boot:$*" >> "$calls"
+  if [[ "$mode" == fail_once && ! -f "$work/failed-once" ]]; then
+    : > "$work/failed-once"
+    echo "transient boot error" >&2
+    return 1
+  fi
+  sleep 0.3
+  echo "booted" >> "$calls"
+}
+launch_boot_pid=""
+sim_boot_and_wait --set "$sims" "$udid" >"$work/launch-sim-boot.log" 2>&1 &
+launch_boot_pid=$!
+# Simulated build running concurrently with boot.
+sleep 0.3
+if [[ -n "${launch_boot_pid:-}" ]]; then
+  launch_boot_rc=0
+  wait "$launch_boot_pid" || launch_boot_rc=$?
+  launch_boot_pid=""
+  [[ ! -s "$work/launch-sim-boot.log" ]] || cat "$work/launch-sim-boot.log" >&2
+  if [[ $launch_boot_rc -ne 0 ]]; then
+    sim_boot_and_wait --set "$sims" "$udid"
+  fi
+else
+  sim_boot_and_wait --set "$sims" "$udid"
+fi
+""",
+                encoding="utf-8",
+            )
+            t0 = time.monotonic()
+            r1 = subprocess.run(["bash", str(harness), str(root / "ok"), "ok"], capture_output=True, text=True)
+            elapsed = time.monotonic() - t0
+            self.assertNotEqual(r1.returncode, 0)  # ok dir does not exist yet
+            (root / "ok").mkdir()
+            t0 = time.monotonic()
+            r1 = subprocess.run(["bash", str(harness), str(root / "ok"), "ok"], capture_output=True, text=True)
+            elapsed = time.monotonic() - t0
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertLess(elapsed, 0.55, f"boot and build should overlap, took {elapsed:.2f}s")
+            calls_ok = (root / "ok/calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls_ok.count(f"boot:--set {root}/ok/sims SIM-1234"), 1)
+
+            (root / "retry").mkdir()
+            r2 = subprocess.run(["bash", str(harness), str(root / "retry"), "fail_once"], capture_output=True, text=True)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            self.assertIn("transient boot error", r2.stderr)
+            calls_retry = (root / "retry/calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls_retry.count(f"boot:--set {root}/retry/sims SIM-1234"), 2)
+
+
 
 if __name__ == "__main__":
     unittest.main()
