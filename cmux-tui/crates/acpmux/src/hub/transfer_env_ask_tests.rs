@@ -162,8 +162,10 @@ async fn preflight_auth_check_allows_signed_in_isolated_route_when_default_cli_i
     )
     .unwrap();
 
-    let mut cfg = crate::config::Config::default();
-    cfg.path = Some(state_dir.join("config.json"));
+    let mut cfg = crate::config::Config {
+        path: Some(state_dir.join("config.json")),
+        ..crate::config::Config::default()
+    };
     cfg.profile_sources.cmux_json = Some(cfg_dir.join("cmux.json"));
     let claude_profile = json!({"argv": ["true"], "env": {"ANTHROPIC_BASE_URL": "http://x"}});
     let agy_profile = json!({"argv": ["true"]});
