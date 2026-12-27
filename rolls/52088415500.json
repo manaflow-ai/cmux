@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52088415500",
+  "recorded_at": "2026-12-27T09:39:45Z",
+  "reason": "cmux-tui 1ab723e9343e changes the image's cmux-tui (pinned b4e90658a90b)",
+  "dry_run": false,
+  "cmux_tui": "1ab723e9343e5bfbe73e61f60f04606215874dfc",
+  "fixes": [
+    {
+      "sha": "a74e504dbab2bee7d2276309dc8c773d50043ca1",
+      "mergedAt": "2026-12-27T09:03:53Z",
+      "subject": "perf(cmux-relay-snapshot): streaming ECDSA digest, in-place AEAD, stack hex/AAD/salt, O(1) catch_up, amortized delta::apply, and 26->0 panic-ratchet (#89994)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T09:39:45Z",
+    "snapshot_id": "sh-a776269f2a434bc9bfe210b9244b8934",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52088415500): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "24d9b54dfda99921980cc5400a732fbc98eee41a",
+    "image": "cloud-native-auto-1ab723e9-52088415500-1",
+    "revision": "ci-52088415500-1",
+    "at": "2026-12-27T09:39:45Z"
+  },
+  "rolled_back": false
+}
