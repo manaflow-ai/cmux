@@ -39,8 +39,7 @@ import Testing
         let url = "data:image/png;base64,\(png.base64EncodedString())"
         let images = AccountAvatarImages()
         images.load(url)
-        let deadline = ContinuousClock.now + .seconds(30)
-        while images.data[url] == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<50 where images.data[url] == nil { await Task.yield() }
         let bytes = try #require(images.data[url], "the inline picture loads")
         let dataURL = try #require(images.dataURL(for: url), "the web data URL is populated alongside the raw bytes")
         #expect(dataURL.hasPrefix("data:image/png;base64,"))

@@ -156,8 +156,7 @@ import Testing
         let initial = CmuxAccountState(source, avatars: avatars)
         #expect(initial.name == "Austin Wang")
         #expect(initial.label == "austin@manaflow.ai")
-        let deadline = ContinuousClock.now + .seconds(30)
-        while avatars.dataURLs[inlineURL] == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<50 where avatars.dataURLs[inlineURL] == nil { await Task.yield() }
 
         let loaded = CmuxAccountState(source, avatars: avatars)
         let avatar = try #require(loaded.avatar)
