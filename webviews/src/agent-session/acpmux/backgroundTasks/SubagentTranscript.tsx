@@ -305,20 +305,14 @@ export function SubagentTranscript({
         const view = event.currentTarget;
         if (cancelPlaceFrame.current) return;
         const win = view.ownerDocument.defaultView;
-        const raf =
-          win?.requestAnimationFrame ??
-          (typeof requestAnimationFrame === "function" ? requestAnimationFrame : undefined);
-        const caf =
-          win?.cancelAnimationFrame ?? (typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : undefined);
+        const raf = win?.requestAnimationFrame ?? globalThis.requestAnimationFrame;
+        const caf = win?.cancelAnimationFrame ?? globalThis.cancelAnimationFrame;
         const readScroll = () => {
           if (!view.isConnected) return;
           atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
           if (!atBottom.current) place.current = capture(view, true);
         };
-        if (!raf) {
-          readScroll();
-          return;
-        }
+        if (!raf) return readScroll();
         const id = raf(() => {
           cancelPlaceFrame.current = null;
           readScroll();
@@ -341,7 +335,11 @@ export function SubagentTranscript({
             run={block}
             open={isOpen}
             onToggle={() => {
-              const without = (set: ReadonlySet<string>) => new Set([...set].filter((id) => !ids.includes(id)));
+              const without = (set: ReadonlySet<string>) => {
+                const next = new Set(set);
+                for (const id of ids) next.delete(id);
+                return next;
+              };
               setOpened((now) => (isOpen ? without(now) : new Set([...now, ...ids])));
               setShut((now) => (isOpen ? new Set([...now, ...ids]) : without(now)));
             }}
