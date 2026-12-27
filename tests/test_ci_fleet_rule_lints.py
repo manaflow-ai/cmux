@@ -118,6 +118,50 @@ def _run_parallel_greps(specs: list[tuple[str, list[str]]]) -> dict[str, set[str
     return results
 
 
+# Untracked cache/bytecode directories and atomic temp files written concurrently by sibling Python checks
+# running in parallel in the same checkout (e.g. `cmux-doctor.py` writing `__pycache__/*.pyc.<pid>` and
+# renaming it mid-walk, which otherwise makes `rg --no-ignore` exit 2 with ENOENT).
+_RG_EXCLUDED_GLOBS = (
+    "!.git",
+    "!__pycache__",
+    "!**/__pycache__/**",
+    "!*.pyc",
+    "!*.pyc.*",
+    "!*.pyo",
+    "!*.pyo.*",
+    "!.pytest_cache",
+    "!**/.pytest_cache/**",
+    "!.mypy_cache",
+    "!**/.mypy_cache/**",
+    "!.ruff_cache",
+    "!**/.ruff_cache/**",
+)
+
+
+def _rg_argv(
+    rg: str,
+    words: tuple[str, ...],
+    *,
+    submodules: tuple[str, ...] | list[str] = (),
+    ignore_case: bool = False,
+    skip_prose: bool = False,
+) -> list[str]:
+    argv = [rg, "--no-config", "--files-with-matches", "-0", "-F", "--no-ignore", "--hidden"]
+    for glob in _RG_EXCLUDED_GLOBS:
+        argv += ["--glob", glob]
+    for sub in submodules:
+        argv += ["--glob", f"!{sub}", "--glob", f"!{sub}/**"]
+    if ignore_case:
+        argv.append("-i")
+    if skip_prose:
+        for suffix in PROSE_SUFFIXES:
+            argv += ["--glob", f"!*{suffix}"]
+    for word in words:
+        argv += ["-e", word]
+    argv.append(".")
+    return argv
+
+
 @functools.lru_cache(maxsize=1)
 def rule_candidates() -> dict[str, tuple[str, ...]]:
     """Per-rule candidate files, narrowed by parallel fixed-string scans.
@@ -138,6 +182,7 @@ def rule_candidates() -> dict[str, tuple[str, ...]]:
 
     found: dict[str, set[str]] = {"keychain": set(), "pkill": set(), any_case_rule: set()}
     rg = _real_rg()
+    rg_ok = False
     if rg:
         # Read tracked regular paths and gitlink/submodule roots (mode 160000) in one ls-files call so rg never
         # recurses into submodules (matching git grep) and untracked/gitlink paths are never returned.
@@ -156,33 +201,31 @@ def rule_candidates() -> dict[str, tuple[str, ...]]:
                 submodules.append(rel)
             elif meta.startswith("100"):
                 tracked_set.add(rel)
-        rg_specs: list[tuple[str, list[str]]] = []
-        for name, words, ignore_case, skip_prose in rule_word_specs:
-            argv = [rg, "--files-with-matches", "-0", "-F", "--no-ignore", "--hidden", "--glob", "!.git"]
-            for sub in submodules:
-                argv += ["--glob", f"!{sub}", "--glob", f"!{sub}/**"]
-            if ignore_case:
-                argv.append("-i")
-            if skip_prose:
-                for suffix in PROSE_SUFFIXES:
-                    argv += ["--glob", f"!*{suffix}"]
-            for word in words:
-                argv += ["-e", word]
-            argv.append(".")
-            rg_specs.append((name, argv))
+        rg_specs = [
+            (name, _rg_argv(rg, words, submodules=submodules, ignore_case=ignore_case, skip_prose=skip_prose))
+            for name, words, ignore_case, skip_prose in rule_word_specs
+        ]
         rg_procs = [(name, subprocess.Popen(argv, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
                     for name, argv in rg_specs]
+        rg_ok = True
         for name, proc in rg_procs:
-            out, err = proc.communicate()
+            out, _err = proc.communicate()
             if proc.returncode not in (0, 1):
-                raise RuntimeError(err.decode(errors="replace"))
+                # Fall back to git grep on transient rg walk errors (e.g. concurrent untracked temp file ENOENT).
+                rg_ok = False
+                continue
+            if not rg_ok:
+                continue
             for rel in out.decode().split("\0"):
                 if rel:
                     if rel.startswith("./"):
                         rel = rel[2:]
                     if rel in tracked_set:
                         found[name].add(rel)
-    else:
+        if not rg_ok:
+            for rels in found.values():
+                rels.clear()
+    if not rg_ok:
         wt_specs: list[tuple[str, list[str]]] = []
         for name, words, ignore_case, skip_prose in rule_word_specs:
             argv = ["git", "-C", str(ROOT), "grep", f"--threads={threads}", "-I", "-l", "-z", "-F"]
@@ -688,13 +731,14 @@ class Patterns(unittest.TestCase):
         seen_argvs: list[list[str]] = []
 
         class FakeProc:
-            def __init__(self, argv, out: bytes = b""):
+            def __init__(self, argv, out: bytes = b"", returncode: int = 0, err: bytes = b""):
                 seen_argvs.append(argv)
-                self.returncode = 0
+                self.returncode = returncode
                 self._out = out
+                self._err = err
 
             def communicate(self):
-                return self._out, b""
+                return self._out, self._err
 
         rule_candidates.cache_clear()
         try:
@@ -714,7 +758,7 @@ class Patterns(unittest.TestCase):
             self.assertEqual(len(seen_argvs), 6)
             self.assertEqual(sum("--cached" in argv for argv in seen_argvs), 3, seen_argvs)
 
-            # Verify rg excludes gitlink/submodule roots (mode 160000) and filters to tracked regular files.
+            # Verify rg excludes gitlink/submodule roots, __pycache__, and *.pyc* temp files.
             seen_argvs.clear()
             rule_candidates.cache_clear()
             fake_stage = subprocess.CompletedProcess(
@@ -730,9 +774,73 @@ class Patterns(unittest.TestCase):
                     mock.patch("subprocess.Popen", side_effect=lambda argv, **kw: FakeProc(argv, rg_out)):
                 got = rule_candidates()
             self.assertEqual(len(seen_argvs), 3)
-            self.assertTrue(all("!submod/**" in argv for argv in seen_argvs), seen_argvs)
+            for required in ("--no-config", "!submod/**", "!__pycache__", "!**/__pycache__/**", "!*.pyc", "!*.pyc.*"):
+                self.assertTrue(all(required in argv for argv in seen_argvs), (required, seen_argvs))
             for rels in got.values():
                 self.assertEqual(rels, ("scripts/ok.sh",))
+
+            # Verify transient rg walk errors (e.g. ENOENT on concurrent .pyc.<pid>) fall back to git grep.
+            seen_argvs.clear()
+            rule_candidates.cache_clear()
+            enoent_err = b"rg: ./scripts/cmux-doctor/packs/__pycache__/webviews.cpython-312.pyc.124222853779456: No such file or directory (os error 2)\n"
+
+            def _rg_enoent_then_git_grep(argv, **kw):
+                if argv[0] == "/usr/bin/rg":
+                    return FakeProc(argv, out=b"scripts/ok.sh\0", returncode=2, err=enoent_err)
+                return FakeProc(argv, out=b"scripts/ok.sh\0", returncode=0)
+
+            with mock.patch(__name__ + "._real_rg", return_value="/usr/bin/rg"), \
+                    mock.patch(__name__ + ".left_out", return_value=frozenset()), \
+                    mock.patch("subprocess.run", return_value=fake_stage), \
+                    mock.patch("subprocess.Popen", side_effect=_rg_enoent_then_git_grep):
+                got = rule_candidates()
+            self.assertEqual(len(seen_argvs), 6)
+            self.assertEqual(sum(argv[0] == "/usr/bin/rg" for argv in seen_argvs), 3, seen_argvs)
+            self.assertEqual(sum(argv[0] == "git" for argv in seen_argvs), 3, seen_argvs)
+            for rels in got.values():
+                self.assertEqual(rels, ("scripts/ok.sh",))
+
+            # When real ripgrep is available, verify __pycache__ and concurrent *.pyc.<pid> churn are ignored.
+            real_rg = _real_rg()
+            if real_rg:
+                import tempfile
+                import threading
+
+                with tempfile.TemporaryDirectory() as td:
+                    pkg = Path(td) / "pkg"
+                    pycache = pkg / "__pycache__"
+                    pycache.mkdir(parents=True)
+                    (pkg / "demo.py").write_text("pkill -f demo\n")
+                    (pycache / "demo.cpython-312.pyc").write_text("pkill -f demo\n")
+                    stop = threading.Event()
+
+                    def _churn_pyc():
+                        i = 0
+                        while not stop.is_set():
+                            tmp = pycache / f"demo.cpython-312.pyc.{i}"
+                            dst = pycache / "demo.cpython-312.pyc"
+                            stray = Path(td) / f"stray.pyc.{i}"
+                            try:
+                                tmp.write_text("pkill -f churn\n")
+                                tmp.replace(dst)
+                                stray.write_text("pkill -f stray\n")
+                                stray.unlink(missing_ok=True)
+                            except OSError:
+                                pass
+                            i += 1
+
+                    worker = threading.Thread(target=_churn_pyc, daemon=True)
+                    worker.start()
+                    try:
+                        argv = _rg_argv(real_rg, ("pkill",))
+                        for _ in range(10):
+                            res = subprocess.run(argv, cwd=td, capture_output=True)
+                            self.assertEqual(res.returncode, 0, res.stderr.decode(errors="replace"))
+                            rels = [r[2:] if r.startswith("./") else r for r in res.stdout.decode().split("\0") if r]
+                            self.assertEqual(rels, ["pkg/demo.py"])
+                    finally:
+                        stop.set()
+                        worker.join(timeout=2)
         finally:
             rule_candidates.cache_clear()
 
