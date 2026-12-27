@@ -7,6 +7,7 @@
 // sent bubble, the chat list and the title show only what the person wrote.
 //
 // l10n-allow-file: the context is text for the agent, not the person, so it is not localized.
+import { utf8ByteLength } from "../../../ui/utf8";
 import type { ComposerAttachment } from "../attachments";
 
 export type VideoTranscriptSegment = { startMs: number; endMs: number; text: string };
@@ -46,7 +47,7 @@ export function clock(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
-const bytes = (text: string) => new TextEncoder().encode(text).length;
+const bytes = utf8ByteLength;
 
 /// One video's transcript as a context element, cut to `budget` bytes at whole lines (with a note
 /// that the rest was left out); undefined when not even its header fits.
