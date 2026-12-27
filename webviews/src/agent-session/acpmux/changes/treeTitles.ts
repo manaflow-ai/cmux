@@ -218,7 +218,25 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     attributes: true,
     attributeFilter: ["data-item-path"],
   });
-  const stopResize = observeElementResize(host, schedule);
+  let lastHostWidth = host.clientWidth;
+  const onResize = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    const width = host.clientWidth;
+    if (width === lastHostWidth) {
+      schedule();
+      return;
+    }
+    lastHostWidth = width;
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    measure();
+  };
+  const stopResize = observeElementResize(host, onResize);
   shadow.addEventListener("pointerover", onOver);
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);

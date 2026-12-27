@@ -65,7 +65,6 @@ export function useUnderSessionInfo(
     let lastTop = "";
     let lastRight = "";
     const doc = shell.ownerDocument;
-    let raf = 0;
     let pending = false;
     const publish = () => {
       if (!stage || !stage.isConnected) stage = shell.querySelector<HTMLElement>(STAGE);
@@ -87,38 +86,25 @@ export function useUnderSessionInfo(
         shell.style.setProperty(RIGHT, nextRight);
       }
     };
-    const schedule = () => {
+    // Run synchronously pre-paint inside ResizeObserver so the stacked card under Session Info
+    // never lags 1 frame behind pane/panel resizes; defer while parked.
+    const sync = () => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
-      if (raf) return;
-      if (typeof requestAnimationFrame !== "function") {
-        publish();
-        return;
-      }
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        publish();
-      });
+      publish();
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        if (raf && typeof cancelAnimationFrame === "function") {
-          cancelAnimationFrame(raf);
-          raf = 0;
-          pending = true;
-        }
-      } else if (pending) {
+      if (!hidden && pending) {
         pending = false;
-        schedule();
+        publish();
       }
     }, doc);
-    publish();
-    const stopResize = observeElementResize(panel, schedule);
+    sync();
+    const stopResize = observeElementResize(panel, sync);
     return () => {
       stopVisibility();
-      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       stopResize();
       shell.style.removeProperty(TOP);
       shell.style.removeProperty(RIGHT);
@@ -134,7 +120,6 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
     if (!card || !shell) return;
     const doc = shell.ownerDocument;
     let lastRoom = "";
-    let raf = 0;
     let pending = false;
     const publish = () => {
       const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
@@ -143,38 +128,23 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
         shell.style.setProperty(ROOM, nextRoom);
       }
     };
-    const schedule = () => {
+    const sync = () => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
-      if (raf) return;
-      if (typeof requestAnimationFrame !== "function") {
-        publish();
-        return;
-      }
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        publish();
-      });
+      publish();
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        if (raf && typeof cancelAnimationFrame === "function") {
-          cancelAnimationFrame(raf);
-          raf = 0;
-          pending = true;
-        }
-      } else if (pending) {
+      if (!hidden && pending) {
         pending = false;
-        schedule();
+        publish();
       }
     }, doc);
-    publish();
-    const stopResize = observeElementResize(card, schedule);
+    sync();
+    const stopResize = observeElementResize(card, sync);
     return () => {
       stopVisibility();
-      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       stopResize();
       shell.style.removeProperty(ROOM);
     };
