@@ -32,6 +32,7 @@
 // section, unfolds the area that hides it, and marks it for a moment (useFocusScroll).
 // A curated change whose highlight carries a before/after pair shows it under its line
 // (MediaCompare.tsx); the sheet shows no other pictures.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { Button } from "../../ui/Button";
@@ -491,7 +492,7 @@ function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, liste
 
 function lessMotion(): boolean {
   const gate = document.documentElement.dataset.cmuxMotion;
-  return gate === "off" || gate === "reduced" || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return gate === "off" || gate === "reduced" || prefersReducedMotion(window);
 }
 
 /** About how many rows a loading day will have: its highlights as the index counts them, else

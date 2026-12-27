@@ -28,14 +28,12 @@ public struct CredentialResolver: Sendable {
 
     /// SECRET with every space, tab, line break and invisible space (zero-width, word joiner, BOM) taken out.
     public static func withoutWhitespace(_ secret: String) -> String {
-        String(String.UnicodeScalarView(secret.unicodeScalars.filter { scalar in
-            !scalar.properties.isWhitespace && ![0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF].contains(scalar.value)
-        }))
+        CodeRouterUTF8Scanner().stripCredentialWhitespace(secret)
     }
 
     /// `pasted` wins over the environment and the saved key.
     public func credential(for provider: AIProvider, pasted: String?, label: String? = nil) throws -> CodeRouterCredential {
-        let pasted = pasted?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let pasted = CodeRouterUTF8Scanner().trimmedNonEmpty(pasted)
         switch provider.codeRouterLink {
         case .unsupported:
             throw CredentialResolutionError.unsupported
@@ -123,7 +121,7 @@ public struct CredentialResolver: Sendable {
 
     /// One printable token of plausible length (the server validates the rest).
     static func looksLikeKey(_ value: String) -> Bool {
-        (16...4096).contains(value.count) && value.unicodeScalars.allSatisfy { $0.value > 0x20 && $0.value < 0x7F }
+        CodeRouterUTF8Scanner().looksLikeAPIKey(value)
     }
 }
 

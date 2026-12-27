@@ -17,6 +17,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { motionTokens } from "../../../ui/motion/motionTokens";
 
 /// Whether a fold moves: full motion, and the host's move duration not 0 (Reduce Motion zeroes only
 /// that one, theme.ts `data-agent-move`), as the transcript's fold reads it (conversation/fold.ts).
@@ -32,9 +33,8 @@ export const FOLD_MS = MOTION_SETTLE_MS;
 /// to change it (and a gallery comparison can swap it), else the generated copy.
 /// Reads both `--cmux-motion-settle` and `--cmux-ease-settle` in one `getComputedStyle(box)` call.
 function foldTiming(box: HTMLElement): { duration: number; easing: string } {
-  const style = box.ownerDocument.defaultView?.getComputedStyle(box);
-  const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || MOTION_SETTLE;
-  const rawDuration = style?.getPropertyValue("--cmux-motion-settle").trim() ?? "";
+  const [rawEase, rawDuration] = motionTokens(box, ["--cmux-ease-settle", "--cmux-motion-settle"]);
+  const easing = rawEase || MOTION_SETTLE;
   const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(rawDuration);
   const duration = match ? Number(match[1]) * (match[2] === "s" ? 1000 : 1) : FOLD_MS;
   return { duration, easing };

@@ -14,6 +14,7 @@
 //   moves again or the list unmounts; the window listeners exist only while a drag runs (pointer up,
 //   pointer cancel, Escape and window blur end it). Reduce Motion or the host's motion switch
 //   (`data-agent-motion="off"`) moves everything in one frame.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
@@ -40,7 +41,7 @@ type Drag = {
 
 function motionOn(): boolean {
   if (isAgentMotionOff()) return false;
-  return !(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  return !prefersReducedMotion();
 }
 
 /// The vertical shift a section is drawn with now (a running slide included).

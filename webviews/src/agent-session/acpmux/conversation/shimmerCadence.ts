@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 
 const ACTIVE_CLASS = "is-shimmer-active";
@@ -40,7 +41,7 @@ function subscribeEnvironment(
     const notify = () => {
       for (const listener of listeners) listener();
     };
-    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const reducedMotion = getMediaQuery(REDUCED_MOTION_QUERY, window);
     const stopRoot = observeRootAttributes(document, SHIMMER_ROOT_ATTRIBUTES, notify);
     document.addEventListener("visibilitychange", notify);
     reducedMotion?.addEventListener("change", notify);

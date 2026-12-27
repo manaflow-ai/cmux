@@ -15,6 +15,7 @@ import { reactCompilerPlugin } from "../agent-pane/reactCompilerPlugin.mjs";
 import { createTailwindPlugin } from "../agent-pane/tailwindCompile.mjs";
 import { gateCssFocusVisible } from "../postcss/focusRingGate.mjs";
 import { factorSharedCss } from "./factor-shared-css.mjs";
+import { packedIconsPlugin } from "./packedIconsPlugin.mjs";
 import { sharedChatFontsPlugin } from "./sharedChatFontsPlugin.mjs";
 import { assertSplitStringsIsolated, createSplitStringsPlugin, parseSplitPages } from "./splitStringsPlugin.mjs";
 
@@ -90,6 +91,8 @@ const result = await build({
     artifactRuntimePlugin({ metafile: artifactMetafile }),
     memoizedTailwindPlugin,
     splitStrings.plugin,
+    // Keep cmuxIcons.json deflated in the unpacked sidebar-chats shared chunk (app size).
+    packedIconsPlugin,
     jsonParseSettingsPagePlugin,
     // Preserve the existing pages' math styling; splitting must not add new styling defaults.
     katexStylePlugin({ split: false }),
