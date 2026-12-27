@@ -124,13 +124,10 @@ impl Hub {
     }
 
     /// The folder `cwd` was made here for a chat that came through the hub: it waits for the
-    /// person's trust like one that came over ssh, unless an answer covers it. Not on a machine
-    /// that is its own boundary (`vm_boundary.rs`): nobody is there to ask.
+    /// person's trust like one that came over ssh, unless an answer covers it. The app answers for
+    /// a chat on another machine too (`acp.trust.set` with `peer`).
     pub(super) async fn hold_moved_folder(&self, cwd: &str) -> Result<(), RpcError> {
         let Some(paths) = self.trust_gate() else { return Ok(()) };
-        if self.takes_vm_boundary().await {
-            return Ok(());
-        }
         let cwd = cwd.to_owned();
         tokio::task::spawn_blocking(move || crate::trust::hold_new(&paths, &cwd))
             .await
