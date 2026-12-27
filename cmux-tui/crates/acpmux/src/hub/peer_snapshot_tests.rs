@@ -84,9 +84,6 @@ fn a_write_reuses_unchanged_lines_and_writes_what_a_fresh_encode_writes() {
     };
     let check = |store: &mut Store, what: &str| {
         store.write_due(None, When::Last);
-        let c = &store.copies[&key("m1")];
-        let held: Vec<u64> = c.records.as_ref().unwrap().keys().copied().collect();
-        assert_eq!(c.lines.keys().copied().collect::<Vec<_>>(), held, "{what}: a line a record");
         let on_disk = std::fs::read(&path).unwrap();
         let body = |b: &[u8]| b[b.iter().position(|x| *x == b'\n').unwrap()..].to_vec();
         assert_eq!(body(&on_disk), body(&fresh(store)), "{what}: as a fresh encode");
@@ -102,12 +99,11 @@ fn a_write_reuses_unchanged_lines_and_writes_what_a_fresh_encode_writes() {
     // Past the bound the oldest go, their lines with them.
     keep(&mut store, "m1", 11..=(SESSION_EVENTS as u64 + 5));
     check(&mut store, "the bound cut");
-    // Unloaded and read back in: the lines start over and come back whole.
+    // Unloaded and read back in: compact lines come back whole.
     let c = store.copies.get_mut(&key("m1")).unwrap();
     store.memory -= std::mem::take(&mut c.memory);
-    (c.records, c.lines) = (None, disk::Lines::new());
+    c.records = None;
     assert!(store.load(&key("m1")));
-    assert!(store.copies[&key("m1")].lines.is_empty(), "nothing cached after a load");
     keep(&mut store, "m1", (SESSION_EVENTS as u64 + 6)..=(SESSION_EVENTS as u64 + 6));
     check(&mut store, "after a load");
 }
@@ -370,8 +366,9 @@ fn a_restart_drops_what_is_not_a_copy_and_cuts_one_past_its_bound() {
         from_start: true,
         ..Head::default()
     };
-    let big: BTreeMap<u64, Value> =
-        (1..=(SESSION_EVENTS as u64 + 5)).map(|s| (s, rec("m1", s))).collect();
+    let big: BTreeMap<u64, disk::StoredRecord> = (1..=(SESSION_EVENTS as u64 + 5))
+        .map(|s| (s, disk::StoredRecord::from_value(&rec("m1", s))))
+        .collect();
     disk::write(crate::config::write_atomic, &root, &key("m1"), &disk::encode(&head("m1"), &big))
         .unwrap();
     // Another session's copy under m2's name, and a leftover temporary file.
@@ -2365,7 +2362,7 @@ fn a_copy_goes_back_from_where_the_peers_own_recovery_began() {
     let text = |store: &mut Store| {
         store.load(&key("m1"));
         let records = store.copies[&key("m1")].records.as_ref().unwrap();
-        records[&11]["msg"]["text"].clone()
+        records[&11].to_value()["msg"]["text"].clone()
     };
     put(&mut store, "m1", recovery());
     assert_eq!(seqs(&mut store, "m1"), (1..=12).collect::<Vec<_>>());

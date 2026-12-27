@@ -4,6 +4,7 @@
 // Deliberately imports ZERO React screens (`NewTabScreen` / `NewTabPage`) so `main.tsx` and
 // `PaneBody.tsx` can check or dismiss `#nt-boot` without breaking `agent-pane-new-tab-lazy.test.ts`.
 import { focusRoute } from "../../../ui/focusRoute";
+import { writeStorageIfChanged } from "../../../ui/runtimeCache";
 import type { NewTabBootHandle, NewTabBootPendingSubmit, NewTabBootState } from "./boot";
 
 export type BootHandoffTarget = {
@@ -167,7 +168,7 @@ export function markDocumentBecameChat(
   win: Window | undefined = typeof window !== "undefined" ? window : undefined,
 ): void {
   try {
-    win?.sessionStorage?.setItem("__cmuxBecameChat", "1");
+    writeStorageIfChanged(win?.sessionStorage, "__cmuxBecameChat", "1");
   } catch {
     // Opaque or restricted origins may deny sessionStorage; safe to ignore.
   }

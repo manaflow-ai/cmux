@@ -6,6 +6,7 @@
 // backend can later serve this shape itself. Money is micros (millionths of a US dollar); it is
 // worded with the Cloud page's spend-cap formatter (pages/cloud/spendCap.ts).
 import { day, usd } from "../cloud/spendCap";
+import { compareLocale } from "../../ui/compareLocale";
 import { intl } from "../../ui/intl";
 import type { AllotmentPosition, AllotmentReason, AllotmentView, ChiefTier, MemberUse, PersonHoldSeconds } from "./ops";
 
@@ -141,7 +142,7 @@ const times = (count: number) => (count === 1 ? "once" : `${count} times`);
 /** The members in the card's order: most used in the last 14 days first, then this month, then by name. */
 export function sortedMembers(members: readonly MemberUse[]): MemberUse[] {
   return [...members].sort(
-    (a, b) => b.usd14_micros - a.usd14_micros || b.month_micros - a.month_micros || a.member.localeCompare(b.member),
+    (a, b) => b.usd14_micros - a.usd14_micros || b.month_micros - a.month_micros || compareLocale(a.member, b.member),
   );
 }
 

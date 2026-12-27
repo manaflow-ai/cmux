@@ -23,9 +23,9 @@
   font-size: var(--text-detail);
   letter-spacing: var(--text-detail--letter-spacing);
 }
-.acpmux-plan-builds *,
-.acpmux-plan-builds *::before,
-.acpmux-plan-builds *::after {
+.acpmux-plan-builds :where(div, span, button, section, ul, li, p, a, header, footer),
+.acpmux-plan-builds :where(div, span, button, section, ul, li, p, a, header, footer)::before,
+.acpmux-plan-builds :where(div, span, button, section, ul, li, p, a, header, footer)::after {
   box-sizing: border-box;
 }
 .acpmux-plan-builds-head {

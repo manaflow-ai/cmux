@@ -4,6 +4,8 @@
 // Allowlist, not denylist: shapes, paint servers, clip paths, masks and internal `<use>` only.
 // No scripts, no event attributes, no external references (href, url(), @import), no
 // foreignObject, no images, no animation, no text (fonts are external resources).
+import { sharedDOMParser, sharedXMLSerializer } from "../ui/domParser";
+import { utf8ByteLengthExceeds } from "./iconValue";
 
 export const MAX_SVG_BYTES = 64 * 1024;
 
@@ -89,6 +91,25 @@ export type SanitizeRefusal = "tooLarge" | "notSVG";
 
 /** An id reference: `#` and an id of letters, digits, `_`, `.` and `-` (the daemon's rule). */
 const ID_REFERENCE = /^#[A-Za-z0-9_.-]+$/;
+const URL_CALL_RE = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
+const SAFE_URL_CALL_RE = /url\(\s*(['"]?)#[A-Za-z0-9_.-]+\1\s*\)/gi;
+const URL_OPEN_RE = /url\(/i;
+
+/** Fast ASCII case-insensitive check for `url(` so plain paint/geometry values skip all regexes. */
+function hasUrlOpen(value: string): boolean {
+  let idx = value.indexOf("(", 3);
+  while (idx >= 0) {
+    if (
+      (value.charCodeAt(idx - 3) | 32) === 117 &&
+      (value.charCodeAt(idx - 2) | 32) === 114 &&
+      (value.charCodeAt(idx - 1) | 32) === 108
+    ) {
+      return true;
+    }
+    idx = value.indexOf("(", idx + 1);
+  }
+  return false;
+}
 
 /**
  * A paint or reference value is safe only when every url() names an id in this document and the
@@ -97,10 +118,13 @@ const ID_REFERENCE = /^#[A-Za-z0-9_.-]+$/;
  */
 function safeReference(value: string): boolean {
   if (value.includes("\\") || value.includes(":")) return false;
-  for (const match of value.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi)) {
-    if (!ID_REFERENCE.test(match[2])) return false;
+  if (!hasUrlOpen(value)) return true;
+  URL_CALL_RE.lastIndex = 0;
+  for (let match = URL_CALL_RE.exec(value); match !== null; match = URL_CALL_RE.exec(value)) {
+    if (!ID_REFERENCE.test(match[2]!)) return false;
   }
-  return !/url\(/i.test(value.replace(/url\(\s*(['"]?)#[A-Za-z0-9_.-]+\1\s*\)/gi, ""));
+  SAFE_URL_CALL_RE.lastIndex = 0;
+  return !URL_OPEN_RE.test(value.replace(SAFE_URL_CALL_RE, ""));
 }
 
 function clean(element: Element, removed: { count: number }) {
@@ -128,8 +152,8 @@ function clean(element: Element, removed: { count: number }) {
 }
 
 /** The sanitized SVG text, or why it was refused. */
-export function sanitizeSVG(text: string, parser: DOMParser = new DOMParser()): SanitizeResult {
-  if (new TextEncoder().encode(text).length > MAX_SVG_BYTES) return { ok: false, reason: "tooLarge" };
+export function sanitizeSVG(text: string, parser: DOMParser = sharedDOMParser() ?? new DOMParser()): SanitizeResult {
+  if (utf8ByteLengthExceeds(text, MAX_SVG_BYTES)) return { ok: false, reason: "tooLarge" };
   const doc = parser.parseFromString(text, "image/svg+xml");
   const root = doc.documentElement;
   if (
@@ -141,5 +165,5 @@ export function sanitizeSVG(text: string, parser: DOMParser = new DOMParser()): 
     return { ok: false, reason: "notSVG" };
   }
   clean(root, { count: 0 });
-  return { ok: true, svg: new XMLSerializer().serializeToString(root) };
+  return { ok: true, svg: sharedXMLSerializer().serializeToString(root) };
 }

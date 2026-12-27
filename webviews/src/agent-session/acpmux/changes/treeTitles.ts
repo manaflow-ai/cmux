@@ -7,6 +7,7 @@ import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // section, and this layer measures which names are clipped (one read pass, then one write pass,
 // after each change of rows) and runs the marquee on the hovered or focused one.
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming, titleFade, titleFadeMask } from "../../../ui/titleFade";
 import { tunableValue } from "../../../experiments/tunable";
@@ -123,7 +124,13 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
       }
     }
   };
+  const doc = host.ownerDocument;
+  let pending = false;
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = requestAnimationFrame(measure);
   };
 
@@ -216,8 +223,21 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);
   shadow.addEventListener("focusout", onFocusOut);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
   schedule();
   return () => {
+    stopVisibility();
     mutations.disconnect();
     stopResize();
     stopMotion();

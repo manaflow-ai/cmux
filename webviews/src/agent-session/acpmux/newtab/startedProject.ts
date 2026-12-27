@@ -57,8 +57,12 @@ export function rememberStartedProject(
   if (sentAt !== undefined && rememberedAt() > sentAt) return;
   const started = folder.replace(/\/+$/, "");
   try {
-    storage()?.setItem(KEY, started);
-    storage()?.setItem(AT_KEY, String(Date.now()));
+    const store = storage();
+    if (store) {
+      if (store.getItem(KEY) !== started) store.setItem(KEY, started);
+      const now = String(Date.now());
+      if (store.getItem(AT_KEY) !== now) store.setItem(AT_KEY, now);
+    }
   } catch {
     // A full or blocked store: the app's copy still names it on the next page.
   }
@@ -112,7 +116,8 @@ export function rememberCloudPick(
   if (!isCloudPick(folder)) return;
   const picked = folder.replace(/(.)\/+$/, "$1");
   try {
-    storage()?.setItem(CLOUD_KEY, picked);
+    const store = storage();
+    if (store && store.getItem(CLOUD_KEY) !== picked) store.setItem(CLOUD_KEY, picked);
   } catch {
     // A full or blocked store: the app's copy still names it on the next page.
   }

@@ -167,7 +167,9 @@ export function installWebSwap(doc: Document = document): void {
       const owner = focusOwner(doc);
       try {
         if (owner) view.sessionStorage.setItem(WEB_SWAP_FOCUS_KEY, JSON.stringify({ owner, at: Date.now() }));
-        else view.sessionStorage.removeItem(WEB_SWAP_FOCUS_KEY);
+        else if (view.sessionStorage.getItem(WEB_SWAP_FOCUS_KEY) !== null) {
+          view.sessionStorage.removeItem(WEB_SWAP_FOCUS_KEY);
+        }
       } catch {
         // No storage: the page comes back without the keyboard, which loses nothing.
       }

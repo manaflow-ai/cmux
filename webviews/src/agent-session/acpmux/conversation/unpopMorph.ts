@@ -22,6 +22,7 @@
 import { MOTION_EASE_OUT, MOTION_EASE_SEND, MOTION_MS } from "../../../motion/scale.generated";
 import { experimentArm } from "../../../experiments/experiment";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 import { copyText, mix, mixRect, overlayLayer, radiusOf, rectOf, span, type Rect } from "./sendMorph";
@@ -42,7 +43,7 @@ let flight: Unpop | undefined;
 function unpopMs(node: Element): number {
   const doc = node.ownerDocument;
   if (motionMode(doc, node) !== "full" || !entranceAllowed(doc)) return 0;
-  return cssTimeMs(getComputedStyle(node).getPropertyValue("--agent-motion-move")) ?? MOTION_MS.standard;
+  return cssTimeMs(motionToken(node, "--agent-motion-move")) ?? MOTION_MS.standard;
 }
 
 /// The x on queued row `row` takes its prompt back: unless the arm is instant or motion is off, a
@@ -222,7 +223,7 @@ class Unpop {
     const content = (this.content = this.piece("text"));
     content.appendChild(copyText(editor, rectOf(editor).width));
     content.style.opacity = "0";
-    const easing = getComputedStyle(editor).getPropertyValue("--agent-ease-send").trim() || MOTION_EASE_SEND;
+    const easing = motionToken(editor, "--agent-ease-send") || MOTION_EASE_SEND;
     // The clock only eases: it is held paused and set to each frame's time, so its progress is read in
     // the frame it is drawn. A running animation is pending until the compositor starts it, and its
     // first frame read the time it was set to again: the copy stood still a frame after it set off and

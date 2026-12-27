@@ -29,6 +29,7 @@
 //                                   send clears) plays on the plan's clock: still while held, then its
 //                                   share of the way done follows the rows' share, landing as they land
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { experimentArm } from "../../../experiments/experiment";
 import { compoundMotion } from "./compoundMotion.experiment";
 import { cssTimeMs, foldMotion, foldMs } from "./fold";
@@ -119,10 +120,9 @@ const transactions = new WeakMap<HTMLElement, ThreadTransaction>();
 /// bubble popped on for 450 ms. With the pop off: undefined, the fold's clock as before.
 function sendRise(thread: HTMLElement): { ms: number; easing: string | undefined } | undefined {
   if (!thread.closest('[data-send-pop]:not([data-send-pop="none"])')) return undefined;
-  const style = getComputedStyle(thread);
-  const ms = cssTimeMs(style.getPropertyValue("--agent-motion-send-rise"));
+  const ms = cssTimeMs(motionToken(thread, "--agent-motion-send-rise"));
   if (!(ms !== undefined && ms > 0)) return undefined;
-  return { ms, easing: style.getPropertyValue("--agent-ease-send-rise").trim() || undefined };
+  return { ms, easing: motionToken(thread, "--agent-ease-send-rise") || undefined };
 }
 
 /// The thread's one transaction (made on first use, weakly held with the element).

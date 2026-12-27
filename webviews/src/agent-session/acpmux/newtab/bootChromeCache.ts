@@ -12,9 +12,8 @@ export type NewTabBootChromeCache = {
   cloudMachine?: string;
   modelLabels?: Record<string, string>;
   harnessLabels?: Record<string, string>;
+  showDictation?: boolean;
 };
-
-let lastSerialized: string | undefined;
 
 export function readBootChromeCache(
   win: Window | null | undefined = typeof window !== "undefined" ? window : undefined,
@@ -51,10 +50,14 @@ export function writeBootChromeCache(
       ...(prev.harnessLabels || next.harnessLabels
         ? { harnessLabels: { ...prev.harnessLabels, ...next.harnessLabels } }
         : {}),
+      ...(typeof next.showDictation === "boolean"
+        ? { showDictation: next.showDictation }
+        : typeof prev.showDictation === "boolean"
+          ? { showDictation: prev.showDictation }
+          : {}),
     };
     const serialized = JSON.stringify(merged);
-    if (serialized === lastSerialized) return;
-    lastSerialized = serialized;
+    if (storage.getItem(NEW_TAB_BOOT_CHROME_KEY) === serialized) return;
     storage.setItem(NEW_TAB_BOOT_CHROME_KEY, serialized);
   } catch {
     // Restricted storage is safe to ignore.

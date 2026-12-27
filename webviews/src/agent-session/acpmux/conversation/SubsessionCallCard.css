@@ -28,10 +28,10 @@
   --cv-line-height: var(--text-detail--line-height);
   color: var(--cv-text-muted);
 }
-.cv-subsession__markdown > .cv-md > :first-child {
+.cv-subsession__markdown > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child {
   margin-top: 0;
 }
-.cv-subsession__markdown > .cv-md > :last-child {
+.cv-subsession__markdown > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-bottom: 0;
 }
 /* Cut: its first three lines, the last fading out under a mask (the card's glass shows through).

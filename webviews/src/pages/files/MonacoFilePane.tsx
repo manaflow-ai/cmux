@@ -1,5 +1,6 @@
 // Lazily mounts Monaco Editor (monaco-editor 0.57 + Monarch syntax grammars) edge-to-edge inside
 // the Files main stage with transparent cmux themes, indent guides, and Cmd+S save.
+import { getMediaQuery } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { useEffect, useRef } from "react";
 import type * as Monaco from "monaco-editor/editor/editor.api.js";
@@ -95,9 +96,7 @@ function currentTheme(): string {
       ? true
       : scheme === "light"
         ? false
-        : typeof window.matchMedia === "function"
-          ? window.matchMedia("(prefers-color-scheme: dark)").matches
-          : true;
+        : (getMediaQuery("(prefers-color-scheme: dark)")?.matches ?? true);
   return dark ? DARK_THEME : LIGHT_THEME;
 }
 
@@ -178,7 +177,7 @@ export function MonacoFilePane({
     let cancelled = false;
     const disposables: Monaco.IDisposable[] = [];
 
-    const scheme = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const scheme = getMediaQuery("(prefers-color-scheme: dark)");
     const syncTheme = () => monacoRef.current?.editor.setTheme(currentTheme());
     scheme?.addEventListener("change", syncTheme);
     const stopRoot = observeRootAttributes(

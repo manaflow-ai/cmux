@@ -165,7 +165,7 @@ export function watchLaunchSettle(
   // Only while a launch harness reads the marks: the host's `__snapshot/chat.js` says so (AgentPaneChatSnapshots).
   // A person's launch runs nothing here.
   const measured = (view as (Window & { __cmuxLaunchMeasured?: boolean }) | null)?.__cmuxLaunchMeasured === true;
-  if (started || !view || !measured || doc.visibilityState === "hidden") return () => {};
+  if (started || !view || !measured || isPageHidden(doc)) return () => {};
   started = true;
   const settle = new LaunchSettle(Date.now());
   let frame: number | undefined;

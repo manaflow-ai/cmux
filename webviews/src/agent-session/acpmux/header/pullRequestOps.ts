@@ -109,6 +109,18 @@ export function runPullRequestMerge(
     }
   })();
 }
+const prIdentityPart = (value: string | undefined) => (value === undefined ? "-" : `s${value.length}:${value}`);
+
+/// Injective scalar identity key for a PR target (zero array/JSON allocation per render).
+export function prIdentityKey(
+  scope: string | undefined,
+  url: string,
+  number: number,
+  headSha: string | undefined,
+): string {
+  return `${prIdentityPart(scope)}|${prIdentityPart(url)}|${number}|${prIdentityPart(headSha)}`;
+}
+
 /// Each target generation owns its completions, including A → B → A. Synchronous clicks see
 /// pending immediately. DOM/native switches share this operation instead of mounting a new one.
 export function usePullRequestOps(
@@ -121,7 +133,7 @@ export function usePullRequestOps(
   const t = useT();
   const [, changed] = useState(0);
   const alive = useRef(true);
-  const identity = pr ? JSON.stringify([scope, pr.url, pr.number, actions.headSha ?? pr.headSha]) : "";
+  const identity = pr ? prIdentityKey(scope, pr.url, pr.number, actions.headSha ?? pr.headSha) : "";
   const live = useRef({ identity, state: { step: "idle" } as Merging });
   if (live.current.identity !== identity) live.current = { identity, state: { step: "idle" } };
   const target = live.current;
