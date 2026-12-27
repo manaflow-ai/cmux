@@ -9,7 +9,8 @@
 //!
 //! So a write that does not fit the room left (`FIONREAD` on the master counts the queued input on
 //! macOS) writes only what fits, cut before an ESC, and waits for room for a sequence it cannot
-//! start whole. Input that fits, the common case, is one plain `write`.
+//! start whole. Input without any ESC byte (ordinary keystrokes and plain text) can never end
+//! right after an ESC and writes directly without `FIONREAD`.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -35,6 +36,14 @@ const ESC: u8 = 0x1b;
 
 /// One `Write::write` on the master: returns how many bytes of `buffer` went to the queue.
 pub(crate) fn write(file: &mut File, buffer: &[u8]) -> io::Result<usize> {
+    if buffer.is_empty() {
+        return Ok(0);
+    }
+    // Fast path: plain keystrokes and text containing no ESC byte can never
+    // leave the PTY input queue ending in a lone ESC, so skip `ioctl(FIONREAD)`.
+    if !buffer.contains(&ESC) {
+        return file.write(buffer);
+    }
     let Some(pending) = queued(file) else { return file.write(buffer) };
     let mut room = CAPACITY.saturating_sub(pending);
     if buffer.len() <= room {
@@ -45,7 +54,10 @@ pub(crate) fn write(file: &mut File, buffer: &[u8]) -> io::Result<usize> {
         let waited = started.elapsed();
         let plan = if waited < ROOM_WAIT { cut(buffer, room) } else { fill(buffer, room) };
         match plan {
-            Cut::Write(length) => return file.write(&buffer[..length]),
+            Cut::Write(length) => {
+                let slice = buffer.get(..length).unwrap_or(buffer);
+                return file.write(slice);
+            }
             Cut::Wait if waited >= STUCK_WAIT => return file.write(buffer),
             Cut::Wait => {
                 std::thread::sleep(ROOM_POLL);
@@ -63,7 +75,7 @@ pub(crate) fn write(file: &mut File, buffer: &[u8]) -> io::Result<usize> {
 fn queued(file: &File) -> Option<usize> {
     let mut count: libc::c_int = 0;
     let status = unsafe { libc::ioctl(file.as_raw_fd(), libc::FIONREAD, &mut count) };
-    (status == 0 && count >= 0).then_some(count as usize)
+    (status == 0 && count >= 0).then(|| usize::try_from(count).unwrap_or(0))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -80,12 +92,16 @@ pub(crate) enum Cut {
 /// escape sequence longer than the room waits, unless the sequence cannot fit even an empty queue.
 pub(crate) fn cut(buffer: &[u8], room: usize) -> Cut {
     debug_assert!(buffer.len() > room);
-    if let Some(start) = buffer[1..=room].iter().rposition(|&byte| byte == ESC) {
-        return Cut::Write(start + 1);
+    if let Some(window) = buffer.get(1..=room)
+        && let Some(start) = window.iter().rposition(|&byte| byte == ESC)
+    {
+        return Cut::Write(start.saturating_add(1));
     }
-    if buffer[0] == ESC {
-        let sequence =
-            buffer[1..].iter().position(|&byte| byte == ESC).map_or(buffer.len(), |end| end + 1);
+    if buffer.first() == Some(&ESC) {
+        let sequence = buffer
+            .get(1..)
+            .and_then(|rest| rest.iter().position(|&byte| byte == ESC))
+            .map_or(buffer.len(), |end| end.saturating_add(1));
         if sequence <= CAPACITY || room == 0 {
             return Cut::Wait;
         }
@@ -97,16 +113,13 @@ pub(crate) fn cut(buffer: &[u8], room: usize) -> Cut {
 /// to cut at, and for a sequence that waited [`ROOM_WAIT`] without room to go in whole.
 pub(crate) fn fill(buffer: &[u8], room: usize) -> Cut {
     debug_assert!(buffer.len() > room);
-    match room {
-        0 => Cut::Wait,
-        _ if buffer[room - 1] == ESC => {
-            if room > 1 {
-                Cut::Write(room - 1)
-            } else {
-                Cut::Wait
-            }
-        }
-        _ => Cut::Write(room),
+    let Some(last) = room.checked_sub(1) else {
+        return Cut::Wait;
+    };
+    if buffer.get(last) == Some(&ESC) {
+        if last > 0 { Cut::Write(last) } else { Cut::Wait }
+    } else {
+        Cut::Write(room)
     }
 }
 

@@ -23,6 +23,10 @@ pub const OPEN_FILE_LIMIT_CEILING: u64 = 65_536;
 /// The soft limit before [`raise_open_file_limit`] changed it, plus one;
 /// zero while it has not changed it.
 static ORIGINAL_SOFT_LIMIT: AtomicU64 = AtomicU64::new(0);
+/// The hard limit observed when [`raise_open_file_limit`] raised the soft
+/// limit, plus one; zero if unknown (or if `rlim_max == u64::MAX`, i.e.
+/// `RLIM_INFINITY`, which is cached separately via `HARD_LIMIT_IS_INFINITY`).
+static ORIGINAL_HARD_LIMIT: AtomicU64 = AtomicU64::new(0);
 
 /// The soft limit before and after a raise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,9 @@ pub fn raise_open_file_limit(ceiling: u64) -> io::Result<OpenFileLimit> {
     // SAFETY: `raised` is a valid rlimit; only the soft limit grows.
     if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const raised) } != 0 {
         return Err(io::Error::last_os_error());
+    }
+    if let Some(encoded_hard) = limit.rlim_max.checked_add(1) {
+        ORIGINAL_HARD_LIMIT.store(encoded_hard, Ordering::Release);
     }
     let _ = ORIGINAL_SOFT_LIMIT.compare_exchange(
         0,
@@ -99,7 +106,11 @@ pub fn restore_open_file_limit(soft: u64) -> io::Result<()> {
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let restored = libc::rlimit { rlim_cur: soft.min(limit.rlim_max), rlim_max: limit.rlim_max };
+    let target = soft.min(limit.rlim_max);
+    if limit.rlim_cur == target {
+        return Ok(());
+    }
+    let restored = libc::rlimit { rlim_cur: target, rlim_max: limit.rlim_max };
     // SAFETY: `restored` is a valid rlimit at or below the hard limit.
     if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const restored) } != 0 {
         return Err(io::Error::last_os_error());
@@ -109,19 +120,27 @@ pub fn restore_open_file_limit(soft: u64) -> io::Result<()> {
 
 /// Give a child the soft limit this process had before
 /// [`raise_open_file_limit`]. Call it between fork and exec: it only calls
-/// `setrlimit(2)`, which is async-signal-safe. Without an earlier raise it
-/// does nothing.
+/// `setrlimit(2)` (and `getrlimit(2)` on fallback), which are async-signal-safe.
+/// Without an earlier raise it does nothing.
 pub fn restore_open_file_limit_in_child() -> io::Result<()> {
-    let recorded = ORIGINAL_SOFT_LIMIT.load(Ordering::Acquire);
-    if recorded == 0 {
+    let Some(original_soft) = ORIGINAL_SOFT_LIMIT.load(Ordering::Acquire).checked_sub(1) else {
         return Ok(());
+    };
+    // Fast path: reuse the hard limit observed during `raise_open_file_limit`
+    // so every spawned child saves a `getrlimit(2)` syscall.
+    if let Some(hard) = ORIGINAL_HARD_LIMIT.load(Ordering::Acquire).checked_sub(1) {
+        let restored = libc::rlimit { rlim_cur: original_soft.min(hard), rlim_max: hard };
+        // SAFETY: `restored` is a valid rlimit; falls back to getrlimit if hard limit changed.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const restored) } == 0 {
+            return Ok(());
+        }
     }
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: `limit` is valid writable storage for one rlimit.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let original = (recorded - 1).min(limit.rlim_max);
+    let original = original_soft.min(limit.rlim_max);
     let restored = libc::rlimit { rlim_cur: original, rlim_max: limit.rlim_max };
     // SAFETY: `restored` is a valid rlimit at or below the hard limit.
     if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const restored) } != 0 {

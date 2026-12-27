@@ -20,6 +20,8 @@
 // finished by pageReveal.ts (finishPageAnimations finishes paused ones too), and an unmount cancels
 // the frame or posted task.
 
+import { isPageHidden } from "../../../ui/visibleInterval";
+
 /// The entrance keyframes a generic row's own animation plays (conversation.css).
 /// A sent prompt's pop (conversation.css SEND-POP) plays on its presentation wrapper, inside the row.
 const ENTRANCES = new Set([
@@ -193,12 +195,14 @@ export function watchStalledEntrances(
   timers: Timers = windowTimers,
 ): void {
   if (!doc || typeof (doc as Document & { getAnimations?: unknown }).getAnimations !== "function") return;
+  if (isPageHidden(doc)) return;
   const watch = watches.get(doc) ?? { armed: false, seen: new WeakMap() };
   watches.set(doc, watch);
   if (watch.armed) return;
   watch.armed = true;
   const tick = () => {
     watch.armed = false;
+    if (isPageHidden(doc)) return;
     if (sampleStalledEntrances(doc).watching > 0) {
       watch.armed = true;
       timers.later(tick, STALL_SAMPLE_MS);

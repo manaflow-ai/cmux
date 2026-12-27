@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// The card's engine rows (`HomeChiefSettingsView`): reading the brain's engine, writing a pick,

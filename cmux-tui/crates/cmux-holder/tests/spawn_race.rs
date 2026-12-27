@@ -7,8 +7,6 @@
 //! descriptors are read from the system (`proc_pidinfo` / `/proc`), not
 //! reported by the child.
 
-#![cfg(unix)]
-
 #[path = "../../cmux-process/tests/support/open_descriptors.rs"]
 mod support;
 
