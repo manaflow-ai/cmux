@@ -5765,6 +5765,137 @@
         }
       }
     },
+    "accounts.cmux.signInNeedsWindow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in opens in a cmux window. Open one, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインインはcmuxのウインドウで開きます。ウインドウを開いてから、もう一度お試しください。"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُفتح تسجيل الدخول في نافذة cmux. افتح نافذة ثم حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prijava se otvara u cmux prozoru. Otvorite ga, pa pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Login åbnes i et cmux-vindue. Åbn et, og prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Anmeldung wird in einem cmux-Fenster geöffnet. Öffne eines und versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El inicio de sesión se abre en una ventana de cmux. Abre una y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La connexion s’ouvre dans une fenêtre cmux. Ouvrez-en une, puis réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’accesso si apre in una finestra di cmux. Aprine una, poi riprova."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការចូលបើកក្នុងបង្អួច cmux។ សូមបើកបង្អួចមួយ រួចព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인은 cmux 윈도우에서 열립니다. 윈도우를 연 다음 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Innloggingen åpnes i et cmux-vindu. Åpne et, og prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logowanie otwiera się w oknie cmux. Otwórz je i spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O login abre em uma janela do cmux. Abra uma e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вход открывается в окне cmux. Откройте окно и попробуйте ещё раз."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การลงชื่อเข้าใช้จะเปิดในหน้าต่าง cmux เปิดหน้าต่างแล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giriş bir cmux penceresinde açılır. Bir pencere açıp yeniden deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вхід відкривається у вікні cmux. Відкрийте вікно й спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đăng nhập mở trong cửa sổ cmux. Hãy mở một cửa sổ rồi thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录会在 cmux 窗口中打开。请打开一个窗口，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登入會在 cmux 視窗中開啟。請開啟一個視窗，然後再試一次。"
+          }
+        }
+      }
+    },
     "accounts.error.noLocalPane": {
       "extractionState": "manual",
       "localizations": {

@@ -87,6 +87,36 @@ private final class TabRecorder { var urls: [URL] = [] }
         #expect(await attempt.value)
     }
 
+    /// A build whose answer macOS would give to another app never opens the default browser (``openExternalURL`` says
+    /// no): with no window for the page the attempt fails, at the first Sign In and at a later one, and a new one works.
+    @Test func withNoWindowAndNoDefaultBrowserTheSignInFailsAndANewOneWorks() async {
+        let user = CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A")
+        let harness = HostBrowserSignInFlowHarness(user: user, openSucceeds: false)
+        let tabs = TabRecorder()
+        var window = false
+        let open: @MainActor (URL) -> Bool = { if window { tabs.urls.append($0) }; return window }
+
+        #expect(await harness.flow.beginSignIn(openingWith: open).value == false)
+        #expect(harness.flow.lastFailure == .browserSignInFailed("browser_open_failed"))
+        #expect(!harness.flow.isSigningIn)
+
+        window = true
+        _ = harness.flow.beginSignIn(openingWith: open)
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        #expect(tabs.urls.count == 1 && harness.flow.lastFailure == nil)
+        // Sign In again after every window closed: the waiting page cannot show again.
+        window = false
+        #expect(await harness.flow.beginSignIn(openingWith: open).value == false)
+        #expect(harness.flow.lastFailure == .browserSignInFailed("browser_open_failed"))
+
+        window = true
+        let last = harness.flow.beginSignIn(openingWith: open)
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        #expect(tabs.urls.count == 2)
+        #expect(await harness.flow.handleCallbackURL(harness.callbackURL(state: state(of: tabs.urls.last))))
+        #expect(await last.value)
+    }
+
     /// A second Sign In while the first page waits shows the page again, in the same attempt; reusing it
     /// silently left every later Sign In a no-op (onboarding probe `gui.np_sign_in.no_effect`).
     @Test func aSecondSignInShowsTheWaitingPageAgainInTheSameAttempt() async {

@@ -10,6 +10,9 @@ public protocol CmuxAccountSource: AnyObject {
     var isSigningIn: Bool { get }
     var signInWaitsInBrowser: Bool { get }
     var signInFailed: Bool { get }
+    /// Whether the sign-in page may open in the default browser (``CmuxAccountState/opensInBrowser``).
+    var signInOpensInBrowser: Bool { get }
+    var signInNeedsWindow: Bool { get }
     func beginSignIn(selectAccount: Bool) -> Task<Bool, Never>
     func cancelSignIn()
     func continueSignInInBrowser() -> Bool
@@ -17,6 +20,8 @@ public protocol CmuxAccountSource: AnyObject {
 
 public extension CmuxAccountSource {
     var accountProfileImageURL: String? { nil }
+    var signInOpensInBrowser: Bool { true }
+    var signInNeedsWindow: Bool { false }
 }
 
 extension CmuxAccountState {
@@ -36,7 +41,8 @@ extension CmuxAccountState {
                   label: email ?? name,
                   avatar: avatar,
                   signingIn: source.isSigningIn, waitingForBrowser: source.signInWaitsInBrowser,
-                  failed: source.signInFailed, backend: backend, signInBackend: signInBackend)
+                  failed: source.signInFailed,
+                  opensInBrowser: source.signInOpensInBrowser, needsWindow: source.signInNeedsWindow, backend: backend, signInBackend: signInBackend)
     }
 
     private static func trimmed(_ value: String?) -> String? {
