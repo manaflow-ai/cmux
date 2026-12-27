@@ -212,6 +212,8 @@ test("a fresh CLI or MCP chat picks the same free route as the composer without 
   await start({ agent: `claude/${model}` });
   expect(seen[3]).toMatchObject({ agent: "claude", model, extra: { inferenceMode: "free" } });
   await expect(start({ model, prompt: "<restored_transcript old />" })).rejects.toMatchObject({ code: "inference.new_chat" });
+  await expect(start({ model, inference_mode: "free", prompt: "<forked_conversation>private</forked_conversation>" }))
+    .rejects.toMatchObject({ code: "inference.new_chat" });
   active = false;
   await expect(start({ model })).rejects.toMatchObject({ code: "inference.consent_needed" });
   mode = "zdr";

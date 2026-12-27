@@ -213,6 +213,11 @@ impl Hub {
         )?;
         let activate_cloud = wire_mode
             .filter(|_| crate::session_env::inference::stored(&meta.session_env).is_none());
+        // Only a fresh draft can opt in. Saving a new Free pin on an unmarked fork
+        // would make the next bridge treat the copied history as already shared.
+        if activate_cloud == Some("free") && (meta.turn_count > 0 || meta.parent_id.is_some()) {
+            return Err(crate::session_env::inference::new_chat());
+        }
         // The bridge's initial selection can come from a machine cache. Only suppress a
         // pinned Cloud pick after this session has actually applied the same model.
         let applied = || {

@@ -263,6 +263,83 @@ test("a missing or old Cloud catalog cannot send a Particle selection through a 
   }
 });
 
+test("a Cloud model pick cannot opt restored history into sharing, even after a draft reload", async () => {
+  const model = "particle-ai/particle-1";
+  const modelId = `claude/${model}`;
+  const prompt = [{ type: "text", text: '<restored_transcript note="fork">earlier turns</restored_transcript>' }, { type: "text", text: "continue" }];
+  optedIn = true;
+  inferenceOffers = [{ agent: "claude", model, inference_mode: "free", preselect: "no_login", prepaid_zdr: true }];
+  try {
+    for (const mode of [undefined, "free", "free_zdr", "zdr"] as const) {
+      calls = [];
+      const name = `particle-restored-${mode}`;
+      let x = bridge(name, { keyless: true });
+      try {
+        const meta = mode ? { _meta: { acpmux: { inferenceMode: mode } } } : {};
+        const { sessionId } = await x.cmux.request<{ sessionId: string }>("session/new", { mcpServers: [], ...meta });
+        await x.cmux.request("session/set_model", { sessionId, modelId });
+        x.b.close();
+        x = bridge(name, { keyless: true });
+        await x.cmux.request("session/resume", { sessionId, mcpServers: [] });
+        if (!mode) {
+          for (const pick of [{}, { _meta: { acpmux: { inferenceMode: "free" } } }]) {
+            await x.cmux.request("session/set_config_option", { sessionId, configId: "model", value: modelId, ...pick });
+            let refusal: Error | undefined;
+            void x.cmux.request("session/prompt", { sessionId, prompt }).catch((error: Error) => { refusal = error; });
+            await until(() => refusal ?? created());
+            expect(created()).toBeUndefined();
+            expect(refusal?.message).toContain("Start a new chat");
+            expect(x.logins).toHaveLength(0);
+          }
+          x.b.close();
+          x = bridge(name, { keyless: true });
+          await x.cmux.request("session/resume", { sessionId, mcpServers: [] });
+          await expect(x.prompt(sessionId)).rejects.toThrow("Start a new chat");
+          expect(created()).toBeUndefined();
+        } else {
+          void x.cmux.request("session/prompt", { sessionId, prompt });
+          await until(created);
+          expect(created()!.body).toMatchObject({ model, inferenceMode: mode });
+          expect(created()!.body?.prompt).toContain("earlier turns");
+        }
+      } finally {
+        x.b.close();
+      }
+    }
+  } finally {
+    inferenceOffers = [];
+    optedIn = false;
+  }
+}, 30_000);
+
+test("an unmarked restore cannot switch to a shared offer while its first prompt is being admitted", async () => {
+  calls = [];
+  optedIn = true;
+  const model = "particle-ai/particle-1";
+  inferenceOffers = [{ agent: "claude", model, inference_mode: "free", preselect: "no_login" }];
+  const x = bridge("restored-race", { keyless: true, env: { CMUX_CLOUD_V2_WARM_START: "off" } });
+  const gate = Promise.withResolvers<void>();
+  admitGate = () => gate.promise;
+  try {
+    const sessionId = await x.open();
+    const prompt = [{ type: "text", text: "<forked_conversation>private</forked_conversation>" }];
+    void x.cmux.request("session/prompt", { sessionId, prompt });
+    await until(() => calls.some((c) => c.path === "POST /v1/plan/admit"));
+    await expect(x.cmux.request("session/set_model", { sessionId, modelId: `claude/${model}` })).rejects.toThrow("Start a new chat");
+    await expect(x.cmux.request("session/resume", { sessionId, _meta: { acpmux: { inferenceMode: "free" } } })).rejects.toThrow("Start a new chat");
+    gate.resolve();
+    await until(created);
+    expect(created()!.body).not.toHaveProperty("inferenceMode");
+    expect(created()!.body).not.toHaveProperty("model");
+  } finally {
+    gate.resolve();
+    x.b.close();
+    admitGate = undefined;
+    inferenceOffers = [];
+    optedIn = false;
+  }
+});
+
 test("only a fresh keyless chat can inherit the opted-in Free default", async () => {
   for (const scenario of ["fresh", "restored", "no-consent", "own-login", "credit-only"] as const) {
     calls = [];

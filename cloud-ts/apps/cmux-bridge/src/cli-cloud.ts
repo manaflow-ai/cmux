@@ -207,6 +207,9 @@ async function startChat(c: CloudContext, a: Json): Promise<Json> {
   const inferenceMode = a.inference_mode;
   if (inferenceMode !== undefined && !isInferenceMode(inferenceMode))
     throw new OpError("usage", "--inference-mode is one of free, free_zdr, zdr", EXIT.usage);
+  // CLI and MCP starts carry no previous chat's verified sharing choice.
+  if (inferenceMode === "free" && carriesHistory(str(a, "prompt") ?? ""))
+    throw new OpError("inference.new_chat", NEW_INFERENCE_CHAT, EXIT.usage);
   // With CMUX_CLOUD_V2_TIMING=1: where this command's own seconds go, one line per step on stderr (timing.ts).
   const t = timing(c.env);
   t.mark("cli.start");

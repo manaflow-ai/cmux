@@ -9,6 +9,9 @@ export type SessionRecord = {
   model?: string;
   /** Persist the route the person chose, even if the provider's offer changes before the next prompt. */
   inferenceMode?: InferenceMode;
+  /** True for a shared source, false for unmarked history, absent on an undecided draft.
+   * A model pick can change the draft's route but never the source's history. */
+  sharedHistory?: boolean;
   effort?: Effort;
   mode: PermissionMode;
   size: MachineSize;

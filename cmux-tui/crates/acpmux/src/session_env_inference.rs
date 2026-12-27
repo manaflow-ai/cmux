@@ -54,6 +54,10 @@ pub(crate) fn stored(env: &Env) -> Option<&str> {
     env.get(KEY).or_else(|| env.get(HISTORY)).map(String::as_str)
 }
 
+pub(crate) fn new_chat() -> RpcError {
+    RpcError::invalid_params("Start a new chat to change the inference mode.")
+}
+
 /// A local process already has its route in the launch settings. Cloud expects the same
 /// choice in ACP, including for older pickers that only send the new model id.
 pub(crate) fn model_change<'a>(
@@ -68,7 +72,7 @@ pub(crate) fn model_change<'a>(
             || prior.is_some_and(|saved| saved != mode)
             || (prior.is_none() && harness != CLOUD_V2_PROFILE)
         {
-            return Err(RpcError::invalid_params("Start a new chat to change the inference mode."));
+            return Err(new_chat());
         }
     }
     if harness == CLOUD_V2_PROFILE {
@@ -108,7 +112,7 @@ pub(crate) fn fork(parent: &Env, to: &str, env: &mut Env) -> Result<(), RpcError
     if let Some(request) = stored(env)
         && (!cmux_harness(to) || stored(parent).map_or(request == "free", |prior| prior != request))
     {
-        return Err(RpcError::invalid_params("Start a new chat to change the inference mode."));
+        return Err(new_chat());
     }
     env.extend(inherited(parent, to));
     Ok(())

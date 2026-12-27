@@ -5,7 +5,7 @@
 #[path = "../support/app_ws.rs"]
 mod app_ws;
 
-use acpmux::config::{Config, StoreMode, add_cmux_models};
+use acpmux::config::{CMUX_MODELS_MODELS, Config, StoreMode, add_cmux_models};
 use acpmux::hub::Hub;
 use acpmux::rpc::method;
 use cmux_cloud_client::backend::Backend;
@@ -15,6 +15,7 @@ use std::path::Path;
 const MODEL: &str = "particle-ai/particle-1";
 const SECOND: &str = "particle-ai/glm-5.3-flash";
 const CLAUDE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
 // Observe what reached the subprocess, then use the regular Claude stdio stand-in.
 const LOCAL: &str = r#"
@@ -49,6 +50,8 @@ for line in sys.stdin:
             print(json.dumps([method, params.get("modelId", params.get("value")), mode]), file=log)
         if method == "session/new":
             result = {"sessionId": str(os.getpid())}
+            result["modes"] = {"currentModeId": "normal",
+                "availableModes": [{"id": "normal", "name": "Normal"}]}
             # The bridge can report another chat's last model before this chat has a thread.
             if mode:
                 cached = os.environ["CACHED_MODEL"]
@@ -62,11 +65,12 @@ for line in sys.stdin:
 async fn connect(root: &Path, supported: bool) -> app_ws::AppWs {
     let features = if supported { json!(["inferenceMode"]) } else { json!([]) };
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"cloud-v2": {
-            "argv": ["python3", "-c", CLOUD], "models": [MODEL, SECOND],
+        "harnesses": {"fake": {"argv": ["python3", FAKE]}, "cloud-v2": {
+            "argv": ["python3", "-c", CLOUD], "family": "cloud-v2", "models": [MODEL, SECOND],
             "env": {"SEEN": root.join("cloud"), "FEATURES": features.to_string(),
                 "CACHED_MODEL": MODEL}
         }},
+        "webAskingModes": {"fake": ["normal", "strict"], "cloud-v2": ["normal", "strict"]},
         "permissionPolicy": "approve-all"
     }))
     .unwrap();
@@ -97,6 +101,63 @@ fn observed(path: &Path) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn a_model_only_cloud_fork_cannot_share_unmarked_history() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let mut app = connect(root, true).await;
+    let new = json!({"cwd": root, "mcpServers": [], "_meta": {"acpmux": {"harness": "fake"}}});
+    let reply = app.call(method::SESSION_NEW, new).await;
+    let id = reply["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{reply}"));
+    let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": "earlier turns"}]});
+    let answer = app.call(method::SESSION_PROMPT, prompt).await;
+    assert!(answer["error"].is_null(), "{answer}");
+    for model in CMUX_MODELS_MODELS {
+        for prefix in ["", "claude/", "cloud-v2/claude/"] {
+            let fork = json!({"sessionId": id, "mcpServers": [], "_meta": {"acpmux": {
+                "live": true, "harness": "cloud-v2", "model": format!("{prefix}{model}")
+            }}});
+            let reply = app.call(method::SESSION_FORK, fork).await;
+            assert_eq!(
+                reply["error"]["message"], "Start a new chat to change the inference mode.",
+                "{prefix}{model}: {reply}"
+            );
+        }
+    }
+    assert!(!root.join("cloud").exists(), "the fork started a bridge before refusing");
+    let fork = json!({"sessionId": id, "mcpServers": [], "_meta": {"acpmux": {
+        "live": true, "harness": "cloud-v2", "model": MODEL, "inferenceMode": "free_zdr"
+    }}});
+    let reply = app.call(method::SESSION_FORK, fork).await;
+    assert!(reply["error"].is_null(), "{reply}");
+    let cloud = observed(&root.join("cloud"));
+    assert!(cloud.contains(&json!(["session/set_model", MODEL, "free_zdr"])), "{cloud:?}");
+}
+
+#[tokio::test]
+async fn only_an_unstarted_cloud_chat_can_add_a_free_pin() {
+    for started in [false, true] {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let mut app = connect(root, true).await;
+        let new =
+            json!({"cwd": root, "mcpServers": [], "_meta": {"acpmux": {"harness": "cloud-v2"}}});
+        let reply = app.call(method::SESSION_NEW, new).await;
+        let id = reply["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{reply}"));
+        if started {
+            let prompt = json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]});
+            let reply = app.call(method::SESSION_PROMPT, prompt).await;
+            assert!(reply["error"].is_null(), "{reply}");
+        }
+        let pick = json!({"sessionId": id, "modelId": MODEL,
+            "_meta": {"acpmux": {"inferenceMode": "free"}}});
+        let reply = app.call(method::SESSION_SET_MODEL, pick).await;
+        assert_eq!(reply["error"].is_object(), started, "{reply}");
+        let sent = json!(["session/set_model", MODEL, "free"]);
+        assert_eq!(observed(&root.join("cloud")).contains(&sent), !started);
+    }
 }
 
 #[tokio::test]

@@ -534,6 +534,8 @@ export class Bridge {
     const rec: SessionRecord = {
       agent: this.o.agent,
       ...(inferenceMode ? { inferenceMode } : {}),
+      // The daemon carries the source route on session/new, before replaying a model.
+      ...(inferenceMode === "free" ? { sharedHistory: true } : {}),
       mode: "default",
       // The person's default size (Settings, Default Machine Size) when the environment names none; a pick of
       // the chat's own replaces it (`cloud_machine_size`).
@@ -624,10 +626,12 @@ export class Bridge {
     if (!thread.machineId) throw new RpcError(-32602, "This chat's Cloud machine is still starting. Fork it once it has answered.");
     const seq = (await this.client.events(thread.id).catch(() => [])).at(-1)?.seq ?? parent.lastSeq;
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
+    const inferenceMode = resumeMode(parent.inferenceMode, thread.inferenceMode);
     const rec: SessionRecord = {
       agent: thread.agent,
       model: thread.model ?? parent.model,
-      inferenceMode: resumeMode(parent.inferenceMode, thread.inferenceMode),
+      inferenceMode,
+      ...(inferenceMode === "free" ? { sharedHistory: true } : {}),
       effort: parent.effort,
       mode: parent.mode,
       size: parent.size,
@@ -686,6 +690,7 @@ export class Bridge {
         if (changesInferenceMode(before.record.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
         if (before.record.inferenceMode) {
           s.inferenceMode = before.record.inferenceMode;
+          if (s.inferenceMode === "free") s.sharedHistory = true;
           s.model ??= before.record.model;
           this.persist(s);
         }
@@ -976,7 +981,7 @@ export class Bridge {
       const selected = inferenceModeOf(p);
       const sameModel = (agent ?? s.agent) === s.agent && model === s.model;
       // Replaying a selection after restore must not silently replace a free trial with retained data or credits.
-      const hasContext = !!(s.threadId || s.forkOf);
+      const hasContext = !!(s.threadId || s.forkOf || s.movedChat || s.sharedHistory === false);
       const keep = hasContext || sameModel || !s.model ? s.inferenceMode : undefined;
       // A credit-only row's route is descriptive. Never infer consent to pay from its model id.
       // session/new can carry the confirmation before the app replays the model without metadata.
@@ -1070,6 +1075,7 @@ export class Bridge {
 
   /** The chat now shows `thread`. */
   private bindThread(s: Session, thread: ThreadInfo) {
+    if (s.movedChat && changesInferenceMode(thread.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
     s.inferenceMode = resumeMode(s.inferenceMode, thread.inferenceMode);
     s.threadId = thread.id;
     s.thread = thread;
@@ -1120,6 +1126,18 @@ export class Bridge {
     s.refusal = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
+      // A cross-harness fork has a fresh id. Its first prompt can be the first
+      // evidence of history, after set_model has already resolved a Free offer.
+      const hasHistory = !!(s.forkOf || s.movedChat || s.sharedHistory === false || carriesHistory(text));
+      if (!s.threadId && hasHistory && s.sharedHistory !== true) {
+        // The daemon sends the transcript once. A retry, even from a different
+        // bridge process, must not treat the next plain prompt as a fresh chat.
+        if (s.sharedHistory !== false) {
+          s.sharedHistory = false;
+          this.persist(s);
+        }
+        if (s.inferenceMode === "free") throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+      }
       await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
       turn.asking = Boolean(s.threadId);
       if (!s.threadId) {
@@ -1204,7 +1222,14 @@ export class Bridge {
         const credentials = await login;
         // Only a fresh, keyless start can take the account's already-consented default.
         // Persist it before the first call. Never infer sharing from a restored conversation.
-        const restored = s.forkOf || s.movedChat || req.context || carriesHistory(text);
+        const restored = hasHistory || req.context;
+        // A concurrent model pick can finish during admission. Check the actual
+        // request as well, before uploading the folder or creating a thread.
+        if (restored && req.inferenceMode === "free" && s.sharedHistory !== true) {
+          folder?.discard();
+          this.logins.drop(s.id);
+          throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+        }
         if (!credentials && !req.inferenceMode && !req.model && !restored && !stopped()) {
           if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) await this.readIncludedOffers();
           const shared = this.includedOffers?.offers.find((o) => o.agent === req.agent && o.sharedDefault);
@@ -1229,7 +1254,10 @@ export class Bridge {
         turn.starting = true;
         s.threadId = thread.id;
         s.thread = thread;
-        s.inferenceMode = routeMode(thread.inferenceMode) ?? s.inferenceMode;
+        // Bind only what the start actually sent. A draft pick can arrive while
+        // the POST is in flight, before the session has a thread id.
+        s.inferenceMode = routeMode(thread.inferenceMode) ?? req.inferenceMode;
+        s.model = req.model;
         s.agent = thread.agent;
         // The thread's own first stage, until its events say where it is.
         if (s.stage === "prepare") s.stage = "machine";
@@ -1495,7 +1523,11 @@ export class Bridge {
       if (!rec) throw new RpcError(-32002, `no session ${id}`);
       s = this.adopt(id, rec);
     }
-    s.inferenceMode = resumeMode(s.inferenceMode, requested);
+    if (!s.threadId) {
+      if ((s.forkOf || s.movedChat || s.sharedHistory === false) && changesInferenceMode(s.inferenceMode, requested))
+        throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+      s.inferenceMode = resumeMode(s.inferenceMode, requested);
+    }
     if (explicitChat && (s.chat !== explicitChat || !s.chatBound)) {
       s.chat = explicitChat;
       s.chatBound = true;
@@ -1504,7 +1536,9 @@ export class Bridge {
     if (s.threadId) {
       try {
         s.thread = await this.within(this.client.thread(s.threadId), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
-        s.inferenceMode = resumeMode(s.inferenceMode, s.thread.inferenceMode);
+        const prior = resumeMode(s.inferenceMode, s.thread.inferenceMode);
+        if (changesInferenceMode(prior, requested)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
+        s.inferenceMode = resumeMode(prior, requested);
       } catch (e) {
         // A thread Cloud no longer has (deleted, or another account's) is said as that, not as "not found".
         if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) {
