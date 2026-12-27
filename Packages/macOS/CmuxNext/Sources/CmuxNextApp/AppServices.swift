@@ -97,7 +97,7 @@ final class AppServices {
     private(set) lazy var agentGit = AgentPaneGitLinks(machines: machines)
     let machines: MachineRegistry
     /// The browser import's reader: `browser_import.read` on the local daemon.
-    var browserDataReader: BrowserDataReader { .daemon(protected: AppOnboardingServices.profileUpload) { @MainActor [machines] in await machines.local.connectionOnceStarted() } }
+    var browserDataReader: BrowserDataReader { BrowserDataReader(protected: AppOnboardingServices.profileUpload) { [machines] request in guard let connection = await machines.local.connectionOnceStarted() else { throw DaemonError.notConnected }; return try await BrowserImportClient(connection: connection).read(request) } }
     /// The names sidebar rows keep while their front tab's is briefly unknown (`WorkspaceAutoNameWiring`).
     let autoNameHold = WorkspaceAutoNameHold()
     /// The machine of the action being run, while its handler runs (`ActionRouting`); `activeDaemon` prefers it.
@@ -628,7 +628,7 @@ final class AppServices {
          agentPaneStateFiles: AgentPaneStateFiles = AgentPaneStateFiles(), newTabPlaceSource: @escaping @MainActor (WorkspaceModel) -> NewTabPlaces.Source = { NewTabPlaces.Source($0) }, preloadedSidebarSnapshot: SidebarSnapshotDocument?? = nil, preloadedChatFaces: KeptChatFaces?? = nil) {
         self.work = work; memoryPressure = MemoryPressureEvents(source: memoryPressureSource)
         bundledCLI = BundledExecutable.cli(resources: Bundle.main.resourceURL, work: work)
-        (iphone, browserStores) = (IPhoneHostService(loginKeychain: loginKeychain, appearance: ThemeScope.app), .application(loginKeychain: loginKeychain, captureHelper: { await MacScreenHelper.pageCaptureHelper() }))
+        (iphone, browserStores) = (IPhoneHostService(loginKeychain: loginKeychain, appearance: ThemeScope.app), .application(loginKeychain: loginKeychain, captureHelper: { await MacScreenHelper.pageCaptureHelper().map { BrowserCaptureHelper(name: $0.name, readsLocation: $0.readsLocation, start: $0.start) } }))
         (self.launchImages, self.relaunchWake, self.keyWindowSource, self.appActiveSource, self.peerApprover, self.heldKeyReplay) = (launchImages, relaunchWake, keyWindowSource, appActiveSource, peerApprover, heldKeyReplay)
         (self.agentPaneStateFiles, self.newTabPlaces) = (agentPaneStateFiles, NewTabPlacesKept(home: NSHomeDirectory(), source: newTabPlaceSource))
         agentPaneStateLoss = AgentPaneStateLoss(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent())

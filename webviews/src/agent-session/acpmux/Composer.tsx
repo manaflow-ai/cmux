@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { acpmuxPerf } from "./perf";
 import { withoutHandedBack } from "./handedBack";
 import { sentWords } from "./computerUse/computerUseState";
@@ -1003,19 +1005,16 @@ function ComposerFrame({
         if (live) textChanged.current();
       });
     });
-    const hidden = () => {
-      if (document.visibilityState === "hidden") flushTyped();
-    };
     const flushAll = () => flushTyped(true);
     window.addEventListener("pagehide", flushAll);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && flushTyped());
     return () => {
       // Unmounting or a new store: write what was typed first.
       flushTyped(true);
       live = false;
       stop();
       window.removeEventListener("pagehide", flushAll);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
     };
   }, [promptText]);
   const [doneWhen, setDoneWhen] = useState("");
@@ -1855,14 +1854,11 @@ function ComposerFrame({
     });
     unsentDraft.current = throttle;
     const flush = () => throttle.flush();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") throttle.flush();
-    };
     window.addEventListener("pagehide", flush);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && throttle.flush());
     return () => {
       window.removeEventListener("pagehide", flush);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
       throttle.flush();
       throttle.dispose();
       if (unsentDraft.current === throttle) unsentDraft.current = undefined;

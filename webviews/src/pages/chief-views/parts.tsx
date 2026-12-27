@@ -2,6 +2,7 @@
 // chip and owner chips, and the view glyphs. Colors are theme roles only (pageBase.css,
 // StatusGlyph's tints); nothing here is blue.
 import { createContext, memo, useCallback, useContext, type ReactNode } from "react";
+import { formatDate } from "../../ui/intl";
 import { useDeadlineNow } from "../../ui/pageClock";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import type { StatusGlyphName } from "../../ui/statusGlyphs.generated";
@@ -48,7 +49,14 @@ function AgoStamp({ at, strings }: { at: number; strings: Strings }) {
       className="cv-ago"
       dateTime={new Date(at).toISOString()}
       // tooltip-allow: the shown time is relative; the tooltip is the one place its date shows.
-      title={new Date(at).toLocaleString(strings.language)}
+      title={formatDate(at, strings.language, {
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit",
+      })}
     >
       {shortDuration(now - at, strings.language)}
     </time>

@@ -1659,6 +1659,27 @@ RAW_VIDEO_MAX_BYTES = 2 << 30
 # The copy's own recording (Video.start_self): its control method, its clock, its bound and its HEVC rate (a look's
 # minutes of a mostly still window fit LOOK_VIDEO_MAX_BYTES at it; fit_video shrinks one that does not).
 SELF_RECORD = "window.record"
+SELF_RECORD_BUSY_ERRORS = ("recording is running", "still being written")
+SELF_RECORD_START_RETRIES = 2
+SELF_RECORD_RETRY_WAIT = 0.25
+
+
+def is_self_record_busy(error: object) -> bool:
+    low = str(error).lower()
+    return any(token in low for token in SELF_RECORD_BUSY_ERRORS)
+
+
+def should_stop_video_before_steps(video, flow, steps) -> bool:
+    """Whether the look video must stop before the steps/flow-after phase starts.
+
+    `flow_pass("after")` starts its own `Video` (using `window.record` when available, else CuaDriver), and each
+    backend runs one recording at a time. For non-flow steps, `window.record` can keep running beside CuaDriver
+    step clips, while a CuaDriver look video must end first."""
+    if video is None:
+        return False
+    if flow is not None:
+        return bool(video.self_recording or video.recorder is not None)
+    return bool(video.recorder is not None and not video.self_recording and any("recording" in s for s in steps))
 SELF_FPS = 120
 SELF_SECONDS = 600
 SELF_MBPS = 4
@@ -1739,9 +1760,20 @@ class Video:
         probe = rpc(self.sock, SELF_RECORD, {"action": "read"})
         if "error" in probe:
             return ""
+        start_params = {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
+                        "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []}
         self.mov.unlink(missing_ok=True)
-        started = rpc(self.sock, SELF_RECORD, {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
-                                               "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []})
+        started = rpc(self.sock, SELF_RECORD, start_params)
+        for _ in range(SELF_RECORD_START_RETRIES):
+            if "error" not in started or not is_self_record_busy(started["error"]):
+                break
+            # A prior recording (e.g. `flow before` or a timed-out look) is still active or finishing its write:
+            # stop it best-effort, wait briefly for it to drain, and retry before falling back to cua-driver.
+            drained = self.stop_self()
+            if not drained.get("written"):
+                time.sleep(SELF_RECORD_RETRY_WAIT)
+            self.mov.unlink(missing_ok=True)
+            started = rpc(self.sock, SELF_RECORD, start_params)
         if "error" in started:
             return f"{SELF_RECORD} start: {str(started['error'])[:200]}"
         self.self_recording = True
@@ -1767,7 +1799,7 @@ class Video:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             read = rpc(self.sock, SELF_RECORD, {"action": "read"})
-            if read.get("written") or "error" in read:
+            if read.get("written") or "error" in read or (not read.get("capturing") and "written" not in read):
                 break
             time.sleep(0.25)
         return read
@@ -5231,10 +5263,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
                        first_changed=(built_app is None and not before_cached), tolerate=True, on_first=first_shot)
-        if video is not None and video.recorder is not None and not video.self_recording and (
-                flow is not None or any("recording" in s for s in steps)):
-            # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
-            # video ends here, with the change in and the after shots, and the clips show the steps.
+        if should_stop_video_before_steps(video, flow, steps):
+            # `flow_pass("after")` starts its own `Video` (via `window.record` or CuaDriver), and each backend runs
+            # one recording at a time: end the look's video here so `flow after` does not collide with it. For
+            # non-flow steps, `window.record` runs beside CuaDriver step clips while a CuaDriver look video ends here.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
             if paired:

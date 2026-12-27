@@ -246,7 +246,7 @@ const outbox: string[] = [];
 // flight (the socket still reads as open), and a chat whose turn end was lost reads as working
 // for ever. After a hello the control plane says the last one it has (link.seq), and the later
 // ones go again.
-const EPOCH = crypto.randomUUID().slice(0, 8);
+const EPOCH = crypto.randomUUID();
 const RECENT_MAX = 4000;
 const recent: { n: number; s: string; sent: boolean }[] = [];
 let seqN = 0;
@@ -497,6 +497,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
       sock.send(
         JSON.stringify({
           op: "hello",
+          epoch: EPOCH,
           machineId: me.machineId,
           version: PROTOCOL_VERSION,
           warm: warmCounts(),
@@ -792,6 +793,9 @@ async function act(m: ToMachine) {
   if ("mid" in m && m.mid) {
     // Said at once, before the session is even up. One that comes again was taken: only the word for it was lost.
     send({ op: "session.got", mid: m.mid });
+    // Once the bounded history fills, absence no longer proves a keyed
+    // retry is new. Do not repeat a possible tool effect on that evidence.
+    if (m.op === "session.prompt" && m.retryEpoch && (m.retryEpoch !== EPOCH || taken.size >= TAKEN_MAX)) return;
     if (!take(m.mid)) return;
   }
   switch (m.op) {

@@ -218,25 +218,7 @@ impl Peer {
             }
             let resumes = lists(crate::server::SESSION_RESUME_FEATURE);
             me.session_resume_link.store(if resumes { link + 1 } else { 0 }, Ordering::SeqCst);
-            let messages = init
-                .pointer("/_meta/acpmux/capabilities")
-                .and_then(Value::as_array)
-                .is_some_and(|ids| {
-                    ids.iter().any(|id| id.as_str() == Some(crate::capabilities::SESSION_MESSAGES))
-                });
-            me.session_messages.store(messages, Ordering::SeqCst);
-            let channels = init
-                .pointer("/_meta/acpmux/capabilities")
-                .and_then(Value::as_array)
-                .is_some_and(|ids| {
-                    ids.iter().any(|id| id.as_str() == Some(crate::server::channels::CAPABILITY))
-                });
-            me.agent_channels.store(channels, Ordering::SeqCst);
-            let follows =
-                init.pointer("/_meta/acpmux/capabilities").and_then(Value::as_array).is_some_and(
-                    |ids| ids.iter().any(|id| id.as_str() == Some(crate::hub::row_log::CAPABILITY)),
-                );
-            me.list_follow.store(follows, Ordering::SeqCst);
+            me.note_handshake_capabilities(&init);
             // Every link in this cut asks for the legacy watch at handshake time. Cut E clears
             // this for a watchless link after feature negotiation.
             me.set_watch_active(true);

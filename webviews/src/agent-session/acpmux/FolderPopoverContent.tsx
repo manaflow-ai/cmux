@@ -295,7 +295,7 @@ export function FolderPopoverContent({
       new Map(
         menuCloudFolders(cloudFolders ?? [])
           .filter((folder) => matchesSourceQuery(`${folder.label} ${folder.id} ${folder.machine}`, typed))
-          .map((folder) => [`\u0000cloud:${JSON.stringify([folder.peer, folder.id])}`, folder]),
+          .map((folder) => [`\u0000cloud:${folder.peer.length}:${folder.peer}:${folder.id}`, folder]),
       ),
     [cloudFolders, typed],
   );

@@ -29,7 +29,7 @@ struct BrowserDRMFallbackMoverTests {
         func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool { offTheRecord }
         func drmMovesInPlace(_ key: String) -> Bool { inPlace }
         func drmMoveRecord(_ key: String) async -> Bool { steps.append("record"); return recordMoves }
-        var drmRules: BrowserSiteEngines { .fallback }
+        var drmRules: any BrowserSiteEngineMatching { BrowserSiteEngines.fallback }
         func drmLearn(_ host: String) async throws {
             let read = learned  // a read-modify-write, as the settings write is
             await Task.yield()

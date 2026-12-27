@@ -61,7 +61,8 @@ function save() {
     tops: [...tops.values()].map((top) => Math.round(top)),
   }));
   try {
-    store.setItem(STORAGE_KEY, JSON.stringify(out));
+    const raw = JSON.stringify(out);
+    if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // Full or refused storage keeps the in-memory copy only.
   }

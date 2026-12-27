@@ -49,7 +49,8 @@ export function rememberLastChips(harness: string, chips: LastChips, place: Chip
     if (all[key]?.effort === chips.effort) return;
     const next = { ...all, [key]: chips };
     const raw = JSON.stringify(next);
-    globalThis.localStorage?.setItem(STORAGE_KEY, raw);
+    if (globalThis.localStorage && globalThis.localStorage.getItem(STORAGE_KEY) !== raw)
+      globalThis.localStorage.setItem(STORAGE_KEY, raw);
     if (globalThis.localStorage) lastChipsCache = { raw, all: next };
   } catch {
     // Storage unavailable: the next new chat leaves those places empty until it reports.

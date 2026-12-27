@@ -3,6 +3,8 @@
 // opens with. Returns what `drawRowFrames` takes for them.
 
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { type ChatOpen, type ChatRows, drawnKey, openChat } from "../conversation/openBreakpoint";
 import { holdUntilSettled, unsettledHeights } from "../conversation/unsettledHeights";
 import type { AcpmuxRow } from "../model";
@@ -61,13 +63,13 @@ export function useListArrivals(
     if (!tookSession) arrivals.entering.clear();
   }, [arrivals, switched, sessionKey, tookSession]);
   // A page that hides drops its pending entrances: WebKit would play them on return.
-  useEffect(() => {
-    const clear = () => {
-      if (document.visibilityState === "hidden") arrivals.entering.clear();
-    };
-    document.addEventListener("visibilitychange", clear);
-    return () => document.removeEventListener("visibilitychange", clear);
-  }, [arrivals]);
+  useEffect(
+    () =>
+      subscribePageVisibilityWake(() => {
+        if (isPageHidden(document)) arrivals.entering.clear();
+      }),
+    [arrivals],
+  );
   useEffect(() => () => arrivals.older.disconnect(), [arrivals]);
 
   // The tick the reader opened this chat: what it held before is history and never enters.
