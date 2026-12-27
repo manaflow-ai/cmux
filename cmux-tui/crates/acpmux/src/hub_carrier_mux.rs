@@ -594,7 +594,12 @@ impl Mux {
                     self.carry_admitted(id, theirs, events, credit).await
                 }
                 None => {
-                    refuse(ServiceRefusal::new("service.off", "iroh is off on this machine")).await
+                    // Routine capability probe when a peer checks if iroh is enabled here: keep
+                    // the exact wire refusal, log at debug so turned-off hosts do not spam INFO.
+                    let refusal = ServiceRefusal::new("service.off", "iroh is off on this machine");
+                    tracing::debug!("hub carrier: a kept circuit's stream was refused: {refusal}");
+                    let _ = self.send(ANSWER, id, &service_answer(&Err(refusal))).await;
+                    self.remove(id);
                 }
             },
             Ok(CircuitService::Consent) => match incoming.consent(from).await {
