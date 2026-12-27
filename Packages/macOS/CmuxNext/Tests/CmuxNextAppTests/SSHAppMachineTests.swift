@@ -16,7 +16,7 @@ struct SSHAppMachineTests {
         ("cmux-app", true), ("cmux-app-next", true), ("main", false), ("cmux-application", false), ("work", false),
     ]
 
-    private static func machine(_ session: String) throws -> SSHMachineSession {
+    static func machine(_ session: String) throws -> SSHMachineSession {
         SSHMachineSession(host: try SSHHost(destination: SSHDestination(parsing: "me@studio.example"), session: session),
                           binary: URL(fileURLWithPath: "/usr/bin/false"),
                           paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/cn-ssh-app-machine-unused")),

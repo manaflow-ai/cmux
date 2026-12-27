@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextBrowserTabs
 @testable import CmuxNextDaemon
 @testable import CmuxNextDaemonService
+import CmuxNextHibernation
 @testable import CmuxNextLayout
 import CmuxNextRemote
 import CmuxNextServer
@@ -140,6 +141,36 @@ struct MachineUseTests {
         #expect(there.made > 0 && there.sent == 0, "made \(there.made), sent \(there.sent) to the other Mac")
         let other = try await Self.sizesAfterAPaneEnds(on: box, in: services)
         #expect(other.made > 0 && other.sent == other.made, "an SSH machine's panes are still sized from here")
+    }
+
+    /// The app's own host and timer: a pass sends Keep Awake again for a daemon that missed it, and on the other Mac the
+    /// person may have turned it off. No daemon here answers, so each pass finds the flag still off.
+    @Test func aPassSendsNoKeepAwakeToAnotherMacAndThePersonsSwitchSendsOne() throws {
+        _ = NSApplication.shared
+        let h = Harness(); defer { h.stop() }
+        let mac = try open(h), app = try SSHAppMachineTests.machine("cmux-app"), own = try SSHAppMachineTests.machine("main")
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.machines.add(mac)
+        services.machines.add(app)
+        services.machines.add(own)
+        defer {
+            for ssh in [app, own] { _ = services.machines.removeSSH(ssh.machineID); ssh.close() }
+            _ = services.machines.removeServer(mac.machineID)
+        }
+        let defaults = try #require(UserDefaults(testSuiteName: "MachineUseTests.\(UUID().uuidString)"))
+        let hibernation = WorkspaceHibernation(host: services, keepAwake: WorkspaceKeepAwakeStore(defaults: defaults), deadline: WorkspaceHibernationTests.Deadline())
+        for (daemon, another) in [(mac.daemon, true), (app.daemon, true), (own.daemon, false)] {
+            daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.workspaceKeepAwake.rawValue], generation: "g"))
+            fill(daemon, ["w-\(daemon.machineID)"])
+            let id = try #require(daemon.store.workspaces.first?.id)
+            var writes = 0
+            daemon.workTracker = { _ in writes += 1 }
+            hibernation.toggleKeepAwake(id)
+            #expect(writes == 1, "the person's switch reaches \(daemon.machineID) once")
+            hibernation.pass()
+            hibernation.pass()
+            #expect(writes == (another ? 1 : 3), "two passes sent \(writes - 1) to \(daemon.machineID)")
+        }
     }
 
     /// A look reads nothing there and starts nothing there; a click is the person's.
