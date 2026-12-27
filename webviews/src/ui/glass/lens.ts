@@ -12,7 +12,9 @@
 // requestAnimationFrame loop runs only after a scroll, resize, DOM change, transition or animation,
 // reads every rect in one pass (no layout writes), draws only when a rect changed, and stops after
 // STABLE_FRAMES unchanged frames.
+import { getMediaQuery, onMediaQueryChange } from "../mediaQuery";
 import { observeRootAttributes } from "../rootAttributeObserver";
+import { onCmuxThemeChange } from "../themeEvent";
 import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../sharedResizeObserver";
 import { parseComputedColor, type RGBA } from "../../backdrop";
 import {
@@ -407,10 +409,10 @@ class GlassLens {
     this.root = doc.documentElement;
     this.glass = doc.getElementsByClassName(GLASS_CLASS);
     this.backdrop = readBackdrop(this.view);
-    this.reduceQuery = typeof this.view.matchMedia === "function" ? this.view.matchMedia(REDUCE_TRANSPARENCY) : null;
-    this.reduceQuery?.addEventListener("change", this.reconcile);
+    this.reduceQuery = getMediaQuery(REDUCE_TRANSPARENCY, this.view) ?? null;
+    onMediaQueryChange(REDUCE_TRANSPARENCY, this.reconcile, this.view);
     this.view.addEventListener(BACKDROP_EVENT, this.onBackdrop);
-    this.view.addEventListener("cmux-theme", this.onTheme);
+    onCmuxThemeChange(this.onTheme, this.view);
     observeRootAttributes(
       doc,
       [

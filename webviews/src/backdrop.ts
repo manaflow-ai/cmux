@@ -1,4 +1,5 @@
-import { getMediaQuery } from "./ui/mediaQuery";
+import { DARK_SCHEME_QUERY, onMediaQueryChange } from "./ui/mediaQuery";
+import { onCmuxThemeChange } from "./ui/themeEvent";
 /**
  * The diff viewer's two backgrounds (plans/cmux-next/windows.md, "Web theme";
  * surface-backgrounds.md, R48/R55).
@@ -110,6 +111,6 @@ export function installSolidBackdrop(win: Window = window): void {
   installed = true;
   const update = () => updateSolidBackdrop(win.document);
   update();
-  win.addEventListener("cmux-theme", update);
-  getMediaQuery("(prefers-color-scheme: dark)", win)?.addEventListener?.("change", update);
+  onCmuxThemeChange(update, win);
+  onMediaQueryChange(DARK_SCHEME_QUERY, update, win);
 }

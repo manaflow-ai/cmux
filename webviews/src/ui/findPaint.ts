@@ -8,7 +8,8 @@
 // its own two highlights (every match, and the current one) registered for what reads them (the
 // transcript finds its current match there); their stylesheet rules are only the fallback where
 // this painter cannot run, and its groups draw over them (`priority`).
-import { getMediaQuery } from "./mediaQuery";
+import { DARK_SCHEME_QUERY, onMediaQueryChange } from "./mediaQuery";
+import { onCmuxThemeChange } from "./themeEvent";
 import { observeRootAttributes } from "./rootAttributeObserver";
 import {
   fitHighlightOn,
@@ -101,8 +102,8 @@ function watchTheme(doc: Document): void {
   const schedule = () => {
     if (!frame && lastPaint.size) frame = view.requestAnimationFrame(repaint);
   };
-  view.addEventListener("cmux-theme", schedule);
-  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", schedule);
+  onCmuxThemeChange(schedule, view);
+  onMediaQueryChange(DARK_SCHEME_QUERY, schedule, view);
   // A page's own look on its root (the Markdown page's paper theme, Reading Settings) changes with no
   // host event. Only the theme attributes: the root's style carries the selection fill, set on every
   // selection change (adaptiveSelection.ts).

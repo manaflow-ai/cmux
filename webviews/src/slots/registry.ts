@@ -20,6 +20,7 @@
 // blanks a slot. A variant that throws while rendering is caught per slot (Slot.tsx) and the default
 // draws in its place.
 import { useSyncExternalStore, type ComponentType } from "react";
+import { onCmuxThemeChange } from "../ui/themeEvent";
 import slotsSchema from "../../../schemas/theme/slots.json";
 
 export const SLOT_ID = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
@@ -180,11 +181,10 @@ export function slotFailure(slotId: string): { variant: string; error: unknown }
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   // The shared web theme's pushes (WebTheme.swift `cmuxTheme.apply`) dispatch `cmux-theme`.
-  const win = globalThis.window;
-  win?.addEventListener?.("cmux-theme", listener);
+  const stopTheme = onCmuxThemeChange(listener, globalThis.window ?? null);
   return () => {
     listeners.delete(listener);
-    win?.removeEventListener?.("cmux-theme", listener);
+    stopTheme();
   };
 }
 

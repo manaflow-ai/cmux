@@ -7,6 +7,7 @@
 import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { applyDiffViewerAppearance, resolveDiffViewerAppearance } from "../../appearance";
+import { onCmuxThemeChange } from "../../ui/themeEvent";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings, type Strings } from "../shared/i18n";
@@ -213,7 +214,7 @@ export function mountEditorPage(root: HTMLElement, client: PageClient | null = c
   };
   store.subscribe(applyLook);
   // Monaco's code colors are literal: a terminal theme change rebuilds them (view.ts `setLook`).
-  window.addEventListener("cmux-theme", () => view?.setLook(viewLook(store, screenReader())));
+  onCmuxThemeChange(() => view?.setLook(viewLook(store, screenReader())));
   const emptyStrings = viewerEmptyStrings();
   const emptyState = client
     ? () => (

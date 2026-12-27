@@ -1,4 +1,5 @@
 import { DESKTOP_LEVELS, parseComputedColor, type RGBA } from "./backdrop";
+import { onCmuxThemeChange } from "./ui/themeEvent";
 import { applyDiffTints } from "./diffWeight";
 import {
   contrastBetween,
@@ -137,10 +138,9 @@ function hostThemeFor(host: DiffViewerTheme | null, scheme: "light" | "dark"): D
  */
 export function followHostTerminalTheme(apply: () => void): () => void {
   if (typeof window === "undefined") return () => {};
-  const listener = () => apply();
-  window.addEventListener("cmux-theme", listener);
+  const stop = onCmuxThemeChange(apply);
   apply();
-  return () => window.removeEventListener("cmux-theme", listener);
+  return stop;
 }
 
 /**
