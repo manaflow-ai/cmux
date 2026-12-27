@@ -21,19 +21,15 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
-  "scripts/ci/cmux-tui-test-target.sh",
   "scripts/ci/new_red_only.sh",
 ]
 run = '''
 export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
-# Join the same restore lock as the wire checks before Cargo writes into their
-# target. Check the inputs first so a schema-free change still runs cheaply.
-scripts/ci/new_red_only.sh acpmux-protocol-ir-landing -- bash -ec '
-gate=scripts/ci/acpmux_protocol_ir_gate.py
-if python3 -I "$gate" --list >/dev/null; then
-  [ -f scripts/ci/cargo-mem-env.sh ] && source scripts/ci/cargo-mem-env.sh
-  [ -f scripts/ci/cmux-tui-test-target.sh ] && { bash scripts/ci/cmux-tui-test-target.sh restore || true; }
-fi
-exec python3 -I "$gate"
-'
+[ -f scripts/ci/cargo-mem-env.sh ] && source scripts/ci/cargo-mem-env.sh
+# Parallel wire checks can replace cmux-tui/target even after a restore has
+# finished. Keep the generator and its base replay in one private directory.
+ir_target="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/acpmux-protocol-ir.XXXXXX")" || exit 1
+trap 'rm -rf -- "$ir_target"' EXIT
+export CARGO_TARGET_DIR="$ir_target"
+scripts/ci/new_red_only.sh acpmux-protocol-ir-landing -- python3 -I scripts/ci/acpmux_protocol_ir_gate.py
 '''
