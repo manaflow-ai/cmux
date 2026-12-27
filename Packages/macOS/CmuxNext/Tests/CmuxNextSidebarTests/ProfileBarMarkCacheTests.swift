@@ -11,7 +11,7 @@ import Testing
         let bar = ProfileBarView(model: model)
         var lookups: [String] = []
         var allowWindowGlyph = false
-        bar.resolveTintedSymbol = { name, _, _, _, _ in
+        bar.markCache.resolveTintedSymbol = { name, _, _, _, _ in
             lookups.append(name)
             if name == "macwindow", !allowWindowGlyph { return nil }
             return NSImage(size: NSSize(width: 12, height: 12))
@@ -48,7 +48,7 @@ import Testing
         let model = SidebarModel()
         let bar = ProfileBarView(model: model)
         var measured: [String] = []
-        bar.measureEmojiSize = { emoji, font in
+        bar.markCache.measureEmojiSize = { emoji, font in
             measured.append("\(emoji)@\(Int(font.pointSize))")
             return NSSize(width: font.pointSize, height: font.pointSize)
         }

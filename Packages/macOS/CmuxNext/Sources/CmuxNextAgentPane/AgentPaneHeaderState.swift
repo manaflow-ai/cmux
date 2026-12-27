@@ -1,4 +1,3 @@
-import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextSettings
 public import Foundation
@@ -79,8 +78,8 @@ public struct AgentPaneHeaderState: Equatable, Sendable {
          "topRightLayout": .string(topRightLayout.rawValue),
          "version": CmuxNextSettings.JSONValue(version),
          "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
-         "place": placeData.flatMap { try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
-         "evacuate": evacuateData.flatMap { try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
+         "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
+         "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
     }
 }
 

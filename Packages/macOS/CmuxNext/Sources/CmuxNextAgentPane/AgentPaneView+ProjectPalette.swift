@@ -1,7 +1,6 @@
 public import AppKit
-import CmuxNextCompat
-import CmuxNextSettings
 import Foundation
+import CmuxNextSettings
 
 extension AgentPaneView {
     func projectPalette(_ method: String, params: JSONValue, person: Bool) -> JSONValue {
@@ -42,7 +41,7 @@ extension AgentPaneView {
     }
 
     private func projectPaletteScript(_ payload: JSONValue) -> String {
-        guard let data = try? JSONCoders.encode(payload) else { return "" }
+        guard let data = try? JSONEncoder().encode(payload) else { return "" }
         let json = String(decoding: data, as: UTF8.self)
         return "window.dispatchEvent(new CustomEvent('cmux-project-palette', {detail: \(json)}))"
     }

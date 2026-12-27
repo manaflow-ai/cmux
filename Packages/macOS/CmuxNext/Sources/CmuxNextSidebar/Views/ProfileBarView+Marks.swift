@@ -5,15 +5,17 @@ import os
 
 // The marks of the space switcher (cx-5k3r): each space's icon or emoji,
 // colored dots, the compact dots, and the "+".
-extension ProfileBarView {
-    struct MarkRGBAColor: Hashable {
+/// Per-bar bounded caches for tinted SF Symbol space marks and emoji CoreText measurements so
+/// hover and 120 Hz swipe frames skip repeated CoreUI lookups and `NSImage.tinted` allocations.
+@MainActor
+struct ProfileBarMarkCache {
+    struct RGBAColor: Hashable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
         let alpha: CGFloat
 
-        init?(_ color: NSColor) {
-            guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
+        init(_ srgb: NSColor) {
             red = srgb.redComponent
             green = srgb.greenComponent
             blue = srgb.blueComponent
@@ -21,12 +23,12 @@ extension ProfileBarView {
         }
     }
 
-    struct MarkSymbolKey: Hashable {
+    struct SymbolKey: Hashable {
         let symbol: String
         let accessibilityDescription: String?
         let pointSize: CGFloat
         let weightRaw: CGFloat
-        let color: MarkRGBAColor
+        let color: RGBAColor
     }
 
     struct EmojiSizeKey: Hashable {
@@ -34,7 +36,13 @@ extension ProfileBarView {
         let font: NSFont
     }
 
-    private static let markCacheLimit = 64
+    private static let limit = 64
+    private var symbols: [SymbolKey: NSImage] = [:]
+    private var emojiSizes: [EmojiSizeKey: NSSize] = [:]
+    var resolveTintedSymbol: @MainActor (String, String?, CGFloat, NSFont.Weight, NSColor) -> NSImage? = ProfileBarMarkCache.makeTintedSymbol
+    var measureEmojiSize: @MainActor (String, NSFont) -> NSSize = { emoji, font in
+        emoji.size(withAttributes: [.font: font])
+    }
 
     static func makeTintedSymbol(_ name: String, accessibilityDescription: String?, pointSize: CGFloat,
                                  weight: NSFont.Weight, color: NSColor) -> NSImage? {
@@ -43,27 +51,41 @@ extension ProfileBarView {
             .tinted(color)
     }
 
-    func cachedTintedSymbol(_ name: String, accessibilityDescription: String?, pointSize: CGFloat, weight: NSFont.Weight,
-                            color: NSColor) -> NSImage? {
-        guard let srgb = color.usingColorSpace(.sRGB), let colorKey = MarkRGBAColor(srgb) else {
+    mutating func tintedSymbol(_ name: String, accessibilityDescription: String?, pointSize: CGFloat, weight: NSFont.Weight,
+                               color: NSColor, appearance: NSAppearance) -> NSImage? {
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.sRGB) }
+        guard let srgb = resolved else {
             return resolveTintedSymbol(name, accessibilityDescription, pointSize, weight, color)
         }
-        let key = MarkSymbolKey(symbol: name, accessibilityDescription: accessibilityDescription, pointSize: pointSize,
-                                weightRaw: weight.rawValue, color: colorKey)
-        if let cached = cachedMarkSymbols[key] { return cached }
+        let key = SymbolKey(symbol: name, accessibilityDescription: accessibilityDescription, pointSize: pointSize,
+                            weightRaw: weight.rawValue, color: RGBAColor(srgb))
+        if let cached = symbols[key] { return cached }
         guard let image = resolveTintedSymbol(name, accessibilityDescription, pointSize, weight, srgb) else { return nil }
-        if cachedMarkSymbols.count >= Self.markCacheLimit { cachedMarkSymbols.removeAll(keepingCapacity: true) }
-        cachedMarkSymbols[key] = image
+        if symbols.count >= Self.limit { symbols.removeAll(keepingCapacity: true) }
+        symbols[key] = image
         return image
     }
 
-    func cachedEmojiSize(_ emoji: String, font: NSFont) -> NSSize {
+    mutating func emojiSize(_ emoji: String, font: NSFont) -> NSSize {
         let key = EmojiSizeKey(emoji: emoji, font: font)
-        if let cached = cachedEmojiSizes[key] { return cached }
+        if let cached = emojiSizes[key] { return cached }
         let measured = measureEmojiSize(emoji, font)
-        if cachedEmojiSizes.count >= Self.markCacheLimit { cachedEmojiSizes.removeAll(keepingCapacity: true) }
-        cachedEmojiSizes[key] = measured
+        if emojiSizes.count >= Self.limit { emojiSizes.removeAll(keepingCapacity: true) }
+        emojiSizes[key] = measured
         return measured
+    }
+}
+
+extension ProfileBarView {
+    func cachedTintedSymbol(_ name: String, accessibilityDescription: String?, pointSize: CGFloat, weight: NSFont.Weight,
+                            color: NSColor) -> NSImage? {
+        markCache.tintedSymbol(name, accessibilityDescription: accessibilityDescription, pointSize: pointSize,
+                               weight: weight, color: color, appearance: effectiveAppearance)
+    }
+
+    func cachedEmojiSize(_ emoji: String, font: NSFont) -> NSSize {
+        markCache.emojiSize(emoji, font: font)
     }
 
     /// The mark's opacity: the current space full, others clearly dimmer.
