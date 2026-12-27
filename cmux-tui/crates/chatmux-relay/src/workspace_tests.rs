@@ -322,6 +322,28 @@ async fn dispatch_answers_the_wire_shape_and_gates_trust() {
     assert!(root.join("file.txt").exists());
 }
 
+/// Names a hook in the settings of `root`, whose `file` has a new time, and shows with the plain
+/// git that it starts. git before 2.54 does not know such hooks: then the test proves only the
+/// hook folder, and says so. With `CMUX_TEST_NEEDS_SETTINGS_HOOKS` set it fails instead.
+#[cfg(unix)]
+fn name_a_hook(root: &std::path::Path, file: &str, git: impl Fn(&std::path::Path, &[&str])) {
+    let stale = |seconds| {
+        let time = std::time::SystemTime::now() + std::time::Duration::from_secs(seconds);
+        let file = std::fs::File::options().write(true).open(root.join(file)).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    git(root, &["config", "hook.a=b.event", "post-index-change"]);
+    git(root, &["config", "hook.a=b.command", "touch named-hook-ran"]);
+    stale(120);
+    git(root, &["-c", "core.hooksPath=/dev/null", "diff"]);
+    if std::fs::remove_file(root.join("named-hook-ran")).is_err() {
+        let old = "NOT PROVED: this git starts no hook that settings name";
+        assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{old}");
+        eprintln!("{old}");
+    }
+    stale(60);
+}
+
 /// A changed index starts `post-index-change`, and git may write the index for a file whose time
 /// alone changed.
 #[cfg(unix)]
@@ -332,13 +354,7 @@ async fn git_status_and_diff_run_no_hook_of_the_repository() {
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     std::fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
     std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-    std::fs::File::options()
-        .write(true)
-        .open(root.join("README.md"))
-        .unwrap()
-        .set_modified(later)
-        .unwrap();
+    name_a_hook(&root, "README.md", git);
     let cancellation = CancellationToken::new();
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     run_git_status_with_cancel_until(&scope, &cancellation, deadline).await.unwrap();
@@ -350,6 +366,7 @@ async fn git_status_and_diff_run_no_hook_of_the_repository() {
     };
     run_git_diff_with_cancel_until(&scope, &op, &cancellation, deadline).await.unwrap();
     assert!(!root.join("hook-ran").exists());
+    assert!(!root.join("named-hook-ran").exists());
 }
 
 /// Settings that start a program at a read, each of which leaves a file.
@@ -375,9 +392,6 @@ fn name_programs(root: &std::path::Path, git: impl Fn(&std::path::Path, &[&str])
             git(root, &["add", "sub"]);
         }
     }
-    // git 2.54 and later start a hook that settings name, whatever `core.hooksPath` is.
-    git(root, &["config", "hook.a=b.event", "post-index-change"]);
-    git(root, &["config", "hook.a=b.command", &program("hook")]);
     git(root, &["config", "filter.x=y.clean", &program("filter")]);
     std::fs::write(root.join(".git/info/attributes"), "* filter=x=y\n").unwrap();
     // A partial clone asks its remote for an object that is not there.
