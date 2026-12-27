@@ -11,7 +11,7 @@ mod parts;
 #[path = "short_text.rs"]
 mod short_text;
 use super::steer_end::SteerNow;
-pub(super) use parts::{Applied, InboundChannel, OnFirstUse, SpawnLease};
+pub(super) use parts::{Applied, InboundChannel, OnFirstUse};
 pub(crate) use parts::{SessionStderr, newest_first};
 pub(crate) use short_text::short_text;
 
