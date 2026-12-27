@@ -19,6 +19,8 @@ struct ChatPickerModel: Equatable {
     var models: [ACPModelInfo]
     var modes: [ACPMode]
     var currentModeID: String?
+    /// The provider accounts this chat may run on, the one in force marked `active`.
+    var accounts: [AgentAccountChoice]
     /// The chat's harness (the one its first message starts, before it started).
     var harness: String
     var harnessName: String
@@ -28,6 +30,8 @@ struct ChatPickerModel: Equatable {
     var held: HeldAgentPick?
     /// The pickers on their own row (an accessibility text size): the model's name may take two lines.
     var ownRow: Bool
+    /// An accessibility text size: the account row leaves out its subtitle. A value, as `dark` is.
+    var largeText: Bool
     /// The brand mark's scale beside the model's name (``ComposerGlyphs/scale``).
     var markScale: CGFloat
     /// The effort chip right of the model, its levels with the model's default marked.
@@ -36,19 +40,21 @@ struct ChatPickerModel: Equatable {
     /// read, so the view has no dynamic property and its `==` alone decides a rebuild.
     var dark: Bool
 
-    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, markScale: CGFloat, dark: Bool) {
+    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, largeText: Bool = false, markScale: CGFloat, dark: Bool) {
         self.dark = dark
         loading = store.newChatPickerLoading
         currentModelID = store.currentModelID
         currentModelName = store.currentModelName
         models = store.models
         modes = store.modes
+        accounts = store.accounts
         currentModeID = store.currentModeID
         harness = store.newChatHarness ?? store.summary.harness
         harnessName = store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
         agents = agentSwitch?.agents
         held = agentSwitch?.held
         self.ownRow = ownRow
+        self.largeText = largeText
         self.markScale = markScale
         effort = if let held {
             ChatEffortMenu(held: held)
@@ -60,9 +66,10 @@ struct ChatPickerModel: Equatable {
     }
 
     /// The model picker is there: a model or a mode to pick, or the Mac's list still loading.
-    var hasModelPicker: Bool { loading || currentModelID != nil || !models.isEmpty || !modes.isEmpty }
+    var hasModelPicker: Bool { loading || currentModelID != nil || !models.isEmpty || !modes.isEmpty || !accounts.isEmpty }
     var hasModel: Bool { currentModelName != nil || currentModelID != nil }
     var currentModeName: String? { modes.first { $0.id == currentModeID }?.name }
+    var currentAccountName: String? { accounts.first(where: \.active)?.displayName }
     /// The chat's provider by its mark's family ("claude"), else its harness id.
     var family: String { AgentSenderIcon.family(harness) ?? harness }
     /// What the chip names and the menu's first row checks: the held pick, else the model in force.
@@ -132,9 +139,13 @@ struct ChatPickerMenu: View, Equatable {
             .accessibilityHidden(true)
             .overlay {
                 StillMenuButton(
-                    label: model.loading || model.hasModel ? String(localized: "Model") : String(localized: "Mode"),
+                    label: model.loading || model.hasModel ? String(localized: "Model")
+                        : (model.modes.isEmpty && !model.accounts.isEmpty
+                            ? String(localized: "mobile.agentChat.account.label", defaultValue: "Account", bundle: .module)
+                            : String(localized: "Mode")),
                     value: model.loading ? String(localized: "Loading")
-                        : [model.shownModelName, model.held.map(Self.nextMessage) ?? model.currentModeName].compactMap { $0 }.joined(separator: ", "),
+                        : [model.shownModelName, model.currentAccountName, model.held.map(Self.nextMessage) ?? model.currentModeName]
+                            .compactMap { $0 }.joined(separator: ", "),
                     identifier: "agentChat.composer.model") { modelUIMenu() }
             }
             // Nothing to open until the Mac answered.
@@ -162,7 +173,40 @@ struct ChatPickerMenu: View, Equatable {
         }
         // An agent with modes and no models: its modes are what the chip picks.
         if model.models.isEmpty, model.currentModelID == nil, !model.modes.isEmpty { rows.append(modeList) }
+        if !model.accounts.isEmpty { rows.append(section([accountUIMenu])) }
         return UIMenu(children: rows)
+    }
+
+    /// The accounts this chat may run on, last in the menu: a pick moves the chat's next message to
+    /// it (`AgentChatStore.setAccount`, switching immediately). One turned off or signed out is
+    /// disabled and says why.
+    private var accountUIMenu: UIMenu {
+        let items: [UIAction] = model.accounts.map { account in
+            let subtitle: String? = if !account.enabled {
+                String(localized: "mobile.agentChat.account.turnedOff", defaultValue: "Turned off", bundle: .module)
+            } else if !account.signedIn {
+                String(localized: "mobile.agentChat.account.signedOut", defaultValue: "Signed out", bundle: .module)
+            } else if let email = account.email, account.displayName != account.name {
+                email
+            } else {
+                nil
+            }
+            return UIAction(
+                title: account.available ? account.name : account.displayName,
+                subtitle: subtitle,
+                attributes: account.available ? [] : [.disabled],
+                state: account.active ? .on : .off
+            ) { [store] _ in
+                store.setAccount(account.id)
+            }
+        }
+        let menu = UIMenu(
+            title: String(localized: "mobile.agentChat.account.label", defaultValue: "Account", bundle: .module),
+            subtitle: model.largeText ? nil : model.currentAccountName,
+            children: items
+        )
+        menu.accessibilityIdentifier = "agentChat.composer.account"
+        return menu
     }
 
     /// Where a held pick takes the chat, in words: the first row's subtitle and the chip's value.
@@ -171,6 +215,7 @@ struct ChatPickerMenu: View, Equatable {
     }
 
     /// The model in force (or the held pick, which the next message takes), first in the menu with the system's own checkmark and its provider under
+
     /// it: the selection reads at a glance when the menu opens (Aziz, 2026-12-21: the badge on the
     /// provider's logo alone did not say clearly enough which model is selected).
     private var currentModelRow: [UIMenuElement] {
@@ -224,7 +269,7 @@ struct ChatPickerMenu: View, Equatable {
                 AgentBrandMark(agent: family, size: (16 * model.markScale).rounded(), style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(model.shownModelName ?? model.currentModeName ?? "Model")
+            Text(model.shownModelName ?? model.currentModeName ?? model.currentAccountName ?? "Model")
             if model.held != nil {
                 // The Mac's fork mark on a held pick: the chat goes there with the next message.
                 Image(systemName: "arrow.triangle.branch")

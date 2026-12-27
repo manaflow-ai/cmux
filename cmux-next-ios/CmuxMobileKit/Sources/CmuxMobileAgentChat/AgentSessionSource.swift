@@ -62,6 +62,34 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     }
 }
 
+/// A session-scoped choice from the Mac. A nil route explicitly clears the chat override.
+public struct AgentAccountChoice: Hashable, Sendable, Identifiable {
+    public let routeID: String?
+    public let name: String
+    public let email: String?
+    public let enabled: Bool
+    public let signedIn: Bool
+    public var active: Bool
+
+    public var id: String? { routeID }
+    public var available: Bool { enabled && signedIn }
+
+    public init(id: String?, name: String, email: String? = nil, enabled: Bool = true,
+                signedIn: Bool = true, active: Bool = false) {
+        routeID = id
+        self.name = name
+        self.email = email
+        self.enabled = enabled
+        self.signedIn = signedIn
+        self.active = active
+    }
+
+    public var displayName: String {
+        guard let email, !email.isEmpty, name.caseInsensitiveCompare(email) != .orderedSame else { return name }
+        return "\(name) (\(email))"
+    }
+}
+
 /// One record from the session's event stream: an agent `session/update`, or an acpmux mux record.
 public enum AgentSessionEvent: Hashable, Sendable {
     case update(ACPSessionUpdate)
@@ -162,6 +190,11 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case loadFailed(String?)
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
+    /// The provider accounts available to this chat and the route currently in force.
+    case accountsAvailable([AgentAccountChoice])
+    /// The account picked keeps its sessions apart from this chat's, so the chat goes on in a fork
+    /// (its acpmux session id) on that account, as the Mac's pane does.
+    case continuedInFork(String)
     /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows
     /// the Mac's choices for `harness` (the acpmux harness id the first message starts), from the
     /// models, modes and options events that follow. `loading`: the Mac has not answered yet, so
@@ -218,6 +251,10 @@ public enum AgentClientIntent: Hashable, Sendable {
     case answerElevation(AgentElevationAsk, password: AgentSecretText?)
     case answerQuestion(questionId: String, answer: AgentQuestionAnswer)
     case setModel(String)
+    /// Select a provider route for this chat. `nil` returns the chat to its default route.
+    /// `stopWork`: the person confirmed that the running turn and background work stop, so the
+    /// switch is made now; else it waits for the turn.
+    case setAccount(String?, stopWork: Bool)
     /// Another agent's model picked in a chat that has not started (the Mac's picker lists every
     /// harness, `ComposerPickers.tsx`): the first message starts agent `harness` on `model` (nil:
     /// its own start model). A started chat never gets it: its picker opens a new chat on that

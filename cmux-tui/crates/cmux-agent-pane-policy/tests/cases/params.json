@@ -1657,7 +1657,8 @@
    "params": {
     "sessionId": "a",
     "routeId": "r",
-    "when": "after-turn"
+    "when": "now",
+    "stopWork": true
    }
   },
   "mode_fields": null,

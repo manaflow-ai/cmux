@@ -67,7 +67,12 @@ export type ChatAccounts = {
   add?(account: NewChatAccount): Promise<void>;
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
-  set(sessionId: string, routeId: string | null): Promise<void>;
+  /// `stopWork`: stop the running turn and work below the chat right away so the next turn runs on
+  /// the picked account instead of waiting behind an old turn or subagent.
+  set(sessionId: string, routeId: string | null, stopWork?: boolean): Promise<void>;
+  /// Whether this chat has already started (a turn has been sent or is running), so an account
+  /// switch passes `stopWork: true`.
+  isStarted?(): boolean;
   /// Makes `routeId` the account every new chat of `family` starts on (acpmux's family binding),
   /// or clears `family`'s default binding when `routeId` is null (returning to built-in CLI login).
   setDefault?(family: string, routeId: string | null): Promise<void>;

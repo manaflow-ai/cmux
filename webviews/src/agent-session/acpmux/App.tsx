@@ -2418,22 +2418,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [notices],
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null): Promise<string | void> => {
-    const client = directClient.current;
-    if (!client) throw new Error("acpmux.notConnected");
-    try {
-      await client.setChatRoute(sessionId, routeId);
-    } catch (error) {
-      const candidate =
-        error && typeof error === "object" ? (error as { reason?: unknown; data?: { reason?: unknown } }) : undefined;
-      const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
-      if (reason !== "route.account_home_mismatch") throw error;
-      const forked = await client.forkToAccount(sessionId, routeId);
-      markDocumentBecameChat();
-      await callNative("chat.persistSession", { sessionId: forked }).catch(() => undefined);
-      return forked;
-    }
-  }, []);
+  const setChatRoute = useCallback(
+    async (sessionId: string, routeId: string | null, stopWork?: boolean): Promise<string | void> => {
+      const client = directClient.current;
+      if (!client) throw new Error("acpmux.notConnected");
+      try {
+        await client.setChatRoute(sessionId, routeId, stopWork);
+      } catch (error) {
+        const candidate =
+          error && typeof error === "object"
+            ? (error as { reason?: unknown; data?: { reason?: unknown; targetRouteId?: unknown } })
+            : undefined;
+        const reason = typeof candidate?.reason === "string" ? candidate.reason : candidate?.data?.reason;
+        if (reason !== "route.account_home_mismatch") throw error;
+        const data = candidate?.data;
+        const forkRouteId =
+          routeId === null && data && "targetRouteId" in data
+            ? typeof data.targetRouteId === "string"
+              ? data.targetRouteId
+              : null
+            : routeId;
+        // The chat goes on in a fork on the other account.
+        const forked = await client.forkToAccount(sessionId, forkRouteId, stopWork);
+        markDocumentBecameChat();
+        await callNative("chat.persistSession", { sessionId: forked }).catch(() => undefined);
+        return forked;
+      }
+    },
+    [],
+  );
   const { routeChanging, routeAuthPending, settleRoute, switchRoute } = useRouteAuthSwitch(
     setChatRoute,
     useCallback(() => setAuthRouteVersion((version) => version + 1), []),
@@ -2574,6 +2587,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openLogIn,
     ],
   );
+  const chatStartedRef = useRef(false);
+  chatStartedRef.current =
+    snapshot.isWorking ||
+    (snapshot.summary?.turnCount ?? 0) > 0 ||
+    snapshot.rows.some((row) => row.kind !== "sessionStart");
   // The composer's Account menu: local chats use this Mac's acpmux routes; owner-connected peer /
   // Cloud V3 chats use a scoped handle that only lists and switches routes on that peer machine.
   const peerAccountsAllowed = canSwitchPeerChatAccounts({
@@ -2600,6 +2618,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               return readChatAccounts(await client.routes(), family);
             },
             set: switchRoute,
+            isStarted: () => chatStartedRef.current,
             setDefault: async (family, routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");

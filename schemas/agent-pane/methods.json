@@ -42,7 +42,7 @@
     "_acpmux/process/background": {"params": ["sessionId", "toolCallId"]},
     "_acpmux/route/list": {"params": ["sessionId"]},
     "_acpmux/route/default.set": {"params": ["scope", "routeId"]},
-    "_acpmux/chat/route.set": {"params": ["sessionId", "routeId", "when"]},
+    "_acpmux/chat/route.set": {"params": ["sessionId", "routeId", "when", "stopWork"]},
     "_acpmux/pick/next": {"params": ["current", "change", "offers"]},
     "_acpmux/session/auth": {"params": ["sessionId", "target", "refresh"]},
     "_acpmux/subsession/limits": {"params": ["sessionId", "maxRunning"]},

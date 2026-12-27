@@ -156,6 +156,10 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
         gates: &["field:_meta.acpmux#personStop"],
     },
     PeerFeature { id: crate::hub::stop_if_idle::FEATURE, gates: &["param:_acpmux/kill#ifIdle"] },
+    PeerFeature {
+        id: crate::hub::ROUTE_STOP_WORK_FEATURE,
+        gates: &["param:_acpmux/chat/route.set#stopWork"],
+    },
     PeerFeature { id: crate::hub::pause::FEATURE, gates: &[m::MUX_PAUSE, m::MUX_WAKE] },
     PeerFeature {
         id: crate::hub::session_hold::FEATURE,

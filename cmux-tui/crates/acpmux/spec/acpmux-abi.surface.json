@@ -9797,6 +9797,9 @@
       "/sessionId": {
         "ty": "json"
       },
+      "/stopWork": {
+        "ty": "json"
+      },
       "/when": {
         "ty": "json"
       }

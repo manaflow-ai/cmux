@@ -394,6 +394,7 @@ impl Hub {
             credential: FastMutex::new(None),
             credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),
+            route_switch_stops_work: AtomicBool::new(false),
             profile_respawn: AtomicBool::new(false),
             respawn_when_quiet: AtomicBool::new(false),
             respawn_required: AtomicBool::new(false),

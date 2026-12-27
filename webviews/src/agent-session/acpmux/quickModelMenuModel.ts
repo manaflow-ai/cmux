@@ -577,9 +577,10 @@ export async function applySessionAccountPick(
   sessionId: string,
   routeId: string | null,
   targetFamily: string | undefined,
+  stopWork = false,
 ): Promise<boolean> {
   try {
-    await accounts.set(sessionId, routeId);
+    await (stopWork ? accounts.set(sessionId, routeId, true) : accounts.set(sessionId, routeId));
     if (targetFamily && accounts.setDefault) {
       await accounts.setDefault(targetFamily, routeId).catch(() => undefined);
     }
@@ -663,6 +664,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     if (!accounts) return false;
     const forScope = scopeKey;
     if (sessionId) {
+      const stopWork = (list === undefined || (list.active ?? null) !== routeId) && Boolean(accounts.isStarted?.());
       setPicked(true);
       setList((old) =>
         old
@@ -677,7 +679,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
+      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily, stopWork);
       if (pickFor.current === forScope) {
         if (ok) {
           setSwitchFailed(false);

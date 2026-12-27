@@ -1124,6 +1124,7 @@ public struct AgentChatBottomStack: View {
                                  },
                                  agentSwitch: surface.agentSwitch(store),
                                  fork: store.hasTurns ? surface.tabActions?.forkTo : nil)
+                        .modifier(AccountSwitchAlert(store: store, openSession: surface.tabActions?.openSession))
                         .layoutValue(key: TakesStackRoom.self, value: true)
                         .transition(.opacity)
                 }

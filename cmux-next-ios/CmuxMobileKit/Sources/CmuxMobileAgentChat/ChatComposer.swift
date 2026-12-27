@@ -498,7 +498,7 @@ struct ChatComposer: View {
     /// showed only after the first message).
     private var hasPicker: Bool {
         store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
-            || store.effortOption?.options.isEmpty == false
+            || store.effortOption?.options.isEmpty == false || !store.accounts.isEmpty
     }
 
     /// The pickers on their own row: the field is open and the text is an accessibility size.
@@ -517,7 +517,7 @@ struct ChatComposer: View {
         }
         actions.heldEffort.run = { level in agentSwitch?.setEffort(level) }
         return ChatPickerMenu(store: store,
-                              model: ChatPickerModel(store, agentSwitch: agentSwitch, ownRow: pillOwnRow, markScale: glyph.scale, dark: appearance == .dark),
+                              model: ChatPickerModel(store, agentSwitch: agentSwitch, ownRow: pillOwnRow, largeText: typeSize.isAccessibilitySize, markScale: glyph.scale, dark: appearance == .dark),
                               actions: actions)
             .equatable()
             // Ahead of the Spacer: at large text sizes the model's name truncates rather than the
@@ -1267,6 +1267,7 @@ struct AttachmentThumb: View {
         .padding(.trailing, 6)
     }
 }
+
 #if DEBUG
 /// How many times the chat composer's + menu was built (`ChatPlusMenuStableTests`).
 @MainActor enum ChatPlusMenuProbe {

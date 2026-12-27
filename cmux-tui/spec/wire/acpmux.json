@@ -1001,6 +1001,9 @@
     "feature:cancelTextAtRevision": [
       "field:_meta.acpmux#ifTextAtRevision"
     ],
+    "feature:chatRouteStopWork": [
+      "param:_acpmux/chat/route.set#stopWork"
+    ],
     "feature:filePut": [
       "method:_acpmux/file_put"
     ],
