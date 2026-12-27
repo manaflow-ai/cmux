@@ -108,8 +108,17 @@ pub(crate) fn unread_lines(lines: Vec<Line>, read: &BTreeSet<String>) -> (Vec<Li
 
 /// A failed pass is tried again this many times, then waits for the next call.
 pub(crate) const RETRIES: u32 = 5;
-/// The first retry's wait; each next one doubles it.
+/// The first retry's wait; each next one doubles it up to [`MAX_RETRY_BACKOFF`].
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Upper bound on surge triage retry backoff when the small model repeatedly fails or times out.
+pub(crate) const MAX_RETRY_BACKOFF: Duration = Duration::from_secs(15 * 60);
+
+/// Exponential retry wait for `failures` consecutive failed/undecided passes, capped at
+/// [`MAX_RETRY_BACKOFF`].
+pub(crate) fn retry_backoff(failures: u32) -> Duration {
+    let shift = failures.saturating_sub(1).min(10);
+    RETRY_AFTER.saturating_mul(1u32 << shift).min(MAX_RETRY_BACKOFF)
+}
 
 /// A restored inbox holds held messages: triage them with no new arrival (module doc). Outside
 /// a runtime, or for a chat the hub no longer holds, nothing runs.
@@ -291,47 +300,100 @@ impl Hub {
         }
         let (hub, session) = (self.clone(), session.clone());
         self.scope.spawn_until_cancelled("surge-triage", async move {
-            let mut wait = hub.surge_triage_wait(DEBOUNCE);
-            let mut failures = 0u32;
+            let (mut consecutive_failures, cooldown_wait) = {
+                let backoff = hub.surge_triage_backoff.lock().unwrap_or_else(|e| e.into_inner());
+                match backoff.get(&session.id).copied() {
+                    Some((prev, until)) => {
+                        (prev, until.saturating_duration_since(std::time::Instant::now()))
+                    }
+                    None => (0, Duration::ZERO),
+                }
+            };
+            let mut wait = hub.surge_triage_wait(DEBOUNCE).max(cooldown_wait);
+            let mut task_failures = 0u32;
             loop {
                 tokio::time::sleep(wait).await;
                 let mut busy = None;
+                let mut failed = false;
                 let more = match hub.surge_triage_pass(&session).await {
                     Ok(PassEnd::Done) => {
-                        failures = 0;
+                        task_failures = 0;
+                        consecutive_failures = 0;
+                        hub.surge_triage_backoff
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&session.id);
                         false
                     }
                     // Arrivals meanwhile coalesce into the digest that goes when the turn ends.
                     Ok(PassEnd::Busy(after)) => {
-                        failures = 0;
+                        task_failures = 0;
+                        consecutive_failures = 0;
+                        hub.surge_triage_backoff
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&session.id);
                         busy = Some(after);
                         false
                     }
                     Ok(PassEnd::More) => {
-                        failures = 0;
+                        task_failures = 0;
+                        consecutive_failures = 0;
+                        hub.surge_triage_backoff
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&session.id);
                         true
                     }
                     // The model left messages undecided: back off, as after a failure.
                     Ok(PassEnd::Undecided) => {
-                        failures += 1;
+                        failed = true;
+                        task_failures = task_failures.saturating_add(1);
+                        consecutive_failures = consecutive_failures.saturating_add(1);
                         false
                     }
                     Err(e) => {
-                        failures += 1;
-                        tracing::warn!(session = %session.id, failures, "surge triage: {}", e.message);
+                        failed = true;
+                        task_failures = task_failures.saturating_add(1);
+                        consecutive_failures = consecutive_failures.saturating_add(1);
+                        tracing::warn!(
+                            session = %session.id,
+                            failures = consecutive_failures,
+                            "surge triage: {}",
+                            e.message
+                        );
                         false
                     }
                 };
+                let backoff_wait = if failed {
+                    let wait = hub.surge_triage_wait(retry_backoff(consecutive_failures));
+                    hub.surge_triage_backoff
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(session.id.clone(), (consecutive_failures, std::time::Instant::now() + wait));
+                    Some(wait)
+                } else {
+                    None
+                };
                 let mut due = hub.surge_triage_due.lock().unwrap_or_else(|e| e.into_inner());
                 let again = due.get(&session.id).copied().unwrap_or(false);
-                let retry = failures > 0 && failures <= RETRIES;
-                if !(more || again || retry || busy.is_some()) || super::queue::closing(&session) {
+                let retry = task_failures > 0 && task_failures <= RETRIES;
+                let closing = super::queue::closing(&session);
+                if !(more || again || retry || busy.is_some()) || closing {
                     due.remove(&session.id);
+                    if closing {
+                        hub.surge_triage_backoff
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&session.id);
+                    }
                     return;
                 }
                 due.insert(session.id.clone(), false);
-                wait = if retry {
-                    hub.surge_triage_wait(RETRY_AFTER * 2u32.pow(failures - 1))
+                wait = if let Some(backoff) = backoff_wait {
+                    // Never drop back to DEBOUNCE while the model is failing, even when new
+                    // arrivals set `again` past `RETRIES`.
+                    backoff
                 } else if let Some(after) = busy {
                     // Paced by the receiver: no faster than it answers, however many arrive.
                     hub.surge_triage_wait(after)
@@ -485,12 +547,20 @@ impl Hub {
             let d = triage::decide(&batch, None, &owners).into_iter().flatten().collect();
             decided.push((batch, d));
         }
-        for batch in batches {
-            let all = self.surge_triage_batch(Some(harness.as_str()), &batch, &owners).await;
+        let mut iter = batches.into_iter();
+        while let Some(batch) = iter.next() {
+            let (all, answered) =
+                self.surge_triage_batch_checked(Some(harness.as_str()), &batch, &owners).await;
             undecided += all.iter().filter(|d| d.is_none()).count();
             let d: Vec<Decision> = all.into_iter().flatten().collect();
             if !d.is_empty() {
                 decided.push((batch, d));
+            }
+            if !answered {
+                // No model answer (timeout or outage): do not burn another timeout per remaining
+                // batch in this pass; leave them held for the backed-off retry.
+                undecided += iter.map(|b| b.messages.len()).sum::<usize>();
+                break;
             }
         }
         // A repeat of what a digest already told its recipient (another host's report of one
@@ -814,11 +884,20 @@ impl Hub {
         batch: &Batch,
         owners: &Owners,
     ) -> Vec<Option<Decision>> {
+        self.surge_triage_batch_checked(harness, batch, owners).await.0
+    }
+
+    async fn surge_triage_batch_checked(
+        self: &Arc<Self>,
+        harness: Option<&str>,
+        batch: &Batch,
+        owners: &Owners,
+    ) -> (Vec<Option<Decision>>, bool) {
         if batch.messages.is_empty() {
-            return Vec::new();
+            return (Vec::new(), true);
         }
         let votes = if consensus_enabled() { CONSENSUS_VOTES } else { 1 };
-        self.surge_triage_voted(harness, batch, owners, votes).await
+        self.surge_triage_voted_checked(harness, batch, owners, votes).await
     }
 
     /// [`Self::surge_triage_batch`] with `votes` calls: one is the plain single call.
@@ -829,17 +908,27 @@ impl Hub {
         owners: &Owners,
         votes: usize,
     ) -> Vec<Option<Decision>> {
+        self.surge_triage_voted_checked(harness, batch, owners, votes).await.0
+    }
+
+    async fn surge_triage_voted_checked(
+        self: &Arc<Self>,
+        harness: Option<&str>,
+        batch: &Batch,
+        owners: &Owners,
+        votes: usize,
+    ) -> (Vec<Option<Decision>>, bool) {
         let prompt = triage::prompt(batch);
         if votes <= 1 {
             let answer = self.surge_triage_answer(harness, prompt, batch).await;
-            return triage::decide(batch, answer.as_deref(), owners);
+            let answered = answer.is_some();
+            return (triage::decide(batch, answer.as_deref(), owners), answered);
         }
         let calls = (0..votes).map(|_| self.surge_triage_answer(harness, prompt.clone(), batch));
-        let ballots: Vec<Vec<Option<Decision>>> = futures::future::join_all(calls)
-            .await
-            .iter()
-            .map(|a| triage::decide(batch, a.as_deref(), owners))
-            .collect();
+        let answers = futures::future::join_all(calls).await;
+        let answered = answers.iter().any(Option::is_some);
+        let ballots: Vec<Vec<Option<Decision>>> =
+            answers.iter().map(|a| triage::decide(batch, a.as_deref(), owners)).collect();
         let kept = triage::majority(&ballots);
         tracing::info!(
             recipient = %batch.recipient,
@@ -850,7 +939,7 @@ impl Hub {
             split = triage::split_count(&ballots, &kept),
             "surge triage: consensus"
         );
-        kept
+        (kept, answered)
     }
 
     /// One answer for `prompt`: the test triager's, or the harness's small model's (None: the
