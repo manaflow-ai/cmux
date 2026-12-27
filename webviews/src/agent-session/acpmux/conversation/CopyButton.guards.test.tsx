@@ -121,3 +121,57 @@ test("CopyButton guards out-of-order copies, resets copied on text change, catch
   });
   expect(scheduled).toBe(beforeUnmount);
 });
+
+test("CopyButton expires the first Copied timer on schedule while a second copy is still pending", async () => {
+  const container = installDom();
+  const win = dom!.window;
+  const timers: Array<{ id: number; fn: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  const origSetTimeout = win.setTimeout.bind(win);
+  const origClearTimeout = win.clearTimeout.bind(win);
+  win.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === COPIED_MS && typeof fn === "function") {
+      const entry = { id: nextTimerId++, fn: () => fn(...args), cleared: false };
+      timers.push(entry);
+      return entry.id;
+    }
+    return origSetTimeout(fn, delay, ...args);
+  }) as typeof win.setTimeout;
+  win.clearTimeout = ((id?: number) => {
+    const entry = timers.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+    else origClearTimeout(id);
+  }) as typeof win.clearTimeout;
+
+  const resolvers: Array<(ok: boolean) => void> = [];
+  const copy = () =>
+    new Promise<boolean>((resolve) => {
+      resolvers.push(resolve);
+    });
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<CopyButton text="hello" label="Copy" copy={copy} />);
+  });
+
+  const btn = () => container.querySelector<HTMLButtonElement>("button")!;
+  await act(async () => {
+    btn().click();
+  });
+  await act(async () => {
+    resolvers[0]!(true);
+    await Promise.resolve();
+  });
+  expect(btn().dataset.copied).toBe("true");
+  expect(timers).toHaveLength(1);
+
+  // Start a second copy (remains pending), then fire the first timer: Copied must expire cleanly.
+  await act(async () => {
+    btn().click();
+  });
+  expect(resolvers).toHaveLength(2);
+  await act(async () => {
+    timers[0]!.fn();
+  });
+  expect(btn().dataset.copied).toBeUndefined();
+});

@@ -131,9 +131,13 @@ export function BackgroundTaskOutputView({
               cmdTimer.current = undefined;
               setCopiedCmd(ok);
               if (ok) {
-                cmdTimer.current = window.setTimeout(() => {
-                  if (mounted.current && cmdRequest.current === id) setCopiedCmd(false);
+                const handle = window.setTimeout(() => {
+                  if (mounted.current && cmdTimer.current === handle) {
+                    cmdTimer.current = undefined;
+                    setCopiedCmd(false);
+                  }
                 }, COPIED_MS);
+                cmdTimer.current = handle;
               }
             }}
           >
@@ -154,9 +158,13 @@ export function BackgroundTaskOutputView({
                 outTimer.current = undefined;
                 setCopiedOut(ok);
                 if (ok) {
-                  outTimer.current = window.setTimeout(() => {
-                    if (mounted.current && outRequest.current === id) setCopiedOut(false);
+                  const handle = window.setTimeout(() => {
+                    if (mounted.current && outTimer.current === handle) {
+                      outTimer.current = undefined;
+                      setCopiedOut(false);
+                    }
                   }, COPIED_MS);
+                  outTimer.current = handle;
                 }
               }}
             >

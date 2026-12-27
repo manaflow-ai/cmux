@@ -116,3 +116,63 @@ test("BackgroundTaskOutputView resets copied state on task switch and drops late
   });
   expect(scheduled).toBe(beforeUnmount);
 });
+
+test("BackgroundTaskOutputView expires the first Copied timer on schedule while a second copy is still pending", async () => {
+  const container = installDom();
+  const win = dom!.window;
+  const timers: Array<{ id: number; fn: () => void; cleared: boolean }> = [];
+  let nextTimerId = 1;
+  const origSetTimeout = win.setTimeout.bind(win);
+  const origClearTimeout = win.clearTimeout.bind(win);
+  win.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === COPIED_MS && typeof fn === "function") {
+      const entry = { id: nextTimerId++, fn: () => fn(...args), cleared: false };
+      timers.push(entry);
+      return entry.id;
+    }
+    return origSetTimeout(fn, delay, ...args);
+  }) as typeof win.setTimeout;
+  win.clearTimeout = ((id?: number) => {
+    const entry = timers.find((t) => t.id === id);
+    if (entry) entry.cleared = true;
+    else origClearTimeout(id);
+  }) as typeof win.clearTimeout;
+
+  const writes: Array<() => void> = [];
+  Object.defineProperty(win.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: () =>
+        new Promise<void>((resolve) => {
+          writes.push(resolve);
+        }),
+    },
+  });
+
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<BackgroundTaskOutputView task={taskA} readsOutput={false} />);
+  });
+
+  const copyBtn = () => container.querySelector<HTMLButtonElement>(".acpmux-bg-output__copy")!;
+  await act(async () => {
+    copyBtn().click();
+  });
+  await act(async () => {
+    writes[0]!();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(copyBtn().dataset.copied).toBe("true");
+  expect(timers).toHaveLength(1);
+
+  // Start a second copy (still pending), then fire the first timer: Copied must expire cleanly.
+  await act(async () => {
+    copyBtn().click();
+  });
+  expect(writes).toHaveLength(2);
+  await act(async () => {
+    timers[0]!.fn();
+  });
+  expect(copyBtn().dataset.copied).toBeUndefined();
+});

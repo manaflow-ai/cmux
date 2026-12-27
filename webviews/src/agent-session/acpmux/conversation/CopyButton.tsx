@@ -78,9 +78,13 @@ export function CopyButton({
         timer.current = undefined;
         setCopied(done);
         if (done) {
-          timer.current = window.setTimeout(() => {
-            if (mounted.current && request.current === id) setCopied(false);
+          const handle = window.setTimeout(() => {
+            if (mounted.current && timer.current === handle) {
+              timer.current = undefined;
+              setCopied(false);
+            }
           }, COPIED_MS);
+          timer.current = handle;
         }
       }}
     >
