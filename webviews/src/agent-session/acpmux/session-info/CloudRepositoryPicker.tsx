@@ -307,8 +307,26 @@ export function CloudRepositoryPicker({
   const [attaching, setAttaching] = useState<string>();
   const [error, setError] = useState<string>();
   const generation = useRef(0);
+  const mounted = useRef(true);
+  const attachGeneration = useRef(0);
+  const attachingRef = useRef(false);
   /// The search field takes focus when the popover opens (the Popover moves it, not autoFocus).
   const search = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      attachGeneration.current += 1;
+      attachingRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    attachGeneration.current += 1;
+    attachingRef.current = false;
+    setAttaching((current) => (current === undefined ? current : undefined));
+  }, [open, session]);
 
   useEffect(() => {
     if (!open) return;
@@ -377,12 +395,23 @@ export function CloudRepositoryPicker({
   };
 
   const attach = (fullName: string) => {
-    if (attaching) return;
+    if (attachingRef.current || attaching) return;
+    attachingRef.current = true;
+    const id = ++attachGeneration.current;
+    const isCurrent = () => mounted.current && attachGeneration.current === id;
     setAttaching(fullName);
     setError(undefined);
-    void (request === postNative ? syncRepoCatalog(session) : Promise.resolve(undefined))
+    const startSync = request === postNative ? () => syncRepoCatalog(session) : () => Promise.resolve(undefined);
+    let synced: Promise<unknown>;
+    try {
+      synced = Promise.resolve(startSync());
+    } catch (reason) {
+      synced = Promise.reject(reason);
+    }
+    void synced
       .then(() => request<AddReply>("cloud.repo.add", { repo: fullName }))
       .then((reply) => {
+        if (!isCurrent()) return;
         if (reply?.state === "done" && !(reply as { code?: unknown }).code && reply.repo) {
           onAttached({ repo: reply.repo, folder: reply.folder, head: reply.head });
           onOpenChange(false);
@@ -394,12 +423,17 @@ export function CloudRepositoryPicker({
         }
       })
       .catch((reason: unknown) => {
+        if (!isCurrent()) return;
         const code = errorCode(reason);
         setError(
           code === "repo.needs_github" ? t("cloudRepository.connectToAttach") : t("cloudRepository.attachFailed"),
         );
       })
-      .finally(() => setAttaching(undefined));
+      .finally(() => {
+        if (attachGeneration.current === id) attachingRef.current = false;
+        if (!isCurrent()) return;
+        setAttaching(undefined);
+      });
   };
 
   return (
@@ -426,8 +460,21 @@ export function CloudRepositoryPicker({
           aria-label={t("cloudRepository.search")}
           onChange={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape") onOpenChange(false);
-            if (event.key === "Enter") {
+            if (
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey
+            ) {
+              if (event.key === "Escape") event.stopPropagation();
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenChange(false);
+            } else if (event.key === "Enter" && !loading) {
               const first = repos[0];
               if (first) {
                 event.preventDefault();
