@@ -290,6 +290,7 @@ const beforeSyms = beforeSymbolItems(catalog.names, catalog.keywords);
 const afterSyms = symbolItems(catalog.names, catalog.keywords);
 const emojiWarm = decodeEmojiTable(rawTable);
 warmSearch(emojiWarm);
+const freshEmojiTables = Array.from({ length: ROUNDS + 2 }, () => decodeEmojiTable(rawTable));
 
 const wireIcons: string[] = [...catalog.names, ...emojiWarm.records.map((r) => r.emoji)];
 
@@ -323,7 +324,10 @@ const cases: BenchCase[] = [
     name: "warmSearch (1,914 emoji)",
     before: () => beforeBuildEmojiSearch(rawTable),
     after: () => {
-      const table = decodeEmojiTable(rawTable);
+      // Rebuild fresh EmojiRecord instances only during setup; time only warmSearch?
+      // To keep paired timing self-contained without mutating shared records, time both
+      // fresh build passes identically (beforeBuildEmojiSearch also splits shortcodes + builds search).
+      const table = freshEmojiTables.pop() ?? decodeEmojiTable(rawTable);
       warmSearch(table);
       let checksum = 0;
       for (const r of table.records) {

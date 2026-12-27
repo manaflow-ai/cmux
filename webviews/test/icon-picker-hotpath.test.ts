@@ -10,7 +10,7 @@ import {
   type RawEmojiTable,
 } from "../src/icon-picker/emojiData";
 import { layoutGrid, sectionAt, type GridMetrics, type GridSection } from "../src/icon-picker/gridModel";
-import { decodeIcon, isAssetID, isEmoji, utf8ByteLengthExceeds } from "../src/icon-picker/iconValue";
+import { decodeIcon, isAssetID, isEmoji, utf8ByteLengthExceeds, type IconValue } from "../src/icon-picker/iconValue";
 import { queryTokens, search, type Searchable } from "../src/icon-picker/search";
 import { ALL_CATEGORIES, PickerStore, RECENT_CATEGORY, SYMBOLS_CATEGORY } from "../src/icon-picker/store";
 import { sanitizeSVG } from "../src/icon-picker/svgSanitize";
@@ -485,12 +485,12 @@ describe("icon-picker hot-path exhaustive parity", () => {
     const assetRe = /^sha256-[0-9a-f]{64}$/;
     const symRe = /^[a-z0-9]+(\.[a-z0-9]+)*$/;
     const refIsEmoji = (s: string) => encoder.encode(s).length <= 32 && emojiRe.test(s);
-    const refDecode = (text: string | null | undefined) => {
+    const refDecode = (text: string | null | undefined): IconValue | null => {
       if (!text) return null;
       for (const kind of ["image", "svg"] as const) {
         if (text.startsWith(`${kind}:`)) {
           const id = text.slice(kind.length + 1);
-          return assetRe.test(id) ? { [kind]: id } : null;
+          return assetRe.test(id) ? (kind === "image" ? { image: id } : { svg: id }) : null;
         }
       }
       if (refIsEmoji(text)) return { emoji: text };
@@ -579,6 +579,27 @@ describe("icon-picker hot-path exhaustive parity", () => {
     } finally {
       if (prevSerializer === undefined) delete (globalThis as Record<string, unknown>).XMLSerializer;
       else (globalThis as Record<string, unknown>).XMLSerializer = prevSerializer;
+    }
+  });
+
+  test("search handles non-ordered indices and fractional boosts identically to reference", () => {
+    const unordered: Searchable[] = Array.from({ length: 48 }, (_, i) => ({
+      index: 100 - i,
+      nameText: `\nitem ${i}\nitem${i}`,
+      searchText: `\nitem\n${i}\ntag${i % 5}`,
+    }));
+    const fracBoost = new Map<number, number>([
+      [100 - 3, 2.5],
+      [100 - 7, 2.25],
+      [100 - 11, 2.75],
+    ]);
+    for (const q of ["item", "tag1", "i", "tag"]) {
+      expect(search(unordered, q, fracBoost).map((x) => x.index)).toEqual(
+        refSearch(unordered, q, fracBoost).map((x) => x.index),
+      );
+      expect(search(unordered, q, fracBoost, 10).map((x) => x.index)).toEqual(
+        refSearch(unordered, q, fracBoost, 10).map((x) => x.index),
+      );
     }
   });
 });

@@ -157,6 +157,7 @@ function bestTierSingleEntry(
       }
       if (entryStart && entryEnd) return t0;
       const tier = wordEnd ? (entryStart ? t1 : t2) : entryStart ? t3 : t4;
+      if (tier === t1 && at === 0 && entry.indexOf("\n") < 0) return t1;
       if (tier > best) best = tier;
     }
     at = entry.indexOf(token, at + 1);
@@ -226,13 +227,7 @@ function tokenScore(item: Searchable, token: string, tokenLen: number, allowSub:
   return allowSub && keyword === 0 ? 10 : 0;
 }
 
-function tokenScoreSymbol(
-  name: string,
-  foldedKw: string,
-  token: string,
-  tokenLen: number,
-  allowSub: boolean,
-): number {
+function tokenScoreSymbol(name: string, foldedKw: string, token: string, tokenLen: number, allowSub: boolean): number {
   const nameTier = bestTierSingleEntry(name, token, tokenLen, 100, 90, 80, 75, 70);
   if (nameTier > 0) return nameTier;
   if (foldedKw.length === 0) return allowSub && nameTier === 0 ? 10 : 0;
@@ -755,9 +750,12 @@ export function search<T extends Searchable>(
   let minLen = 999;
   let maxLen = 0;
   let hasFractionalPri = false;
+  const tok0 = tokens[0]!;
+  const len0 = tokenLens[0]!;
+  const sub0 = allowSub[0]!;
 
   if (isAllSymbols) {
-    const syms = items as readonly DirectSymbolItem[];
+    const syms = items as unknown as readonly DirectSymbolItem[];
     const kwList = foldedSymbolKeywords!;
     for (let k = 0; k < candCount; k += 1) {
       const i = narrowed !== null ? narrowed[k]! : k;
@@ -776,16 +774,21 @@ export function search<T extends Searchable>(
       const name = sym.name;
       const kw = kwList[i]!;
       let score = 0;
-      let matched = true;
-      for (let t = 0; t < tokenCount; t += 1) {
-        const s = tokenScoreSymbol(name, kw, tokens[t]!, tokenLens[t]!, allowSub[t]!);
-        if (s === 0) {
-          matched = false;
-          break;
+      if (tokenCount === 1) {
+        score = tokenScoreSymbol(name, kw, tok0, len0, sub0);
+        if (score === 0) continue;
+      } else {
+        let matched = true;
+        for (let t = 0; t < tokenCount; t += 1) {
+          const s = tokenScoreSymbol(name, kw, tokens[t]!, tokenLens[t]!, allowSub[t]!);
+          if (s === 0) {
+            matched = false;
+            break;
+          }
+          score += s;
         }
-        score += s;
+        if (!matched) continue;
       }
-      if (!matched) continue;
       const b = hasBoost ? (boost.get(sym.index) ?? 0) : 0;
       const pri = score + b;
       if (hasBoost && (pri | 0) !== pri) hasFractionalPri = true;
@@ -817,16 +820,21 @@ export function search<T extends Searchable>(
       }
       const item = items[i]!;
       let score = 0;
-      let matched = true;
-      for (let t = 0; t < tokenCount; t += 1) {
-        const s = tokenScore(item, tokens[t]!, tokenLens[t]!, allowSub[t]!);
-        if (s === 0) {
-          matched = false;
-          break;
+      if (tokenCount === 1) {
+        score = tokenScore(item, tok0, len0, sub0);
+        if (score === 0) continue;
+      } else {
+        let matched = true;
+        for (let t = 0; t < tokenCount; t += 1) {
+          const s = tokenScore(item, tokens[t]!, tokenLens[t]!, allowSub[t]!);
+          if (s === 0) {
+            matched = false;
+            break;
+          }
+          score += s;
         }
-        score += s;
+        if (!matched) continue;
       }
-      if (!matched) continue;
       const b = hasBoost ? (boost.get(item.index) ?? 0) : 0;
       const pri = score + b;
       if (hasBoost && (pri | 0) !== pri) hasFractionalPri = true;
