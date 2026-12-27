@@ -133,7 +133,11 @@ impl Parser<'_> {
             match b {
                 b'"' => {
                     self.pos += 1;
-                    let slice = std::str::from_utf8(&self.bytes[start..self.pos])
+                    let raw = self
+                        .bytes
+                        .get(start..self.pos)
+                        .ok_or_else(|| format!("string slice out of bounds at offset {start}"))?;
+                    let slice = std::str::from_utf8(raw)
                         .map_err(|e| format!("invalid UTF-8 in string at offset {start}: {e}"))?;
                     self.out.push_str(slice);
                     return Ok(());
@@ -209,7 +213,11 @@ impl Parser<'_> {
                 self.pos += 1;
             }
         }
-        let slice = std::str::from_utf8(&self.bytes[start..self.pos])
+        let raw = self
+            .bytes
+            .get(start..self.pos)
+            .ok_or_else(|| format!("number slice out of bounds at offset {start}"))?;
+        let slice = std::str::from_utf8(raw)
             .map_err(|e| format!("invalid UTF-8 in number at offset {start}: {e}"))?;
         self.out.push_str(slice);
         Ok(())

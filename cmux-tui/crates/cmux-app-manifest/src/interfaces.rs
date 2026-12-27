@@ -8,7 +8,7 @@ macro_rules! interfaces {
     ($($name:literal => $dir:literal),* $(,)?) => {
         /// Interface names this cmux version knows.
         pub const KNOWN_INTERFACES: &[&str] = &[$($name),*];
-        static PACKED_FILES: &[(&str, cmux_embed::PackedStr)] = &[
+        static PACKED_FILES: [(&str, cmux_embed::PackedStr); KNOWN_INTERFACES.len()] = [
             $((
                 $name,
                 cmux_embed::packed_str!(include_str!(concat!(

@@ -280,7 +280,12 @@ fn collect_type_refs(value: &Value, names: &mut Vec<String>) {
 
 fn parse_error_catalog() -> ErrorCatalog {
     serde_json::from_str::<ErrorCatalog>(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
-        .unwrap_or_default()
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "cmux-tui-core: embedded resource-operations-v2.json failed to parse: {error}"
+            );
+            ErrorCatalog::default()
+        })
 }
 
 pub(super) fn error_catalog() -> &'static ErrorCatalog {

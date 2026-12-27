@@ -28,7 +28,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) fn catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
-    CATALOG.get_or_init(|| serde_json::from_str(&CATALOG_JSON.inflate()).unwrap_or(Value::Null))
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(&CATALOG_JSON.inflate()).unwrap_or_else(|error| {
+            eprintln!("cmux-tui: embedded browser-host-operations.json failed to parse: {error}");
+            Value::Null
+        })
+    })
 }
 
 pub(super) struct BrowserTool {

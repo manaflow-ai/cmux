@@ -37,12 +37,17 @@ pub struct Catalog {
 pub fn catalog() -> &'static Catalog {
     static CATALOG: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
     CATALOG.get_or_init(|| {
-        parse_catalog(&CATALOG_SOURCE.inflate()).unwrap_or(Catalog {
-            enabled: false,
-            answer_questions: false,
-            max_children: NumberSetting { default: 0, max: 0 },
-            max_depth: NumberSetting { default: 0, max: 0 },
-            max_running: MAX_RUNNING_FALLBACK,
+        parse_catalog(&CATALOG_SOURCE.inflate()).unwrap_or_else(|| {
+            tracing::error!(
+                "embedded schemas/settings/source/subsessions.json failed to parse; disabling subsessions"
+            );
+            Catalog {
+                enabled: false,
+                answer_questions: false,
+                max_children: NumberSetting { default: 0, max: 0 },
+                max_depth: NumberSetting { default: 0, max: 0 },
+                max_running: MAX_RUNNING_FALLBACK,
+            }
         })
     })
 }
