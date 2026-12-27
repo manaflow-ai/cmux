@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "./icons";
 import { ChipDisclosureChevron } from "../chips/ChipDisclosureChevron";
 import { copyTextResult } from "./clipboard";
+import { COPIED_MS } from "./copyButtonModel";
 import { useT } from "../i18n";
 
 /// An error's own words, one click away (Lawrence, 2026-11-07: "we need better error messages in the
@@ -24,7 +25,30 @@ export function ErrorDetails({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedFor, setCopiedFor] = useState<string | undefined>(undefined);
+  const copied = copiedFor === text;
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      request.current += 1;
+      if (timer.current !== undefined) {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+      }
+    };
+  }, []);
+  useEffect(() => {
+    request.current += 1;
+    if (timer.current !== undefined) {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    }
+    setCopiedFor((current) => (current === text ? current : undefined));
+  }, [text]);
   return (
     <details
       className={className ? `cv-turn-error__details ${className}` : "cv-turn-error__details"}
@@ -45,12 +69,38 @@ export function ErrorDetails({
         <button
           type="button"
           className="cv-turn-auth-action"
-          onClick={() =>
-            void copyTextResult(text).then(
-              (accepted) => setCopied(accepted),
-              () => setCopied(false),
-            )
-          }
+          onClick={() => {
+            const target = text;
+            const id = ++request.current;
+            if (timer.current !== undefined) {
+              clearTimeout(timer.current);
+              timer.current = undefined;
+            }
+            setCopiedFor(undefined);
+            let reply: Promise<boolean>;
+            try {
+              reply = Promise.resolve(copyTextResult(target));
+            } catch {
+              reply = Promise.resolve(false);
+            }
+            void reply.then(
+              (accepted) => {
+                if (!mounted.current || request.current !== id) return;
+                if (!accepted) {
+                  setCopiedFor(undefined);
+                  return;
+                }
+                setCopiedFor(target);
+                timer.current = setTimeout(() => {
+                  timer.current = undefined;
+                  if (mounted.current && request.current === id) setCopiedFor(undefined);
+                }, COPIED_MS);
+              },
+              () => {
+                if (mounted.current && request.current === id) setCopiedFor(undefined);
+              },
+            );
+          }}
         >
           {copied ? t("turn.copied") : t("turn.failure.copyError")}
         </button>

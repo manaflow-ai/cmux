@@ -63,41 +63,6 @@ unused_qualifications = "warn"
 name = "it"
 path = "tests/it/main.rs"
 
-# referenced by --test in CI/scripts
-[[test]]
-name = "admission"
-path = "tests/admission.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "host"
-path = "tests/host.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "launch"
-path = "tests/launch.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "page_background_cef"
-path = "tests/page_background_cef.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "sandbox_cef"
-path = "tests/sandbox_cef.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "shared_host_bench"
-path = "tests/shared_host_bench.rs"
-
-# crate-level inner attribute
-[[test]]
-name = "shared_host_cef"
-path = "tests/shared_host_cef.rs"
-
 # Optimize the shipped helper binary (Contents/Helpers/cmux-remote-browser-host.app)
 # for size, matching cmux-tui, cmux-screen-sharing, and cmux-diff-sidecar. Keep panic
 # unwinding intact (cmux-rd-ffi uses catch_unwind across C FFI boundaries) and leave
