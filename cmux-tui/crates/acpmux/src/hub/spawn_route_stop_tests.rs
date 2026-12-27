@@ -113,12 +113,18 @@ async fn clearing_override_to_isolated_family_default_reports_target_route_id() 
     let home_b = root.path().join("home-b");
     std::fs::create_dir_all(&home_a).unwrap();
     std::fs::create_dir_all(&home_b).unwrap();
-    let mut file_a = routes::RouteFile::default();
-    file_a.kind = routes::RouteKind::DirectSubscription;
-    file_a.families = vec!["codex".into()];
-    file_a.home = Some(home_a.display().to_string());
-    let mut file_b = file_a.clone();
-    file_b.home = Some(home_b.display().to_string());
+    let file_a = routes::file_from_json(&json!({
+        "kind": "direct-subscription",
+        "families": ["codex"],
+        "accountHome": home_a.display().to_string(),
+    }))
+    .unwrap();
+    let file_b = routes::file_from_json(&json!({
+        "kind": "direct-subscription",
+        "families": ["codex"],
+        "accountHome": home_b.display().to_string(),
+    }))
+    .unwrap();
     routes::add(dir.as_deref(), "personal", &file_a, false).unwrap();
     routes::add(dir.as_deref(), "work", &file_b, false).unwrap();
     routes::set_binding(&state, "family:codex", Some("work")).unwrap();
@@ -129,7 +135,7 @@ async fn clearing_override_to_isolated_family_default_reports_target_route_id() 
         .unwrap();
     {
         let mut meta = session.meta.lock().unwrap();
-        meta.chat_store = Some(home_a.display().to_string());
+        meta.chat_store = Some(home_a.clone());
     }
     routes::set_binding(&state, &format!("chat:{}", session.id), Some("personal")).unwrap();
 

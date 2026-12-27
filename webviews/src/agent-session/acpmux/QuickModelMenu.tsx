@@ -653,7 +653,7 @@ export function QuickModelMenu({
       }
       onPick={(routeId) => {
         onOpenChange(false);
-        void accounts.pick(routeId, routeId === null ? defaultSignIn : undefined);
+        void accounts.pick(routeId);
       }}
     />
   );

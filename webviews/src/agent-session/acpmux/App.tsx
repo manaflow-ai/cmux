@@ -162,8 +162,6 @@ import {
   useCloudInference,
   useCloudInferenceKnown,
 } from "./cloudV2Inference";
-import { AccountSwitchDialog } from "./AccountSwitchDialog";
-import { useAccountSwitchAsk } from "./accountSwitch";
 import { InferenceConsentHost } from "./InferenceConsentHost";
 import { watchCloudV2Setup } from "./cloudV2SetupWatch";
 import {
@@ -2571,7 +2569,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openLogIn,
     ],
   );
-  const { ask: accountSwitchAsk, confirmSwitch } = useAccountSwitchAsk(snapshot);
+  const chatStartedRef = useRef(false);
+  chatStartedRef.current =
+    snapshot.isWorking ||
+    (snapshot.summary?.turnCount ?? 0) > 0 ||
+    snapshot.rows.some((row) => row.kind !== "sessionStart");
   // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
   // connections), read when the menu opens.
   const chatAccounts = useMemo<ChatAccounts | undefined>(
@@ -2589,7 +2591,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               return readChatAccounts(await client.routes(), family);
             },
             set: switchRoute,
-            confirmSwitch,
+            isStarted: () => chatStartedRef.current,
             setDefault: async (family, routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");
@@ -2627,7 +2629,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, confirmSwitch, recheckAuth, followLogin],
+    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -13635,13 +13637,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                     </ModelSwitchCatalog.Provider>
                     {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
                     <InferenceConsentHost />
-                    {accountSwitchAsk && (
-                      <AccountSwitchDialog
-                        ask={accountSwitchAsk}
-                        turn={snapshot.isWorking}
-                        tasks={chatAgents.filter(running).length + runningCommandList.length}
-                      />
-                    )}
                   </TranscriptRowsContext.Provider>
                 </ClaudeConnectContext.Provider>
               </OpenBackgroundTasks.Provider>

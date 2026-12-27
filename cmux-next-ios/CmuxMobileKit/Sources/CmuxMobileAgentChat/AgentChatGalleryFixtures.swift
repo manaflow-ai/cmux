@@ -903,13 +903,6 @@ enum AgentChatGalleryFixtures {
                   ])], draft: "Check the results."),
             .init(id: "provider-routing-new", group: g, title: "Account selection before the first message",
                   events: accountPair),
-            .init(id: "provider-routing-ask", group: g, title: "Account switch alert: idle chat",
-                  events: finished + accountPair, after: { $0.setAccount("work") }),
-            .init(id: "provider-routing-ask-running", group: g, title: "Account switch alert: turn and subagents running", status: .running,
-                  events: prompt("t1", "Fix the reconnect delay.") + accountPair + [
-                      .subagent(.init(id: "sub-1", name: "Explore", task: "Read the dialer", state: .running, at: at(0.1))),
-                      .subagent(.init(id: "sub-2", name: "Tests", task: "Run the link tests", state: .running, at: at(0.2))),
-                  ], after: { $0.setAccount("work") }),
             .init(id: "provider-routing-refused", group: g, title: "Account change refused",
                   events: finished + [.accountsAvailable([
                       .init(id: "old", name: "Personal", enabled: false, active: true),
