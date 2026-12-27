@@ -236,27 +236,24 @@ function sendMsOf(node: HTMLElement, scale: number): number {
 /// clock and curve (`--agent-motion-send-rise`, `--agent-ease-send-rise`), so everything moves as one.
 /// Off (the default), the rise uses the send step's clock (0: all lands at once).
 export function sendRiseMs(node: HTMLElement): number {
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  return cssTimeMs(style?.getPropertyValue("--agent-motion-send-rise") ?? "") ?? sendMsOf(node, 1);
+  return cssTimeMs(motionToken(node, "--agent-motion-send-rise")) ?? sendMsOf(node, 1);
 }
 
 /// The pop's own rise (`--agent-motion-send-rise`, set only by the send pop): 0 when the pop is off,
 /// even with a page send clock. Pop-only paths read this so pop off changes nothing (review of #55252,
 /// F1: SEND-SLIM's `data-send-entrance` clock).
 export function popRiseMs(node: HTMLElement): number {
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  return cssTimeMs(style?.getPropertyValue("--agent-motion-send-rise") ?? "") ?? 0;
+  return cssTimeMs(motionToken(node, "--agent-motion-send-rise")) ?? 0;
 }
 
 function sendRiseMsOf(node: HTMLElement, scale: number): number {
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  return cssTimeMs(style?.getPropertyValue("--agent-motion-send-rise") ?? "") ?? sendMsOf(node, scale);
+  return cssTimeMs(motionToken(node, "--agent-motion-send-rise")) ?? sendMsOf(node, scale);
 }
 
 /// The rise's curve (`--agent-ease-send-rise`), else the send motion's own.
 function sendRiseEase(node: HTMLElement): (progress: number) => number {
-  const raw = node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--agent-ease-send-rise") ?? "";
-  const curve = raw.trim() ? parseBezier(raw.trim()) : undefined;
+  const raw = motionToken(node, "--agent-ease-send-rise");
+  const curve = raw ? parseBezier(raw) : undefined;
   return curve ? (progress) => bezierAt(curve, progress) : sendEase;
 }
 

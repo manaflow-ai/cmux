@@ -94,10 +94,22 @@ function epochOf(doc: Document): { epoch: number } | undefined {
 /// its send entrance. Attribute reads only: no style or layout.
 /// The root's inline style is in it too: the host's theme writes the tokens there, and a read in the same
 /// task as that write (before the observer's callback) must see them.
+function docHidden(doc: Document | null | undefined): boolean {
+  return doc?.visibilityState === "hidden" || doc?.documentElement?.hasAttribute?.("data-cmux-page-hidden") === true;
+}
+
+function attrOf(el: Element | null, name: string): string {
+  return el && typeof el.getAttribute === "function" ? (el.getAttribute(name) ?? "") : "";
+}
+
 function keyOf(node: Element, doc: Document): string {
-  const minimal = node.closest('[data-chat-motion="minimal"]') ? "minimal" : "";
-  const entrance = node.closest("[data-send-entrance]")?.getAttribute("data-send-entrance") ?? "";
-  return `${minimal}|${entrance}|${doc.documentElement?.getAttribute("style") ?? ""}`;
+  const minimal = node.closest('[data-chat-motion="minimal"]') ? "1" : "";
+  const entrance = attrOf(node.closest("[data-send-entrance]"), "data-send-entrance");
+  const pop = attrOf(node.closest("[data-send-pop]"), "data-send-pop");
+  const rise = attrOf(node.closest("[data-send-rise]"), "data-send-rise");
+  const rootStyle = attrOf(doc.documentElement, "style");
+  const ownStyle = node !== doc.documentElement ? attrOf(node, "style") : "";
+  return `${minimal}\x1f${entrance}\x1f${pop}\x1f${rise}\x1f${rootStyle}\x1f${ownStyle}`;
 }
 
 /// The computed value of the custom property `name` on `node` (trimmed), read through getComputedStyle only
@@ -126,13 +138,13 @@ export function motionToken(
 function warmNow(): void {
   for (const [node, names] of warm) {
     if (!node.isConnected) warm.delete(node);
-    else for (const name of names) motionToken(node, name, node.ownerDocument);
+    else if (!docHidden(node.ownerDocument)) for (const name of names) motionToken(node, name, node.ownerDocument);
   }
 }
 
 /// Reads the kept nodes' tokens again in an idle moment after the page's tokens changed.
 function scheduleRewarm(view: Window): void {
-  if (rewarm || warm.size === 0) return;
+  if (rewarm || warm.size === 0 || docHidden(view.document)) return;
   const done = () => {
     rewarm = undefined;
     warmNow();

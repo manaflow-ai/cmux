@@ -1,5 +1,6 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { DATE, LIVE_THINKING, THINKING, WORKED, WORKING } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
@@ -13,15 +14,14 @@ const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in to
 export function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
   if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
-  const style = getComputedStyle(document.documentElement);
-  const token = style.getPropertyValue("--agent-motion-in").trim();
+  const token = motionToken(document.documentElement, "--agent-motion-in", document);
   const value = Number.parseFloat(token);
   const asked = !token || !Number.isFinite(value) ? MOTION_MS.micro : token.endsWith("ms") ? value : value * 1000;
   const duration = Math.min(asked, CHAT_OPEN_FADE_MS);
   if (!(duration > 0)) return undefined;
   return node.animate([{ opacity: 0 }, { opacity: 1 }], {
     duration,
-    easing: style.getPropertyValue("--agent-ease-out").trim() || "ease-out",
+    easing: motionToken(document.documentElement, "--agent-ease-out", document) || "ease-out",
   });
 }
 

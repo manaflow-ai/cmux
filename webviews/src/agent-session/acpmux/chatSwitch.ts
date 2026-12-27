@@ -13,6 +13,7 @@
 // Reduce Motion: the same elements fade, with no travel.
 import { MOTION_MS, MOTION_SPRING } from "../../motion/scale.generated";
 import { springEasing } from "../../ui/motion/motionMode";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { entranceAllowed } from "../shared/pageReveal";
 import type { ChatSwitchArm } from "./chatSwitch.experiment";
 
@@ -34,7 +35,7 @@ function motionMode(doc: Document): "full" | "reduced" | "none" {
   const view = doc.defaultView;
   if (!view || !entranceAllowed(doc)) return "none";
   if (root.dataset.cmuxMotion === "off") return "none";
-  const token = view.getComputedStyle(root).getPropertyValue("--agent-motion-in").trim();
+  const token = motionToken(root, "--agent-motion-in", doc);
   if (token && !(Number.parseFloat(token) > 0)) return "none";
   if (root.dataset.cmuxMotion === "reduced" || view.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
     return "reduced";

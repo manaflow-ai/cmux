@@ -117,19 +117,30 @@ export function saveViewerPrefs(prefs: ViewerPrefs, writes: DiffWrites): void {
   writeLocalViewerPrefs(sanitized);
 }
 
+let cachedLocalPrefs: { raw: string | null; legacy: string | null; prefs: ViewerPrefs } | undefined;
+
+function clonePrefs(prefs: ViewerPrefs): ViewerPrefs {
+  return prefs.collapsedFiles ? { ...prefs, collapsedFiles: prefs.collapsedFiles.slice() } : { ...prefs };
+}
+
 export function readLocalViewerPrefs(): ViewerPrefs {
   // The page host keeps prefs in settings (and seeds them in the payload), not web storage.
   if (pageDiffPrefsClient()) return {};
   try {
     const raw = window.localStorage.getItem(persistedOptionsKey);
+    const legacyRaw = window.localStorage.getItem(legacyLayoutKey);
+    if (cachedLocalPrefs && cachedLocalPrefs.raw === raw && cachedLocalPrefs.legacy === legacyRaw) {
+      return clonePrefs(cachedLocalPrefs.prefs);
+    }
     const prefs = raw == null ? {} : sanitizeViewerPrefs(JSON.parse(raw));
-    if (prefs.layout == null) {
-      const legacy = sanitizeViewerPrefs({ layout: window.localStorage.getItem(legacyLayoutKey) });
+    if (prefs.layout == null && legacyRaw != null) {
+      const legacy = sanitizeViewerPrefs({ layout: legacyRaw });
       if (legacy.layout != null) {
         prefs.layout = legacy.layout;
       }
     }
-    return prefs;
+    cachedLocalPrefs = { raw, legacy: legacyRaw, prefs };
+    return clonePrefs(prefs);
   } catch {
     return {};
   }
@@ -138,7 +149,16 @@ export function readLocalViewerPrefs(): ViewerPrefs {
 function writeLocalViewerPrefs(prefs: ViewerPrefs): void {
   try {
     const existing = readLocalViewerPrefs();
-    window.localStorage.setItem(persistedOptionsKey, JSON.stringify({ ...existing, ...prefs }));
+    const merged = sanitizeViewerPrefs({ ...existing, ...prefs });
+    const serialized = JSON.stringify(merged);
+    if (window.localStorage.getItem(persistedOptionsKey) !== serialized) {
+      window.localStorage.setItem(persistedOptionsKey, serialized);
+    }
+    cachedLocalPrefs = {
+      raw: serialized,
+      legacy: window.localStorage.getItem(legacyLayoutKey),
+      prefs: merged,
+    };
   } catch {
     // Storage may be unavailable for some generated viewer origins.
   }
