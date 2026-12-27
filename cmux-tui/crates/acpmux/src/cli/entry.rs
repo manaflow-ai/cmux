@@ -9,9 +9,7 @@ use crate::cli::entry_collate::collate_shim_call;
 #[cfg(test)]
 use crate::cli::one_shot::ONE_SHOT_WORKERS;
 #[cfg(test)]
-use crate::cli::one_shot::{
-    MCP_WORKERS, STDIO_MCP_SERVERS, TOOLS_MCP_WORKERS, daemon_max_blocking_threads,
-};
+use crate::cli::one_shot::{MCP_WORKERS, TOOLS_MCP_WORKERS, daemon_max_blocking_threads};
 use crate::cli::one_shot::{max_blocking_threads, one_shot_kind, runtime_workers, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
