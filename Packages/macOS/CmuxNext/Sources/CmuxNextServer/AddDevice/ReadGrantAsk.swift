@@ -117,6 +117,9 @@ public final class ReadGrantAskModel {
         present(next != nil)
     }
 
+    /// The person came back to cmux.
+    public func personCameBack() {}
+
     /// The person's answer to the card. Allow asks for the device owner first (Touch ID or the login
     /// password); Not now drops the ask. Answers the error shown, nil when it took.
     @discardableResult

@@ -41,7 +41,7 @@ afterAll(async () => {
 /// The other Mac: Trust there only asks, until `answer` is what the person there chose.
 function otherMac() {
   const sets: string[] = [];
-  let answer: "none" | "waits" | "allowed" | "declined" | "quiet" = "none";
+  let answer: "none" | "waits" | "allowed" | "declined" | "quiet" | "full" = "none";
   return {
     sets,
     answers: (next: typeof answer) => (answer = next),
@@ -54,6 +54,7 @@ function otherMac() {
         sets.push(level);
         // The person there chose Not Now a moment ago: they are not asked again yet.
         if (answer === "quiet") throw Object.assign(new Error("trust.declined: no"), { reason: "trust.declined" });
+        if (answer === "full") throw Object.assign(new Error("trust.full: no"), { reason: "trust.full" });
         answer = "waits";
         return { cwd, level: "unknown", asked: true };
       },
@@ -140,6 +141,18 @@ test("Trust again soon after a Not Now says when the other Mac can be asked", as
   expect(shown!.ask?.state).toBe("failed");
   expect(shown!.trusted).toBe(false);
   expect(host.textContent).toContain("You can ask there again in an hour");
+});
+
+test("Trust for a Mac with too many open questions says so", async () => {
+  const mac = otherMac();
+  await act(async () => root.render(<Pane key="full" mac={mac} cwd="/far/full" />));
+  await act(async () => {
+    shown!.refused(Object.assign(new Error("untrusted"), { reason: "trust.pending", cwd: "/far/full" }), () => {});
+  });
+  mac.answers("full");
+  await act(async () => button()!.click());
+  expect(shown!.ask?.state).toBe("failed");
+  expect(host.textContent).toContain("too many questions waiting");
 });
 
 test("a chat opened while the question is out shows that it waits", async () => {

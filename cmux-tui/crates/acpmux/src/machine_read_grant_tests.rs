@@ -412,11 +412,13 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
     let shown = store.shown(12);
     assert_eq!(shown.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a1", "t1"]);
     assert_eq!(serde_json::to_value(&shown[1]).unwrap()["kind"], "trust");
-    // A flood of trust asks drops no read ask.
+    // A flood of trust asks drops no read ask, and no question that waits already: the new one is refused.
     for i in 0..2 * MAX_ASKS as u64 {
         store.ask_trust(Path::new(&format!("/f/{i}")), 20 + i, format!("n{i}"));
     }
     assert_eq!((store.asks.len(), store.trust_asks.len()), (1, MAX_ASKS));
+    assert!(store.trust_asked(&t.granted, 60), "the oldest question went without an answer");
+    assert!(!store.trust_asked(Path::new(&format!("/f/{MAX_ASKS}")), 60));
     // It makes no read grant, ends with its answer or a revoke, and expires.
     let mut store = Store::default();
     store.ask_trust(&t.granted, 10, "t1".into());
