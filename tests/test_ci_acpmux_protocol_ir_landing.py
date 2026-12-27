@@ -68,6 +68,30 @@ class RouterSelectsTheIrCheckTest(unittest.TestCase):
         t = ci_steps.load()
         self.assertNotIn(STEP, ci_steps.nightly_gate_steps(t, ["docs/x.md", "webviews/src/app.ts"], ["linux"]))
 
+    def test_only_schema_changes_restore_and_a_cache_miss_never_masks_the_verdict(self) -> None:
+        # Run the step itself with stand-ins for the cache, IR generator and base replay.
+        step = ci_steps.load().steps[STEP]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scripts = root / "scripts/ci"
+            scripts.mkdir(parents=True)
+            wrapper = scripts / "new_red_only.sh"
+            wrapper.write_text('#!/bin/bash\nshift 2\necho replay\nexec "$@"\n')
+            wrapper.chmod(0o755)
+            (scripts / "cmux-tui-test-target.sh").write_text('echo "$1"\nexit 1\n')
+            gate = scripts / GATE.name
+            for changed, expected in ((False, ["replay", "check"]), (True, ["replay", "restore", "check"])):
+                with self.subTest(changed=changed):
+                    gate.write_text(
+                        "import sys\n"
+                        f"if '--list' in sys.argv: sys.exit({0 if changed else 1})\n"
+                        "print('check')\nsys.exit(42)\n"
+                    )
+                    result = subprocess.run(["bash", "-ec", step.run], cwd=root, text=True,
+                                            capture_output=True, timeout=15)
+                    self.assertEqual(result.returncode, 42, result.stderr)
+                    self.assertEqual(result.stdout.splitlines(), expected)
+
 
 class GateBuildsOnlyForSchemaInputsTest(unittest.TestCase):
     def setUp(self) -> None:

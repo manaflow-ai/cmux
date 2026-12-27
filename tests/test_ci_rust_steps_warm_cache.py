@@ -23,6 +23,7 @@ _CARGO_COMPILE_RE = re.compile(r"\bcargo\s+(?:build|check|test|bench|run|clippy)
 
 _DEBUG_CMUX_TUI_TARGET_STEPS = (
     "acpmux-client-unit",
+    "acpmux-protocol-ir-landing",
     "acpmux-skew-matrix",
     "cas-replay-tests",
     "cmux-computer-use-lib",
