@@ -2213,7 +2213,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (!needsLateOpenAt) return;
     }
 
-    if (el.clientHeight <= 0 && el.ownerDocument.visibilityState === "hidden") return;
+    if (el.clientHeight <= 0 && isPageHidden(el.ownerDocument)) return;
 
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
     const scheduleClampRetry = (targetTop: number) => {
@@ -3097,7 +3097,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const useTrackedGeometry =
         !fromScrollEvent && boxMeasuredRef.current && boxHeightRef.current > 0 && lastClientSizeRef.current.h > 0;
       const clientH = useTrackedGeometry ? boxHeightRef.current : el.clientHeight;
-      if (fromScrollEvent && (releasedRef.current || clientH <= 0 || el.ownerDocument.visibilityState === "hidden")) {
+      if (fromScrollEvent && (releasedRef.current || clientH <= 0 || isPageHidden(el.ownerDocument))) {
         return false;
       }
       let top = useTrackedGeometry ? lastScrollTopRef.current : el.scrollTop;

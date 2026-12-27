@@ -65,7 +65,7 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
     };
     reposition();
     window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("scroll", reposition, { capture: true, passive: true });
     return () => {
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
