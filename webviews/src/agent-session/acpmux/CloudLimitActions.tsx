@@ -14,7 +14,7 @@
 // Billing, where the packs and the plan are. A spend cap (Manage billing) and the per-seat plan keep their one
 // button. No other way on is offered here: the data-tier switch, the person's own account and This Mac are in the
 // model picker and Settings.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { callNative } from "./callNative";
@@ -56,6 +56,22 @@ const LABEL = {
 } as const;
 type OwnAction = keyof typeof LABEL;
 
+function runLimitHandler(handlers: CloudLimitHandlers, action: AppAction, limit: CloudLimit): Promise<unknown> {
+  try {
+    return Promise.resolve(handlers.run(action, limit));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+function runNativeLimitAsk(app: NativeLimit, ask: NativeLimitAsk): Promise<NativeLimitAnswer> {
+  try {
+    return Promise.resolve(app(ask));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function CloudLimitActions({
   limit: said,
   planStore,
@@ -94,16 +110,34 @@ export function CloudLimitActions({
   // The page's own card. It opens by itself once for a limit when the app has no dialog for it; after it was
   // closed, the chat's line reopens it (and a remount, on coming back to the chat, does not put it in front again).
   const [open, setOpen] = useState(() => !appAsks && actions.length > 0 && !seen.has(seenKey));
+  const mounted = useRef(true);
+  const running = useRef(false);
+  const asking = useRef(false);
+  const askAttempt = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      askAttempt.current += 1;
+      asking.current = false;
+      running.current = false;
+    };
+  }, []);
   const run = (action: AppAction) => {
-    if (busy) return;
+    if (running.current || busy) return;
+    running.current = true;
     setBusy(action);
     setFailed(undefined);
-    handlers.run(action, limit).then(
+    runLimitHandler(handlers, action, limit).then(
       (result) => {
+        running.current = false;
+        if (!mounted.current) return;
         setBusy(undefined);
         if ((result as { changed?: boolean } | undefined)?.changed) setChanged(true);
       },
       (error: unknown) => {
+        running.current = false;
+        if (!mounted.current) return;
         setBusy(undefined);
         setFailed(errorMessage(error).trim() || t("composer.offloadNotRun", { action: t(LABEL[action as OwnAction]) }));
       },
@@ -118,12 +152,12 @@ export function CloudLimitActions({
     ? t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[limit.upgradeTo].name })
     : undefined;
   const usage = [words.window, words.used, words.resets].filter(Boolean).join(" ");
-  const asking = useRef(false);
   const askApp = () => {
     if (!app || asking.current) return;
     asking.current = true;
+    const attempt = ++askAttempt.current;
     seen.add(seenKey);
-    void app({
+    const payload: NativeLimitAsk = {
       title: words.headline,
       lines: [words.hint, usage, [words.scope, words.credits].filter(Boolean).join(" ")].filter(
         (line): line is string => !!line,
@@ -131,14 +165,17 @@ export function CloudLimitActions({
       ...(upgradeLabel && actions.includes("upgrade") ? { upgrade: upgradeLabel } : {}),
       ...(actions.includes("buy-credits") ? { credits: t("cloudLimit.buyUsageCredits") } : {}),
       later: t("cloudLimit.later"),
-    }).then(
+    };
+    void runNativeLimitAsk(app, payload).then(
       (reply) => {
+        if (askAttempt.current !== attempt || !mounted.current) return;
         asking.current = false;
         if (reply?.answer === "upgrade") upgrade();
         else if (reply?.answer === "credits") run("buy-credits");
       },
       // The app could not ask (an older app, a pane not on screen): the page's own card.
       () => {
+        if (askAttempt.current !== attempt || !mounted.current) return;
         asking.current = false;
         setOpen(true);
       },
@@ -146,12 +183,13 @@ export function CloudLimitActions({
   };
   // The app's dialog opens by itself once for a limit, as the page's card does.
   const first = useRef(appAsks && !seen.has(seenKey));
+  const askOnce = useEffectEvent(() => {
+    askApp();
+  });
   useEffect(() => {
     if (!first.current) return;
     first.current = false;
-    askApp();
-    // Once, for the limit this card was drawn with.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    askOnce();
   }, []);
   const close = () => {
     seen.add(seenKey);

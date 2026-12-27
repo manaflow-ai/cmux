@@ -3,7 +3,7 @@ import CmuxNextAgentActivity
 @testable import CmuxNextCompat
 @testable import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Observation
 import Testing
@@ -17,7 +17,7 @@ import Testing
 /// small number at both sizes. Each test prints what the old read looked at in that session (every tab, every lane).
 @MainActor @Suite(.serialized)
 struct ChiefViewsAgentsCountTests {
-    typealias JSONValue = CmuxNextSettings.JSONValue
+    typealias JSONValue = CmuxNextPageContract.JSONValue
 
     /// Terminal agents in the session, whatever its size: the rows the page shows do not grow with the workspaces.
     static let agents = 20

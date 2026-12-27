@@ -16,6 +16,7 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
+import { canShowQuickAccount } from "./peerAccountSwitch";
 import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
@@ -1773,23 +1774,19 @@ export function ComposerPickers({
     chipEntry?.family ??
     snapshot.catalog.find((entry) => entry.id === chipHarness)?.family ??
     (chipHarness ? agentKey(chipHarness) : undefined);
-  const quickAccount: QuickMenuExtras["account"] =
-    menuAccountRow &&
-    chatAccounts &&
-    !summary?.host &&
-    summary?.hostKind !== "cloud" &&
-    !onCloud &&
-    snapshot.origin !== "remote" &&
-    snapshot.origin !== "peer" &&
-    // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary) &&
-    (Boolean(summary?.sessionId) || Boolean(chatAccounts.listFamily || chatAccounts.add))
-      ? {
-          ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
-          ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
-          accounts: chatAccounts,
-        }
-      : undefined;
+  const quickAccount: QuickMenuExtras["account"] = canShowQuickAccount({
+    menuAccountRow,
+    chatAccounts,
+    origin: snapshot.origin,
+    onCloud,
+    summary,
+  })
+    ? {
+        ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
+        ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
+        accounts: chatAccounts!,
+      }
+    : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.
   const quickFast: QuickMenuExtras["fast"] =

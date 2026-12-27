@@ -1,6 +1,6 @@
 //! The three sample apps render in the native host (`samples/apps/*/dist/main.js`).
 
-mod common;
+use crate::common;
 
 use cmux_app_host::Limits;
 use common::{Harness, sample};

@@ -114,7 +114,7 @@ impl Hub {
         }
         let writer = self.peer_cache_writer(&peer.name);
         let gone = {
-            let _writer = writer.lock().unwrap_or_else(|e| e.into_inner());
+            let mut writer = writer.lock().unwrap_or_else(|e| e.into_inner());
             let mut map = self.remote_sessions.write();
             let current = self.peer(&peer.name).is_some_and(|p| p.generation == peer.generation);
             if !current || peer.connected.load(Ordering::SeqCst) {
@@ -132,6 +132,9 @@ impl Hub {
             let gone: Vec<Value> =
                 map.take_peer(&peer.name).into_iter().map(|(_, r)| r.summary.value()).collect();
             self.mark_peer_cold(&peer.name);
+            // Drop the writer's in-memory `Arc<RemoteSession>` mirror too; otherwise `OnDisk`
+            // keeps every cold peer's rows pinned in RAM until the daemon exits.
+            writer.clear();
             peer.remote_rows_epoch.fetch_add(1, Ordering::Release);
             gone
         };

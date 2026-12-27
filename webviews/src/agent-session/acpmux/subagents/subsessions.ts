@@ -187,29 +187,13 @@ export function subsessionInfo(entry: AcpmuxSessionEntry): SubsessionInfo {
   };
 }
 
+const nf = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
 /// What SubsessionStore's name index reads of a listed chat, as one string: an unchanged string leaves the index alone.
 function nameFields(entry: AcpmuxSessionEntry): string {
-  return JSON.stringify([
-    entry.name,
-    entry.displayName,
-    entry.formerNames,
-    iconKey(entry.icon),
-    entry.shortName,
-    entry.peer,
-    entry.harness,
-    entry.host,
-    entry.hostKind,
-    entry.startedBy,
-    entry.spawnedBy,
-    entry.archived ?? false,
-    entry.model,
-    entry.effort,
-    entry.cwd,
-    // Used only as another machine's chat name in its machine menu, when unnamed.
-    cloudHost(entry) && !entry.name?.trim() ? entry.displayTitle : undefined,
-    cloudHost(entry) ?? "",
-    listed(entry),
-  ]);
+  const host = cloudHost(entry);
+  const former = entry.formerNames ? `${entry.formerNames.length}:${entry.formerNames.map(nf).join(",")}` : "-";
+  const title = host && !entry.name?.trim() ? entry.displayTitle : undefined;
+  return `${nf(entry.name)},${nf(entry.displayName)},${former},${nf(iconKey(entry.icon))},${nf(entry.shortName)},${nf(entry.peer)},${nf(entry.harness)},${nf(entry.host)},${nf(entry.hostKind)},${nf(entry.startedBy)},${nf(entry.spawnedBy)},${entry.archived ? 1 : 0},${nf(entry.model)},${nf(entry.effort)},${nf(entry.cwd)},${nf(title)},${nf(host ?? "")},${listed(entry) ? 1 : 0}`;
 }
 
 /// What tells chat icons apart (an image is keyed by length and tail, not its base64).
@@ -811,45 +795,25 @@ export class SubsessionStore {
       const ids = new Set(sessions.map((entry) => entry.sessionId));
       for (const chats of machines.values())
         chats.sort((a, b) => a.name.localeCompare(b.name) || (a.sessionId < b.sessionId ? -1 : 1));
-      const namedKey = JSON.stringify([
-        sorted(named),
-        sorted(harnesses),
-        sorted(places),
-        sorted(runs),
-        sorted(machines),
-        [...ids].sort(),
-        [...sessions]
+      const mapKey = <T>(m: Map<string, T>, fmt: (v: T) => string) =>
+        `${m.size}:${sorted(m)
+          .map(([k, v]) => `${nf(k)}=${fmt(v)}`)
+          .join(",")}`;
+      const namedKey = [
+        mapKey(named, nf),
+        mapKey(harnesses, nf),
+        mapKey(places, (v) => `${nf(v.cwd)},${nf(v.host)}`),
+        mapKey(runs, (v) => `${nf(v.model)},${nf(v.effort)}`),
+        mapKey(machines, (v) => `${v.length}:${v.map((c) => `${nf(c.sessionId)},${nf(c.name)}`).join(";")}`),
+        `${ids.size}:${[...ids].sort().map(nf).join(",")}`,
+        `${sessions.length}:${[...sessions]
           .sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0))
           .map(
-            ({
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              icon,
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            }) => [
-              sessionId,
-              name,
-              displayName,
-              formerNames,
-              iconKey(icon),
-              shortName,
-              peer,
-              harness,
-              host,
-              hostKind,
-              startedBy,
-              spawnedBy,
-            ],
-          ),
-      ]);
+            (s) =>
+              `${nf(s.sessionId)},${nf(s.name)},${nf(s.displayName)},${s.formerNames ? `${s.formerNames.length}:${s.formerNames.map(nf).join(",")}` : "-"},${nf(iconKey(s.icon))},${nf(s.shortName)},${nf(s.peer)},${nf(s.harness)},${nf(s.host)},${nf(s.hostKind)},${nf(s.startedBy)},${nf(s.spawnedBy)}`,
+          )
+          .join(";")}`,
+      ].join("|");
       const renamed = namedKey !== this.namedKey;
       this.named = named;
       this.ids = ids;

@@ -1,5 +1,5 @@
-public import CmuxNextDesign
-public import CmuxNextSettings
+public import CmuxNextDesignTokens
+public import CmuxNextPageContract
 import Foundation
 
 /// The picker of Move Sessions from Another cmux Build… (cx-yxmkh) as data:
@@ -100,7 +100,7 @@ public nonisolated struct SessionMoveSelection: Equatable {
             }
         }
         return CmuxDialogSpec(title: Self.dialogTitle, lines: [Self.dialogLine, Self.terminalLine], fields: fields,
-                              buttons: [.cancel(), CmuxDialogButton(id: Self.moveButton, title: Self.move, role: .default)],
+                              buttons: [CmuxDialogButton(id: "cancel", title: Self.cancel, role: .cancel), CmuxDialogButton(id: Self.moveButton, title: Self.move, role: .default)],
                               identifier: "cmux.dialog.sessionMove")
     }
 
@@ -134,7 +134,7 @@ public nonisolated struct SessionMoveSelection: Equatable {
     /// so Return never ends a terminal; Escape cancels.
     public static func endTerminalsDialog(for terminals: [String]) -> CmuxDialogSpec {
         CmuxDialogSpec(title: endTerminalsTitle, lines: [terminalLine], fields: terminals.map(CmuxDialogField.preview),
-                       buttons: [.cancel(), CmuxDialogButton(id: endTerminalsButton, title: moveAndEndTerminals, role: .destructive)],
+                       buttons: [CmuxDialogButton(id: "cancel", title: cancel, role: .cancel), CmuxDialogButton(id: endTerminalsButton, title: moveAndEndTerminals, role: .destructive)],
                        identifier: "cmux.dialog.sessionMove.endTerminals")
     }
 
@@ -228,6 +228,10 @@ public nonisolated struct SessionMoveSelection: Equatable {
     /// Localized text: moveAndEndTerminals.
     public static var moveAndEndTerminals: String {
         String(localized: "sessionMove.endTerminals.move", defaultValue: "Move and End Terminals", bundle: .localizedModule)
+    }
+    /// Localized text: cancel.
+    public static var cancel: String {
+        String(localized: "sessionMove.dialog.cancel", defaultValue: "Cancel", bundle: .localizedModule)
     }
     /// Localized text: move.
     public static var move: String {

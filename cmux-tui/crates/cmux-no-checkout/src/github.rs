@@ -8,13 +8,14 @@
 //!   refused past it, by name.
 //! - [`Meter`] counts calls and body bytes each way, so a chat (and the bench) can say what moved.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use base64::Engine as _;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -25,6 +26,7 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// GitHub's blob API serves blobs up to 100 MB; a reply past this is refused, not truncated.
 pub const MAX_REPLY_BYTES: u64 = 128 << 20;
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 /// A repository-scoped GitHub token, held in memory only.
 pub type Token = Option<Zeroizing<String>>;
@@ -108,6 +110,33 @@ pub struct Pull {
     pub url: String,
 }
 
+#[derive(Deserialize)]
+struct TreeResponse {
+    #[serde(default)]
+    truncated: bool,
+    tree: Option<Vec<Entry>>,
+}
+
+#[derive(Serialize)]
+struct CreateTreeEntry<'a> {
+    path: &'a str,
+    mode: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    sha: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct CreateTreeBody<'a> {
+    base_tree: &'a str,
+    tree: Vec<CreateTreeEntry<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ShaResponse {
+    sha: Option<String>,
+}
+
 /// The REST client for one repository.
 #[derive(Clone)]
 pub struct GitHub {
@@ -131,22 +160,28 @@ fn check_repo(repo: &str) -> anyhow::Result<()> {
     }
 }
 
+#[inline]
+fn is_unreserved_segment_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~')
+}
+
 /// A path segment of a URL: a branch name or a tree path, each part escaped.
-fn escape(path: &str) -> String {
-    path.split('/')
-        .map(|part| {
-            part.bytes()
-                .map(|b| {
-                    if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-                        (b as char).to_string()
-                    } else {
-                        format!("%{b:02X}")
-                    }
-                })
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("/")
+/// Zero-allocation fast path when every byte is already URL-safe.
+fn escape(path: &str) -> Cow<'_, str> {
+    if path.bytes().all(is_unreserved_segment_byte) {
+        return Cow::Borrowed(path);
+    }
+    let mut out = String::with_capacity(path.len().saturating_add(12));
+    for b in path.bytes() {
+        if is_unreserved_segment_byte(b) {
+            out.push(char::from(b));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX_UPPER.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
+            out.push(char::from(HEX_UPPER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0')));
+        }
+    }
+    Cow::Owned(out)
 }
 
 impl GitHub {
@@ -196,14 +231,24 @@ impl GitHub {
         &self.meter
     }
 
-    async fn call(
+    async fn call_bytes(
         &self,
         method: reqwest::Method,
         path: &str,
-        body: Option<&Value>,
+        body: Option<Vec<u8>>,
         raw: bool,
     ) -> anyhow::Result<Vec<u8>> {
-        let url = format!("{}/repos/{}{path}", self.api, self.repo);
+        let mut url = String::with_capacity(
+            self.api
+                .len()
+                .saturating_add(self.repo.len())
+                .saturating_add(path.len())
+                .saturating_add(7),
+        );
+        url.push_str(&self.api);
+        url.push_str("/repos/");
+        url.push_str(&self.repo);
+        url.push_str(path);
         let accept = if raw { "application/vnd.github.raw" } else { "application/vnd.github+json" };
         let mut request = self
             .http
@@ -213,8 +258,7 @@ impl GitHub {
         if let Some(token) = self.token.as_ref() {
             request = request.bearer_auth(token.as_str());
         }
-        if let Some(body) = body {
-            let bytes = serde_json::to_vec(body)?;
+        if let Some(bytes) = body {
             self.meter.up.fetch_add(bytes.len() as u64, Ordering::Relaxed);
             request = request.header("content-type", "application/json").body(bytes);
         }
@@ -224,7 +268,16 @@ impl GitHub {
             .await
             .with_context(|| format!("{method} {path}: GitHub did not answer"))?;
         let status = response.status();
-        let mut bytes = Vec::new();
+        if let Some(len) = response.content_length()
+            && len > MAX_REPLY_BYTES
+        {
+            bail!("{method} {path}: GitHub's answer is past {MAX_REPLY_BYTES} bytes");
+        }
+        let hint = response
+            .content_length()
+            .and_then(|len| usize::try_from(len.min(MAX_REPLY_BYTES)).ok())
+            .unwrap_or(0);
+        let mut bytes = Vec::with_capacity(hint);
         while let Some(chunk) =
             response.chunk().await.with_context(|| format!("{method} {path}"))?
         {
@@ -255,7 +308,8 @@ impl GitHub {
         path: &str,
         body: Option<&Value>,
     ) -> anyhow::Result<Value> {
-        let bytes = self.call(method.clone(), path, body, false).await?;
+        let body = body.map(serde_json::to_vec).transpose()?;
+        let bytes = self.call_bytes(method.clone(), path, body, false).await?;
         serde_json::from_slice(&bytes).with_context(|| format!("{method} {path}: not JSON"))
     }
 
@@ -286,13 +340,14 @@ impl GitHub {
     /// Every entry of `tree`, recursively; refused by name when GitHub truncates it (past 100,000
     /// entries or 7 MB), which Auto sends to a checkout.
     pub async fn tree(&self, tree: &str) -> anyhow::Result<Vec<Entry>> {
-        let v = self
-            .json(reqwest::Method::GET, &format!("/git/trees/{}?recursive=1", escape(tree)), None)
-            .await?;
-        if v.get("truncated").and_then(Value::as_bool) == Some(true) {
+        let path = format!("/git/trees/{}?recursive=1", escape(tree));
+        let bytes = self.call_bytes(reqwest::Method::GET, &path, None, false).await?;
+        let parsed: TreeResponse =
+            serde_json::from_slice(&bytes).with_context(|| format!("GET {path}: not JSON"))?;
+        if parsed.truncated {
             bail!("the tree is too big to list in one read (GitHub truncated it): use a checkout");
         }
-        Ok(serde_json::from_value(v.get("tree").cloned().context("no tree entries")?)?)
+        parsed.tree.context("no tree entries")
     }
 
     /// A blob's bytes: every read of a file's bytes goes through here.
@@ -300,7 +355,8 @@ impl GitHub {
     // (`blob_cache::BlobSource`) first once that branch lands, so a blob read once on the machine
     // is never fetched again.
     pub async fn blob(&self, sha: &str) -> anyhow::Result<Vec<u8>> {
-        self.call(reqwest::Method::GET, &format!("/git/blobs/{}", escape(sha)), None, true).await
+        self.call_bytes(reqwest::Method::GET, &format!("/git/blobs/{}", escape(sha)), None, true)
+            .await
     }
 
     /// Stores `bytes` as a blob and answers its sha.
@@ -313,18 +369,28 @@ impl GitHub {
 
     /// A tree that is `base` with `changes`.
     pub async fn create_tree(&self, base: &str, changes: &[TreeChange]) -> anyhow::Result<String> {
-        let entries: Vec<Value> = changes
-            .iter()
-            .map(|c| match &c.blob {
-                Some((sha, mode)) => {
-                    json!({"path": c.path, "mode": mode, "type": "blob", "sha": sha})
-                }
-                None => json!({"path": c.path, "mode": "100644", "type": "blob", "sha": null}),
-            })
-            .collect();
-        let body = json!({"base_tree": base, "tree": entries});
-        let v = self.json(reqwest::Method::POST, "/git/trees", Some(&body)).await?;
-        v.get("sha").and_then(Value::as_str).map(str::to_owned).context("no tree sha")
+        let mut entries = Vec::with_capacity(changes.len());
+        for c in changes {
+            match &c.blob {
+                Some((sha, mode)) => entries.push(CreateTreeEntry {
+                    path: &c.path,
+                    mode,
+                    kind: "blob",
+                    sha: Some(sha),
+                }),
+                None => entries.push(CreateTreeEntry {
+                    path: &c.path,
+                    mode: "100644",
+                    kind: "blob",
+                    sha: None,
+                }),
+            }
+        }
+        let body = serde_json::to_vec(&CreateTreeBody { base_tree: base, tree: entries })?;
+        let bytes = self.call_bytes(reqwest::Method::POST, "/git/trees", Some(body), false).await?;
+        let parsed: ShaResponse =
+            serde_json::from_slice(&bytes).context("POST /git/trees: not JSON")?;
+        parsed.sha.context("no tree sha")
     }
 
     /// A commit of `tree` on `parent`.
@@ -339,8 +405,7 @@ impl GitHub {
         v.get("sha").and_then(Value::as_str).map(str::to_owned).context("no commit sha")
     }
 
-    /// Points `branch` at `commit`: a new branch, or a fast-forward of an existing one (never a
-    /// force).
+    /// Sets `branch` to `commit`: creates it, or fast-forwards it (never forced).
     pub async fn set_branch(&self, branch: &str, commit: &str) -> anyhow::Result<()> {
         let create = json!({"ref": format!("refs/heads/{branch}"), "sha": commit});
         match self.json(reqwest::Method::POST, "/git/refs", Some(&create)).await {
@@ -381,7 +446,7 @@ impl GitHub {
     /// Deletes `branch`.
     pub async fn delete_branch(&self, branch: &str) -> anyhow::Result<()> {
         let path = format!("/git/refs/heads/{}", escape(branch));
-        self.call(reqwest::Method::DELETE, &path, None, false).await.map(drop)
+        self.call_bytes(reqwest::Method::DELETE, &path, None, false).await.map(drop)
     }
 }
 

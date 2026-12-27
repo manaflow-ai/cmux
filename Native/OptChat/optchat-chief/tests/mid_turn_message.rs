@@ -9,7 +9,7 @@
 //! receipt "Got it. The Chief is busy with a turn ... reads your message
 //! next.").
 
-mod common;
+use crate::common;
 use common::*;
 
 #[path = "mid_turn_message/relay.rs"]
@@ -872,7 +872,7 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     )));
     h.agents.hold(false);
     let peer = reconnected.inner.lock().unwrap();
-    assert_eq!(peer.cancels, [session.clone()]);
+    assert_eq!(peer.cancels, std::slice::from_ref(&session));
     assert!(
         peer.prompts.is_empty(),
         "a stopped request must never replay"

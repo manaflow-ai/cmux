@@ -26,8 +26,12 @@ public nonisolated struct HardwareClass: Codable, Sendable, Equatable {
     /// The class from raw values (sysctl `hw.machine`, `machdep.cpu.brand_string`), each
     /// reduced to its allowed form.
     public init(rawArch: String?, rawChip: String?, cores: Int, memoryBytes: UInt64) {
-        let arch = rawArch?.trimmingCharacters(in: .whitespaces) ?? ""
-        self.arch = ["arm64", "arm64e", "x86_64"].contains(arch) ? (arch == "arm64e" ? "arm64" : arch) : "other"
+        let arch = rawArch.map(HangReportByteValidator().trimWhitespaces) ?? ""
+        switch arch {
+        case "arm64", "arm64e": self.arch = "arm64"
+        case "x86_64": self.arch = "x86_64"
+        default: self.arch = "other"
+        }
         self.chip = Self.chipFamily(rawChip)
         self.cores = min(max(cores, 1), 1_024)
         let gigabytes = Double(memoryBytes) / 1_073_741_824
@@ -40,13 +44,14 @@ public nonisolated struct HardwareClass: Codable, Sendable, Equatable {
                       cores: ProcessInfo.processInfo.activeProcessorCount, memoryBytes: ProcessInfo.processInfo.physicalMemory)
     }
 
-    private static let appleSiliconRegex = try? NSRegularExpression(pattern: #"^Apple M[0-9]{1,2}( (Pro|Max|Ultra))?$"#)
-
     /// `Apple M4 Pro` stays; any other brand string becomes `Intel` or `other`.
     static func chipFamily(_ raw: String?) -> String {
-        guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return "other" }
-        if appleSiliconRegex?.firstMatch(in: raw, range: NSRange(raw.startIndex..., in: raw)) != nil { return raw }
-        return raw.localizedCaseInsensitiveContains("intel") ? "Intel" : "other"
+        guard let raw else { return "other" }
+        let validator = HangReportByteValidator()
+        let trimmed = validator.trimWhitespaces(raw)
+        guard !trimmed.isEmpty else { return "other" }
+        if validator.isAppleSiliconBrand(trimmed) { return trimmed }
+        return validator.containsIntel(trimmed) ? "Intel" : "other"
     }
 
     private static func sysctlString(_ name: String) -> String? {

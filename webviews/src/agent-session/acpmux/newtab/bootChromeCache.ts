@@ -14,8 +14,6 @@ export type NewTabBootChromeCache = {
   harnessLabels?: Record<string, string>;
 };
 
-let lastSerialized: string | undefined;
-
 export function readBootChromeCache(
   win: Window | null | undefined = typeof window !== "undefined" ? window : undefined,
 ): NewTabBootChromeCache {
@@ -53,8 +51,7 @@ export function writeBootChromeCache(
         : {}),
     };
     const serialized = JSON.stringify(merged);
-    if (serialized === lastSerialized) return;
-    lastSerialized = serialized;
+    if (storage.getItem(NEW_TAB_BOOT_CHROME_KEY) === serialized) return;
     storage.setItem(NEW_TAB_BOOT_CHROME_KEY, serialized);
   } catch {
     // Restricted storage is safe to ignore.

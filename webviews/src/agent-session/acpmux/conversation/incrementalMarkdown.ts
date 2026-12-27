@@ -25,6 +25,25 @@ const wholeParses = new Map<string, WholeParse>();
 let wholeChars = 0;
 const wholeKey = (source: string, messageAt: number | undefined) => `${messageAt ?? ""}\u0000${source}`;
 
+export const HIDDEN_WHOLE_PARSES_CAP = 32;
+export const HIDDEN_WHOLE_PARSES_CHARS = 128_000;
+
+/// Trims older finished-message Markdown ASTs when a page goes hidden while keeping the newest replies warm.
+export function trimWholeParsesForHidden(
+  maxEntries = HIDDEN_WHOLE_PARSES_CAP,
+  maxChars = HIDDEN_WHOLE_PARSES_CHARS,
+): number {
+  let evicted = 0;
+  while (wholeParses.size > maxEntries || (wholeChars > maxChars && wholeParses.size > 0)) {
+    const oldest = wholeParses.keys().next().value;
+    if (oldest === undefined) break;
+    wholeParses.delete(oldest);
+    wholeChars = Math.max(0, wholeChars - oldest.length);
+    evicted += 1;
+  }
+  return evicted;
+}
+
 /// Tests: clear the in-memory finished-message parse cache to simulate a fresh page/relaunch.
 export function clearWholeParsesForTest(): void {
   wholeParses.clear();

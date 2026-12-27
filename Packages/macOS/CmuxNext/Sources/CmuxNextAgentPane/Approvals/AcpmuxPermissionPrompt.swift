@@ -1,5 +1,6 @@
 internal import CCmuxAgentPanePolicyFFI
 import Foundation
+import CmuxNextCompat
 import CryptoKit
 
 /// An acpmux permission prompt as the app reads and answers it for the person (cx-aocz, cx-kz6m0.2):
@@ -19,7 +20,7 @@ nonisolated enum AcpmuxPermissionPrompt {
     /// sha256 of the request's canonical JSON (sorted keys).
     static func digest(_ request: [String: Any]) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(SHA256.hash(data: data))
     }
 
     /// The command a tool input runs: a string, or an argv array joined as a shell would read it

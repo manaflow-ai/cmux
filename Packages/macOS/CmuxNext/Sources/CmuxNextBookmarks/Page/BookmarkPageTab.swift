@@ -1,8 +1,7 @@
 public import AppKit; public import CmuxNextWakeups
 public import CmuxNextBrowserCore
 import CmuxNextIcons
-public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 public import Observation
 
@@ -22,13 +21,13 @@ public final class BookmarkPageTab: BrowserTab {
     @ObservationIgnored public weak var delegate: (any BrowserTabDelegate)?
     @ObservationIgnored public weak var keyRouter: (any BrowserKeyRouting)?
     /// The page, nil only when the page resources are missing (the tab stays blank).
-    @ObservationIgnored public let webPage: PageWebView?
+    @ObservationIgnored public let webPage: (any PageWebViewHost)?
     @ObservationIgnored public let host: BookmarkPageHostProvider
     @ObservationIgnored public let contentView: NSView
     @ObservationIgnored public var onNavigate: ((URL) -> Void)?
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, host: BookmarkPageHostProvider,
-         webPage: PageWebView?) {
+         webPage: (any PageWebViewHost)?) {
         self.id = id
         self.engineKind = engine
         self.profileID = profile
@@ -37,7 +36,7 @@ public final class BookmarkPageTab: BrowserTab {
         self.state = state
         self.host = host
         self.webPage = webPage
-        contentView = webPage ?? NSView()
+        contentView = webPage?.hostView ?? NSView()
     }
 
     /// Shows bookmark `id`: its folder, with it selected. A page that does not listen yet (still

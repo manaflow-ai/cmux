@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import Foundation
 
 /// Puts a kept build in place of the running one (decision 2026-10-04,
@@ -164,5 +165,14 @@ nonisolated public struct RollbackSwap {
                                        opener: String = "/usr/bin/open -n",
                                        openOptions: [String] = RelaunchHome.openArguments()) -> [String] {
         ["/bin/sh", "-c", "trap 'kill \"$w\" 2>/dev/null; wait \"$w\"; exit 143' TERM; \(waiter) \(pid) & w=$!; wait \"$w\"; \(opener) \"$@\" \"$0\"", app.path] + openOptions
+    }
+
+    /// Builds and starts a detached relaunch helper off the main actor.
+    @concurrent static func launchRelaunchHelper(_ command: [String], label: String) async throws -> Process {
+        let helper = Process()
+        helper.executableURL = URL(filePath: command[0])
+        helper.arguments = Array(command.dropFirst())
+        try await ProcessLauncher(label: label, priority: .userBlocking).launched(helper)
+        return helper
     }
 }

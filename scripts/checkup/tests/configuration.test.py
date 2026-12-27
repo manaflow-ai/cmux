@@ -133,5 +133,12 @@ class Cli(unittest.TestCase):
         self.assertIn("UNREADABLE", done.stdout)
 
 
+    def test_parallel_multi_file_preserves_order_and_states(self):
+        done = self.run_script("--json", "bad.json", "gone.json", "bad.json")
+        self.assertEqual(done.returncode, 2)
+        results = json.loads(done.stdout)["results"]
+        self.assertEqual([r["state"] for r in results], ["problems", "unreadable", "problems"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,11 +16,12 @@
 // empty card (Lawrence, 2026-12-04: "can we handle videos better"). `never` shows its link only,
 // `always` loads every site at once. The host fetches it under its network rules and plays a
 // checked copy.
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Dialog } from "../../../ui/Dialog";
-
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
 import { useT } from "../i18n";
 import { Close, Expand, OpenTab, PlayTriangle } from "../conversation/icons";
@@ -422,7 +423,7 @@ function useMediaPreviewAllowed(): boolean {
   const [allowed, setAllowed] = useState(() => mediaPreviewAllowed());
   useEffect(() => {
     const root = document.documentElement;
-    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const query = getMediaQuery(REDUCED_MOTION_QUERY, window);
     const update = () => setAllowed(mediaPreviewAllowed(root));
     update();
     query?.addEventListener("change", update);
@@ -492,12 +493,12 @@ export function VideoThumbnail({
       if (element?.muted) element.pause();
     };
     document.addEventListener("scroll", cancel, { capture: true, passive: true });
-    document.addEventListener("visibilitychange", cancel);
+    const stopVisibility = subscribePageVisibilityWake(cancel);
     window.addEventListener("pagehide", cancel);
     return () => {
       if (!startedRef.current) cancel();
       document.removeEventListener("scroll", cancel, true);
-      document.removeEventListener("visibilitychange", cancel);
+      stopVisibility();
       window.removeEventListener("pagehide", cancel);
     };
   }, [dismiss, hovered, previewAllowed, started]);

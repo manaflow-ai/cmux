@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "`cmux host run`: the machine bind agent and session host supervisor (clone detection, per-clone identity, park, supervision; plans/cmux-next/vm-image.md 6)"
+autotests = false
 
 [lints]
 workspace = true
@@ -97,9 +98,6 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
 tempfile = "3"
 
 [[test]]
-name = "linux_agent"
-required-features = ["daemon"]
-
-[[test]]
-name = "server_bootstrap"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["daemon"]

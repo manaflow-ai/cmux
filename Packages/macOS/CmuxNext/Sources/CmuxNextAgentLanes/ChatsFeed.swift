@@ -118,20 +118,12 @@ public final class ChatsFeed {
 
     /// `initialize`, then the index watch with a one-chat page: the watch is only the change
     /// signal (acpmux answers every list itself).
-    private static let watchRequest: Data = {
-        let initialize: [String: Any] = [
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": ["protocolVersion": 1, "clientInfo": ["name": "cmux-next-chats", "version": "1"], "clientCapabilities": [:]],
-        ]
-        let watch: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "_acpmux/chats_watch",
-                                     "params": ["enabled": true, "limit": 1]]
-        var payload = Data()
-        for request in [initialize, watch] {
-            payload += (try? JSONSerialization.data(withJSONObject: request)) ?? Data()
-            payload.append(0x0A)
-        }
-        return payload
-    }()
+    private nonisolated static let watchRequest = Data((
+        #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-chats","version":"1"},"clientCapabilities":{}}}"#
+        + "\n"
+        + #"{"jsonrpc":"2.0","id":2,"method":"_acpmux/chats_watch","params":{"enabled":true,"limit":1}}"#
+        + "\n"
+    ).utf8)
 
     /// Applies everything since the last drain, then publishes once: O(lines + changed rows).
     private func apply(_ drain: MainActorLineDrain<Message>, from connection: AgentActivityLineConnection) {
@@ -200,12 +192,7 @@ public final class ChatsFeed {
         requestID += 1
         if let request = Self.windowRequest(method: method, params: params) { windowRequests[requestID] = request }
         let id = requestID
-        connection.send {
-            let request: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params as [String: Any]]
-            guard var line = try? JSONSerialization.data(withJSONObject: request) else { return nil }
-            line.append(0x0A)
-            return line
-        }
+        connection.send { Self.encodeRequest(id: id, method: method, params: params) }
     }
 
     private func lost(_ connection: AgentActivityLineConnection) {
@@ -223,6 +210,13 @@ public final class ChatsFeed {
         }
     }
 
+    private nonisolated static func encodeRequest(id: Int, method: String, params: [String: any Sendable]) -> Data? {
+        let request: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": method, "params": params as [String: Any]]
+        guard var line = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        line.append(0x0A)
+        return line
+    }
+
     /// Waits for the socket path to appear by watching its nearest existing directory.
     private func watchForSocket() {
         var directory = (socket as NSString).deletingLastPathComponent
@@ -232,14 +226,26 @@ public final class ChatsFeed {
         guard directory != watchedDirectory else { return }
         directoryWatch?.cancel()
         directoryWatch = nil
-        let fd = open(directory, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
-        source.setEventHandler { [weak self] in Task { @MainActor in self?.connect() } }
-        source.setCancelHandler { close(fd) }
-        directoryWatch = source
+        guard let watch = MainQueueDirectoryWatch(directory: directory).start(onEvent: { [weak self] in self?.connect() }) else { return }
+        directoryWatch = watch
         watchedDirectory = directory
+    }
+}
+
+private struct MainQueueDirectoryWatch {
+    let directory: String
+
+    func start(onEvent: @escaping @MainActor () -> Void) -> (any DispatchSourceFileSystemObject)? {
+        let fd = open(directory, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
+        source.setEventHandler {
+            // main-proof: DispatchSource was created with queue: .main
+            MainActor.assumeIsolated { onEvent() }
+        }
+        source.setCancelHandler { close(fd) }
         source.resume()
+        return source
     }
 }
 

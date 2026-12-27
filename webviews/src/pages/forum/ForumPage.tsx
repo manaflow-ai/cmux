@@ -10,6 +10,7 @@
 import { useDeferredValue, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
+import { filterForumThreads, findForumThread } from "./model";
 import type {
   ForumAuthor,
   ForumComment,
@@ -60,12 +61,6 @@ function age(strings: Strings, now: number, at: number): string {
   return format.format(-Math.round(hours / 24), "day");
 }
 
-function matches(thread: ForumThread, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return thread.title.toLowerCase().includes(q) || thread.body.toLowerCase().includes(q);
-}
-
 export function ForumPage({
   snapshot,
   strings,
@@ -88,13 +83,10 @@ export function ForumPage({
   const [composer, setComposer] = useState<ForumComposerMode | null>(initialComposer);
 
   const threads = useMemo(
-    () =>
-      snapshot.threads
-        .filter((thread) => (space ? thread.space === space : true) && matches(thread, listQuery))
-        .sort((a, b) => b.updated_at - a.updated_at),
+    () => filterForumThreads(snapshot.threads, space, listQuery),
     [snapshot.threads, space, listQuery],
   );
-  const open = selected === null ? null : (snapshot.threads.find((thread) => thread.number === selected) ?? null);
+  const open = useMemo(() => findForumThread(snapshot.threads, selected), [snapshot.threads, selected]);
 
   if (snapshot.status !== "ready") return <ForumGate snapshot={snapshot} strings={strings} intents={intents} />;
 

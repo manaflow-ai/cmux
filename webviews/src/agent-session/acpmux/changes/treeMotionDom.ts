@@ -12,6 +12,7 @@
 // Planning reads layout once (all reads, then all writes) and is reported as the performance
 // measure `cmux-motion:tree-plan`. Any other change of rows (a scroll, a filter) while a motion
 // runs plans again from the same curves; a change with no motion running does nothing.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import {
   effectiveArm,
@@ -41,7 +42,7 @@ type Ghost = { path: string; top: number; height: number; element: HTMLElement }
 const ROWS = '[data-type="item"]:not([data-item-parked]):not([data-file-tree-sticky-row])';
 const CHEVRON = '[data-icon-name="file-tree-icon-chevron"]';
 
-const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = () => prefersReducedMotion();
 
 /**
  * Starts the motion of `arm` on the tree inside `container` (the element around Pierre's host).

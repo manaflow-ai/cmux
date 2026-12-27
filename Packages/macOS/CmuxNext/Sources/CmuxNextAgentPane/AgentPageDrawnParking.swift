@@ -72,6 +72,13 @@ public final class AgentPageDrawnParking: NSView {
     override public var acceptsFirstResponder: Bool { false }
     override public func accessibilityChildren() -> [Any]? { [] }
 
+    override public func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil else { return }
+        for entry in entries { entry.timer.cancel(); entry.cover = nil }
+        entries.removeAll()
+    }
+
     /// `window`'s keeper; nil before its first park.
     public static func of(_ window: NSWindow?) -> AgentPageDrawnParking? {
         window?.contentView?.subviews.lazy.compactMap { $0 as? AgentPageDrawnParking }.first
@@ -80,6 +87,12 @@ public final class AgentPageDrawnParking: NSView {
     /// The keeper `view` waits in, drawn or gone hidden there.
     static func holding(_ view: NSView) -> AgentPageDrawnParking? {
         view.superview?.superview as? AgentPageDrawnParking
+    }
+
+    /// Whether taking `view` back from drawn parking at `frame` can wait for a move frame without a saved cover picture.
+    public static func mayWaitForMove(_ view: NSView, at frame: NSRect) -> Bool {
+        guard holding(view) != nil, !view.isHidden else { return false }
+        return abs(view.frame.width - frame.width) > 0.5 || abs(view.frame.height - frame.height) > 0.5
     }
 
     /// The chats drawn here now (tests, debug).

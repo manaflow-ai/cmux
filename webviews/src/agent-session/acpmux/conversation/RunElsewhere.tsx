@@ -204,17 +204,16 @@ function RunElsewherePanel({
         runs.store.set(toolCallId, { ...run, starting: false, error: String((error as Error)?.message ?? error) }),
     );
   };
-  const going = tree?.files.filter((f) => !f.secret || send.includes(f.path)) ?? [];
+  const sendSet = send.length > 0 ? new Set(send) : undefined;
+  const going = tree?.files.filter((f) => !f.secret || sendSet?.has(f.path)) ?? [];
   const secrets = tree?.files.filter((f) => f.secret) ?? [];
   const ready = plan.eligible && Boolean(machine) && Boolean(tree) && !run.starting;
   // The chip that opened the panel is gone, so the focus moves in: Return and Escape work at once.
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    const form = formRef.current;
-    const first = ["input:checked:not(:disabled)", ".cv-run-elsewhere__run:not(:disabled)", "button:not(:disabled)"]
-      .map((selector) => form?.querySelector<HTMLElement>(selector))
-      .find(Boolean);
-    first?.focus({ preventScroll: true });
+    const pick = (s: string) => formRef.current?.querySelector<HTMLElement>(s);
+    const el = pick("input:checked:not(:disabled)") ?? pick(".cv-run-elsewhere__run:not(:disabled)");
+    (el ?? pick("button:not(:disabled)"))?.focus({ preventScroll: true });
   }, []);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from any of its controls.
@@ -289,7 +288,7 @@ function RunElsewherePanel({
                   <input
                     type="checkbox"
                     aria-label={f.path}
-                    checked={send.includes(f.path)}
+                    checked={sendSet?.has(f.path) ?? false}
                     onChange={(event) =>
                       update({
                         send: event.target.checked ? [...send, f.path] : send.filter((p) => p !== f.path),

@@ -105,28 +105,8 @@ name = "cli"
 path = "tests/cli.rs"
 required-features = ["full"]
 
-[[test]]
-name = "pairing_native"
-path = "tests/pairing_native.rs"
-required-features = ["full"]
-
 # The pause gate affects every HTTP client in the test process.
 [[test]]
 name = "pause_gate"
 path = "tests/pause_gate.rs"
 required-features = ["host-support"]
-
-[[test]]
-name = "pg_integration"
-path = "tests/pg_integration.rs"
-required-features = ["full"]
-
-[[test]]
-name = "service_ownership"
-path = "tests/service_ownership.rs"
-required-features = ["full"]
-
-[[test]]
-name = "session_service"
-path = "tests/session_service.rs"
-required-features = ["full"]

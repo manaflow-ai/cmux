@@ -2,18 +2,28 @@ public import CmuxNextDaemon
 import CmuxNextSidebar
 
 extension SidebarDocument {
-    /// Puts the row an import just made at the end of its machine's list: `workspace`, or its group when it is in one.
+    /// Puts the row an import just made at the end of its machine's list: `workspace`, or `group` when it is in one.
     ///
     /// An import calls this for each ungrouped workspace and each group's first member as it goes, so its rows stand in
     /// its own order, below the person's, at every moment. A run cut off anywhere leaves that much in order, and the run
     /// that finishes it only adds below: it never moves a row an earlier run made, so whatever the person moved or made
     /// since stays where it is. A pinned row stays in Pinned.
-    public func placeLast(_ workspace: WorkspaceModel, session: String?) async {
-        guard let store, let ref = SidebarDocSections.ref(of: workspace, session: session) else { return }
+    ///
+    /// `group` is the caller's word, not read from the document: on a busy Mac the document trails the group write, still
+    /// shows the workspace loose, and moving that row took it out of its group (#89876).
+    public func placeLast(_ workspace: WorkspaceModel, in group: WorkspaceGroupID?, session: String?) async {
+        guard let store else { return }
+        if group != nil { store.refresh() } // the daemon's own document: it has the group, and whether it is pinned
         await store.settled()
         let records = store.records
-        guard let item = store.shown?.items[ref].flatMap({ records.items[$0] }) ?? records.item(for: ref),
-              let row = item.parent.map({ records.items[$0] }) ?? item, row.section.hasPrefix(SidebarDocStore.machineSectionPrefix) else { return }
+        let item: SidebarDocItem?
+        if let group {
+            item = records.groupItem(personal: group.rawValue).flatMap { records.items[$0] }
+        } else {
+            guard let ref = SidebarDocSections.ref(of: workspace, session: session) else { return }
+            item = store.shown?.items[ref].flatMap { records.items[$0] } ?? records.item(for: ref)
+        }
+        guard let row = item, row.parent == nil, row.section.hasPrefix(SidebarDocStore.machineSectionPrefix) else { return }
         store.automatically {
             store.send(ops: [["op": "move", "items": [row.id], "to": SidebarDocTarget(section: row.section).jsonObject]],
                        title: SidebarDocStore.moveTitle, undoable: false)

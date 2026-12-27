@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// `browser.siteEngines` in cmux.json: sites that open in a set engine whatever

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { useUiDirection } from "./UiProvider";
 import { resolvePointerMenuPosition, scaleFor } from "./anchor";
+import { observeElementsResize } from "./sharedResizeObserver";
 
 export function pointerAnchor(x: number, y: number, width = 0) {
   return {
@@ -103,13 +104,11 @@ export function usePointerMenuPosition(
       });
     };
     update();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-    observer?.observe(popup);
-    if (container) observer?.observe(container);
-    view.addEventListener("resize", schedule);
+    const stopResize = observeElementsResize([popup, container], schedule);
+    view.addEventListener("resize", schedule, { passive: true });
     return () => {
       if (raf && typeof view.cancelAnimationFrame === "function") view.cancelAnimationFrame(raf);
-      observer?.disconnect();
+      stopResize();
       view.removeEventListener("resize", schedule);
     };
   }, [container, popup, source, uiDirection]);

@@ -518,3 +518,253 @@ async fn evicting_a_session_releases_store_parts_memo_handles() {
         "evicting a session must release its SharedRows tool handle from PartsMemo"
     );
 }
+
+#[tokio::test]
+async fn evicting_a_session_drops_closed_summary_and_live_row_caches() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+
+    let closed_meta = meta("c0", "closed-0", 10);
+    let mut idle_meta = meta("i0", "idle-0", 20);
+    idle_meta.status = SessionStatus::Idle;
+    hub.store.save(&closed_meta).unwrap();
+    hub.store.save(&idle_meta).unwrap();
+    let closed_session = hub.insert_test_session(closed_meta);
+    let idle_session = hub.insert_test_session(idle_meta);
+    hub.warm_list_order_for_test();
+
+    // Populate both closed_summary_cache and live_row_cache (list + full forms).
+    let _ = hub.own_row_text(&closed_session, false);
+    let _ = hub.own_row_text(&closed_session, true);
+    let _ = hub.own_row_text(&idle_session, false);
+    let _ = hub.own_row_text(&idle_session, true);
+    assert!(hub.closed_summary_cache.lock().unwrap().contains_key("c0"));
+    assert!(hub.closed_summary_cache.lock().unwrap().kept().1 > 0);
+    assert!(hub.live_row_cache.lock().unwrap().contains_key("i0"));
+    drop(closed_session);
+    drop(idle_session);
+
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert_eq!(hub.evict_idle_chats(), 2, "both closed and idle chats leave memory");
+    assert!(
+        !hub.closed_summary_cache.lock().unwrap().contains_key("c0"),
+        "evicting a closed chat must drop its uncompressed closed_summary_cache rows"
+    );
+    assert_eq!(
+        hub.closed_summary_cache.lock().unwrap().kept(),
+        (0, 0),
+        "closed_summary_cache byte/form counters must drop to 0 after eviction"
+    );
+    assert!(
+        !hub.live_row_cache.lock().unwrap().contains_key("i0"),
+        "evicting an idle chat must drop its live_row_cache rows"
+    );
+}
+
+#[tokio::test]
+async fn idle_without_hibernation_closed_moved_to_and_closed_watching_evict_while_active_stay() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    hub.evicted.set_after(Some(std::time::Duration::from_nanos(1)));
+
+    // 1. Idle chat with hibernated_at == 0 (e.g. restored after restart without a live host)
+    let mut idle_unhib = meta("idle-unhib", "idle-unhib", 10);
+    idle_unhib.status = SessionStatus::Idle;
+    hub.store.save(&idle_unhib).unwrap();
+    drop(hub.insert_test_session(idle_unhib));
+
+    // 2. Closed moved-away chat (`meta.moved_to.is_some()` sets `session.moving = Some(MOVED_AWAY)`)
+    let mut moved_closed = meta("moved-closed", "moved-closed", 20);
+    moved_closed.moved_to = Some(json!({"host": "other-host"}));
+    hub.store.save(&moved_closed).unwrap();
+    drop(hub.insert_test_session(moved_closed));
+
+    // 3. In-flight move (`session.moving.is_some()`, `meta.moved_to.is_none()`) must STAY
+    let in_flight = meta("moving-live", "moving-live", 30);
+    hub.store.save(&in_flight).unwrap();
+    {
+        let s = hub.insert_test_session(in_flight);
+        *s.moving.lock().unwrap() = Some("transfer-in-flight".into());
+    }
+
+    // 4. Closed chat with stale `meta.watching` must EVICT (`watch_tick` never watches closed)
+    let mut closed_watch = meta("closed-watch", "closed-watch", 40);
+    closed_watch.watching = Some(
+        serde_json::from_value(json!({
+            "family": "claude",
+            "file": "/tmp/nonexistent-watch.jsonl",
+            "offset": 0
+        }))
+        .unwrap(),
+    );
+    hub.store.save(&closed_watch).unwrap();
+    drop(hub.insert_test_session(closed_watch));
+
+    // 5. Open idle chat with active `meta.watching` must STAY
+    let mut open_watch = meta("open-watch", "open-watch", 50);
+    open_watch.status = SessionStatus::Idle;
+    open_watch.watching = Some(
+        serde_json::from_value(json!({
+            "family": "claude",
+            "file": "/tmp/nonexistent-open-watch.jsonl",
+            "offset": 0
+        }))
+        .unwrap(),
+    );
+    hub.store.save(&open_watch).unwrap();
+    drop(hub.insert_test_session(open_watch));
+
+    hub.warm_list_order_for_test();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+
+    assert_eq!(hub.kept_for_test("idle-unhib"), None);
+    assert_eq!(hub.kept_for_test("moved-closed"), None);
+    assert_eq!(hub.kept_for_test("moving-live"), Some("moving"));
+    assert_eq!(hub.kept_for_test("closed-watch"), None);
+    assert_eq!(hub.kept_for_test("open-watch"), Some("watching"));
+
+    assert_eq!(hub.evict_idle_chats(), 3);
+    assert!(!in_map(&hub, "idle-unhib"));
+    assert!(!in_map(&hub, "moved-closed"));
+    assert!(!in_map(&hub, "closed-watch"));
+    assert!(in_map(&hub, "moving-live"));
+    assert!(in_map(&hub, "open-watch"));
+
+    // Rehydrating the moved-away chat restores its `moving` freeze identically from metadata.
+    let rehydrated = hub.session_get("moved-closed").expect("rehydrated moved chat");
+    assert!(rehydrated.moving().is_some(), "moved_to freeze must survive eviction/rehydration");
+}
+
+#[tokio::test]
+async fn startup_stale_sessions_evict_after_logs_ready_without_waiting_full_idle_period() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let clock = crate::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    let after = std::time::Duration::from_secs(DEFAULT_EVICT_IDLE_SECS);
+    hub.evicted.set_after(Some(after));
+    // Simulate deferred startup while logs are still loading.
+    hub.logs_ready.send_replace(false);
+    clock.advance(std::time::Duration::from_secs(5));
+
+    let now_ms = crate::store::now_ms();
+    let old_updated = now_ms.saturating_sub(DEFAULT_EVICT_IDLE_SECS * 1000 + 60_000);
+    let stale_meta = meta("stale-0", "stale-0", old_updated);
+    let touched_meta = meta("stale-touched", "stale-touched", old_updated);
+    let fresh_meta = meta("fresh-0", "fresh-0", now_ms);
+    hub.store.save(&stale_meta).unwrap();
+    hub.store.save(&touched_meta).unwrap();
+    hub.store.save(&fresh_meta).unwrap();
+
+    hub.install_stored_session(stale_meta, true, false, true);
+    hub.install_stored_session(touched_meta, true, false, true);
+    hub.install_stored_session(fresh_meta, true, false, true);
+    hub.warm_list_order_for_test();
+
+    // Touching a startup-stale session grants it a fresh idle grace window.
+    let touched = hub.session_get("stale-touched").unwrap();
+    hub.touch(&touched);
+    drop(touched);
+
+    // While startup logs are still loading, nothing is evicted and deadline does not spin.
+    assert_eq!(hub.kept_for_test("stale-0"), Some("loading logs"));
+    assert_eq!(hub.next_evict_deadline(), None);
+    assert_eq!(hub.evict_idle_chats(), 0);
+
+    // Once startup logs finish, next_evict_deadline must schedule stale-0 immediately at `now`
+    // (not `now + after`), and back off to `now + after` if tried while held.
+    hub.logs_ready.send_replace(true);
+    let now = std::time::Duration::from_nanos(hub.clock_now());
+    assert_eq!(
+        hub.next_evict_deadline(),
+        Some(now),
+        "untried startup-stale session must schedule immediate eviction at now"
+    );
+    let held = hub.session_get("stale-0").unwrap();
+    assert_eq!(hub.evict_idle_chats(), 0, "held handle keeps stale-0");
+    assert_eq!(
+        hub.next_evict_deadline(),
+        Some(now + after),
+        "tried startup-stale session must back off by after instead of spinning"
+    );
+    // Reset tried mark and verify unheld stale-0 evicts immediately while fresh/touched stay.
+    held.evict_tried_at.store(0, Ordering::Relaxed);
+    drop(held);
+    assert_eq!(hub.next_evict_deadline(), Some(now));
+    assert_eq!(hub.kept_for_test("stale-0"), None);
+    assert_eq!(hub.kept_for_test("stale-touched"), Some("recently active"));
+    assert_eq!(hub.kept_for_test("fresh-0"), Some("recently active"));
+    assert_eq!(hub.evict_idle_chats(), 1);
+    assert!(!in_map(&hub, "stale-0"));
+    assert!(in_map(&hub, "stale-touched"));
+    assert!(in_map(&hub, "fresh-0"));
+}
+
+#[tokio::test]
+async fn startup_stale_non_evictable_session_does_not_spin_reaper_deadline() {
+    let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+    let clock = crate::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    let after = std::time::Duration::from_secs(DEFAULT_EVICT_IDLE_SECS);
+    hub.evicted.set_after(Some(after));
+
+    let old_updated =
+        crate::store::now_ms().saturating_sub(DEFAULT_EVICT_IDLE_SECS * 1000 + 60_000);
+    let mut watched = meta("stale-watched", "stale-watched", old_updated);
+    watched.status = SessionStatus::Idle;
+    watched.watching = Some(
+        serde_json::from_value(json!({
+            "family": "claude",
+            "file": "/tmp/nonexistent-stale-watch.jsonl",
+            "offset": 0
+        }))
+        .unwrap(),
+    );
+    hub.store.save(&watched).unwrap();
+    hub.install_stored_session(watched, true, false, true);
+    hub.warm_list_order_for_test();
+
+    clock.advance(std::time::Duration::from_secs(5));
+    let now = std::time::Duration::from_nanos(hub.clock_now());
+    assert_eq!(hub.kept_for_test("stale-watched"), Some("watching"));
+    assert_eq!(
+        hub.next_evict_deadline(),
+        Some(now + after),
+        "non-evictable startup-stale session must not return now and spin idle-reaper"
+    );
+}
+
+#[tokio::test]
+async fn cold_boot_with_zero_live_children_spawns_idle_reaper_and_evicts_startup_stale_chats() {
+    let hub = Hub::new_loading_with_wireguard(
+        Config::default(),
+        Box::new(crate::store::MemoryStore::default()),
+        Mailbox::memory(),
+        None,
+    );
+    let after = std::time::Duration::from_secs(DEFAULT_EVICT_IDLE_SECS);
+    hub.evicted.set_after(Some(after));
+
+    let old_updated =
+        crate::store::now_ms().saturating_sub(DEFAULT_EVICT_IDLE_SECS * 1000 + 60_000);
+    let stale = meta("cold-stale", "cold-stale", old_updated);
+    hub.store.save(&stale).unwrap();
+    hub.install_stored_session(stale, true, false, true);
+
+    assert!(!hub.idle_reaper.load(Ordering::SeqCst), "cold boot starts with no idle-reaper task");
+    hub.load_logs_async().await;
+    assert!(
+        hub.idle_reaper.load(Ordering::SeqCst),
+        "load_logs must spawn idle-reaper on cold boot"
+    );
+
+    // Wait briefly for the newly spawned idle-reaper to evict the startup-stale session.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while in_map(&hub, "cold-stale") && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(
+        !in_map(&hub, "cold-stale"),
+        "cold-boot idle-reaper must evict startup-stale chat without waiting 600s"
+    );
+    assert!(hub.evicted.contains("cold-stale"));
+    hub.shutdown_all().await;
+}

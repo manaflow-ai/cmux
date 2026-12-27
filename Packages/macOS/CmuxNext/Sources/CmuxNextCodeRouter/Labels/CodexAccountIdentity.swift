@@ -42,12 +42,47 @@ struct CodexAccountIdentity: Equatable, CustomStringConvertible, CustomDebugStri
     /// `tokens.account_id` for the workspace. Two different values for one
     /// id count as missing (the server refuses such a credential).
     init(idToken: JWTClaims?, accessToken: JWTClaims?, accountIDField: String?) {
-        let claims = [idToken, accessToken].compactMap { $0 }
-        let workspaces = Set(claims.flatMap { $0.strings(named: "chatgpt_account_id") })
-        var users = Set(claims.flatMap { $0.strings(named: "chatgpt_user_id") })
-        if users.isEmpty, let legacy = idToken?.openAIAuthString("user_id") { users.insert(legacy) }
-        let workspace = workspaces.count == 1 ? workspaces.first : (workspaces.isEmpty ? accountIDField : nil)
-        self.init(workspaceID: workspace, userID: users.count == 1 ? users.first : nil)
+        enum Candidate {
+            case empty
+            case single(String)
+            case conflict
+
+            mutating func record(_ value: String?) {
+                guard let value, !value.isEmpty else { return }
+                switch self {
+                case .empty: self = .single(value)
+                case .single(let existing): if existing != value { self = .conflict }
+                case .conflict: break
+                }
+            }
+        }
+        var workspaceCandidate = Candidate.empty
+        var userCandidate = Candidate.empty
+        if let idToken {
+            workspaceCandidate.record(idToken.values["chatgpt_account_id"] as? String)
+            workspaceCandidate.record(idToken.openAIAuthString("chatgpt_account_id"))
+            userCandidate.record(idToken.values["chatgpt_user_id"] as? String)
+            userCandidate.record(idToken.openAIAuthString("chatgpt_user_id"))
+        }
+        if let accessToken {
+            workspaceCandidate.record(accessToken.values["chatgpt_account_id"] as? String)
+            workspaceCandidate.record(accessToken.openAIAuthString("chatgpt_account_id"))
+            userCandidate.record(accessToken.values["chatgpt_user_id"] as? String)
+            userCandidate.record(accessToken.openAIAuthString("chatgpt_user_id"))
+        }
+        if case .empty = userCandidate, let legacy = idToken?.openAIAuthString("user_id") {
+            userCandidate.record(legacy)
+        }
+        let workspace: String? = switch workspaceCandidate {
+        case .single(let value): value
+        case .empty: accountIDField
+        case .conflict: nil
+        }
+        let user: String? = switch userCandidate {
+        case .single(let value): value
+        case .empty, .conflict: nil
+        }
+        self.init(workspaceID: workspace, userID: user)
     }
 
     /// Why a handle is not the stable workspace + user form. Never a value.
@@ -95,12 +130,12 @@ struct CodexAccountIdentity: Equatable, CustomStringConvertible, CustomDebugStri
     }
 
     private static func clean(_ value: String?) -> String? {
-        value?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        CodeRouterUTF8Scanner().trimmedNonEmpty(value)
     }
 
     /// `%` and `:` are escaped, so an id can never shift the string's fields.
     private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: ":", with: "%3A")
+        CodeRouterUTF8Scanner().escapeCodexIdentityField(value)
     }
 }
 

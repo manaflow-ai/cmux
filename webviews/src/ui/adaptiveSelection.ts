@@ -7,6 +7,7 @@
 // Cost: one read per selection change, coalesced to a frame: the computed styles of the two ends'
 // ancestors, never the page. The property changes only when the fill does, so a drag across one
 // surface restyles nothing.
+import { getMediaQuery } from "./mediaQuery";
 import {
   fitHighlightOn,
   highlightCss,
@@ -79,5 +80,5 @@ export function installAdaptiveSelection(doc: Document = document): void {
     if (!frame) frame = view.requestAnimationFrame(run);
   };
   view.addEventListener("cmux-theme", schedule);
-  view.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", schedule);
+  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", schedule);
 }

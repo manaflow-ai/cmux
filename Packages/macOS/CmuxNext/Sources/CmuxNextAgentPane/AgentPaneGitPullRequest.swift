@@ -1,51 +1,7 @@
-import Foundation
+public import CmuxNextAgentGit
+public import Foundation
 
-/// The Changes view's Create PR (cx-tcwj, Codex desktop's): `git.pullRequest` with `{cwd}`. The
-/// App opens the pull request of the chat's checked-out branch with the GitHub CLI: the open one
-/// when the branch has one, else `gh pr create --web` (only when gh says the branch has none: a
-/// failed lookup opens nothing). With no `gh` here, the lookups go through acpmux (the cmux GitHub
-/// App, AgentPaneGitBranchPullRequest.swift) and the browser opens the same compare form. It answers the compare-form URL that gh opened. Before asking
-/// `gh`, it asks the session host's Rust `git.push` mutation to push the branch and set its
-/// upstream when needed; that mutation never force-pushes and reports actionable remote errors.
-/// It needs a real click or key in the pane, a chat on this
-/// Mac and `cwd` inside the pane's folders; gh never prompts, and each step has a deadline. A
-/// worktree chat's branch targets the branch it was made from (cx-lyqio.6), not the default.
-public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
-    /// The chat's folder, absolute.
-    public let cwd: String
-    /// `{action: "threads"}`: read the pull request's review threads instead (cx-ncc.77.2,
-    /// AgentPaneGitReviewThreads.swift); a read needs no click.
-    public let readsThreads: Bool
-    /// `{action: "merge", number, url}`: merge that pull request, the one the page showed
-    /// (cx-ncc.77.4, AgentPaneGitMerge.swift).
-    public let merges: Int?
-    public let mergeURL: String?
-
-    public init?(params: [String: Any]?) {
-        guard let cwd = params?["cwd"] as? String, cwd.hasPrefix("/"), !cwd.contains("\0") else { return nil }
-        self.cwd = cwd
-        readsThreads = params?["action"] as? String == "threads"
-        if params?["action"] as? String == "merge" {
-            guard let number = params?["number"] as? Int, number > 0, let url = params?["url"] as? String,
-                  Self.isPullRequestURL(url) else { return nil }
-            merges = number
-            mergeURL = url
-        } else {
-            merges = nil
-            mergeURL = nil
-        }
-    }
-
-    /// The pull request the run opened (or the threads it read), or why it did not.
-    public enum Outcome: Equatable, Sendable {
-        case opened(url: String, number: Int?)
-        /// `gh pr create --web` opened the compare form itself; no second browser open is needed.
-        case formOpened(url: String)
-        case threads(url: String?, number: Int?, [AgentPaneGitReviewThread])
-        case merged(url: String, number: Int, queued: Bool)
-        case refused(String)
-    }
-
+nonisolated extension AgentPaneGitPullRequest {
     static let localTimeout: Duration = .seconds(20)
     static let networkTimeout: Duration = .seconds(60)
 
@@ -192,11 +148,6 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
         text.contains("gh auth login") || text.contains("not logged into any GitHub hosts")
     }
 
-    /// An https address, the only kind the page links.
-    static func isPullRequestURL(_ text: String) -> Bool {
-        text.hasPrefix("https://") && !text.contains(where: \.isWhitespace)
-    }
-
     /// `gh` in the login shell's PATH, the App's PATH or the user's usual install folders.
     static func gitHubCLI(_ app: [String: String] = ProcessInfo.processInfo.environment,
                           loginPath: String? = AgentPaneGitProcess.rememberedLoginPath()) -> String? {
@@ -204,20 +155,20 @@ public nonisolated struct AgentPaneGitPullRequest: Equatable, Sendable {
     }
 }
 
-extension AgentPaneGitPullRequest {
+nonisolated extension AgentPaneGitPullRequest {
     /// `gh` is installed but has no GitHub login.
-    nonisolated static var gitHubSignedOutMessage: String {
+    static var gitHubSignedOutMessage: String {
         String(localized: "agentPane.error.gitGitHubSignedOut",
                defaultValue: "Sign in to GitHub: run gh auth login in a terminal, then try again.", bundle: .localizedModule)
     }
 
     /// The repository has no branch checked out.
-    nonisolated static var detachedMessage: String {
+    static var detachedMessage: String {
         String(localized: "agentPane.error.gitDetached", defaultValue: "Check out a branch to open a pull request.", bundle: .localizedModule)
     }
 
     /// The Create PR caller did not provide the session-host push wire.
-    nonisolated static var pushUnavailableMessage: String {
+    static var pushUnavailableMessage: String {
         // retry-prompt-ok: pushing a branch is a side effect the person started
         String(localized: "agentPane.error.gitPushUnavailable",
                defaultValue: "The branch could not be pushed; reconnect the chat and try again.", bundle: .localizedModule)
@@ -226,7 +177,7 @@ extension AgentPaneGitPullRequest {
     /// The Rust push mutation carries its machine reason and an actionable
     /// message in `details.extra.message`. Keep that message as the inline
     /// Create PR error instead of hiding it behind the generic git text.
-    nonisolated static func pushMessage(_ failure: AgentPaneGitFailure) -> String {
+    static func pushMessage(_ failure: AgentPaneGitFailure) -> String {
         guard let data = failure.details,
               let details = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let extra = details["extra"] as? [String: Any],
@@ -236,13 +187,13 @@ extension AgentPaneGitPullRequest {
         return message
     }
 
-    nonisolated static var sessionRepositoryMessage: String {
+    static var sessionRepositoryMessage: String {
         // retry-prompt-ok: opening a pull request is a side effect the person started
         "The pull request folder is not this chat's repository. Refresh the chat and try again."
     }
 
     /// `git.pullRequest` arrived without a real click or key press in the pane.
-    nonisolated static var needsGestureMessage: String {
+    static var needsGestureMessage: String {
         String(localized: "agentPane.error.gitPullRequestGesture",
                defaultValue: "Opening a pull request needs a click or key press in the pane.", bundle: .localizedModule)
     }
@@ -312,7 +263,7 @@ extension AgentPaneGitPullRequest {
     }
 
     /// `git.pullRequest` whose params break its contract.
-    nonisolated static var invalidMessage: String {
+    static var invalidMessage: String {
         String(localized: "agentPane.error.gitPullRequestInvalid", defaultValue: "The app refused to open that pull request.",
                bundle: .localizedModule)
     }

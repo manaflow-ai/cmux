@@ -1,5 +1,5 @@
+import CmuxNextCompat
 import AppKit
-import CmuxNextAgentPane
 public import CmuxNextSettings
 import Foundation
 
@@ -57,11 +57,7 @@ nonisolated struct DiffFileOpenRequest: Equatable, Sendable {
     /// git's own folder: not empty, not absolute or `~`, no empty, `.`, `..` or `.git` part, no NUL.
     /// The diff never lists a file under `.git`, so no click needs one (its hooks and config stay out).
     static func isRepositoryPath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.utf8.count <= maximumPathBytes, !path.hasPrefix("/"), !path.hasPrefix("~"),
-              !path.contains("\u{0}") else { return false }
-        return !path.split(separator: "/", omittingEmptySubsequences: false).contains {
-            $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git"
-        }
+        DiffPathValidator().isRepositoryPath(path, maximumBytes: maximumPathBytes, rejectTildeAndDotGit: true)
     }
 }
 
@@ -135,7 +131,7 @@ extension DiffPageProvider {
         guard DiffFileOpenRequest.isRepositoryPath(path), repository.hasPrefix("/") else { return nil }
         let root = URL(fileURLWithPath: repository, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        guard let file = AgentPaneFileOpen.resolve(root.appending(path: path).path), file.path.hasPrefix(prefix),
+        guard let file = resolveDiffRegularFile(root.appending(path: path).path), file.path.hasPrefix(prefix),
               // A link inside the repository may still point into git's own folder.
               DiffFileOpenRequest.isRepositoryPath(String(file.path.dropFirst(prefix.count))) else { return nil }
         return file
@@ -157,4 +153,15 @@ extension DiffPageProvider {
             }
         })
     }
+}
+
+/// Resolves `path` to an existing regular file (not a directory or package) after following symlinks.
+private nonisolated func resolveDiffRegularFile(_ path: String, fileManager: FileManager = .default) -> URL? {
+    guard path.hasPrefix("/"), !path.contains("\u{0}") else { return nil }
+    let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+    var isDirectory: ObjCBool = false
+    guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+          let values = try? url.blockingResourceValues(forKeys: [.isRegularFileKey, .isPackageKey]),
+          values.isRegularFile == true, values.isPackage != true else { return nil }
+    return url
 }

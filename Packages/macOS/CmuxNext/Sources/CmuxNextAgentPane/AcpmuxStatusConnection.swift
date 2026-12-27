@@ -259,24 +259,47 @@ public actor AcpmuxStatusSession {
 }
 
 nonisolated extension AcpmuxStatusClient {
+    /// `_acpmux/status` (`omitPeers: true`) over `pool` when present, else one-shot ``status(socketPath:deadline:)``.
+    static func status(socketPath: String, pool: AcpmuxStatusPool?, deadline: Duration) async throws -> AcpmuxStatus {
+        guard let pool else { return try await status(socketPath: socketPath, deadline: deadline) }
+        return AcpmuxStatus(try await pool.call(socketPath: socketPath, method: "_acpmux/status",
+                                                params: ["omitPeers": true], deadline: deadline))
+    }
+
     /// Builds a `_acpmux/web_modes` reader backed by an owned ``AcpmuxStatusPool`` so repeated
     /// mode queries on a transport reuse one initialized Unix socket without any global singleton.
+    static func webModes(socketPath: String, pool: AcpmuxStatusPool,
+                         sessionId: String?, configId: String?, value: String?) async -> AcpmuxWebModes? {
+        var params: [String: any Sendable] = [:]
+        if let sessionId { params["sessionId"] = sessionId }
+        if let configId { params["configId"] = configId }
+        if let value { params["value"] = value }
+        guard let result = try? await pool.call(socketPath: socketPath, method: "_acpmux/web_modes",
+                                                params: params, deadline: AcpmuxEnvironment.answerDeadline),
+              let fields = result["modeFields"] as? [String],
+              let free = result["freeConfigIds"] as? [String] else { return nil }
+        return AcpmuxWebModes(modeFields: Set(fields), freeConfigIds: Set(free),
+                              asks: (result["session"] as? [String: Any])?["asks"] as? Bool)
+    }
+
     static func webModesReader(
-        socketPath: @escaping @MainActor () -> String?
+        socketPath: @escaping @MainActor () -> String?,
+        hostReader: @escaping @MainActor () -> (@Sendable (String?, String?, String?) async -> AcpmuxWebModes?)? = { nil }
     ) -> @MainActor (_ sessionId: String?, _ configId: String?, _ value: String?) async -> AcpmuxWebModes? {
-        let pool = AcpmuxStatusPool()
+        let fallback = AcpmuxStatusPool()
         return { sessionId, configId, value in
+            if let reader = hostReader() {
+                return await reader(sessionId, configId, value)
+            }
             guard let path = socketPath() else { return nil }
-            var params: [String: any Sendable] = [:]
-            if let sessionId { params["sessionId"] = sessionId }
-            if let configId { params["configId"] = configId }
-            if let value { params["value"] = value }
-            guard let result = try? await pool.call(socketPath: path, method: "_acpmux/web_modes",
-                                                    params: params, deadline: AcpmuxEnvironment.answerDeadline),
-                  let fields = result["modeFields"] as? [String],
-                  let free = result["freeConfigIds"] as? [String] else { return nil }
-            return AcpmuxWebModes(modeFields: Set(fields), freeConfigIds: Set(free),
-                                  asks: (result["session"] as? [String: Any])?["asks"] as? Bool)
+            return await webModes(socketPath: path, pool: fallback, sessionId: sessionId, configId: configId, value: value)
+        }
+    }
+
+    static func hostWebModesReader(socketPath: String?, pool: AcpmuxStatusPool) -> (@Sendable (String?, String?, String?) async -> AcpmuxWebModes?)? {
+        guard let socketPath else { return nil }
+        return { sessionId, configId, value in
+            await webModes(socketPath: socketPath, pool: pool, sessionId: sessionId, configId: configId, value: value)
         }
     }
 }

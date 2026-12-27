@@ -1,8 +1,7 @@
 package import CmuxNextCloud
 import CmuxNextCompat
 package import CmuxNextDaemon
-package import CmuxNextPages
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import Foundation
 import Observation
 
@@ -34,15 +33,15 @@ package final class CloudPageProvider: PageProvider {
     private let op: CloudAppOp
     private let signIn: @MainActor () async -> Bool
     private let signOut: @MainActor () async -> Void
-    private var watchers: [UUID: @MainActor (CmuxNextSettings.JSONValue) -> Void] = [:]
+    private var watchers: [UUID: @MainActor (CmuxNextPageContract.JSONValue) -> Void] = [:]
     /// The app's account as the page's auth stream sends it; observed while a page watches it.
-    package typealias Account = @MainActor () -> CmuxNextSettings.JSONValue
+    package typealias Account = @MainActor () -> CmuxNextPageContract.JSONValue
     private let account: Account?
-    private var accountWatchers: [UUID: @MainActor (CmuxNextSettings.JSONValue) -> Void] = [:]
+    private var accountWatchers: [UUID: @MainActor (CmuxNextPageContract.JSONValue) -> Void] = [:]
     private var observingAccount = false
     /// The armed tracking of the account: one at a time, cancelled when the provider is released.
     private var accountTracking: CancellableTracking.Held?
-    private var lastAccount: CmuxNextSettings.JSONValue?
+    private var lastAccount: CmuxNextPageContract.JSONValue?
 
     /// - Parameters:
     ///   - op: Runs one Cloud app server op (the app passes ``CloudAppLinks/ops(local:)``; tests a fake).
@@ -62,8 +61,8 @@ package final class CloudPageProvider: PageProvider {
 
     /// The account value the auth stream sends: whether it is signed in, the user, the team and, signed out, the line under
     /// the page's Sign In. The user is in it so a switch between two signed-in accounts with no team is a change too.
-    package static func accountValue(signedIn: Bool, user: String?, team: String?, signInBackend: String? = nil) -> CmuxNextSettings.JSONValue {
-        let text: (String?) -> CmuxNextSettings.JSONValue = { value in signedIn ? value.map { .string($0) } ?? .null : .null }
+    package static func accountValue(signedIn: Bool, user: String?, team: String?, signInBackend: String? = nil) -> CmuxNextPageContract.JSONValue {
+        let text: (String?) -> CmuxNextPageContract.JSONValue = { value in signedIn ? value.map { .string($0) } ?? .null : .null }
         return ["signedIn": .bool(signedIn), "user": text(user), "team": text(team), "signInBackend": signedIn ? .null : signInBackend.map { .string($0) } ?? .null]
     }
 
@@ -75,7 +74,7 @@ package final class CloudPageProvider: PageProvider {
     /// Live watch streams (one per Cloud page that loaded its list).
     package var watcherCount: Int { watchers.count }
 
-    package func call(_ name: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
+    package func call(_ name: String, params: CmuxNextPageContract.JSONValue, context: PageCallContext) async throws -> CmuxNextPageContract.JSONValue {
         guard name.hasPrefix(Self.prefix) else { throw PageError.unknownOp(name) }
         switch name {
         case "cmux.cloud.auth.sign_in":
@@ -96,8 +95,8 @@ package final class CloudPageProvider: PageProvider {
         return answer
     }
 
-    package func subscribe(_ stream: String, filter: CmuxNextSettings.JSONValue, context: PageCallContext,
-                   onEvent: @escaping @MainActor (CmuxNextSettings.JSONValue) -> Void) async throws -> PageSubscription {
+    package func subscribe(_ stream: String, filter: CmuxNextPageContract.JSONValue, context: PageCallContext,
+                   onEvent: @escaping @MainActor (CmuxNextPageContract.JSONValue) -> Void) async throws -> PageSubscription {
         if stream == Self.authStream, account != nil { return watchAccount(onEvent) }
         guard stream == Self.watchStream else { throw PageError.unknownOp(stream) }
         // The read names where the projection stands; a server that cannot answer fails the stream.
@@ -108,7 +107,7 @@ package final class CloudPageProvider: PageProvider {
     }
 
     /// Sends the current account now (the router holds it until the subscribe reply), then each change.
-    private func watchAccount(_ onEvent: @escaping @MainActor (CmuxNextSettings.JSONValue) -> Void) -> PageSubscription {
+    private func watchAccount(_ onEvent: @escaping @MainActor (CmuxNextPageContract.JSONValue) -> Void) -> PageSubscription {
         let id = UUID()
         accountWatchers[id] = onEvent
         if !observingAccount { observeAccount() }
@@ -140,8 +139,8 @@ package final class CloudPageProvider: PageProvider {
         watchers[id] = nil
     }
 
-    private func run(_ server: String, args: CmuxNextSettings.JSONValue, key: String?,
-                     context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
+    private func run(_ server: String, args: CmuxNextPageContract.JSONValue, key: String?,
+                     context: PageCallContext) async throws -> CmuxNextPageContract.JSONValue {
         let origin: AppsRunRequest.Origin = context.isConfirmedUser ? .user : .script
         do {
             return Self.pageJSON(try await op(server, daemonJSON(args), key, origin))
@@ -159,7 +158,7 @@ package final class CloudPageProvider: PageProvider {
     static let linkDownCodes: Set<String> = ["cmux.cloud.relay_unavailable", "provider.unavailable", "unavailable"]
 
     /// The watch events of one op's answer.
-    private func announce(_ server: String, args: [String: CmuxNextSettings.JSONValue], answer: CmuxNextSettings.JSONValue,
+    private func announce(_ server: String, args: [String: CmuxNextPageContract.JSONValue], answer: CmuxNextPageContract.JSONValue,
                           context: PageCallContext) async {
         guard !watchers.isEmpty else { return }
         if server == "cloud.machine.delete", answer["deleted"]?.boolValue == true, let id = args["machine"]?.stringValue {
@@ -171,13 +170,13 @@ package final class CloudPageProvider: PageProvider {
         }
     }
 
-    private func emit(_ event: CmuxNextSettings.JSONValue) {
+    private func emit(_ event: CmuxNextPageContract.JSONValue) {
         for watcher in watchers.values { watcher(event) }
     }
 
     /// The daemon's JSON as the page's (the two modules each define the same shape); also
     /// `cmux cloud open-browser`'s route for ``BrowserTabOpen``.
-    nonisolated package static func pageJSON(_ value: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue {
+    nonisolated package static func pageJSON(_ value: CmuxNextDaemon.JSONValue) -> CmuxNextPageContract.JSONValue {
         switch value {
         case .null: .null
         case .bool(let flag): .bool(flag)
@@ -190,7 +189,7 @@ package final class CloudPageProvider: PageProvider {
 }
 
 /// The page's JSON as the daemon's.
-private func daemonJSON(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue {
+private func daemonJSON(_ value: CmuxNextPageContract.JSONValue) -> CmuxNextDaemon.JSONValue {
     switch value {
     case .null: .null
     case .bool(let flag): .bool(flag)

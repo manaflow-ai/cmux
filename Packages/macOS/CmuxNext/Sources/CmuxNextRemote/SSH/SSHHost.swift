@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -67,7 +68,7 @@ public struct SSHHost: Hashable, Sendable {
     /// route, session and state directory, never `local` or a Cloud `vm-…` id.
     public var machineID: String {
         let key = ([destination.route, session, remoteStateDir ?? ""] + (remoteMuxSocket.map { [$0] } ?? [])).joined(separator: "\n")
-        let digest = SHA256.hash(data: Data(key.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(key.utf8)).prefix(6))
         return Self.machineIDPrefix + digest
     }
 

@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 public import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
@@ -96,16 +96,7 @@ public nonisolated struct CommentedTerminal: Sendable, Equatable {
     /// The thread's block in the prompt the chat gets: the selection as a Markdown block quote
     /// headed by the terminal, then the comment.
     public func prompt(quote: String, message: String) -> String {
-        var heading = "Terminal"
-        if let title, !title.isEmpty { heading += " · " + title }
-        if let cwd, !cwd.isEmpty { heading += " (`\(cwd)`)" }
-        var body = quote
-        while body.hasSuffix("\n") || body.hasSuffix("\r") { body.removeLast() }
-        let lines = body.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }
-        var out = (["> **\(heading)**"] + lines).joined(separator: "\n")
-        let note = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !note.isEmpty { out += "\n\n" + note }
-        return out
+        DiffCommentFormatter().formatTerminalPrompt(title: title, cwd: cwd, quote: quote, message: message)
     }
 }
 

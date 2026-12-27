@@ -28,7 +28,7 @@ import {
 } from "./artifactSandbox";
 import { useArtifactCoversPane } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
-import { copyText } from "./clipboard";
+import { copyTextResult } from "./clipboard";
 import { COPIED_MS } from "./copyButtonModel";
 import { CodeBlock } from "./CodeBlock";
 import { languageLabel } from "./codeBlockModel";
@@ -61,6 +61,31 @@ export type SaveDocument = (
   suggestedName: string,
   kind: ArtifactKind,
 ) => Promise<"saved" | "cancelled" | "unavailable">;
+
+function runCopyArtifact(code: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copyTextResult(code)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+async function runSaveArtifact(
+  onSave: SaveDocument,
+  artifact: Artifact,
+  jsx: boolean,
+): Promise<"saved" | "cancelled" | "unavailable"> {
+  try {
+    // JSX saves as a standalone offline HTML document; Copy keeps its original source.
+    const text = jsx
+      ? galleryArtifactDocument((await import("./artifactJsx")).jsxDocument(artifact.code), renderFrameCSS())
+      : artifact.code;
+    return await onSave(text, artifactFileName(artifact), artifact.kind);
+  } catch {
+    // A host that failed to save is as good as none: copy the document instead.
+    return "unavailable";
+  }
+}
 
 export function ArtifactPanel({
   artifact: opened,
@@ -116,30 +141,96 @@ export function ArtifactPanel({
   const [tab, setTab] = useState<"preview" | "code">(previews ? "preview" : "code");
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const mounted = useRef(true);
+  const copyGeneration = useRef(0);
+  const saveGeneration = useRef(0);
+  const savingRef = useRef(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const step = (to: number) => {
+    copyGeneration.current += 1;
+    saveGeneration.current += 1;
+    savingRef.current = false;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
     heldChoice.current = list[to]!;
     setShown(list[to]!.code);
     setCopied(false);
     setSaved(false);
   };
-  const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      copyGeneration.current += 1;
+      savingRef.current = false;
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
     };
   }, []);
+  useEffect(() => {
+    copyGeneration.current += 1;
+    saveGeneration.current += 1;
+    savingRef.current = false;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
+    setCopied(false);
+    setSaved(false);
+  }, [artifact.code]);
   // "Copied" and "Saved" are a moment's confirmation, then the buttons return to Copy / Save.
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  useEffect(() => {
-    if (!saved) return;
-    const timer = window.setTimeout(() => setSaved(false), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [saved]);
+  const startCopy = (code: string) => {
+    const id = ++copyGeneration.current;
+    void runCopyArtifact(code).then((ok) => {
+      if (!mounted.current || copyGeneration.current !== id) return;
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+      if (!ok) {
+        setCopied(false);
+        return;
+      }
+      setCopied(true);
+      const handle = setTimeout(() => {
+        if (copyTimer.current !== handle) return;
+        copyTimer.current = undefined;
+        if (mounted.current) setCopied(false);
+      }, 1500);
+      copyTimer.current = handle;
+    });
+  };
+  const startSave = () => {
+    if (!onSave || savingRef.current) return;
+    savingRef.current = true;
+    const id = ++saveGeneration.current;
+    const code = artifact.code;
+    void runSaveArtifact(onSave, artifact, jsx).then((outcome) => {
+      if (saveGeneration.current !== id) return;
+      savingRef.current = false;
+      if (!mounted.current) {
+        if (outcome === "unavailable") void runCopyArtifact(code);
+        return;
+      }
+      clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
+      if (outcome === "saved") {
+        setSaved(true);
+        const handle = setTimeout(() => {
+          if (saveTimer.current !== handle) return;
+          saveTimer.current = undefined;
+          if (mounted.current) setSaved(false);
+        }, COPIED_MS);
+        saveTimer.current = handle;
+      } else {
+        setSaved(false);
+      }
+      if (outcome === "unavailable") startCopy(code);
+    });
+  };
   // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
   // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
   useSplitOpenResize("side panel");
@@ -186,7 +277,15 @@ export function ArtifactPanel({
       // ui-allow: Escape closes the panel from anywhere inside it
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         onClose();
@@ -274,7 +373,7 @@ export function ArtifactPanel({
             type="button"
             className="cv-iconbtn cv-iconbtn--compact"
             aria-label={copied ? t("turn.copied") : t("turn.copy")}
-            onClick={() => void copyText(artifact.code).then(() => setCopied(true))}
+            onClick={() => startCopy(artifact.code)}
           >
             <Copy size={14} />
           </button>
@@ -284,27 +383,7 @@ export function ArtifactPanel({
               className="cv-iconbtn cv-iconbtn--compact"
               aria-label={saved ? t("artifact.saved") : t("artifact.save")}
               title={saved ? t("artifact.saved") : t("artifact.save")}
-              onClick={() =>
-                void (async () => {
-                  // JSX saves as a standalone offline HTML document; Copy keeps its original source.
-                  const text = jsx
-                    ? galleryArtifactDocument(
-                        (await import("./artifactJsx")).jsxDocument(artifact.code),
-                        renderFrameCSS(),
-                      )
-                    : artifact.code;
-                  return onSave(text, artifactFileName(artifact), artifact.kind);
-                })()
-                  // A host that failed to save is as good as none: copy the document instead.
-                  .catch(() => "unavailable" as const)
-                  .then((outcome) => {
-                    if (mounted.current) setSaved(outcome === "saved");
-                    if (outcome === "unavailable")
-                      void copyText(artifact.code).then(() => {
-                        if (mounted.current) setCopied(true);
-                      });
-                  })
-              }
+              onClick={startSave}
             >
               {saved ? <Check size={14} /> : <SaveTray size={14} />}
             </button>

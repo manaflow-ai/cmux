@@ -33,6 +33,8 @@ const MAX_RECYCLED_CAP: usize = 4096;
 pub(crate) const LATEST_SOFT_CAP: usize = 8_192;
 /// Hard ceiling for [`LatestMap`] under adversarial single-window bursts.
 pub(crate) const LATEST_HARD_CAP: usize = 65_536;
+/// Target size after a hard-cap batch eviction (25% headroom -> O(1) amortized work per insert).
+pub(crate) const LATEST_HARD_TARGET: usize = LATEST_HARD_CAP - LATEST_HARD_CAP / 4;
 /// Retention horizon for inactive class-1 keys before eviction.
 pub(crate) const LATEST_TTL: Duration = Duration::from_secs(60);
 
@@ -332,7 +334,7 @@ impl LatestMap {
         });
         self.next_prune = Some(now + LATEST_TTL / 2);
         if self.entries.len() > LATEST_HARD_CAP {
-            let excess = self.entries.len() - LATEST_HARD_CAP;
+            let excess = self.entries.len() - LATEST_HARD_TARGET;
             let mut evictable: Vec<(Instant, u32)> = self
                 .entries
                 .iter()

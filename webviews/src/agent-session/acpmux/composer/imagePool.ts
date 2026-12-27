@@ -277,5 +277,10 @@ export function keepThumb(id: string, thumb: Thumb) {
 }
 
 export function keptThumb(id: string): Thumb | undefined {
-  return thumbs.get(id);
+  const hit = thumbs.get(id);
+  if (hit) {
+    thumbs.delete(id);
+    thumbs.set(id, hit);
+  }
+  return hit;
 }

@@ -1,6 +1,21 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.tabs.switchAgentFailed": {
+      "comment": "Toast in a chat when the message that moves it to another agent's model could not be sent there. The message stays in the composer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't switch agents. Try again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Agent konnte nicht gewechselt werden. Versuche es erneut."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de changer d’agent. Réessayez."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر تبديل الوكيل. حاول مرة أخرى."}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo cambiar de agente. Inténtalo de nuevo."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法切換代理程式。請再試一次。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法切换智能体。请重试。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "에이전트를 전환할 수 없습니다. 다시 시도하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "エージェントを切り替えられませんでした。もう一度お試しください。"}}
+      }
+    },
     "mobile.workspaces.done": {
       "comment": "Workspace status for a completed task.",
       "extractionState": "manual",

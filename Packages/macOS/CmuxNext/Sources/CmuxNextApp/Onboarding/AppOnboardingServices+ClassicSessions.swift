@@ -375,7 +375,7 @@ extension AppOnboardingServices {
             if let session = store.registryID, store.servesStateResources, case let group = saved.groupID.flatMap({ groups[$0] }), case let index = group.flatMap({ store.personal.index(afterLastMemberOf: $0, moving: key.rawValue, session: session) }) {
                 try await connection.state.placePersonalWorkspace(session: session, key: key, resource: store.personalStateID(session: session, key: key), group: group.map { .set($0) } ?? .clear, index: index)
                 await local.appliedThroughReply(on: connection, after: "classic group") // the next member's index reads this row (#28425); a loose one always leaves its create's group (#37161): the store can trail that row
-                if index == nil, let row = store.workspace(id: id) { await services.sidebarDoc.placeLast(row, session: session) } // loose, or its group's first
+                if index == nil, group != nil || !saved.pinned, let row = store.workspace(id: id) { await services.sidebarDoc.placeLast(row, in: group, session: session) } // loose, or its group's first; a loose pinned one is in Pinned
             }
         } catch {
             services.daemon.logger.error("classic workspace look not kept: \(String(describing: error), privacy: .public)")

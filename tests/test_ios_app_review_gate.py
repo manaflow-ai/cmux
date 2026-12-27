@@ -2141,6 +2141,157 @@ class DevicePlanTests(unittest.TestCase):
             self.assertEqual((proc.returncode, proc.stdout.strip()), (0, udid), proc.stderr)
 
     @_fork_case("DevicePlanTests")
+    def test_picker_reuses_same_run_simulator_instead_of_creating_duplicates(self) -> None:
+        bin_dir = self.root / "bin-reuse"
+        bin_dir.mkdir(exist_ok=True)
+        xcrun = bin_dir / "xcrun"
+        xcrun.write_text('''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] == ["simctl", "create"]:
+    open(os.environ["FAKE_SIM_CREATES"], "a").write(" ".join(args) + chr(10))
+    print("CREATED-UDID")
+    sys.exit(0)
+types = [{"name": "iPhone 17 Pro Max", "identifier": "t.iphone"}]
+runtime = {"identifier": "r.ios26", "platform": "iOS", "version": "26.0", "isAvailable": True,
+           "supportedDeviceTypes": [{"identifier": "t.iphone"}]}
+what = args[2]
+if what == "runtimes":
+    print(json.dumps({"runtimes": [runtime]}))
+elif what == "devices":
+    print(json.dumps({"devices": {"r.ios26": [
+        {"name": "cmux review gate 424242 iPhone 17 Pro Max", "udid": "U-RUN-SIM", "isAvailable": True}]}}))
+elif what == "devicetypes":
+    print(json.dumps({"devicetypes": types}))
+else:
+    sys.exit(2)
+''')
+        xcrun.chmod(0o755)
+        creates = self.root / "creates-reuse.log"
+        creates.write_text("")
+        base_env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_SIM_CREATES=str(creates))
+        same = subprocess.run([sys.executable, "-I", str(PICKER), "--family", "iphone", "--print-udid"],
+                              capture_output=True, text=True, env=dict(base_env, GITHUB_RUN_ID="424242"))
+        self.assertEqual((same.returncode, same.stdout.strip(), creates.read_text()), (0, "U-RUN-SIM", ""), same.stderr)
+        other = subprocess.run([sys.executable, "-I", str(PICKER), "--family", "iphone", "--print-udid"],
+                               capture_output=True, text=True, env=dict(base_env, GITHUB_RUN_ID="999999"))
+        self.assertEqual((other.returncode, other.stdout.strip()), (0, "CREATED-UDID"), other.stderr)
+        self.assertIn("cmux review gate 999999 iPhone 17 Pro Max", creates.read_text())
+
+    @_fork_case("DevicePlanTests")
+    def test_picker_cleanup_udid_deletes_only_review_gate_simulators(self) -> None:
+        bin_dir = self.root / "bin-cleanup"
+        bin_dir.mkdir(exist_ok=True)
+        xcrun = bin_dir / "xcrun"
+        xcrun.write_text('''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] in (["simctl", "shutdown"], ["simctl", "delete"]):
+    open(os.environ["FAKE_SIM_ACTIONS"], "a").write(" ".join(args) + chr(10))
+    sys.exit(0)
+if args[:3] == ["simctl", "list", "devices"]:
+    print(json.dumps({"devices": {"r.ios26": [
+        {"name": "cmux review gate 424242 iPad Air 11-inch (M3)", "udid": "U-CREATED", "state": "Booted", "isAvailable": True},
+        {"name": "iPhone 17 Pro Max", "udid": "U-STOCK", "state": "Booted", "isAvailable": True},
+    ]}}))
+    sys.exit(0)
+sys.exit(2)
+''')
+        xcrun.chmod(0o755)
+        actions = self.root / "cleanup-actions.log"
+        actions.write_text("")
+        env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_SIM_ACTIONS=str(actions))
+        p1 = subprocess.run([sys.executable, "-I", str(PICKER), "--cleanup-udid", "U-CREATED"],
+                            capture_output=True, text=True, env=env)
+        self.assertEqual(p1.returncode, 0, p1.stderr)
+        p2 = subprocess.run([sys.executable, "-I", str(PICKER), "--cleanup-udid", "U-STOCK"],
+                            capture_output=True, text=True, env=env)
+        self.assertEqual(p2.returncode, 0, p2.stderr)
+        self.assertEqual(actions.read_text().splitlines(), [
+            "simctl shutdown U-CREATED",
+            "simctl delete U-CREATED",
+            "simctl shutdown U-STOCK",
+        ])
+
+    @_fork_case("DevicePlanTests")
+    def test_picker_reap_stale_reaps_only_old_unowned_review_gate_simulators(self) -> None:
+        import importlib.util  # noqa: PLC0415
+        import unittest.mock  # noqa: PLC0415
+        spec = importlib.util.spec_from_file_location("app_review_pick_simulator_test", PICKER)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader
+        spec.loader.exec_module(mod)
+
+        now = 1_800_000_000.0
+        old_data = self.root / "old-sim/data"
+        old_data.mkdir(parents=True)
+        old_plist = old_data.parent / "device.plist"
+        old_plist.write_text("plist")
+        os.utime(old_plist, (now - 18_000, now - 18_000))
+
+        u_old_booted = "11111111-1111-1111-1111-111111111111"
+        u_old_shutdown = "22222222-2222-2222-2222-222222222222"
+        u_current_run = "33333333-3333-3333-3333-333333333333"
+        u_recent = "44444444-4444-4444-4444-444444444444"
+        u_active_xcode = "55555555-5555-5555-5555-555555555555"
+        u_stock_old = "66666666-6666-6666-6666-666666666666"
+
+        from datetime import datetime, timezone  # noqa: PLC0415
+        old_iso = datetime.fromtimestamp(now - 43_200, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        recent_iso = datetime.fromtimestamp(now - 1_800, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        fake_devices = {"devices": {"r.ios26": [
+            {"name": "cmux review gate 1001 iPad Air 11-inch (M3)", "udid": u_old_booted, "state": "Booted",
+             "isAvailable": True, "lastUsedAt": old_iso},
+            {"name": "cmux review gate 1002 iPhone 17 Pro Max", "udid": u_old_shutdown, "state": "Shutdown",
+             "isAvailable": True, "dataPath": str(old_data)},
+            {"name": "cmux review gate 2000 iPad Air 11-inch (M3)", "udid": u_current_run, "state": "Booted",
+             "isAvailable": True, "lastUsedAt": old_iso},
+            {"name": "cmux review gate 1999 iPhone 17 Pro Max", "udid": u_recent, "state": "Booted",
+             "isAvailable": True, "lastUsedAt": recent_iso},
+            {"name": "cmux review gate 1003 iPhone 17 Pro Max", "udid": u_active_xcode, "state": "Booted",
+             "isAvailable": True, "lastUsedAt": old_iso},
+            {"name": "iPhone 17 Pro Max", "udid": u_stock_old, "state": "Booted",
+             "isAvailable": True, "lastUsedAt": old_iso},
+        ]}}
+        ps_out = f"xcodebuild test-without-building -destination id={u_active_xcode},arch=arm64\n"
+        called = []
+        with unittest.mock.patch.object(mod, "simctl", return_value=fake_devices), \
+                unittest.mock.patch.object(mod, "_simctl_best_effort", side_effect=lambda *a: called.append(a)):
+            reaped = mod.reap_stale(stale_seconds=9000.0, current_run_id="2000", now=now, ps_output=ps_out)
+        self.assertEqual(reaped, [u_old_booted, u_old_shutdown])
+        self.assertEqual(called, [
+            ("shutdown", u_old_booted),
+            ("delete", u_old_booted),
+            ("shutdown", u_old_shutdown),
+            ("delete", u_old_shutdown),
+        ])
+
+    @_fork_case("DevicePlanTests")
+    def test_review_gate_and_fuj_workflows_shut_down_and_clean_up_simulators(self) -> None:
+        gate_doc = _safe_load_yaml((ROOT / ".github/workflows/ios-review-gate.yml").read_text())
+        steps = gate_doc["jobs"]["reviewer-path"]["steps"]
+        walk = next(s["run"] for s in steps if s.get("name", "").startswith("Walk the reviewer path"))
+        self.assertIn("trap cleanup_sim EXIT INT TERM", walk)
+        self.assertLess(walk.index("trap cleanup_sim EXIT INT TERM"), walk.index('xcrun simctl boot "$udid"'))
+        cleanup = next((s for s in steps if s.get("name") == "Shut down and clean up the simulator"), None)
+        self.assertIsNotNone(cleanup)
+        self.assertEqual(cleanup.get("if"), "always()")
+        self.assertIn("--cleanup-udid", cleanup["run"])
+        self.assertIn("--reap-stale", cleanup["run"])
+        self.assertIn("--reap-stale", (ROOT / "cmux-next-ios/scripts/app_review_pick_step.sh").read_text())
+
+        fuj_doc = _safe_load_yaml((ROOT / ".github/workflows/first-user-journey-ios.yml").read_text())
+        fuj_steps = fuj_doc["jobs"]["journey"]["steps"]
+        fuj_walk = next(s["run"] for s in fuj_steps if s.get("name", "").startswith("Walk the journey"))
+        self.assertIn("trap 'xcrun simctl shutdown", fuj_walk)
+        self.assertLess(fuj_walk.index("trap 'xcrun simctl shutdown"), fuj_walk.index('xcrun simctl boot "$udid"'))
+        fuj_rm = next(s for s in fuj_steps if s.get("name") == "Remove the run's simulator")
+        self.assertEqual(fuj_rm.get("if"), "always()")
+        self.assertIn('xcrun simctl shutdown "$SIM"', fuj_rm["run"])
+        self.assertIn("--cleanup-udid", fuj_rm["run"])
+
+    @_fork_case("DevicePlanTests")
     def test_a_leg_fails_loudly_when_the_image_disagrees_with_the_plan(self) -> None:
         skips_duo = {"decided": True, "xcode": "26.6", "walk": ["iphone", "ipad"], "skip": {"duo": "no Duo"}}
         proc, out, _ = self.check(False, skips_duo)

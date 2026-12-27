@@ -5,9 +5,11 @@
 // never a pop (Leo, 2026-11-07: "if we do ever encounter those situations, we want to have, like,
 // some sort of nice, comfortable transition"). A change of what the menu shows (another list, a
 // search typed) is no data change: its rows replace the old ones at once, as filtering always did.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { useEffect, useState } from "react";
 import { isAgentMotionOff } from "../shared/motion";
 import { MOTION_MS } from "../../motion/scale.generated";
+import { motionToken } from "../../ui/motion/motionTokens";
 
 /// How long a leaving row stays in the list: the menu row motion's length (`--agent-motion-move`,
 /// cmux-motion standard), read from the page when it can be.
@@ -34,16 +36,12 @@ function reducedMotion(): boolean {
   // The app's motion gate (WebTheme `data-cmux-motion`): off or reduced moves no rows.
   const gate = typeof document === "undefined" ? undefined : document.documentElement.dataset.cmuxMotion;
   if (gate === "off" || gate === "reduced") return true;
-  try {
-    return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-  } catch {
-    return false;
-  }
+  return prefersReducedMotion();
 }
 
 function leaveMs(): number {
   try {
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--agent-motion-move").trim();
+    const value = motionToken(document.documentElement, "--agent-motion-move", document);
     const number = Number.parseFloat(value);
     if (!Number.isFinite(number) || number < 0) return LEAVE_FALLBACK_MS;
     return value.endsWith("ms") ? number : value.endsWith("s") ? number * 1000 : number;
