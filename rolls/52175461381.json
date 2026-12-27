@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52175461381",
+  "recorded_at": "2026-12-27T21:53:47Z",
+  "reason": "cmux-tui 651be73d2a04 changes the image's cmux-tui (pinned b31699ebca97)",
+  "dry_run": false,
+  "cmux_tui": "651be73d2a0404a1f4502fac4bea84de47640093",
+  "fixes": [
+    {
+      "sha": "651be73d2a0404a1f4502fac4bea84de47640093",
+      "mergedAt": "2026-12-27T21:22:18Z",
+      "subject": "perf(ghostty-vt): 3.26x scroll frame build, 8.0x idle, 1.95x screen_row_text, 1.64x styled_history, terminal.rs split (Wave 84) (#90175)"
+    },
+    {
+      "sha": "893e142019b5600135d5a346230527050e26d4f3",
+      "mergedAt": "2026-12-27T21:19:32Z",
+      "subject": "Cloud client's spec: project defaults and chat secrets (#89112)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T21:53:47Z",
+    "snapshot_id": "sh-fa5453d01a9241969a357af24dbdb119",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52175461381): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f89963deafed43dd43d6426e1e80ff9b3bd47afd",
+    "image": "cloud-native-auto-651be73d-52175461381-1",
+    "revision": "ci-52175461381-1",
+    "at": "2026-12-27T21:53:47Z"
+  },
+  "rolled_back": false
+}
