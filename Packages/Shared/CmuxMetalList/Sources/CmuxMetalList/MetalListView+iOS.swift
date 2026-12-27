@@ -84,6 +84,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     private var idleTicks = 0
     private var lastTick: CFTimeInterval = 0
     public private(set) var refreshInterval: CFTimeInterval = 1.0 / 120
+    /// The display time of the last frame the link drew, kept while it idles, and whether a tick is running now: where
+    /// the next frame shows (`firstFrameTime`).
+    var lastShown: CFTimeInterval = 0
+    var ticking = false
     /// Set while this view moves the scroll view itself, so the delegate does not read it as the person's scroll.
     private var settingOffset = false
     private var accessibilityCache: [ListRowAccessibilityElement]?
@@ -182,6 +186,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     public func apply(_ snapshot: ListSnapshot, animated: Bool) {
         touch()
+        if animated { startsAtFirstFrame() }
         engine.apply(snapshot, animated: animated)
         syncScrollView()
         startLink()
@@ -193,6 +198,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     @discardableResult
     public func apply(_ edit: ListEdit, animated: Bool) -> Bool {
         touch()
+        if animated { startsAtFirstFrame() }
         guard engine.apply(edit, animated: animated) else { return false }
         syncScrollView()
         startLink()
@@ -366,6 +372,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         refreshInterval = link.targetTimestamp - link.timestamp
         let dt = lastTick > 0 ? min(0.05, link.targetTimestamp - lastTick) : refreshInterval
         lastTick = link.targetTimestamp
+        lastShown = link.targetTimestamp
+        ticking = true
+        defer { ticking = false }
         onTick?(link)
         if pressImageLayer != nil, engine.pressedID != pressImageRowID { pressImageMayGo() }
         let moving = scrollView.isTracking || scrollView.isDecelerating

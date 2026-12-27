@@ -36,6 +36,7 @@ extension WorkspacesMetalController {
         showPress(id)
         tapPress.releases = true
         tapPress.applies = applyCount
+        tapPress.foldFrames = 0
         // A deadline, not a sync: a tap whose fold never comes still lets its fill go.
         let wait = tapPress.deadline
         tapPress.task = Task(priority: .userInitiated) { @MainActor [weak self] in
@@ -46,12 +47,19 @@ extension WorkspacesMetalController {
         }
     }
 
-    /// After a frame is drawn: once that frame holds the fold (an apply made after the tap), the tap's fill is let go
-    /// and fades from the next frame, a frame after the rows began to move, as the UIKit list's header (its fill's fade
-    /// starts 14 to 25 ms after its rows move in the fold clip at 08fbbd85; the Metal fill let go before the fold's apply
-    /// and faded ahead of the rows: 0.33 faded at half the fold where the UIKit list's was 0.15).
+    /// After a frame is drawn: once the fold's second frame is drawn (the first after an apply made after the tap shows
+    /// the fold at its start, `MetalListView.firstFrameTime`), the tap's fill is let go and fades from the next frame, a
+    /// frame after the rows began to move, as the UIKit list's header (its fill's fade starts 14 to 25 ms after its rows
+    /// move in the fold clip at 08fbbd85; the Metal fill let go before the fold's apply and faded ahead of the rows: 0.33
+    /// faded at half the fold where the UIKit list's was 0.15). The second frame is asked for: a fold without motion
+    /// draws one frame.
     func releaseTapPress() {
         guard tapPress.releases, applyCount > tapPress.applies else { return }
+        tapPress.foldFrames += 1
+        guard tapPress.foldFrames >= 2 else {
+            list?.setNeedsRedraw()
+            return
+        }
         tapPress.releases = false
         clearPress()
     }
@@ -62,6 +70,8 @@ extension WorkspacesMetalController {
 struct WorkspacesMetalTapPress {
     var releases = false
     var applies = 0
+    /// Frames drawn since the fold's apply (`WorkspacesMetalController.releaseTapPress`).
+    var foldFrames = 0
     /// How long the fill waits for its fold (`WorkspacesMetalController.tapPressWait`); tests set their own.
     var deadline: Duration = WorkspacesMetalController.tapPressWait
     /// The newest deadline task: tests await it rather than sleep past it.

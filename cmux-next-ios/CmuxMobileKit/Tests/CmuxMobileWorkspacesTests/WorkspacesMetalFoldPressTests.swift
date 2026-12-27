@@ -80,7 +80,8 @@ import UIKit
         #expect(pressFill(list.engine.lastFrame.rows.first { $0.id == "group.g" }))
         #expect(list.engine.pressedID == "group.g", "held: the fold is not drawn yet")
 
-        // The fold's apply, then its first frame: the rows move and the fill is still whole.
+        // The fold's apply, then its first frame (the fold at its start) and its second (the rows move): the fill is
+        // whole in both, as the UIKit list's, whose fill fades from the frame after its rows first move.
         controller.update(model: folded(), actions: actions, animated: true, membershipKey: 0)
         controller.applyPending()
         list.setNeedsRedraw()
@@ -88,7 +89,13 @@ import UIKit
         let first = list.engine.lastFrame.rows.first { $0.id == "group.g" }
         #expect(pressFill(first), "the fill is in the fold's first frame")
         #expect(first?.overrides[WorkspacesMetalController.pressFillTag] == nil, "whole, not fading in")
-        #expect(list.engine.pressedID == nil, "let go once the fold's first frame is drawn")
+        #expect(list.engine.pressedID == "group.g", "held through the fold's first frame")
+        list.engine.advance(to: max(list.engine.now, CACurrentMediaTime()) + 1.0 / 60)
+        #expect(list.drawWithCommit(), "the fold's second frame is asked for")
+        let second = list.engine.lastFrame.rows.first { $0.id == "group.g" }
+        #expect(pressFill(second) && second?.overrides[WorkspacesMetalController.pressFillTag] == nil,
+                "whole in the fold's second frame")
+        #expect(list.engine.pressedID == nil, "let go once the fold's second frame is drawn")
 
         list.setNeedsRedraw()
         #expect(list.drawWithCommit())
