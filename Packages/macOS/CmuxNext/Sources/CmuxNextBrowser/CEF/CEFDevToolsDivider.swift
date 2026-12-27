@@ -82,7 +82,7 @@ final class CEFDevToolsDivider: NSView {
     override func viewWillMove(toSuperview newSuperview: NSView?) {
         super.viewWillMove(toSuperview: newSuperview)
         if newSuperview == nil {
-            cancelDrag()
+            endDragWithoutRestoring()
             hovered = false
         }
     }
@@ -90,7 +90,7 @@ final class CEFDevToolsDivider: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
-            cancelDrag()
+            endDragWithoutRestoring()
             hovered = false
         }
     }
@@ -132,14 +132,21 @@ final class CEFDevToolsDivider: NSView {
         if dragging { cancelDrag() } else { nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender) }
     }
 
+    private func endDragWithoutRestoring() {
+        stopDragWatch()
+        dragStartLayout = nil
+        dragging = false
+    }
+
     func cancelDrag() {
         stopDragWatch()
         let saved = dragStartLayout
         dragStartLayout = nil
         guard dragging else { return }
         dragging = false
-        if let saved, let devTools {
-            devTools.layout = saved
+        if let saved, let devTools, devTools.layout.dock == saved.dock {
+            devTools.layout.rightFraction = saved.rightFraction
+            devTools.layout.bottomFraction = saved.bottomFraction
             devTools.tab?.container.layoutContent()
         }
     }

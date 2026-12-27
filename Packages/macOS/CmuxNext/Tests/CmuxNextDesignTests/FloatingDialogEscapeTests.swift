@@ -53,7 +53,7 @@ import Testing
         window.contentView = content
 
         var dismissed = 0
-        content.onDismiss = { dismissed += 1 }
+        content.dismiss = { dismissed += 1 }
 
         content.keyDown(with: try Self.escapeKey(in: window, modifiers: [.shift]))
         content.keyDown(with: try Self.escapeKey(in: window, modifiers: [.option]))
