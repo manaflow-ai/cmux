@@ -264,6 +264,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine offer-team-host",
+        &[
+            ("Offer this machine to its team", "acpmux machine offer-team-host"),
+            ("End the offer", "acpmux machine offer-team-host --withdraw --json"),
+        ],
+    ),
+    (
         "machine leave-intent",
         &[(
             "Record that this account signs out, before the daemon leaves",
