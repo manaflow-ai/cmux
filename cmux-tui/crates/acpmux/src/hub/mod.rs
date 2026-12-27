@@ -1364,6 +1364,8 @@ pub struct Hub {
     pub(super) pack_grown: Arc<StdMutex<std::collections::BTreeSet<String>>>,
     pub(super) pack_grown_wake: Arc<Notify>,
     pub(super) pack_checked: StdMutex<HashMap<String, u64>>,
+    /// When each chat's pack store was last swept for unnamed tail chunks (`pack_as_it_grows.rs`).
+    pub(super) pack_swept: StdMutex<HashMap<String, std::time::Instant>>,
     /// Tests: the level the cold segments' worker moves at, in place of the settings file's.
     #[cfg(test)]
     pub(super) cold_segments_level: StdMutex<Option<Option<i32>>>,
@@ -1473,6 +1475,8 @@ pub struct Hub {
     /// Chats with a surge triage pass due or running, and whether another is asked after it
     /// (`surge_triage.rs`).
     pub(super) surge_triage_due: StdMutex<HashMap<String, bool>>,
+    /// Per-chat consecutive surge triage failures and backoff deadline (`surge_triage.rs`).
+    pub(super) surge_triage_backoff: StdMutex<HashMap<String, (u32, std::time::Instant)>>,
     /// What answers surge triage instead of the small model (tests; `surge_triage.rs`).
     pub(super) surge_triager: StdMutex<Option<surge_triage::SurgeTriager>>,
     /// Whether surge admission holds messages, set by tests; `None` reads Settings >
