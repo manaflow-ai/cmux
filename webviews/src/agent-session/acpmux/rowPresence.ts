@@ -5,6 +5,7 @@
 // never a pop (Leo, 2026-11-07: "if we do ever encounter those situations, we want to have, like,
 // some sort of nice, comfortable transition"). A change of what the menu shows (another list, a
 // search typed) is no data change: its rows replace the old ones at once, as filtering always did.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { useEffect, useState } from "react";
 import { isAgentMotionOff } from "../shared/motion";
 import { MOTION_MS } from "../../motion/scale.generated";
@@ -35,11 +36,7 @@ function reducedMotion(): boolean {
   // The app's motion gate (WebTheme `data-cmux-motion`): off or reduced moves no rows.
   const gate = typeof document === "undefined" ? undefined : document.documentElement.dataset.cmuxMotion;
   if (gate === "off" || gate === "reduced") return true;
-  try {
-    return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-  } catch {
-    return false;
-  }
+  return prefersReducedMotion();
 }
 
 function leaveMs(): number {

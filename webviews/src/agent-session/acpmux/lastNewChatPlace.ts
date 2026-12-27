@@ -43,7 +43,8 @@ export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): P
 
 export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | undefined = pageStore()): void {
   try {
-    store?.setItem(KEY, JSON.stringify(place));
+    const raw = JSON.stringify(place);
+    if (store && store.getItem(KEY) !== raw) store.setItem(KEY, raw);
   } catch {
     // A full or refused store: the pick still holds on this page, only not on the next.
   }

@@ -1,3 +1,4 @@
+import { getMediaQuery, matchesMedia } from "../../../ui/mediaQuery";
 import { useSyncExternalStore } from "react";
 
 /// Below this pane width the side panel covers the whole pane instead of sitting beside the chat
@@ -5,10 +6,10 @@ import { useSyncExternalStore } from "react";
 /// it, are under it, so the Inspector steps aside while it is open (App.tsx `covered`).
 export const ARTIFACT_COVERS_PANE = "(max-width: 720px)";
 const subscribeCovers = (change: () => void) => {
-  const query = globalThis.matchMedia?.(ARTIFACT_COVERS_PANE);
+  const query = getMediaQuery(ARTIFACT_COVERS_PANE);
   query?.addEventListener("change", change);
   return () => query?.removeEventListener("change", change);
 };
-const coversNow = () => globalThis.matchMedia?.(ARTIFACT_COVERS_PANE).matches ?? false;
+const coversNow = () => matchesMedia(ARTIFACT_COVERS_PANE);
 /// Whether an open side panel would cover the whole pane at its current width.
 export const useArtifactCoversPane = (): boolean => useSyncExternalStore(subscribeCovers, coversNow, () => false);

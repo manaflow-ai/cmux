@@ -1,4 +1,5 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
@@ -13,7 +14,7 @@ const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in to
 /// is off or the token is 0 (Reduce Motion, ui.animationSpeed off), or the page is away (entranceAllowed).
 export function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
   if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
+  if (prefersReducedMotion(window)) return undefined;
   const token = motionToken(document.documentElement, "--agent-motion-in", document);
   const value = Number.parseFloat(token);
   const asked = !token || !Number.isFinite(value) ? MOTION_MS.micro : token.endsWith("ms") ? value : value * 1000;

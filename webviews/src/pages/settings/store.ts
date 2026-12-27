@@ -1677,10 +1677,10 @@ export class SettingsStore {
   /** Who the page's account is: its name, its address and its active team, null before the host
    * sent its accounts. A card stamps what it remembers with the account it was drawn for. */
   cardAccount(): string | null {
-    const accounts = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
-    if (!accounts) return null;
-    const team = accounts.teams?.options.find((option) => option.active)?.id ?? null;
-    return JSON.stringify([accounts.cmux.name ?? null, accounts.cmux.detail, team]);
+    const a = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+    if (!a) return null;
+    const f = (v: string | null | undefined) => (v == null ? "-" : `${v.length}:${v}`);
+    return `${f(a.cmux.name)},${f(a.cmux.detail)},${f(a.teams?.options.find((o) => o.active)?.id)}`;
   }
 
   /** The card's last host answer (`useCardMemory`), undefined before its first. An answer kept for

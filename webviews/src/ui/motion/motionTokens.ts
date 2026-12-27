@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../mediaQuery";
 // The page's motion tokens (`--agent-motion-send`, `--agent-motion-move`, `--agent-motion-in`) as a node
 // resolves them, read once and kept until something that sets them changes. A read of a custom property
 // through getComputedStyle recalculates the whole page's style when it runs after a commit's writes: in a
@@ -85,7 +86,7 @@ function epochOf(doc: Document): { epoch: number } | undefined {
   const observer = new Observer(onMutation);
   observer.observe(doc.documentElement, { attributes: true, attributeFilter: MOTION_ROOT_ATTRIBUTES });
   if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true });
-  view.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", bump);
+  getMediaQuery(REDUCED_MOTION_QUERY, view)?.addEventListener?.("change", bump);
   epochs.set(doc, state);
   return state;
 }

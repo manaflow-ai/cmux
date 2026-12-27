@@ -26,6 +26,22 @@ printf '%s\n' "! Title: Online Malicious URL Blocklist" "! Expires: 12 hours (up
   "1.2.3.4" "||raw.githubusercontent.com/evil/payload.exe" "! a later comment" > "$tmp/src/$urlhaus_rel"
 echo "license" > "$tmp/src/$(dirname "$urlhaus_rel")/LICENSE.md"
 
+mkdir -p "$tmp/src/js/wasm" "$tmp/src/img/flags-of-the-world" "$tmp/src/lib/lz4"
+cat > "$tmp/src/js/i18n.js" <<'JS'
+const unicodeFlagToImageSrc = new Map([
+    [ '🇩🇪', 'de' ], [ '🇫🇷', 'fr' ], [ '🇺🇸', 'us' ],
+]);
+JS
+for cc in de fr us xx zz; do
+  printf 'png-%s' "$cc" > "$tmp/src/img/flags-of-the-world/$cc.png"
+done
+echo "flags readme" > "$tmp/src/img/flags-of-the-world/README"
+echo "(module)" > "$tmp/src/js/wasm/biditrie.wat"
+printf '\0asm' > "$tmp/src/js/wasm/biditrie.wasm"
+echo "wasm readme" > "$tmp/src/js/wasm/README.md"
+# A .wat without a sibling .wasm must be kept (fail closed).
+echo "(module)" > "$tmp/src/lib/lz4/standalone.wat"
+
 out="$(TARGET_BUILD_DIR="$tmp/build" WRAPPER_NAME=cmux.app "$tmp/scripts/bundle-ublock.sh")"
 dest="$tmp/build/cmux.app/Contents/Resources/Extensions/ublock-origin"
 kept="$(cd "$dest/_locales" && ls | tr '\n' ' ')"
@@ -52,3 +68,23 @@ grep -q "^cmux changes (2026-11-18): assets/thirdparties/urlhaus-filter/urlhaus-
 [[ "$out" == *"URLhaus list entries removed"* ]] || { echo "FAIL: output $out" >&2; exit 1; }
 echo "ok bundle-ublock keeps only the URLhaus list header"
 echo "ok bundle-ublock keeps the CEF languages and the default locale"
+
+# Unreferenced flag PNGs and compiled-to-wasm .wat text sources are pruned; referenced flags,
+# READMEs, .wasm binaries, standalone .wat files, and cached source copies stay intact.
+kept_flags="$(cd "$dest/img/flags-of-the-world" && ls | tr '\n' ' ')"
+[[ "$kept_flags" == "README de.png fr.png us.png " ]] || { echo "FAIL: kept flags $kept_flags" >&2; exit 1; }
+[[ -f "$tmp/src/img/flags-of-the-world/xx.png" ]] || { echo "FAIL: cached source flag was modified" >&2; exit 1; }
+[[ ! -e "$dest/js/wasm/biditrie.wat" ]] || { echo "FAIL: compiled-to-wasm biditrie.wat was not removed" >&2; exit 1; }
+[[ -f "$dest/js/wasm/biditrie.wasm" && -f "$dest/js/wasm/README.md" ]] || { echo "FAIL: wasm binary or README was removed" >&2; exit 1; }
+[[ -f "$dest/lib/lz4/standalone.wat" ]] || { echo "FAIL: standalone .wat without sibling .wasm was removed" >&2; exit 1; }
+[[ -f "$tmp/src/js/wasm/biditrie.wat" ]] || { echo "FAIL: cached source .wat was modified" >&2; exit 1; }
+grep -q "^cmux changes (2026-12-27): 2 unreferenced img/flags-of-the-world/\*\.png files and 1 compiled-to-wasm \.wat text sources are removed" "$dest/SOURCE.txt" || { echo "FAIL: SOURCE.txt does not name flag/.wat pruning" >&2; exit 1; }
+[[ "$out" == *"2 unreferenced flags removed, 1 .wat sources removed"* ]] || { echo "FAIL: output $out" >&2; exit 1; }
+
+# Fail-closed: if js/i18n.js does not declare unicodeFlagToImageSrc, keep every flag PNG.
+printf 'export const i18n = {};\n' > "$tmp/src/js/i18n.js"
+rm -f "$tmp/build/bundle-ublock.input-key"
+TARGET_BUILD_DIR="$tmp/build" WRAPPER_NAME=cmux.app "$tmp/scripts/bundle-ublock.sh" >/dev/null
+kept_flags_fc="$(cd "$dest/img/flags-of-the-world" && ls | tr '\n' ' ')"
+[[ "$kept_flags_fc" == "README de.png fr.png us.png xx.png zz.png " ]] || { echo "FAIL: fail-closed flags $kept_flags_fc" >&2; exit 1; }
+echo "ok bundle-ublock prunes unreferenced flags and compiled-to-wasm .wat sources"

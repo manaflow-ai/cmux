@@ -167,12 +167,7 @@ export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string |
   const names = Object.keys(kept);
   for (const name of names.slice(0, Math.max(0, names.length - MAX_AGENTS))) delete kept[name];
   const next: Stored = { ...stored, [bucket]: kept };
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
+  writeStoredModes(next);
   emit({ kind: "set", bucket, harness, modeId });
 }
 
@@ -188,12 +183,7 @@ export function forgetNewChatMode(bucket: NewChatModeBucket, harness: string | u
   const kept = { ...stored[bucket] };
   delete kept[harness];
   const next: Stored = { ...stored, [bucket]: kept };
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
+  writeStoredModes(next);
   emit({ kind: "forget", bucket, harness, modeId });
 }
 
@@ -215,12 +205,7 @@ export function seedNewChatModes(value: unknown): void {
     }
   }
   if (!changed) return;
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-    fallback = undefined;
-  } catch {
-    fallback = next;
-  }
+  writeStoredModes(next);
   emit({ kind: "replace", stored: next });
 }
 
@@ -269,4 +254,15 @@ export function useNewChatModes(): (bucket: NewChatModeBucket, harness: string |
 export function useNewChatMode(bucket: NewChatModeBucket, harness: string | undefined): string | undefined {
   const modeFor = useNewChatModes();
   return modeFor(bucket, harness);
+}
+
+function writeStoredModes(next: Stored): void {
+  try {
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(next);
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
+    fallback = undefined;
+  } catch {
+    fallback = next;
+  }
 }

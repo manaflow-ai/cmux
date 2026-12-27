@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// An sRGB colour as CSS writes it in an SVG document (0...1 components).
@@ -35,7 +36,7 @@ nonisolated struct SVGColor: Hashable, Sendable {
 
     /// `#rrggbb`.
     var hex: String {
-        func byte(_ c: Double) -> Int { Int((max(0, min(1, c)) * 255).rounded()) }
-        return String(format: "#%02x%02x%02x", byte(red), byte(green), byte(blue))
+        func byte(_ c: Double) -> UInt8 { UInt8((max(0, min(1, c)) * 255).rounded()) }
+        return "#" + HexEncoding.lowercase([byte(red), byte(green), byte(blue)])
     }
 }

@@ -75,7 +75,9 @@ function write(next: AddedRepo[]): void {
   memory = next;
   cachedStored = undefined;
   try {
-    storage()?.setItem(KEY, JSON.stringify(next));
+    const store = storage();
+    const raw = JSON.stringify(next);
+    if (store && store.getItem(KEY) !== raw) store.setItem(KEY, raw);
   } catch {
     // A full or blocked store: this page's copy still lists it.
   }

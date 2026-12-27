@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import ImageIO
 import WebKit
 
@@ -12,7 +12,7 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
     static let tabURL = URL(string: "data:text/html;charset=utf-8;cmux-demo=cmux.com,%3Ctitle%3Ecmux%3C/title%3E")
 
     let page: WKWebView
-    private weak var tab: WebKitTab?
+    private weak var tab: (any BrowserWebKitOverlayTab)?
 
     @concurrent static func loadFallback() async -> CGImage? {
         guard let url = Bundle.module.url(forResource: "TourHomepage", withExtension: "webp"),
@@ -31,9 +31,9 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
     /// the splash animation, or fail and leave the same image in place.
     static func install(in tab: any BrowserTab, image: CGImage?,
                         load: (WKWebView, URL) -> Void = { _ = $0.load(URLRequest(url: $1)) }) -> Bool {
-        guard let browser = tab as? WebKitTab, let viewport = viewport(for: tab.contentView.frame.size) else { return false }
+        guard let browser = tab as? any BrowserWebKitOverlayTab, let viewport = viewport(for: tab.contentView.frame.size) else { return false }
         browser.applyEmulation(viewport)
-        let host = browser.webView
+        let host = browser.overlayHostView
         guard !host.subviews.contains(where: { $0 is SplashHomepage }) else { return true }
         let preview = SplashHomepage(frame: host.bounds, tab: browser, image: image)
         host.addSubview(preview)
@@ -41,9 +41,9 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
         return true
     }
 
-    private init(frame: NSRect, tab: WebKitTab, image: CGImage?) {
+    private init(frame: NSRect, tab: any BrowserWebKitOverlayTab, image: CGImage?) {
         self.tab = tab
-        page = WebKitOverlayPage.make()
+        page = tab.makeOverlayWebView()
         super.init(frame: frame)
         autoresizingMask = [.width, .height]
         page.navigationDelegate = self
@@ -69,7 +69,7 @@ final class SplashHomepage: NSView, WKNavigationDelegate {
 
     private func allows(_ url: URL?) -> Bool {
         guard let tab, let url, url.scheme == "https", url.host() == "cmux.com", url.port == nil || url.port == 443 else { return false }
-        return !BrowserURLFilter.blocks(url, in: tab)
+        return !tab.blocksOverlayURL(url)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

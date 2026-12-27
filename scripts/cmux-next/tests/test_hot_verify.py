@@ -3846,6 +3846,154 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(copy.calls[:2], ["read", "start"])
 
     @_fork_case("VideoTest")
+    def test_start_self_stops_and_retries_when_a_recording_is_running(self):
+        kit, recorder = self.kit()
+        copy = self.FakeCopy()
+        first_start = [True]
+        orig_rpc = copy.rpc
+
+        def busy_once(sock, method, params=None, timeout=None):
+            action = (params or {}).get("action")
+            if method == hv.SELF_RECORD and action == "start" and first_start[0]:
+                first_start[0] = False
+                copy.calls.append("start")
+                copy.path = Path(params["path"])
+                copy.state = {"capturing": True, "written": False}
+                return {"error": "a recording is running"}
+            return orig_rpc(sock, method, params, timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with unittest.mock.patch.object(hv, "rpc", side_effect=busy_once), \
+                    unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                video = hv.Video(out, kit, sock="/tmp/copy.sock")
+                self.assertIsNone(video.start(123))
+                self.assertEqual(video.name, hv.SELF_RECORD)
+                self.assertNotIn("self_record", video.facts)
+                mp4 = video.stop()
+            self.assertEqual(mp4, out / "video.mp4")
+            self.assertEqual(mp4.read_bytes(), b"movie")
+        self.assertEqual(recorder.calls, [])
+        self.assertEqual(copy.calls[:6], ["read", "start", "stop", "read", "start", "read"])
+
+    @_fork_case("VideoTest")
+    def test_start_self_waits_and_retries_when_last_recording_is_still_being_written(self):
+        kit, recorder = self.kit()
+        calls = []
+        state = {"stage": "writing"}
+
+        def fake_rpc(sock, method, params=None, timeout=None):
+            action = (params or {}).get("action")
+            calls.append(action)
+            if action == "read":
+                if state["stage"] == "writing":
+                    state["stage"] = "draining"
+                    return {"capturing": False, "written": False}
+                if state["stage"] == "draining":
+                    state["stage"] = "idle"
+                    return {"capturing": False, "written": True}
+                if state["stage"] == "capturing":
+                    return {"capturing": True, "written": False}
+                return {"capturing": False, "written": True}
+            if action == "stop":
+                return {"error": "no recording"}
+            if action == "start":
+                if state["stage"] != "idle":
+                    return {"error": "the last recording is still being written (read until written)"}
+                state["stage"] = "capturing"
+                return {"starting": True, "width": 1280, "height": 800, "windows": "app", "fps": params["fps"]}
+            return {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=fake_rpc), \
+                    unittest.mock.patch.object(hv.time, "sleep"):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertIsNone(video.start(123))
+                self.assertEqual(video.name, hv.SELF_RECORD)
+                self.assertNotIn("self_record", video.facts)
+        self.assertEqual(recorder.calls, [])
+        self.assertEqual(calls, ["read", "start", "stop", "read", "start", "read"])
+
+    @_fork_case("VideoTest")
+    def test_start_self_does_not_stop_on_non_busy_error_and_falls_back(self):
+        kit, recorder = self.kit()
+        calls = []
+
+        def fake_rpc(sock, method, params=None, timeout=None):
+            action = (params or {}).get("action")
+            calls.append(action)
+            if action == "read":
+                return {"capturing": False}
+            if action == "start":
+                return {"error": "no such window"}
+            return {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=fake_rpc):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertEqual(video.start(123), 4242)
+        self.assertEqual(video.name, "cua-driver")
+        self.assertIn("no such window", video.facts["self_record"])
+        self.assertEqual(calls, ["read", "start"])
+
+    @_fork_case("VideoTest")
+    def test_start_self_falls_back_when_busy_persists_after_retries(self):
+        kit, recorder = self.kit()
+        calls = []
+
+        def fake_rpc(sock, method, params=None, timeout=None):
+            action = (params or {}).get("action")
+            calls.append(action)
+            if action == "read":
+                return {"capturing": False, "written": True}
+            if action == "stop":
+                return {"capturing": False}
+            if action == "start":
+                return {"error": "a recording is running"}
+            return {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=fake_rpc), \
+                    unittest.mock.patch.object(hv.time, "sleep"):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertEqual(video.start(123), 4242)
+        self.assertEqual(video.name, "cua-driver")
+        self.assertIn("a recording is running", video.facts["self_record"])
+        self.assertEqual(calls.count("start"), 1 + hv.SELF_RECORD_START_RETRIES)
+        self.assertEqual(calls.count("stop"), hv.SELF_RECORD_START_RETRIES)
+
+    @_fork_case("VideoTest")
+    def test_stop_self_returns_immediately_when_no_recording_is_active(self):
+        calls = []
+
+        def fake_rpc(sock, method, params=None, timeout=None):
+            action = (params or {}).get("action")
+            calls.append(action)
+            if action == "stop":
+                return {"error": "no recording"}
+            return {"capturing": False}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=fake_rpc), \
+                    unittest.mock.patch.object(hv.time, "sleep") as sleep_mock:
+                video = hv.Video(Path(tmp), sock="/tmp/copy.sock")
+                got = video.stop_self()
+        self.assertEqual(got, {"capturing": False})
+        self.assertEqual(calls, ["stop", "read"])
+        sleep_mock.assert_not_called()
+
+    @_fork_case("VideoTest")
+    def test_should_stop_video_before_steps_stops_self_recording_before_flow_after(self):
+        self_video = type("V", (), {"self_recording": True, "recorder": object()})()
+        cua_video = type("V", (), {"self_recording": False, "recorder": object()})()
+        self.assertTrue(hv.should_stop_video_before_steps(self_video, {"name": "f"}, []))
+        self.assertTrue(hv.should_stop_video_before_steps(cua_video, {"name": "f"}, []))
+        self.assertFalse(hv.should_stop_video_before_steps(self_video, None, [{"recording": "r"}]))
+        self.assertTrue(hv.should_stop_video_before_steps(cua_video, None, [{"recording": "r"}]))
+        self.assertFalse(hv.should_stop_video_before_steps(cua_video, None, [{"shot": "s"}]))
+        self.assertFalse(hv.should_stop_video_before_steps(None, {"name": "f"}, []))
+
+    @_fork_case("VideoTest")
     def test_a_copy_without_window_record_keeps_the_kit_recorder(self):
         kit, recorder = self.kit()
         copy = self.FakeCopy(has_method=False)

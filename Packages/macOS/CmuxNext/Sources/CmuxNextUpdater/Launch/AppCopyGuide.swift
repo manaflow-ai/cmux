@@ -164,12 +164,9 @@ import Security
     /// Starts the helper that reopens the other copy once this process exits, then quits through the app's own quit,
     /// recorded as one that keeps every session.
     private func reopen(_ command: [String]) {
-        let helper = Process()
-        helper.executableURL = URL(filePath: command[0])
-        helper.arguments = Array(command.dropFirst())
         // task-owner: one spawn, then the quit; ends with the app.
         Task {
-            do { try await ProcessLauncher(label: "com.cmuxterm.next.reopen-copy", priority: .userBlocking).launched(helper) } catch {
+            do { _ = try await RollbackSwap.launchRelaunchHelper(command, label: "com.cmuxterm.next.reopen-copy") } catch {
                 Self.logger.error("launch: the reopen helper did not start: \(String(describing: error), privacy: .public)")
                 return
             }

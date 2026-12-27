@@ -45,8 +45,14 @@ def load(path: str):
 
 
 def merge_set(base, ours, theirs) -> list[str]:
-    base, ours, theirs = set(base or []), set(ours or []), set(theirs or [])
-    return sorted((ours & theirs) | (ours - base) | (theirs - base))
+    if ours == theirs:
+        return sorted(set(ours or ()))
+    if ours == base:
+        return sorted(set(theirs or ()))
+    if theirs == base:
+        return sorted(set(ours or ()))
+    base_s, ours_s, theirs_s = set(base or ()), set(ours or ()), set(theirs or ())
+    return sorted((ours_s & theirs_s) | (ours_s - base_s) | (theirs_s - base_s))
 
 
 def merge_scalar(base, ours, theirs):
