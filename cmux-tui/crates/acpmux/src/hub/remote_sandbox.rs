@@ -86,7 +86,8 @@ fn platform_profile_id(linux: bool) -> String {
     let identity = if linux {
         // Hash the implemented policy and protocol, including the bwrap argv shape.
         let sources = linux_identity_sources();
-        let source_text = sources.iter().map(|(_, source)| *source).collect::<Vec<_>>().join("\n");
+        let source_text =
+            sources.iter().map(|(_, source)| source.inflate()).collect::<Vec<_>>().join("\n");
         format!("{identity}\nlinux-keeper-v1; loader-env-v2\n{source_text}")
     } else {
         identity
@@ -96,31 +97,10 @@ fn platform_profile_id(linux: bool) -> String {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_identity_sources() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("bwrap.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/bwrap.rs")),
-        (
-            "bwrap/aliases.rs",
-            include_str!("../../../acpmux-sandbox/src/linux_sandbox/bwrap/aliases.rs"),
-        ),
-        ("bwrap/home.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/bwrap/home.rs")),
-        ("keeper.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/keeper.rs")),
-        ("init.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/init.rs")),
-        ("seccomp.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/seccomp.rs")),
-        ("proxy.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/proxy.rs")),
-        ("supervisor.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/supervisor.rs")),
-        (
-            "supervisor/mutations.rs",
-            include_str!("../../../acpmux-sandbox/src/linux_sandbox/supervisor/mutations.rs"),
-        ),
-        (
-            "supervisor/locking.rs",
-            include_str!("../../../acpmux-sandbox/src/linux_sandbox/supervisor/locking.rs"),
-        ),
-        ("lookup.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/lookup.rs")),
-        ("rules.rs", include_str!("../../../acpmux-sandbox/src/linux_sandbox/rules.rs")),
-    ]
-}
+#[path = "remote_sandbox_sources.rs"]
+mod sources;
+#[cfg(target_os = "linux")]
+use sources::linux_identity_sources;
 
 #[cfg(target_os = "linux")]
 pub(crate) use crate::linux_sandbox::{loader_env_key, scrub_loader_env};
