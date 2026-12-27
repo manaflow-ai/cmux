@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52087460801",
+  "recorded_at": "2026-12-27T09:30:49Z",
+  "reason": "cmux-tui a74e504dbab2 changes the image's cmux-tui (pinned b4e90658a90b)",
+  "dry_run": false,
+  "cmux_tui": "a74e504dbab2bee7d2276309dc8c773d50043ca1",
+  "fixes": [
+    {
+      "sha": "a74e504dbab2bee7d2276309dc8c773d50043ca1",
+      "mergedAt": "2026-12-27T09:03:53Z",
+      "subject": "perf(cmux-relay-snapshot): streaming ECDSA digest, in-place AEAD, stack hex/AAD/salt, O(1) catch_up, amortized delta::apply, and 26->0 panic-ratchet (#89994)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-27T09:30:49Z",
+    "smoke_failure": "Failed checks:\n- edge-rule-bind-probe: FAIL bind-file-consumed | cmux-host: cloud: bind: retry refused auth.forbidden after an unanswered try | cmux-host: cloud: bind: retry refused auth.forbidden after an unanswered try | cmux-host: cloud: bind: retry refused auth.forbidden after an unanswered try | cmux-host: announce | cmux-host: arm-announce (passes on the live image: a regression)\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/52087460801#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
