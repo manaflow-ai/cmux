@@ -4,93 +4,9 @@
 
 use super::*;
 
-/// A cold start that failed, with the harness state sampled before `end_cold_start` detached it
-/// so `reach_or_start` can still retry a failure that ran at background CPU class (`cpu_class.rs`).
-pub(super) struct ColdStartFailure {
-    pub(super) error: RpcError,
-    pub(super) harness: crate::cpu_class::HarnessSeen,
-}
-
-impl ColdStartFailure {
-    fn before_child(error: RpcError) -> Self {
-        Self { error, harness: crate::cpu_class::HarnessSeen::NotStarted }
-    }
-}
-
-/// Owns a cold start (or pooled cap check) while its future runs under `spawn_lock`. If the
-/// enclosing future is cancelled or panics before finishing, `Drop` immediately detaches any
-/// child this start installed (while `spawn_lock` is still held) and spawns generation-fenced
-/// teardown so no half-initialized child can ever remain in `session.child`.
-pub(super) struct ColdStartGuard {
-    hub: Arc<Hub>,
-    session: Arc<Session>,
-    before_gen: u64,
-    armed: bool,
-}
-
-impl ColdStartGuard {
-    pub(super) fn new(hub: Arc<Hub>, session: Arc<Session>) -> Self {
-        let before_gen = session.floor.installed_child_generation.load(Ordering::SeqCst);
-        Self { hub, session, before_gen, armed: true }
-    }
-
-    pub(super) fn disarm(mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for ColdStartGuard {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        self.session.loading.store(false, Ordering::SeqCst);
-        let cancel_gen = self.session.floor.installed_child_generation.load(Ordering::SeqCst);
-        let detached = if cancel_gen > self.before_gen {
-            self.session.child.try_lock().ok().and_then(|mut slot| {
-                slot.as_ref()
-                    .is_some_and(|c| c.generation == cancel_gen)
-                    .then(|| slot.take())
-                    .flatten()
-            })
-        } else {
-            None
-        };
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let hub = self.hub.clone();
-        let session = self.session.clone();
-        let before_gen = self.before_gen;
-        handle.spawn(async move {
-            let child = match detached {
-                Some(child) => Some(child),
-                None if cancel_gen > before_gen => {
-                    let mut slot = session.child.lock().await;
-                    if slot.as_ref().is_some_and(|c| c.generation == cancel_gen) {
-                        slot.take()
-                    } else {
-                        None
-                    }
-                }
-                None => None,
-            };
-            if let Some(child) = child {
-                child.terminate(super::shutdown::SHUTDOWN_GRACE).await;
-            }
-            if session.floor.installed_child_generation.load(Ordering::SeqCst) == cancel_gen
-                && session.child.lock().await.is_none()
-            {
-                if Hub::host_record_live(&session.id) {
-                    hub.end_unadopted_host(&session).await;
-                }
-                if cancel_gen > before_gen && session.status() != SessionStatus::Closed {
-                    hub.set_status(&session, NotWaiting::Idle);
-                }
-            }
-        });
-    }
-}
+#[path = "lifecycle_cold_start_guard.rs"]
+mod guard;
+pub(super) use guard::{ColdStartFailure, ColdStartGuard};
 
 impl Hub {
     /// Its starting harness while the start itself is not being polled: the start may hold the
@@ -109,22 +25,6 @@ impl Hub {
         match child {
             Some(child) => child.harness_seen().await,
             None => crate::cpu_class::HarnessSeen::NotStarted,
-        }
-    }
-
-    /// End what a failed cold start left before it is retried: as `abandon_cold_start`, with no
-    /// event of its own (the retry logs one).
-    pub(super) async fn end_cold_start(self: &Arc<Self>, session: &Arc<Session>) {
-        let started = session.child.lock().await.take();
-        if let Some(child) = &started {
-            child.terminate(super::shutdown::SHUTDOWN_GRACE).await;
-        }
-        if Self::host_record_live(&session.id) {
-            self.end_unadopted_host(session).await;
-        }
-        session.loading.store(false, Ordering::SeqCst);
-        if session.status() != SessionStatus::Closed {
-            self.set_status(session, NotWaiting::Idle);
         }
     }
 
@@ -180,24 +80,6 @@ impl Hub {
                 }
             }
         }
-    }
-
-    /// End what a cold start that missed its budget left: the agent it
-    /// spawned (in `session.child` or only as a live host record) and its
-    /// half-way flags. The session stays open and idle; a later request
-    /// starts the agent again.
-    pub(super) async fn abandon_cold_start(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        budget: std::time::Duration,
-    ) {
-        self.end_cold_start(session).await;
-        self.append(
-            session,
-            "mux",
-            "agent_start_timed_out",
-            json!({"timeoutMs": u64::try_from(budget.as_millis()).unwrap_or(u64::MAX)}),
-        );
     }
 
     /// The cold-start half of `ensure_child`, under `spawn_lock`: spawn the
@@ -915,29 +797,7 @@ impl Hub {
         Ok(())
         }
         .await;
-        match init_result {
-            Ok(()) => Ok(child),
-            Err(error) => {
-                let still_installed = session
-                    .child
-                    .lock()
-                    .await
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &child));
-                let harness = if still_installed {
-                    child.harness_seen().await
-                } else {
-                    crate::cpu_class::HarnessSeen::NotStarted
-                };
-                if still_installed
-                    || Self::host_record_live(&session.id)
-                    || session.loading.load(Ordering::SeqCst)
-                {
-                    self.end_cold_start(session).await;
-                }
-                Err(ColdStartFailure { error, harness })
-            }
-        }
+        self.finish_cold_start_init(session, child, init_result).await
     }
 
     /// Marks `mode` as set by cmux again when it is the mode cmux had put the
