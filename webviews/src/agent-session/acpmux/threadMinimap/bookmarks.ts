@@ -198,9 +198,15 @@ function localMarks(sessionId: string): { key: string; seq: number | undefined }
 
 function forgetLocalMark(key: string): void {
   try {
-    const rest = readLocalMarks().filter((kept) => kept !== key);
-    if (rest.length) globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
-    else globalThis.localStorage.removeItem(STORAGE_KEY);
+    const store = globalThis.localStorage;
+    if (!store) return;
+    const current = readLocalMarks();
+    const rest = current.filter((kept) => kept !== key);
+    if (rest.length === current.length) return;
+    if (rest.length) {
+      const raw = JSON.stringify(rest);
+      if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
+    } else if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
   } catch {
     // Storage blocked: the key stays, and acpmux already holds its mark.
   }
