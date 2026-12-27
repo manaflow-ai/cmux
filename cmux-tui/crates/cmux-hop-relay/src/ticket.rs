@@ -6,9 +6,10 @@
 //! its own session key. The session names the allocation: a BIND with the same
 //! ticket from a new address moves it (roam keeps the relayed port).
 
+use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{DecodeSliceError, Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
@@ -16,6 +17,9 @@ const PREFIX: &str = "hop1";
 pub const MINIMUM_SECRET_BYTES: usize = 32;
 pub const MAXIMUM_TICKET_BYTES: usize = 512;
 const MAXIMUM_SESSION_BYTES: usize = 128;
+const SHA256_BYTES: usize = 32;
+/// Base64url without padding for 32 bytes is 43 characters.
+const SIG_B64_BYTES: usize = 43;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -46,34 +50,53 @@ impl std::error::Error for TicketError {}
 
 #[derive(Clone)]
 pub struct TicketAuthority {
-    secret: Option<Vec<u8>>,
+    /// Pre-keyed HMAC-SHA256 state; cloned per ticket to avoid recomputing the key schedule.
+    mac: Option<HmacSha256>,
 }
 
 impl TicketAuthority {
     /// Development mode: any non-empty ticket binds, and is its own session.
     pub const fn open() -> Self {
-        Self { secret: None }
+        Self { mac: None }
     }
 
     pub fn hmac(secret: Vec<u8>) -> Result<Self, TicketError> {
         if secret.len() < MINIMUM_SECRET_BYTES {
             return Err(TicketError::ShortSecret);
         }
-        Ok(Self { secret: Some(secret) })
+        let mac = HmacSha256::new_from_slice(&secret).map_err(|_| TicketError::ShortSecret)?;
+        Ok(Self { mac: Some(mac) })
     }
 
     pub const fn is_open(&self) -> bool {
-        self.secret.is_none()
+        self.mac.is_none()
     }
 
     pub fn issue(&self, session: &str, expires_unix: u64) -> Result<String, TicketError> {
         valid_session(session)?;
-        let body = format!("{PREFIX}.{session}.{expires_unix}");
-        let Some(secret) = &self.secret else {
-            return Ok(body);
+        let cap = PREFIX.len()
+            + 1
+            + session.len()
+            + 1
+            + 20
+            + if self.mac.is_some() { 1 + SIG_B64_BYTES } else { 0 };
+        let mut out = String::with_capacity(cap);
+        let _ = write!(out, "{PREFIX}.{session}.{expires_unix}");
+        let Some(mac_template) = &self.mac else {
+            return Ok(out);
         };
-        let signature = URL_SAFE_NO_PAD.encode(sign(secret, body.as_bytes())?);
-        Ok(format!("{body}.{signature}"))
+        let mut mac = mac_template.clone();
+        mac.update(out.as_bytes());
+        let digest = mac.finalize().into_bytes();
+        let mut sig_b64 = [0_u8; SIG_B64_BYTES + 1];
+        let encoded_len = URL_SAFE_NO_PAD
+            .encode_slice(digest.as_slice(), &mut sig_b64)
+            .map_err(|_| TicketError::Malformed)?;
+        let sig_str = std::str::from_utf8(sig_b64.get(..encoded_len).unwrap_or_default())
+            .map_err(|_| TicketError::Malformed)?;
+        out.push('.');
+        out.push_str(sig_str);
+        Ok(out)
     }
 
     /// The session key the ticket binds, if it is valid now.
@@ -84,7 +107,7 @@ impl TicketAuthority {
         if ticket.len() > MAXIMUM_TICKET_BYTES {
             return Err(TicketError::TooLong);
         }
-        let Some(secret) = &self.secret else {
+        let Some(mac_template) = &self.mac else {
             return Ok(ticket.to_vec());
         };
         let text = std::str::from_utf8(ticket).map_err(|_| TicketError::Malformed)?;
@@ -97,21 +120,25 @@ impl TicketAuthority {
         };
         valid_session(session)?;
         let expires: u64 = expires.parse().map_err(|_| TicketError::Malformed)?;
-        let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| TicketError::Malformed)?;
-        let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| TicketError::ShortSecret)?;
+        let mut sig_buf = [0_u8; SHA256_BYTES];
+        let sig_len = match URL_SAFE_NO_PAD.decode_slice(signature, &mut sig_buf) {
+            Ok(len) => len,
+            Err(DecodeSliceError::DecodeError(_)) => return Err(TicketError::Malformed),
+            Err(DecodeSliceError::OutputSliceTooSmall) => {
+                // Distinguish malformed base64 from an oversized valid-base64 signature.
+                URL_SAFE_NO_PAD.decode(signature).map_err(|_| TicketError::Malformed)?;
+                return Err(TicketError::BadSignature);
+            }
+        };
+        let mut mac = mac_template.clone();
         mac.update(body.as_bytes());
-        mac.verify_slice(&signature).map_err(|_| TicketError::BadSignature)?;
+        mac.verify_slice(sig_buf.get(..sig_len).unwrap_or_default())
+            .map_err(|_| TicketError::BadSignature)?;
         if expires < unix_now()? {
             return Err(TicketError::Expired);
         }
         Ok(session.as_bytes().to_vec())
     }
-}
-
-fn sign(secret: &[u8], body: &[u8]) -> Result<Vec<u8>, TicketError> {
-    let mut mac = HmacSha256::new_from_slice(secret).map_err(|_| TicketError::ShortSecret)?;
-    mac.update(body);
-    Ok(mac.finalize().into_bytes().to_vec())
 }
 
 fn valid_session(session: &str) -> Result<(), TicketError> {

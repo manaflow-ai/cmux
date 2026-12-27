@@ -18,6 +18,7 @@ const MAX_REPOS = 50;
 
 // This page's copy, for a store that is missing or refuses a write.
 let memory: AddedRepo[] = [];
+let cachedStored: { raw: string | null; list: readonly AddedRepo[] } | undefined;
 
 function storage(): Storage | undefined {
   try {
@@ -42,13 +43,19 @@ export function readAddedRepos(): AddedRepo[] {
   // This page's copy only when there is no store to read: an empty store is an empty list (forgotten
   // by another page, or cleared).
   let stored: unknown = memory;
+  let storeRaw: string | null | undefined;
   try {
     const store = storage();
     if (store) {
       const text = store.getItem(KEY);
+      if (cachedStored && cachedStored.raw === text) {
+        return cachedStored.list.map((repo) => ({ fullName: repo.fullName, private: repo.private, at: repo.at }));
+      }
+      storeRaw = text;
       stored = text ? JSON.parse(text) : [];
     }
   } catch {
+    storeRaw = undefined;
     stored = memory;
   }
   const list = Array.isArray(stored)
@@ -56,11 +63,17 @@ export function readAddedRepos(): AddedRepo[] {
         .filter(isAddedRepo)
         .map((repo) => ({ fullName: repo.fullName, private: repo.private === true, at: repo.at }))
     : [];
-  return [...list].sort((a, b) => b.at - a.at);
+  list.sort((a, b) => b.at - a.at);
+  if (storeRaw !== undefined) {
+    cachedStored = { raw: storeRaw, list };
+    return list.map((repo) => ({ fullName: repo.fullName, private: repo.private, at: repo.at }));
+  }
+  return list;
 }
 
 function write(next: AddedRepo[]): void {
   memory = next;
+  cachedStored = undefined;
   try {
     storage()?.setItem(KEY, JSON.stringify(next));
   } catch {
@@ -110,6 +123,7 @@ export function seedAddedRepos(value: unknown): void {
 /// Forgets every added repository (tests).
 export function forgetAddedRepos(): void {
   memory = [];
+  cachedStored = undefined;
   try {
     storage()?.removeItem(KEY);
   } catch {

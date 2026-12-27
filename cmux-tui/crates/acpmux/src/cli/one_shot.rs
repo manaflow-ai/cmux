@@ -82,6 +82,7 @@ pub(crate) fn needs_multi_worker_runtime(command: &Command) -> bool {
             | Command::Stdio { .. }
             | Command::CliAgent { .. }
             | Command::UniichatAgent { .. }
+            | Command::OllamaAgent { .. }
             | Command::Board
             | Command::Listen { .. }
             | Command::Watch(_)
