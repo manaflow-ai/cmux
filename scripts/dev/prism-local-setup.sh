@@ -24,6 +24,12 @@ PLIST_PATH="$REAL_HOME/Library/LaunchAgents/$LABEL.plist"
 AC_MAX_BYTES="2147483648"
 AC_MIN_FREE_BYTES="10737418240"
 GC_INTERVAL_S="300"
+AC_UPSTREAM_URL=""
+AC_TOKEN_FILE=""
+AC_TENANT=""
+ENABLE_REMOTE="0"
+LOCAL_ONLY="0"
+PRISM_CONFIG_DIR="$REAL_HOME/.config/prism"
 RELEASE_TAG=""
 SKIP_DOWNLOAD="0"
 NO_LAUNCHD="0"
@@ -52,6 +58,12 @@ Options:
   --ac-max-bytes N          L1 AC disk cap in bytes (default: 2147483648 = 2 GiB)
   --ac-min-free-bytes N     Free-space floor in bytes (default: 10737418240 = 10 GiB)
   --gc-interval-s N         Periodic L1 AC GC interval in seconds (default: 300)
+  --ac-upstream-url URL     Optional HTTPS upstream AC URL (read-only; never Tailscale/SSH)
+  --ac-token-file PATH      Optional 0600 Bearer token file for --ac-upstream-url
+  --ac-tenant SLUG          Optional upstream tenant slug
+  --remote                  Enable read-only remote CAS fallback in prismd
+  --local-only              Disable automatic read-only upstream discovery from ~/.config/prism/
+  --prism-config-dir DIR    Directory with non-secret routes.env + 0600 r2-token (default: ~/.config/prism)
   --env-dropin PATH         Rule #0 shell dropin path (default: ~/.config/cmux-prismd/env.sh)
   --plist PATH              LaunchAgent plist path (default: ~/Library/LaunchAgents/com.cmuxterm.hq.prismd.plist)
   --skip-download           Do not download release binaries; configure daemon with existing binaries
@@ -81,6 +93,12 @@ while [[ $# -gt 0 ]]; do
     --ac-max-bytes) AC_MAX_BYTES="${2:?missing value for --ac-max-bytes}"; shift 2 ;;
     --ac-min-free-bytes) AC_MIN_FREE_BYTES="${2:?missing value for --ac-min-free-bytes}"; shift 2 ;;
     --gc-interval-s) GC_INTERVAL_S="${2:?missing value for --gc-interval-s}"; shift 2 ;;
+    --ac-upstream-url) AC_UPSTREAM_URL="${2:?missing value for --ac-upstream-url}"; shift 2 ;;
+    --ac-token-file) AC_TOKEN_FILE="${2:?missing value for --ac-token-file}"; shift 2 ;;
+    --ac-tenant) AC_TENANT="${2:?missing value for --ac-tenant}"; shift 2 ;;
+    --remote) ENABLE_REMOTE="1"; shift ;;
+    --local-only) LOCAL_ONLY="1"; shift ;;
+    --prism-config-dir) PRISM_CONFIG_DIR="${2:?missing value for --prism-config-dir}"; shift 2 ;;
     --env-dropin) ENV_DROPIN="${2:?missing value for --env-dropin}"; shift 2 ;;
     --plist) PLIST_PATH="${2:?missing value for --plist}"; shift 2 ;;
     --skip-download) SKIP_DOWNLOAD="1"; shift ;;
@@ -95,6 +113,7 @@ run_py_helper() {
   python3 -I - "$@" <<'PY'
 import hashlib
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -107,10 +126,72 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.parse import urlparse
 
 MAX_SUN_PATH = 104
 FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f;&|$`'\"\\()<>*?]")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+ROUTES_URL_RE = re.compile(r"^\s*(?:export\s+)?PRISM_REMOTE_URL\s*=\s*(['\"]?)([^'\"\s#]+)\1")
+TAILSCALE_CGNAT = ipaddress.ip_network("100.64.0.0/10")
+BUNDLE_PREFIXES = ("prism-macos-arm64-", "prism-daemon-macos-arm64-")
+
+
+def validate_upstream_url(raw: str) -> str:
+    val = (raw or "").strip()
+    if not val or FORBIDDEN_RE.search(val):
+        raise ValueError(f"invalid upstream URL: {raw!r}")
+    parsed = urlparse(val)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not host or parsed.username or parsed.password:
+        raise ValueError(f"unsafe upstream URL: {raw!r}")
+    if host.endswith(".ts.net") or scheme == "ssh":
+        raise ValueError(f"upstream URL refuses Tailscale/SSH: {raw!r}")
+    is_loopback = host == "localhost"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        v4 = ip_obj if isinstance(ip_obj, ipaddress.IPv4Address) else ip_obj.ipv4_mapped
+        if v4 is not None and v4 in TAILSCALE_CGNAT:
+            raise ValueError(f"upstream URL refuses Tailscale CGNAT: {host}")
+        is_loopback = ip_obj.is_loopback
+    if not (scheme == "https" or (scheme == "http" and is_loopback)):
+        raise ValueError(f"upstream URL must use https:// (or loopback http://): {raw!r}")
+    return val.rstrip("/")
+
+
+def validate_token_file(raw: str) -> str:
+    path = validate_path(raw, "ac_token_file")
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) or (st.st_mode & 0o077) or st.st_size > 4096:
+        raise ValueError(f"ac_token_file must be a regular 0600/0400 file <= 4096 bytes: {path}")
+    with open(path, "rb") as fh:
+        tok = fh.read(4097).rstrip(b"\r\n")
+    if b"\x00" in tok or b"\n" in tok or b"\r" in tok or len(tok.strip()) < 16:
+        raise ValueError(f"ac_token_file must contain a single-line token >= 16 bytes: {path}")
+    return path
+
+
+def discover_readonly_upstream(config_dir: Path) -> tuple[str | None, str | None]:
+    routes = config_dir / "routes.env"
+    token = config_dir / "r2-token"
+    if not (routes.is_file() and token.is_file()):
+        return None, None
+    url_raw = None
+    for line in routes.read_text(encoding="utf-8").splitlines():
+        m = ROUTES_URL_RE.match(line)
+        if m:
+            url_raw = m.group(2)
+            break
+    if not url_raw:
+        return None, None
+    try:
+        return validate_upstream_url(url_raw), validate_token_file(str(token))
+    except (OSError, ValueError):
+        return None, None
 
 
 def validate_path(raw: str, label: str, *, is_socket: bool = False) -> str:
@@ -195,7 +276,21 @@ def render_env(sock_path: str) -> str:
 
 
 def render_plist(argv: list[str]) -> str:
-    label, prismd_bin, store, sock, ac_dir, log_dir, ac_max, ac_min_free, gc_s = argv
+    (
+        label,
+        prismd_bin,
+        store,
+        sock,
+        ac_dir,
+        log_dir,
+        ac_max,
+        ac_min_free,
+        gc_s,
+        remote_flag,
+        upstream_url,
+        token_file,
+        tenant,
+    ) = argv
     prismd_bin = validate_path(prismd_bin, "prismd_bin")
     store = validate_path(store, "store")
     sock = validate_path(sock, "socket", is_socket=True)
@@ -205,42 +300,63 @@ def render_plist(argv: list[str]) -> str:
         val = int(raw)
         if val < 0:
             raise ValueError(f"{name} must be non-negative")
+    prog_args = [
+        prismd_bin,
+        "serve",
+        store,
+        "--socket",
+        sock,
+        "--socket-mode",
+        "0600",
+        "--dir-cache-mb",
+        "64",
+        "--listing-cache-mb",
+        "64",
+        "--blob-cache-mb",
+        "32",
+        "--tree-key-cap",
+        "4096",
+        "--max-conns",
+        "64",
+        "--ac-cache-mb",
+        "32",
+        "--ac-cache-dir",
+        ac_dir,
+        "--ac-max-bytes",
+        ac_max,
+        "--ac-min-free-bytes",
+        ac_min_free,
+        "--gc-interval-s",
+        gc_s,
+    ]
+    env_vars = {
+        "PRISM_DAEMON_AC_MAX_BYTES": ac_max,
+        "PRISM_DAEMON_AC_MIN_FREE_BYTES": ac_min_free,
+        "PRISM_DAEMON_GC_INTERVAL_S": gc_s,
+    }
+    if remote_flag == "1":
+        prog_args.append("--remote")
+    if upstream_url:
+        clean_url = validate_upstream_url(upstream_url)
+        prog_args.extend(["--ac-upstream-url", clean_url, "--ac-read-only"])
+        if token_file:
+            clean_tok = validate_token_file(token_file)
+            prog_args.extend(["--ac-token-file", clean_tok])
+        if tenant:
+            if not SLUG_RE.match(tenant):
+                raise ValueError(f"invalid ac_tenant slug: {tenant!r}")
+            prog_args.extend(["--ac-tenant", tenant])
+            env_vars["PRISM_TENANT"] = tenant
+        if remote_flag == "1":
+            env_vars["PRISM_REMOTE_URL"] = clean_url
+            if token_file:
+                env_vars["PRISM_REMOTE_TOKEN_FILE"] = validate_token_file(token_file)
+    elif token_file:
+        raise ValueError("--ac-token-file requires --ac-upstream-url")
     payload = {
         "Label": label,
-        "ProgramArguments": [
-            prismd_bin,
-            "serve",
-            store,
-            "--socket",
-            sock,
-            "--socket-mode",
-            "0600",
-            "--dir-cache-mb",
-            "64",
-            "--listing-cache-mb",
-            "64",
-            "--blob-cache-mb",
-            "32",
-            "--tree-key-cap",
-            "4096",
-            "--max-conns",
-            "64",
-            "--ac-cache-mb",
-            "32",
-            "--ac-cache-dir",
-            ac_dir,
-            "--ac-max-bytes",
-            ac_max,
-            "--ac-min-free-bytes",
-            ac_min_free,
-            "--gc-interval-s",
-            gc_s,
-        ],
-        "EnvironmentVariables": {
-            "PRISM_DAEMON_AC_MAX_BYTES": ac_max,
-            "PRISM_DAEMON_AC_MIN_FREE_BYTES": ac_min_free,
-            "PRISM_DAEMON_GC_INTERVAL_S": gc_s,
-        },
+        "ProgramArguments": prog_args,
+        "EnvironmentVariables": env_vars,
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ThrottleInterval": 5,
@@ -287,8 +403,10 @@ def install_bundle(bundle: Path, manifest_path: Path, bin_dir: Path) -> None:
             if sha256_file(src) != meta.get("sha256"):
                 raise ValueError(f"{name} sha256 verification failed")
             os.chmod(src, 0o755)
-            ver = subprocess.run([str(src), "--version"], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
             exp_ver = meta.get("version_line", "")
+            flag = "--version" if exp_ver or name != "prismd" else "--help"
+            ver_out = subprocess.run([str(src), flag], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+            ver = ver_out.splitlines()[0] if ver_out else ""
             if exp_ver and ver != exp_ver:
                 raise ValueError(f"{name} version mismatch: {ver!r} != {exp_ver!r}")
             fd, staged = tempfile.mkstemp(prefix=f".{name}.", dir=str(bin_dir))
@@ -301,6 +419,21 @@ def install_bundle(bundle: Path, manifest_path: Path, bin_dir: Path) -> None:
                 Path(staged).unlink(missing_ok=True)
                 raise
             print(f"installed {name}: {ver}")
+
+
+def install_release_dir(dl_dir: Path, bin_dir: Path) -> None:
+    pairs = []
+    for prefix in BUNDLE_PREFIXES:
+        for bundle in sorted(dl_dir.glob(f"{prefix}*.tar.gz")):
+            stem = bundle.name[: -len(".tar.gz")]
+            manifest = dl_dir / f"{stem}.manifest.json"
+            if not manifest.is_file():
+                raise ValueError(f"missing matching manifest for {bundle.name}")
+            pairs.append((bundle, manifest))
+    if not pairs:
+        raise ValueError(f"no prism macos-arm64 tar.gz bundles found in {dl_dir}")
+    for bundle, manifest in pairs:
+        install_bundle(bundle, manifest, bin_dir)
 
 
 def bin_ver(path: Path) -> str | None:
@@ -325,6 +458,11 @@ elif cmd == "render-plist":
     sys.stdout.write(render_plist(sys.argv[2:]))
 elif cmd == "install-bundle":
     install_bundle(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+elif cmd == "install-release-dir":
+    install_release_dir(Path(sys.argv[2]), Path(sys.argv[3]))
+elif cmd == "discover-upstream":
+    url, tok = discover_readonly_upstream(Path(sys.argv[2]))
+    print(json.dumps({"ac_upstream_url": url, "ac_token_file": tok, "configured": bool(url and tok)}, sort_keys=True))
 elif cmd == "status":
     sock = sys.argv[2]
     print(json.dumps({"health": unix_json(sock, "GET", "/health"), "stats": unix_json(sock, "GET", "/v1/stats")}, indent=2, sort_keys=True))
@@ -384,8 +522,21 @@ case "$ACTION" in
     ;;
 esac
 
+if [[ "$LOCAL_ONLY" != "1" && -z "$AC_UPSTREAM_URL" && -z "$AC_TOKEN_FILE" ]]; then
+  DISCOVERED_UPSTREAM="$(run_py_helper discover-upstream "$PRISM_CONFIG_DIR" 2>/dev/null || true)"
+  if [[ -n "$DISCOVERED_UPSTREAM" ]]; then
+    AUTO_URL="$(printf '%s' "$DISCOVERED_UPSTREAM" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("ac_upstream_url") or "")')"
+    AUTO_TOK="$(printf '%s' "$DISCOVERED_UPSTREAM" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("ac_token_file") or "")')"
+    if [[ -n "$AUTO_URL" && -n "$AUTO_TOK" ]]; then
+      AC_UPSTREAM_URL="$AUTO_URL"
+      AC_TOKEN_FILE="$AUTO_TOK"
+      ENABLE_REMOTE="1"
+    fi
+  fi
+fi
+
 PRISMD_BIN="$BIN_DIR/prismd"
-PLIST_CONTENT="$(run_py_helper render-plist "$LABEL" "$PRISMD_BIN" "$STORE_PATH" "$SOCKET_PATH" "$AC_CACHE_DIR" "$LOG_DIR" "$AC_MAX_BYTES" "$AC_MIN_FREE_BYTES" "$GC_INTERVAL_S")"
+PLIST_CONTENT="$(run_py_helper render-plist "$LABEL" "$PRISMD_BIN" "$STORE_PATH" "$SOCKET_PATH" "$AC_CACHE_DIR" "$LOG_DIR" "$AC_MAX_BYTES" "$AC_MIN_FREE_BYTES" "$GC_INTERVAL_S" "$ENABLE_REMOTE" "$AC_UPSTREAM_URL" "$AC_TOKEN_FILE" "$AC_TENANT")"
 ENV_CONTENT="$(run_py_helper render-env "$SOCKET_PATH")"
 
 if [[ "$DRY_RUN" == "1" ]]; then
@@ -422,13 +573,9 @@ if [[ "$SKIP_DOWNLOAD" != "1" ]]; then
   TMP_DL="$(mktemp -d "${TMPDIR:-/tmp}/cmux-prism-dl.XXXXXX")"
   trap 'rm -rf "$TMP_DL"' EXIT
   gh release download "$RELEASE_TAG" -R "$PRISM_REPO" -p "prism-macos-arm64-*" -D "$TMP_DL" --clobber
-  BUNDLE_FILE="$(find "$TMP_DL" -maxdepth 1 -name 'prism-macos-arm64-*.tar.gz' | head -n 1)"
-  MANIFEST_FILE="$(find "$TMP_DL" -maxdepth 1 -name 'prism-macos-arm64-*.manifest.json' | head -n 1)"
-  if [[ -z "$BUNDLE_FILE" || -z "$MANIFEST_FILE" ]]; then
-    echo "error: release $RELEASE_TAG missing prism-macos-arm64 tar.gz or manifest.json" >&2
-    exit 1
-  fi
-  run_py_helper install-bundle "$BUNDLE_FILE" "$MANIFEST_FILE" "$BIN_DIR"
+  # Companion prism-daemon-macos-arm64-* bundle (prismd + prism-artifact) when published by macos-tools-*.
+  gh release download "$RELEASE_TAG" -R "$PRISM_REPO" -p "prism-daemon-macos-arm64-*" -D "$TMP_DL" --clobber 2>/dev/null || true
+  run_py_helper install-release-dir "$TMP_DL" "$BIN_DIR"
 fi
 
 mkdir -p "$STORE_PATH" "$(dirname "$SOCKET_PATH")" "$AC_CACHE_DIR" "$LOG_DIR"
