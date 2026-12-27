@@ -196,6 +196,7 @@ impl Tracker {
 
     /// Whether the record `dir`/`kind` is an agent action: a turn's start or end, a permission
     /// request, a tool call starting or changing.
+    #[cfg(test)]
     pub(super) fn is_action(dir: &str, kind: &str) -> bool {
         match dir {
             "mux" => matches!(kind, "turn_started" | "turn_result" | "permission_request"),
@@ -233,7 +234,7 @@ impl Tracker {
     }
 
     /// Applies one compact [`ActivityEvent`] from [`Hub::subscribe_activity`]. Returns `true` when
-    /// `activity_loop` should re-observe sessions immediately.
+    /// a record may change what is at work and `activity_loop` should re-observe sessions immediately.
     pub(super) fn apply_activity_event(&mut self, ev: &ActivityEvent) -> bool {
         match ev {
             ActivityEvent::LocalMux { session_id, at, action, turn_ended } => {
@@ -257,6 +258,7 @@ impl Tracker {
     /// An ACP record `kind` of session `sid` (`tool_call` or `tool_call_update`, `msg` its raw
     /// JSON-RPC message): opens or closes a tool call. True when the session's phase may have
     /// changed (its first call opened or its last closed).
+    #[cfg(test)]
     pub(super) fn tool_event(&mut self, sid: &str, kind: &str, msg: &Value) -> bool {
         if !matches!(kind, "tool_call" | "tool_call_update") {
             return false;
