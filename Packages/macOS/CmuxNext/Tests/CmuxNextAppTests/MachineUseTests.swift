@@ -80,7 +80,7 @@ struct MachineUseTests {
         let daemon = Page.Daemon()
         let (service, page, tab) = Page.tracked(daemon, on: mac.daemon)
         #expect(service.waitingURL(tab) == Page.a)
-        page.navigate(to: Page.b)
+        page.simulate(.urlChanged(Page.b))
         service.writeRecordURL(Page.c, for: tab)
         await service.flushRecords()
         try await Task.sleep(for: .milliseconds(50))
