@@ -1,5 +1,6 @@
 [package]
 name = "cmux-apps"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -33,17 +34,6 @@ serde_json = { workspace = true, optional = true }
 workspace = true
 
 [[test]]
-name = "cli"
-required-features = ["full"]
-
-[[test]]
-name = "frame"
-required-features = ["full"]
-
-[[test]]
-name = "publish"
-required-features = ["full"]
-
-[[test]]
-name = "infer"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["full"]
