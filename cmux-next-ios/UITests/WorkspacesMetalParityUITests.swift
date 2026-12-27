@@ -285,27 +285,26 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     /// Each list opens with the search drawer as the other does: the mock list is about a screen tall, and the
     /// UICollectionView list starts with Search tucked under the bar. The search ledger's notes (what the tuck did,
     /// the list's content height then) go to the marks.
-    /// PROBE (scratch): a row whose menu builds as nil when it opens (as a row removed by a live update mid-hold), in
-    /// both lists: what the system shows after the hold.
-    @MainActor func testProbeNilMenu() {
+    /// PROBE (scratch): holds of several lengths on a row, in both lists: whether the release opens the row, whether a
+    /// menu shows; and a hold whose menu builds nil as it opens (as a row removed by a live update mid-hold).
+    @MainActor func testProbeHoldTaps() {
+        let cases: [(String, TimeInterval, Bool)] = [("t030", 0.3, false), ("t050", 0.5, false), ("t070", 0.7, false),
+                                                       ("nil100", 1.0, true)]
         for list in Self.lists {
-            let app = launch(list, env: ["CMUX_PROBE_MENU_NIL": "1"])
-            defer { app.terminate() }
-            let web = row(app, "ws-web")
-            XCTAssertTrue(web.waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
-            pause(1.5)
-            mark("nilmenu", list, "start")
-            web.press(forDuration: 1.0)
-            mark("nilmenu", list, "released")
-            shot(app, "nilmenu-released-\(list)")
-            pause(1.5)
-            shot(app, "nilmenu-later-\(list)")
-            note("CMUX_PROBE nilmenu \(list) menuShows=\(menuShows(app)) rowHittable=\(web.isHittable)")
-            mark("nilmenu", list, "tap")
-            row(app, "ws-release").tap()
-            pause(1.5)
-            shot(app, "nilmenu-aftertap-\(list)")
-            mark("nilmenu", list, "end")
+            for (name, duration, nilMenu) in cases {
+                let app = launch(list, env: nilMenu ? ["CMUX_PROBE_MENU_NIL": "1"] : [:])
+                let web = row(app, "ws-web")
+                XCTAssertTrue(web.waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
+                pause(1.5)
+                mark("hold-\(name)", list, "start")
+                web.press(forDuration: duration)
+                mark("hold-\(name)", list, "released")
+                pause(1.2)
+                let reply = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Reply to' OR placeholderValue BEGINSWITH 'Reply to'")).firstMatch
+                note("CMUX_PROBE hold \(name) \(list) opened=\(reply.exists) menuShows=\(menuShows(app)) listShows=\(row(app, "ws-web").exists)")
+                shot(app, "hold-\(name)-\(list)")
+                app.terminate()
+            }
         }
     }
 
