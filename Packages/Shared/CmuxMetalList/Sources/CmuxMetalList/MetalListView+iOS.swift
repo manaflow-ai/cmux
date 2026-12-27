@@ -461,6 +461,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
                                        configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)) else { return nil }
         let menu = contextMenu?(row.id)
+        if menu != nil, onMenuHold != nil { drawHoldImages(row.id) }
         onMenuHold?(row.id)
         guard let menu else { return nil }
         return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { _ in menu }

@@ -58,10 +58,19 @@ extension MetalListView {
         return engine.display(id)
     }
 
+    /// A finger held on row `id` (the menu's interaction asks for its menu): its images unpressed (the drag's lift)
+    /// and pressed (the menu's highlight, the host's press then showing) are drawn now, in one pass, before the press's
+    /// frame is drawn. Drawn at the highlight instead, the pass waited behind that frame on the GPU: on a loaded host
+    /// the hold's main thread was held 284 ms at fed7918e and 0dc09a45, the hold's move came before the drag's lift
+    /// began, and the row neither lifted nor showed its menu. Before the press, the hold waited for one pass too.
+    func drawHoldImages(_ id: String) {
+        guard let plain = engine.display(id), let pressed = engine.display(id, with: .pressed) else { return }
+        drawRowImages(id, [plain, pressed])
+    }
+
     /// The menu's highlight preview of `id`: the row as it is now. A held row shows pressed, as the collection view's
-    /// cell under the finger; the lift lets the press go and the drag takes the row unpressed. Both images are drawn
-    /// here in one pass (`drawRowImages`), so the lift finds its image drawn and the hold waits for the GPU once, as
-    /// before the press showed.
+    /// cell under the finger; the lift lets the press go and the drag takes the row unpressed. Both images are drawn in
+    /// one pass (`drawRowImages`): as the hold began (`drawHoldImages`), or here when it did not.
     func highlightImage(_ id: String) -> CGImage? {
         guard let display = previewDisplay(id) else { return nil }
         var displays = [display]

@@ -319,6 +319,7 @@ final class WorkspacesMetalController: NSObject {
         #if DEBUG
         WorkspacesMetalBenchSurface.register(self)
         WorkspacesMetalDragHoldProbe.shared.install()
+        list.surface.onTimed = { name, start, ms in WorkspacesMetalDragHoldProbe.shared.record(name, start: start, ms: ms) }
         #endif
         return container
     }
@@ -704,7 +705,11 @@ final class WorkspacesMetalController: NSObject {
     private func menu(for id: String) -> UIMenu? {
         clearPress()
         guard let item = items[id], let section = shownSections.first(where: { $0.items.contains(id) })?.id else { return nil }
+        #if DEBUG
+        return WorkspacesMetalDragHoldProbe.shared.timed("menu") { actions?.menu(section, item) }
+        #else
         return actions?.menu(section, item)
+        #endif
     }
 
     private func accessibilityAction(_ id: String, _ name: String) {

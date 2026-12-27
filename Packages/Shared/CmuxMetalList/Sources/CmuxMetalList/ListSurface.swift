@@ -59,6 +59,9 @@ public final class ListSurface {
     public var inMotion = false
     /// After each drawn frame (accessibility, the host's overlays).
     public var onFrame: ((ListFrame) -> Void)?
+    /// Each main-thread draw (`frame`) and offscreen pass of rows alone (`rows`), with when it started and how long it
+    /// took: a host's probe of what held its main thread.
+    public var onTimed: ((_ name: String, _ start: CFTimeInterval, _ ms: Double) -> Void)?
     /// A frame was lost and is due again: the view runs its frame loop (`frameLost`).
     public var onFrameDue: (() -> Void)?
     /// Frames the renderer took and could not draw, each then drawn again (`frameLost`).
@@ -173,6 +176,7 @@ public final class ListSurface {
                              waitsForDrawable: Bool = false) -> Bool {
         guard wantsFrame else { return false }
         let started = CACurrentMediaTime()
+        defer { onTimed?("frame", started, (CACurrentMediaTime() - started) * 1000) }
         // Every drawable in use: the layer's next one would block until the screen lets one go. The frame waits a tick
         // (still due, so the frame loop keeps running) and the main thread takes its events meanwhile.
         guard waitsForDrawable || renderer.drawables.isOpen(now: started) else {

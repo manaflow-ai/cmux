@@ -101,20 +101,22 @@ import UIKit
         #expect(list.engine.pressedID == nil, "the menu showing lets the press go")
     }
 
-    @Test func theLiftTakesTheRowUnpressedFromTheImageDrawnAtTheHighlight() throws {
+    @Test func theLiftTakesTheRowUnpressedFromTheImageDrawnAsTheHoldBegan() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try shown(controller, actions)
         let id = WorkspacesListModel.rowID("o")
         let interaction = UIContextMenuInteraction(delegate: list)
-        let configuration = try #require(try hold(list, interaction, on: id))
-        _ = list.drawWithCommit()
         let before = list.surface.rowRenders
+        let configuration = try #require(try hold(list, interaction, on: id))
+        // One pass draws both images as the hold begins, before the press's frame: the hold waits for the GPU once,
+        // and alone (drawn at the highlight, behind the press's frame, a loaded host held the hold's main thread
+        // 284 ms and the drag failed to lift at fed7918e and 0dc09a45).
+        #expect(list.surface.rowRenders == before + 1, "the pressed and the unpressed image are drawn in one pass")
+        _ = list.drawWithCommit()
         let highlight = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
                                                                  highlightPreviewForItemWithIdentifier: id as NSString))
-        // One pass draws both images: the hold waits for the GPU once, as before the press showed (two passes, behind
-        // the press's frame, and a drag at fed7918e failed to lift).
-        #expect(list.surface.rowRenders == before + 1, "the pressed and the unpressed image are drawn in one pass")
+        #expect(list.surface.rowRenders == before + 1, "the highlight finds its image drawn")
         let pressedBytes = bytes((highlight.view as? UIImageView)?.image)
 
         // The lift lets the press go; no frame is drawn before the preview is asked for again.
@@ -123,7 +125,7 @@ import UIKit
         let rendered = list.surface.rowRenders
         let lifted = try #require(list.contextMenuInteraction(interaction, configuration: configuration,
                                                               dismissalPreviewForItemWithIdentifier: id as NSString))
-        #expect(list.surface.rowRenders == rendered, "the unpressed image was drawn at the highlight, not now")
+        #expect(list.surface.rowRenders == rendered, "the unpressed image was drawn as the hold began, not now")
         let liftedBytes = bytes((lifted.view as? UIImageView)?.image)
         #expect(liftedBytes != pressedBytes, "the lift takes the row without its press")
         let unpressed = try #require(list.surface.renderRow(id, display: list.engine.display(id)))

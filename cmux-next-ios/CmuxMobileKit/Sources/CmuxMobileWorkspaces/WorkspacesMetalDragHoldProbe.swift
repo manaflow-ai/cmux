@@ -72,8 +72,11 @@ import os
         guard wokeAt > 0 else { return }
         let turn = now - wokeAt
         if heldSince > 0, turn > 0.03 {
+            let woke = wokeAt
+            let inside = spans.filter { $0.start >= woke && $0.start < now }
+                .map { "\($0.name) \(Int($0.ms.rounded()))ms@\(Int((($0.start - woke) * 1000).rounded()))" }
             let line = "MAIN-HOLD list=metal phase=hold busy=\(Int((turn * 1000).rounded()))ms "
-                + "at=+\(Int(((wokeAt - heldSince) * 1000).rounded()))ms"
+                + "at=\(Int(((wokeAt - heldSince) * 1000).rounded()))ms host=[\(inside.joined(separator: "; "))]"
             log.notice("\(line, privacy: .public)")
         }
         if dragging, turn > 0.05 {
@@ -103,6 +106,22 @@ import os
     func holding(_ on: Bool) {
         install()
         heldSince = on ? CACurrentMediaTime() : 0
+    }
+
+    /// A timed step that already ran (the list's frames and offscreen row passes, `ListSurface.onTimed`), kept whatever
+    /// is watched: a hold's first turn draws the row's images before the hold is known.
+    func record(_ name: String, start: Double, ms: Double) {
+        guard ms >= 1 else { return }
+        spans.append((name, start, ms))
+        if spans.count > 256 { spans.removeFirst(spans.count - 256) }
+    }
+
+    /// Times `body` (kept as `record` does).
+    func timed<T>(_ name: String, _ body: () -> T) -> T {
+        let start = CACurrentMediaTime()
+        let result = body()
+        record(name, start: start, ms: (CACurrentMediaTime() - start) * 1000)
+        return result
     }
 
     /// Times `body` while a row is dragged, or just after a list joined a window (`shown`).

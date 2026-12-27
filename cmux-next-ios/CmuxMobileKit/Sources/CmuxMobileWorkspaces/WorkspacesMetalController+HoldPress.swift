@@ -35,7 +35,11 @@ extension WorkspacesMetalController {
         #endif
         pressedID = id
         showPress(id)
+        #if DEBUG
+        WorkspacesMetalDragHoldProbe.shared.timed("pressBegan") { metal?.pressBegan(id, item) }
+        #else
         metal?.pressBegan(id, item)
+        #endif
     }
 }
 

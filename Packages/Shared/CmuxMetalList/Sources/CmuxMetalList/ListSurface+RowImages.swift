@@ -2,6 +2,7 @@
 import CmuxMetalListCore
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 extension ListSurface {
     /// One row drawn alone at its own size (a context menu's preview, a drag image).
@@ -24,6 +25,8 @@ extension ListSurface {
         guard !displays.isEmpty,
               let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }) else { return nil }
         rowRenders += 1
+        let started = CACurrentMediaTime()
+        defer { onTimed?("rows", started, (CACurrentMediaTime() - started) * 1000) }
         var frame = ListFrame()
         var top = 0
         var slices: [(top: Int, height: Int)] = []
