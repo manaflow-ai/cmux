@@ -14805,6 +14805,138 @@
         }
       }
     },
+    "devices.join.ask.nameNote": {
+      "comment": "The consent sheet, under a title that names the asking machine: the name is that machine's own word.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is the name the other machine gives itself."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "هذا هو الاسم الذي يطلقه الجهاز الآخر على نفسه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovo je ime koje drugi uređaj daje sam sebi."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dette er det navn, den anden maskine giver sig selv."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Diesen Namen gibt sich der andere Computer selbst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este es el nombre que el otro equipo se da a sí mismo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "C’est le nom que l’autre machine se donne elle-même."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo è il nome che l’altra macchina dà a se stessa."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "これは相手のマシンが自ら名乗っている名前です。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "នេះជាឈ្មោះដែលម៉ាស៊ីនផ្សេងនោះដាក់ឱ្យខ្លួនឯង។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 기기가 스스로 밝힌 이름입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dette er navnet den andre maskinen gir seg selv."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tę nazwę drugi komputer podaje sam o sobie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este é o nome que a outra máquina dá a si mesma."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Это имя другой компьютер сообщает о себе сам."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "นี่คือชื่อที่อีกเครื่องตั้งให้ตัวเอง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu, diğer makinenin kendisine verdiği addır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цю назву інший комп’ютер повідомляє про себе сам."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đây là tên mà máy kia tự đặt cho mình."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这是另一台机器自己报告的名称。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這是另一台機器自行回報的名稱。"
+          }
+        }
+      }
+    },
     "devices.join.ask.otherMac": {
       "extractionState": "manual",
       "localizations": {

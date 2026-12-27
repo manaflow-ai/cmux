@@ -125,6 +125,8 @@ public nonisolated struct JoinConsentStrings {
         case .signedInMachines: s("devices.join.ask.signedInMachinesQuestion", "Allow your other Macs signed in to this account to open workspaces here?")
         }
     }
+    /// Whose word the asking machine's name is.
+    static var askNameNote: String { s("devices.join.ask.nameNote", "This is the name the other machine gives itself.") }
     static var askNote: String { s("devices.join.ask.note", "You can change this later in Settings > Devices.") }
     static var deny: String { s("devices.join.ask.deny", "Deny") }
     /// The sheet's decline: Not now for a workspace ask (it is answered once), Deny otherwise.

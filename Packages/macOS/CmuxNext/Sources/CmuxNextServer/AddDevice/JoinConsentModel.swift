@@ -54,13 +54,13 @@ public final class JoinConsentModel {
     /// Invalidated by ``featureSwitched()`` and, in the app, by every settings load as it happens.
     public nonisolated let grantGate = JoinConsentGrantGate()
     /// The newest request's generation; only its result is applied.
-    @ObservationIgnored private(set) var generation = 0
+    @ObservationIgnored var generation = 0
     /// A read was asked for while a write was in flight (and dropped): the write reads again before it
     /// ends, so a change acpmux made meanwhile is never lost behind the write's own read.
     @ObservationIgnored private var askedDuringWrite = false
     /// The `signedInMachines` ask (acpmux's refusal time) the sheet already showed: it shows again only for
     /// a newer ask, so a Not now whose write failed doesn't bring it back on every read.
-    @ObservationIgnored private var shownSignedInAsk: Double?
+    @ObservationIgnored private(set) var shownSignedInAsk: Double?
 
     /// What the app follows for the model (the Labs switch, acpmux's folder); cancelled with the model.
     @ObservationIgnored public var following: Task<Void, Never>? {
@@ -169,9 +169,10 @@ public final class JoinConsentModel {
         consentSupported = reading.supported
         unread = reading.unread
         changed()
-        // Its Labs switch went off, the join was read as gone or revoked, or another install here answered: nothing to allow.
+        // Its Labs switch went off, the join was read as gone, revoked or another account's, or another install here
+        // answered: nothing to allow.
         let gone = reading.status?.credentialPresent == false || reading.status?.revoked == true
-        if let ask, gone || !offers(ask.surface) || reading.gating?.answered(ask.surface) == true { dismissAsk() }
+        if let ask, gone || !offers(ask.surface) || reading.gating?.ends(ask) == true { dismissAsk() }
         // acpmux refused a team machine for a surface still off: the first such refusal shows the sheet.
         // One of the person's other Macs asking for a workspace shows it while that ask is unanswered
         // (acpmux keeps the answer), naming the Mac when acpmux recorded it, unless the sheet already
@@ -180,7 +181,7 @@ public final class JoinConsentModel {
         if shown, let record = reading.gating, let surface = record.lastRefusal, !record.allows(surface) {
             if surface == .signedInMachines {
                 if record.signedInMachinesAskOpen, record.lastRefusalAt != shownSignedInAsk,
-                   refused(JoinConsentRefusal(requester: record.lastRefusalFrom ?? JoinConsentStrings.otherMac, surface: surface)) {
+                   refused(JoinConsentRefusal(requester: record.lastRefusalFrom ?? JoinConsentStrings.otherMac, surface: surface, account: record.account)) {
                     shownSignedInAsk = record.lastRefusalAt
                 }
             } else {
@@ -208,8 +209,8 @@ public final class JoinConsentModel {
             // SECURITY: a revoke narrows at once, before acpmux answers: a running session stops now, and
             // no read that started before it (which may say granted) is applied. Its "not joined" goes too
             // (a join may have come since that read).
-            consent = consent.map { Self.narrowed($0, surface) }
-            verified = verified.map { Self.narrowed($0, surface) }
+            consent = consent.map { $0.narrowed(surface) }
+            verified = verified.map { $0.narrowed(surface) }
             changed()
         }
         let written: JoinConsentRecord?
@@ -233,17 +234,6 @@ public final class JoinConsentModel {
         return lastError
     }
 
-    private static func narrowed(_ record: JoinConsentRecord, _ surface: JoinConsentSurface) -> JoinConsentRecord {
-        var record = record
-        switch surface {
-        case .screen: record.screen = false
-        case .control: record.control = false
-        case .signedInMachines: record.signedInMachines = false
-        }
-        record.consentRequired = nil
-        return record
-    }
-
     /// The write itself: the error to show (nil when acpmux took it) and the record acpmux answered with.
     private func write(_ surface: JoinConsentSurface, on: Bool, generation mine: Int, epoch: Int,
                        ticket: JoinConsentGrantTicket) async -> (String?, JoinConsentRecord?) {
@@ -253,6 +243,8 @@ public final class JoinConsentModel {
             Self.logger.error("join consent: \(surface.rawValue, privacy: .public) \(on ? "on" : "off", privacy: .public) not written: \(why, privacy: .public)")
             return (text, nil)
         }
+        // SECURITY: the account a `signedInMachines` grant is for: the open ask's, else the one this check reads.
+        var account = ask?.surface == .signedInMachines ? ask?.account : nil
         if on {
             // An on only for a joined, unrevoked Mac that offers the switch, as this read finds it (acpmux
             // checks the person itself; this keeps a grant off a Mac that shows no switches).
@@ -262,6 +254,10 @@ public final class JoinConsentModel {
             guard let joinStatus = reading.status else { return refuse(failed, "this Mac's join status could not be read") }
             guard joinStatus.credentialPresent, !joinStatus.revoked else {
                 return refuse(JoinConsentStrings.notJoined, joinStatus.revoked ? "this Mac's join was revoked" : "this Mac is not joined")
+            }
+            if surface == .signedInMachines {
+                if ask?.surface != surface { account = reading.consent?.account }
+                guard reading.consent?.account == account else { return refuse(JoinConsentStrings.changedMeanwhile, "this Mac is joined as another account now") }
             }
             // SECURITY: the device owner confirms every grant (Touch ID or the login password), whatever the
             // input that asked for it: an event's source fields can be forged by a process allowed to post
@@ -287,6 +283,10 @@ public final class JoinConsentModel {
             return refuse(why.pageText(macScreen: enabled), why.description)
         }
         guard line.supportsConsent else { return refuse(on ? JoinConsentStrings.unsupported : failed, JoinConsentUnread.unsupported.description) }
+        // Joined as another account while the person confirmed: acpmux would keep the grant for that one.
+        if on, surface == .signedInMachines, await line.read()?.account != account {
+            return refuse(JoinConsentStrings.changedMeanwhile, "this Mac was joined as another account while it was asked")
+        }
         // The Labs switch may have turned off (and on again) while the line opened: a grant is sent only
         // at its own generation, with the switch on and no settings load since it started. The line checks
         // the ticket once more as it writes, since either can change after this check.
@@ -392,7 +392,7 @@ public final class JoinConsentModel {
         present(true)
     }
 
-    private func dismissAsk() {
+    func dismissAsk() {
         ask = nil
         askError = nil
         present(false)

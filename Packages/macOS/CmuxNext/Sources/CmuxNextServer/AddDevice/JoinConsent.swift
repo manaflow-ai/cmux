@@ -126,7 +126,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         guard let consent = result["consent"] as? [String: Any] else { return nil }
         let refusal = result["lastRefusal"] as? [String: Any]
         let surface = (refusal?["surface"] as? String).flatMap(JoinConsentSurface.init(rawValue:))
-        let from = (refusal?["from"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(128)) }
+        let from = (refusal?["from"] as? String).flatMap(JoinConsentRefusal.plainName)
         // Both times are acpmux's milliseconds: the refusal's a number, the answer's a string.
         let askedAt = (refusal?["at"] as? NSNumber)?.doubleValue
         let answeredAt = (consent["signedInMachinesAnsweredAt"] as? String).flatMap(Double.init)
@@ -138,9 +138,22 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
                                  account: result["account"] as? String)
     }
 
-    /// The person answered another Mac's ask (each cmux on this Mac shows it, and acpmux keeps the one answer).
-    func answered(_ surface: JoinConsentSurface) -> Bool {
-        surface == .signedInMachines && (signedInMachines || lastRefusal == .signedInMachines && !signedInMachinesAskOpen)
+    /// Another Mac's `ask` is over: the person answered it (each cmux on this Mac shows it, and acpmux keeps the one
+    /// answer), or this Mac is joined as another account than the one asked (SECURITY: its Allow would grant that one).
+    func ends(_ ask: JoinConsentRefusal) -> Bool {
+        ask.surface == .signedInMachines && (signedInMachines || lastRefusal == .signedInMachines && !signedInMachinesAskOpen || ask.account != account)
+    }
+
+    /// This record with `surface` off and its "not joined" gone.
+    func narrowed(_ surface: JoinConsentSurface) -> JoinConsentRecord {
+        var record = self
+        switch surface {
+        case .screen: record.screen = false
+        case .control: record.control = false
+        case .signedInMachines: record.signedInMachines = false
+        }
+        record.consentRequired = nil
+        return record
     }
 
     public func allows(_ surface: JoinConsentSurface) -> Bool {
