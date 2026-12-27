@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "build": "5217547587301",
+  "notes": "notes/5217547587301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90180,
+      "title": "acpmux: classify 429 gateway-unreachable and refused errors as transport outages",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90197,
+      "title": "fix(acpmux): stop model probe failure storms and fail fast on stdout OAuth prompts",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90218,
+      "title": "perf(macos): cache ProfileBar/avatar/group/tab-pill CoreUI & CoreText lookups (PR #16)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90145,
+      "title": "fix(ios-flowsuite): stop over-selecting unrelated flows and cap suites per shard",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90232,
+      "title": "feat(acpmux): forward account switching for moved chats (MOVED_FORWARDED)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90228,
+      "title": "perf(webviews): wave 51 — cached motionTokens across warmNow, TextRoll, scrollers, listMotion, turnEndFold, and fieldGrowth",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90205,
+      "title": "perf(webviews): wave 50 — zero-recalc interfaceScale, shared scale-change hub, and cloud/picker storage memoization",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90238,
+      "title": "fix(acpmux): support SSH-enrolled peers in machine_ports_relay and fix machine ls hint",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90181,
+      "title": "perf(ci): align cmux-next-daemon-tests step with R2 acpmux shard/profile and giant-lock parallelism",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90208,
+      "title": "perf(bundle): zstd-pack cold shell integration, browser-host guide/clipboard, and Linux sandbox embeds (-176 KiB macOS / -255 KiB Linux)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90175,
+      "title": "perf(ghostty-vt): 3.26x scroll frame build, 8.0x idle, 1.95x screen_row_text, 1.64x styled_history, terminal.rs split (Wave 84)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90175/hv-6f2c6d772e21-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89112,
+      "title": "Cloud client's spec: project defaults and chat secrets",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89112/hv-708812bad04f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90225,
+      "title": "fix(acpmux-sandbox): support unsigned statfs::f_type on musl Linux",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90191,
+      "title": "perf(acpmux): fast-path antigravity_homes_for via launch_env and route bg_env/legacy_stale through read_profile_for",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90220,
+      "title": "perf(webviews): single-pass spread-free loops, zero-split line scans, artifactFrameURL cache, and parked-tab copy-dock rAF suppression (PR #2ak)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90220/hv-c3759fe12cb3-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90193,
+      "title": "perf(cmux-remote): zero-copy WireFrameHeader/MuxLineAssembler, atomic IncomingBudget, pooled Noise send slab, and write coalescing (Wave 35)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90219,
+      "title": "fix(webviews): guard FindPill chords, StopButton races, PullRequestAction throws, and ForkButton resets (Wave 16)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90239,
+      "title": "perf(ci): disable debug info and index store in swift-isolation-typecheck",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90221,
+      "title": "fix(transcript): preserve follow when wheeling inside inner scrollers and drop redundant wheel layout reads",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90221/hv-bc1e5e555640-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90230,
+      "title": "perf(acpmux): restore React Compiler memoization in NextStepCard, SentVideoTile, useRenderFrame, and PermissionPanel",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90058,
+      "title": "perf(bundle): serve Settings chat fonts from CmuxNextAgentPane chunks (-379 KiB logical / -404 KiB APFS)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90058/hv-752f9998611a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90202,
+      "title": "fix(acpmux): stop repeated oversize cold-archive offload and re-archive loop",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90227,
+      "title": "perf(webviews): guard parked collapse rAF, remove spreads, hoist hot regexes and Sets (PR #2am)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90222,
+      "title": "perf(webviews): parked-tab moreBelow rAF suppression, BMP middle-truncation fast path, 7 spread-free loops, and hoisted RegExps (PR #2al)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
