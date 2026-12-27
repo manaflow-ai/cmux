@@ -109,6 +109,7 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
             skipWS()
             if pos < count && bytes[pos] == 0x7D { return nil }
             var token: String?
+            var sawToken = false
             var closed = false
             while pos < count {
                 guard let key = scanStringSlice() else { return nil }
@@ -116,7 +117,8 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
                 guard pos < count, bytes[pos] == 0x3A else { return nil }
                 pos &+= 1
                 skipWS()
-                if equalsASCII(key, "token") {
+                if !sawToken && equalsASCII(key, "token") {
+                    sawToken = true
                     if pos < count && bytes[pos] == 0x22 {
                         guard let val = scanStringSlice(), let decoded = decodeString(val) else { return nil }
                         token = decoded
@@ -150,6 +152,8 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
             skipWS()
             if pos < count && bytes[pos] == 0x7D { return empty }
             var tokenMatches = false
+            var sawToken = false
+            var sawFiles = false
             var hasValidFiles = false
             var entries: [Entry] = []
             var matched: Entry?
@@ -162,7 +166,8 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
                 pos &+= 1
                 skipWS()
 
-                if equalsASCII(key, "token") {
+                if !sawToken && equalsASCII(key, "token") {
+                    sawToken = true
                     if pos < count && bytes[pos] == 0x22 {
                         guard let val = scanStringSlice() else { return empty }
                         tokenMatches = equalsUTF8(val, expectedToken)
@@ -170,10 +175,8 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
                         guard skipValue(depth: 1) else { return empty }
                         tokenMatches = false
                     }
-                } else if equalsASCII(key, "files") {
-                    entries.removeAll(keepingCapacity: true)
-                    matched = nil
-                    hasValidFiles = false
+                } else if !sawFiles && equalsASCII(key, "files") {
+                    sawFiles = true
                     if pos < count && bytes[pos] == 0x5B {
                         guard scanFilesArray(
                             targetRequestPath: targetRequestPath, maximumFiles: maximumFiles,
@@ -250,6 +253,7 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
             var fileSlice: StringSlice?
             var mimeSlice: StringSlice?
             var isRemote = false
+            var sawReq = false, sawFile = false, sawMime = false, sawRemote = false
             var closed = false
 
             while pos < count {
@@ -259,31 +263,32 @@ nonisolated struct DiffPatchManifestScanner: Sendable {
                 pos &+= 1
                 skipWS()
 
-                if wantEntry && equalsASCII(key, "request_path") {
+                if wantEntry && !sawReq && equalsASCII(key, "request_path") {
+                    sawReq = true
                     if pos < count && bytes[pos] == 0x22 {
                         guard let val = scanStringSlice() else { return false }
                         reqSlice = val
                     } else {
                         guard skipValue(depth: 3) else { return false }
-                        reqSlice = nil
                     }
-                } else if wantEntry && equalsASCII(key, "file_path") {
+                } else if wantEntry && !sawFile && equalsASCII(key, "file_path") {
+                    sawFile = true
                     if pos < count && bytes[pos] == 0x22 {
                         guard let val = scanStringSlice() else { return false }
                         fileSlice = val
                     } else {
                         guard skipValue(depth: 3) else { return false }
-                        fileSlice = nil
                     }
-                } else if wantEntry && equalsASCII(key, "mime_type") {
+                } else if wantEntry && !sawMime && equalsASCII(key, "mime_type") {
+                    sawMime = true
                     if pos < count && bytes[pos] == 0x22 {
                         guard let val = scanStringSlice() else { return false }
                         mimeSlice = val
                     } else {
                         guard skipValue(depth: 3) else { return false }
-                        mimeSlice = nil
                     }
-                } else if wantEntry && equalsASCII(key, "remote_url") {
+                } else if wantEntry && !sawRemote && equalsASCII(key, "remote_url") {
+                    sawRemote = true
                     if pos &+ 3 < count && bytes[pos] == 0x6E && bytes[pos &+ 1] == 0x75
                         && bytes[pos &+ 2] == 0x6C && bytes[pos &+ 3] == 0x6C
                     {

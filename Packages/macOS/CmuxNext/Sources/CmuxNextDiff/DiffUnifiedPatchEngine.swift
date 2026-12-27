@@ -61,6 +61,9 @@ nonisolated struct DiffUnifiedPatchEngine: Sendable {
                     guard let plan = analyzeCutHunks(bytes), plan.isNonEmpty else { return }
                     appendFileHeaders(added: added, deleted: deleted, old: old, path: path, into: &out)
                     emitCutHunks(bytes, plan: plan, into: &out)
+                    if out.count >= 2 && out[out.count &- 1] == 0x0A && out[out.count &- 2] == 0x0D {
+                        out.append(0x0A)
+                    }
                 }
             } else {
                 guard !rawPatch.isEmpty else { continue }

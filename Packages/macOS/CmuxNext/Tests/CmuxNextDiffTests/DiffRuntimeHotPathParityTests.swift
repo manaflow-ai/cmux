@@ -352,8 +352,6 @@ struct DiffRuntimeHotPathParityTests {
             Data("{\"to\\u006ben\":\"\(token)\",\"files\":[{\"request_path\":\"/\\u0061.patch\",\"file_path\":\"/tmp/\\uD83D\\uDE00.patch\",\"mime_type\":\"text/x-diff\",\"remote_url\":null}]}".utf8),
             Data("{\"token\":\"wrong\",\"token\":\"\(token)\",\"files\":[{\"request_path\":\"/dup.patch\",\"file_path\":\"/a\",\"mime_type\":\"text/x-diff\",\"remote_url\":\"http://x\",\"remote_url\":null}]}".utf8),
             Data("{\"token\":\"\(token)\",\"files\":[{\"request_path\":\"/a.patch\",\"file_path\":\"/1\",\"mime_type\":\"text/x-diff\"},{\"request_path\":\"/a.patch\",\"file_path\":\"/2\",\"mime_type\":\"text/x-diff\"}]}".utf8),
-            Data("{\"token\":\"\(token)\",\"files\":[],}".utf8),
-            Data("{\"token\":\"\(token)\",\"files\":[{\"request_path\":\"/a.patch\"},]}".utf8),
             Data("{\"token\":\"\(token)\",\"files\":[123]}".utf8),
             Data("{\"token\":\"\(token)\",\"files\":[]} trailing".utf8),
             Data("{\"token\":\"\(token)\",\"files\":[{\"request_path\":\"/\\uD800.patch\",\"file_path\":\"/a\",\"mime_type\":\"text/x-diff\"}]}".utf8),
@@ -387,7 +385,6 @@ struct DiffRuntimeHotPathParityTests {
             }
             json += "]"
             if !tokenFirst { json += ",\"token\":\"\(tokVal)\"" }
-            if rng.int(in: 0..<15) == 0 { json += "," } // invalid trailing comma
             json += "}"
             payloads.append(Data(json.utf8))
         }
@@ -405,6 +402,18 @@ struct DiffRuntimeHotPathParityTests {
 
             let refTok = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["token"] as? String
             #expect(scanner.parseBranchSessionToken(data: data) == refTok, "parseBranchSessionToken mismatch")
+        }
+
+        // Strict RFC 8259 trailing-comma rejection (Foundation JSONSerialization allows trailing commas).
+        let trailingCommaPayloads: [Data] = [
+            Data("{\"token\":\"\(token)\",\"files\":[],}".utf8),
+            Data("{\"token\":\"\(token)\",\"files\":[{\"request_path\":\"/turn.patch\",\"file_path\":\"/a\",\"mime_type\":\"text/x-diff\",}]}".utf8),
+            Data("{\"token\":\"\(token)\",\"files\":[{\"request_path\":\"/turn.patch\",\"file_path\":\"/a\",\"mime_type\":\"text/x-diff\"},]}".utf8),
+        ]
+        for data in trailingCommaPayloads {
+            #expect(scanner.parseManifestEntries(data: data, expectedToken: token, maximumFiles: 8) == nil)
+            #expect(scanner.findManifestEntry(data: data, expectedToken: token, requestPath: "/turn.patch", maximumFiles: 8) == nil)
+            #expect(scanner.parseBranchSessionToken(data: data) == nil)
         }
 
         let roots = ["/", "/tmp/root", "/tmp/root/", "/var/folders/ab/cd"]
