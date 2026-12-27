@@ -138,8 +138,9 @@ import Testing
         #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: nil))
     }
 
-    @Test func aSignedInAccountExposesDisplayNameInitialsAndProfileAvatar() async throws {
-        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8,
+    /// The large picture takes long to decode, as a busy Mac takes long for the small one.
+    @Test(arguments: [8, 4096]) func aSignedInAccountExposesDisplayNameInitialsAndProfileAvatar(pixels: Int) async throws {
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         let png = try #require(rep.representation(using: .png, properties: [:]))
@@ -155,7 +156,8 @@ import Testing
         let initial = CmuxAccountState(source, avatars: avatars)
         #expect(initial.name == "Austin Wang")
         #expect(initial.label == "austin@manaflow.ai")
-        for _ in 0..<50 where avatars.dataURLs[inlineURL] == nil { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while avatars.dataURLs[inlineURL] == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
 
         let loaded = CmuxAccountState(source, avatars: avatars)
         let avatar = try #require(loaded.avatar)
