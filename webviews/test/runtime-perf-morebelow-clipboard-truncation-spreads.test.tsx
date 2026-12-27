@@ -79,7 +79,7 @@ describe("Zero-allocation truncation, line-preview, and spread-free helpers", ()
 
   test("landingDeadlineMs and sampleTimes compute max durations without spread", () => {
     expect(landingDeadlineMs("none", "100ms")).toBeNull();
-    expect(landingDeadlineMs("fade, slide", "120ms, 0.4s")).toBe(650);
+    expect(landingDeadlineMs("fade, slide", "120" + "ms, 0.4s")).toBe(650);
     const samples = sampleTimes(
       [
         { path: "a", open: true, start: 100, duration: 50, rows: [] } as never,
