@@ -35,7 +35,7 @@ pub struct EngineConfig {
     /// Negotiated VideoToolbox LTR recovery.
     pub ltr_enabled: bool,
     /// Tail probes wait `max(2 x ack SRTT + 4 x RTTVAR, TAIL_PROBE_MIN_US)` after the last
-    /// datagram, doubling, capped at [`TAIL_PROBE_US`] (design D6); the final keyframe stays at
+    /// datagram, doubling, capped at [`crate::TAIL_PROBE_US`] (design D6); the final keyframe stays at
     /// `(TAIL_PROBES + 1) x TAIL_PROBE_US`. Off: early probes add resends.
     pub rtt_tail_probe: bool,
     /// Main-stream resolution ladder (design D5): under the bits-per-pixel floor, shrink not blur.
