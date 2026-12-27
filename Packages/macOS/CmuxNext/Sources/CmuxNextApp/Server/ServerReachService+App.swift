@@ -49,7 +49,7 @@ extension ServerReachService {
                     guard let services, let environment = QuitAgents.environment(services) else { return nil }
                     return await AcpmuxPersonLine.open(environment, deadline: .seconds(30))
                 }
-            })
+            }, presence: feed.presence)
     }
 }
 
