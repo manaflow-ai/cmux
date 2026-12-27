@@ -397,6 +397,8 @@ async fn old_peer_refuses_forwarded_route_add_with_peer_account_add_unsupported(
 #[tokio::test]
 async fn owner_forwarded_peer_route_add_allows_subscription_only_and_refuses_non_owners_and_agents()
 {
+    use acpmux::server::{ConnAuth, Origin, serve_connection_authed};
+
     let a = hub(config(PermissionPolicy::Ask)).await;
     let (port, asked) = capable_peer(
         vec![json!({"sessionId": "far-1", "name": "far"})],
