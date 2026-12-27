@@ -40,7 +40,7 @@ struct ChatPickerModel: Equatable {
     /// read, so the view has no dynamic property and its `==` alone decides a rebuild.
     var dark: Bool
 
-    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, largeText: Bool, markScale: CGFloat, dark: Bool) {
+    @MainActor init(_ store: AgentChatStore, agentSwitch: ChatAgentSwitch?, ownRow: Bool, largeText: Bool = false, markScale: CGFloat, dark: Bool) {
         self.dark = dark
         loading = store.newChatPickerLoading
         currentModelID = store.currentModelID
