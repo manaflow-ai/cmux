@@ -28,10 +28,16 @@ public nonisolated struct TerminalLinkResolver: Sendable {
                         isTopLevelDomain: (String) -> Bool = { $0.isTopLevelDomain }) -> TerminalLinkTarget? {
         let trimmed = trim(text)
         guard safeTerminalText(trimmed) else { return nil }
-        let localHostNames = localHostNames ?? localFileHostNames()
+        var cachedHostNames = localHostNames
+        func resolveHostNames() -> Set<String> {
+            if let existing = cachedHostNames { return existing }
+            let computed = localFileHostNames()
+            cachedHostNames = computed
+            return computed
+        }
         if hasScheme(trimmed), let url = URL(string: trimmed) {
             if url.isFileURL {
-                guard allowsLocalFiles, safeTerminalURL(url), localFile(url, hostNames: localHostNames) else { return nil }
+                guard allowsLocalFiles, safeTerminalURL(url), localFile(url, hostNames: resolveHostNames) else { return nil }
                 return existing(url.path, fileManager: fileManager)
             }
             guard !trimmed.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains),
@@ -42,11 +48,12 @@ public nonisolated struct TerminalLinkResolver: Sendable {
             return safeWebURL(trimmed, isTopLevelDomain: isTopLevelDomain).map(TerminalLinkTarget.url)
         }
         let path = withoutLocation(trimmed)
-        for candidate in candidates(path, cwd: cwd, hostNames: localHostNames, fileManager: fileManager) {
-            if let target = existing(candidate, fileManager: fileManager) { return target }
+        let resolvedCWD = cwd.flatMap { directory($0, hostNames: resolveHostNames) }
+        if let target = resolveLocalPath(path, cwd: resolvedCWD, fileManager: fileManager) {
+            return target
         }
         // A commit hash (`6b3e2bb`) of the terminal's repository: its page on the forge.
-        if TerminalCommitLink.isHash(trimmed), let folder = cwd.flatMap({ directory($0, hostNames: localHostNames) }),
+        if TerminalCommitLink.isHash(trimmed), let folder = resolvedCWD,
            let page = TerminalCommitLink().url(for: trimmed, cwd: folder, fileManager: fileManager) {
             return .url(page)
         }
@@ -144,30 +151,38 @@ public nonisolated struct TerminalLinkResolver: Sendable {
         return String(value)
     }
 
-    /// Absolute paths as they are; `~` expanded; a relative path under `cwd`, then under the git
-    /// root above it.
-    private func candidates(_ path: String, cwd: String?, hostNames: Set<String>, fileManager: FileManager) -> [String] {
-        if path.hasPrefix("~") { return [(path as NSString).expandingTildeInPath] }
-        if path.hasPrefix("/") { return [path] }
-        guard let cwd = cwd.flatMap({ directory($0, hostNames: hostNames) }) else { return [] }
-        var bases = [cwd]
-        if let root = gitRoot(above: cwd, fileManager: fileManager), root != cwd { bases.append(root) }
-        return bases.map { ($0 as NSString).appendingPathComponent(path) }
+    /// Resolves an absolute, `~`-relative, or `cwd`-relative path; only walks parent directories
+    /// for `.git` when the path does not exist directly under `cwd`.
+    private func resolveLocalPath(_ path: String, cwd: String?, fileManager: FileManager) -> TerminalLinkTarget? {
+        if path.hasPrefix("~") {
+            return existing((path as NSString).expandingTildeInPath, fileManager: fileManager)
+        }
+        if path.hasPrefix("/") {
+            return existing(path, fileManager: fileManager)
+        }
+        guard let cwd else { return nil }
+        if let direct = existing((cwd as NSString).appendingPathComponent(path), fileManager: fileManager) {
+            return direct
+        }
+        if let root = gitRoot(above: cwd, fileManager: fileManager), root != cwd {
+            return existing((root as NSString).appendingPathComponent(path), fileManager: fileManager)
+        }
+        return nil
     }
 
     /// The shell's directory as a path (a `file://` URL from OSC 7 too).
-    private func directory(_ cwd: String, hostNames: Set<String>) -> String? {
+    private func directory(_ cwd: String, hostNames: () -> Set<String>) -> String? {
         if cwd.hasPrefix("/") { return (cwd as NSString).standardizingPath }
         guard let url = URL(string: cwd), localFile(url, hostNames: hostNames), !url.path.isEmpty else { return nil }
         return (url.path as NSString).standardizingPath
     }
 
     /// File URLs from a terminal must name this Mac, never an arbitrary authority.
-    private func localFile(_ url: URL, hostNames: Set<String>) -> Bool {
+    private func localFile(_ url: URL, hostNames: () -> Set<String>) -> Bool {
         guard url.isFileURL, url.user == nil, url.password == nil, url.port == nil,
               url.query == nil, url.fragment == nil else { return false }
         guard let host = url.host?.lowercased(), !host.isEmpty else { return true }
-        return hostNames.contains(host)
+        return hostNames().contains(host)
     }
 
     /// Host names OSC 7 emitted by a shell on this Mac may use.
@@ -212,9 +227,11 @@ public nonisolated struct TerminalLinkResolver: Sendable {
     /// The nearest folder at or above `directory` holding `.git`.
     private func gitRoot(above directory: String, fileManager: FileManager) -> String? {
         var folder = directory
-        for _ in (directory as NSString).pathComponents {
+        for _ in 0..<256 {
             if fileManager.fileExists(atPath: (folder as NSString).appendingPathComponent(".git")) { return folder }
-            folder = (folder as NSString).deletingLastPathComponent
+            let parent = (folder as NSString).deletingLastPathComponent
+            if parent.isEmpty || parent == folder { break }
+            folder = parent
         }
         return nil
     }
