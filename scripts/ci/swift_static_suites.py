@@ -519,9 +519,19 @@ def manifest_test_targets(package_dir: Path) -> dict[str, str]:
     return targets
 
 
-def targets_for_filters(package_dir: Path, wanted: list[str], configuration: str = "debug") -> list[str] | None:
+def targets_for_filters(
+    package_dir: Path,
+    wanted: list[str],
+    configuration: str = "debug",
+    *,
+    exact_suites: bool = False,
+) -> list[str] | None:
     """Sorted test targets that `wanted` filters can match when they are a strict non-empty subset of the
-    package's test targets; None when `--build-tests` should be used instead."""
+    package's test targets; None when `--build-tests` should be used instead.
+
+    With `exact_suites=True` (for `run-swift-testing-suites.sh` CMUX_SWIFT_TEST_SUITES), each entry is an
+    exact `Suite`, `Target.Suite`, `Outer.Inner`, or `Target.Outer.Inner` name rather than a substring or
+    bare test-method filter, avoiding spurious matches against unrelated targets and skipping the method scan."""
     test_targets = manifest_test_targets(package_dir)
     if len(test_targets) <= 1 or not wanted:
         return None
@@ -541,13 +551,37 @@ def targets_for_filters(package_dir: Path, wanted: list[str], configuration: str
                 continue
             _, holding = scan(text, defines)
             holding_by_target.setdefault(target, set()).update(holding)
-            compiled = "\n".join(compiled_lines(blank_comments_and_strings(text), defines))
-            funcs_by_target.setdefault(target, set()).update(FUNC_NAME.findall(compiled))
+            if not exact_suites:
+                compiled = "\n".join(compiled_lines(blank_comments_and_strings(text), defines))
+                funcs_by_target.setdefault(target, set()).update(FUNC_NAME.findall(compiled))
     ids = sorted(f"{target}.{name}" for target, names in holding_by_target.items() for name in names)
     if not ids:
         return None
+    id_set = set(ids)
     selected: set[str] = set()
     for flt in wanted:
+        if exact_suites:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", flt):
+                return None
+            matched: set[str] = set()
+            if "." in flt:
+                first, rest = flt.split(".", 1)
+                leaf = rest.rsplit(".", 1)[-1]
+                if first in test_targets:
+                    if f"{first}.{leaf}" in id_set or f"{first}.{rest}" in id_set:
+                        matched.add(first)
+                else:
+                    for t in test_targets:
+                        if f"{t}.{leaf}" in id_set:
+                            matched.add(t)
+            else:
+                for t in test_targets:
+                    if f"{t}.{flt}" in id_set:
+                        matched.add(t)
+            if not matched:
+                return None
+            selected |= matched
+            continue
         if flt.startswith("each:"):
             word = flt[5:]
             matched = {i.split(".", 1)[0] for i in ids if word in i.split(".", 1)[-1]}
@@ -558,7 +592,7 @@ def targets_for_filters(package_dir: Path, wanted: list[str], configuration: str
         if not re.fullmatch(r"[A-Za-z_][\w.]*(?:/[\w()]+)?", flt):
             return None
         head = flt.split("/", 1)[0]
-        matched: set[str] = set()
+        matched = set()
         if head in test_targets:
             matched.add(head)
         for i in ids:
@@ -583,6 +617,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("package")
     parser.add_argument("filters", nargs="*")
     parser.add_argument("--configuration", default="debug", choices=("debug", "release"))
+    parser.add_argument("--exact-suites", action="store_true",
+                        help="with targets: match only exact Suite or Target.Suite names (CMUX_SWIFT_TEST_SUITES)")
     parser.add_argument("--sort", action="store_true",
                         help="with check: print `kept FILTER` or `gone FILTER` for each filter instead of failing "
                              "(suites a change picked, which this commit may not have)")
@@ -593,7 +629,7 @@ def main(argv: list[str]) -> int:
         return 2
     if args.mode == "targets":
         wanted = [f for arg in args.filters for f in arg.split(",") if f]
-        picked = targets_for_filters(package_dir, wanted, args.configuration)
+        picked = targets_for_filters(package_dir, wanted, args.configuration, exact_suites=args.exact_suites)
         if picked:
             print("\n".join(picked))
         return 0

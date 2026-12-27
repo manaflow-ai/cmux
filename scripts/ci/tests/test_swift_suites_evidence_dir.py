@@ -13,6 +13,7 @@ root (TMPDIR, /tmp, macOS's DARWIN_USER_TEMP_DIR). The run must still pass.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import pathlib
 import subprocess
@@ -78,6 +79,271 @@ class EvidenceFolderTests(unittest.TestCase):
             self.assertIn("FirstSuite", completed.stdout)
             # The EXIT trap removes the folder it made in the package.
             self.assertEqual(sorted(p.name for p in package.glob("tmp-swift-suites.*")), [])
+
+
+
+class TargetedSuiteBuildTests(unittest.TestCase):
+    """run-swift-testing-suites.sh builds only needed test targets on macOS SwiftBuild."""
+
+    def _setup_multi_target(self, temp: pathlib.Path, *, swift_extra: str = ""):
+        dev = temp / "Xcode.app/Contents/Developer"
+        tc_bin = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+        tc_libexec = dev / "Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm"
+        platform = dev / "Platforms/MacOSX.platform"
+        sdk = platform / "Developer/SDKs/MacOSX.sdk"
+        bin_dir = temp / "bin"
+        for d in (tc_bin, tc_libexec, platform / "Developer/Library/Frameworks", sdk, bin_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        pkg = temp / "Multi"
+        (pkg / "Tests/TargetATests").mkdir(parents=True)
+        (pkg / "Tests/TargetBTests").mkdir(parents=True)
+        (pkg / "Tests/TargetCTests").mkdir(parents=True)
+        (pkg / "Package.swift").write_text(
+            "// swift-tools-version: 6.0\n"
+            "import PackageDescription\n"
+            "let package = Package(name: \"Multi\", targets: [\n"
+            "    .testTarget(name: \"TargetATests\"),\n"
+            "    .testTarget(name: \"TargetBTests\"),\n"
+            "    .testTarget(name: \"TargetCTests\"),\n"
+            "])\n",
+            encoding="utf-8",
+        )
+        (pkg / "Tests/TargetATests/A.swift").write_text(
+            "import Testing\n"
+            "@Suite struct ASuite { @Test func ok() {} }\n"
+            "final class AXCTests: XCTestCase { func testXC() {} }\n",
+            encoding="utf-8",
+        )
+        (pkg / "Tests/TargetBTests/B.swift").write_text(
+            "import Testing\n"
+            "@Suite struct SubASuite { @Test func ok() {} }\n"
+            "@Suite struct BSuite { @Test func ok() {} }\n",
+            encoding="utf-8",
+        )
+        (pkg / "Tests/TargetCTests/C.swift").write_text(
+            "import Testing\n"
+            "@Suite struct CSuite { @Test func ok() {} }\n",
+            encoding="utf-8",
+        )
+
+        bin_products = pkg / ".build/out/Products/Debug"
+        log = temp / "calls.log"
+        (tc_bin / "swift-test").write_text("#!/bin/bash\nexit 0\n")
+        (tc_bin / "xctest").write_text(
+            "#!/bin/bash\n"
+            "echo \"xctest $*\" >> \"$FAKE_LOG\"\n"
+            "echo \"Test Suite 'Selected tests' passed at 2026-12-27 00:00:00.000.\"\n"
+            "echo \"Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds\"\n"
+        )
+        (tc_libexec / "swiftpm-xctest-helper").write_text(
+            "#!/bin/bash\n"
+            "bundle=\"$1\"; out=\"$2\"; name=$(basename \"$bundle\" .xctest)\n"
+            "if [ \"$name\" = TargetATests ]; then\n"
+            "  printf '{\"name\": \"All\", \"tests\": [{\"name\": \"TargetATests.AXCTests\", \"tests\": [{\"name\": \"testXC\"}]}]}\n' > \"$out\"\n"
+            "else\n"
+            "  printf '{\"name\": \"All\", \"tests\": []}\n' > \"$out\"\n"
+            "fi\n"
+        )
+        (tc_libexec / "swiftpm-testing-helper").write_text(
+            "#!/bin/bash\n"
+            "echo \"swiftpm-testing-helper $*\" >> \"$FAKE_LOG\"\n"
+            "for a in \"$@\"; do\n"
+            "  if [ \"$a\" = --list-tests ]; then\n"
+            "    name=$(basename \"$2\")\n"
+            "    if [ \"$name\" = TargetATests ]; then echo \"TargetATests.ASuite/ok()\"; exit 0; fi\n"
+            "    if [ \"$name\" = TargetBTests ]; then echo \"TargetBTests.BSuite/ok()\"; exit 0; fi\n"
+            "    exit 69\n"
+            "  fi\n"
+            "done\n"
+            "echo \"✔ Test run with 1 test in 1 suite passed after 0.001 seconds.\"\n"
+        )
+        (bin_dir / "xcrun").write_text(
+            "#!/bin/bash\n"
+            "case \"$*\" in\n"
+            f"  *\"--find swift-test\"*) echo \"{tc_bin / 'swift-test'}\" ;;\n"
+            f"  *\"--find xctest\"*) echo \"{tc_bin / 'xctest'}\" ;;\n"
+            f"  *\"--show-sdk-platform-path\"*) echo \"{platform}\" ;;\n"
+            f"  *\"--show-sdk-path\"*) echo \"{sdk}\" ;;\n"
+            "  *) exit 1 ;;\n"
+            "esac\n"
+        )
+        (bin_dir / "swift").write_text(
+            "#!/bin/bash\n"
+            "case \"$1 ${2:-}\" in \"package resolve\"|\"--version \"*) echo 'Swift version 6.4.2'; exit 0 ;; esac\n"
+            "for a in \"$@\"; do\n"
+            f"  if [ \"$a\" = --show-bin-path ]; then echo \"{bin_products}\"; exit 0; fi\n"
+            "done\n"
+            "echo \"swift $*\" >> \"$FAKE_LOG\"\n"
+            f"{swift_extra}\n"
+            "if [ \"$1\" = build ]; then\n"
+            "  target=\"\"; prev=\"\"\n"
+            "  for a in \"$@\"; do\n"
+            "    if [ \"$prev\" = --target ]; then target=\"$a\"; fi\n"
+            "    prev=\"$a\"\n"
+            "  done\n"
+            "  if [ -n \"$target\" ]; then\n"
+            f"    mkdir -p \"{bin_products}/$target.xctest/Contents/MacOS\"\n"
+            f"    : > \"{bin_products}/$target.xctest/Contents/MacOS/$target\"\n"
+            "  fi\n"
+            "  echo \"Build complete!\"\n"
+            "elif [ \"$1\" = test ] && [ \"${2:-}\" = list ]; then\n"
+            f"  mkdir -p \"{bin_products}/TargetATests.xctest/Contents/MacOS\"\n"
+            f"  : > \"{bin_products}/TargetATests.xctest/Contents/MacOS/TargetATests\"\n"
+            "  echo \"TargetATests.ASuite/ok()\"\n"
+            "  echo \"TargetATests.AXCTests/testXC\"\n"
+            "fi\n"
+        )
+        for tool in (tc_bin / "swift-test", tc_bin / "xctest", tc_libexec / "swiftpm-xctest-helper",
+                     tc_libexec / "swiftpm-testing-helper", bin_dir / "xcrun", bin_dir / "swift"):
+            tool.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CMUX_", "CI_"))}
+        env.update(
+            PATH=f"{bin_dir}:{env.get('PATH', '/usr/bin:/bin')}",
+            FAKE_LOG=str(log),
+            DEVELOPER_DIR=str(dev),
+            CMUX_MAIN_THREAD_CHECKER="off",
+        )
+        return pkg, env, log
+
+    def test_targeted_swiftbuild_builds_only_needed_targets_and_lists_directly(self) -> None:
+        if os.uname().sysname == "Linux":
+            self.skipTest("macOS SwiftBuild targeted mode only runs on Darwin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pkg, env, log = self._setup_multi_target(pathlib.Path(temp_dir))
+            env["CMUX_SWIFT_TEST_SUITES"] = "ASuite,AXCTests"
+            completed = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls = log.read_text(encoding="utf-8") if log.exists() else ""
+            self.assertEqual(completed.returncode, 0, completed.stdout)
+            self.assertIn("swift build --target TargetATests ", calls)
+            self.assertNotIn("TargetBTests", calls)  # SubASuite must not spuriously pull in TargetBTests
+            self.assertNotIn("TargetCTests", calls)
+            self.assertNotIn("swift test list", calls)
+            self.assertIn("xctest -XCTest TargetATests.AXCTests/testXC", calls)
+            self.assertIn("Swift test suites: 2 passed, 0 failed", completed.stdout)
+
+            # Opt-out restores full swift test list path.
+            log.write_text("", encoding="utf-8")
+            completed2 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir,
+                env={**env, "CMUX_SWIFT_SUITE_TARGETED_BUILD": "0"}, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls2 = log.read_text(encoding="utf-8")
+            self.assertEqual(completed2.returncode, 0, completed2.stdout)
+            self.assertIn("swift test list ", calls2)
+            self.assertNotIn("--target", calls2)
+
+    def test_manifest_missing_dep_skips_unverified_clean_rebuild(self) -> None:
+        if os.uname().sysname == "Linux":
+            self.skipTest("macOS SwiftBuild targeted mode only runs on Darwin")
+        missing_dep_fail = (
+            "if [ \"$1\" = build ]; then\n"
+            "  echo \"warning: 'TargetATests-product' is missing a dependency on 'MissingMod' because dependency scan of Swift module 'TargetATests' found it\"\n"
+            "  echo \"error: Ld /tmp/out/Products/Debug/TargetATests.xctest/Contents/MacOS/TargetATests normal (in target 'TargetATests-product')\"\n"
+            "  echo \"Undefined symbols for architecture arm64:\"\n"
+            "  echo \"  nominal type descriptor for MissingMod.Client, referenced from: TargetATests\"\n"
+            "  echo \"ld: symbol(s) not found for architecture arm64\"\n"
+            "  exit 1\n"
+            "fi\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pkg, env, log = self._setup_multi_target(pathlib.Path(temp_dir), swift_extra=missing_dep_fail)
+            (pkg / ".build").mkdir(parents=True, exist_ok=True)
+            # Match swiftpm_binary_module_guard stamp so the guard keeps this warm .build.
+            digest = hashlib.sha256(b"Swift version 6.4.2\n").hexdigest()
+            (pkg / ".build/.cmux-binary-module-inputs").write_text(digest + "\n", encoding="utf-8")
+            (pkg / ".build/.cmux-ci-unverified").write_text("1\n", encoding="utf-8")
+            (pkg / ".build/keep-marker").write_text("alive\n", encoding="utf-8")
+            env["CMUX_SWIFT_TEST_SUITES"] = "ASuite"
+            completed = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls = [l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("swift build --target")]
+            self.assertEqual(completed.returncode, 1, completed.stdout)
+            self.assertEqual(len(calls), 1, f"must fail fast without clean rebuild: {calls}\n{completed.stdout}")
+            self.assertIn("Missing Package.swift dependency", completed.stdout)
+            self.assertTrue((pkg / ".build/keep-marker").exists())
+
+    def test_stale_module_failure_recovers_on_verified_warm_build(self) -> None:
+        if os.uname().sysname == "Linux":
+            self.skipTest("macOS SwiftBuild targeted mode only runs on Darwin")
+        stale_once = (
+            "if [ \"$1\" = build ] && [ ! -f \"$FAKE_LOG.retried\" ]; then\n"
+            "  : > \"$FAKE_LOG.retried\"\n"
+            "  echo \"error: file 'foo.h' has been modified since the module file 'Foo.pcm' was built\"\n"
+            "  exit 1\n"
+            "fi\n"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pkg, env, log = self._setup_multi_target(pathlib.Path(temp_dir), swift_extra=stale_once)
+            env["CMUX_SWIFT_TEST_SUITES"] = "ASuite"
+            completed = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls = [l for l in log.read_text(encoding="utf-8").splitlines() if l.startswith("swift build --target")]
+            self.assertEqual(completed.returncode, 0, completed.stdout)
+            self.assertEqual(len(calls), 2, calls)
+            self.assertIn("Stale precompiled module", completed.stdout)
+
+
+    def test_export_settings_uses_targeted_build_on_swiftbuild(self) -> None:
+        if os.uname().sysname == "Linux":
+            self.skipTest("macOS SwiftBuild targeted mode only runs on Darwin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = pathlib.Path(temp_dir)
+            pkg, env, log = self._setup_multi_target(temp)
+            # Replace TargetATests with export suites so targeted build picks only TargetATests.
+            (pkg / "Tests/TargetATests/A.swift").write_text(
+                "import Testing\n"
+                "@Suite struct ManagedPreferencesManifestTests { @Test func ok() {} }\n"
+                "@Suite struct SettingsSchemaExportTests { @Test func ok() {} }\n",
+                encoding="utf-8",
+            )
+            (temp / "Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper").write_text(
+                "#!/bin/bash\n"
+                "echo \"swiftpm-testing-helper $*\" >> \"$FAKE_LOG\"\n"
+                "for a in \"$@\"; do\n"
+                "  if [ \"$a\" = --list-tests ]; then\n"
+                "    echo \"TargetATests.ManagedPreferencesManifestTests/ok()\"\n"
+                "    echo \"TargetATests.SettingsSchemaExportTests/ok()\"\n"
+                "    exit 0\n"
+                "  fi\n"
+                "done\n"
+                "echo \"✔ Test run with 1 test in 1 suite passed after 0.001 seconds.\"\n"
+            )
+            (temp / "Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper").chmod(0o755)
+            # Provide stub compile-string-catalogs and settings-exports.txt.
+            compile_stub = temp / "compile-catalogs.sh"
+            compile_stub.write_text("#!/bin/bash\nexit 0\n")
+            compile_stub.chmod(0o755)
+            # Place a fake export file referenced by scripts/cmux-next/settings-exports.txt when overlaid.
+            export_list = RUNNER.parents[1] / "cmux-next/settings-exports.txt"
+            if not export_list.is_file():
+                self.skipTest("runs in cmux overlay where scripts/cmux-next/settings-exports.txt exists")
+            for line in export_list.read_text(encoding="utf-8").splitlines():
+                rel = line.split("#", 1)[0].strip()
+                if rel:
+                    out_file = temp / rel
+                    out_file.parent.mkdir(parents=True, exist_ok=True)
+                    out_file.write_text("exported\n", encoding="utf-8")
+            env["CMUX_CI_REQUIRED_MACOS_SDK_MAJOR"] = "export-settings"
+            env["CMUX_COMPILE_STRING_CATALOGS"] = str(compile_stub)
+            completed = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=DEADLINE_SECONDS,
+            )
+            calls = log.read_text(encoding="utf-8") if log.exists() else ""
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertIn("swift build --target TargetATests ", calls)
+            self.assertNotIn("--build-tests", calls)
+            self.assertNotIn("TargetBTests", calls)
+            self.assertIn("BEGIN_ARTIFACT:", completed.stdout)
 
 
 if __name__ == "__main__":

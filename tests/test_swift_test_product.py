@@ -257,5 +257,61 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             self.assertEqual(r3.returncode, 0, r3.stderr)
 
 
+
+    def test_parallel_list_bundles_preserves_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            platform = tools / "MacOSX.platform"
+            sdk = platform / "Developer/SDKs/MacOSX.sdk"
+            (platform / "Developer/Library/Frameworks").mkdir(parents=True)
+            sdk.mkdir(parents=True)
+            xc_helper = tools / "swiftpm-xctest-helper"
+            st_helper = tools / "swiftpm-testing-helper"
+            xc_helper.write_text(
+                "#!/bin/bash\n"
+                "bundle=\"$1\"; out=\"$2\"; name=$(basename \"$bundle\" .xctest)\n"
+                "cat > \"$out\" <<JSON\n"
+                "{\"name\": \"All\", \"tests\": [{\"name\": \"$name.XCSuite\", \"tests\": [{\"name\": \"testOne\"}]}]}\n"
+                "JSON\n"
+            )
+            st_helper.write_text(
+                "#!/bin/bash\n"
+                "bin=\"$2\"; name=$(basename \"$bin\")\n"
+                "echo \"$name.STSuite/ok()\"\n"
+            )
+            xc_helper.chmod(0o755)
+            st_helper.chmod(0o755)
+            bundles = []
+            for name in ("FirstTests", "SecondTests", "ThirdTests"):
+                b = root / f"{name}.xctest"
+                (b / "Contents/MacOS").mkdir(parents=True)
+                (b / "Contents/MacOS" / name).write_text("")
+                bundles.append(b)
+            out_all = root / "all.txt"
+            out_xc = root / "xc.txt"
+            cmd = [
+                sys.executable, str(ROOT / "scripts/ci/run_swift_test_bundle.py"), "--list",
+                "--xctest-helper", str(xc_helper), "--helper", str(st_helper),
+                "--platform", str(platform), "--sdk", str(sdk),
+                "--out", str(out_all), "--xctest-out", str(out_xc),
+            ]
+            for b in bundles:
+                cmd.extend(["--bundle", str(b)])
+            r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                out_xc.read_text(encoding="utf-8").splitlines(),
+                ["FirstTests.XCSuite/testOne", "SecondTests.XCSuite/testOne", "ThirdTests.XCSuite/testOne"],
+            )
+            self.assertEqual(
+                out_all.read_text(encoding="utf-8").splitlines(),
+                [
+                    "FirstTests.XCSuite/testOne", "SecondTests.XCSuite/testOne", "ThirdTests.XCSuite/testOne",
+                    "FirstTests.STSuite/ok()", "SecondTests.STSuite/ok()", "ThirdTests.STSuite/ok()",
+                ],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

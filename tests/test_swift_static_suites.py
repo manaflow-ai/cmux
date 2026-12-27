@@ -489,6 +489,30 @@ class TargetResolution(unittest.TestCase):
             )
             self.assertEqual(done.stdout.splitlines(), ["TargetATests", "TargetBTests"])
 
+    def test_exact_suites_avoids_substring_and_method_false_positives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = self.make_pkg(Path(tmp))
+            (pkg / "Tests" / "TargetBTests" / "Sub.swift").write_text(
+                "struct SubAlphaSuite { @Test func x() {} }\n"
+                "enum Outer { @Suite struct InnerSuite { @Test func y() {} } }\n",
+                encoding="utf-8",
+            )
+            # Substring mode pulls in TargetBTests (SubAlphaSuite); exact mode builds only TargetATests.
+            self.assertEqual(sss.targets_for_filters(pkg, ["AlphaSuite"]), ["TargetATests", "TargetBTests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["AlphaSuite"], exact_suites=True), ["TargetATests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["TargetATests.AlphaSuite"], exact_suites=True), ["TargetATests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["Outer.InnerSuite"], exact_suites=True), ["TargetBTests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["TargetBTests.Outer.InnerSuite"], exact_suites=True), ["TargetBTests"])
+            self.assertEqual(sss.targets_for_filters(pkg, ["InnerSuite"], exact_suites=True), ["TargetBTests"])
+            # Bare method names and unknown suites return None in exact mode.
+            self.assertIsNone(sss.targets_for_filters(pkg, ["specialNeedle"], exact_suites=True))
+            self.assertIsNone(sss.targets_for_filters(pkg, ["NoSuchSuite"], exact_suites=True))
+            done = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/swift_static_suites.py"), "targets", "--exact-suites", str(pkg), "AlphaSuite"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(done.stdout.splitlines(), ["TargetATests"])
+
     def test_single_test_target_package_returns_none(self):
         with tempfile.TemporaryDirectory() as tmp:
             pkg = Path(tmp)

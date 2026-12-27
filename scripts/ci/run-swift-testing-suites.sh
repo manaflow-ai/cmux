@@ -50,12 +50,85 @@ if [[ "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:-}" == "export-settings" ]]; then
   swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
   # SwiftPM copies raw catalogs but can retain old compiled tables on warm
   # slots. Refresh them after building and before either exporter reads them.
-  swift build ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --build-tests
-  bin_path="$(swift build ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --show-bin-path)"
+  # On Xcode 27+ SwiftBuild (*/out/Products/*), build only the test target(s)
+  # holding the two export suites instead of compiling all test targets.
+  export_targeted=0
+  export_targets=()
+  export_bundle_args=()
+  export_xctest_tool=""
+  export_xctest_helper=""
+  export_testing_helper=""
+  export_platform_path=""
+  export_sdk_path=""
+  bin_path=""
+  if [ "$(uname -s)" != Linux ] && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ] \
+    && [ -f "$package_path/Package.swift" ] && [ -f "$script_dir/swift_static_suites.py" ]; then
+    while IFS= read -r target_name; do
+      [ -n "$target_name" ] && export_targets+=("$target_name")
+    done < <(python3 "$script_dir/swift_static_suites.py" targets --exact-suites "$package_path" \
+      ManagedPreferencesManifestTests SettingsSchemaExportTests 2>/dev/null || true)
+    if [ "${#export_targets[@]}" -gt 0 ]; then
+      bin_path="$(swift build ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --show-bin-path 2>/dev/null || true)"
+      if [[ "$bin_path" == */out/Products/* ]]; then
+        swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
+        export_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
+        export_platform_path="$(xcrun --sdk macosx --show-sdk-platform-path 2>/dev/null || true)"
+        export_sdk_path="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+        if [ -n "$swift_test_bin" ]; then
+          export_xctest_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-xctest-helper"
+          export_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
+        fi
+        if [ -x "$export_xctest_tool" ] && [ -x "$export_xctest_helper" ] && [ -x "$export_testing_helper" ] \
+          && [ -d "$export_platform_path" ]; then
+          export_targeted=1
+        fi
+      fi
+    fi
+  fi
+  if [ "$export_targeted" -eq 1 ]; then
+    for target_name in "${export_targets[@]}"; do
+      echo "Building target $target_name ($package_path) for settings export" >&2
+      swift build --target "$target_name" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" >&2
+    done
+    for target_name in "${export_targets[@]}"; do
+      if [ -d "$bin_path/$target_name.xctest" ]; then
+        export_bundle_args+=(--bundle "$bin_path/$target_name.xctest")
+      else
+        export_targeted=0
+        export_bundle_args=()
+        break
+      fi
+    done
+  fi
   compile_catalogs="${CMUX_COMPILE_STRING_CATALOGS:-$script_dir/../cmux-next/compile-string-catalogs.sh}"
-  (cd "$package_path" && CMUX_SWIFT_BIN_PATH="$bin_path" "$compile_catalogs")
-  CMUX_UPDATE_MDM_SCHEMA=1 swift test ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --skip-build --filter ManagedPreferencesManifestTests
-  CMUX_UPDATE_ACTION_SURFACES=1 swift test ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --skip-build --filter SettingsSchemaExportTests
+  if [ "$export_targeted" -eq 1 ]; then
+    export_tmp="$(mktemp -d)"
+    trap 'rm -rf "$export_tmp"' EXIT
+    (cd "$package_path" && CMUX_SWIFT_BIN_PATH="$bin_path" "$compile_catalogs") >&2
+    python3 "$script_dir/run_swift_test_bundle.py" --list "${export_bundle_args[@]}" \
+      --xctest-helper "$export_xctest_helper" --helper "$export_testing_helper" \
+      --platform "$export_platform_path" --sdk "$export_sdk_path" \
+      --out "$export_tmp/discovered-tests.txt" --xctest-out "$export_tmp/xctest-tests.txt" >&2
+    export_package_dir="$(cd "$package_path" && pwd -P)"
+    CMUX_UPDATE_MDM_SCHEMA=1 CMUX_MAIN_THREAD_CHECKER="${CMUX_MAIN_THREAD_CHECKER:-off}" \
+      python3 "$script_dir/run_swift_test_bundle.py" "${export_bundle_args[@]}" \
+        --xctest "$export_xctest_tool" --helper "$export_testing_helper" \
+        --platform "$export_platform_path" --sdk "$export_sdk_path" --cwd "$export_package_dir" \
+        --tests "$export_tmp/discovered-tests.txt" --xctest-tests "$export_tmp/xctest-tests.txt" \
+        --filter ManagedPreferencesManifestTests >&2
+    CMUX_UPDATE_ACTION_SURFACES=1 CMUX_MAIN_THREAD_CHECKER="${CMUX_MAIN_THREAD_CHECKER:-off}" \
+      python3 "$script_dir/run_swift_test_bundle.py" "${export_bundle_args[@]}" \
+        --xctest "$export_xctest_tool" --helper "$export_testing_helper" \
+        --platform "$export_platform_path" --sdk "$export_sdk_path" --cwd "$export_package_dir" \
+        --tests "$export_tmp/discovered-tests.txt" --xctest-tests "$export_tmp/xctest-tests.txt" \
+        --filter SettingsSchemaExportTests >&2
+  else
+    swift build ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --build-tests
+    bin_path="$(swift build ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --show-bin-path)"
+    (cd "$package_path" && CMUX_SWIFT_BIN_PATH="$bin_path" "$compile_catalogs")
+    CMUX_UPDATE_MDM_SCHEMA=1 swift test ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --skip-build --filter ManagedPreferencesManifestTests
+    CMUX_UPDATE_ACTION_SURFACES=1 swift test ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --skip-build --filter SettingsSchemaExportTests
+  fi
   # Every file the two exporters write, from scripts/cmux-next/settings-exports.txt: the one list,
   # so an export added there reaches this artifact without a second edit here (review of #23915).
   settings_exports=()
@@ -257,93 +330,243 @@ else
 fi
 phase build-and-list
 swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
-list_status=0
-swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" > "$evidence_dir/discovered-tests.txt" || list_status=$?
-if [ "$list_status" -ne 0 ] && swiftpm_unverified_build "$package_path/.build"; then
-  # The build failed on the .build an unfinished step left: once more from clean outputs, as a cold slot would do.
-  echo "::warning title=Unfinished warm build::$package_path: the build failed on the .build an unfinished step left; building again from clean outputs"
-  swiftpm_purge_build_outputs "$package_path/.build"
-  swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
-  list_status=0
-  swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" > "$evidence_dir/discovered-tests.txt" || list_status=$?
-fi
-[ "$list_status" -eq 0 ] || exit "$list_status"
-[ ! -d "$package_path/.build" ] || git rev-parse HEAD > "$built_ref_file" 2>/dev/null || true
-rm -f "$package_path/.build/.cmux-ci-unverified"
-phase filters
-python3 "$script_dir/require_swift_test_execution.py" \
-  --list-filters "$evidence_dir/discovered-tests.txt" > "$evidence_dir/filters.txt"
+# On Xcode 27+ SwiftBuild (*/out/Products/*), when CMUX_SWIFT_TEST_SUITES names a strict
+# subset of the package's .testTarget(s), build only those target(s) via `swift build --target`
+# instead of compiling and listing all 96 test targets in CmuxNext, then discover tests directly
+# from only the built .xctest bundle(s) via run_swift_test_bundle.py --list.
+targeted_build=0
+targeted_targets=()
+targeted_bundle_args=()
+targeted_xctest_tool=""
+targeted_xctest_helper=""
+targeted_testing_helper=""
+targeted_platform_path=""
+targeted_sdk_path=""
 bin_path=""
-if [ "$direct" -eq 1 ]; then
-  # The build products folder, asked once: the catalog compile below gets it
-  # and asks SwiftPM nothing, so it runs beside the XCTest list.
-  phase bin-path
-  bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path)"
-  # Which listed tests are XCTest (the rest are Swift Testing), in the
-  # background while the catalogs compile (hq11 2026-10-09: 7-17 s and 5-12 s
-  # one after the other).
-  swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --skip-build --disable-swift-testing \
-    > "$evidence_dir/xctest-tests.txt" < /dev/null &
-  xctest_list_job=$!
-fi
-# swift build copies String Catalogs into the resource bundles uncompiled; without
-# the compiled <lang>.lproj tables, localization suites fail (cmux-next.yml and
-# package-test-lane.sh run the same step after their build).
-catalog_status=0
-if [ -n "$(find "$package_path/Sources" -name '*.xcstrings' -print -quit 2>/dev/null)" ]; then
-  phase catalogs
-  compile_catalogs="${CMUX_COMPILE_STRING_CATALOGS:-$script_dir/../cmux-next/compile-string-catalogs.sh}"
-  (cd "$package_path" && CMUX_SWIFT_BIN_PATH="$bin_path" "$compile_catalogs") || catalog_status=$?
-fi
-if [ -n "${xctest_list_job:-}" ]; then
-  phase xctest-list
-  xctest_list_status=0
-  wait "$xctest_list_job" || xctest_list_status=$?
-  if [ "$xctest_list_status" -ne 0 ]; then
-    echo "error: swift test list --disable-swift-testing exited $xctest_list_status" >&2
-    exit "$xctest_list_status"
+if [ "$direct" -eq 1 ] && [ "${#only_suites[@]}" -gt 0 ] \
+  && [ "$(uname -s)" != Linux ] \
+  && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ] \
+  && [ -f "$package_path/Package.swift" ] \
+  && [ -f "$script_dir/swift_static_suites.py" ]; then
+  while IFS= read -r target_name; do
+    [ -n "$target_name" ] && targeted_targets+=("$target_name")
+  done < <(python3 "$script_dir/swift_static_suites.py" targets --exact-suites "$package_path" "${only_suites[@]}" 2>/dev/null || true)
+  if [ "${#targeted_targets[@]}" -gt 0 ]; then
+    bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path 2>/dev/null || true)"
+    if [[ "$bin_path" == */out/Products/* ]]; then
+      swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
+      targeted_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
+      targeted_platform_path="$(xcrun --sdk macosx --show-sdk-platform-path 2>/dev/null || true)"
+      targeted_sdk_path="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+      if [ -n "$swift_test_bin" ]; then
+        targeted_xctest_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-xctest-helper"
+        targeted_testing_helper="$(dirname "$swift_test_bin")/../libexec/swift/pm/swiftpm-testing-helper"
+      fi
+      if [ -x "$targeted_xctest_tool" ] && [ -x "$targeted_xctest_helper" ] && [ -x "$targeted_testing_helper" ] \
+        && [ -d "$targeted_platform_path" ]; then
+        targeted_build=1
+      fi
+    fi
   fi
 fi
-if [ "$catalog_status" -ne 0 ]; then
-  echo "error: the string catalog compile exited $catalog_status" >&2
-  exit "$catalog_status"
-fi
-if [ -n "${tree_path_job:-}" ]; then
-  phase tui-tree-wait
-  wait "$tree_path_job" || true
-  tree_path="$(cat "$evidence_dir/tui-tree-path" 2>/dev/null || true)"
-  [ -z "$tree_path" ] || export CMUX_NEXT_TUI_TREE_PATH="$tree_path"
-  # Suites that ask pin-cmux-tui.sh for acpmux or the daemon get the same tree.
-  tree_key="$(cat "$evidence_dir/tui-tree-key" 2>/dev/null || true)"
-  [ -z "$tree_key" ] || export CMUX_TUI_TREE_KEY="$tree_key"
-fi
-if [ "$direct" -eq 1 ]; then
-  # Everything else the suites need from the toolchain, resolved once: the
-  # test bundles, and the two runners with the platform paths SwiftPM sets.
-  # SwiftPM 6.3 builds one bundle for the package; SwiftPM 6.4 (Xcode 27)
-  # builds one per test target, and run_swift_test_bundle.py picks each
-  # test's bundle by its module name.
-  phase direct-tools
-  bundle_args=()
-  for candidate in "$bin_path"/*.xctest; do
-    [ -d "$candidate" ] && bundle_args+=(--bundle "$candidate")
-  done
-  if [ "${#bundle_args[@]}" -eq 0 ]; then
-    echo "error: no .xctest bundle in $bin_path to run directly (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
-    exit 1
+
+build_log="$evidence_dir/build.log"
+if [ "$targeted_build" -eq 1 ]; then
+  build_targeted_targets() {
+    local t s=0
+    : > "$build_log"
+    for t in "${targeted_targets[@]}"; do
+      echo "Building target $t ($package_path)"
+      swift build --target "$t" ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" < /dev/null 2>&1 \
+        | tee -a "$build_log" || { s=$?; return "$s"; }
+    done
+    return 0
+  }
+  echo "Targeted Swift test build (${#targeted_targets[@]} target(s): ${targeted_targets[*]}) for ${#only_suites[@]} suite(s)."
+  build_status=0
+  build_targeted_targets || build_status=$?
+  if [ "$build_status" -ne 0 ] && swiftpm_unverified_build "$package_path/.build"; then
+    if swiftpm_manifest_missing_dep_failure "$build_log" && ! swiftpm_stale_module_failure "$build_log"; then
+      echo "::error title=Missing Package.swift dependency::$package_path: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift" >&2
+    else
+      echo "::warning title=Unfinished warm build::$package_path: the build failed on the .build an unfinished step left; building again from clean outputs"
+      swiftpm_purge_build_outputs "$package_path/.build"
+      swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
+      build_status=0
+      build_targeted_targets || build_status=$?
+    fi
+  elif [ "$build_status" -ne 0 ] && swiftpm_stale_module_failure "$build_log"; then
+    echo "::warning title=Stale precompiled module::$package_path: the warm build read a stale explicit module; building again from clean outputs"
+    swiftpm_purge_build_outputs "$package_path/.build"
+    swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
+    build_status=0
+    build_targeted_targets || build_status=$?
   fi
-  xctest_tool="$(xcrun --find xctest)"
-  testing_helper="$(dirname "$(xcrun --find swift-test)")/../libexec/swift/pm/swiftpm-testing-helper"
-  platform_path="$(xcrun --sdk macosx --show-sdk-platform-path)"
-  sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
-  for tool in "$xctest_tool" "$testing_helper"; do
-    if [ ! -x "$tool" ]; then
-      echo "error: $tool is not executable; cannot run suites directly (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
-      exit 1
+  [ "$build_status" -eq 0 ] || exit "$build_status"
+  for target_name in "${targeted_targets[@]}"; do
+    if [ -d "$bin_path/$target_name.xctest" ]; then
+      targeted_bundle_args+=(--bundle "$bin_path/$target_name.xctest")
+    else
+      targeted_build=0
+      targeted_bundle_args=()
+      echo "::warning title=Targeted build fallback::$package_path: $target_name.xctest not found in $bin_path; falling back to swift test list"
+      break
     fi
   done
+fi
+
+if [ "$targeted_build" -ne 1 ]; then
+  run_swift_test_list() {
+    : > "$build_log"
+    { swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" 2>&1 1>&3 3>&- \
+      | tee "$build_log" >&2; } 3> "$evidence_dir/discovered-tests.txt"
+  }
+  list_status=0
+  run_swift_test_list || list_status=$?
+  if [ "$list_status" -ne 0 ] && swiftpm_unverified_build "$package_path/.build"; then
+    if swiftpm_manifest_missing_dep_failure "$build_log" && ! swiftpm_stale_module_failure "$build_log"; then
+      echo "::error title=Missing Package.swift dependency::$package_path: SwiftBuild reported an undeclared target dependency; skipping clean rebuild because purging .build cannot fix Package.swift" >&2
+    else
+      # The build failed on the .build an unfinished step left: once more from clean outputs, as a cold slot would do.
+      echo "::warning title=Unfinished warm build::$package_path: the build failed on the .build an unfinished step left; building again from clean outputs"
+      swiftpm_purge_build_outputs "$package_path/.build"
+      swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
+      list_status=0
+      run_swift_test_list || list_status=$?
+    fi
+  elif [ "$list_status" -ne 0 ] && swiftpm_stale_module_failure "$build_log"; then
+    echo "::warning title=Stale precompiled module::$package_path: the warm build read a stale explicit module; building again from clean outputs"
+    swiftpm_purge_build_outputs "$package_path/.build"
+    swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
+    list_status=0
+    run_swift_test_list || list_status=$?
+  fi
+  [ "$list_status" -eq 0 ] || exit "$list_status"
+fi
+[ ! -d "$package_path/.build" ] || git rev-parse HEAD > "$built_ref_file" 2>/dev/null || true
+rm -f "$package_path/.build/.cmux-ci-unverified"
+
+if [ "$targeted_build" -eq 1 ]; then
+  # Discover both XCTest and Swift Testing cases directly from the built target
+  # bundles, in parallel with string catalog compilation.
+  python3 "$script_dir/run_swift_test_bundle.py" --list "${targeted_bundle_args[@]}" \
+    --xctest-helper "$targeted_xctest_helper" --helper "$targeted_testing_helper" \
+    --platform "$targeted_platform_path" --sdk "$targeted_sdk_path" \
+    --out "$evidence_dir/discovered-tests.txt" --xctest-out "$evidence_dir/xctest-tests.txt" \
+    < /dev/null &
+  bundle_list_job=$!
+  catalog_status=0
+  if [ -n "$(find "$package_path/Sources" -name '*.xcstrings' -print -quit 2>/dev/null)" ]; then
+    phase catalogs
+    compile_catalogs="${CMUX_COMPILE_STRING_CATALOGS:-$script_dir/../cmux-next/compile-string-catalogs.sh}"
+    (cd "$package_path" && CMUX_SWIFT_BIN_PATH="$bin_path" "$compile_catalogs") || catalog_status=$?
+  fi
+  phase bundle-list
+  bundle_list_status=0
+  wait "$bundle_list_job" || bundle_list_status=$?
+  if [ "$bundle_list_status" -ne 0 ]; then
+    echo "error: run_swift_test_bundle.py --list exited $bundle_list_status" >&2
+    exit "$bundle_list_status"
+  fi
+  if [ "$catalog_status" -ne 0 ]; then
+    echo "error: the string catalog compile exited $catalog_status" >&2
+    exit "$catalog_status"
+  fi
+  phase filters
+  python3 "$script_dir/require_swift_test_execution.py" \
+    --list-filters "$evidence_dir/discovered-tests.txt" > "$evidence_dir/filters.txt"
+  if [ -n "${tree_path_job:-}" ]; then
+    phase tui-tree-wait
+    wait "$tree_path_job" || true
+    tree_path="$(cat "$evidence_dir/tui-tree-path" 2>/dev/null || true)"
+    [ -z "$tree_path" ] || export CMUX_NEXT_TUI_TREE_PATH="$tree_path"
+    # Suites that ask pin-cmux-tui.sh for acpmux or the daemon get the same tree.
+    tree_key="$(cat "$evidence_dir/tui-tree-key" 2>/dev/null || true)"
+    [ -z "$tree_key" ] || export CMUX_TUI_TREE_KEY="$tree_key"
+  fi
+  bundle_args=("${targeted_bundle_args[@]}")
+  xctest_tool="$targeted_xctest_tool"
+  testing_helper="$targeted_testing_helper"
+  platform_path="$targeted_platform_path"
+  sdk_path="$targeted_sdk_path"
   package_dir="$(cd "$package_path" && pwd -P)"
-  echo "Running suites directly from $((${#bundle_args[@]} / 2)) test bundle(s) in $bin_path (CMUX_SWIFT_TEST_DIRECT=1)."
+  echo "Running suites directly from $((${#bundle_args[@]} / 2)) test bundle(s) in $bin_path (CMUX_SWIFT_TEST_DIRECT=1, targeted)."
+else
+  phase filters
+  python3 "$script_dir/require_swift_test_execution.py" \
+    --list-filters "$evidence_dir/discovered-tests.txt" > "$evidence_dir/filters.txt"
+  bin_path=""
+  if [ "$direct" -eq 1 ]; then
+    # The build products folder, asked once: the catalog compile below gets it
+    # and asks SwiftPM nothing, so it runs beside the XCTest list.
+    phase bin-path
+    bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path)"
+    # Which listed tests are XCTest (the rest are Swift Testing), in the
+    # background while the catalogs compile (hq11 2026-10-09: 7-17 s and 5-12 s
+    # one after the other).
+    swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --skip-build --disable-swift-testing \
+      > "$evidence_dir/xctest-tests.txt" < /dev/null &
+    xctest_list_job=$!
+  fi
+  # swift build copies String Catalogs into the resource bundles uncompiled; without
+  # the compiled <lang>.lproj tables, localization suites fail (cmux-next.yml and
+  # package-test-lane.sh run the same step after their build).
+  catalog_status=0
+  if [ -n "$(find "$package_path/Sources" -name '*.xcstrings' -print -quit 2>/dev/null)" ]; then
+    phase catalogs
+    compile_catalogs="${CMUX_COMPILE_STRING_CATALOGS:-$script_dir/../cmux-next/compile-string-catalogs.sh}"
+    (cd "$package_path" && CMUX_SWIFT_BIN_PATH="$bin_path" "$compile_catalogs") || catalog_status=$?
+  fi
+  if [ -n "${xctest_list_job:-}" ]; then
+    phase xctest-list
+    xctest_list_status=0
+    wait "$xctest_list_job" || xctest_list_status=$?
+    if [ "$xctest_list_status" -ne 0 ]; then
+      echo "error: swift test list --disable-swift-testing exited $xctest_list_status" >&2
+      exit "$xctest_list_status"
+    fi
+  fi
+  if [ "$catalog_status" -ne 0 ]; then
+    echo "error: the string catalog compile exited $catalog_status" >&2
+    exit "$catalog_status"
+  fi
+  if [ -n "${tree_path_job:-}" ]; then
+    phase tui-tree-wait
+    wait "$tree_path_job" || true
+    tree_path="$(cat "$evidence_dir/tui-tree-path" 2>/dev/null || true)"
+    [ -z "$tree_path" ] || export CMUX_NEXT_TUI_TREE_PATH="$tree_path"
+    # Suites that ask pin-cmux-tui.sh for acpmux or the daemon get the same tree.
+    tree_key="$(cat "$evidence_dir/tui-tree-key" 2>/dev/null || true)"
+    [ -z "$tree_key" ] || export CMUX_TUI_TREE_KEY="$tree_key"
+  fi
+  if [ "$direct" -eq 1 ]; then
+    # Everything else the suites need from the toolchain, resolved once: the
+    # test bundles, and the two runners with the platform paths SwiftPM sets.
+    # SwiftPM 6.3 builds one bundle for the package; SwiftPM 6.4 (Xcode 27)
+    # builds one per test target, and run_swift_test_bundle.py picks each
+    # test's bundle by its module name.
+    phase direct-tools
+    bundle_args=()
+    for candidate in "$bin_path"/*.xctest; do
+      [ -d "$candidate" ] && bundle_args+=(--bundle "$candidate")
+    done
+    if [ "${#bundle_args[@]}" -eq 0 ]; then
+      echo "error: no .xctest bundle in $bin_path to run directly (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
+      exit 1
+    fi
+    xctest_tool="$(xcrun --find xctest)"
+    testing_helper="$(dirname "$(xcrun --find swift-test)")/../libexec/swift/pm/swiftpm-testing-helper"
+    platform_path="$(xcrun --sdk macosx --show-sdk-platform-path)"
+    sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+    for tool in "$xctest_tool" "$testing_helper"; do
+      if [ ! -x "$tool" ]; then
+        echo "error: $tool is not executable; cannot run suites directly (set CMUX_SWIFT_TEST_DIRECT=0 to use swift test)." >&2
+        exit 1
+      fi
+    done
+    package_dir="$(cd "$package_path" && pwd -P)"
+    echo "Running suites directly from $((${#bundle_args[@]} / 2)) test bundle(s) in $bin_path (CMUX_SWIFT_TEST_DIRECT=1)."
+  fi
 fi
 
 # Run every suite, so one early failure or hang does not hide the rest, then

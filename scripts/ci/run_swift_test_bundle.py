@@ -40,6 +40,7 @@ failed or crashed ("Exited with unexpected signal code N", as SwiftPM prints),
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -106,6 +107,67 @@ def _collect_xctest_cases(node: dict, out: list[str]) -> None:
             out.append(f"{suite_name}/{child['name']}")
 
 
+def _list_bundle_workers(bundle_count: int) -> int:
+    if bundle_count <= 1:
+        return 1
+    budget = os.environ.get("CMUX_CI_CPU_BUDGET", "")
+    if budget.isdigit() and int(budget) > 0:
+        cap = int(budget)
+    else:
+        cap = os.cpu_count() or 4
+    return max(1, min(bundle_count, cap, 8))
+
+
+def _list_one_bundle(
+    idx: int,
+    bundle: Path,
+    args: argparse.Namespace,
+    env: dict[str, str],
+    tmp: str,
+) -> tuple[int, list[str], list[str], int, str]:
+    binary = bundle / "Contents" / "MacOS" / bundle.stem
+    if not binary.is_file():
+        return idx, [], [], 1, f"error: test bundle binary not found: {binary}\n"
+    xc_cases: list[str] = []
+    st_cases: list[str] = []
+    if args.xctest_helper:
+        json_out = Path(tmp) / f"xctest-{idx}.json"
+        xc = subprocess.run(
+            [args.xctest_helper, str(bundle), str(json_out)],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if xc.returncode != 0:
+            return idx, [], [], xc.returncode, (xc.stdout or "") + (xc.stderr or "")
+        if json_out.is_file():
+            _collect_xctest_cases(json.loads(json_out.read_text(encoding="utf-8")), xc_cases)
+    st = subprocess.run(
+        [
+            args.helper,
+            "--test-bundle-path",
+            str(binary),
+            "--list-tests",
+            str(binary),
+            "--testing-library",
+            "swift-testing",
+        ],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    # Swift Testing exits 69 (EX_UNAVAILABLE) when a bundle holds only XCTest cases.
+    if st.returncode == 0:
+        st_cases.extend(line.strip() for line in st.stdout.splitlines() if line.strip())
+    elif st.returncode != 69:
+        return idx, [], [], st.returncode, (st.stdout or "") + (st.stderr or "")
+    return idx, xc_cases, st_cases, 0, ""
+
+
 def list_bundles(args: argparse.Namespace) -> int:
     """Discover XCTest and Swift Testing cases in the built --bundle(s) without loading unbuilt targets."""
     bundles = [Path(path) for path in args.bundle]
@@ -116,55 +178,23 @@ def list_bundles(args: argparse.Namespace) -> int:
     env = phase_environment(args, xctest=False, include_checker=False)
     xctest_cases: list[str] = []
     swift_cases: list[str] = []
+    workers = _list_bundle_workers(len(bundles))
     with tempfile.TemporaryDirectory(prefix="swift-bundle-list-") as tmp:
-        for idx, bundle in enumerate(bundles):
-            binary = bundle / "Contents" / "MacOS" / bundle.stem
-            if not binary.is_file():
-                print(f"error: test bundle binary not found: {binary}", file=sys.stderr, flush=True)
-                return 1
-            if args.xctest_helper:
-                json_out = Path(tmp) / f"xctest-{idx}.json"
-                xc = subprocess.run(
-                    [args.xctest_helper, str(bundle), str(json_out)],
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if xc.returncode != 0:
-                    if xc.stdout:
-                        sys.stderr.write(xc.stdout)
-                    if xc.stderr:
-                        sys.stderr.write(xc.stderr)
-                    return xc.returncode
-                if json_out.is_file():
-                    _collect_xctest_cases(json.loads(json_out.read_text(encoding="utf-8")), xctest_cases)
-            st = subprocess.run(
-                [
-                    args.helper,
-                    "--test-bundle-path",
-                    str(binary),
-                    "--list-tests",
-                    str(binary),
-                    "--testing-library",
-                    "swift-testing",
-                ],
-                env=env,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            # Swift Testing exits 69 (EX_UNAVAILABLE) when a bundle holds only XCTest cases.
-            if st.returncode == 0:
-                swift_cases.extend(line.strip() for line in st.stdout.splitlines() if line.strip())
-            elif st.returncode != 69:
-                if st.stdout:
-                    sys.stderr.write(st.stdout)
-                if st.stderr:
-                    sys.stderr.write(st.stderr)
-                return st.returncode
+        if workers == 1:
+            results = [_list_one_bundle(idx, bundle, args, env, tmp) for idx, bundle in enumerate(bundles)]
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(_list_one_bundle, idx, bundle, args, env, tmp) for idx, bundle in enumerate(bundles)]
+                results = [fut.result() for fut in futures]
+    results.sort(key=lambda item: item[0])
+    for _, xc_cases, st_cases, rc, err_text in results:
+        if rc != 0:
+            if err_text:
+                sys.stderr.write(err_text)
+                sys.stderr.flush()
+            return rc
+        xctest_cases.extend(xc_cases)
+        swift_cases.extend(st_cases)
     all_cases = xctest_cases + swift_cases
     if args.xctest_out:
         args.xctest_out.write_text(("\n".join(xctest_cases) + "\n") if xctest_cases else "", encoding="utf-8")
