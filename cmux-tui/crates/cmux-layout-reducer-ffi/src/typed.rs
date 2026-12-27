@@ -309,6 +309,25 @@ impl Out {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cmux_layout_reducer::sidebar_doc::model::WorkspaceRef;
+    use serde_json::json;
+
+    fn read_string(strings: &Strings, id: u32) -> Result<&str, &'static str> {
+        let count = usize::try_from(strings.count).map_err(|_| "count")?;
+        let idx = usize::try_from(id).map_err(|_| "id")?;
+        if idx >= count {
+            return Err("id out of bounds");
+        }
+        // SAFETY: `offsets` has `count + 1` initialized entries owned by `Out`.
+        let offsets = unsafe { std::slice::from_raw_parts(strings.offsets, count + 1) };
+        let start = usize::try_from(*offsets.get(idx).ok_or("start")?).map_err(|_| "start")?;
+        let end = usize::try_from(*offsets.get(idx + 1).ok_or("end")?).map_err(|_| "end")?;
+        let total = usize::try_from(*offsets.get(count).ok_or("total")?).map_err(|_| "total")?;
+        // SAFETY: `bytes` has `total` initialized UTF-8 bytes owned by `Out`.
+        let bytes = unsafe { std::slice::from_raw_parts(strings.bytes, total) };
+        let slice = bytes.get(start..end).ok_or("slice")?;
+        std::str::from_utf8(slice).map_err(|_| "utf8")
+    }
 
     #[test]
     fn table_interns_deduplicates_grows_and_reuses_buffers_across_clear() {
@@ -333,5 +352,174 @@ mod tests {
         assert_eq!(table.intern("row-0"), 0);
         assert_eq!(table.intern("row-1"), 1);
         assert_eq!(table.intern("row-0"), 0);
+    }
+
+    #[test]
+    fn out_reuses_buffers_across_populated_shrunk_and_empty_calls() -> Result<(), &'static str> {
+        let mut out = Out::default();
+
+        // 1. Out::rows: 2 rows -> 1 different row -> None (failed/empty)
+        let first_rows = vec![
+            Row {
+                key: "k1".into(),
+                kind: "folder".into(),
+                section: "pinned".into(),
+                parent: None,
+                item: Some("i1".into()),
+                reference: Some(WorkspaceRef::new("s1", "w1")),
+                depth: 0,
+                dimmed: true,
+                collapsed: true,
+                archived: false,
+            },
+            Row {
+                key: "k2".into(),
+                kind: "workspace".into(),
+                section: "pinned".into(),
+                parent: Some("k1".into()),
+                item: Some("i2".into()),
+                reference: None,
+                depth: 1,
+                dimmed: false,
+                collapsed: false,
+                archived: true,
+            },
+        ];
+        // SAFETY: pointer returned by `out.rows` is valid until the next `out.rows` call.
+        let r1 = unsafe { &*out.rows(Some(&first_rows)) };
+        assert_eq!(r1.ok, 1);
+        assert_eq!(r1.row_count, 2);
+        // SAFETY: `r1.rows` points to `r1.row_count` initialized entries.
+        let s1 = unsafe { std::slice::from_raw_parts(r1.rows, 2) };
+        let row0 = s1.first().ok_or("row0")?;
+        let row1 = s1.get(1).ok_or("row1")?;
+        assert_eq!(read_string(&r1.strings, row0.key)?, "k1");
+        assert_eq!(read_string(&r1.strings, row0.ref_session)?, "s1");
+        assert_eq!(read_string(&r1.strings, row1.parent)?, "k1");
+        assert_eq!(row1.ref_session, NONE);
+        assert_eq!(row0.flags, ROW_DIMMED | ROW_COLLAPSED);
+        assert_eq!(row1.flags, ROW_ARCHIVED);
+
+        let second_rows = vec![Row {
+            key: "other".into(),
+            kind: "workspace".into(),
+            section: "active".into(),
+            parent: None,
+            item: None,
+            reference: None,
+            depth: 0,
+            dimmed: false,
+            collapsed: false,
+            archived: false,
+        }];
+        // SAFETY: valid until next `out.rows` call.
+        let r2 = unsafe { &*out.rows(Some(&second_rows)) };
+        assert_eq!(r2.ok, 1);
+        assert_eq!(r2.row_count, 1);
+        assert_eq!(r2.strings.count, 3);
+        // SAFETY: `r2.rows` has 1 initialized entry.
+        let s2 = unsafe { std::slice::from_raw_parts(r2.rows, 1) };
+        let only = s2.first().ok_or("only")?;
+        assert_eq!(read_string(&r2.strings, only.key)?, "other");
+        assert_eq!(only.parent, NONE);
+        assert_eq!(only.item, NONE);
+
+        // SAFETY: valid until next `out.rows` call.
+        let r3 = unsafe { &*out.rows(None) };
+        assert_eq!(r3.ok, 0);
+        assert_eq!(r3.row_count, 0);
+        assert_eq!(r3.strings.count, 0);
+
+        // 2. Out::acceptance: 2 entries -> 1 entry -> None
+        let mut acc1 = BTreeMap::new();
+        acc1.insert(
+            "a1".into(),
+            Acceptance { before: true, into: false, after: true, refusal: Some("locked".into()) },
+        );
+        acc1.insert(
+            "a2".into(),
+            Acceptance { before: false, into: true, after: false, refusal: None },
+        );
+        // SAFETY: valid until next `out.acceptance` call.
+        let a1 = unsafe { &*out.acceptance(Some(&acc1)) };
+        assert_eq!(a1.ok, 1);
+        assert_eq!(a1.count, 2);
+        // SAFETY: `a1.entries` has 2 entries.
+        let ae1 = unsafe { std::slice::from_raw_parts(a1.entries, 2) };
+        let first_acc = ae1.first().ok_or("ae0")?;
+        let second_acc = ae1.get(1).ok_or("ae1")?;
+        assert_eq!(read_string(&a1.strings, first_acc.key)?, "a1");
+        assert_eq!(read_string(&a1.strings, first_acc.refusal)?, "locked");
+        assert_eq!(second_acc.refusal, NONE);
+
+        let mut acc2 = BTreeMap::new();
+        acc2.insert(
+            "b1".into(),
+            Acceptance { before: true, into: true, after: true, refusal: None },
+        );
+        // SAFETY: valid until next `out.acceptance` call.
+        let a2 = unsafe { &*out.acceptance(Some(&acc2)) };
+        assert_eq!(a2.ok, 1);
+        assert_eq!(a2.count, 1);
+        assert_eq!(a2.strings.count, 1);
+        // SAFETY: `a2.entries` has 1 entry.
+        let ae2 = unsafe { std::slice::from_raw_parts(a2.entries, 1) };
+        assert_eq!(read_string(&a2.strings, ae2.first().ok_or("b1")?.key)?, "b1");
+
+        // SAFETY: valid until next `out.acceptance` call.
+        let a3 = unsafe { &*out.acceptance(None) };
+        assert_eq!(a3.ok, 0);
+        assert_eq!(a3.count, 0);
+        assert_eq!(a3.strings.count, 0);
+
+        // 3. Out::reply: populated refusal + ops -> error fallback -> clean reply with neither
+        let rep1_val = json!({
+            "ok": false,
+            "stale": true,
+            "refetch": true,
+            "revision": "42",
+            "refusal": "stale_revision",
+            "ops": [{"op": "move", "id": "w1"}]
+        });
+        // SAFETY: valid until next `out.reply` call.
+        let rep1 = unsafe { &*out.reply(&rep1_val) };
+        assert_eq!(
+            (rep1.ok, rep1.stale, rep1.refetch, rep1.has_revision, rep1.revision),
+            (0, 1, 1, 1, 42)
+        );
+        assert!(!rep1.refusal.is_null());
+        // SAFETY: `rep1.refusal` points to `rep1.refusal_len` UTF-8 bytes.
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(rep1.refusal, rep1.refusal_len) },
+            b"stale_revision"
+        );
+        assert!(!rep1.ops.is_null());
+        // SAFETY: `rep1.ops` points to `rep1.ops_len` bytes.
+        assert_eq!(
+            unsafe { std::slice::from_raw_parts(rep1.ops, rep1.ops_len) },
+            br#"[{"id":"w1","op":"move"}]"#
+        );
+
+        let rep2_val = json!({ "error": "boom" });
+        // SAFETY: valid until next `out.reply` call.
+        let rep2 = unsafe { &*out.reply(&rep2_val) };
+        assert_eq!((rep2.ok, rep2.has_revision, rep2.revision), (0, 0, 0));
+        // SAFETY: `rep2.refusal` points to `rep2.refusal_len` bytes.
+        assert_eq!(unsafe { std::slice::from_raw_parts(rep2.refusal, rep2.refusal_len) }, b"error");
+        assert!(rep2.ops.is_null());
+        assert_eq!(rep2.ops_len, 0);
+
+        let rep3_val = json!({ "ok": true });
+        // SAFETY: valid until next `out.reply` call.
+        let rep3 = unsafe { &*out.reply(&rep3_val) };
+        assert_eq!(
+            (rep3.ok, rep3.stale, rep3.refetch, rep3.has_revision, rep3.revision),
+            (1, 0, 0, 0, 0)
+        );
+        assert!(rep3.refusal.is_null());
+        assert_eq!(rep3.refusal_len, 0);
+        assert!(rep3.ops.is_null());
+        assert_eq!(rep3.ops_len, 0);
+        Ok(())
     }
 }

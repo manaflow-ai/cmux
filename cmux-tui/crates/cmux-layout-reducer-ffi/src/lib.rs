@@ -104,8 +104,9 @@ pub extern "C" fn cmux_layout_reducer_ffi_abi_version() -> u32 {
 ///
 /// `request` points to `request_len` readable bytes (or is null with length
 /// 0), `operation` is a NUL-terminated C string, `output` points to
-/// `output_capacity` writable bytes (or is null with capacity 0) and
-/// `output_len` is writable.
+/// `output_capacity` writable bytes (or is null with capacity 0) that do not
+/// overlap `request`, `operation`, or `output_len`, and `output_len` is
+/// writable and disjoint from the other buffers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_layout_reducer_json(
     request: *const u8,
