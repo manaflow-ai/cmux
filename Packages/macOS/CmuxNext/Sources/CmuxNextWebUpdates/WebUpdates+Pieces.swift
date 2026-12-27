@@ -1,7 +1,6 @@
 import CmuxNextCompat
 import CmuxNextControl
-import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextUpdater
 import Foundation
 
@@ -192,7 +191,7 @@ extension WebUpdates {
             // Off serves the bundled web: nothing is switched.
             pieces = nil
             await Self.keep([], in: state)
-            if WebBundleOverlay.shared.setSwitches([:]), !launch { await switchesChanged() }
+            if (hostBridge?.setSwitches([:]) == true), !launch { await switchesChanged() }
             return false
         }
         let active = updater.state.active
@@ -221,7 +220,7 @@ extension WebUpdates {
         verifiedTrees.add(verified, for: keys)
         pieces = answer
         await Self.keep(used, switched: !switched.isEmpty, in: state)
-        if WebBundleOverlay.shared.setSwitches(switched), !launch { await switchesChanged() }
+        if (hostBridge?.setSwitches(switched) == true), !launch { await switchesChanged() }
         return false
     }
 

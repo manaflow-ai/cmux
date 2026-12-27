@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 
 /// Rows for the shim's `cmux_shim_password_entry` array, written at the C

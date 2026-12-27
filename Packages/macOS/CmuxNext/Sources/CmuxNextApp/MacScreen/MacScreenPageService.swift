@@ -232,7 +232,7 @@ extension AppServices {
             self?.menuBarExtra.computerUseActive = acting
             self?.menuBarExtra.computerUseSessionsChanged()
         }
-        computerUsePreviews.follow(daemon.store)
+        computerUsePreviews.follow { handler in daemon.store.sideEvents.subscribe { if case .unknown(name: "computer-use-preview", let payload) = $0 { handler(payload) } } }
         let auth = cloud.auth
         guard let devices = cmuxRemote.start(bundleID: environment.launch.bundleID ?? "com.cmuxterm.app.next", loginKeychain: loginKeychain, deviceHub: deviceHub, pages: macScreenPages,
                                              tokens: { try await auth.tokens().access }) else { return }

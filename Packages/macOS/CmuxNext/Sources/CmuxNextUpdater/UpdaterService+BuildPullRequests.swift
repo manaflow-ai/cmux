@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextCompat
 
 /// "What's in this build" (Leo 2026-11-26: "hm do we display which prs go into which nightly maybe
 /// that'd be useful per thing?"): the update prompt lists the PRs merged after this build through

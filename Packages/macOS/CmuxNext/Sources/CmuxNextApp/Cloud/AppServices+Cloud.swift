@@ -51,7 +51,7 @@ extension AppServices {
                     browserHosts: IPhoneBrowserHosts.make, surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() },
                     siteData: { @MainActor [weak self] in try await MobileSiteDataExporter.read($0, in: self) },
-                    settings: { [weak self] in self?.settings },
+                    settings: { [weak self] in self?.settings.map { SettingsMobileHostAccess($0) } },
                     bundleID: environment.launch.bundleID, computerName: { await MacName().computerName() })
         iphone.pairWindow = { [weak self] in self?.windows.active?.window }
         iphone.pairNotices = IPhonePairNotices(post: { [weak self] in self?.notifications.desktop.post(id: IPhonePairNotices.id, title: $0,

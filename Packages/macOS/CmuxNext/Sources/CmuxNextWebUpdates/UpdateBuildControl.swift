@@ -1,5 +1,5 @@
 public import CmuxNextControl
-import CmuxNextSettings
+import CmuxNextPageContract
 public import CmuxNextUpdater
 public import Foundation
 

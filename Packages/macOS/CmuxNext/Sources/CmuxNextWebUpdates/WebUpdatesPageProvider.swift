@@ -1,5 +1,4 @@
-public import CmuxNextPages
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import CmuxNextUpdater
 import Foundation
 

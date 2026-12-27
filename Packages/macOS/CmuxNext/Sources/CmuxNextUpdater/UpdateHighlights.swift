@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextCompat
 
 /// The staged update's top changes for the "Update ready" popover and card
 /// (cx-ncc.45.5, Lawrence 2026-10-11: "hint at the new stuff, not just link

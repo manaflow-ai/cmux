@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextPages
+import CmuxNextPageContract
 import CmuxNextUpdater
 import CmuxNextWakeups
 import CoreGraphics
@@ -30,7 +30,7 @@ extension WebUpdates {
         looking = true
         defer { looking = false }
         let generation = pendingGeneration
-        let behind = WebBundleServedViews.shared.behind(target)
+        let behind = hostBridge?.behind(target) ?? []
         guard !behind.isEmpty else { return finishPending() }
         if case .later(let after, let reason) = appDecision() { return book(after, reason) }
         let waited = pendingSince.map { WebSwapGate.seconds(.now - $0) } ?? 0
@@ -76,8 +76,8 @@ extension WebUpdates {
             let pages = ready.map { $0.url?.host ?? "?" }.joined(separator: ",")
             Self.log.notice("web update reloaded \(ready.count) page(s) pages=\(pages, privacy: .public) waited=\(Int(waited))s behind=\(behind.count)")
         }
-        WebBundleServedViews.shared.reload(ready, to: target)
-        guard !WebBundleServedViews.shared.behind(target).isEmpty else { return finishPending() }
+        hostBridge?.reload(ready, to: target)
+        guard !(hostBridge?.behind(target).isEmpty ?? true) else { return finishPending() }
         if let held { next = Self.sooner(next, (WebSwapGate.retry, held)) }
         let wait = next ?? (.seconds(1), "page.changed")
         book(wait.after, wait.reason)

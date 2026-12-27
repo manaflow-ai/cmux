@@ -1,7 +1,7 @@
 import CmuxNextCompat
 import CmuxNextKeepAwake
 import CmuxNextMobile
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 import Observation

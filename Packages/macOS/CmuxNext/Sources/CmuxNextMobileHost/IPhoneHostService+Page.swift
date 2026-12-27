@@ -1,5 +1,5 @@
 public import CmuxNextMobile
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import CmuxNextDesign
 import Foundation
 

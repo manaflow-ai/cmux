@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextPageContract
 public import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextWakeups

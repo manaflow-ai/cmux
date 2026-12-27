@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 
 /// The Settings page's `cmux.settings.mobile.*` ops (Settings > Mobile), routed here by
 /// prefix so the settings provider stays as it is. Only the person's own gesture on

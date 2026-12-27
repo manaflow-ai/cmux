@@ -1,5 +1,5 @@
 import AppKit
-public import CmuxNextDaemon
+public import CmuxNextPageContract
 public import CmuxNextDesign
 import os
 
@@ -53,12 +53,11 @@ public final class ComputerUsePreviewRouter {
         self.controls = controls
     }
 
-    /// Follows `store`'s `computer-use-preview` events (pushed, never polled).
-    public func follow(_ store: DaemonStore) {
+    /// Follows `computer-use-preview` side events from the local daemon (pushed, never polled).
+    public func follow(subscribe: (@escaping @MainActor (JSONValue) -> Void) -> UInt64) {
         guard subscription == nil else { return }
         logger.notice("preview follows the local daemon's computer-use-preview events")
-        subscription = store.sideEvents.subscribe { [weak self] event in
-            guard case .unknown(name: "computer-use-preview", let payload) = event else { return }
+        subscription = subscribe { [weak self] payload in
             self?.take(payload)
         }
     }
