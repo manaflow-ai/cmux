@@ -81,7 +81,7 @@ export const MAX_SURFACES = 16;
 /** Unchanged frames before an attached element's follow loop stops. */
 const STABLE_FRAMES = 3;
 
-/** Stylesheet hiding pending surfaces and dropping own fill/blur once drawn (`--glass-host-fill`). */
+/** Stylesheet hiding pending surfaces and dropping own fill/blur once drawn (`--glass-host-fill`; honors `prefers-reduced-transparency: reduce`). */
 export const glassHostCss = `
 [${PHASE_ATTRIBUTE}="pending"] { filter: opacity(0); }
 [${PHASE_ATTRIBUTE}="drawn"] {
@@ -286,7 +286,8 @@ class Host implements GlassHost {
     const entry = this.entries.get(id);
     if (!entry) return;
     entry.state = { ...entry.state, ...patch };
-    this.kick();
+    if (this.pageHidden() && !this.hasAttached()) this.flushSoon();
+    else this.kick();
   }
 
   private hasAttached(): boolean {
@@ -323,7 +324,8 @@ class Host implements GlassHost {
       this.stopFollowing?.();
       this.stopFollowing = undefined;
     }
-    this.kick();
+    if (this.pageHidden() && this.sent.length > 0) this.flushSoon();
+    else this.kick();
   }
 
   /** Tracks scrolls, resizes, style/class changes, and page visibility while any element is attached. */
@@ -353,16 +355,15 @@ class Host implements GlassHost {
     };
     const onScroll = (event: Event) => affectsTracked(event.target) && this.kick();
     const removal = new view.MutationObserver((records) => {
+      let tracked = false;
       for (const record of records) {
         if (record.target === root && record.attributeName === "data-cmux-page-hidden") {
           onVis();
           return;
         }
-        if (affectsTracked(record.target)) {
-          this.kick();
-          return;
-        }
+        if (!tracked && affectsTracked(record.target)) tracked = true;
       }
+      if (tracked) this.kick();
     });
     removal.observe(doc, {
       childList: true,
