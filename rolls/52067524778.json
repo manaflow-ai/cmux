@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52067524778",
+  "recorded_at": "2026-12-27T06:31:54Z",
+  "reason": "cmux-tui 692a72a1a90d changes the image's cmux-tui (pinned d6863eddcfe8)",
+  "dry_run": false,
+  "cmux_tui": "692a72a1a90d0b4a02a1962d3f32435e86459f57",
+  "fixes": [
+    {
+      "sha": "692a72a1a90d0b4a02a1962d3f32435e86459f57",
+      "mergedAt": "2026-12-26T22:00:10-08:00",
+      "subject": "build(rust): consolidate cmux-remote-browser-host, cmux-rd-link, cmux-rd-host, and cmux-terminal-projection test binaries from 24 to 8 (wave 56) (#89803)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T06:31:54Z",
+    "snapshot_id": "sh-bb23973cfdd84cd19c42c70ee26316cb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52067524778): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "eac003caeea7e580ee85fc389bd1791885107288",
+    "image": "cloud-native-auto-692a72a1-52067524778-1",
+    "revision": "ci-52067524778-1",
+    "at": "2026-12-27T06:31:54Z"
+  },
+  "rolled_back": false
+}
