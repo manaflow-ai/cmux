@@ -715,9 +715,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }
   if (tookSession && positionedSession !== sessionKey) {
     setPositionedSession(sessionKey);
+  } else if (switched && !tookSession && positionedSession !== UNPOSITIONED) {
+    // Switching away (including through an empty/loading session) must clear prior positioning so
+    // returning to the previous chat never skips `pendingScroll` or paints at clamped scrollTop=0.
+    setPositionedSession(UNPOSITIONED);
   }
   const [frameSession, setFrameSession] = useState({ session: sessionKey, key: sessionKey });
-  const frameKey = frameSession.session === sessionKey || frameSession.session === "" ? frameSession.key : sessionKey;
+  // Only preserve the sessionless `""` frameKey when a brand-new chat with mounted rows took its
+  // assigned sessionId (`tookSession`); otherwise every chat gets its own `sessionKey` prefix so
+  // `itemSizeCache` / `measuredKeysRef` heights can never collide and overlap across switches.
+  const frameKey =
+    frameSession.session === sessionKey || (tookSession && frameSession.session === "") ? frameSession.key : sessionKey;
   if (frameSession.session !== sessionKey) setFrameSession({ session: sessionKey, key: frameKey });
 
   const [sendTopState, setSendTopState] = useState<SendTopState>({
@@ -816,6 +824,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const lastSessionRef = useRef<string>(sessionKey);
   const minimapPlaced = useRef<((top?: number) => void) | undefined>(undefined);
   const positionedSessionRef = useRef<string | typeof UNPOSITIONED>(UNPOSITIONED);
+  const settlePassRef = useRef<{ session: string; remaining: number } | null>(null);
   const [layoutReadyTick, setLayoutReadyTick] = useState(0);
   useLayoutEffect(() => {
     boxMeasuredRef.current = boxMeasured;
@@ -2192,6 +2201,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // plus late `openAt` restoration if the saved anchor arrives asynchronously or lands via `backfillOpen`
   // before the reader interacts.
   useLayoutEffect(() => {
+    if (
+      !tookSession &&
+      positionedSession !== sessionKey &&
+      positionedSessionRef.current !== UNPOSITIONED &&
+      positionedSessionRef.current !== sessionKey
+    ) {
+      positionedSessionRef.current = UNPOSITIONED;
+      settlePassRef.current = null;
+      appliedOpenAtRef.current = null;
+      clearClampRetry();
+    }
     if (released) return;
     if (rows.length === 0) return;
     if (!boxMeasured || box.height <= 0) return;
@@ -2210,7 +2230,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             applied.rowId !== openAt.rowId ||
             applied.offset !== openAt.offset),
         ) && rowIndexOf(rows, openAt!.rowId) !== undefined;
-      if (!needsLateOpenAt) return;
+      const settle = settlePassRef.current;
+      const needsCommit2Settle =
+        !pendingScroll && settle !== null && settle.session === sessionKey && settle.remaining > 0;
+      if (!needsLateOpenAt && !needsCommit2Settle) return;
     }
 
     if (el.clientHeight <= 0 && el.ownerDocument.visibilityState === "hidden") return;
@@ -2328,6 +2351,61 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           checkOlder(false, false);
         }
       }
+      // Commit 2 (`pendingScroll === false`) attaches `measureRef` and can reveal rows above
+      // Commit 1's `projectWindow` at rough estimates. `measureRef` updates `itemSizeCache`
+      // synchronously during ref attach without forcing a placement render before paint, leaving
+      // stale `style.top` offsets that cause taller rows to overlap rows beneath them. Compare
+      // fresh measurements against `placedLayoutRef` (zero extra DOM reads for already-measured
+      // rows) and re-commit synchronously before paint if any mounted row shifted or stayed uncached.
+      const settle = settlePassRef.current;
+      if (!pendingScroll && settle && settle.session === sessionKey && settle.remaining > 0 && thread.current) {
+        let remeasured = false;
+        const mountedIndices: number[] = [];
+        for (const node of thread.current.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)) {
+          const rawIndex = node.getAttribute("data-index");
+          if (rawIndex === null) continue;
+          const index = Number(rawIndex);
+          if (!Number.isInteger(index) || index < 0 || index >= rows.length) continue;
+          mountedIndices.push(index);
+          if (!virtualApi.hasCachedSize(index)) {
+            virtualApi.remeasureElement(node);
+            remeasured = true;
+          }
+        }
+        const freshMeasurements = virtualApi.getMeasurements();
+        const freshTotal = Math.max(box.height, virtualApi.getTotalSize());
+        const shift = contentStartRef.current + holdOffsetRef.current;
+        let drifted = remeasured || Math.abs(freshTotal - placedLayoutRef.current.totalHeight) > 1;
+        if (!drifted) {
+          for (const index of mountedIndices) {
+            const item = index < freshMeasurements.length ? freshMeasurements[index] : undefined;
+            if (!item) continue;
+            const freshTop = item.start - shift;
+            const placedTop =
+              index < placedLayoutRef.current.geometry.count ? placedLayoutRef.current.geometry.topAt(index) : freshTop;
+            if (Math.abs(freshTop - placedTop) > 1) {
+              drifted = true;
+              break;
+            }
+          }
+        }
+        if (drifted) {
+          settle.remaining -= 1;
+          syncMeasuredSpacer(freshTotal);
+          if (openAt && !readerActedRef.current) {
+            applyOpenAt(openAt);
+          } else if (followingRef.current) {
+            const maxTop = Math.max(0, freshTotal - viewH);
+            const landed = writeProgrammaticScrollTop(el, maxTop, "open");
+            const synced = el.clientHeight > 0 ? landed : maxTop;
+            virtualApi.syncOffset(synced);
+            minimapPlaced.current?.(synced);
+          }
+          setLayoutReadyTick((n) => n + 1);
+        } else {
+          settlePassRef.current = null;
+        }
+      }
       return;
     }
 
@@ -2384,6 +2462,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
 
     if (openAt && applyOpenAt(openAt)) {
+      settlePassRef.current = { session: sessionKey, remaining: 2 };
       setPositionedSession(sessionKey);
       scheduleVisibleReport();
       checkOlder(false, false);
@@ -2410,6 +2489,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     followingRef.current = true;
     setFollowingState(true);
     onFollowingChange?.(true);
+    settlePassRef.current = { session: sessionKey, remaining: 2 };
     setPositionedSession(sessionKey);
     scheduleVisibleReport();
     checkOlder(false, false);
@@ -2417,6 +2497,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     released,
     sessionId,
     sessionKey,
+    tookSession,
+    positionedSession,
+    pendingScroll,
     frameKey,
     measureSigBase,
     estimateGaps,
@@ -4017,6 +4100,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     onColdOpenShown,
     clockOffset,
     foldOpening: foldOpeningFn,
+    tookSession: switched ? tookSession : shownSession.adopted === true,
   });
 
   // Row frames & memoization caches.
