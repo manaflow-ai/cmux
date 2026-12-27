@@ -8,6 +8,7 @@ clips with ffmpeg's lavfi test sources and skip themselves where ffmpeg is not i
 from __future__ import annotations
 
 import argparse
+import gc
 import importlib.util
 import io
 import json
@@ -17,6 +18,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -535,5 +537,104 @@ class EndToEndTests(TempDirTest):
         self.assertFalse((self.dir / "x.mp4").exists())
 
 
+
+class MediaPolishWave1Tests(unittest.TestCase):
+    def test_pair_rejects_colliding_sanitized_labels_before_running(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="media-pair-collision.") as td:
+            root = Path(td)
+            sources = [root / "a.png", root / "b.png"]
+            media = [MODULE.Media(path, "image", 10, 10) for path in sources]
+            with unittest.mock.patch.object(MODULE, "load_inputs", return_value=media), \
+                 unittest.mock.patch.object(MODULE.Context, "ffmpeg") as ffmpeg:
+                rc = MODULE.main(["pair", *map(str, sources), "--out-dir", str(root / "out"),
+                                  "--label", "a b", "--label", "a-b"], out=io.StringIO())
+            self.assertEqual(rc, 1)
+            ffmpeg.assert_not_called()
+            self.assertFalse((root / "out").exists())
+
+    def test_pair_parallel_failure_still_writes_successful_sidecars(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="media-pair-failure.") as td:
+            root = Path(td)
+            sources = [root / "a.png", root / "b.png"]
+            media = [MODULE.Media(path, "image", 10, 10) for path in sources]
+
+            def encode(ctx, argv):
+                if Path(argv[-1]).name == "after.png":
+                    raise PolishError("encode failed")
+
+            with unittest.mock.patch.object(MODULE, "load_inputs", return_value=media), \
+                 unittest.mock.patch.object(MODULE.Context, "ffmpeg", autospec=True, side_effect=encode):
+                rc = MODULE.main(["pair", *map(str, sources), "--out-dir", str(root / "out")],
+                                 out=io.StringIO())
+            self.assertEqual(rc, 1)
+            self.assertTrue((root / "out/before.png.media.json").exists())
+            self.assertFalse((root / "out/after.png.media.json").exists())
+
+    def test_sbs_releases_decoded_frames_before_encoding(self) -> None:
+        class Frames(list):
+            pass
+
+        refs = []
+
+        def decoded(*_args):
+            frames = Frames([bytes(16), bytes([255]) * 16])
+            refs.append(weakref.ref(frames))
+            return frames
+
+        media = MODULE.Media(Path("clip.mp4"), "video", 4, 4, 10.0, 1.0)
+        ctx = MODULE.Context(subprocess.run, False, io.StringIO())
+        with unittest.mock.patch.object(MODULE, "gray_frames", side_effect=decoded):
+            MODULE.sbs_divergence(media, media, (4, 4), 10.0, ctx,
+                                  threshold=24, min_fraction=0.5, cut_fraction=1.1)
+        gc.collect()
+        self.assertEqual([ref() for ref in refs], [None, None])
+
+    def test_render_band_bit_exact_with_clipping(self) -> None:
+        # Compare optimized scanline-copy render_band against a reference pixel loop (including right/bottom clipping).
+        lines = [("before: wide label text 12345", (255, 255, 255)), ("p95=12.3ms", (190, 190, 190))]
+        for width, height, scale in [(80, 20, 1), (120, 32, 2), (160, 45, 3)]:
+            bg = (17, 17, 17)
+            actual = MODULE.render_band(lines, width, height, scale, bg)
+            pad = 3 * scale
+            ref = bytearray(bytes(bg) * (width * height))
+            max_chars = max(0, (width - 2 * pad + scale) // (6 * scale))
+            for li, (text, color) in enumerate(lines):
+                top = pad + li * (MODULE.FONT_ROWS + 3) * scale
+                for ci, ch in enumerate(MODULE.fit_text(text, max_chars)):
+                    left = pad + ci * 6 * scale
+                    for r, bits in enumerate(MODULE.glyph(ch)):
+                        for c in range(MODULE.FONT_COLS):
+                            if not (bits & (1 << (MODULE.FONT_COLS - 1 - c))):
+                                continue
+                            for dy in range(scale):
+                                y = top + r * scale + dy
+                                if y >= height:
+                                    continue
+                                for dx in range(scale):
+                                    x = left + c * scale + dx
+                                    if x < width:
+                                        off = (y * width + x) * 3
+                                        ref[off:off + 3] = bytes(color)
+            expected = f"P6\n{width} {height}\n255\n".encode() + bytes(ref)
+            self.assertEqual(actual, expected, f"mismatch for {width}x{height} scale={scale}")
+
+    def test_changed_fraction_and_divergence_cut_parity(self) -> None:
+        self.assertEqual(MODULE.changed_fraction(b"", b"", 10), 0.0)
+        self.assertEqual(MODULE.changed_fraction(b"\x10" * 1000, b"\x10" * 1000, 0), 0.0)
+        # Unequal lengths match zip() / len(a) semantics
+        self.assertAlmostEqual(MODULE.changed_fraction(b"\x00\x50\x50\x50", b"\x00\x00", 10), 0.25)
+        # Threshold boundary: abs(x - y) == threshold does NOT count; > threshold DOES count.
+        self.assertEqual(MODULE.changed_fraction(b"\x00\x18\x19", b"\x00\x00\x00", 24), 1 / 3)
+        # Cut within 2 frames in both clips is skipped; cut only in before is NOT skipped.
+        blk = bytes(64)
+        wht = bytes([250]) * 64
+        before = [blk, blk, blk, wht, wht, wht, wht, wht]
+        after = [blk, blk, blk, blk, wht, wht, wht, blk]
+        res = MODULE.divergence(before, after, threshold=24, min_fraction=0.5, cut_fraction=0.9)
+        self.assertIsNotNone(res)
+        self.assertEqual(res[:2], (7, 7))
+
+
 if __name__ == "__main__":
     unittest.main()
+

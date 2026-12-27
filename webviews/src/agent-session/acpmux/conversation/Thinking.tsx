@@ -22,6 +22,7 @@ import {
 import { Tooltip } from "../../../ui/Tooltip";
 import { hasResizeObserver, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
 import { AgentNamesContext } from "./agentNames";
@@ -499,13 +500,9 @@ function countsMove(node: Element): boolean {
 
 /// The arrival step (`--agent-motion-arrive`), in ms.
 function arriveMs(node: Element): number {
-  const value = node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--agent-motion-arrive").trim();
-  const ms = value?.endsWith("ms")
-    ? Number.parseFloat(value)
-    : value?.endsWith("s")
-      ? Number.parseFloat(value) * 1000
-      : NaN;
-  return Number.isFinite(ms) ? ms : 120;
+  const v = motionToken(node, "--agent-motion-arrive");
+  const n = Number.parseFloat(v);
+  return Number.isFinite(n) && (v.endsWith("ms") || v.endsWith("s")) ? (v.endsWith("ms") ? n : n * 1000) : 120;
 }
 
 /// `doing`, `doingAt`, `doingShell`, `draft`, `untimed`, `quietKey`: the Codex-style live line at the

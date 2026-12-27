@@ -192,13 +192,28 @@ export function shouldDismissFileSearch(key: string, narrowViewport: boolean): b
   return key === "Escape" && narrowViewport;
 }
 
+const NARROW_VIEWPORT_QUERY = "(max-width: 520px)";
+const narrowViewportQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
+
+function isNarrowViewport(view: Window): boolean {
+  const matchMedia = view.matchMedia;
+  if (typeof matchMedia !== "function") return false;
+  let entry = narrowViewportQueries.get(view);
+  if (!entry || entry.matchMedia !== matchMedia) {
+    entry = { matchMedia, query: matchMedia.call(view, NARROW_VIEWPORT_QUERY) };
+    narrowViewportQueries.set(view, entry);
+  }
+  return entry.query.matches;
+}
+
 export function useFileSearchDismiss(fileSearchOpen: boolean, dispatch: React.Dispatch<AppAction>) {
   useEffect(() => {
     if (!fileSearchOpen) {
       return;
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (shouldDismissFileSearch(event.key, window.matchMedia("(max-width: 520px)").matches)) {
+      if (event.key !== "Escape") return;
+      if (shouldDismissFileSearch(event.key, isNarrowViewport(window))) {
         event.preventDefault();
         closeFileSearch(dispatch);
       }

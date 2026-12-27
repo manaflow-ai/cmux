@@ -52,6 +52,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 import plistlib
 import queue
@@ -99,9 +100,14 @@ class Refused(Exception):
     """What the person reads, with exit code 1."""
 
 
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_SOCK_TAG_RE = re.compile(r"/cmux-debug-([a-z0-9-]+)\.sock$")
+_HEX_COMMIT_RE = re.compile(r"[0-9a-f]{7,40}")
+
+
 def slug(tag):
     """reload.sh's tag slug (scripts/lib/mobile-attach.sh cmux_attach__slug_raw)."""
-    return re.sub(r"-+", "-", re.sub(r"[^a-z0-9]+", "-", tag.lower())).strip("-")
+    return _SLUG_RE.sub("-", tag.lower()).strip("-")
 
 
 def cache_root(tag_slug, home=None):
@@ -128,7 +134,7 @@ def socket_path(args):
         return args.socket
     tag = args.tag or os.environ.get("CMUX_TAG")
     if not tag:
-        named = re.search(r"/cmux-debug-([a-z0-9-]+)\.sock$", os.environ.get("CMUX_SOCKET_PATH", ""))
+        named = _SOCK_TAG_RE.search(os.environ.get("CMUX_SOCKET_PATH", ""))
         tag = named.group(1) if named else None
     if tag:
         return tagged_socket(slug(tag))
@@ -162,12 +168,15 @@ def call(path, method, params=None, timeout=10.0):
         conn.settimeout(timeout)
         conn.connect(path)
         conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        data = b""
-        while not data.endswith(b"\n"):
+        chunks = []
+        while True:
             chunk = conn.recv(1 << 20)
             if not chunk:
                 break
-            data += chunk
+            chunks.append(chunk)
+            if chunk.endswith(b"\n"):
+                break
+        data = b"".join(chunks)
     answer = json.loads(data or b"{}")
     if answer.get("error"):
         error = answer["error"]
@@ -481,25 +490,80 @@ POLL_S = 1.0  # how often the watcher checks live mode is still on, and the scan
 SETTLE_S = 0.01  # events this close to a save's first are the same save
 
 
+def _sha1_raw_fd(path):
+    """SHA-1 hex digest via raw POSIX open/read/close (3 syscalls/file instead of Python open()'s 6)."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        h = hashlib.sha1()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            h.update(chunk)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _mtime_and_sha1_raw_fd(path):
+    """(mtime_ns, sha1_hex) in one open + fstat(fd) + read + close (avoids path-based stat walk)."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        mtime = os.fstat(fd).st_mtime_ns
+        h = hashlib.sha1()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            h.update(chunk)
+        return mtime, h.hexdigest()
+    finally:
+        os.close(fd)
+
+
 def swift_sources(tree, seen=None):
     """{relative path: (mtime_ns, sha1)} of the app's Swift sources. `seen` (the last answer) skips
     hashing a file whose mtime did not move, so a watcher's scan reads only what was saved."""
     out = {}
-    base = Path(tree) / SOURCES
-    for path in base.rglob("*.swift"):
-        rel = str(path.relative_to(tree))
+    seen_get = seen.get if seen else None
+    stack = [(os.path.join(str(tree), SOURCES), SOURCES)]
+    while stack:
+        cur_dir, rel_dir = stack.pop()
         try:
-            mtime = path.stat().st_mtime_ns
+            it = os.scandir(cur_dir)
         except OSError:
             continue
-        old = (seen or {}).get(rel)
-        if old and old[0] == mtime:
-            out[rel] = old
-            continue
-        try:
-            out[rel] = (mtime, hashlib.sha1(path.read_bytes()).hexdigest())
-        except OSError:
-            continue
+        with it:
+            for entry in it:
+                name = entry.name
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                rel = f"{rel_dir}/{name}"
+                if is_dir:
+                    stack.append((entry.path, rel))
+                    continue
+                if not name.endswith(".swift"):
+                    continue
+                if seen_get is None:
+                    try:
+                        out[rel] = _mtime_and_sha1_raw_fd(entry.path)
+                    except OSError:
+                        continue
+                    continue
+                try:
+                    mtime = entry.stat(follow_symlinks=True).st_mtime_ns
+                except OSError:
+                    continue
+                old = seen_get(rel)
+                if old and old[0] == mtime:
+                    out[rel] = old
+                    continue
+                try:
+                    out[rel] = (mtime, _sha1_raw_fd(entry.path))
+                except OSError:
+                    continue
     return out
 
 
@@ -521,7 +585,7 @@ def rescanned(tree, seen, paths):
         if old and old[0] == mtime:
             continue
         try:
-            out[rel] = (mtime, hashlib.sha1(Path(path).read_bytes()).hexdigest())
+            out[rel] = (mtime, _sha1_raw_fd(path))
         except OSError:
             out.pop(rel, None)
     return out
@@ -621,12 +685,25 @@ def changed_sources(built, now_sources):
     """Classify edits to existing CmuxNext module files as patchable. Other modules, additions,
     and deletions wait for the optimized build that stop restarts into."""
     patchable, waiting = [], []
-    for rel in sorted(set(built) | set(now_sources)):
-        was, is_ = built.get(rel), now_sources.get(rel)
-        if (was and was[1]) == (is_ and is_[1]):
-            continue
-        in_app = in_patched_module(rel)
-        (patchable if in_app and was and is_ else waiting).append(rel)
+    built_get = built.get
+    matched = 0
+    for rel, is_ in now_sources.items():
+        was = built_get(rel)
+        if was is not None:
+            matched += 1
+            if (was and was[1]) == (is_ and is_[1]):
+                continue
+            (patchable if in_patched_module(rel) and was and is_ else waiting).append(rel)
+        else:
+            if not is_ or is_[1] is None:
+                continue
+            waiting.append(rel)
+    if matched < len(built):
+        for rel in built:
+            if rel not in now_sources:
+                waiting.append(rel)
+    patchable.sort()
+    waiting.sort()
     return patchable, waiting
 
 
@@ -765,6 +842,8 @@ def apply_edits(tree, entry, files, folder=None):
 
 PATCH_LINE = re.compile(r"^patch\.py: (.+?\.dylib) (.*)$", re.MULTILINE)
 APPLIED_LINE = re.compile(r"applied (\S+) .*?load_ms=(\d+) at=([\d.]+)")
+_PHASE_KV_RE = re.compile(r"(\w+_s)=([\d.]+)")
+_PHASE_STARTED_RE = re.compile(r"started=([\d.]+)")
 
 
 class Phases:
@@ -795,8 +874,8 @@ class Phases:
         row["heard_to_patch_s"] = round(patching - heard, 3)
         found = PATCH_LINE.search(applied.get("output") or "")
         if found:
-            row.update({key: float(value) for key, value in re.findall(r"(\w+_s)=([\d.]+)", found.group(2))})
-            began = re.search(r"started=([\d.]+)", found.group(2))
+            row.update({key: float(value) for key, value in _PHASE_KV_RE.findall(found.group(2))})
+            began = _PHASE_STARTED_RE.search(found.group(2))
             row["placed_at"] = round(float(began.group(1)) + row["total_s"] if began and "total_s" in row
                                      else patching + applied["seconds"], 3)
             self.waiting[os.path.basename(found.group(1))[:-len(".dylib")]] = (time.monotonic(), row)
@@ -896,6 +975,39 @@ def snapshot(args):
 
 
 LOG_MODULE = re.compile(r"-module-name (\S+) ")
+_MOD_NEEDLE_B = f"-module-name {PATCHED_PREFIX}".encode("utf-8")
+
+
+def _iter_lines_matching(path, needle_b):
+    """Yield raw lines (bytes, without trailing \n) from `path` containing `needle_b` using mmap+find."""
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size == 0:
+            return
+        try:
+            buf = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            is_mmap = True
+        except (OSError, ValueError):
+            buf = f.read()
+            is_mmap = False
+        try:
+            pos = 0
+            n = len(buf)
+            while True:
+                hit = buf.find(needle_b, pos)
+                if hit == -1:
+                    break
+                ls = buf.rfind(b"\n", 0, hit) + 1
+                le = buf.find(b"\n", hit)
+                if le == -1:
+                    le = n
+                yield buf[ls:le]
+                pos = le + 1
+                if pos >= n:
+                    break
+        finally:
+            if is_mmap:
+                buf.close()
 
 
 def merge_log(args):
@@ -906,18 +1018,25 @@ def merge_log(args):
     keep = {}
     for source in (into, Path(args.log)):
         try:
-            text = source.read_text(errors="replace")
+            matches = list(_iter_lines_matching(source, _MOD_NEEDLE_B))
         except OSError:
             continue
-        for raw in text.splitlines():
-            found = LOG_MODULE.search(raw)
-            if not found or not found.group(1).startswith(PATCHED_PREFIX):
+        for raw in matches:
+            is_driver = b"builtin-SwiftDriver " in raw and b".SwiftFileList" in raw
+            is_frontend = not is_driver and b"/swift-frontend" in raw and b" -frontend" in raw and b" -c" in raw
+            if not (is_driver or is_frontend):
                 continue
-            line = raw.strip()
-            if line.startswith("builtin-SwiftDriver ") and ".SwiftFileList" in line:
-                keep[(found.group(1), "driver")] = line
-            elif "/swift-frontend" in line and " -frontend" in line and " -c" in line:
-                keep[(found.group(1), "frontend")] = line
+            decoded = raw.decode("utf-8", errors="replace")
+            parts = decoded.splitlines() if "\r" in decoded else (decoded,)
+            for part in parts:
+                found = LOG_MODULE.search(part)
+                if not found or not found.group(1).startswith(PATCHED_PREFIX):
+                    continue
+                line = part.strip()
+                if line.startswith("builtin-SwiftDriver ") and ".SwiftFileList" in line:
+                    keep[(found.group(1), "driver")] = line
+                elif "/swift-frontend" in line and " -frontend" in line and " -c" in line:
+                    keep[(found.group(1), "frontend")] = line
     into.parent.mkdir(parents=True, exist_ok=True)
     temp = into.with_name(f"{into.name}.{os.getpid()}.tmp")
     temp.write_text("".join(line + "\n" for line in keep.values()))
@@ -1037,7 +1156,7 @@ def reusable_build(root, tree):
     must have been of a checkout with nothing else uncommitted (its `reusable` mark)."""
     holds = root / "derived-data.commit"
     current = holds.read_text().strip() if holds.is_file() else ""
-    if not re.fullmatch(r"[0-9a-f]{7,40}", current):
+    if not _HEX_COMMIT_RE.fullmatch(current):
         return None
     entry = root / current[:12]
     built_from = entry / "sources.json"
@@ -1058,16 +1177,33 @@ def only_app_swift_changed(tree, commit):
     An untracked file is a possible input when it sits at the top level or inside a top-level
     directory `commit` tracks (a new webviews/src/x.ts, a new package); one in a directory git has
     never tracked (a measure's rpp-out/, a scratch dir) feeds no target and leaves the build reusable."""
-    diff = subprocess.run(["git", "-C", str(tree), "diff", "--ignore-submodules=none", "--no-renames", "--name-only", commit, "--"],
-                          capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
-    dirs = subprocess.run(["git", "-C", str(tree), "ls-tree", "-d", "--name-only", commit], capture_output=True, text=True)
-    if diff.returncode != 0 or untracked.returncode != 0 or dirs.returncode != 0:
+    tree_s = str(tree)
+    diff_proc = subprocess.Popen(
+        ["git", "-C", tree_s, "diff", "--ignore-submodules=none", "--no-renames", "--name-only", commit, "--"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    untracked_proc = subprocess.Popen(
+        ["git", "-C", tree_s, "ls-files", "--others", "--exclude-standard"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    diff_out, _ = diff_proc.communicate()
+    untracked_out, _ = untracked_proc.communicate()
+    if diff_proc.returncode != 0 or untracked_proc.returncode != 0:
+        return False
+    for f in diff_out.splitlines():
+        if f and not (in_patched_module(f) and f.endswith(".swift")):
+            return False
+    untracked_files = [f for f in untracked_out.splitlines() if f]
+    if not untracked_files:
+        return True
+    for f in untracked_files:
+        if "/" not in f:
+            return False
+    dirs = subprocess.run(["git", "-C", tree_s, "ls-tree", "-d", "--name-only", commit], capture_output=True, text=True)
+    if dirs.returncode != 0:
         return False
     tracked_dirs = set(dirs.stdout.splitlines())
-    inputs = [f for f in untracked.stdout.splitlines() if f and ("/" not in f or f.split("/", 1)[0] in tracked_dirs)]
-    changed = [f for f in diff.stdout.splitlines() if f]
-    return not inputs and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
+    return not any(f.split("/", 1)[0] in tracked_dirs for f in untracked_files)
 
 
 def start_locked(args, path, ident, tag, root):
@@ -1100,7 +1236,7 @@ def start_locked(args, path, ident, tag, root):
               f"difference in (no build; --fresh builds {head[:12]})", file=sys.stderr, flush=True)
     else:
         commit = info.get("CMUXCommit") or ""
-        if re.fullmatch(r"[0-9a-f]{7,40}", commit) and not same_commit(commit, head):
+        if _HEX_COMMIT_RE.fullmatch(commit) and not same_commit(commit, head):
             raise Refused(f"the running app is {commit[:12]}, {args.tree} is at {head[:12]}: check that commit out "
                           f"(or pass --tree) so the live code build and your patches match the app")
         entry, built_commit = root / head[:12], head
@@ -1246,9 +1382,17 @@ def watch(args):
     folder.mkdir(parents=True, exist_ok=True)
     # The build's command, read from its log once now, so the first save goes straight to the compile.
     if (entry / "build/xcodebuild.log").exists():
-        for module in PATCHED_MODULES:
-            subprocess.run([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log", str(entry / "build/xcodebuild.log"),
-                            "--module", module, "--live", str(folder), "--warm"], capture_output=True)
+        warm_procs = [
+            subprocess.Popen([sys.executable, str(TREE / "scripts/live-code/patch.py"), "--log",
+                              str(entry / "build/xcodebuild.log"), "--module", module, "--live", str(folder), "--warm"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for module in PATCHED_MODULES
+        ]
+        for proc in warm_procs:
+            proc.wait()
+    built_sources_path = entry / "sources.json"
+    built_sources_key = None
+    built_sources_cache = {}
     events = file_events(tree / SOURCES)
     pending = Phases(root / "phases.jsonl", log=folder / "live-code.log", tree=tree)
     heard, paths = time.time(), None  # the first pass scans everything: saves since the baseline
@@ -1287,7 +1431,15 @@ def watch(args):
                        + (f" in {applied['seconds']:.2f} s (heard {patching - heard:.3f} s before)" if patchable else "")
                        + (f"; waiting for the stop build: {', '.join(waiting)}" if waiting else ""), flush=True)
             # What waits is what differs from the live build now: a reverted file no longer waits.
-            patchable_now, waiting_now = changed_sources(load_sources(entry / "sources.json"), now_sources)
+            try:
+                st = os.stat(built_sources_path)
+                key = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                key = None
+            if key != built_sources_key:
+                built_sources_cache = load_sources(built_sources_path) if key is not None else {}
+                built_sources_key = key
+            patchable_now, waiting_now = changed_sources(built_sources_cache, now_sources)
             refused &= set(patchable_now)  # a reverted file no longer waits
             still = sorted(set(waiting_now) | refused)
             if still != (state.get("waiting") or []):
@@ -1320,13 +1472,31 @@ def watch(args):
 def patches(home=None):
     """Applied and refused lines in the live folder's log since the watcher last started."""
     try:
-        lines = (live_folder(home) / "live-code.log").read_text(errors="replace").splitlines()
+        data = (live_folder(home) / "live-code.log").read_bytes()
     except OSError:
         return {"applied": 0, "refused": 0}
-    start_at = max((i for i, line in enumerate(lines) if "live code: watching" in line), default=-1)
-    tail = lines[start_at + 1:]
-    return {"applied": sum(" applied " in f" {line} " for line in tail) - sum("rolled back" in line for line in tail),
-            "refused": sum("refused" in line for line in tail)}
+    pos = data.rfind(b"live code: watching")
+    if pos != -1:
+        nl = data.find(b"\n", pos)
+        cr = data.find(b"\r", pos)
+        if cr != -1 and (nl == -1 or cr < nl):
+            end = cr + 2 if cr + 1 < len(data) and data[cr + 1:cr + 2] == b"\n" else cr + 1
+        elif nl != -1:
+            end = nl + 1
+        else:
+            end = len(data)
+        tail = data[end:]
+    else:
+        tail = data
+    applied = refused = 0
+    for line in tail.splitlines():
+        if b"applied" in line and b" applied " in (b" " + line + b" "):
+            applied += 1
+        if b"rolled back" in line:
+            applied -= 1
+        if b"refused" in line:
+            refused += 1
+    return {"applied": applied, "refused": refused}
 
 
 def recorded_live_tag(home=None):

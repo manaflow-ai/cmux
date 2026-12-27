@@ -70,10 +70,21 @@ public final class InstalledImportBrowserFinder {
         if let browsers { done?(browsers); return }
         if let done { waiting.append(done) }
         guard finding == nil else { return }
-        // task-owner: one Launch Services lookup per launch; ends after it
+        // task-owner: one Launch Services lookup and icon load per launch; ends after it
         finding = Task { [weak self, locate] in
-            let apps = await Task.detached { locate() }.value
-            let found = apps.map { InstalledImportBrowser(browser: $0.browser, icon: NSWorkspace.shared.icon(forFile: $0.app.path)) }
+            let loaded = await Task.detached { () -> [(browser: ImportBrowser, app: URL, cgImage: CGImage?, size: CGSize)] in
+                locate().map { entry in
+                    let icon = NSWorkspace.shared.icon(forFile: entry.app.path)
+                    var rect = NSRect(x: 0, y: 0, width: 64, height: 64)
+                    let cgImage = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+                    return (entry.browser, entry.app, cgImage, icon.size)
+                }
+            }.value
+            let found = loaded.map { entry in
+                let icon = entry.cgImage.map { NSImage(cgImage: $0, size: entry.size) }
+                    ?? NSWorkspace.shared.icon(forFile: entry.app.path)
+                return InstalledImportBrowser(browser: entry.browser, icon: icon)
+            }
             guard let self else { return }
             browsers = found
             finding = nil

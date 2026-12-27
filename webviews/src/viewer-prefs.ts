@@ -117,9 +117,9 @@ export function saveViewerPrefs(prefs: ViewerPrefs, writes: DiffWrites): void {
   writeLocalViewerPrefs(sanitized);
 }
 
-let cachedLocalPrefs: { raw: string | null; legacy: string | null; prefs: ViewerPrefs } | undefined;
+let cachedLocalPrefs: { raw: string | null; legacyRaw: string | null | undefined; prefs: ViewerPrefs } | undefined;
 
-function clonePrefs(prefs: ViewerPrefs): ViewerPrefs {
+function cloneViewerPrefs(prefs: ViewerPrefs): ViewerPrefs {
   return prefs.collapsedFiles ? { ...prefs, collapsedFiles: prefs.collapsedFiles.slice() } : { ...prefs };
 }
 
@@ -127,20 +127,27 @@ export function readLocalViewerPrefs(): ViewerPrefs {
   // The page host keeps prefs in settings (and seeds them in the payload), not web storage.
   if (pageDiffPrefsClient()) return {};
   try {
-    const raw = window.localStorage.getItem(persistedOptionsKey);
-    const legacyRaw = window.localStorage.getItem(legacyLayoutKey);
-    if (cachedLocalPrefs && cachedLocalPrefs.raw === raw && cachedLocalPrefs.legacy === legacyRaw) {
-      return clonePrefs(cachedLocalPrefs.prefs);
+    const storage = window.localStorage;
+    const raw = storage.getItem(persistedOptionsKey);
+    if (cachedLocalPrefs && cachedLocalPrefs.raw === raw) {
+      if (cachedLocalPrefs.legacyRaw === undefined) {
+        return cloneViewerPrefs(cachedLocalPrefs.prefs);
+      }
+      if (storage.getItem(legacyLayoutKey) === cachedLocalPrefs.legacyRaw) {
+        return cloneViewerPrefs(cachedLocalPrefs.prefs);
+      }
     }
     const prefs = raw == null ? {} : sanitizeViewerPrefs(JSON.parse(raw));
-    if (prefs.layout == null && legacyRaw != null) {
+    let legacyRaw: string | null | undefined;
+    if (prefs.layout == null) {
+      legacyRaw = storage.getItem(legacyLayoutKey);
       const legacy = sanitizeViewerPrefs({ layout: legacyRaw });
       if (legacy.layout != null) {
         prefs.layout = legacy.layout;
       }
     }
-    cachedLocalPrefs = { raw, legacy: legacyRaw, prefs };
-    return clonePrefs(prefs);
+    cachedLocalPrefs = { raw, legacyRaw, prefs };
+    return cloneViewerPrefs(prefs);
   } catch {
     return {};
   }
@@ -148,15 +155,15 @@ export function readLocalViewerPrefs(): ViewerPrefs {
 
 function writeLocalViewerPrefs(prefs: ViewerPrefs): void {
   try {
-    const existing = readLocalViewerPrefs();
-    const merged = sanitizeViewerPrefs({ ...existing, ...prefs });
+    const storage = window.localStorage;
+    const merged = sanitizeViewerPrefs({ ...readLocalViewerPrefs(), ...prefs });
     const serialized = JSON.stringify(merged);
-    if (window.localStorage.getItem(persistedOptionsKey) !== serialized) {
-      window.localStorage.setItem(persistedOptionsKey, serialized);
+    if (storage.getItem(persistedOptionsKey) !== serialized) {
+      storage.setItem(persistedOptionsKey, serialized);
     }
     cachedLocalPrefs = {
       raw: serialized,
-      legacy: window.localStorage.getItem(legacyLayoutKey),
+      legacyRaw: merged.layout == null ? storage.getItem(legacyLayoutKey) : undefined,
       prefs: merged,
     };
   } catch {

@@ -759,3 +759,62 @@ fn control_bus_does_not_lag_during_ten_thousand_streaming_chunks() {
         ]
     );
 }
+
+#[test]
+fn control_bus_filters_heavy_inbound_payloads_and_caps_ring_capacity() {
+    let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    hub.insert_test_session(
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s-1",
+            "name": "s-1", "harness": "claude", "family": "claude",
+            "cwd": "/w", "status": "running", "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap(),
+    );
+    let s1 = hub.resolve("s-1").unwrap();
+    let mut control = hub.subscribe_control();
+
+    // Heavy inbound tool/protocol payloads (and their `.replay` variants) must not enter
+    // ControlBus or retain large JSON trees in its ring.
+    for kind in [
+        "tool_call",
+        "tool_call.replay",
+        "tool_call_update",
+        "tool_call_update.replay",
+        "available_commands_update",
+        "claude.control_response",
+        "session/request_permission",
+    ] {
+        hub.append(&s1, "in", kind, json!({"payload": "x".repeat(4096)}));
+    }
+    // Control-plane events (including mux permission_request and inbound claude.result) still pass.
+    hub.append(&s1, "mux", "permission_request", json!({"permissionId": "p-1"}));
+    hub.append(&s1, "in", "claude.result", json!({"subtype": "success"}));
+
+    let mut seen = Vec::new();
+    while let Ok(ev) = control.try_recv() {
+        seen.push((ev.record.dir.clone(), ev.record.kind.clone()));
+    }
+    assert_eq!(
+        seen,
+        vec![
+            ("mux".to_owned(), "permission_request".to_owned()),
+            ("in".to_owned(), "claude.result".to_owned()),
+        ]
+    );
+
+    // ControlBus ring capacity is capped at CONTROL_BUS_CAPACITY (not the raw 8,192-slot ring).
+    let total = super::control_bus::CONTROL_BUS_CAPACITY + 25;
+    for i in 0..total {
+        hub.append(&s1, "mux", "status", json!({"n": i}));
+    }
+    assert_eq!(
+        control.try_recv().err(),
+        Some(tokio::sync::broadcast::error::TryRecvError::Lagged(25)),
+        "ControlBus ring must be capped at CONTROL_BUS_CAPACITY"
+    );
+}

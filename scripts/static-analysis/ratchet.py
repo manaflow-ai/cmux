@@ -29,6 +29,7 @@ whole-repository totals. zizmor runs offline (no token), so a finding does not d
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -60,7 +61,13 @@ ZIZMOR_HOLES: dict[str, str] = {
 # An actions/checkout (or a git or gh command) that takes the pull request's own head: with a privileged trigger,
 # the head's code then runs with the base's token and secrets.
 HEAD_REF = r"(pull_request\.head\.(sha|ref)|workflow_run\.head_(sha|branch)|github\.head_ref|refs/pull/)"
+_HEAD_REF_RE = re.compile(HEAD_REF)
 SHELL_HEAD_CHECKOUT = re.compile(r"\b(git\s+(checkout|switch|worktree\s+add)|gh\s+pr\s+checkout)\b.*" + HEAD_REF)
+_CHECKOUT_USES_RE = re.compile(r"^(\s*)(-\s+)?uses:\s*['\"]?actions/checkout@")
+_REF_LINE_RE = re.compile(r"^\s*ref:")
+_PARENT_RE = re.compile(r"^parent ([0-9a-f]{40})$", re.M)
+_SHA40_RE = re.compile(r"[0-9a-f]{40}")
+_ZIZMOR_FAIL_RE = re.compile(r"^zizmor failed: (.+) \(exit \d+\)$", re.M)
 
 # gitleaks rules that match a shape (a name like "key" next to a random-looking string), not one provider's token
 # format. In a test file they are a warning. Measured on feat-cmux-next pull requests, 2026-11-22 17:00Z to
@@ -122,12 +129,12 @@ def resolve_base(head: str) -> str | None:
     """Where the change starts: a merge commit's first parent (a pull request's synthetic merge), else
     CMUX_GUARDS_BASE_SHA (a push's previous tip), else in CI the first parent, else locally where the branch meets
     the closer of origin/feat-cmux-next and origin/main. None when there is nothing to compare with."""
-    parents = re.findall(r"^parent ([0-9a-f]{40})$", git("cat-file", "-p", f"{head}^{{commit}}"), re.M)
+    parents = _PARENT_RE.findall(git("cat-file", "-p", f"{head}^{{commit}}"))
     if len(parents) > 1:
         fetch_commit(parents[0])
         return parents[0]
     env_base = os.environ.get("CMUX_GUARDS_BASE_SHA", "")
-    if re.fullmatch(r"[0-9a-f]{40}", env_base) and env_base.strip("0"):
+    if _SHA40_RE.fullmatch(env_base) and env_base.strip("0"):
         try:
             fetch_commit(env_base)
         except subprocess.CalledProcessError:
@@ -165,8 +172,8 @@ def run_tool(script: str, out_dir: Path, extra_env: dict[str, str]) -> None:
 
 def finding_key(finding: dict) -> tuple[str, str, int]:
     """(path|audit|severity|confidence, path, 1-based line) of a finding's primary location."""
-    primary = [l for l in finding.get("locations", []) if l["symbolic"]["kind"] == "Primary"]
-    location = (primary or finding["locations"])[0]
+    locs = finding.get("locations") or ()
+    location = next((loc for loc in locs if loc["symbolic"]["kind"] == "Primary"), locs[0])
     path = location["symbolic"]["key"]["Local"]["verbatim_path"]
     d = finding["determinations"]
     row = location.get("concrete", {}).get("location", {}).get("start_point", {}).get("row", 0)
@@ -176,8 +183,9 @@ def finding_key(finding: dict) -> tuple[str, str, int]:
 def zizmor_counts(findings: list[dict], report_text: str) -> Counter:
     """Findings per file, audit, severity and confidence, not per line, so moving a line keeps its finding's key."""
     counts: Counter = Counter(finding_key(f)[0] for f in findings)
-    for path in re.findall(r"^zizmor failed: (.+) \(exit \d+\)$", report_text, re.M):
-        counts[f"{path}|{CRASH}|-|-"] += 1
+    if "zizmor failed: " in report_text:
+        for path in _ZIZMOR_FAIL_RE.findall(report_text):
+            counts[f"{path}|{CRASH}|-|-"] += 1
     return counts
 
 
@@ -193,18 +201,23 @@ def new_findings(base: Counter, head: Counter, renames: dict[str, str]) -> dict[
 def checks_out_head(workflow_text: str) -> bool:
     """Whether a workflow takes the pull request's head into its workspace: an actions/checkout whose ref: names it,
     or a git checkout/switch/worktree add or gh pr checkout of it. Reading the head's sha for an API call is not."""
+    if not _HEAD_REF_RE.search(workflow_text):
+        return False
     lines = workflow_text.splitlines()
     for i, line in enumerate(lines):
-        if SHELL_HEAD_CHECKOUT.search(line):
+        if ("git" in line or "gh" in line) and SHELL_HEAD_CHECKOUT.search(line):
             return True
-        m = re.match(r"^(\s*)(-\s+)?uses:\s*['\"]?actions/checkout@", line)
+        if "actions/checkout@" not in line:
+            continue
+        m = _CHECKOUT_USES_RE.match(line)
         if not m:
             continue
         indent = len(m.group(1))
         for nxt in lines[i + 1:]:
-            if nxt.strip() and (len(nxt) - len(nxt.lstrip()) <= indent or nxt.lstrip().startswith("- ")):
+            stripped = nxt.lstrip()
+            if stripped and (len(nxt) - len(stripped) <= indent or stripped.startswith("- ")):
                 break
-            if re.match(r"^\s*ref:", nxt) and re.search(HEAD_REF, nxt):
+            if "ref:" in nxt and _REF_LINE_RE.match(nxt) and _HEAD_REF_RE.search(nxt):
                 return True
     return False
 
@@ -245,18 +258,63 @@ def changed_audited(base: str, head: str) -> tuple[list[str], dict[str, str], li
     return head_paths, renames, base_paths
 
 
+def _batch_git_blobs(rev: str, paths: list[str]) -> dict[str, bytes]:
+    """Read all `rev:path` blobs in one `git cat-file --batch` subprocess instead of N `git show` forks."""
+    if not paths:
+        return {}
+    if any("\n" in path or "\r" in path for path in paths):
+        return {path: subprocess.run(
+            ["git", "show", f"{rev}:{path}"], cwd=ROOT, check=True, capture_output=True,
+        ).stdout for path in paths}
+    stdin_bytes = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=ROOT, input=stdin_bytes, capture_output=True, check=True,
+    )
+    out = proc.stdout
+    pos = 0
+    blobs: dict[str, bytes] = {}
+    for p in paths:
+        nl = out.find(b"\n", pos)
+        if nl == -1:
+            raise subprocess.CalledProcessError(1, ["git", "cat-file", "--batch"], output=out)
+        header = out[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        parts = header.split(" ")
+        if len(parts) != 3 or parts[1] != "blob":
+            raise subprocess.CalledProcessError(
+                128, ["git", "show", f"{rev}:{p}"],
+                stderr=f"fatal: path '{p}' does not exist in '{rev}'".encode("utf-8"),
+            )
+        size = int(parts[2])
+        blobs[p] = out[pos:pos + size]
+        pos += size + 1
+    return blobs
+
+
+def _zizmor_at_with_blobs(rev: str, paths: list[str], tmp: Path) -> tuple[list[dict], str, dict[str, bytes]]:
+    """zizmor over these files as they are at rev, from a tree of only them, returning (findings, txt, blobs)."""
+    if not paths:
+        return [], "no workflow or action files\n", {}
+    blobs = _batch_git_blobs(rev, paths)
+    tree = tmp / "tree"
+    made_dirs: set[Path] = set()
+    for p, data in blobs.items():
+        target = tree / p
+        parent = target.parent
+        if parent not in made_dirs:
+            parent.mkdir(parents=True, exist_ok=True)
+            made_dirs.add(parent)
+        target.write_bytes(data)
+    out = tmp / "out"
+    run_tool("zizmor.sh", out, {"ZIZMOR_PERSONA": "regular", "ZIZMOR_TREE": str(tree), "ZIZMOR_SKIP_PLAIN": "1"})
+    return json.loads((out / "zizmor.json").read_text()), (out / "zizmor.txt").read_text(), blobs
+
+
 def zizmor_at(rev: str, paths: list[str], tmp: Path) -> tuple[list[dict], str]:
     """zizmor over these files as they are at rev, from a tree of only them, so each keeps its repository path."""
-    tree = tmp / "tree"
-    for p in paths:
-        target = tree / p
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(subprocess.run(["git", "show", f"{rev}:{p}"], cwd=ROOT, check=True,
-                                          capture_output=True).stdout)
-    tree.mkdir(exist_ok=True)
-    out = tmp / "out"
-    run_tool("zizmor.sh", out, {"ZIZMOR_PERSONA": "regular", "ZIZMOR_TREE": str(tree)})
-    return json.loads((out / "zizmor.json").read_text()), (out / "zizmor.txt").read_text()
+    findings, txt, _ = _zizmor_at_with_blobs(rev, paths, tmp)
+    return findings, txt
 
 
 def zizmor(base: str, head: str, whole_repo: bool) -> int:
@@ -265,18 +323,32 @@ def zizmor(base: str, head: str, whole_repo: bool) -> int:
     print(f"ratchet: zizmor over the {len(head_paths)} workflows and actions {head[:12]} adds or edits against {base[:12]}")
     if head_paths:
         with tempfile.TemporaryDirectory() as b, tempfile.TemporaryDirectory() as h:
-            base_findings, base_txt = zizmor_at(base, base_paths, Path(b))
-            head_findings, head_txt = zizmor_at(head, head_paths, Path(h))
+            if base_paths:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    fut_base = pool.submit(_zizmor_at_with_blobs, base, base_paths, Path(b))
+                    fut_head = pool.submit(_zizmor_at_with_blobs, head, head_paths, Path(h))
+                    base_findings, base_txt, _ = fut_base.result()
+                    head_findings, head_txt, head_blobs = fut_head.result()
+            else:
+                base_findings, base_txt = [], "no workflow or action files\n"
+                head_findings, head_txt, head_blobs = _zizmor_at_with_blobs(head, head_paths, Path(h))
         base_counts, head_counts = zizmor_counts(base_findings, base_txt), zizmor_counts(head_findings, head_txt)
         print(f"ratchet: in those files the base has {sum(base_counts.values())} findings, the head "
               f"{sum(head_counts.values())}")
         new = new_findings(base_counts, head_counts, renames)
         lines: dict[str, list[int]] = {}
-        for f in head_findings:
-            key, _, line = finding_key(f)
-            lines.setdefault(key, []).append(line)
-        texts = {p: subprocess.run(["git", "show", f"{head}:{p}"], cwd=ROOT, capture_output=True, text=True).stdout
-                 for p in head_paths}
+        if new:
+            for f in head_findings:
+                key, _, line = finding_key(f)
+                if key in new:
+                    lines.setdefault(key, []).append(line)
+        texts: dict[str, str] = {}
+        for key in new:
+            path, ident, severity, _ = key.split("|")
+            if ident == "dangerous-triggers" and severity == "High" and path.startswith(".github/") and path not in texts:
+                raw = head_blobs.get(path)
+                if raw is not None:
+                    texts[path] = raw.decode("utf-8", errors="replace")
         summary = ["### zizmor: findings this change adds", "",
                    "| File | Audit | Severity | Confidence | Base | Now | Verdict |",
                    "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -323,10 +395,13 @@ def gitleaks(base: str, head: str) -> int:
         return 0
     summary = [f"### gitleaks: {len(findings)} possible secrets in this change's commits (values redacted)", "",
                "| File | Line | Rule | Commit |", "| --- | --- | --- | --- |"]
-    holes = [f for f in findings if gitleaks_fails(f)]
+    holes = []
+    is_blocking = blocking()
     for f in findings:
         fails = gitleaks_fails(f)
-        print(annotate("error" if fails and blocking() else "warning", f["File"],
+        if fails:
+            holes.append(f)
+        print(annotate("error" if fails and is_blocking else "warning", f["File"],
                        f"gitleaks {f['RuleID']} in commit {f['Commit'][:12]} (value redacted)"
                        + ("" if fails else "; a made-up key in a test file is fine, this does not fail the change"),
                        f["StartLine"]))
@@ -354,12 +429,14 @@ def main() -> int:
             print("::warning::ratchet: no base to compare this change with (no merge parent, CMUX_GUARDS_BASE_SHA "
                   "or origin/feat-cmux-next or origin/main); nothing judged")
             return 0
-        base, head = git("rev-parse", f"{base}^{{commit}}"), git("rev-parse", f"{head}^{{commit}}")
+        base, head = git("rev-parse", f"{base}^{{commit}}", f"{head}^{{commit}}").splitlines()
         return zizmor(base, head, args.head is None) if args.tool == "zizmor" else gitleaks(base, head)
     except (ToolDidNotRun, subprocess.CalledProcessError, OSError, ValueError) as err:
         # A tool that could not run is not this change's hole: say so, never red (an outage would red every PR).
         detail = getattr(err, "stderr", None)
-        print(f"::warning::{err}{': ' + detail.strip() if isinstance(detail, (str, bytes)) and detail else ''}")
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
+        print(f"::warning::{err}{': ' + detail.strip() if isinstance(detail, str) and detail else ''}")
         summarize([f"### {args.tool}: did not run", "", str(err)])
         return 0
 

@@ -131,7 +131,7 @@ extension AgentTabStore {
             view.isUntouchedNewTab && !view.model.neverPooled && sessions[key] == nil && newTabPages[key] != nil && tabStores[key]?.reservedWorkspace?.tabKey != key.key
                 && !aliases.names(key.key, where: { idlePanes.draws($0, leaving) })
         }) else { return nil }
-        if take { newTabOmnibars.saveAndReset(row: idle.value.topBar.view as? NewTabOmnibarRow, for: idle.key); idlePanes.letGo(idle.key.key) }
+        if take { idle.value.model.transport.beforePageWork?(); newTabOmnibars.saveAndReset(row: idle.value.topBar.view as? NewTabOmnibarRow, for: idle.key); idlePanes.letGo(idle.key.key) }
         return idle.value
     }
 

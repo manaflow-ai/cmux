@@ -14,34 +14,64 @@ import shlex
 import sys
 
 PREFIX = "live-code build:"
+_LOWER_ASCII = frozenset("abcdefghijklmnopqrstuvwxyz")
+_BITCODE_MAGIC = frozenset((b"BC\xc0\xde", b"\xde\xc0\x17\x0b"))
 
 
 def swift_module(name):
     """The first module a Swift mangled name (_$s...) names: its length-prefixed identifier."""
-    m = re.match(r"_?\$s(\d+)", name)
-    if not m:
+    if name.startswith("_$s"):
+        i = 3
+    elif name.startswith("$s"):
+        i = 2
+    else:
         return None
-    n, rest = int(m.group(1)), name[m.end():]
-    return rest[:n] if len(rest) >= n else None
+    ln = len(name)
+    j = i
+    while j < ln and "0" <= name[j] <= "9":
+        j += 1
+    if j == i:
+        return None
+    end = j + int(name[i:j])
+    return name[j:end] if end <= ln else None
 
 
 def symbols(lines):
     total = local = swift = 0
-    modules = collections.Counter()
+    modules = {}
+    modules_get = modules.get
+    lower_ascii = _LOWER_ASCII
     for line in lines:
-        parts = line.split()
+        parts = line.rsplit(None, 2)
         if len(parts) < 2:
             continue
-        name, kind = parts[-1], parts[-2]
+        name, sym_kind = parts[-1], parts[-2]
         total += 1
-        if len(kind) == 1 and kind.islower():
+        if sym_kind in lower_ascii or (len(sym_kind) == 1 and sym_kind.islower()):
             local += 1
-        if name.startswith(("_$s", "$s")):
+        if name.startswith("_$s"):
             swift += 1
-            module = swift_module(name)
-            if module:
-                modules[module] += 1
-    top = ", ".join(f"{m} {c}" for m, c in modules.most_common(3)) or "none"
+            ln = len(name)
+            j = 3
+            while j < ln and "0" <= name[j] <= "9":
+                j += 1
+            if j > 3:
+                end = j + int(name[3:j])
+                if end <= ln and end > j:
+                    mod = name[j:end]
+                    modules[mod] = modules_get(mod, 0) + 1
+        elif name.startswith("$s"):
+            swift += 1
+            ln = len(name)
+            j = 2
+            while j < ln and "0" <= name[j] <= "9":
+                j += 1
+            if j > 2:
+                end = j + int(name[2:j])
+                if end <= ln and end > j:
+                    mod = name[j:end]
+                    modules[mod] = modules_get(mod, 0) + 1
+    top = ", ".join(f"{m} {c}" for m, c in collections.Counter(modules).most_common(3)) or "none"
     print(f"{PREFIX} nm -a: {total} symbols, {local} local{' (stripped)' if total and not local else ''}, "
           f"{swift} Swift; Swift modules by count: {top}")
 
@@ -54,16 +84,18 @@ def file_list_paths(words, base):
             spec = words[i + 1]
             path, _, prefix = spec.partition(",")
             try:
-                for line in open(path, errors="surrogateescape"):
-                    line = line.strip()
-                    if line:
-                        paths.append(os.path.join(prefix, line) if prefix else line)
+                with open(path, errors="surrogateescape") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line:
+                            paths.append(os.path.join(prefix, line) if prefix else line)
             except OSError:
                 print(f"{PREFIX} link file list {path}: unreadable")
         elif word.startswith("@") and len(word) > 1:
             path = word[1:]
             try:
-                inner = shlex.split(open(path, errors="surrogateescape").read())
+                with open(path, errors="surrogateescape") as f:
+                    inner = shlex.split(f.read())
             except (OSError, ValueError):
                 print(f"{PREFIX} link response file {path}: unreadable")
                 continue
@@ -74,11 +106,14 @@ def file_list_paths(words, base):
 
 def kind(path):
     try:
-        with open(path, "rb") as f:
-            head = f.read(4)
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            head = os.read(fd, 4)
+        finally:
+            os.close(fd)
     except OSError:
         return "unreadable"
-    return "bitcode" if head in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b") else "object"
+    return "bitcode" if head in _BITCODE_MAGIC else "object"
 
 
 def link_inputs(text):

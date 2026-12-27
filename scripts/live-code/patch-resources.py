@@ -55,11 +55,8 @@ PROTECTED_APPS = {
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def is_protected_app(app: Path) -> bool:
@@ -95,26 +92,28 @@ def map_resource(path_str: str, app: Path, tree: Path | None = None) -> dict:
             continue
         module, rel = m.group(1), m.group(2)
         bundle = app / "Contents/Resources" / f"{prefix}_{module}.bundle"
-        # macOS SwiftPM bundles use Contents/Resources/ (or top-level fallback in flat bundles).
-        res_root = bundle / "Contents/Resources" if (bundle / "Contents/Resources").is_dir() else bundle
         if not bundle.is_dir():
             return {
                 "source": str(src), "ok": False, "module": module, "bundle": str(bundle),
                 "reason": f"resource bundle not found in app ({bundle.name})",
             }
+        # macOS SwiftPM bundles use Contents/Resources/ (or top-level fallback in flat bundles).
+        contents_res = bundle / "Contents/Resources"
+        res_root = contents_res if contents_res.is_dir() else bundle
         # SwiftPM `.process("Resources")` flattens some leaf directories unless `.copy` preserves them.
         # Prefer an existing nested path, else an existing flattened basename, else nested path for new files.
         nested = res_root / rel
-        flat = res_root / Path(rel).name
         if nested.exists():
-            dest = nested
-        elif flat.exists():
-            dest = flat
+            dest, existed = nested, True
         else:
-            dest = nested
+            flat = res_root / Path(rel).name
+            if flat != nested and flat.exists():
+                dest, existed = flat, True
+            else:
+                dest, existed = nested, False
         return {
             "source": str(src), "ok": True, "module": module, "bundle": bundle.name,
-            "relative": rel, "target": str(dest), "existed": dest.exists(),
+            "relative": rel, "target": str(dest), "existed": existed,
         }
     return {"source": str(src), "ok": False, "reason": "not under a supported package Resources/ directory"}
 
@@ -188,11 +187,11 @@ def cmd_apply(args) -> int:
     for item in items:
         src, dst = Path(item["source"]), Path(item["target"])
         src_sha = sha256_file(src)
-        if dst.is_file() and sha256_file(dst) == src_sha:
+        prev_sha = sha256_file(dst) if dst.is_file() else None
+        if prev_sha == src_sha:
             applied.append({**item, "sha256": src_sha, "unchanged": True})
             continue
-        if dst.is_file():
-            prev_sha = sha256_file(dst)
+        if prev_sha is not None:
             saved = backup_dir / prev_sha
             if not saved.is_file():
                 shutil.copy2(dst, saved)

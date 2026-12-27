@@ -530,7 +530,7 @@ function harnessParts(name: string): readonly string[] {
     list.push(hasUpper ? token.toLowerCase() : token);
   }
   parts = hasNonAscii ? (name.toLowerCase().match(UNICODE_WORDS_RE) ?? []) : list;
-  if (harnessPartsCache.size >= HARNESS_PARTS_CAP) harnessPartsCache.clear();
+  if (harnessPartsCache.size >= HARNESS_PARTS_CAP) harnessPartsCache.delete(harnessPartsCache.keys().next().value!);
   harnessPartsCache.set(name, parts);
   return parts;
 }
