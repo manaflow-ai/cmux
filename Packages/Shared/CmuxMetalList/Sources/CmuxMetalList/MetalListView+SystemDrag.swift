@@ -144,6 +144,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
+        holdsFrameForDrop = false
         beginSystemDrag(at: session.location(in: self))
     }
 
@@ -192,7 +193,10 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         // session ends as the preview starts to fly, and the row shown here stood in its new slot under the
         // translucent flying card (the within-group parity clip at 5811d8fd, from two frames after the drop), where
         // the collection view keeps the dropped cell hidden until its preview lands.
-        if operation == .cancel || droppingRow == nil { droppedRowLanded() }
+        if operation == .cancel || droppingRow == nil {
+            endDropFrameHold()
+            droppedRowLanded()
+        }
         finishSystemDrag()
     }
 
@@ -224,6 +228,8 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     public func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
         touch()
         if let id = engine.draggedRowID {
+            // The frame shown stays until the drop preview starts to fly (`+DropHold`).
+            holdsFrameForDrop = true
             // Clear in its slot until the system's preview lands there, as the collection view keeps the dropped
             // cell hidden under its drop preview.
             if droppingRow == nil { menuPreview(of: id, shown: true) }
@@ -237,7 +243,10 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// the folded group it went into (`intoItemAt:rect:`, the box `landDroppedRow` gave), as the UIKit list's.
     public func dropInteraction(_ interaction: UIDropInteraction, previewForDropping item: UIDragItem,
                                 withDefault defaultPreview: UITargetedDragPreview) -> UITargetedDragPreview? {
-        guard let id = item.localObject as? String else { return nil }
+        guard let id = item.localObject as? String else {
+            endDropFrameHold()
+            return nil
+        }
         if let landing = engine.droppedLanding, landing.rowID == id, let index = engine.index(of: landing.into),
            let slot = engine.slotFrame(index) {
             let box = pixelRect(slot.insetBy(dx: landing.insetX, dy: landing.insetY))
@@ -247,18 +256,23 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
                                              transform: CGAffineTransform(scaleX: fit, y: fit))
             return defaultPreview.retargetedPreview(with: target)
         }
-        guard let center = slotCenter(id) else { return nil }
+        guard let center = slotCenter(id) else {
+            endDropFrameHold()
+            return nil
+        }
         return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: self, center: center))
     }
 
     public func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem,
                                 willAnimateDropWith animator: any UIDragAnimating) {
+        endDropFrameHold()
         animator.addCompletion { [weak self] _ in self?.droppedRowLanded() }
     }
 
     /// The drop's animation is over (UIKit's last word on a drop, after any preview landed): the row shows if no
     /// animator completion showed it already.
     public func dropInteraction(_ interaction: UIDropInteraction, concludeDrop session: UIDropSession) {
+        endDropFrameHold()
         droppedRowLanded()
     }
 

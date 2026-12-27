@@ -107,6 +107,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// The menu interaction's own gesture recognizers, and those of them that began in this touch (`+MenuTap`).
     public internal(set) var menuRecognizers: [UIGestureRecognizer] = []
     var menuRecognizersBegan: Set<ObjectIdentifier> = []
+    /// From a drop until its preview starts to fly the list draws nothing new (`+DropHold`).
+    public internal(set) var holdsFrameForDrop = false
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
@@ -323,7 +325,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// layout draws). `waitsForDrawable` false: with every drawable in use the frame waits for the next tick instead.
     @discardableResult
     public func drawWithCommit(waitsForDrawable: Bool = true) -> Bool {
-        guard !surface.rendersOffMain else { return false }
+        guard !surface.rendersOffMain, !holdsFrameForDrop else { return false }
         guard window != nil, bounds.width > 0, bounds.height > 0, engine.viewportHeight > 0 else {
             // A list given its rows before it is on screen (a SwiftUI host updates its view before the view joins the
             // window): its first layout draws them, so they show in the commit that shows the list. The open clip at
@@ -361,6 +363,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         surface.inMotion = moving || onTick != nil || surface.stats.isRecording
         let step = Self.autoscrollSeconds(dt: dt, refreshInterval: refreshInterval)
         if engine.isDragging, engine.autoscroll(frameSeconds: step) { syncScrollView() }
+        if holdsFrameForDrop {
+            idleTicks = 0
+            return
+        }
         if surface.drawIfNeeded(layer: metalView.metalLayer, now: link.targetTimestamp) || moving {
             idleTicks = 0
         } else {
