@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "build": "5205772674801",
+  "notes": "notes/5205772674801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89895,
+      "title": "feat(ios): switch a chat to another agent's model in the same tab",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89895/hv-fcf8ec83806d-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
