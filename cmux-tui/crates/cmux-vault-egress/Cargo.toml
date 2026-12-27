@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "The machine's vault egress proxy: agents hold cmux-secret://NAME placeholders, and this local HTTPS proxy puts the real value into request headers only on connections to the hosts that secret allows."
+autotests = false
 
 [features]
 default = ["proxy"]
@@ -64,13 +65,12 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 workspace = true
 
 [[test]]
-name = "egress"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["proxy"]
 
-[[test]]
-name = "hold"
-required-features = ["proxy"]
-
+# Sets process-wide tracing global default subscriber.
 [[test]]
 name = "logs"
+path = "tests/logs.rs"
 required-features = ["proxy"]
