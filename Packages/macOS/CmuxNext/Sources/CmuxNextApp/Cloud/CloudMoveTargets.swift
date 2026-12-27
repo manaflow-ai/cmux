@@ -21,7 +21,7 @@ enum CloudMoveTargets {
             peer: record.session.flatMap { services.agentLanes.lane($0)?.peer }, ssh: sshMachines(services))
     }
 
-    static func peerStates(_ peers: [AcpmuxPeerList.Peer]) -> [CloudMoveTargetRules.PeerState] {
+    nonisolated static func peerStates(_ peers: [AcpmuxPeerList.Peer]) -> [CloudMoveTargetRules.PeerState] {
         peers.map { .init(name: $0.name, url: $0.url ?? "", connected: $0.connected, state: $0.state, link: $0.link, leased: $0.leased, cloudRegistryID: $0.cloudRegistryID) }
     }
 

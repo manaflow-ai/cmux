@@ -34,7 +34,7 @@ public struct SSHChatMoveFlow {
             id: id,
             kind: "chat.move",
             message: message,
-            duration: working ? .untilClosed : .seconds(4),
+            duration: working ? CmuxToast.untilClosed : .seconds(4),
             tone: working ? .working : tone,
             oneWindow: true,
             working: working,
