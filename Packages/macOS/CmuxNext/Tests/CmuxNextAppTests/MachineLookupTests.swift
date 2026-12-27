@@ -37,6 +37,7 @@ struct MachineLookupTests {
     static let automatic: [String: Int] = [
         "AppServices+BrowserDRMFallbackHost": 3,
         "AppServices+Hibernation": 1,
+        "AppServices+WorkspaceHibernationHost": 1,
         "BrowserHistoryStarts+Page": 2,
         "BrowserProfiles/BrowserProfileService+Tabs": 2,
         "Hibernation/AgentPageHibernation": 2,
@@ -118,6 +119,7 @@ struct MachineLookupTests {
 
     @Test(arguments: [
         ("let d = machines.daemon(forTab: tab)", 1, 1), ("machines?.server(id)", 1, 1), ("owner: machines.workspace(id:)", 1, 1),
+        ("owner: machines.workspaceOwner(byPerson: true)", 1, 1),
         ("(a ?? b).anyDaemon(machine: id)", 1, 0), ("daemon(for: pane).store.workspace(id: id)", 1, 0),
         ("func daemon(machine id: String)", 0, 0), ("case .server(let name): .workspace(id: name)", 0, 0),
         ("run() // machines.daemon(machine: id)", 0, 0), ("/// machines.server(id)", 0, 0),
@@ -128,7 +130,7 @@ struct MachineLookupTests {
 
     /// The lookups in `text`; outside the app only those on a seam that the app fills (`machines`, `services`, `routing`).
     private static func lookups(in text: String, app: Bool) throws -> Int {
-        let names = try NSRegularExpression(pattern: #"\b(?:(?:anyDaemon|peerDaemon|agentDaemon|remoteDaemon|emptyWorkspaceRepair|sshSession|server)\("#
+        let names = try NSRegularExpression(pattern: #"\b(?:(?:anyDaemon|peerDaemon|agentDaemon|remoteDaemon|emptyWorkspaceRepair|sshSession|server|workspaceOwner)\("#
             + #"|daemon\((?:machine|session|forWorkspace|holding|forPane|forTab|machineID|workspaceID|for):|workspace\((?:id|observingID):)"#)
         let source = text as NSString
         return names.matches(in: text, range: NSRange(location: 0, length: source.length)).count { match in
