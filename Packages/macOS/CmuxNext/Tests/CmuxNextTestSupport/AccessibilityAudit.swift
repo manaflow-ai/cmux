@@ -55,7 +55,7 @@ public struct AccessibilityAudit {
     }
 
     /// The identifiers under `root`.
-    func identifiers(under root: Any) -> Set<String> {
+    public func identifiers(under root: Any) -> Set<String> {
         Set(nodes(under: root).map(\.identifier).filter { !$0.isEmpty })
     }
 
