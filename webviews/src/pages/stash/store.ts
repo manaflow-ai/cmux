@@ -139,6 +139,14 @@ export class StashStore {
     this.unwake?.();
     this.unwake = undefined;
     for (const stop of this.stops.splice(0)) stop();
+    const hadHidden = this.hidden.size > 0;
+    this.hidden.clear();
+    if (this.snapshot.busy || hadHidden) {
+      this.set({
+        ...(this.snapshot.busy ? { busy: false } : {}),
+        ...(hadHidden ? { groups: this.visible() } : {}),
+      });
+    }
   }
 
   /** The read's retry loop for this lifetime, woken when the page shows again. Kept apart from

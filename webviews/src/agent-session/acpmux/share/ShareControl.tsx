@@ -7,7 +7,7 @@
 // chat's shares after each one, so what it shows is what the daemon holds. No timer and no
 // observer: the dialog reads on open and after a step; the toast queue arms its one timeout only
 // while a toast shows (NoticeStack.tsx).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "../../../ui/Dialog";
 import { NoticeStack } from "../../../ui/NoticeStack";
@@ -28,6 +28,15 @@ import { shareFailureText, shareRefusalText, shareToasts } from "./shareNotices"
 import "./share.css";
 
 const EMPTY: ShareView = shareView([]);
+
+async function runShareStep(work: () => Promise<unknown>): Promise<string | null> {
+  try {
+    await work();
+    return null;
+  } catch (error) {
+    return shareFailureText(error);
+  }
+}
 
 export function ShareDialogHost({
   sessionId,
@@ -61,29 +70,69 @@ export function ShareDialogHost({
   /// done"); a refusal with its own words says them at once, any other only once it has lasted.
   const [readFailed, setReadFailed] = useState<{ error: unknown }>();
   const [reads, setReads] = useState(0);
+  const mounted = useRef(true);
+  const stepGeneration = useRef(0);
+  const busyRef = useRef(false);
+  const prevClient = useRef(client);
+  const latestInitial = useRef(initial);
+  useEffect(() => {
+    latestInitial.current = initial;
+  }, [initial]);
   const { stillTrying } = useAutoRetry(open ? readFailed : undefined, () => setReads((count) => count + 1));
 
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      stepGeneration.current += 1;
+      busyRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    stepGeneration.current += 1;
+    busyRef.current = false;
+    setBusy(false);
+  }, [client, open]);
+
+  useEffect(() => {
+    if (prevClient.current === client) return;
+    prevClient.current = client;
+    setView(latestInitial.current ?? EMPTY);
+    setLoaded(latestInitial.current !== undefined);
+    setReadFailed(undefined);
+    setStatus(null);
+    setNotice(null);
+  }, [client]);
+
   // The read after a step: one that fails is read again on its own, as the open's is (readFailed).
-  const reload = async () => {
+  const reload = async (isCurrent: () => boolean) => {
     try {
-      setView(await client.state());
+      const next = await client.state();
+      if (!isCurrent()) return;
+      setView(next);
       setReadFailed(undefined);
     } catch (error) {
+      if (!isCurrent()) return;
       console.warn("agent pane: reading the chat's shares failed", error);
       setReadFailed({ error });
     }
   };
   /// `done` is the status line a step that worked leaves (a role change says so); else it clears.
   const step = async (work: () => Promise<unknown>, done: string | null = null) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const id = ++stepGeneration.current;
+    const isCurrent = () => mounted.current && stepGeneration.current === id;
     setBusy(true);
-    const failed = await work().then(
-      () => null,
-      (error: unknown) => shareFailureText(error),
-    );
-    setStatus(failed);
-    setNotice(failed ? null : done);
-    await reload();
-    setBusy(false);
+    const failed = await runShareStep(work);
+    if (isCurrent()) {
+      setStatus(failed);
+      setNotice(failed ? null : done);
+      await reload(isCurrent);
+    }
+    if (stepGeneration.current === id) busyRef.current = false;
+    if (isCurrent()) setBusy(false);
   };
   // Each open reads the chat's shares afresh: what the dialog shows is what the daemon holds now.
   useEffect(() => {
