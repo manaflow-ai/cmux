@@ -71,6 +71,8 @@ fn agent_memory_is_off_until_the_setting_turns_it_on() {
     for json in [None, Some("{}"), Some(r#"{"agents":{"memory":{"enabled":"yes"}}}"#), Some("{")] {
         assert!(!names(json).contains(&super::MEMORY_SERVER_NAME.to_owned()), "{json:?}");
     }
+    let flat = names(Some(r#"{"agents.memory.enabled": true}"#));
+    assert!(!flat.contains(&super::MEMORY_SERVER_NAME.to_owned()), "a flat name is no setting");
     // On, in JSON and JSONC.
     for json in [
         "{\"agents\": {\"memory\": {\"enabled\": true}}}",
@@ -1494,11 +1496,9 @@ fn a_chat_whose_memory_followed_it_keeps_memory_and_reaches_its_owner() {
 fn forum_tools_come_only_in_a_team_or_forum() {
     let root = std::env::temp_dir().join(format!("acpmux-forum-gate-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&root).unwrap();
+    let path = std::path::PathBuf::from("/usr/local/bin/acpmux");
     let inputs = |forum: bool| super::Inputs {
-        acpmux: Some(crate::self_command::SelfCommand::new(
-            std::path::PathBuf::from("/usr/local/bin/acpmux"),
-            vec![],
-        )),
+        acpmux: Some(crate::self_command::SelfCommand::new(path.clone(), vec![])),
         forum,
         ..memory_inputs(&root, None)
     };
