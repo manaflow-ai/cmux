@@ -56,6 +56,8 @@ public actor SSHMachineLink {
     /// The repair ran for the attempt under way; a person's next open or Reconnect allows one more.
     private var repaired = false
     private var repairing = false
+    /// Why ``repair`` may install nothing there: each later failed dial shows it again.
+    private var refusedInstall: String?
     /// Why this side ended the running link: the machine's session is in use.
     private var endedInUse: SSHFailure?
 
@@ -71,6 +73,15 @@ public actor SSHMachineLink {
     public func startInstallToConnect() -> Bool {
         guard socket == nil, machine.mayAttempt else { return false }
         handle(.installStarted)
+        return true
+    }
+
+    /// Shows why no install may run on a machine that cannot connect, until the person's open or Reconnect. The
+    /// link goes on redialing and may still connect. False, and nothing changes, as ``startInstallToConnect()``.
+    public func refuseInstallToConnect(_ reason: String) -> Bool {
+        guard socket == nil, machine.mayAttempt else { return false }
+        refusedInstall = reason
+        handle(.failed(.remoteFailed(reason)))
         return true
     }
 
@@ -184,23 +195,6 @@ public actor SSHMachineLink {
         }
     }
 
-    /// One continuation resumed at most once, by whichever comes first.
-    private final class OnceWaiter: Sendable {
-        private let held = Mutex<CheckedContinuation<String, any Error>?>(nil)
-
-        func hold(_ continuation: CheckedContinuation<String, any Error>) {
-            held.withLock { $0 = continuation }
-        }
-
-        func resume(with result: Result<String, any Error>) {
-            let continuation = held.withLock { held in
-                defer { held = nil }
-                return held
-            }
-            continuation?.resume(with: result)
-        }
-    }
-
     /// How long a person's open or Reconnect waits on the link before the machine shows why it is
     /// not connected yet; the link keeps dialing after it (``awaitReady(within:)``).
     public static let personDeadline: Duration = .seconds(10)
@@ -221,7 +215,7 @@ public actor SSHMachineLink {
     public func awaitReady(within deadline: Duration) async {
         let until = ContinuousClock.now + deadline
         guard socket == nil, machine.mayAttempt else { return }
-        if !repairing { repaired = false }
+        if !repairing { (repaired, refusedInstall) = (false, nil) }
         personWait = PersonWait(until: max(personWait?.until ?? until, until), inFlight: personWait?.inFlight ?? false)
         guard let child, child.isRunning, admin != nil else { return }
         await forwardPersonWait(of: child)
@@ -499,6 +493,7 @@ public actor SSHMachineLink {
     /// Shows the machine's own error, never "cannot reach". A session in use cannot pass by
     /// redialing: the link ends, and ``linkExitedBeforeReady(_:_:generation:)`` closes the gate.
     private func reportRemoteFailure(_ reading: ChildProcess, reason: String) {
+        if let refusedInstall { return handle(.failed(.remoteFailed(refusedInstall))) }
         let failure = SSHFailure.classifyRemoteCommand(stderr: reading.stderrText, reason: reason)
         if failure.kind == .sessionInUse {
             endedInUse = failure

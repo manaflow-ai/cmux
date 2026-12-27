@@ -100,7 +100,7 @@ enum RemoteStrings {
     // MARK: Status details (sidebar header tooltip, remote.machines)
 
     static var staticInstallStaged: String { String(localized: "remote.status.staticInstallStaged", defaultValue: "A newer cmux build is staged for ~/.cmux/bin/cmux on this machine. It is installed the next time its session server starts; nothing running there was stopped.", table: "Remote", bundle: .module.inAppLanguage) }
-    /// Why the machine is in its state, or nil when nothing needs saying.
+    /// Why the machine is in its state, or nil when nothing needs saying. A refused install says what to do there: shown as it is.
     static func detail(_ session: SSHMachineSession) -> String? {
         switch session.linkStatus {
         case .offline:
@@ -121,7 +121,7 @@ enum RemoteStrings {
         case .installing:
             return String(localized: "remote.status.installing", defaultValue: "Installing cmux-tui…", table: "Remote", bundle: .module.inAppLanguage)
         case .installFailed(let message), .failed(let message):
-            return plainFailure(message, machine: session.host.label)
+            return message == installFailure(RemoteInstallError.appRunsThere, at: session.host.remoteBinary) ? message : plainFailure(message, machine: session.host.label)
         }
     }
 
