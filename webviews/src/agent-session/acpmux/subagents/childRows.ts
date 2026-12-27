@@ -132,9 +132,11 @@ export class ChildRowView {
         const rawText = `${this.rawReplyText.get(rowId) ?? existing?.text ?? ""}${text}`;
         this.rawReplyText.set(rowId, rawText);
         const cleaned = stripLeakedSystemMessage(rawText);
+        const trimmed = cleaned.length < rawText.length;
         if (existing && ownedRows.has(rowId)) {
           existing.version += 1;
           existing.text = cleaned;
+          existing.trimmed = trimmed ? true : undefined;
           existing.streaming = false;
         } else {
           rows.set(rowId, {
@@ -143,6 +145,7 @@ export class ChildRowView {
             at: existing?.at ?? event.at,
             kind: "assistant",
             text: cleaned,
+            ...(trimmed && { trimmed: true }),
             streaming: false,
           });
           ownedRows.add(rowId);

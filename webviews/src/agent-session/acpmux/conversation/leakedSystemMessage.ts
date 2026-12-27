@@ -9,7 +9,9 @@ const PREAMBLE =
   "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.";
 const PREAMBLE_ANCHOR = "The following is a <SYSTEM_MESSAGE>";
 const PREAMBLE_SENTENCE = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+const HOLD_PREAMBLE_MIN_PREFIX = "The following is a ";
 const OPEN_TAG = "<SYSTEM_MESSAGE>";
+const MESSAGE_HEADER_PREFIX = "[Message] ";
 
 type LineInfo = {
   text: string;
@@ -63,7 +65,7 @@ function scanLines(text: string): LineInfo[] {
 
 function isAntigravityMessageHeader(line: string): boolean {
   return (
-    line.startsWith("[Message] ") &&
+    line.startsWith(MESSAGE_HEADER_PREFIX) &&
     (line.includes("sender=") || line.includes("timestamp=") || line.includes("content="))
   );
 }
@@ -98,32 +100,55 @@ export function stripLeakedSystemMessage(text: string): string {
 }
 
 /// While an assistant reply is actively streaming, holds back an unconfirmed trailing `user\n`
-/// role header (and any partial `<SYSTEM_MESSAGE>` preamble prefix right after it) so it does not
-/// flash for a frame before the next chunk confirms the leaked turn. Once streaming ends, callers
-/// pass the full text without holding back.
+/// role header, direct preamble prefix (`The following is a ...`), or bare `<SYSTEM_MESSAGE>` /
+/// `[Message]` header prefix so it does not flash for a frame before the next chunk confirms the
+/// leaked turn. Once streaming ends, callers pass the full text without holding back.
 export function holdLeakedSystemMessageTail(text: string): string {
   if (!text) return text;
-  const tailWindowStart = Math.max(0, text.length - (PREAMBLE.length + 16));
-  const userPos = text.lastIndexOf("user", text.length);
-  if (userPos < tailWindowStart) return text;
+  const tailWindowStart = Math.max(0, text.length - (PREAMBLE.length + 64));
+  const tail = text.slice(tailWindowStart);
+  if (!tail.includes("user") && !tail.includes(HOLD_PREAMBLE_MIN_PREFIX) && !tail.includes("<SYSTEM_MESSAGE")) {
+    return text;
+  }
   const lines = scanLines(text);
-  // Drop trailing empty lines after a lone `user` line (e.g. `...\n\nuser\n`).
   let lastNonEmpty = lines.length - 1;
   while (lastNonEmpty >= 0 && lines[lastNonEmpty]!.text === "") lastNonEmpty -= 1;
   if (lastNonEmpty < 0) return text;
   const last = lines[lastNonEmpty]!;
   if (last.inFence) return text;
-  if (last.text === "user" && (lastNonEmpty === 0 || lines[lastNonEmpty - 1]!.text.trim() === "")) {
+
+  // 1. Standalone trailing `user` line (after `\n`, `\n\n`, or at start of message).
+  if (last.text === "user") {
+    return cutBeforeLeak(text, lines, lastNonEmpty);
+  }
+
+  // 2. Standalone `user` line followed immediately by a prefix of the preamble or `<SYSTEM_MESSAGE>`.
+  if (
+    lastNonEmpty > 0 &&
+    !lines[lastNonEmpty - 1]!.inFence &&
+    lines[lastNonEmpty - 1]!.text === "user" &&
+    (PREAMBLE.startsWith(last.text) || OPEN_TAG.startsWith(last.text))
+  ) {
+    return cutBeforeLeak(text, lines, lastNonEmpty);
+  }
+
+  // 3. Bare preamble prefix without a `user` line (`The following is a ...`).
+  if (last.text.startsWith(HOLD_PREAMBLE_MIN_PREFIX) && PREAMBLE.startsWith(last.text)) {
+    return cutBeforeLeak(text, lines, lastNonEmpty);
+  }
+
+  // 4. Bare `<SYSTEM_MESSAGE>` tag at tail, or `<SYSTEM_MESSAGE>` followed by a `[Message]` header prefix.
+  if (last.text === OPEN_TAG) {
     return cutBeforeLeak(text, lines, lastNonEmpty);
   }
   if (
     lastNonEmpty > 0 &&
     !lines[lastNonEmpty - 1]!.inFence &&
-    lines[lastNonEmpty - 1]!.text === "user" &&
-    (lastNonEmpty - 1 === 0 || lines[lastNonEmpty - 2]!.text.trim() === "") &&
-    (PREAMBLE.startsWith(last.text) || OPEN_TAG.startsWith(last.text))
+    lines[lastNonEmpty - 1]!.text === OPEN_TAG &&
+    (MESSAGE_HEADER_PREFIX.startsWith(last.text) || last.text.startsWith(MESSAGE_HEADER_PREFIX))
   ) {
-    return cutBeforeLeak(text, lines, lastNonEmpty);
+    return cutBeforeLeak(text, lines, lastNonEmpty - 1);
   }
+
   return text;
 }

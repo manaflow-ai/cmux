@@ -9826,6 +9826,7 @@ export class AcpmuxDirectClient {
         if (kept.length === 0) {
           this.replyChunks.delete(row);
           this.rawReplyText.delete(row);
+          this.supersededRowIds.delete(row);
         } else if (kept.length !== chunks.length) {
           this.replyChunks.set(row, kept);
           this.rawReplyText.set(row, kept.map((chunk) => chunk.text).join(""));
@@ -11900,6 +11901,10 @@ export class AcpmuxDirectClient {
       this.streamingActivity = undefined;
       const rawText = `${this.rawReplyText.get(id) ?? existing?.text ?? ""}${text}`;
       this.rawReplyText.set(id, rawText);
+      const cleanedText = stripLeakedSystemMessage(rawText);
+      const trimmed = cleanedText.length < rawText.length;
+      if (rawText.length > 0 && cleanedText === "") this.supersededRowIds.add(id);
+      else if (cleanedText !== "") this.supersededRowIds.delete(id);
       this.rows.set(id, {
         id,
         version: (existing?.version ?? 0) + 1,
@@ -11907,7 +11912,8 @@ export class AcpmuxDirectClient {
         kind: "assistant",
         ...(messageTurnStartedAtMs !== undefined && { turnStartedAtMs: messageTurnStartedAtMs }),
         ...(existing?.modelCalls && { modelCalls: existing.modelCalls }),
-        text: stripLeakedSystemMessage(rawText),
+        text: cleanedText,
+        ...(trimmed && { trimmed: true }),
         ...((assistantPhase ?? existing?.assistantPhase) && {
           assistantPhase: assistantPhase ?? existing?.assistantPhase,
         }),
@@ -19612,6 +19618,11 @@ export class AcpmuxDirectClient {
       const joinedRaw = `${this.rawReplyText.get(from) ?? page.text ?? ""}${this.rawReplyText.get(into) ?? kept.text ?? ""}`;
       this.rawReplyText.set(into, joinedRaw);
       this.rawReplyText.delete(from);
+      this.supersededRowIds.delete(from);
+      const cleanedJoined = stripLeakedSystemMessage(joinedRaw);
+      const trimmed = cleanedJoined.length < joinedRaw.length;
+      if (joinedRaw.length > 0 && cleanedJoined === "") this.supersededRowIds.add(into);
+      else if (cleanedJoined !== "") this.supersededRowIds.delete(into);
       this.rows.set(into, {
         ...kept,
         version: kept.version + 1,
@@ -19619,7 +19630,8 @@ export class AcpmuxDirectClient {
         ...((page.turnStartedAtMs ?? kept.turnStartedAtMs) !== undefined && {
           turnStartedAtMs: page.turnStartedAtMs ?? kept.turnStartedAtMs,
         }),
-        text: stripLeakedSystemMessage(joinedRaw),
+        text: cleanedJoined,
+        trimmed: trimmed ? true : undefined,
       });
       this.rows.mergeChanges(from, into, this.rows.orderOf(from));
       this.rows.delete(from);
@@ -19681,12 +19693,16 @@ export class AcpmuxDirectClient {
         this.replyChunks.set(rowId, remaining);
         const rawText = remaining.map((chunk) => chunk.text).join("");
         this.rawReplyText.set(rowId, rawText);
+        const cleanedText = stripLeakedSystemMessage(rawText);
+        if (rawText.length > 0 && cleanedText === "") this.supersededRowIds.add(rowId);
+        else if (cleanedText !== "") this.supersededRowIds.delete(rowId);
         const existing = this.rows.get(rowId);
         if (existing?.kind === "assistant") {
           this.rows.set(rowId, {
             ...existing,
             version: existing.version + 1,
-            text: stripLeakedSystemMessage(rawText),
+            text: cleanedText,
+            trimmed: true,
             streaming: false,
           });
         }

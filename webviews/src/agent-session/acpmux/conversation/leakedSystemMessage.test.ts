@@ -8,6 +8,7 @@ import { replyFromPage } from "../direct/turnPreviews";
 import type { AcpmuxRow } from "../model";
 import { childRows, type ChildEntry } from "../subagents/childRows";
 import { holdLeakedSystemMessageTail, stripLeakedSystemMessage } from "./leakedSystemMessage";
+import { turnViewFrom } from "./turns";
 import { isVisiblyEmptyMessage } from "./visibleMessage";
 
 const PREAMBLE =
@@ -259,4 +260,130 @@ test("replyFromPage strips leaked <SYSTEM_MESSAGE> from turn previews", () => {
     ),
   ];
   expect(replyFromPage(page, 1)).toBe("Back in CI!");
+});
+
+test("holdLeakedSystemMessageTail holds single-newline user, direct preamble prefix, and bare <SYSTEM_MESSAGE> header", () => {
+  expect(holdLeakedSystemMessageTail("Done.\nuser\n")).toBe("Done.");
+  expect(holdLeakedSystemMessageTail("Done.\n\nThe following is a ")).toBe("Done.");
+  expect(holdLeakedSystemMessageTail("Done.\n\nuser\n<SYSTEM_MESSAGE>\n[Message] ")).toBe("Done.");
+  expect(holdLeakedSystemMessageTail("Done.\n\n<SYSTEM_MESSAGE>")).toBe("Done.");
+  // Non-preamble prose after a single-newline `user` line is released immediately.
+  expect(holdLeakedSystemMessageTail("Done.\nuser\nsettings saved.")).toBe("Done.\nuser\nsettings saved.");
+});
+
+test("turnViewFrom does not resurrect a chunked all-leaked assistant row after an activity row", () => {
+  const events: EventRecord[] = [
+    {
+      seq: 1,
+      at: 1798298500000,
+      dir: "mux",
+      kind: "user_message",
+      sessionId: "agy-chat",
+      msg: { text: "Check status", promptId: "p-act" },
+    },
+    {
+      seq: 2,
+      at: 1798298500100,
+      dir: "mux",
+      kind: "turn_started",
+      sessionId: "agy-chat",
+      msg: { turnId: "t-act" },
+    },
+    {
+      seq: 3,
+      at: 1798298500200,
+      dir: "in",
+      kind: "tool_call",
+      sessionId: "agy-chat",
+      msg: {
+        method: "session/update",
+        params: {
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "call-1",
+            title: "Read status.rs",
+            kind: "read",
+            status: "completed",
+          },
+        },
+      },
+    },
+    // Chunk 1 creates a non-empty streaming assistant row after the activity row.
+    makeChunkEvent(4, "user\n", "seg.empty"),
+    // Chunk 2 completes the leaked <SYSTEM_MESSAGE>, emptying row.text to "".
+    makeChunkEvent(
+      5,
+      `${PREAMBLE}\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-26T15:20:49Z sender=task-449 content=done\n</SYSTEM_MESSAGE>`,
+      "seg.empty",
+    ),
+    {
+      seq: 6,
+      at: 1798298501000,
+      dir: "mux",
+      kind: "turn_result",
+      sessionId: "agy-chat",
+      msg: { status: "completed", turnId: "t-act" },
+    },
+  ];
+
+  let latest: { rows: readonly AcpmuxRow[]; supersededRows?: string[] } | undefined;
+  let snap4: { rows: readonly AcpmuxRow[]; supersededRows?: string[] } | undefined;
+  let snap5: { rows: readonly AcpmuxRow[]; supersededRows?: string[] } | undefined;
+  let snap6: { rows: readonly AcpmuxRow[]; supersededRows?: string[] } | undefined;
+  const client = AcpmuxDirectClient.replay("agy-chat", events, (snapshot) => {
+    latest = { rows: [...snapshot.rows], supersededRows: snapshot.supersededRows };
+  });
+  try {
+    client.seekReplay(4);
+    snap4 = latest;
+    client.seekReplay(5);
+    snap5 = latest;
+    client.seekReplay(6);
+    snap6 = latest;
+  } finally {
+    client.close();
+  }
+
+  expect(snap4).toBeDefined();
+  expect(snap5).toBeDefined();
+  expect(snap6).toBeDefined();
+  const assistant4 = snap4!.rows.find((row) => row.kind === "assistant")!;
+  expect(assistant4.text).toBe("user\n");
+
+  const assistant5 = snap5!.rows.find((row) => row.kind === "assistant")!;
+  expect(assistant5.text).toBe("");
+  expect(assistant5.trimmed).toBe(true);
+  expect(snap5!.supersededRows).toContain(assistant5.id);
+
+  // Incremental turnViewFrom across chunk 4 -> chunk 5 -> turn_result must NOT resurrect "user\n".
+  const view4 = turnViewFrom(snap4!.rows, new Set(), {
+    now: 1798298500500,
+    working: true,
+    supersededReplyIds: snap4!.supersededRows ? new Set(snap4!.supersededRows) : undefined,
+  });
+  const view5 = turnViewFrom(
+    snap5!.rows,
+    new Set(),
+    {
+      now: 1798298500800,
+      working: true,
+      supersededReplyIds: snap5!.supersededRows ? new Set(snap5!.supersededRows) : undefined,
+    },
+    view4,
+  );
+  const view6 = turnViewFrom(
+    snap6!.rows,
+    new Set(),
+    {
+      now: 1798298501200,
+      working: false,
+      supersededReplyIds: snap6!.supersededRows ? new Set(snap6!.supersededRows) : undefined,
+    },
+    view5,
+  );
+
+  for (const view of [view5, view6]) {
+    const visibleAssistants = view.rows.filter((row) => row.kind === "assistant" && !isVisiblyEmptyMessage(row));
+    expect(visibleAssistants).toHaveLength(0);
+  }
 });

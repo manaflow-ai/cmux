@@ -13,6 +13,7 @@ import type { ClaimCheck } from "../model";
 export function RevealedMarkdown({
   text,
   streaming,
+  allowShrink,
   githubRepository,
   messageAt,
   artifactIdentity,
@@ -25,6 +26,8 @@ export function RevealedMarkdown({
   /** Classes beside `cv-md` (a reply's `cv-reply`, conversation.css). */
   className?: string;
   streaming: boolean;
+  /** Whether the text was authoritatively trimmed (e.g. stripped leaked `<SYSTEM_MESSAGE>` trailer). */
+  allowShrink?: boolean;
   githubRepository?: string;
   messageAt?: number;
   artifactIdentity?: string;
@@ -38,6 +41,7 @@ export function RevealedMarkdown({
         key={`${artifactIdentity ?? ""}:${messageAt ?? ""}`}
         text={text}
         streaming={streaming}
+        allowShrink={allowShrink}
         githubRepository={githubRepository}
         messageAt={messageAt}
         artifactIdentity={artifactIdentity}
@@ -52,6 +56,7 @@ export function RevealedMarkdown({
 function Revealed({
   text,
   streaming,
+  allowShrink,
   githubRepository,
   messageAt,
   artifactIdentity,
@@ -64,13 +69,16 @@ function Revealed({
   /** Classes beside `cv-md` (a reply's `cv-reply`, conversation.css). */
   className?: string;
   streaming: boolean;
+  allowShrink?: boolean;
   githubRepository?: string;
   messageAt?: number;
   artifactIdentity?: string;
   artifactRevision?: number;
 }) {
   const shown = streaming ? holdLeakedSystemMessageTail(text) : text;
-  const { visible, fresh, now } = useStreamReveal(shown, streaming, useStreamingStyle());
+  const { visible, fresh, now } = useStreamReveal(shown, streaming, useStreamingStyle(), {
+    allowShrink: allowShrink === true || shown !== text,
+  });
   // Marks draw on the whole reply only: a phrase still revealing would move under its mark.
   const whole = !streaming && visible.length === shown.length;
   // Until all of it shows, the reply draws as streaming: the frame after the stream ends still
