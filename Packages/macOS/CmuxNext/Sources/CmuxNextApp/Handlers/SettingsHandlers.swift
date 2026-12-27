@@ -91,7 +91,7 @@ enum SettingsHandlers {
             try FeatureFlagsPage(services: services).open(invocation)
         })
         UpgradeToPro.bind(into: registry, context: context)
-        SettingsHistoryPage.bindUndo(into: registry, write: { [file = context.services.daemon.settingsFile] op, params, key, origin in try await file.historyWrite(op, params: params, idempotencyKey: key, origin: origin) }) // Undo Settings Change
+        SettingsHistoryPage.bindUndo(into: registry, gate: { [weak services = context.services] in services?.settings?.personGate }, write: { [file = context.services.daemon.settingsFile] op, params, key, origin in try await file.historyWrite(op, params: params, idempotencyKey: key, origin: origin) }) // Undo Settings Change
     }
 
     private static func openEffect(_ url: URL, _ context: AppActionContext) -> ActionEffect {
@@ -195,7 +195,7 @@ enum SettingsHandlers {
             do {
                 let root = try await settings.file.document()
                 if let descriptor {
-                    try await settings.personGate.set(descriptor, to: .bool(explicit ?? descriptor.toggledValue(in: root) ?? true), by: writer, in: settings)
+                    try await settings.setSetting(descriptor, to: .bool(explicit ?? descriptor.toggledValue(in: root) ?? true), by: writer)
                 } else {
                     try await settings.set(.bool(explicit ?? !(root.value(at: path)?.boolValue ?? false)), at: path)
                 }

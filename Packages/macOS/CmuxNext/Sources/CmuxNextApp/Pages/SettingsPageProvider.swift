@@ -157,18 +157,18 @@ final class SettingsPageProvider: PageProvider {
         case "cmux.settings.set":
             guard let value = params["value"] else { throw PageError.invalidParams("value is required") }
             let descriptor = try descriptor(params)
-            try await requirePerson(context, for: descriptor)
+            try await requirePerson(context, for: [descriptor])
             return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset":
             let descriptor = try descriptor(params)
-            try await requirePerson(context, for: descriptor)
+            try await requirePerson(context, for: [descriptor])
             return try await mutation(params) { try await self.write(descriptor, nil, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset_all":
             try await requirePerson(context) // Reset All rewrites the security settings too
             return try await mutation(params) {
                 let before = self.settings.snapshot.root
                 do {
-                    try await self.settings.resetAllSettings(by: Self.writer(context))
+                    try await SettingsPersonGate.proven(nil) { try await self.settings.resetAllSettings(by: Self.writer(context)) }
                 } catch let userOnly as SettingUserOnly {
                     throw PageError.userOnly(userOnly)
                 }
@@ -278,7 +278,7 @@ final class SettingsPageProvider: PageProvider {
             // native cmux picker, so the write is theirs even for a user-only key.
             let descriptor = try descriptor(params)
             guard descriptor.kind == .folderList else { throw PageError.invalidParams("\(descriptor.id) is not a folder list") }
-            try await requirePerson(context, for: descriptor)
+            try await requirePerson(context, for: [descriptor])
             if descriptor.path == ChatSettings.rootsPath, Self.writer(context) != .user {
                 throw PageError.userOnly(SettingUserOnly(key: descriptor.id, writer: Self.writer(context)))
             }
@@ -484,11 +484,11 @@ final class SettingsPageProvider: PageProvider {
         context.page == PageDescriptor.settings.id ? .user : .caller("page")
     }
 
-    /// SECURITY: a security setting (`descriptor` nil: Reset All) needs the person here (``PageCallContext/requirePerson(for:on:backs:refusal:gate:confirm:)``).
-    func requirePerson(_ context: PageCallContext, for descriptor: SettingDescriptor? = nil) async throws {
+    /// SECURITY: a security setting (`descriptors` nil: Reset All) needs the person here (``PageCallContext/requirePerson(for:on:backs:refusal:gate:confirm:)``).
+    func requirePerson(_ context: PageCallContext, for descriptors: [SettingDescriptor]? = nil) async throws {
         var confirm: (@MainActor (String) async -> Bool)?
         if let owner = ownerConfirm { confirm = { await owner.authenticate(reason: $0) } }
-        try await context.requirePerson(for: descriptor, on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly,
+        try await context.requirePerson(for: descriptors, on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly,
                                         gate: wideningGate, confirm: confirm)
     }
 
@@ -496,7 +496,7 @@ final class SettingsPageProvider: PageProvider {
 
     func write(_ descriptor: SettingDescriptor, _ value: JSONValue?, by writer: SettingWriter) async throws {
         do {
-            try await settings.setSetting(descriptor, to: value, by: writer)
+            try await SettingsPersonGate.proven([descriptor]) { try await settings.setSetting(descriptor, to: value, by: writer) } // an op that can name a security setting ran requirePerson
         } catch let managed as SettingManaged {
             throw PageError(code: "cmux.settings.managed", message: String(describing: managed), details: managed.source.pageInfo)
         } catch let refused as SettingRefused {

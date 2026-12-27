@@ -38,7 +38,7 @@ extension ControlRouter {
             }
             if descriptor != nil {
                 do {
-                    try await owner.setSetting(at: path, to: value, by: writer)
+                    try await ControlSettingsPolicy.write(value, at: path, owner: owner, call: call, by: writer)
                 } catch let refused as SettingRefused {
                     throw ControlError.invalidParams(String(describing: refused))
                 } catch let managed as SettingManaged {

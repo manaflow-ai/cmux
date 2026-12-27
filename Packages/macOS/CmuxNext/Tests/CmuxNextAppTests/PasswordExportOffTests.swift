@@ -75,6 +75,7 @@ struct PasswordExportOffTests {
         try Data("{}".utf8).write(to: file)
         let settings = SettingsController(writer: TestSettingsWriter(), registry: .standard(), design: DesignSettings(), fileURL: file,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         await settings.reload()
         let destination = home.appending(path: "passwords.csv")
         let person = Approver(destination: destination)

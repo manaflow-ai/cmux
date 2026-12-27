@@ -216,7 +216,8 @@ import Testing
             if protected, origin != "app" { throw SettingUserOnly(key: "agents.trust.autoTrust", writer: .user) }
             written.append(op)
             return Data(#"{"keys":[],"history_revision":"1"}"#.utf8)
-        }, settings: h.settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly)
+        }, settings: h.settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly,
+            person: { try await h.page.requirePerson($0, for: $1) })
         SettingsHistoryPage.ops.forEach { h.page.parts[$0] = history }
         for op in ["undo", "restore", "reset_group"] {
             #expect(try await h.refused("cmux.settings." + op, ["group": "agents", "revision": "1"]), "\(op)")

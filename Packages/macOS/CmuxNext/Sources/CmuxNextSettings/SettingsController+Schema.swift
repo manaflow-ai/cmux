@@ -41,6 +41,7 @@ extension SettingsController {
     /// leave it; any refusal refuses the whole batch before anything is written.
     public func setSettings(_ writes: [(path: [String], value: JSONValue?)], by writer: SettingWriter) async throws {
         guard !writes.isEmpty else { return }
+        try await personGate.require(writes, by: writer, managed: managedKeys)
         var root = try await file.document()
         var edits: [SettingsFileEdit] = []
         var undos: [@MainActor () -> Void] = []
@@ -57,8 +58,7 @@ extension SettingsController {
                         throw SettingNotInSchema(key: path.joined(separator: "."))
                     }
                     let plan = try plannedWrite(descriptor, value, by: writer, in: root)
-                    // Before the write, so an observer of the new value already sees what the hook
-                    // recorded; the hook's undo runs if the write fails.
+                    // Before the write, so an observer of the new value sees what the hook recorded; its undo runs if the write fails.
                     if writer == .user, let undo = userWillWrite?(descriptor, plan.value) { undos.append(undo) }
                     written.append((descriptor, plan.value))
                     planned = plan.edits
@@ -84,8 +84,7 @@ extension SettingsController {
                               in root: JSONValue) throws -> (edits: [SettingsFileEdit], value: JSONValue?) {
         if let source = managedKeys[descriptor.id] { throw SettingManaged(key: descriptor.id, source: source) }
         guard writer.mayWrite(descriptor) else { throw SettingUserOnly(key: descriptor.id, writer: writer) }
-        // A renamed key's old key goes with the write, so it can never apply
-        // again behind the new value (or behind a reset to the default).
+        // A renamed key's old key goes with the write, so it can never apply again behind the new value (or a reset).
         let legacy = RenamedSettingKeys.legacyPaths(for: descriptor.path).filter { root.value(at: $0) != nil }
         if let value, !descriptor.accepts(value) { throw SettingRefused(key: descriptor.id, value: value) }
         // A write never copies the theme file's own entries into cmux-next.json (Theme Studio writes
@@ -159,9 +158,9 @@ extension SettingsController {
     public func resetAllSettings(by writer: SettingWriter) async throws {
         // Reset All changes user-only keys too: only the user may run it.
         guard writer == .user else { throw SettingUserOnly(key: "*", writer: writer) }
+        try await personGate.require(nil, by: writer)
         let managed = file.managedGuard.managedKeys
-        // One publish per batch, not one daemon write per key: a reset row drops the objects it
-        // empties (cmux-config `remove_pruning`).
+        // One publish per batch, not one daemon write per key: a reset row drops the objects it empties (`remove_pruning`).
         var edits: [SettingsFileEdit] = []
         for descriptor in SettingsSchema.all where managed[descriptor.id] == nil && !SettingsSchema.keptOnResetAll.contains(descriptor.path) {
             edits.append(.reset(descriptor.path))
@@ -197,6 +196,7 @@ extension SettingsController {
             for legacy in RenamedSettingKeys.legacyPaths(for: descriptor.path) { edits.append(.reset(legacy)) }
         }
         guard !edits.isEmpty else { return }
+        try await personGate.require(descriptors.filter { managed[$0.id] == nil }, by: writer)
         try await file.edit(Array(edits.prefix(Self.editsPerWrite)))
         await reloadAfterWrite()
     }

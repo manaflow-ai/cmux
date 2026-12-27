@@ -32,6 +32,7 @@ import Testing
             managedReader: FixedManagedPreferenceReader(ManagedPreferences()),
             managedWatchFiles: []
         )
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         await settings.reload()
 
         try await settings.resetAllSettings(by: .user)
@@ -58,6 +59,7 @@ import Testing
             managedReader: FixedManagedPreferenceReader(ManagedPreferences()),
             managedWatchFiles: []
         )
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         await settings.reload()
 
         try await settings.resetAllSettings(by: .user)

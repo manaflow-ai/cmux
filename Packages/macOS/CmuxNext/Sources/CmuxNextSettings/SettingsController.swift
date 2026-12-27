@@ -46,7 +46,7 @@ public final class SettingsController {
     public private(set) var fileRoot: JSONValue = .object([:])
     /// The app's sheet for a socket write of a user-only key (`--confirm`): it names the key and value and needs a real click or key.
     @ObservationIgnored public var userOnlyConfirmation: (@MainActor (String, JSONValue?) async -> Bool)?
-    /// The check of a control that can change any setting: a security setting needs the person at this Mac.
+    /// The check inside every write of a security setting as the person.
     public let personGate = SettingsPersonGate()
     /// The Ghostty config files' own `background-blur` (C encoding), before cmux.json's: an
     /// opacity write with Material unset names the material it gives, and an opacity reset drops
@@ -242,11 +242,10 @@ public final class SettingsController {
     /// key outside the schema (Toggle Setting) must not set it again.
     public func set(_ value: JSONValue, at path: [String]) async throws {
         if SettingsSchema.isRetired(path) { throw SettingRetired(key: path.joined(separator: ".")) }
+        try await personGate.require(SettingsSchema.protectedSettings(at: path), by: .user)
         try await file.set(value, at: path)
-        // Atomic replacement can race the vnode event on the old inode. The
-        // writer already knows the newest source exists, so drive the same
-        // reload path and wait for it to apply even when that event is
-        // coalesced away.
+        // Atomic replacement can race the vnode event on the old inode. The writer already knows the newest source
+        // exists, so drive the same reload path and wait for it to apply even when that event is coalesced away.
         await reloadAfterWrite()
     }
 

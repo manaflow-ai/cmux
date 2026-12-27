@@ -163,6 +163,26 @@ import Testing
         #expect(try await settings.file.value(at: path) == nil)
     }
 
+    /// SECURITY: a file from before `computerUse.mode` keeps Computer Use off under its older name: a terminal
+    /// that takes that name away would turn it on again.
+    @Test func theOlderNameOfASecuritySettingIsThatSetting() async throws {
+        let (router, settings, directory) = try make()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"computerUse":{"enabled":false}}"#.utf8).write(to: directory.appending(path: "cmux.json"))
+        await settings.reload()
+        settings.userOnlyConfirmation = { _, _ in false }
+        for method in ["settings.reset", "settings.unset"] {
+            guard case .failure(let refused) = await call(router, method, ["path": "computerUse.enabled"]) else {
+                Issue.record("\(method) took the older name away")
+                continue
+            }
+            #expect(refused.code == "setting_user_only")
+            #expect(refused.message.contains("computerUse.mode"))
+        }
+        await #expect(throws: SettingUserOnly.self) { try await settings.setSetting(at: ["computerUse", "enabled"], to: nil, by: .user) }
+        #expect(try await settings.file.value(at: ["computerUse", "enabled"]) == .bool(false))
+    }
+
     /// cmux-browser mutes a workspace through settings.set as `script` (a separate process is
     /// never `user`), so `notifications.mutedWorkspaces` is a schema key an agent may set, with no
     /// sheet, and a list that is not workspace-id strings is refused before the file changes.

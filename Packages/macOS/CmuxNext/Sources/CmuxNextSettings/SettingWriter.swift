@@ -33,9 +33,23 @@ extension SettingsSchema {
     /// Whether the `--confirm` sheet of a write to `path` counts only the person's own click or key at
     /// this Mac, never one a process posted: a security setting, or an object that holds one.
     /// Any spelling of one counts ([`spelledParts`]).
-    public nonisolated static func needsPersonHere(_ path: [String]) -> Bool {
+    public nonisolated static func needsPersonHere(_ path: [String]) -> Bool { !protectedSettings(at: path).isEmpty }
+
+    /// The security settings a raw write at `path` changes: one it names in any spelling, one inside it, and one
+    /// whose older name it is (``RenamedSettingKeys``: a file from an earlier version still sets the row there).
+    nonisolated static func protectedSettings(at path: [String]) -> [SettingDescriptor] {
         let parts = spelledParts(path)
-        return all.contains { agentRefusedKeys[$0.id] == .person && spells(parts, $0) }
+        return all.filter { row in
+            row.isProtected && (spells(parts, row) || RenamedSettingKeys.legacyPaths(for: row.path).contains { spells(parts, $0) })
+        }
+    }
+
+    /// The security setting whose older name `path` is; nil for the setting's own path and any other.
+    public nonisolated static func protectedSetting(replacing path: [String]) -> SettingDescriptor? {
+        let parts = spelledParts(path)
+        return all.first { row in
+            row.isProtected && !spells(parts, row) && RenamedSettingKeys.legacyPaths(for: row.path).contains { spells(parts, $0) }
+        }
     }
 
     /// The setting `path` spells in another way than its own: a path element with a dot in it,
@@ -53,8 +67,10 @@ extension SettingsSchema {
     }
 
     /// Whether `parts` name the setting, a place inside it, or an object above it.
-    private nonisolated static func spells(_ parts: [String], _ descriptor: SettingDescriptor) -> Bool {
-        zip(parts, descriptor.path).allSatisfy { $0 == $1.lowercased() }
+    private nonisolated static func spells(_ parts: [String], _ descriptor: SettingDescriptor) -> Bool { spells(parts, descriptor.path) }
+
+    private nonisolated static func spells(_ parts: [String], _ path: [String]) -> Bool {
+        zip(parts, path).allSatisfy { $0 == $1.lowercased() }
     }
 }
 

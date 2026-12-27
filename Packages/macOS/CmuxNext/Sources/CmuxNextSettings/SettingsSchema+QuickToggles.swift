@@ -36,7 +36,7 @@ extension SettingsController {
     /// Flips the switch `descriptor` for the person's click, through the one guarded write
     /// (`setSetting`: the managed guard and the schema check).
     public func flip(_ descriptor: SettingDescriptor) async throws {
-        try await personGate.set(descriptor, to: .bool(!isOn(descriptor)), by: .user, in: self)
+        try await setSetting(descriptor, to: .bool(!isOn(descriptor)), by: .user)
     }
 
     /// The switches of `groups` that Turn All Off changes: on, not managed, and off by default.
@@ -49,7 +49,7 @@ extension SettingsController {
     /// themselves and like have good recovery options"). A switch that ships on is left alone.
     public func turnAllOff(in groups: [QuickToggleGroup]) async throws {
         var firstFailure: (any Error)?
-        for descriptor in try await personGate.passed(turnOffTargets(in: groups), by: .user) {
+        try await personGate.askingOnce(turnOffTargets(in: groups)) { descriptor in
             do { try await setSetting(descriptor, to: .bool(false), by: .user) }
             catch { if firstFailure == nil { firstFailure = error } }
         }
