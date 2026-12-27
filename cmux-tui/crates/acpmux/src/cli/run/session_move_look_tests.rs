@@ -26,7 +26,7 @@ fn a_hub_moves_folder_is_no_repository_its_branch_holds() {
     static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     fn at_home(script: &str) -> String {
         let home = HOME.get().unwrap().display();
-        format!("export HOME='{home}'\n{}", quiet::from_origin(script))
+        format!("export HOME='{home}'\n{}", from_hub(script))
     }
     HOME.set(base.path().join("home")).unwrap();
     let make = |subdir: &str| {

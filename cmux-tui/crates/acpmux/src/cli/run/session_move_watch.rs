@@ -3,7 +3,6 @@
 //! what no measure knows.
 
 use super::*;
-use std::io::Read as _;
 use std::process::{Child, Stdio};
 use std::time::Duration;
 

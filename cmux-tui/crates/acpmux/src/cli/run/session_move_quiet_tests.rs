@@ -55,10 +55,14 @@ fn a_checkout_for_a_hub_move_starts_no_program_of_its_branch() {
     assert!(ran.contains("post-checkout"), "the test shows it: {ran}");
     std::fs::remove_file(&mark).unwrap();
     std::fs::remove_dir_all(&made).unwrap();
-    let script = guarded(WORKTREE_SCRIPT, listed);
-    let made = run(&home, &script, &input);
-    assert_eq!(std::fs::read_to_string(&mark).ok(), None);
-    assert_eq!(std::fs::read_to_string(Path::new(&made).join("f")).unwrap(), "one\n");
+    // As a hub move runs it, which names no commit; and with one.
+    let script = guarded(&format!("{THEIRS}{WORKTREE_SCRIPT}"), listed);
+    let branch = format!("amx-test/x\ntopic\nfile://{}\n\n", origin.display());
+    for input in [branch, input] {
+        let made = run(&home, &script, &input);
+        assert_eq!(std::fs::read_to_string(&mark).ok(), None);
+        assert_eq!(std::fs::read_to_string(Path::new(&made).join("f")).unwrap(), "one\n");
+    }
     let filter = "git config filter.x.smudge";
     assert_eq!(run(&home, &guarded(filter, b""), ""), "sh .own/smudge || cat");
     assert_eq!(run(&home, &guarded(filter, listed), ""), "");

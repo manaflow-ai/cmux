@@ -278,12 +278,9 @@ fn named_folder(
     if !repo_ok {
         return Err(bad("`repo` must be owner/name"));
     }
-    let url_ok = url.len() <= 400
-        && (url.starts_with("https://") || url.starts_with("ssh://") || url.starts_with("git@"))
-        && url.bytes().all(|b| b.is_ascii_graphic());
-    if !url_ok {
-        return Err(bad("`url` must be an https or ssh git remote"));
-    }
+    let Some(url) = crate::session_move_plan::known_remote(repo, url) else {
+        return Err(bad(&crate::session_move_plan::no_known_remote(repo)));
+    };
     if branch.starts_with('-') || !crate::hosts::plain_path(&format!("/{branch}")) {
         return Err(bad("`branch` is not a plain branch name"));
     }
@@ -292,7 +289,7 @@ fn named_folder(
     }
     Ok(Folder::Worktree {
         repo: repo.to_owned(),
-        url: url.to_owned(),
+        url,
         branch: branch.to_owned(),
         subdir: subdir.to_owned(),
         dirty: false,

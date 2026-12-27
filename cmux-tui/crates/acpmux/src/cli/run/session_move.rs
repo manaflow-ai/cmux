@@ -1390,7 +1390,7 @@ if [ -n "$at" ]; then
     git -C "$dir" fetch -q origin "$ref" || exit 1
     git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1
   fi
-elif command -v wt >/dev/null 2>&1; then
+elif command -v wt >/dev/null 2>&1 && [ "${theirs:-}" != old ]; then
   out=$(wt new "$repo" "$branch") || exit 1
   dir=$(printf '%s\n' "$out" | tail -n 1)
 else
@@ -1398,10 +1398,12 @@ else
   base="$HOME/Projects/checkouts/$(printf '%s' "$repo" | tr / -)"
   mkdir -p -- "$base" || exit 1
   dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
-  git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
+  git clone -q ${theirs:+--no-checkout} --branch "$branch" -- "$url" "$dir" || exit 1
 fi
+if [ -n "${theirs:-}" ]; then
+  their_files || exit 1
 # Its submodules, as the chat had them: a fresh worktree or clone leaves them empty.
-if [ -f "$dir/.gitmodules" ]; then
+elif [ -f "$dir/.gitmodules" ]; then
   git -C "$dir" submodule update --init --recursive -q >/dev/null 2>&1 \
     || echo "acpmux move: its submodules were not checked out: run git submodule update --init there" >&2
 fi
@@ -1412,6 +1414,57 @@ fi
 top=$(cd -- "$dir" && pwd -P) && at=$(cd -- "$dir/$sub" && pwd -P) || exit 1
 # The checkout's own link may lead the subfolder anywhere on this machine.
 case "$at/" in "$top"/*) printf '%s\n' "$at";; *) echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5;; esac"#;
+
+/// A folder `script` for a branch that another machine named (a hub move). It starts no program
+/// that the person's settings name by a path in the checkout (`quiet::from_origin`: filters too),
+/// and asks no server that the branch's own files name ([`THEIRS`]).
+fn from_hub(script: &str) -> String {
+    quiet::from_origin(&format!("{THEIRS}{script}"))
+}
+
+/// `theirs` is `old` when this machine's git (before 2.31) takes no settings from the
+/// environment: `wt`, which starts a git of its own, is not used then.
+///
+/// `their_files` writes the files of a checkout that has none (a clone), or that has its Git LFS
+/// files as pointers (`wt`). Only git writes: git-lfs before 3.7.1 follows links when it writes by
+/// itself (`git lfs pull`, CVE-2025-26625). git-lfs reads its server from `.lfsconfig`, so the
+/// commit is asked for one before the first file is there. A Mac's disk also takes letters that
+/// are not ASCII for that name, so a name with such letters and no others than its own counts.
+const THEIRS: &str = r#"theirs=1
+set -- core.hooksPath=/dev/null core.fsmonitor=false submodule.recurse=false fetch.recurseSubmodules=false
+git() {
+  command git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -c submodule.recurse=false -c fetch.recurseSubmodules=false "$@"
+}
+n=${GIT_CONFIG_COUNT:-0}
+for setting in "$@"; do
+  export "GIT_CONFIG_KEY_$n=${setting%%=*}" "GIT_CONFIG_VALUE_$n=${setting#*=}"
+  n=$((n + 1)); export GIT_CONFIG_COUNT=$n
+done
+[ "$(command git config core.hooksPath)" = /dev/null ] || theirs=old
+pointers=${GIT_LFS_SKIP_SMUDGE:-}
+export GIT_LFS_SKIP_SMUDGE=1
+their_files() {
+  if [ -n "$(git -C "$dir" ls-tree HEAD -- .gitmodules)" ]; then
+    echo "acpmux move: its submodules were not fetched: run git submodule update --init there, if you know them" >&2
+  fi
+  if git -C "$dir" config --get-regexp '^filter[.]lfs[.](smudge|process)$' >/dev/null && [ "$pointers" != 1 ]; then
+    if git -C "$dir" -c core.quotePath=true ls-tree --name-only HEAD | sed 's/\\[0-7][0-7][0-7]//g' \
+      | LC_ALL=C grep -qixE '[.]lfsconfig|"[lfsconig]*[.][.lfsconig]*"'; then
+      echo "acpmux move: its Git LFS files stay pointers, since its .lfsconfig names a server. If you know it, run git lfs pull there, with git-lfs 3.7.1 or later" >&2
+    elif [ -z "$(git -C "$dir" ls-files | head -n 1)" ] \
+      || [ -n "$(git -C "$dir" ls-files -- ':(attr:filter=lfs)' | head -n 1)" ]; then
+      # git writes a file again only when it does not know it.
+      unset GIT_LFS_SKIP_SMUDGE
+      git -C "$dir" read-tree --empty && git -C "$dir" reset -q --hard && return
+      export GIT_LFS_SKIP_SMUDGE=1
+      echo "acpmux move: its Git LFS files stay pointers, since they could not be fetched: run git lfs pull there, with git-lfs 3.7.1 or later" >&2
+      git -C "$dir" read-tree --empty
+    fi
+  fi
+  [ -n "$(git -C "$dir" ls-files | head -n 1)" ] || git -C "$dir" reset -q --hard
+}
+"#;
 
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
@@ -1458,7 +1511,7 @@ fn prepare_folder_with(
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
 /// over ssh makes it there, and returns its path. Another machine named its branch.
 pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
-    prepare_folder_here_as(folder, quiet::from_origin)
+    prepare_folder_here_as(folder, from_hub)
 }
 
 fn prepare_folder_here_as(folder: &Folder, guard: fn(&str) -> String) -> Result<String> {
@@ -1900,6 +1953,9 @@ fn sum_tree_sizes(listing: &[u8]) -> u64 {
         .sum()
 }
 
+#[cfg(test)]
+#[path = "session_move_origin_tests.rs"]
+mod origin_tests;
 #[cfg(test)]
 #[path = "session_move_tests.rs"]
 mod tests;
