@@ -74,17 +74,15 @@ public struct AgentPaneHeaderState: Equatable, Sendable {
 
     /// `pullRequest` and `workspace` are always there, `null` when there is none, so the page drops what it kept.
     var json: CmuxNextSettings.JSONValue {
-        var out: [String: CmuxNextSettings.JSONValue] = [
-            "pinned": .bool(pinned), "sideTabs": .bool(sideTabs),
-            "lit": .array(lit.map(CmuxNextSettings.JSONValue.string)), "floatingChat": .bool(floatingChat),
-            "inspector": .bool(sessionInfo), "headerControls": .string(headerControls.rawValue),
-            "headerMotion": .string(headerMotion.rawValue), "headerIcons": .string(headerIcons.rawValue),
-            "topRightLayout": .string(topRightLayout.rawValue),
-            "version": CmuxNextSettings.JSONValue(version),
-            "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
-            "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
-            "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
-        ]
+        var out: [String: CmuxNextSettings.JSONValue] =
+            ["pinned": .bool(pinned), "sideTabs": .bool(sideTabs), "lit": .array(lit.map(CmuxNextSettings.JSONValue.string)), "floatingChat": .bool(floatingChat),
+             "inspector": .bool(sessionInfo), "headerControls": .string(headerControls.rawValue),
+             "headerMotion": .string(headerMotion.rawValue), "headerIcons": .string(headerIcons.rawValue),
+             "topRightLayout": .string(topRightLayout.rawValue),
+             "version": CmuxNextSettings.JSONValue(version),
+             "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
+             "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
+             "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
         if let moveTargets { out["moveTargets"] = .array(moveTargets.map(\.json)) }
         return .object(out)
     }
