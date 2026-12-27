@@ -12,6 +12,7 @@
 // Then the page runs on the daemon's real conversations. A dropped connection reconnects with capped backoff and the same
 // credential; each connection gets a fresh store (spec transports.md "Reconnect").
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { DaemonSocket, type DaemonAuth } from "../shared/daemonSocket";
 import type { Strings } from "../shared/i18n";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
@@ -282,7 +283,7 @@ function DaemonGateConnection({
       previous: previous.kind === "ready" ? previous : previous.kind === "connecting" ? previous.previous : undefined,
     }));
     const step = live.current.attempt++;
-    const max = document.visibilityState === "visible" ? SHOWN_BACKOFF_MAX_MS : BACKOFF_MAX_MS;
+    const max = !isPageHidden(document) ? SHOWN_BACKOFF_MAX_MS : BACKOFF_MAX_MS;
     const delay = Math.min(max, BACKOFF_MIN_MS * 2 ** step) * (0.5 + Math.random() / 2);
     clearTimeout(live.current.timer);
     live.current.timer = setTimeout(resume, delay);
