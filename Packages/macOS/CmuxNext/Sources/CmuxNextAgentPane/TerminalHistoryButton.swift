@@ -9,6 +9,7 @@ package final class TerminalHistoryButton: NSButton {
     private let open: () -> Void
     private var metadata: Task<Void, Never>?
     private var fullTitle = String(localized: "terminalHistory.open", defaultValue: "Earlier history — open as chat", bundle: .localizedModule)
+    private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
 
     package init(source: TerminalHistorySource, environment: AcpmuxEnvironment?, open: @escaping () -> Void) {
         self.source = source
@@ -54,8 +55,15 @@ package final class TerminalHistoryButton: NSButton {
         let inset = Metrics.space2
         let room = max(0, host.width - trailing - 2 * inset)
         // In a narrow split use the same action's glyph and accessibility label.
-        let label = (fullTitle as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)])
-        let compact = room < label.width + 40
+        let currentFont = font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let labelWidth: CGFloat
+        if let cached = cachedTitleWidth, cached.title == fullTitle, cached.font == currentFont {
+            labelWidth = cached.width
+        } else {
+            labelWidth = (fullTitle as NSString).size(withAttributes: [.font: currentFont]).width
+            cachedTitleWidth = (fullTitle, currentFont, labelWidth)
+        }
+        let compact = room < labelWidth + 40
         if (imagePosition == .imageOnly) != compact { imagePosition = compact ? .imageOnly : .imageLeading }
         if title != fullTitle { title = fullTitle }
         let size = intrinsicContentSize

@@ -93,6 +93,15 @@ final class WhichKeyView: NSView {
     private var columnWidth: CGFloat = 0
     /// Longest a title draws before it truncates.
     private static let maxTitleWidth: CGFloat = 280
+    private static let maxCachedTextSizes = 256
+    private struct TextMeasureKey: Hashable {
+        let text: String
+        let font: NSFont
+    }
+    private var cachedTextSizes: [TextMeasureKey: NSSize] = [:]
+    var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
+        (text as NSString).size(withAttributes: [.font: font])
+    }
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -118,8 +127,17 @@ final class WhichKeyView: NSView {
     }
     private var lineHeight: CGFloat { max(capHeight, ceil(Typography.body.ascender - Typography.body.descender)) }
 
+    private func measuredSize(_ text: String, _ font: NSFont) -> NSSize {
+        let key = TextMeasureKey(text: text, font: font)
+        if let cached = cachedTextSizes[key] { return cached }
+        let size = measureTextSize(text, font)
+        if cachedTextSizes.count >= Self.maxCachedTextSizes { cachedTextSizes.removeAll(keepingCapacity: true) }
+        cachedTextSizes[key] = size
+        return size
+    }
+
     private func width(_ text: String, _ font: NSFont) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        ceil(measuredSize(text, font).width)
     }
 
     private func capWidth(_ cap: String) -> CGFloat {
@@ -146,9 +164,10 @@ final class WhichKeyView: NSView {
             var x = inset
             for cap in prefixCaps { x += drawCap(cap, at: NSPoint(x: x, y: inset), fill: fill, color: primary) + Metrics.space1 }
             let hint = WhichKeyStrings.cancelHint
+            let hintWidth = width(hint, Typography.caption)
             drawText(hint, font: Typography.caption, color: dimmed,
-                     in: NSRect(x: bounds.maxX - inset - width(hint, Typography.caption), y: inset,
-                                width: width(hint, Typography.caption), height: lineHeight))
+                     in: NSRect(x: bounds.maxX - inset - hintWidth, y: inset,
+                                width: hintWidth, height: lineHeight))
             let top = inset + lineHeight + Metrics.space3
             for (index, row) in rows.enumerated() {
                 let column = CGFloat(index / rowsPerColumn), line = CGFloat(index % rowsPerColumn)
@@ -165,14 +184,14 @@ final class WhichKeyView: NSView {
     /// One rounded keycap at the top left of a line, in colors `draw`
     /// read in the theme scope; returns its width.
     private func drawCap(_ cap: String, at origin: NSPoint, fill: NSColor, color: NSColor) -> CGFloat {
-        let size = NSSize(width: capWidth(cap), height: capHeight)
+        let shortcutFont = Typography.shortcut
+        let textSize = measuredSize(cap, shortcutFont)
+        let size = NSSize(width: max(capHeight, ceil(textSize.width) + Metrics.space2 * 2), height: capHeight)
         let rect = NSRect(origin: NSPoint(x: origin.x, y: origin.y + (lineHeight - size.height) / 2), size: size)
         fill.setFill()
         NSBezierPath(roundedRect: rect, xRadius: Metrics.itemCornerRadius, yRadius: Metrics.itemCornerRadius).fill()
-        let attributes: [NSAttributedString.Key: Any] = [.font: Typography.shortcut, .foregroundColor: color]
-        let text = cap as NSString
-        let textSize = text.size(withAttributes: attributes)
-        text.draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2), withAttributes: attributes)
+        let attributes: [NSAttributedString.Key: Any] = [.font: shortcutFont, .foregroundColor: color]
+        (cap as NSString).draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2), withAttributes: attributes)
         return size.width
     }
 

@@ -28,21 +28,30 @@ final class DensityOverlayButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private static let centeredStyle: NSParagraphStyle = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        return paragraph
+    }()
+    private var cachedIntrinsicSize: (font: NSFont, size: NSSize)?
+
     override var isHighlighted: Bool { didSet { applyFill() } }
 
     override var intrinsicContentSize: NSSize {
-        let size = (label as NSString).size(withAttributes: [.font: Typography.body])
-        return NSSize(width: ceil(size.width) + 2 * Metrics.space4, height: ceil(size.height) + 2 * Metrics.space2)
+        let font = Typography.body
+        if let cached = cachedIntrinsicSize, cached.font == font { return cached.size }
+        let size = (label as NSString).size(withAttributes: [.font: font])
+        let result = NSSize(width: ceil(size.width) + 2 * Metrics.space4, height: ceil(size.height) + 2 * Metrics.space2)
+        cachedIntrinsicSize = (font, result)
+        return result
     }
 
     /// Applies the fill, corner and title for the current tokens, metrics and press state.
     func refresh() {
         layer?.cornerRadius = Metrics.buttonCornerRadius
         applyFill()
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
         attributedTitle = NSAttributedString(string: label, attributes: [
-            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor, .paragraphStyle: paragraph,
+            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor, .paragraphStyle: Self.centeredStyle,
         ])
         invalidateIntrinsicContentSize()
     }
