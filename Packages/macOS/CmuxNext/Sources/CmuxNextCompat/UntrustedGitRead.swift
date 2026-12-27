@@ -22,11 +22,11 @@ public nonisolated struct UntrustedGitRead: Sendable {
         "-c", "safe.bareRepository=explicit",
     ]
 
-    /// The arguments that list the settings naming filter drivers, for ``environment(_:blanking:)``.
+    /// The arguments that list the settings naming filter drivers and hooks, for ``environment(_:blanking:)``.
     /// git exits 1 when there are none.
     public static func filterListing(in folder: String) -> [String] {
         ["-C", folder] + settings
-            + ["config", "--null", "--name-only", "--get-regexp", #"^filter\..*\.(clean|smudge|process|required)$"#]
+            + ["config", "--null", "--name-only", "--get-regexp", #"^(filter\..*\.(clean|smudge|process|required)|hook\..*\..*)$"#]
     }
 
     /// Whether `command` reads the folder's files, so its run needs the filter drivers blanked.
@@ -48,15 +48,19 @@ public nonisolated struct UntrustedGitRead: Sendable {
     }
 
     /// `base` for a confined run, with each filter driver that `listing` (the output of
-    /// ``filterListing(in:)``) names blanked. nil when a name is not ASCII: `Process` rewrites
+    /// ``filterListing(in:)``) names blanked, and each hook it names turned off (git 2.54 and later
+    /// start `hook.<name>.command`, and `core.hooksPath` does not reach that). nil when a name is not ASCII: `Process` rewrites
     /// accented letters in what it hands over, which would blank some other name and leave this
     /// one, so the read must not run.
     public static func environment(_ base: [String: String], blanking listing: String = "") -> [String: String]? {
         guard listing.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
-        let drivers = Set(listing.split(separator: "\0").compactMap { key -> Substring? in
-            guard key.hasPrefix("filter."), let dot = key.lastIndex(of: ".") else { return nil }
-            return key[..<dot].dropFirst("filter.".count)
-        })
+        func names(_ section: String) -> [Substring] {
+            Set(listing.split(separator: "\0").compactMap { key -> Substring? in
+                guard key.hasPrefix(section), let dot = key.lastIndex(of: "."), dot >= key.index(key.startIndex, offsetBy: section.count)
+                else { return nil }
+                return key[..<dot].dropFirst(section.count)
+            }).sorted()
+        }
         // An inherited GIT_DIR, GIT_EXTERNAL_DIFF or GIT_CONFIG_* would undo the settings here.
         var environment = base.filter { !$0.key.hasPrefix("GIT_") }
         environment["GIT_OPTIONAL_LOCKS"] = "0"
@@ -65,9 +69,9 @@ public nonisolated struct UntrustedGitRead: Sendable {
         environment["GIT_ALLOW_PROTOCOL"] = ""
         environment["LC_ALL"] = "C"
         // Pairs and not `-c`, which ends the key at the first `=`: a driver may be named `a=b`.
-        let blanks = drivers.sorted().flatMap { driver in
+        let blanks = names("filter.").flatMap { driver in
             [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")].map { ("filter.\(driver).\($0.0)", $0.1) }
-        }
+        } + names("hook.").map { ("hook.\($0).enabled", "false") }
         environment["GIT_CONFIG_COUNT"] = String(blanks.count)
         for (index, blank) in blanks.enumerated() {
             environment["GIT_CONFIG_KEY_\(index)"] = blank.0
