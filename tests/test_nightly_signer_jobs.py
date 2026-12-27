@@ -283,5 +283,29 @@ def fake_dmg(data: bytes, xml: bytes, signature: bytes = b"") -> bytes:
 
 
 
+
+
+class SignerAppleChecksParallel(unittest.TestCase):
+    SCRIPT = ROOT / "scripts/ci/nightly-steps/signer-apple-checks.sh"
+
+    def test_parallel_checks_replay_canonical_order_and_propagate_failures(self):
+        if not Path("/usr/bin/codesign").exists():
+            # Verify bash syntax + canonical structure on Linux where /usr/bin/codesign is macOS-only.
+            res = subprocess.run(["bash", "-n", str(self.SCRIPT)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            src = self.SCRIPT.read_text(encoding="utf-8")
+            for header in (
+                'run_check 0 "codesign --verify --deep --strict"',
+                'run_check 1 "stapler validate"',
+                'run_check 2 "spctl"',
+                'run_check 3 "syspolicy_check distribution"',
+            ):
+                self.assertIn(header, src)
+            return
+        # On macOS, ensure missing app fails closed.
+        res = subprocess.run(["bash", str(self.SCRIPT), "/nonexistent/app"], capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

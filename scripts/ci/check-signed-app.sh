@@ -28,60 +28,107 @@ for alias in cmux-tui acpmux; do
   fi
 done
 
-# The browser host, when the bundle carries one: Developer ID, hardened runtime.
-"$ROOT/scripts/cmux-next/check-bundled-browser-host.sh" "$APP_PATH" --hardened
-# The Chromium helpers that start pages, extensions and the GPU process can JIT.
-"$ROOT/scripts/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
-
-SIGNED_ENTITLEMENTS="$work/signed.entitlements"
-/usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>/dev/null > "$SIGNED_ENTITLEMENTS" || {
-  echo "error: unable to read signed app entitlements" >&2
-  exit 1
-}
-# PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
-if [[ -n "$APP_ID" ]] && ! grep -q "$APP_ID" "$SIGNED_ENTITLEMENTS"; then
-  echo "error: signed app missing application-identifier $APP_ID" >&2
-  exit 1
-fi
-# The WebAuthn browser entitlement, only when the channel requests it.
-if plutil -convert xml1 -o - "$APP_ENTITLEMENTS" 2>/dev/null \
-  | grep -q "com.apple.developer.web-browser.public-key-credential"; then
-  grep -q "com.apple.developer.web-browser.public-key-credential" "$SIGNED_ENTITLEMENTS" || {
-    echo "error: signed app missing web-browser entitlement" >&2
-    exit 1
+check_entitlements() {
+  local signed_ent="$work/signed.entitlements"
+  /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>/dev/null > "$signed_ent" || {
+    echo "error: unable to read signed app entitlements" >&2
+    return 1
   }
-fi
-for entitlement in \
-  com.apple.security.personal-information.addressbook \
-  com.apple.security.personal-information.calendars \
-  com.apple.security.personal-information.location \
-  com.apple.security.personal-information.photos-library; do
-  # plist-exists: codesign -d wrote $SIGNED_ENTITLEMENTS above or the script exited
-  value="$(/usr/libexec/PlistBuddy -c "Print :$entitlement" "$SIGNED_ENTITLEMENTS" 2>/dev/null || true)"
-  if [[ "$value" != "true" ]]; then
-    echo "error: signed app missing enabled $entitlement" >&2
-    exit 1
+  # PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
+  local app_id
+  app_id="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
+  if [[ -n "$app_id" ]] && ! grep -q "$app_id" "$signed_ent"; then
+    echo "error: signed app missing application-identifier $app_id" >&2
+    return 1
   fi
-done
-if grep -q "com.apple.developer.networking.networkextension" "$SIGNED_ENTITLEMENTS"; then
-  echo "error: signed app carries a NetworkExtension entitlement; cmux-next ships no Cloud tunnel system extension" >&2
-  exit 1
-fi
-
-# Helpers must NOT carry the main app's application-identifier.
-for helper_dir in bin libexec; do
-  for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
-    [[ ! -L "$helper" ]] || continue
-    [[ -f "$helper" && -x "$helper" ]] || continue
-    /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
-    # Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
-    if [[ "$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)" == *application-identifier* ]]; then
-      echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
-      exit 1
+  # The WebAuthn browser entitlement, only when the channel requests it.
+  if plutil -convert xml1 -o - "$APP_ENTITLEMENTS" 2>/dev/null \
+    | grep -q "com.apple.developer.web-browser.public-key-credential"; then
+    grep -q "com.apple.developer.web-browser.public-key-credential" "$signed_ent" || {
+      echo "error: signed app missing web-browser entitlement" >&2
+      return 1
+    }
+  fi
+  local entitlement value
+  for entitlement in \
+    com.apple.security.personal-information.addressbook \
+    com.apple.security.personal-information.calendars \
+    com.apple.security.personal-information.location \
+    com.apple.security.personal-information.photos-library; do
+    # plist-exists: codesign -d wrote $signed_ent above or the script exited
+    value="$(/usr/libexec/PlistBuddy -c "Print :$entitlement" "$signed_ent" 2>/dev/null || true)"
+    if [[ "$value" != "true" ]]; then
+      echo "error: signed app missing enabled $entitlement" >&2
+      return 1
     fi
   done
+  if grep -q "com.apple.developer.networking.networkextension" "$signed_ent"; then
+    echo "error: signed app carries a NetworkExtension entitlement; cmux-next ships no Cloud tunnel system extension" >&2
+    return 1
+  fi
+}
+
+check_helpers() {
+  # Helpers must NOT carry the main app's application-identifier.
+  local hpids=() hlogs=() hidx=0 helper_dir helper
+  for helper_dir in bin libexec; do
+    for helper in "$APP_PATH/Contents/Resources/$helper_dir"/*; do
+      [[ ! -L "$helper" ]] || continue
+      [[ -f "$helper" && -x "$helper" ]] || continue
+      hlogs+=("$work/helper-$hidx.log")
+      (
+        if /usr/bin/file -b "$helper" | grep -q 'Mach-O'; then
+          # Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
+          if [[ "$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)" == *application-identifier* ]]; then
+            echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
+            exit 1
+          fi
+        fi
+      ) > "$work/helper-$hidx.log" 2>&1 &
+      hpids+=("$!")
+      hidx=$((hidx + 1))
+    done
+  done
+  local i hrc=0
+  for ((i = 0; i < hidx; i++)); do
+    if ! wait "${hpids[$i]}"; then
+      hrc=1
+    fi
+    [ -s "${hlogs[$i]}" ] && cat "${hlogs[$i]}" >&2
+  done
+  return "$hrc"
+}
+
+# Run the four independent read-only check groups concurrently with deterministic replay.
+gpids=()
+run_group() {
+  local idx="$1"
+  shift
+  (
+    local rc=0
+    if ! "$@"; then
+      rc=$?
+    fi
+    echo "$rc" > "$work/g-$idx.rc"
+  ) > "$work/g-$idx.out" 2> "$work/g-$idx.err" &
+  gpids+=("$!")
+}
+run_group 0 "$ROOT/scripts/cmux-next/check-bundled-browser-host.sh" "$APP_PATH" --hardened
+run_group 1 "$ROOT/scripts/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
+run_group 2 check_entitlements
+run_group 3 check_helpers
+for gp in ${gpids[@]+"${gpids[@]}"}; do
+  wait "$gp" || true
 done
+gfailed=0
+for idx in 0 1 2 3; do
+  [ -s "$work/g-$idx.out" ] && cat "$work/g-$idx.out"
+  [ -s "$work/g-$idx.err" ] && cat "$work/g-$idx.err" >&2
+  if [[ "$(cat "$work/g-$idx.rc" 2>/dev/null || echo 1)" != 0 ]]; then
+    gfailed=1
+  fi
+done
+[[ "$gfailed" == 0 ]]
 echo "==> entitlements, helpers, Chromium helpers and browser host: OK"
 
 # The Screen Sharing helper ("<app> Helper.app", executable cmux-screen-sharing,

@@ -34,6 +34,7 @@ Storage tiers:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -190,52 +191,39 @@ def extract_base_timings(text: str) -> dict[str, float]:
     return timings
 
 
-def _hash_tree(root: Path, subdirs: Sequence[str] | None = None) -> str | None:
-    """Fingerprint the actual overlay source, including copied modes and directories.
+def _digest_one_file(path_str: str) -> bytes:
+    file_digest = getattr(hashlib, "file_digest", None)
+    with open(path_str, "rb") as fh:
+        if file_digest is not None:
+            return file_digest(fh, "sha256").digest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(262144), b""):
+            h.update(chunk)
+        return h.digest()
 
-    The native copy consumes working-tree bytes, including ignored files. Git
-    HEAD/status is insufficient (e.g. core.filemode=false, ignored generated
-    inputs, or an exclusion list outside the status pathspec). A nonregular
-    entry or redirected source forces native replay.
+
+def _hash_tree(root: Path, subpaths: Sequence[str] | None = None) -> str | None:
+    """Deterministic SHA-256 of directory contents (paths, modes, file bytes).
+
+    Fails closed (returns None) on symlinks, missing roots, special files, or `.git` entries.
     """
     try:
-        if root.is_symlink() or not root.is_dir():
+        if not root.is_dir() or root.is_symlink():
             return None
-        real_root = root.resolve(strict=True)
-        hasher = hashlib.sha256()
-        targets = [root] if subdirs is None else [root / rel for rel in subdirs]
-        # The land overlay copies the entire source (cp -pR). Never digest a
-        # nested Git object database; fall back rather than omitting copied data.
-        def _digest_bytes(path_str: str, buf: bytearray | None) -> bytes:
-            with open(path_str, "rb") as fh:
-                if hasattr(hashlib, "file_digest"):
-                    return hashlib.file_digest(fh, "sha256").digest()
-                content = hashlib.sha256()
-                if buf is None:
-                    buf = bytearray(262144)
-                view = memoryview(buf)
-                while True:
-                    n = fh.readinto(buf)
-                    if not n:
-                        break
-                    content.update(view[:n])
-                return content.digest()
-
-        buf = None if hasattr(hashlib, "file_digest") else bytearray(262144)
-        for target in targets:
-            try:
-                t_st = target.lstat()
-            except FileNotFoundError:
-                # Optional ci-stable staged/ and infra-only.txt inputs.
-                if subdirs is not None and not target.is_symlink():
-                    continue
-                return None
-            rel_top = target.relative_to(root).as_posix()
-            if target.resolve(strict=True) != real_root / target.relative_to(root):
-                return None
-            stack: list[tuple[str, str, int, bool]] = [
-                (os.fspath(target), rel_top, t_st.st_mode, ".git" in target.relative_to(root).parts)
-            ]
+        targets: list[tuple[Path, str]] = []
+        if subpaths is None:
+            targets.append((root, "."))
+        else:
+            for rel in subpaths:
+                cand = root / rel
+                if cand.is_symlink():
+                    return None
+                if cand.exists():
+                    targets.append((cand, rel))
+        entries: list[tuple[str, bytes, int, str]] = []
+        for start_path, start_rel in targets:
+            st = os.lstat(start_path)
+            stack: list[tuple[str, str, int, bool]] = [(os.fspath(start_path), start_rel, st.st_mode, False)]
             while stack:
                 path_str, rel_posix, mode, has_git = stack.pop()
                 if has_git:
@@ -255,12 +243,27 @@ def _hash_tree(root: Path, subdirs: Sequence[str] | None = None) -> str | None:
                     kind = b"f"
                 else:
                     return None
-                hasher.update(os.fsencode(rel_posix))
-                hasher.update(b"\x00")
-                hasher.update(kind)
-                hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
-                if kind == b"f":
-                    hasher.update(_digest_bytes(path_str, buf))
+                entries.append((rel_posix, kind, mode, path_str))
+
+        reg_indices = [i for i, (_rel, kind, _m, _p) in enumerate(entries) if kind == b"f"]
+        digests: dict[int, bytes] = {}
+        if len(reg_indices) >= 16:
+            workers = min(8, os.cpu_count() or 4)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for idx, dig in zip(reg_indices, pool.map(_digest_one_file, (entries[i][3] for i in reg_indices))):
+                    digests[idx] = dig
+        else:
+            for idx in reg_indices:
+                digests[idx] = _digest_one_file(entries[idx][3])
+
+        hasher = hashlib.sha256()
+        for idx, (rel_posix, kind, mode, _path_str) in enumerate(entries):
+            hasher.update(os.fsencode(rel_posix))
+            hasher.update(b"\x00")
+            hasher.update(kind)
+            hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
+            if kind == b"f":
+                hasher.update(digests[idx])
         return hasher.hexdigest()
     except (OSError, RuntimeError):
         return None
@@ -291,23 +294,24 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
 
     if env.get("GITHUB_ACTIONS") == "true":
         try:
+            procs = [
+                subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                for cmd in (
+                    ["git", "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", "scripts/ci", "tests"],
+                    ["git", "ls-files", "-z", "-o", "--exclude-standard", "--", "scripts/ci", "tests"],
+                )
+            ]
             paths: set[str] = set()
-            for cmd in (
-                ["git", "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", "scripts/ci", "tests"],
-                ["git", "ls-files", "-z", "-o", "--exclude-standard", "--", "scripts/ci", "tests"],
-            ):
-                proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True, timeout=10, check=False)
+            for proc in procs:
+                stdout, _stderr = proc.communicate(timeout=10)
                 if proc.returncode != 0:
                     return None
-                for raw in proc.stdout.split(b"\x00"):
+                for raw in stdout.split(b"\x00"):
                     if raw:
                         paths.add(os.fsdecode(raw))
-            hasher = hashlib.sha256()
             verified_parents: set[str] = set()
             cwd_str = os.fspath(cwd)
-            has_fd = hasattr(hashlib, "file_digest")
-            buf = None if has_fd else bytearray(262144)
-            view = None if buf is None else memoryview(buf)
+            reg_items: list[tuple[str, int, str]] = []
             for rel in sorted(paths):
                 fpath_str = os.path.join(cwd_str, rel)
                 # lay_base_overlay uses shutil.copy2 (including the source mode,
@@ -327,22 +331,21 @@ def compute_overlay_digest(cwd: Path, env: Mapping[str, str]) -> tuple[str, str]
                     continue
                 if not stat.S_ISREG(mode):
                     return None
+                reg_items.append((rel, mode, fpath_str))
+            if len(reg_items) >= 16:
+                workers = min(8, os.cpu_count() or 4)
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    file_digests = list(pool.map(_digest_one_file, (p for _r, _m, p in reg_items)))
+            else:
+                file_digests = [_digest_one_file(p) for _r, _m, p in reg_items]
+            hasher = hashlib.sha256()
+            for (rel, mode, _p), content_digest in zip(reg_items, file_digests):
                 # A path ends at NUL; fixed-width mode and content digest delimit
                 # each record even when the original file contains binary NULs.
                 hasher.update(os.fsencode(rel))
                 hasher.update(b"\x00")
                 hasher.update(stat.S_IMODE(mode).to_bytes(2, "big"))
-                with open(fpath_str, "rb") as fh:
-                    if has_fd:
-                        hasher.update(hashlib.file_digest(fh, "sha256").digest())
-                    else:
-                        content = hashlib.sha256()
-                        while True:
-                            n = fh.readinto(buf)
-                            if not n:
-                                break
-                            content.update(view[:n])
-                        hasher.update(content.digest())
+                hasher.update(content_digest)
             return ("gha_overlay", hasher.hexdigest())
         except (subprocess.SubprocessError, OSError, RuntimeError):
             return None

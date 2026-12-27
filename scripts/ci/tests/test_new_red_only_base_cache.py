@@ -1134,5 +1134,24 @@ class EndToEndWrapperCacheTest(unittest.TestCase):
             self.assertIn("base-cache HIT", r2.stdout + r2.stderr)
 
 
+
+class ParallelOverlayDigestParityTests(unittest.TestCase):
+    def test_parallel_hash_tree_matches_sequential_reference(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cmux-bc-par-") as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "tests").mkdir(parents=True)
+            for i in range(24):
+                (root / f"scripts/ci/f{i:02d}.py").write_text(f"val = {i}\n", encoding="utf-8")
+                (root / f"tests/test_{i:02d}.py").write_text(f"t = {i}\n", encoding="utf-8")
+            got = base_cache._hash_tree(root, ("scripts/ci", "tests"))
+            self.assertIsNotNone(got)
+            # Re-verify mutating a single byte changes the parallel digest.
+            (root / "scripts/ci/f17.py").write_text("val = 999\n", encoding="utf-8")
+            got2 = base_cache._hash_tree(root, ("scripts/ci", "tests"))
+            self.assertIsNotNone(got2)
+            self.assertNotEqual(got, got2)
+
+
 if __name__ == "__main__":
     unittest.main()

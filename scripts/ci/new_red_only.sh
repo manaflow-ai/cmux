@@ -248,26 +248,32 @@ lay_base_overlay() {
   elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     local laid=0
     laid="$(python3 -I -c '
+from concurrent.futures import ThreadPoolExecutor
 import os, shutil, subprocess, sys
 tree = sys.argv[1]
+procs = [
+    subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    for cmd in (
+        ["git", "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", "scripts/ci", "tests"],
+        ["git", "ls-files", "-z", "-o", "--exclude-standard", "--", "scripts/ci", "tests"],
+    )
+]
 paths = set()
-for cmd in (
-    ["git", "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", "scripts/ci", "tests"],
-    ["git", "ls-files", "-z", "-o", "--exclude-standard", "--", "scripts/ci", "tests"],
-):
-    out = subprocess.run(cmd, capture_output=True, check=False).stdout
+for proc in procs:
+    out, _ = proc.communicate()
     for raw in out.split(bytes([0])):
         if raw:
             paths.add(os.fsdecode(raw))
-laid = 0
-for p in sorted(paths):
-    if not os.path.isfile(p):
-        continue
-    dst = os.path.join(tree, p)
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.copy2(p, dst)
-    laid += 1
-print(laid)
+to_copy = [p for p in sorted(paths) if os.path.isfile(p)]
+for parent in sorted({os.path.dirname(os.path.join(tree, p)) for p in to_copy}):
+    os.makedirs(parent, exist_ok=True)
+if len(to_copy) >= 16:
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        list(pool.map(lambda p: shutil.copy2(p, os.path.join(tree, p)), to_copy))
+else:
+    for p in to_copy:
+        shutil.copy2(p, os.path.join(tree, p))
+print(len(to_copy))
 ' "$target")"
     if (( laid > 0 )); then
       local msg="laid the head's cmux-infra overlay ($laid file(s) under scripts/ci and tests) on the base"

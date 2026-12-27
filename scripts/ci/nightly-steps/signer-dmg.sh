@@ -14,6 +14,10 @@ else
 fi
 bash "$TOOLS/scripts/ci/release-signer/notarize-dmg.sh" "$NIGHTLY_DMG_RELEASE" 2>&1 | tee notary-dmg.log
 id="$(grep -oiE 'submission id:? *[0-9a-f-]{36}' notary-dmg.log | grep -oE '[0-9a-f-]{36}' | head -n 1 || true)"
-cp "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
+if [[ "$(uname -s)" == Darwin ]]; then
+  cp -c "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE" 2>/dev/null || cp "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
+else
+  cp "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
+fi
 echo "submission_id=$id" >> "$GITHUB_OUTPUT"
 echo "DMG notarization: Accepted, submission $id" >> "$GITHUB_STEP_SUMMARY"
