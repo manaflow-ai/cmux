@@ -16,6 +16,7 @@
 // empty card (Lawrence, 2026-12-04: "can we handle videos better"). `never` shows its link only,
 // `always` loads every site at once. The host fetches it under its network rules and plays a
 // checked copy.
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
@@ -422,7 +423,7 @@ function useMediaPreviewAllowed(): boolean {
   const [allowed, setAllowed] = useState(() => mediaPreviewAllowed());
   useEffect(() => {
     const root = document.documentElement;
-    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const query = getMediaQuery(REDUCED_MOTION_QUERY, window);
     const update = () => setAllowed(mediaPreviewAllowed(root));
     update();
     query?.addEventListener("change", update);
