@@ -67,6 +67,9 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     /// Who raised it (``Cause``); nil: the center asks its ``CmuxToastCenter/causeOfUntagged`` (the app reads the
     /// action run in progress: a run that is not the person's own is ``Cause/background``).
     public var cause: Cause?
+    /// The only word of something that went wrong (a chat that was not moved to Cloud): it offers no Don't Show
+    /// Again, and neither a kind hidden earlier nor one closed a moment ago keeps it away.
+    public var alwaysShown: Bool
 
     /// Who raised a toast. A ``background`` one (an agent, a script, the CLI, a daemon event, a launch) shows only
     /// with a real action (``hasRealAction``); without one it goes to the log and ``CmuxToastCenter/notices``,
@@ -86,9 +89,10 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     public init(id: String, kind: String? = nil, message: String, detail: String? = nil, action: Action? = nil,
                 secondaryAction: Action? = nil, duration: Duration = .seconds(6), tone: CmuxToastTone? = nil,
                 oneWindow: Bool = false, keepsDuration: Bool = false, style: CmuxToastStyle? = nil,
-                working: Bool = false, cause: Cause? = nil) {
+                working: Bool = false, cause: Cause? = nil, alwaysShown: Bool = false) {
         self.id = id
         self.cause = cause
+        self.alwaysShown = alwaysShown
         self.secondaryAction = secondaryAction
         self.tone = tone ?? (id == Self.refusalID ? .error : .neutral)
         self.style = style
@@ -108,7 +112,7 @@ extension CmuxToast {
     /// Details). An Undo, Retry or Replace is the person's way back or forward, and a toast that waits
     /// (``untilClosed``) or offers two choices asks for an answer; hiding either for good would take that away.
     public var offersNeverShow: Bool {
-        duration != Self.untilClosed && secondaryAction == nil && (action == nil || action?.revealsDetails == true)
+        !alwaysShown && duration != Self.untilClosed && secondaryAction == nil && (action == nil || action?.revealsDetails == true)
     }
 }
 

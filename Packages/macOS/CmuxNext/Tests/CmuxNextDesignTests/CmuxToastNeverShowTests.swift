@@ -89,6 +89,28 @@ struct CmuxToastNeverShowTests {
         #expect(center.toasts(in: window).count == 1)
     }
 
+    /// The only word of a failure shows each time: with its kind hidden by another notice, and right after the
+    /// person closed the same one.
+    @Test func theOnlyWordOfAFailureCannotBeSwitchedOff() {
+        let host = NeverShowRecordingHost()
+        let store = Self.store()
+        let center = CmuxToastCenter(host: host, neverShow: store)
+        let window = Self.window()
+        defer { window.closeAfterTest() }
+        store.hide("agentPane.feedback")
+        #expect(center.show(CmuxToast(id: "agentPane.feedback", message: "Copied"), in: window).isDismissed)
+
+        let failure = CmuxToast(id: "agentPane.feedback", message: "Could not move this chat", alwaysShown: true)
+        #expect(!failure.offersNeverShow)
+        #expect(CmuxToastView(toast: failure).neverShowButton == nil)
+        for _ in 0 ..< 2 {
+            let shown = center.show(failure, in: window)
+            #expect(!shown.isDismissed)
+            center.personClosed(serial: shown.serial)
+            #expect(shown.isDismissed)
+        }
+    }
+
     /// The toast draws Don't Show Again beside close only when it offers it.
     @Test func theButtonShowsOnlyWhereItApplies() throws {
         let notice = CmuxToastView(toast: CmuxToast(id: "density", message: "Compact"))

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { sessionMachineMoves } from "./machine/sessionMachineMoves";
 import {
+  cloudV2MoveNotice,
   cloudV2MoveOf,
   cloudV2MoveReason,
   cloudV2Mover,
@@ -45,16 +46,44 @@ test("off: no mover answers, and a pick or a Retry is the app's", async () => {
   expect(await cloudV2SetMode("c1", "cloud")).toBe(false);
 });
 
-test("a conflict reads as the bridge's words and its files, the first few by name and the rest as a count", () => {
-  expect(cloudV2MoveReason({ message: "The folder changed here.", files: ["a.txt", "src/b.ts"] })).toBe(
-    "The folder changed here: a.txt, src/b.ts",
+test("a failed move says why in a sentence, never in the bridge's words", () => {
+  const why = (code: string | undefined, kind: "move" | "bringBack" = "move", files?: string[]) =>
+    cloudV2MoveNotice({ kind, code, files });
+  expect(why("not_a_repo")).toBe("Could not move this chat. Its folder isn't a Git repository.");
+  expect(why("no_commits")).toBe("Could not move this chat. Its Git repository has no commits yet.");
+  expect(why("unmerged")).toBe(
+    "Could not move this chat. Its folder has an unfinished Git merge. Finish the merge, then try again.",
   );
-  const many = ["1", "2", "3", "4", "5", "6", "7", "8"];
-  expect(cloudV2MoveReason({ message: "The folder changed here:", files: many })).toBe(
-    "The folder changed here: 1, 2, 3, 4, 5 +3",
+  expect(why("busy")).toBe("Could not move this chat. It's still working. Try again when it's done.");
+  expect(why("too_big")).toBe("Could not move this chat. Its files are too big to move.");
+  expect(why("no_transcript")).toBe("Could not move this chat. Its messages weren't found on this computer.");
+  expect(why("http_502")).toBe("Could not move this chat. Cloud couldn't start it. Try again in a moment.");
+  // A chat that comes back is not started by Cloud, and a code with no sentence says only what happened.
+  expect(why("http_502", "bringBack")).toBe("Could not move this chat");
+  for (const code of ["git_failed", "http_401", "failed", "toString", undefined])
+    expect(why(code)).toBe("Could not move this chat");
+  // The row says the same reason under its own title, and none it has no sentence for.
+  const git = "git bundle failed: /Users/me/secret-project/.git: permission denied";
+  const row = (code: string) =>
+    cloudV2PlaceState(
+      undefined,
+      "c1",
+      undefined,
+      { kind: "move", state: "failed", startedMs: 1, code, message: git },
+      { lab: false },
+    )?.move?.reason;
+  expect(row("not_a_repo")).toBe("Its folder isn't a Git repository.");
+  expect(row("git_failed")).toBeUndefined();
+});
+
+test("a conflict names its files, the first few by name and the rest as a count", () => {
+  const why = (files?: string[]) => cloudV2MoveReason({ kind: "bringBack", code: "conflict", files });
+  expect(why(["a.txt", "src/b.ts"])).toBe("Its folder on this computer has changed: a.txt, src/b.ts");
+  expect(why(["1", "2", "3", "4", "5", "6", "7", "8"])).toBe(
+    "Its folder on this computer has changed: 1, 2, 3, 4, 5 +3",
   );
-  expect(cloudV2MoveReason({ message: "a turn is running in this chat" })).toBe("a turn is running in this chat");
-  expect(cloudV2MoveReason({})).toBeUndefined();
+  // The branch moved and no file did.
+  expect(why([])).toBe("Its folder on this computer has changed.");
 });
 
 test("a chat of this computer offers Local and Cloud, never the app's Cloud gate nor AutoCloud", () => {
@@ -130,7 +159,7 @@ test("the page's move is the row's move: running with no Cancel, failed with its
   expect(failed).toMatchObject({
     direction: "toLocal",
     state: "failed",
-    reason: "The folder changed here: a.txt",
+    reason: "Its folder on this computer has changed: a.txt",
     canRetry: true,
   });
 });

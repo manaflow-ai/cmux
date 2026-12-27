@@ -92,7 +92,7 @@ extension AgentPaneRequest {
         case "moveToMachine": self = .moveToMachine(text("machine"), session: text("session"))
         case "tabState": self = .tabState(refresh: flag("refresh"), terminalSwitch: flag("terminalSwitch"))
         case "tabRowTools": self = .tabRowTools(width: double("width"), need: (a["need"] as? NSNumber)?.doubleValue)
-        case "toast": self = .toast(message: text("message"), isError: flag("isError"), group: a["group"] as? String)
+        case "toast": self = .toast(message: text("message"), isError: flag("isError"), group: a["group"] as? String, always: flag("always"))
         case "copyText": self = .copyText(text("text"))
         case "customizationsMenu": self = .customizationsMenu(x: double("x"), y: double("y"))
         case "tabRowToolsOpenMenu": self = .tabRowToolsOpenMenu(id: text("id"), menuItemID: a["menuItemID"] as? String)

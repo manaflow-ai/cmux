@@ -261,7 +261,7 @@ public final class CmuxToastCenter {
     /// ``closedCooldown`` ago (same id, message and detail, no action), or a working toast of a run
     /// whose working toast the person closed (any message, until its result).
     public func isQuieted(_ toast: CmuxToast) -> Bool {
-        toast.action == nil && (quieted[QuietKey(toast)] != nil || toast.working && closedWorking.contains(toast.id))
+        toast.action == nil && !toast.alwaysShown && (quieted[QuietKey(toast)] != nil || toast.working && closedWorking.contains(toast.id))
     }
 
     /// The close button: the toast ends, and a notice without an action

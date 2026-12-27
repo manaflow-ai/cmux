@@ -17,6 +17,8 @@ private actor NoHost: AgentPaneHostProviding {
             == .toast(message: "Copied", isError: false, group: "copy"))
         #expect(AgentPaneRequest(body: ["id": "t", "method": "pane.toast", "params": ["message": "Could not open", "tone": "error"]])
             == .toast(message: "Could not open", isError: true, group: nil))
+        #expect(AgentPaneRequest(body: ["id": "t", "method": "pane.toast", "params": ["message": "Not moved", "tone": "neutral", "always": true]])
+            == .toast(message: "Not moved", isError: false, group: nil, always: true))
         #expect(AgentPaneRequest(body: ["id": "t", "method": "pane.toast", "params": ["message": ""]]) == .unsupported("pane.toast"))
         #expect(AgentPaneRequest(body: ["id": "t", "method": "pane.toast", "params": [:]]) == .unsupported("pane.toast"))
     }
@@ -29,5 +31,8 @@ private actor NoHost: AgentPaneHostProviding {
         #expect(shown.map(\.message) == ["Could not open"])
         #expect(shown.first?.tone == .error)
         #expect(shown.first?.kind == "agentPane.feedback")
+        #expect(shown.first?.offersNeverShow == true)
+        _ = await model.respond(to: .toast(message: "Not moved", isError: false, group: "feedback", always: true))
+        #expect(shown.last?.offersNeverShow == false)
     }
 }
