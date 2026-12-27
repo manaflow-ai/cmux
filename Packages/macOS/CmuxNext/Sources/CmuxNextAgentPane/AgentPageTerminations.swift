@@ -168,28 +168,44 @@ public final class AgentPageTerminations {
         view.model.sessionId.map { "chat:\($0)" } ?? "new-tab"
     }
 
+    private nonisolated struct MarkerPageEntry: Encodable, Sendable {
+        let page: String
+        let engine: String
+        let session: String?
+    }
+
+    private nonisolated struct MarkerPayload: Encodable, Sendable {
+        let kind = "webkit"
+        let process_type = "web-content"
+        let host = "agent-page"
+        let date: String
+        let reason: String
+        let pages_ended: Int
+        let pages: [MarkerPageEntry]
+        let bundle_id: String
+        let version: String
+        let pid: Int?
+
+        func encoded() -> Data {
+            (try? JSONCoders.encodePrettySorted(self)) ?? Data("{}".utf8)
+        }
+    }
+
     /// The crash marker of `event`: no typed text, URL or title, as the Chromium renderer marker.
     static func marker(_ event: Event, bundleID: String? = Bundle.main.bundleIdentifier) -> Data {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = [info["CFBundleShortVersionString"] as? String, info["CFBundleVersion"] as? String]
             .compactMap { $0 }.joined(separator: " ")
-        var object: [String: Any] = [
-            "kind": "webkit",
-            "process_type": "web-content",
-            "host": "agent-page",
-            "date": event.date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)),
-            "reason": event.reason.rawValue,
-            "pages_ended": event.pages.count,
-            "pages": event.pages.map { page -> [String: String] in
-                var entry = ["page": page.page, "engine": page.engine]
-                if let session = page.session { entry["session"] = session }
-                return entry
-            },
-            "bundle_id": bundleID ?? "unknown",
-            "version": version.isEmpty ? "unknown" : version,
-        ]
-        if event.pid != 0 { object["pid"] = Int(event.pid) }
-        return (try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])) ?? Data("{}".utf8)
+        let payload = MarkerPayload(
+            date: event.date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted)),
+            reason: event.reason.rawValue,
+            pages_ended: event.pages.count,
+            pages: event.pages.map { MarkerPageEntry(page: $0.page, engine: $0.engine, session: $0.session) },
+            bundle_id: bundleID ?? "unknown",
+            version: version.isEmpty ? "unknown" : version,
+            pid: event.pid != 0 ? Int(event.pid) : nil
+        )
+        return payload.encoded()
     }
 
     /// Writes a marker as `<bundle>-webkit-agent-page-<time>-<serial>.json` in
