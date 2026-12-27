@@ -8,30 +8,35 @@ import Foundation
 /// event shapes: each reading (`response.create`) is "spoken" back as its
 /// audio transcript word by word, so the captions show exactly what voice
 /// mode chose to say; and once, the user "says" a prompt, which goes to the
-/// agent through the real path. Release builds don't contain it.
+/// agent through the real path. `CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT` may hold several prompts
+/// separated by `|`: each next one is said after the agent's reply to the last was read.
+/// `CMUX_MOBILE_VOICE_MODE_DEMO=fail` refuses the connection. Release builds don't contain it.
 @MainActor
 final class ScriptedAgentVoiceLink: VoiceCallLink {
     let events: AsyncStream<VoiceCallLinkEvent>
     private let sink: AsyncStream<VoiceCallLinkEvent>.Continuation
     private let clock = ContinuousClock()
-    private let prompt: String
+    private var prompts: [String]
+    private let fails: Bool
     private var readings = 0
-    private var spokePrompt = false
+    private var spoken = 0
     private var closed = false
 
     static func requested(environment: [String: String] = ProcessInfo.processInfo.environment) -> ScriptedAgentVoiceLink? {
         guard let value = environment["CMUX_MOBILE_VOICE_MODE_DEMO"], !value.isEmpty, value != "0" else { return nil }
         let prompt = environment["CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT"] ?? "Run the tests again and tell me what failed."
-        return ScriptedAgentVoiceLink(prompt: prompt)
+        return ScriptedAgentVoiceLink(prompts: prompt.split(separator: "|").map(String.init), fails: value == "fail")
     }
 
-    private init(prompt: String) {
+    private init(prompts: [String], fails: Bool) {
         (events, sink) = AsyncStream.makeStream(of: VoiceCallLinkEvent.self)
-        self.prompt = prompt
+        self.prompts = prompts
+        self.fails = fails
     }
 
     func open(session: Data) async throws {
         try await pause(.milliseconds(900)) // the offer/answer, as a real connect takes
+        if fails { throw VoiceCallFailure.network("The connection was refused.") }
         emit(["type": "session.created"])
         Task { [weak self] in await self?.userSpeaks() }
     }
@@ -54,10 +59,11 @@ final class ScriptedAgentVoiceLink: VoiceCallLink {
     }
 
     private func userSpeaks() async {
-        guard !closed, !spokePrompt else { return }
-        spokePrompt = true
+        guard !closed, !prompts.isEmpty else { return }
+        let prompt = prompts.removeFirst()
+        let itemID = "item_user_\(spoken)"
+        spoken += 1
         try? await pause(.milliseconds(1800))
-        let itemID = "item_user_0"
         emit(["type": "input_audio_buffer.speech_started", "item_id": itemID])
         for word in words(prompt) {
             try? await pause(.milliseconds(160))
@@ -83,6 +89,7 @@ final class ScriptedAgentVoiceLink: VoiceCallLink {
         emit(["type": "response.done", "response": ["status": "completed", "output": []]])
         try? await pause(.milliseconds(400))
         emit(["type": "output_audio_buffer.stopped"])
+        await userSpeaks()
     }
 
     private func words(_ text: String) -> [String] {

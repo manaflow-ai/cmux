@@ -52,6 +52,9 @@ struct WorkspaceTabPage: View {
     private func page(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
         let insets = context.safeAreaInsets
         switch tab.kind {
+        // Live Build, over this workspace, has the page's one web view or video layer.
+        case .browser where source.liveBuild?.coversPages == true, .simulator where source.liveBuild?.coversPages == true:
+            Color.clear
         case .agent:
             let surface = source.surface(tab.id)
             AgentChatTranscript(

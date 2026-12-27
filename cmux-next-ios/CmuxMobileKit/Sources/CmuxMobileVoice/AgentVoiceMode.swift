@@ -112,6 +112,20 @@ public final class AgentVoiceMode {
         #endif
     }
 
+    /// Whether voice mode runs (or just failed) on `source`.
+    public func isOn(_ source: any AgentVoiceSource) -> Bool {
+        session != nil && self.source?.voiceSourceID == source.voiceSourceID
+    }
+
+    /// Whether voice mode has the key it needs; without one ``toggle(_:)`` opens Settings instead.
+    public var hasKey: Bool { Self.scriptedLink() != nil || keys.key() != nil }
+
+    /// Starts voice mode on `source`; nothing when it already runs there, or no key is set.
+    public func start(_ source: any AgentVoiceSource) {
+        guard !isOn(source), hasKey else { return }
+        toggle(source)
+    }
+
     /// Ends voice mode and closes its bar.
     public func stop() {
         feed?.cancel()
