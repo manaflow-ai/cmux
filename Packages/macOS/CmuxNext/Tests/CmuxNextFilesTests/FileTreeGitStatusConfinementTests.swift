@@ -41,24 +41,32 @@ struct FileTreeGitStatusConfinementTests {
         Set((try? FileManager.default.contentsOfDirectory(atPath: temp.url.appendingPathComponent("ran").path)) ?? [])
     }
 
-    /// Names a careless listing would lose: with `=` (a `-c` setting ends there), with a combining
-    /// mark first, and two that differ only in how `é` is written.
-    @Test(arguments: [["planted"], ["a=b"], ["\u{301}x"], ["caf\u{E9}", "cafe\u{301}"]])
-    func badgesRunNoFilterOfTheRepository(drivers: [String]) async throws {
+    /// A repository whose `a.txt` goes through the filter `driver`, a program that leaves its mark.
+    private func filtered(_ temp: TempFolder, by driver: String) throws -> URL {
+        let folder = try repository(temp, "repo", attributes: "a.txt filter=\(driver)\n")
+        // Written as bytes: a git run here would rewrite an accented name.
+        let config = try FileHandle(forWritingTo: folder.appendingPathComponent(".git/config"))
+        try config.seekToEnd()
+        try config.write(contentsOf: Data("[filter \"\(driver)\"]\n\tclean = \"\(try program(temp, "clean"))\"\n\trequired = true\n".utf8))
+        try config.close()
+        return folder
+    }
+
+    /// `a=b`: a `-c` setting would end the name at its `=`.
+    @Test(arguments: ["planted", "a=b"]) func badgesRunNoFilterOfTheRepository(driver: String) async throws {
         let temp = try TempFolder()
-        let names = ["a.txt", "b.txt"]
-        let folder = try repository(temp, "repo", attributes: zip(names, drivers).map { "\($0) filter=\($1)\n" }.joined())
-        try Data("one\n".utf8).write(to: folder.appendingPathComponent("b.txt"))
-        try git(folder, "add", "b.txt")
-        try git(folder, "commit", "-q", "-m", "second")
-        try Data("two\n".utf8).write(to: folder.appendingPathComponent("b.txt"))
-        for (index, driver) in drivers.enumerated() {
-            try git(folder, "config", "filter.\(driver).clean", try program(temp, "clean\(index)"))
-            try git(folder, "config", "filter.\(driver).required", "true")
-        }
-        let badges = await FileTreeLocalSupport.gitStatus(in: folder)
+        let badges = await FileTreeLocalSupport.gitStatus(in: try filtered(temp, by: driver))
         #expect(ran(temp).isEmpty, "a program the repository names ran")
-        #expect(badges["a.txt"] == "M" && badges["b.txt"] == "M")
+        #expect(badges["a.txt"] == "M")
+    }
+
+    /// `é` in one scalar and in two, and a mark that joins the dot before it: a name that cannot be
+    /// handed over as it is gives no badges, and runs nothing.
+    @Test(arguments: ["caf\u{E9}", "cafe\u{301}", "\u{301}x"]) func aFilterNameThatCannotBeTurnedOffGivesNoBadges(driver: String) async throws {
+        let temp = try TempFolder()
+        let badges = await FileTreeLocalSupport.gitStatus(in: try filtered(temp, by: driver))
+        #expect(ran(temp).isEmpty, "a program the repository names ran")
+        #expect(badges.isEmpty)
     }
 
     /// git looks at a submodule's files with a `git status` inside it, under the submodule's settings.

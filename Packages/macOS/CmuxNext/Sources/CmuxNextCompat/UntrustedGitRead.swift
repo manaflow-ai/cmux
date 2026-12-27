@@ -46,14 +46,14 @@ public nonisolated struct UntrustedGitRead: Sendable {
     }
 
     /// `base` for a confined run, with each filter driver that `listing` (the output of
-    /// ``filterListing(in:)``) names blanked. nil when a name is not UTF-8: it cannot be
-    /// blanked, so the read must not run.
+    /// ``filterListing(in:)``) names blanked. nil when a name is not ASCII: `Process` rewrites
+    /// accented letters in what it hands over, which would blank some other name and leave this
+    /// one, so the read must not run.
     public static func environment(_ base: [String: String], blanking listing: String = "") -> [String: String]? {
-        guard !listing.unicodeScalars.contains("\u{FFFD}") else { return nil }
-        // Bytes, not `String` equality: git tells `é` in one scalar from `é` in two, and Swift does not.
-        let drivers = Set(listing.utf8.split(separator: 0).compactMap { key -> [UInt8]? in
-            guard key.starts(with: Array("filter.".utf8)), let dot = key.lastIndex(of: UInt8(ascii: ".")) else { return nil }
-            return Array(key[..<dot].dropFirst("filter.".utf8.count))
+        guard listing.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
+        let drivers = Set(listing.split(separator: "\0").compactMap { key -> Substring? in
+            guard key.hasPrefix("filter."), let dot = key.lastIndex(of: ".") else { return nil }
+            return key[..<dot].dropFirst("filter.".count)
         })
         // An inherited GIT_DIR, GIT_EXTERNAL_DIFF or GIT_CONFIG_* would undo the settings here.
         var environment = base.filter { !$0.key.hasPrefix("GIT_") }
@@ -63,7 +63,7 @@ public nonisolated struct UntrustedGitRead: Sendable {
         environment["GIT_ALLOW_PROTOCOL"] = ""
         environment["LC_ALL"] = "C"
         // Pairs and not `-c`, which ends the key at the first `=`: a driver may be named `a=b`.
-        let blanks = drivers.map { String(decoding: $0, as: UTF8.self) }.flatMap { driver in
+        let blanks = drivers.sorted().flatMap { driver in
             [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")].map { ("filter.\(driver).\($0.0)", $0.1) }
         }
         environment["GIT_CONFIG_COUNT"] = String(blanks.count)
