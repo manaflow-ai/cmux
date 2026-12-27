@@ -48,10 +48,10 @@ public nonisolated struct UntrustedGitRead: Sendable {
     }
 
     /// `base` for a confined run, with each filter driver that `listing` (the output of
-    /// ``filterListing(in:)``) names blanked, and each hook it names turned off (git 2.54 and later
-    /// start `hook.<name>.command`, and `core.hooksPath` does not reach that). nil when a name is not ASCII: `Process` rewrites
-    /// accented letters in what it hands over, which would blank some other name and leave this
-    /// one, so the read must not run.
+    /// ``filterListing(in:)``) names blanked, and each hook it names turned off: git 2.54 and later
+    /// start `hook.<name>.command`, which `core.hooksPath` does not reach. nil when a name is not
+    /// ASCII: `Process` rewrites accented letters in what it hands over, which would blank some
+    /// other name and leave this one, so the read must not run.
     public static func environment(_ base: [String: String], blanking listing: String = "") -> [String: String]? {
         guard listing.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
         func names(_ section: String) -> [Substring] {
