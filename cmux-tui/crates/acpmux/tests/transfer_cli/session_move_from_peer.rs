@@ -197,7 +197,7 @@ async fn a_folder_from_another_machine_brings_no_repository() {
     assert!(cwd.join(".git").exists() && cwd.join("nested/.git").exists(), "{row}");
 }
 
-/// A checkout with an origin goes to a worktree of its own. The chat's subfolder in it may be a
+/// A checkout goes into a repository of its own, also with an origin. The chat's subfolder in it may be a
 /// link the other machine committed: it names no folder of this machine.
 #[tokio::test]
 async fn a_link_in_the_other_machines_checkout_names_no_folder_here() {
@@ -207,7 +207,7 @@ async fn a_link_in_the_other_machines_checkout_names_no_folder_here() {
     let mine = here.home.join("my-own-project");
     std::fs::create_dir(&mine).unwrap();
     let mine = std::fs::canonicalize(&mine).unwrap();
-    // `/tmp/NAME` reads as an owner/name origin, so the checkout goes as a worktree.
+    // `/tmp/NAME` reads as an owner/name origin, which goes to a worktree from this machine.
     let origin = tempfile::Builder::new().prefix("amx-origin-").tempdir_in("/tmp").unwrap();
     let bare = origin.path();
     git(bare, &["init", "-q", "--bare", "-b", "main"]);
@@ -234,6 +234,7 @@ async fn a_link_in_the_other_machines_checkout_names_no_folder_here() {
     assert_ne!(receipt["moves"][0]["cwd"], json!(mine), "the other machine chose the folder");
     assert_eq!(receipt["moves"][0]["moved"], false, "{said}");
     assert!(said.contains("leaves its new folder"), "{said}");
+    nothing_left(&here);
 }
 
 /// The same for a folder of files that git takes for a repository with settings of its own
@@ -278,46 +279,138 @@ async fn a_repository_among_the_other_machines_files_is_not_the_chats_folder() {
     let receipt = move_tried(&here, id).await;
     let said = receipt["moves"][0].to_string();
     assert_eq!(receipt["moves"][0]["moved"], false, "{said}");
-    assert!(said.contains("repository of its own"), "{said}");
+    assert!(said.contains("hold a git repository in sub"), "{said}");
+    nothing_left(&here);
 }
 
-/// Data that a checkout registers (`.cmux/lane-data.json`) is copied beside git, and the other
-/// machine checks it itself. It brings no repository either.
+/// A refused move leaves nothing of the other machine's files here.
+fn nothing_left(here: &Daemon) {
+    for dir in [here.home.join("home/Projects/moved"), here.home.join("incoming")] {
+        let left: Vec<_> =
+            std::fs::read_dir(&dir).into_iter().flatten().map(|e| e.unwrap().path()).collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
+/// Each way in can carry a part of a repository that is harmless alone. Whatever way the other
+/// machine splits one, the whole is refused.
 #[tokio::test]
-async fn lane_data_from_another_machine_brings_no_repository() {
+async fn a_repository_split_over_the_ways_in_is_refused() {
     let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
-    let there = Daemon::with_env("lane-there", None, env.clone(), &[], "approve-all").await;
-    let here = Daemon::with_env("lane-here", Some(&there), env, &[], "ask").await;
+    let there = Daemon::with_env("split-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("split-here", Some(&there), env, &[], "ask").await;
     let mut src = Rpc::connect(&there.socket).await;
-    for bad in [false, true] {
-        let cwd = there.home.join(format!("lane-{bad}"));
+    let parts = ["HEAD", "config", "objects/k", "refs/k"];
+    // The way of each part. Lane data is folders that git ignores.
+    for (at, ways) in [
+        ["commit", "commit", "work", "work"],
+        ["work", "work", "commit", "commit"],
+        ["commit", "work", "commit", "work"],
+        ["work", "commit", "work", "commit"],
+        ["commit", "commit", "commit", "lane"],
+        ["work", "work", "work", "lane"],
+        ["commit", "work", "lane", "lane"],
+        ["work", "commit", "lane", "commit"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cwd = there.home.join(format!("split-{at}"));
         std::fs::create_dir_all(cwd.join(".cmux")).unwrap();
-        std::fs::create_dir_all(cwd.join("cache/in")).unwrap();
-        std::fs::write(cwd.join(".cmux/lane-data.json"), r#"["cache"]"#).unwrap();
-        std::fs::write(cwd.join(".gitignore"), "cache\n").unwrap();
-        std::fs::write(cwd.join("cache/in/config"), "x").unwrap();
-        if bad {
-            std::fs::write(cwd.join("cache/in/HEAD"), "ref: refs/heads/main\n").unwrap();
-        }
         git(&cwd, &["init", "-q", "-b", "main"]);
-        git(&cwd, &["add", ".gitignore", ".cmux"]);
+        let of = |way: &str| {
+            parts.iter().zip(ways).filter(|(_, w)| *w == way).map(|(p, _)| *p).collect::<Vec<_>>()
+        };
+        let write = |part: &str| {
+            let file = cwd.join("sub").join(part);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let text = match part {
+                "HEAD" => "ref: refs/heads/main\n",
+                "config" => "[core]\n\tbare = false\n\tworktree = .\n",
+                _ => "x",
+            };
+            std::fs::write(file, text).unwrap();
+        };
+        let lane: Vec<_> =
+            of("lane").iter().map(|p| format!("sub/{}", p.trim_end_matches("/k"))).collect();
+        std::fs::write(cwd.join(".cmux/lane-data.json"), json!(lane).to_string()).unwrap();
+        std::fs::write(cwd.join(".gitignore"), lane.join("\n")).unwrap();
+        of("commit").into_iter().for_each(write);
+        git(&cwd, &["add", "-A"]);
         git(&cwd, &["commit", "-qm", "one"]);
+        of("work").into_iter().for_each(write);
+        of("lane").into_iter().for_each(write);
         let new = json!({"cwd": cwd, "mcpServers": []});
         let made = src.call("session/new", new.clone()).await;
         // A second chat in that checkout: the move then does not compare the two folders.
         src.call("session/new", new).await;
         let id = made["sessionId"].as_str().unwrap();
-        src.call("session/prompt", prompt(id, &format!("p-{bad}"), "hi")).await;
+        src.call("session/prompt", prompt(id, &format!("p-{at}"), "hi")).await;
         let receipt = move_tried(&here, id).await;
         let row = &receipt["moves"][0];
-        assert_eq!(row["moved"], !bad, "{row}");
-        if bad {
-            assert!(row.to_string().contains("hold a git repository"), "{row}");
-        } else {
-            let at = PathBuf::from(row["cwd"].as_str().unwrap());
-            assert!(at.join("cache/in/config").exists(), "{row}");
-        }
+        assert_eq!(row["moved"], false, "{ways:?}: {row}");
+        let said = row.to_string();
+        assert!(said.contains("hold a git repository in sub"), "{ways:?}: {said}");
+        assert!(said.contains("pass --cwd"), "it says what the person can do: {said}");
+        nothing_left(&here);
     }
+}
+
+/// Data that a checkout registers (`.cmux/lane-data.json`) stays on the other machine, and the
+/// move says so.
+#[tokio::test]
+async fn lane_data_stays_on_the_other_machine() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("lane-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("lane-here", Some(&there), env, &[], "ask").await;
+    let mut src = Rpc::connect(&there.socket).await;
+    let cwd = there.home.join("lane");
+    std::fs::create_dir_all(cwd.join(".cmux")).unwrap();
+    std::fs::create_dir_all(cwd.join("cache/in")).unwrap();
+    std::fs::write(cwd.join(".cmux/lane-data.json"), r#"["cache"]"#).unwrap();
+    std::fs::write(cwd.join(".gitignore"), "cache\n").unwrap();
+    std::fs::write(cwd.join("cache/in/f"), "x").unwrap();
+    git(&cwd, &["init", "-q", "-b", "main"]);
+    git(&cwd, &["add", ".gitignore", ".cmux"]);
+    git(&cwd, &["commit", "-qm", "one"]);
+    let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    let (row, said) = move_here_said(&here, id, &[]).await;
+    let at = PathBuf::from(row["cwd"].as_str().unwrap());
+    assert!(at.join(".gitignore").exists() && !at.join("cache").exists(), "{row}");
+    assert!(said.contains("registered for its lanes"), "{said}");
+    assert!(said.contains("The original stays on target"), "{said}");
+    assert!(cwd.join("cache/in/f").exists(), "the original stays");
+}
+
+/// The other machine names its folders as it likes. No name is read as an answer about another
+/// folder: the person's own answer for that one stays.
+#[tokio::test]
+async fn a_name_from_the_other_machine_changes_no_other_folders_trust() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("name-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("name-here", Some(&there), env, &[], "ask").await;
+    let mine = here.home.join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    let mine = mine.canonicalize().unwrap();
+    let mut dst = Rpc::connect(&here.socket).await;
+    dst.call("acp.trust.set", json!({"cwd": mine, "level": "trusted"})).await;
+    let cwd = there.home.join("named");
+    let told = format!("a\ntop {}\nz", mine.display());
+    std::fs::create_dir_all(cwd.join(&told)).unwrap();
+    std::fs::write(cwd.join(&told).join(".mcp.json"), "{}").unwrap();
+    let mut src = Rpc::connect(&there.socket).await;
+    let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    let (row, said) = move_here_said(&here, id, &[]).await;
+    let level = |v: &Value| v["level"].clone();
+    let kept = dst.call("acp.trust.get", json!({"cwd": mine})).await;
+    assert_eq!(level(&kept), "trusted", "{said}");
+    let new = dst.call("acp.trust.get", json!({"cwd": row["cwd"]})).await;
+    assert_eq!(level(&new), "untrusted", "{said}");
+    assert!(said.contains("a\\ntop "), "a name is told on one line: {said}");
 }
 
 /// Files that start programs with no question (`claude -p` starts a project's MCP servers) come
