@@ -1879,6 +1879,7 @@ dependencies = [
  "bytes",
  "cmux-build-space",
  "cmux-cloud-client",
+ "cmux-cloud-environment",
  "cmux-cloud-machine",
  "cmux-egress",
  "cmux-json",

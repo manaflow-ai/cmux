@@ -2,7 +2,7 @@
 //! relay, as a chat on a Cloud machine does, instead of the local socket.
 //!
 //! A Cloud chat crosses the Cloud carrier: the platform's relay (the Worker in
-//! `relays/cloudflare-do`; `cmux-relay` is its native port, the same wire), cmux-remote's relay
+//! cmux-platform `workers/cmux-remote-relay`; `cmux-relay` is its native port, the same wire), cmux-remote's relay
 //! client on both ends, and a Noise XX link inside the circuit, which the machine's side bridges
 //! to acpmux (`docs/carrier-roles.md`, `src/hub_carrier.rs`). Here, all on loopback with no
 //! network and no account:

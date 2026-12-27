@@ -42,6 +42,7 @@ import io
 import os
 import re
 import shutil
+import socket
 import threading
 from pathlib import Path
 import subprocess
@@ -122,6 +123,37 @@ def kept_crate(cache: Path, package: dict) -> Path:
     return cache / "registry" / "cache" / registry_dir() / f"{package['name']}-{package['version']}.crate"
 
 
+_TCP_QUICKACK = getattr(socket, "TCP_QUICKACK", None)
+
+
+def _rearm_quickack(sock: socket.socket | None) -> None:
+    if sock is not None and _TCP_QUICKACK is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, _TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
+def _tune_socket(sock: socket.socket | None) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    _rearm_quickack(sock)
+
+
+def _file_sha256(path: Path) -> str | None:
+    try:
+        with path.open("rb") as handle:
+            if hasattr(hashlib, "file_digest"):
+                return hashlib.file_digest(handle, "sha256").hexdigest()
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return None
+
+
 def source_cache_get(base: str, path: str) -> bytes | None:
     """GET base/<path> (sha256/<checksum>, git/<rev>/<digest>.pack) on this thread's kept-alive connection; None on
     a miss."""
@@ -140,9 +172,14 @@ def source_cache_get(base: str, path: str) -> bytes | None:
             connection = kind(url.netloc, timeout=120)
             CONNECTIONS.connection, CONNECTIONS.key = connection, key
         try:
+            if connection.sock is None:
+                connection.connect()
+            _tune_socket(connection.sock)
             # The cache's edge answers 403 to Python's default User-Agent (Python-urllib/3.x), so every read missed.
             connection.request("GET", url.path, headers={"User-Agent": USER_AGENT})
+            _rearm_quickack(connection.sock)
             response = connection.getresponse()
+            _rearm_quickack(connection.sock)
             data = response.read()
         except (OSError, http.client.HTTPException):
             connection.close()
@@ -204,17 +241,21 @@ def fetch_crate(cache: Path, package: dict) -> None:
     checksum = package.get("checksum")
     kept = kept_crate(cache, package)
     if kept.is_file():
-        try:
-            local_data = kept.read_bytes()
-        except OSError:
-            local_data = None
-        if local_data is not None and hashlib.sha256(local_data).hexdigest() == checksum:
-            if not dest.is_dir():
+        if dest.is_dir():
+            if _file_sha256(kept) == checksum:
+                count("local_verified")
+                return
+        else:
+            try:
+                local_data = kept.read_bytes()
+            except OSError:
+                local_data = None
+            if local_data is not None and hashlib.sha256(local_data).hexdigest() == checksum:
                 # Cargo can prune extracted sources without deleting its .crate
                 # archives. Recover the verified bytes without a CAS/registry GET.
                 extract_crate(cache, package, local_data, persist_archive=False)
-            count("local_verified")
-            return
+                count("local_verified")
+                return
     if dest.is_dir():
         data = read_source_cache(package)
         if data is None:

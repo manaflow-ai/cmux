@@ -15,7 +15,7 @@ auth all go over it. Nothing else reaches the machine.
 
 1. **The machine connects out.** At boot, the session host (`cmux-host`) asks cmux-platform for a
    Register ticket with its install token (`POST /v1/cloud/machines/{id}/carrier`). It then registers its
-   daemon on the machine's slot in the relay (`cmux-tui/relays/cloudflare-do`). That Register is the
+   daemon on the machine's slot in the relay (`workers/cmux-remote-relay` in cmux-platform). That Register is the
    readiness event, and nobody polls for it. After a pause, the machine registers again on resume.
 2. **The device connects out.** The device asks the same route for a Connect ticket and a carrier grant,
    then connects to the slot. If the machine isn't registered yet, the slot holds the connect (`Parked`)
@@ -99,7 +99,7 @@ These are NEXT paths only. Classic `web/` and `/api` are untouched.
 
 | Piece | Code |
 |---|---|
-| Relay slot and circuit | `cmux-tui/relays/cloudflare-do` |
+| Relay slot and circuit | `workers/cmux-remote-relay` in cmux-platform |
 | Tickets, grants, slot ids, relay deploy | cmux-platform `src/server/cloud/Carrier*.ts`, `.github/workflows/carrier-relay.yml` |
 | Session, lanes, resume | `cmux-tui/crates/cmux-remote` |
 | Grant check on the machine | `cmux-remote` (the `Grant` client auth mode) and `cmux-link` (the keyset) |

@@ -1,4 +1,4 @@
-//! The Unix side of the driver (net.rs): a pipe as the wake-up, `poll(2)`, `getifaddrs`
+//! The Unix side of the driver (net.rs): a self-pipe wake-up, `poll(2)`, `getifaddrs`
 //! and `setsockopt` for the socket buffers.
 
 use super::UDP_BUFFER_SIZE;
@@ -6,9 +6,13 @@ use std::io;
 use std::mem::size_of_val;
 use std::net::{IpAddr, Ipv4Addr, TcpStream, UdpSocket};
 use std::os::fd::{AsRawFd, RawFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the driver and its caller wait on.
 pub(super) type Raw = RawFd;
+
+/// Stack-backed pollfd capacity (covers UDP socket + command wake + up to 8 stream relays).
+const STACK_POLL_CAP: usize = 16;
 
 pub(super) fn raw(socket: &UdpSocket) -> Raw {
     socket.as_raw_fd()
@@ -25,26 +29,43 @@ pub(super) fn stream_connected(stream: &TcpStream) -> io::Result<bool> {
 }
 
 /// A non-blocking pipe used as a wake-up: a byte means "look at the queue".
+/// Coalesces repeated wake-ups via `armed` so burst sends issue one `write(2)`
+/// instead of one per datagram.
 pub(super) struct Wake {
     read: RawFd,
     write: RawFd,
+    armed: AtomicBool,
 }
 
 impl Wake {
     pub(super) fn new() -> io::Result<Self> {
         let mut fds = [0; 2];
-        // SAFETY: pipe(2) fills the two-element array we own.
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        for fd in fds {
-            // SAFETY: fcntl on descriptors we just created.
-            unsafe {
-                libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK);
-                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: pipe2(2) fills the two-element array we own with O_NONBLOCK | O_CLOEXEC.
+            if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK | libc::O_CLOEXEC) } != 0 {
+                return Err(io::Error::last_os_error());
             }
         }
-        Ok(Self { read: fds[0], write: fds[1] })
+        #[cfg(not(target_os = "linux"))]
+        {
+            // SAFETY: pipe(2) fills the two-element array we own.
+            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            for fd in fds {
+                // SAFETY: fcntl on descriptors we just created.
+                unsafe {
+                    libc::fcntl(
+                        fd,
+                        libc::F_SETFL,
+                        libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK,
+                    );
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
+        }
+        Ok(Self { read: fds[0], write: fds[1], armed: AtomicBool::new(false) })
     }
 
     /// Readable while a wake-up is pending.
@@ -52,15 +73,28 @@ impl Wake {
         self.read
     }
 
+    #[inline]
     pub(super) fn wake(&self) {
-        // SAFETY: one byte from a local to our write end; a full pipe already holds a wake-up.
-        unsafe { libc::write(self.write, [1u8].as_ptr().cast(), 1) };
+        if !self.armed.swap(true, Ordering::SeqCst) {
+            // SAFETY: one byte from a local to our write end; a full pipe already holds a wake-up.
+            unsafe { libc::write(self.write, [1u8].as_ptr().cast(), 1) };
+        }
     }
 
+    #[inline]
     pub(super) fn drain(&self) {
         let mut scratch = [0u8; 64];
-        // SAFETY: reads into a local buffer from our non-blocking read end.
-        while unsafe { libc::read(self.read, scratch.as_mut_ptr().cast(), scratch.len()) } > 0 {}
+        loop {
+            // SAFETY: reads into a local buffer from our non-blocking read end.
+            let n = unsafe { libc::read(self.read, scratch.as_mut_ptr().cast(), scratch.len()) };
+            if n < (scratch.len() as isize) {
+                break;
+            }
+        }
+        // Re-arm after the pipe is empty (SeqCst ordered before the caller drains the queue):
+        // any concurrent producer that saw `armed == true` already pushed to the queue before
+        // this store, so the caller's upcoming drain is guaranteed to observe it.
+        self.armed.store(false, Ordering::SeqCst);
     }
 }
 
@@ -76,13 +110,55 @@ impl Drop for Wake {
 
 /// Blocks until one of `fds` is readable or `timeout_ms` passes (-1: no timeout).
 pub(super) fn wait_readable(fds: &[Raw], timeout_ms: i32) {
-    let fds: Vec<(Raw, bool)> = fds.iter().map(|&fd| (fd, false)).collect();
-    wait_ready(&fds, timeout_ms);
+    if fds.len() <= STACK_POLL_CAP {
+        let mut pfds = [libc::pollfd { fd: -1, events: 0, revents: 0 }; STACK_POLL_CAP];
+        for (slot, &fd) in pfds.iter_mut().zip(fds.iter()) {
+            *slot = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        }
+        let nfds = libc::nfds_t::try_from(fds.len()).unwrap_or(0);
+        // SAFETY: pfds is valid for `nfds` elements.
+        unsafe { libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms) };
+        return;
+    }
+    let mut pfds: Vec<libc::pollfd> =
+        fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+    let nfds = libc::nfds_t::try_from(pfds.len()).unwrap_or(0);
+    // SAFETY: pfds is a valid array of pollfd for its length.
+    unsafe { libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms) };
 }
 
 /// Blocks until one of `fds` is readable (or, where its flag is set, writable, or failed)
 /// or `timeout_ms` passes (-1: no timeout).
-pub(super) fn wait_ready(fds: &[(Raw, bool)], timeout_ms: i32) {
+///
+/// Returns a bitmask whose bit `i` is set when `fds[i]` reported any event (or `u32::MAX`
+/// on EINTR/error or when more than 32 descriptors are polled, so callers conservatively check).
+pub(super) fn wait_ready(fds: &[(Raw, bool)], timeout_ms: i32) -> u32 {
+    if fds.len() <= STACK_POLL_CAP {
+        let mut pfds = [libc::pollfd { fd: -1, events: 0, revents: 0 }; STACK_POLL_CAP];
+        for (slot, &(fd, write)) in pfds.iter_mut().zip(fds.iter()) {
+            *slot = libc::pollfd {
+                fd,
+                events: if write { libc::POLLIN | libc::POLLOUT } else { libc::POLLIN },
+                revents: 0,
+            };
+        }
+        let nfds = libc::nfds_t::try_from(fds.len()).unwrap_or(0);
+        // SAFETY: pfds is valid for `nfds` elements.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms) };
+        if rc < 0 {
+            return u32::MAX;
+        }
+        if rc == 0 {
+            return 0;
+        }
+        let mut mask = 0u32;
+        for (i, pfd) in pfds.iter().take(fds.len()).enumerate() {
+            if pfd.revents != 0 {
+                mask |= 1u32 << i;
+            }
+        }
+        return mask;
+    }
     let mut pfds: Vec<libc::pollfd> = fds
         .iter()
         .map(|&(fd, write)| libc::pollfd {
@@ -91,8 +167,22 @@ pub(super) fn wait_ready(fds: &[(Raw, bool)], timeout_ms: i32) {
             revents: 0,
         })
         .collect();
+    let nfds = libc::nfds_t::try_from(pfds.len()).unwrap_or(0);
     // SAFETY: pfds is a valid array of pollfd for its length.
-    unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout_ms) };
+    let rc = unsafe { libc::poll(pfds.as_mut_ptr(), nfds, timeout_ms) };
+    if rc < 0 || pfds.len() > 32 {
+        return u32::MAX;
+    }
+    if rc == 0 {
+        return 0;
+    }
+    let mut mask = 0u32;
+    for (i, pfd) in pfds.iter().enumerate() {
+        if pfd.revents != 0 {
+            mask |= 1u32 << i;
+        }
+    }
+    mask
 }
 
 /// Every non-loopback address of this machine's up interfaces.
@@ -142,7 +232,7 @@ pub(super) fn grow_udp_buffers(socket: &UdpSocket) {
                 libc::SOL_SOCKET,
                 option,
                 (&UDP_BUFFER_SIZE as *const i32).cast(),
-                size_of_val(&UDP_BUFFER_SIZE) as libc::socklen_t,
+                libc::socklen_t::try_from(size_of_val(&UDP_BUFFER_SIZE)).unwrap_or(0),
             );
         }
     }
@@ -166,7 +256,7 @@ pub(super) fn mark_interactive_video(socket: &UdpSocket) {
                 libc::SOL_SOCKET,
                 SO_NET_SERVICE_TYPE,
                 (&NET_SERVICE_TYPE_VI as *const libc::c_int).cast(),
-                size_of_val(&NET_SERVICE_TYPE_VI) as libc::socklen_t,
+                libc::socklen_t::try_from(size_of_val(&NET_SERVICE_TYPE_VI)).unwrap_or(0),
             );
         }
     }

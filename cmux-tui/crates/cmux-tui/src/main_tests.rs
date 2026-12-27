@@ -556,19 +556,13 @@ fn initial_provider_connection_failure_uses_the_selected_locale() {
 fn static_machine_catalog_notices_use_the_selected_locale() {
     const CHILD_ENV: &str = "CMUX_STATIC_MACHINE_NOTICE_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("tests::static_machine_catalog_notices_use_the_selected_locale")
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese static machine notice child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        cmux_unix_socket::runs_one_test(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("tests::static_machine_catalog_notices_use_the_selected_locale")
+                .arg("--exact")
+                .arg("--nocapture")
+                .env(CHILD_ENV, "1")
+                .env("LC_ALL", "ja_JP.UTF-8"),
         );
         return;
     }
@@ -883,18 +877,17 @@ fn linux_provider_authority_process_is_non_dumpable_and_scrubs_env() {
         return;
     }
 
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "tests::linux_provider_authority_process_is_non_dumpable_and_scrubs_env",
-            "--nocapture",
-        ])
-        .env(CHILD_MARKER, "1")
-        .env(MACHINE_PROVIDER_TOKEN_ENV, TOKEN)
-        .env(PROVIDER_WORKSPACE_AUTHORITY_ENV, AUTHORITY)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    cmux_unix_socket::runs_one_test(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::linux_provider_authority_process_is_non_dumpable_and_scrubs_env",
+                "--nocapture",
+            ])
+            .env(CHILD_MARKER, "1")
+            .env(MACHINE_PROVIDER_TOKEN_ENV, TOKEN)
+            .env(PROVIDER_WORKSPACE_AUTHORITY_ENV, AUTHORITY),
+    );
 }
 
 #[test]

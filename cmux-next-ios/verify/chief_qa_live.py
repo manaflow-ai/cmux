@@ -27,6 +27,7 @@ import argparse
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -56,8 +57,83 @@ def records(value):
             yield from records(v)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _ps_is_system():
+    exe = shutil.which("ps")
+    return exe is not None and os.path.dirname(exe) in ("/usr/bin", "/bin")
+
+
+def _read_proc_file(path, limit=65536):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        return os.read(fd, limit)
+    finally:
+        os.close(fd)
+
+
+def _find_chief_socket(mac_bin_dir):
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        dir_b = mac_bin_dir.encode("utf-8", "surrogateescape")
+        with os.scandir("/proc") as it:
+            for ent in it:
+                name = ent.name
+                if not name.isdigit():
+                    continue
+                try:
+                    raw = _read_proc_file(f"/proc/{name}/cmdline")
+                except OSError:
+                    continue
+                if not raw or dir_b not in raw or b"cmux-chief-" not in raw:
+                    continue
+                line = raw.replace(b"\x00", b" ").decode("utf-8", "replace").rstrip()
+                if mac_bin_dir in line and "--session cmux-chief-" in line and "--socket " in line:
+                    return line.split("--socket ", 1)[1].split(" --", 1)[0].strip()
+        return None
+    out = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        if mac_bin_dir in line and "--session cmux-chief-" in line and "--socket " in line:
+            return line.split("--socket ", 1)[1].split(" --", 1)[0].strip()
+    return None
+
+
 def app_rss_mb(bundle_exe="CmuxMobileApp"):
     """Resident memory of the simulator app (it runs as a host process)."""
+    if sys.platform == "linux" and _subprocess_run_is_real() and _ps_is_system():
+        suffix_b = ("/" + bundle_exe).encode("utf-8", "surrogateescape")
+        page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+        sizes = []
+        with os.scandir("/proc") as it:
+            for ent in it:
+                name = ent.name
+                if not name.isdigit():
+                    continue
+                try:
+                    raw = _read_proc_file(f"/proc/{name}/cmdline", 8192)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                argv0 = raw.split(b"\x00", 1)[0]
+                if not argv0.endswith(suffix_b):
+                    continue
+                try:
+                    statm = _read_proc_file(f"/proc/{name}/statm", 256).split()
+                except OSError:
+                    continue
+                if len(statm) >= 2:
+                    sizes.append(int(statm[1]) * page_kb)
+        return round(max(sizes) / 1024, 1) if sizes else None
     out = subprocess.run(["ps", "-axo", "rss=,comm="], capture_output=True, text=True).stdout
     sizes = [int(line.split()[0]) for line in out.splitlines() if line.strip().endswith("/" + bundle_exe)]
     return round(max(sizes) / 1024, 1) if sizes else None
@@ -109,11 +185,7 @@ def main():  # noqa: C901 - one live run of several scenarios
 
     def chief_socket():
         """The rig Mac's Chief session daemon socket (its `cmux-tui --session cmux-chief-*`)."""
-        out = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True).stdout
-        for line in out.splitlines():
-            if os.path.dirname(mac.cli) in line and "--session cmux-chief-" in line and "--socket " in line:
-                return line.split("--socket ", 1)[1].split(" --", 1)[0].strip()
-        return None
+        return _find_chief_socket(os.path.dirname(mac.cli))
 
     def conv_cli(*args, timeout=60):
         """`cmux-tui conversation ...` on the Chief session (the app's `cmux` hides that scope)."""

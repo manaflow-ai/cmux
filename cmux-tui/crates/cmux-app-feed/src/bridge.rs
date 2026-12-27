@@ -5,9 +5,10 @@
 use crate::json::{obj_at, str_at};
 use crate::prompt::{self, digest, input_summary, shown_command};
 use crate::proof::{self, Context, Decision, Failure, Key, Outcome, Scope};
-use crate::text::{count, cut, prefix, scrub, visible};
+use crate::text::{cut_cow, prefix_slice, scrub_cow, visible_cow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// The localized texts the bridge posts; English by default. A template's `{name}`, `{agent}` and
@@ -42,9 +43,8 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
     let mut rest = template;
     'scan: while let Some((before, tail)) = rest.split_once('{') {
         out.push_str(before);
-        for (key, value) in values {
-            let placeholder = format!("{key}}}");
-            if let Some(after) = tail.strip_prefix(&placeholder) {
+        for &(key, value) in values {
+            if let Some(after) = tail.strip_prefix(key).and_then(|s| s.strip_prefix('}')) {
                 out.push_str(value);
                 rest = after;
                 continue 'scan;
@@ -58,11 +58,16 @@ pub fn fill(template: &str, values: &[(&str, &str)]) -> String {
 }
 
 fn context(host: &str, session: &str) -> Value {
-    json!({"host": prefix(host, 128), "acp_session": prefix(session, 128)})
+    json!({"host": prefix_slice(host, 128), "acp_session": prefix_slice(session, 128)})
 }
 
 fn wrap(params: Value, key: &str) -> Value {
-    json!({"op": "feed.post", "params": params, "idempotency_key": prefix(key, 200), "origin": "script"})
+    json!({
+        "op": "feed.post",
+        "params": params,
+        "idempotency_key": prefix_slice(key, 200),
+        "origin": "script",
+    })
 }
 
 /// The `feed.post` op a pending prompt posts: an approve request, or a high-priority notice for a
@@ -77,37 +82,66 @@ pub fn post_body(
     if prompt::is_question(request) {
         return question_body(session, permission, request, host, strings);
     }
-    let call = request.get("toolCall").cloned().unwrap_or(Value::Null);
-    let raw_title = str_at(&call, "title").unwrap_or_default();
-    let title = visible(&scrub(raw_title));
-    let kind = visible(str_at(&call, "kind").unwrap_or_default());
-    let input = obj_at(&call, "rawInput").cloned().unwrap_or_default();
-    let raw_command = shown_command(input.get("command"));
-    let command = raw_command.as_deref().map(|command| visible(&scrub(command)));
-    let summary = input_summary(&input);
-    let redacted = raw_command.as_deref().is_some_and(|command| scrub(command) != command)
-        || scrub(raw_title) != raw_title;
-    let truncated = command.as_deref().map_or(0, count) > 8000
-        || count(&title) > 500
-        || count(&kind) > 200
+    let call = request.get("toolCall");
+    let raw_title = call.and_then(|c| str_at(c, "title")).unwrap_or_default();
+    let scrubbed_title = scrub_cow(raw_title);
+    let title_redacted = matches!(scrubbed_title, Cow::Owned(_)) && *scrubbed_title != *raw_title;
+    let title = visible_cow(&scrubbed_title);
+    let raw_kind = call.and_then(|c| str_at(c, "kind")).unwrap_or_default();
+    let kind = visible_cow(raw_kind);
+    let input = call.and_then(|c| obj_at(c, "rawInput"));
+    let raw_command = shown_command(input.and_then(|m| m.get("command")));
+    let (command, cmd_redacted) = match raw_command.as_deref() {
+        Some(cmd) => {
+            let scrubbed = scrub_cow(cmd);
+            let redacted = matches!(scrubbed, Cow::Owned(_)) && *scrubbed != *cmd;
+            let vis = match scrubbed {
+                Cow::Borrowed(s) => visible_cow(s),
+                Cow::Owned(s) => match visible_cow(&s) {
+                    Cow::Borrowed(_) => Cow::Owned(s),
+                    Cow::Owned(v) => Cow::Owned(v),
+                },
+            };
+            (Some(vis), redacted)
+        }
+        None => (None, false),
+    };
+    let summary = input.and_then(input_summary);
+    let (cut_title, title_cut) = cut_cow(&title, 500);
+    let (cut_kind, kind_cut) = cut_cow(&kind, 200);
+    let (cut_command, cmd_cut) = match command.as_deref() {
+        Some(cmd) => {
+            let (c, was_cut) = cut_cow(cmd, 8000);
+            (Some(c), was_cut)
+        }
+        None => (None, false),
+    };
+    let redacted = cmd_redacted || title_redacted;
+    let truncated = cmd_cut
+        || title_cut
+        || kind_cut
         || redacted
         || summary.as_ref().is_some_and(|summary| summary.truncated);
-    let action_type = match kind.as_str() {
+    let action_type = match kind.as_ref() {
         "execute" => "command",
         "edit" | "delete" | "move" => "edit",
         _ => "tool",
     };
     let mut action = Map::new();
     action.insert("type".into(), action_type.into());
-    action.insert(
-        "summary".into(),
-        cut(if title.is_empty() { &strings.summary } else { &title }, 500).into(),
-    );
+    let summary_text = if title.is_empty() {
+        cut_cow(&strings.summary, 500).0.into_owned()
+    } else {
+        cut_title.into_owned()
+    };
+    action.insert("summary".into(), summary_text.into());
     if !kind.is_empty() {
-        action.insert("tool".into(), cut(&kind, 200).into());
+        action.insert("tool".into(), cut_kind.into_owned().into());
     }
-    if let Some(command) = command.as_deref().filter(|command| !command.is_empty()) {
-        action.insert("command".into(), cut(command, 8000).into());
+    if let Some(cmd) = cut_command
+        && !cmd.is_empty()
+    {
+        action.insert("command".into(), cmd.into_owned().into());
     }
     if let Some(summary) = &summary {
         action.insert("input".into(), json!(summary.fields));
@@ -116,23 +150,24 @@ pub fn post_body(
         action.insert("truncated".into(), true.into());
     }
     let key = format!("acpmux:{permission}");
-    let name = cut(if title.is_empty() { &kind } else { &title }, 120);
-    let mut params = json!({
-        "type": "request",
-        "kind": "approve",
-        "title": cut(&fill(&strings.title, &[("name", &name)]), 200),
-        "prompt": {"action": action, "scopes": ["once"]},
-        "context": context(host, session),
-        "dedupe_key": prefix(&key, 200),
-        "thread": prefix(&format!("acpmux:{session}"), 200),
-        "poster": {"label": strings.poster},
-    });
-    if let Some(command) = command.as_deref().filter(|command| !command.is_empty())
-        && let Some(params) = params.as_object_mut()
-    {
-        params.insert("body".into(), cut(command, 4096).into());
+    let thread = format!("acpmux:{session}");
+    let name_src = if title.is_empty() { kind.as_ref() } else { title.as_ref() };
+    let (name, _) = cut_cow(name_src, 120);
+    let filled_title = fill(&strings.title, &[("name", name.as_ref())]);
+    let (final_title, _) = cut_cow(&filled_title, 200);
+    let mut params = Map::new();
+    params.insert("type".into(), "request".into());
+    params.insert("kind".into(), "approve".into());
+    params.insert("title".into(), final_title.into_owned().into());
+    params.insert("prompt".into(), json!({"action": Value::Object(action), "scopes": ["once"]}));
+    params.insert("context".into(), context(host, session));
+    params.insert("dedupe_key".into(), prefix_slice(&key, 200).into());
+    params.insert("thread".into(), prefix_slice(&thread, 200).into());
+    params.insert("poster".into(), json!({"label": strings.poster}));
+    if let Some(cmd) = command.as_deref().filter(|c| !c.is_empty()) {
+        params.insert("body".into(), cut_cow(cmd, 4096).0.into_owned().into());
     }
-    wrap(params, &key)
+    wrap(Value::Object(params), &key)
 }
 
 /// The notice a question posts.
@@ -143,36 +178,45 @@ pub fn question_body(
     host: &str,
     strings: &Strings,
 ) -> Value {
-    let call = request.get("toolCall").cloned().unwrap_or(Value::Null);
+    let call = request.get("toolCall");
     let normalized = prompt::question(request);
     let first_item = normalized.and_then(|question| question.get("items")?.as_array()?.first());
-    let asked = call.get("rawInput").and_then(|input| input.get("questions")?.as_array()?.first());
+    let asked = call
+        .and_then(|c| c.get("rawInput"))
+        .and_then(|input| input.get("questions")?.as_array()?.first());
     let raw = first_item
         .and_then(|item| str_at(item, "prompt"))
         .or_else(|| asked.and_then(|asked| str_at(asked, "question")))
-        .or_else(|| str_at(&call, "title"))
+        .or_else(|| call.and_then(|c| str_at(c, "title")))
         .unwrap_or_default();
-    let text = cut(&visible(&scrub(raw)), 160);
-    let agent = normalized
+    let scrubbed = scrub_cow(raw);
+    let vis = visible_cow(&scrubbed);
+    let (text, _) = cut_cow(&vis, 160);
+    let agent: Cow<'_, str> = normalized
         .and_then(|question| str_at(question, "agent"))
-        .map(|agent| cut(&visible(agent), 60))
+        .map(|agent| {
+            let v = visible_cow(agent);
+            cut_cow(&v, 60).0.into_owned()
+        })
         .filter(|agent| !agent.is_empty())
-        .unwrap_or_else(|| strings.question_agent.clone());
+        .map_or_else(|| Cow::Borrowed(strings.question_agent.as_str()), Cow::Owned);
     let key = format!("acpmux:{permission}");
+    let thread = format!("acpmux:{session}");
     let heading = if text.is_empty() {
-        fill(&strings.question_untitled, &[("agent", &agent)])
+        fill(&strings.question_untitled, &[("agent", agent.as_ref())])
     } else {
-        fill(&strings.question_title, &[("agent", &agent), ("text", &text)])
+        fill(&strings.question_title, &[("agent", agent.as_ref()), ("text", text.as_ref())])
     };
+    let (final_title, _) = cut_cow(&heading, 200);
     let params = json!({
         "type": "notice",
         "kind": "notice",
-        "title": cut(&heading, 200),
+        "title": final_title.as_ref(),
         "priority": "high",
         "expires_in_ms": 86_400_000,
         "context": context(host, session),
-        "dedupe_key": prefix(&key, 200),
-        "thread": prefix(&format!("acpmux:{session}"), 200),
+        "dedupe_key": prefix_slice(&key, 200),
+        "thread": prefix_slice(&thread, 200),
         "poster": {"label": strings.poster},
     });
     wrap(params, &key)
@@ -194,19 +238,22 @@ pub struct Posted {
 
 /// The record of a post of `request` with `body` (as [`post_body`] built it).
 pub fn posted(session: &str, permission: &str, request: &Value, body: &Value) -> Posted {
-    let params = body.get("params").cloned().unwrap_or(Value::Null);
-    let action = params
-        .get("prompt")
-        .and_then(|prompt| prompt.get("action"))
-        .cloned()
-        .unwrap_or_else(crate::json::empty);
+    let params = body.get("params");
+    let action = params.and_then(|p| p.get("prompt")).and_then(|prompt| prompt.get("action"));
+    let shown = match action {
+        Some(action) => proof::shown_sha256(action),
+        None => proof::shown_sha256(&Value::Null),
+    };
     Posted {
         session: session.to_owned(),
         permission: permission.to_owned(),
         digest: digest(request),
-        shown: proof::shown_sha256(&action),
-        truncated: action.get("truncated").and_then(Value::as_bool).unwrap_or(false),
-        notice: str_at(&params, "type") == Some("notice"),
+        shown,
+        truncated: action
+            .and_then(|a| a.get("truncated"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        notice: params.and_then(|p| str_at(p, "type")) == Some("notice"),
     }
 }
 
@@ -254,8 +301,9 @@ pub fn admits(by: &str, own_install: Option<&str>) -> Result<(), Refusal> {
     if own_install == Some(by) {
         return Err(Refusal::OwnInstall);
     }
-    let plain = (1..=128).contains(&count(by))
-        && by.chars().all(|scalar| scalar.is_ascii_alphanumeric() || "_.:-".contains(scalar));
+    // Every allowed byte is ASCII (never `\r\n`), so byte length equals grapheme cluster count.
+    let plain = (1..=128).contains(&by.len())
+        && by.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'));
     if plain { Ok(()) } else { Err(Refusal::ByNotPlain) }
 }
 
@@ -307,7 +355,7 @@ pub fn answer(facts: &AnswerFacts<'_>) -> AnswerStep {
     if digest(request) != facts.entry.digest {
         return refused(Refusal::Changed);
     }
-    let option = match option_for(facts.decision, &prompt::offered(request)) {
+    let option = match option_for(facts.decision, prompt::offered_slice(request)) {
         Ok(option) => option,
         Err(reason) => return refused(reason),
     };

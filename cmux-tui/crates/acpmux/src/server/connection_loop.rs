@@ -96,7 +96,7 @@ pub(super) async fn serve_connection_from(
         requests: std::sync::atomic::AtomicU64::new(0),
         challenged: AtomicBool::new(false),
         nonce: crate::hub::person::new_nonce(),
-        person: AtomicBool::new(false),
+        person: tokio::sync::watch::Sender::new(false),
         trigger: StdMutex::new(None),
         holds_calls: std::sync::atomic::AtomicU32::new(0),
         prove_calls: std::sync::atomic::AtomicU32::new(0),

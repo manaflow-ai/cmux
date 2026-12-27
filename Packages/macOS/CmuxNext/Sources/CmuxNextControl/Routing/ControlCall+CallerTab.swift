@@ -15,6 +15,13 @@ public extension ControlCall {
         return location.tab.id
     }
 
+    /// The key of the workspace the request's caller runs in (`remote.ssh`: the new workspace goes where Cmd-N there
+    /// would put it); nil when the request names no caller, or one no workspace here holds.
+    func callerWorkspaceID() throws -> String? {
+        guard let caller = try ControlCaller(params) else { return nil }
+        return ControlCallerLocation.resolve(caller, in: snapshot.topology)?.workspace.id
+    }
+
     /// The tab a link from `browser.open_link` opens beside: the caller's terminal tab when the
     /// request names a terminal (`terminal_id`, `tab` from ``terminalTab(_:)``), else
     /// ``agentCallerTab()``: an agent with no terminal (its chat's shell, the `BROWSER` and `open`

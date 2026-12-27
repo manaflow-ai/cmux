@@ -1,5 +1,5 @@
 //! One-hop cold dial (RFD 0039 cut 5), as the Durable Object relay runs it
-//! (`relays/cloudflare-do/src/inline.rs`): the relay pairs a client's inline `Connect` with a daemon
+//! (cmux-platform `workers/cmux-remote-relay/src/inline.rs`): the relay pairs a client's inline `Connect` with a daemon
 //! `Standby` socket and forwards binary frames between the two, with no second circuit socket.
 //!
 //! A daemon keeps up to [`MAX_STANDBY_SOCKETS_PER_SLOT`] spare sockets, each authenticated with its

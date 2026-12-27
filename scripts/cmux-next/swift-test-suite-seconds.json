@@ -16,7 +16,7 @@
  "CmuxNextAppTests.PageFullscreenWholeScreenTests": 10,
  "CmuxNextAppTests.PaneChromeEvenInsetTests": 18,
  "CmuxNextAppTests.PaneCloseControllerTests": 13,
- "CmuxNextAppTests.ParkedConstraintEngineCostTests": 99,
+ "CmuxNextTestSupportTests.ParkedConstraintEngineCostTests": 99,
  "CmuxNextAppTests.PeerChatRemoteResolutionTests": 14,
  "CmuxNextAppTests.PinnedRowsShareHomeColumnTests": 502,
  "CmuxNextAppTests.RemoteLinkOneRedialerTests": 11,

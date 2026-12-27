@@ -43,9 +43,15 @@ class EnvMac(Mac):
     def prepare(self):
         stamp = os.path.join(self.rig, "mac", ".source")
         src_id = f"{os.path.realpath(self.app)} {os.path.getmtime(self.info)}"
-        if not os.path.exists(stamp) or open(stamp).read() != src_id:
+        try:
+            with open(stamp) as f:
+                cur_id = f.read()
+        except FileNotFoundError:
+            cur_id = None
+        if cur_id != src_id:
             subprocess.run(["xattr", "-dr", "com.apple.quarantine", self.app], capture_output=True)
-            open(stamp, "w").write(src_id)
+            with open(stamp, "w") as f:
+                f.write(src_id)
         self.source_app = self.app
         return super().prepare()
 
@@ -70,7 +76,8 @@ class EnvMac(Mac):
 
 def mac():
     rig = os.path.join(BASE, "rig")
-    apps = [a for a in os.listdir(os.path.join(rig, "mac")) if a.endswith(".app")]
+    with os.scandir(os.path.join(rig, "mac")) as it:
+        apps = [e.name for e in it if e.name.endswith(".app")]
     m = EnvMac(rig, os.path.join(rig, "mac", apps[0]))
     m.pid = (m.main_pids() or [None])[0]
     return m

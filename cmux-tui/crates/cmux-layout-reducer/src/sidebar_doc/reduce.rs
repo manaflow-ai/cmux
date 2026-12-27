@@ -16,6 +16,9 @@ use std::collections::{HashMap, HashSet};
 use super::archive::{archive, archived_side, unarchive, wake_groups_of};
 use super::check;
 use super::doc::{Doc, ListEntry};
+use super::machine_rows::{
+    bring_rows_home, forget_machine, group_home, send_guests_home, takes_workspace,
+};
 use super::model::*;
 use super::order_key;
 use serde_json::Value;
@@ -332,6 +335,7 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
                 }
             };
             tx.doc.section(&target.section).ok_or(Refusal::UnknownSection)?;
+            let target = group_home(tx, items, target);
             tx.put_item(Item::new(
                 &id,
                 &target.section,
@@ -463,7 +467,7 @@ fn apply_op(tx: &mut Tx, op: &Op, mint: &mut dyn FnMut() -> ItemId) -> Result<()
             Ok(())
         }
         Op::MachineForget { session_id } => {
-            forget_machine(tx, session_id);
+            forget_machine(tx, session_id)?;
             Ok(())
         }
         Op::ItemPut { item } => {
@@ -662,9 +666,11 @@ pub(super) fn validate_placement(
             return Err(Refusal::Nesting);
         }
         if let Some(machine) = doc.item_machine(item) {
-            if target_machine.as_ref().is_some_and(|target| *target != machine)
-                || parent_machine.as_ref().is_some_and(|group| *group != machine)
-            {
+            let refused = match item.body.workspace() {
+                Some(_) => !takes_workspace(section, to.parent.as_deref(), &machine),
+                None => target_machine.as_ref().is_some_and(|target| *target != machine),
+            };
+            if refused || parent_machine.as_ref().is_some_and(|group| *group != machine) {
                 return Err(Refusal::CrossMachine);
             }
             if to.parent.is_some() {
@@ -1039,47 +1045,6 @@ fn close(tx: &mut Tx, refs: &[WorkspaceRef]) {
     }
 }
 
-/// [`Op::MachineForget`]: the machine section of `session` with everything
-/// in it, and each item that places one of its workspaces in another section,
-/// with the groups there that it leaves empty. One pass over the items: it
-/// runs once per machine that went away, never per interaction.
-fn forget_machine(tx: &mut Tx, session: &str) {
-    let section = tx.doc.machine_section(session).map(|section| section.id.clone());
-    let mut gone: Vec<ItemId> = Vec::new();
-    let mut parents: Vec<(SectionId, ItemId)> = Vec::new();
-    for item in tx.doc.items_unordered() {
-        let in_section = section.as_deref() == Some(item.section.as_str());
-        let placed_elsewhere =
-            item.body.workspace().is_some_and(|reference| reference.session_id == session);
-        if !in_section && !placed_elsewhere {
-            continue;
-        }
-        gone.push(item.id.clone());
-        if !in_section && let Some(parent) = &item.parent {
-            parents.push((item.section.clone(), parent.clone()));
-        }
-    }
-    gone.sort_unstable();
-    for id in &gone {
-        tx.remove_item(id);
-    }
-    // Each group outside the machine section that it leaves empty goes, up the tree.
-    for (section, parent) in parents {
-        let mut emptied = Some(parent);
-        while let Some(parent) = emptied {
-            let Some(group) = tx.doc.item(&parent) else { break };
-            if tx.doc.list_len(&section, Some(parent.as_str())) != 0 {
-                break;
-            }
-            emptied = group.parent.clone();
-            tx.remove_item(&parent);
-        }
-    }
-    if let Some(id) = section {
-        tx.remove_section(&id);
-    }
-}
-
 fn update_item(tx: &mut Tx, id: &str, patch: &ItemPatch) -> Result<(), Refusal> {
     tx.edit_item(id, |item| {
         if let Some(shows_label) = patch.shows_label {
@@ -1196,6 +1161,13 @@ fn update_section(tx: &mut Tx, id: &str, patch: &SectionPatch) -> Result<(), Ref
     }
     validate_host_group_flags(&section)?;
     validate_section_numbers(&section)?;
+    if section.host_group && tx.doc.section(id).is_some_and(|old| !old.host_group) {
+        // A remote group lists its host's workspaces: other machines' go home first, and its own come in.
+        send_guests_home(tx, id)?;
+        if let Some(host) = section.kind.machine().map(str::to_string) {
+            bring_rows_home(tx, &host, id)?;
+        }
+    }
     if tx.doc.section(id) != Some(&section) {
         tx.put_section(section);
     }

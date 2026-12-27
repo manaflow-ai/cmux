@@ -12,6 +12,7 @@ timeout = 300
 title = "cmux-next web host first load (advisory)"
 about = "build-web-host.sh + first-load-size.mjs --report (advisory; cmux-next-size-budget.yml web-host)"
 inputs = [
+  "scripts/ci/ensure-bun.sh",
   "ci/steps.d/web-host-first-load.toml",
   "webviews/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/Localizable.xcstrings",

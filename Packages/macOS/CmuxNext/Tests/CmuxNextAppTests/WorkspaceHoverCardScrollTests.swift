@@ -54,7 +54,7 @@ import CmuxNextWakeupsTestSupport
     }
 
     static func scrollEvent(dy: Int32) throws -> NSEvent {
-        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0))
+        let cg = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0)?.withoutHeldKeys())
         return try #require(NSEvent(cgEvent: cg))
     }
 

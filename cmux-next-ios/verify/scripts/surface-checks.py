@@ -22,6 +22,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -33,13 +35,68 @@ from journey import BUNDLE  # noqa: E402
 from sim import Sim  # noqa: E402
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pgrep_and_ps_are_system():
+    return (
+        shutil.which("pgrep") in ("/usr/bin/pgrep", "/bin/pgrep")
+        and shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+    )
+
+
+def _linux_hostd_pids(bundle):
+    exact_rx = re.compile(f"{bundle}.*Contents/Resources/bin/cmux-mobile-host")
+    hostd_marker = b"Contents/Resources/bin/cmux-mobile-host"
+    suffix = bundle.split(".")[-1]
+    exact = []
+    fallback = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 8192)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw or hostd_marker not in raw:
+                    continue
+                cmd = raw.replace(b"\x00", b" ").decode("utf-8", "surrogateescape")
+                pid = int(name)
+                if exact_rx.search(cmd):
+                    exact.append(pid)
+                elif suffix in cmd:
+                    fallback.append(pid)
+    except OSError:
+        return None
+    out = exact if exact else fallback
+    out.sort()
+    return out
+
+
 def wait_text(sim, pattern, timeout):
     """Seconds until OCR of `sim` matches `pattern` (None on timeout), and the text."""
     t0 = time.time()
     text = ""
+    rx = re.compile(pattern, re.I) if isinstance(pattern, str) else pattern
     while time.time() - t0 < timeout:
         text = " ".join(o[4] for o in sim.ocr())
-        if re.search(pattern, text, re.I):
+        if rx.search(text):
             return round(time.time() - t0, 2), text
         time.sleep(0.5)
     return None, text
@@ -67,13 +124,18 @@ def wait_fresh(sim, after, timeout):
 
 
 def hostd_pids(bundle):
+    if sys.platform == "linux" and _subprocess_run_is_real() and _pgrep_and_ps_are_system():
+        got = _linux_hostd_pids(bundle)
+        if got is not None:
+            return got
     out = subprocess.run(["pgrep", "-f", f"{bundle}.*Contents/Resources/bin/cmux-mobile-host"],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, timeout=15).stdout
     pids = [int(p) for p in out.split()]
     if not pids:
-        out = subprocess.run(["pgrep", "-f", "Contents/Resources/bin/cmux-mobile-host"], capture_output=True, text=True).stdout
+        out = subprocess.run(["pgrep", "-f", "Contents/Resources/bin/cmux-mobile-host"],
+                             capture_output=True, text=True, timeout=15).stdout
         for p in out.split():
-            cmd = subprocess.run(["ps", "-o", "command=", "-p", p], capture_output=True, text=True).stdout
+            cmd = subprocess.run(["ps", "-o", "command=", "-p", p], capture_output=True, text=True, timeout=15).stdout
             if bundle.split(".")[-1] in cmd:
                 pids.append(int(p))
     return pids
@@ -186,7 +248,13 @@ def main():
                     record("kill", False, why="no cmux-mobile-host")
                     continue
                 t0 = time.time()
-                subprocess.run(["kill", "-9", str(pids[0])])
+                if _subprocess_run_is_real():
+                    try:
+                        os.kill(pids[0], signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    subprocess.run(["kill", "-9", str(pids[0])], timeout=10)
                 # The app's supervisor restarts hostd (1 s backoff); the phone redials.
                 took, text = wait_fresh(phone, t0, 90)
                 new = hostd_pids(a.mac_bundle)

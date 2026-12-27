@@ -44,8 +44,8 @@ mod scan;
 pub(crate) use damage::clear_damage;
 use damage::{read_damage, write_damage};
 use scan::{
-    Quarantined, Reader, move_quarantined, plan_quarantine, quarantined_journal_id,
-    scan_beyond_path,
+    Beyond, Quarantined, Reader, move_quarantined, plan_quarantine, quarantined_journal_id,
+    scan_beyond,
 };
 
 pub(crate) const LOCK_NAME: &str = "LOCK";
@@ -301,9 +301,8 @@ pub(crate) fn recover(
     // step 5 reports; they still raise the floor.
     let mut floor = journal_end.max(from);
     if let (Some(last), Some(read)) = (segments.last(), last_read.as_ref())
-        && read.offset < last.size
+        && let Some(beyond) = read.beyond.as_ref()
     {
-        let beyond = scan_beyond_path(storage, &dir.join(&last.name), read.offset, read.end)?;
         floor = floor.max(beyond.max_lsn);
         if !hole {
             if beyond.marker {
@@ -542,12 +541,21 @@ fn stage_segment(
     let name = format::segment_name(header.seq);
     let staging = dir.join(format!("{name}{STAGING_SUFFIX}"));
     let mut file = storage.open(&staging, OpenMode::Create)?;
-    let mut bytes = header.encode().to_vec();
-    bytes.extend_from_slice(body);
-    if let Some(lsn) = end_marker {
-        format::encode_marker(&mut bytes, lsn);
+    let head = header.encode();
+    if body.is_empty() && end_marker.is_none() {
+        file.append(&head)?;
+    } else {
+        let marker_len = if end_marker.is_some() { RECORD_HEADER_LEN } else { 0 };
+        let mut bytes = Vec::with_capacity(
+            SEGMENT_HEADER_LEN.saturating_add(body.len()).saturating_add(marker_len),
+        );
+        bytes.extend_from_slice(&head);
+        bytes.extend_from_slice(body);
+        if let Some(lsn) = end_marker {
+            format::encode_marker(&mut bytes, lsn);
+        }
+        file.append(&bytes)?;
     }
-    file.append(&bytes)?;
     file.sync(SyncLevel::Full)?;
     storage.rename(&staging, &dir.join(&name))?;
     storage.sync_dir(dir)?;
@@ -681,6 +689,9 @@ struct Read {
     /// second time: a page that a failed sync dropped can be evicted between two reads, and the
     /// second read then returns the disk's bytes (review G1).
     unvouched: Vec<u8>,
+    /// Result of scanning bytes past `offset` on the already-open `Reader` when this segment
+    /// ended early (last segment or hole before next segment), avoiding a second open + 1 MiB read.
+    beyond: Option<Beyond>,
 }
 
 fn read_segment(
@@ -703,6 +714,7 @@ fn read_segment(
         vouched: before,
         vouched_offset: start,
         unvouched: Vec::new(),
+        beyond: None,
     };
     // Only the last segment (no next segment bounds it) can be written again.
     let keep_tail = trusted_end.is_none();
@@ -711,32 +723,32 @@ fn read_segment(
         if trusted_end.is_some_and(|end| expected > end) {
             break;
         }
-        let Some(entry) = reader.entry(read.offset)? else { break };
+        let Some(entry) = reader.next_entry(read.offset)? else { break };
+        let entry_bytes = len64(entry.raw.len());
         match entry.kind {
             Entry::Record(class) if entry.lsn == expected => {
-                if expected > from || keep_tail {
-                    // The bytes the check covered: `entry` read them into the buffer.
-                    let payload = reader.payload(read.offset, entry.len)?;
-                    if expected > from {
-                        replay(Record { lsn: expected, kind: entry.record_kind, class, payload })
-                            .map_err(|error| OpenError::Replay { lsn: expected, error })?;
-                        report.replayed = report.replayed.saturating_add(1);
-                    }
-                    if keep_tail {
-                        read.unvouched.extend_from_slice(&entry.head);
-                        read.unvouched.extend_from_slice(payload);
-                    }
+                if expected > from {
+                    let payload = entry.raw.get(RECORD_HEADER_LEN..).unwrap_or_default();
+                    replay(Record { lsn: expected, kind: entry.record_kind, class, payload })
+                        .map_err(|error| OpenError::Replay { lsn: expected, error })?;
+                    report.replayed = report.replayed.saturating_add(1);
+                }
+                if keep_tail {
+                    read.unvouched.extend_from_slice(entry.raw);
                 }
                 read.end = expected;
             }
             Entry::Marker if entry.lsn == read.end => {
                 read.vouched = read.end;
-                read.vouched_offset = read.offset.saturating_add(entry.bytes);
+                read.vouched_offset = read.offset.saturating_add(entry_bytes);
                 read.unvouched.clear();
             }
             _ => break,
         }
-        read.offset = read.offset.saturating_add(entry.bytes);
+        read.offset = read.offset.saturating_add(entry_bytes);
+    }
+    if read.offset < segment.size && (keep_tail || trusted_end.is_some_and(|end| read.end < end)) {
+        read.beyond = Some(scan_beyond(&mut reader, read.offset, read.end)?);
     }
     Ok(read)
 }

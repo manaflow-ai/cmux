@@ -179,7 +179,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
     private func loaded() -> [RemoteLayerAddedHelper] {
         if let cached = entries.withLock({ $0 }) { return cached }
         // Read outside the lock: a Keychain read can take seconds, and nothing waits on it.
-        let read = storage.load().flatMap { try? JSONDecoder().decode([RemoteLayerAddedHelper].self, from: $0) } ?? []
+        let read = storage.load().flatMap { try? JSONCoders.decode([RemoteLayerAddedHelper].self, from: $0) } ?? []
         return entries.withLock { current in
             if let current { return current }
             current = read
@@ -193,7 +193,7 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
             var list = current ?? base
             body(&list)
             current = list
-            return try? JSONEncoder().encode(list)
+            return try? JSONCoders.encode(list)
         }
         guard let data else { return }
         writes.async { [storage] in storage.save(data) }

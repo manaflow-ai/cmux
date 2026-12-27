@@ -805,15 +805,14 @@ fn move_to_cloud_and_back_end_to_end_and_under_duress() {
         return;
     }
     let state = tempfile::tempdir().unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
-        .env("MOVE_BENCH_INNER", "1")
-        .env("CMUX_TUI_STATE_DIR", state.path())
-        .args(["--exact", "--nocapture", "--test-threads", "1"])
-        .arg(format!(
-            "{}::move_to_cloud_and_back_end_to_end_and_under_duress",
-            module_path!().split_once("::").map_or(module_path!(), |(_, module)| module)
-        ))
-        .status()
-        .unwrap();
-    assert!(status.success(), "the move bench failed: see its rows and panics above");
+    cmux_unix_socket::runs_one_test(
+        Command::new(std::env::current_exe().unwrap())
+            .env("MOVE_BENCH_INNER", "1")
+            .env("CMUX_TUI_STATE_DIR", state.path())
+            .args(["--exact", "--nocapture", "--test-threads", "1"])
+            .arg(format!(
+                "{}::move_to_cloud_and_back_end_to_end_and_under_duress",
+                module_path!().split_once("::").map_or(module_path!(), |(_, module)| module)
+            )),
+    );
 }

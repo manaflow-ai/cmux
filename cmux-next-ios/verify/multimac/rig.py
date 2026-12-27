@@ -31,7 +31,8 @@ FAKE_AGENT = os.path.join(BASE, "fake_agent.py")
 
 
 def mac():
-    src = glob.glob(os.path.join(BASE, "src", "*.app"))[0]
+    with os.scandir(os.path.join(BASE, "src")) as it:
+        src = next(e.path for e in it if e.name.endswith(".app"))
     m = Mac(os.path.join(BASE, "rig"), src)
     # This harness tests one computer's builds (grouped by the mini's own
     # machine id), so the rig keeps it.
