@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "5208081631201",
+  "notes": "notes/5208081631201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89971,
+      "title": "build(rust): consolidate 10 cmux-tui crate integration test suites from 59 to 18 binaries (wave 57)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89954,
+      "title": "perf(webviews): zero-selector Find DOM walks, cached shadow roots, binary-search Markdown locate, and pooled adaptive find paint (Wave 23A)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89954/hv-7015f398b8ed-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89935,
+      "title": "perf(macos): offload MainActor file I/O, short-circuit notification/sidebar/mention scans, and cache echo/row text attributes (wave 20)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89953,
+      "title": "perf(cmux-rd-engine): unified FrameHistory with buffer recycling, flat StreamMap, zero-alloc poll/probe_tails/p90 RTT, and 1->0 indexing ratchet",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
