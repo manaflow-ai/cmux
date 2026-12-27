@@ -471,8 +471,8 @@ public final class CloudAuth {
     /// opened for it (`pages`: the flow pages that tab began at) and with its state. Nil: a link in another scheme. For
     /// a build that does not register its sign-in scheme, whose links macOS would give to another app.
     public func acceptsTabCallback(_ url: URL, from pages: [URL]) -> Bool? {
-        guard url.scheme?.lowercased() == configuration.callbackScheme.lowercased() else { return nil }
-        guard configuration.isExactCallback(url), let signInPage, pages.contains(signInPage) else { return false }
+        guard configuration.isExactCallback(url) else { return nil }
+        guard let signInPage, pages.contains(signInPage) else { return false }
         return browserSignIn.awaitsCallback(url)
     }
 

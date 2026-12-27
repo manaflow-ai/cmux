@@ -198,9 +198,6 @@ public final class HostBrowserSignInFlow {
         let opened = shown || openExternalURL(url)
         log.log("auth.browser.handoff.reshow attempt=\(activeAttemptID) inApp=\(shown) opened=\(opened)")
         // Nothing can show the page: the attempt ends with a failure, so this click is not silent and the next starts anew.
-        if !opened {
-            resumeActiveSessionContinuation(returning: .failed(reason: "browser_open_failed"), reason: "reshowFailed", expectedAttemptID: activeAttemptID)
-        }
         return activeAttemptTask
     }
 

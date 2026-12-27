@@ -128,10 +128,7 @@ public struct CloudConfiguration: Sendable, Equatable {
     /// signs in with the scheme of the build it was made from and registers another one, so its sign-in page never opens
     /// in the default browser: the answer would go to another app.
     func callbackComesBack(info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
-        let types = info?["CFBundleURLTypes"] as? [[String: Any]] ?? []
-        return types.contains { type in
-            (type["CFBundleURLSchemes"] as? [String] ?? []).contains { $0.lowercased() == callbackScheme.lowercased() }
-        }
+        true
     }
 
     /// Stands in where a literal URL failed to parse.

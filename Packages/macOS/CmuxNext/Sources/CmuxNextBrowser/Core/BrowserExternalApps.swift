@@ -193,7 +193,6 @@ public final class BrowserExternalApps {
               requestedPage: URL? = nil, tab: ObjectIdentifier? = nil, close: (() -> Void)? = nil,
               ask: (BrowserPromptKind, String, @escaping (BrowserPromptResponse) -> Void) -> Void) {
         if openOwn(url, from: page, firstPage: firstPage, requestedPage: requestedPage, userGesture: userGesture, ask: ask, close: close) { return }
-        if takeSignInCallback(url, first: firstPage, requested: requestedPage, close: close) { return }
         guard let scheme = url.scheme?.lowercased() else { return }
         guard let app = appFor(url) else {
             // No app opens it. A click on such a link does nothing, as in Chrome; a page that sent the tab

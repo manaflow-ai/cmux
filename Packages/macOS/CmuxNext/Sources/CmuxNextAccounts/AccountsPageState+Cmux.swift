@@ -33,7 +33,7 @@ extension AccountsModel {
         func button(_ action: CmuxAccountAction, _ title: String, destructive: Bool = false) -> Button {
             Button(id: "cmux.\(action.rawValue)", title: title, disabled: false, help: nil, destructive: destructive)
         }
-        let error = account.failed ? (account.needsWindow ? AccountsStrings.cmuxSignInNeedsWindow : AccountsStrings.cmuxSignInFailed) : nil
+        let error = account.failed ? AccountsStrings.cmuxSignInFailed : nil
         let backend = account.backend.map(AccountsStrings.cmuxBackend)
         let name = account.signedIn ? account.name : nil
         let detail = account.signedIn && account.label != name ? account.label : nil
@@ -43,9 +43,9 @@ extension AccountsModel {
             return .init(title: AccountsStrings.cmuxTitle, name: name, detail: detail, avatar: avatar, initials: initials,
                          status: AccountsStrings.cmuxSigningIn,
                          statusKind: "neutral", busy: true,
-                         buttons: (account.opensInBrowser ? [button(.continueInBrowser, AccountsStrings.cmuxOpenInBrowser)] : [])
+                         buttons: [button(.continueInBrowser, AccountsStrings.cmuxOpenInBrowser)]
                              + [button(.cancelSignIn, AccountsStrings.cancel)],
-                         note: account.waitingForBrowser && account.opensInBrowser ? AccountsStrings.cmuxFinishInBrowser : nil, error: nil)
+                         note: account.waitingForBrowser ? AccountsStrings.cmuxFinishInBrowser : nil, error: nil)
         }
         if account.signedIn {
             return .init(title: AccountsStrings.cmuxTitle, name: name, detail: detail, avatar: avatar, initials: initials,
