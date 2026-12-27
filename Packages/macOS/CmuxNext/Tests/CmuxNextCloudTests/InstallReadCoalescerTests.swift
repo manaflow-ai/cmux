@@ -3,6 +3,12 @@ import Foundation
 import Testing
 @testable import CmuxNextCloud
 
+private final class CallCounter: Sendable {
+    private let state = Mutex(0)
+    func increment() -> Int { state.withLock { $0 += 1; return $0 } }
+    var value: Int { state.withLock { $0 } }
+}
+
 private final class CoalesceGate: Sendable {
     private struct State: Sendable {
         var opened = false
@@ -61,17 +67,14 @@ struct InstallReadCoalescerTests {
     @Test func coalescesConcurrentIdenticalReadsIntoOneExecutionAndDoesNotCacheAcrossSequentialCalls() async throws {
         let coalescer = InstallReadCoalescer()
         let key = Self.makeKey()
-        let calls = Mutex(0)
+        let calls = CallCounter()
         let started = CoalesceGate()
         let release = CoalesceGate()
 
         let concurrent = (0..<4).map { _ in
             Task {
                 try await coalescer.run(key: key) {
-                    let n = calls.withLock { count -> Int in
-                        count += 1
-                        return count
-                    }
+                    let n = calls.increment()
                     started.open()
                     await release.wait()
                     return InstallReadCoalescer.Reply(status: 200, body: Data("reply-\(n)".utf8), resent: false)
@@ -86,18 +89,15 @@ struct InstallReadCoalescerTests {
             let reply = try await task.value
             #expect(reply == InstallReadCoalescer.Reply(status: 200, body: Data("reply-1".utf8), resent: false))
         }
-        #expect(calls.withLock { $0 } == 1)
+        #expect(calls.value == 1)
 
         // A subsequent sequential call executes fresh (no cross-request caching).
         let second = try await coalescer.run(key: key) {
-            let n = calls.withLock { count -> Int in
-                count += 1
-                return count
-            }
+            let n = calls.increment()
             return InstallReadCoalescer.Reply(status: 200, body: Data("reply-\(n)".utf8), resent: false)
         }
         #expect(second.body == Data("reply-2".utf8))
-        #expect(calls.withLock { $0 } == 2)
+        #expect(calls.value == 2)
     }
 
     @Test func cancellingOneWaiterKeepsSharedFlightAliveForOtherWaiter() async throws {
