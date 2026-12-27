@@ -390,3 +390,22 @@ test("a thread the server's list does not have loses this browser's copy", () =>
   expect(h.store.view("th_other").fromCache).toBe(false);
   expect(kv.getItem("cloud-ts.t.th_other")).toBe(null);
 });
+
+test("only new arrivals survive a late list, and a fresh list can still remove them", async () => {
+  const kv = new Kv();
+  const cached = thread({ id: "th_old", machineId: "m_old" });
+  const machine = { id: "m_1", name: "sample", size: "sm", state: "busy", driver: "local", createdAt: 1, lastActiveAt: 2, pooled: false } as const;
+  kv.setItem("cloud-ts.lists", JSON.stringify({ threads: [cached], machines: [{ ...machine, id: "m_old" }] }));
+  const { store } = harness(kv);
+  const published: string[][] = [];
+  store.subscribeLists(() => {
+    if (store.lists.loaded) published.push([...Object.keys(store.lists.threads), ...Object.keys(store.lists.machines)]);
+  });
+  const pending = store.refreshLists();
+  store.receive({ op: "thread", thread: thread() });
+  store.receive({ op: "machine", machine });
+  await pending;
+  // The first response may predate the live rows. The one recheck started after them
+  // and confirms they're gone. Neither response may retain the old saved rows.
+  expect(published).toEqual([["th_1", "m_1"], []]);
+});

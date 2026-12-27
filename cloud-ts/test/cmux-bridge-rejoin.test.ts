@@ -3,6 +3,8 @@ import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CloudClient } from "../packages/client/src/index.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { Store } from "../apps/web/src/store.ts";
+import { until } from "./repo-fixture.ts";
 import { afterAll, beforeAll, type Plane, start, test } from "./plane.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -363,3 +365,83 @@ for (const method of ["session/load", "session/resume"]) {
     }, 30_000);
   }
 }
+
+test("a chat started from cmux stays in Threads when the web app's first list arrives late", async () => {
+  const client = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+  const connected = Promise.withResolvers<void>();
+  const listed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const lost = Promise.withResolvers<void>();
+  let snapshots = 0;
+  const live = client.live(
+    (m) => {
+      if (m.op === "snapshot") {
+        // Lose the answer to the first open. The person goes back to Threads and opens it
+        // again. Even a duplicate delivery of that second answer must paint just one turn.
+        if (++snapshots === 1) return lost.resolve();
+        web.receive(m);
+      }
+      web.receive(m);
+    },
+    (state) => {
+      if (state === "open") connected.resolve();
+    },
+  );
+  const web: Store = new Store({
+    send: (m) => live.send(m),
+    createThread: (req) => client.createThread(req),
+    lists: async () => {
+      const [threads, machines] = await Promise.all([client.threads(), client.machines()]);
+      listed.resolve();
+      await release.promise;
+      return { threads, machines };
+    },
+  });
+  const title = "Review sample workspace";
+  const matches = () => Object.values(web.lists.threads).filter((t) => t.title === title);
+  try {
+    web.start();
+    await Promise.all([connected.promise, listed.promise]);
+    const b = bridge({ ACPMUX_SESSION_ID: "chat-web-rejoin" });
+    await init(b);
+    const { sessionId } = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    const result = await prompt(b, sessionId, [{ type: "text", text: title }]);
+    b.stop();
+
+    // A fresh browser has no saved id or transcript. Pick the row by its visible title.
+    await until(() => matches()[0]?.status === "idle");
+    expect(matches()).toHaveLength(1);
+    const { id, machineId } = matches()[0]!;
+    expect(id).toBe(threadOf(result));
+    const original = await client.thread(id);
+    expect(original.sessionId).toBeTruthy();
+    if (!machineId) throw new Error("the chat has no machine");
+    await until(() => web.lists.machines[machineId]);
+    web.open(id);
+    await lost.promise;
+    expect(web.view(id).loaded).toBe(false);
+    web.close(id);
+    web.open(id);
+    await until(() => web.view(id).loaded);
+    expect(snapshots).toBe(2);
+    expect(web.view(id).fromCache).toBe(false);
+
+    release.resolve();
+    await until(() => web.lists.loaded);
+    expect(matches().map((t) => t.id)).toEqual([id]);
+    expect(web.lists.machines[machineId]?.id).toBe(machineId);
+    expect(web.prompt(id, "Continue here")).toBe("sent");
+    const messages = () => web.view(id).items.flatMap((item) => (item.k === "user" || item.k === "text" ? [item.text] : []));
+    await until(() => messages().includes("echo: Continue here") && !web.view(id).working);
+    expect(messages()).toEqual([title, "echo: " + title, "Continue here", "echo: Continue here"]);
+    expect(said(id)).toEqual([title, "Continue here"]);
+    expectTwoTurns(id);
+    const continued = await client.thread(id);
+    expect(continued).toMatchObject({ machineId, sessionId: original.sessionId });
+    expect(continued.cwd).toBe(original.cwd);
+    web.close(id);
+  } finally {
+    release.resolve();
+    live.close();
+  }
+}, 30_000);
