@@ -1325,7 +1325,7 @@ if [ -n "$at" ]; then
     git -C "$dir" fetch -q origin "$ref" || exit 1
     git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$at" || exit 1
   fi
-elif command -v wt >/dev/null 2>&1 && [ "${theirs:-}" != old ]; then
+elif command -v wt >/dev/null 2>&1; then
   out=$(wt new "$repo" "$branch") || exit 1
   dir=$(printf '%s\n' "$out" | tail -n 1)
 else
@@ -1355,8 +1355,8 @@ fn hub_worktree_script() -> String {
     format!("{THEIRS}{WORKTREE_SCRIPT}")
 }
 
-/// `theirs` is `old` when this machine's git (before 2.31) takes no settings from the
-/// environment: `wt`, which starts a git of its own, is not used then.
+/// It ends at once when this machine's git (before 2.31) takes no settings from the environment:
+/// the git that `wt` or git itself starts would not know them.
 ///
 /// `their_files` writes the files of a checkout that has none (a clone), or that has its Git LFS
 /// files as pointers (`wt`). Only git writes: git-lfs before 3.7.1 follows links when it writes by
@@ -1365,16 +1365,13 @@ fn hub_worktree_script() -> String {
 /// are not ASCII for that name, so a name with such letters and no others than its own counts.
 const THEIRS: &str = r#"theirs=1
 set -- core.hooksPath=/dev/null core.fsmonitor=false submodule.recurse=false fetch.recurseSubmodules=false
-git() {
-  command git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
-    -c submodule.recurse=false -c fetch.recurseSubmodules=false "$@"
-}
 n=${GIT_CONFIG_COUNT:-0}
 for setting in "$@"; do
   export "GIT_CONFIG_KEY_$n=${setting%%=*}" "GIT_CONFIG_VALUE_$n=${setting#*=}"
   n=$((n + 1)); export GIT_CONFIG_COUNT=$n
 done
-[ "$(command git config core.hooksPath)" = /dev/null ] || theirs=old
+[ "$(git config core.hooksPath)" = /dev/null ] \
+  || { echo "acpmux move: git is too old here to make a checkout for a hub move: it needs 2.31 or later" >&2; exit 7; }
 pointers=${GIT_LFS_SKIP_SMUDGE:-}
 export GIT_LFS_SKIP_SMUDGE=1
 their_files() {
