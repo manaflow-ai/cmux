@@ -1,3 +1,4 @@
+import CmuxNextErrorCapture
 import Foundation
 
 /// Turns a message into its template: the stable text that names the same problem
@@ -56,15 +57,5 @@ public struct ErrorNormalizer {
                                                  withTemplate: replacement)
         }
         return text.trimmingCharacters(in: .whitespaces).utf8Prefix(maxBytes)
-    }
-}
-
-extension String {
-    /// The longest prefix of at most `bytes` UTF-8 bytes that ends on a character boundary.
-    func utf8Prefix(_ bytes: Int) -> String {
-        guard utf8.count > bytes else { return self }
-        var end = utf8.index(utf8.startIndex, offsetBy: bytes)
-        while end > utf8.startIndex, String.Index(end, within: self) == nil { end = utf8.index(before: end) }
-        return String(self[..<(String.Index(end, within: self) ?? startIndex)]) + "…"
     }
 }

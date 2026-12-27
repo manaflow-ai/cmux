@@ -248,7 +248,7 @@ impl HopLeg {
             }
             self.latest.insert(key, seq, now);
             if self.latest.needs_prune(now) {
-                self.prune_latest(now);
+                self.prune_latest(now, key);
             }
             if prev.is_some()
                 && let Some(queue) = self.queues.get_mut(idx)
@@ -284,8 +284,9 @@ impl HopLeg {
         }
     }
 
-    fn prune_latest(&mut self, now: Instant) {
+    fn prune_latest(&mut self, now: Instant, current_key: u32) {
         let mut live = HashSet::new();
+        live.insert(current_key);
         if let Some(queue) = self.queues.get(1) {
             for r in queue {
                 if let Some((key, _)) = r.tag {

@@ -11,13 +11,14 @@
 //! still does. The parts the editor walks are checked and reported as
 //! [`CompatError::Malformed`].
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::CompatError;
-use crate::trie::{Node, SeenMask};
+use crate::change::apply_op;
+use crate::trie::{Node, PartialSlow, SeenMask};
 
 pub(crate) fn rewrite(root: &Node, input: &[u8], out: &mut Vec<u8>) -> Result<(), CompatError> {
-    let mut editor = Editor { input, pos: 0, out };
+    let mut editor = Editor { input, pos: 0, out, scratch: Vec::new() };
     editor.ws();
     editor.value(Some(root))?;
     let tail = editor.pos;
@@ -32,10 +33,11 @@ pub(crate) fn rewrite(root: &Node, input: &[u8], out: &mut Vec<u8>) -> Result<()
     Ok(())
 }
 
-struct Editor<'a, 'o> {
-    input: &'a [u8],
-    pos: usize,
-    out: &'o mut Vec<u8>,
+pub(crate) struct Editor<'a, 'o> {
+    pub(crate) input: &'a [u8],
+    pub(crate) pos: usize,
+    pub(crate) out: &'o mut Vec<u8>,
+    scratch: Vec<u8>,
 }
 
 /// Byte classes for the structural scan (zero-indexing static LUT).
@@ -165,7 +167,7 @@ impl Editor<'_, '_> {
     }
 
     #[inline]
-    fn peek(&self) -> Result<u8, CompatError> {
+    pub(crate) fn peek(&self) -> Result<u8, CompatError> {
         self.input.get(self.pos).copied().ok_or(CompatError::Malformed(self.pos))
     }
 
@@ -227,7 +229,10 @@ impl Editor<'_, '_> {
 
     /// End (exclusive) of a JSON string starting at `start`, plus `(saw_escape, is_ascii, saw_ctrl)`.
     #[inline]
-    fn scan_string_meta(&self, start: usize) -> Result<(usize, bool, bool, bool), CompatError> {
+    pub(crate) fn scan_string_meta(
+        &self,
+        start: usize,
+    ) -> Result<(usize, bool, bool, bool), CompatError> {
         let bytes = self.input;
         let mut i = start.wrapping_add(1);
         let mut saw_escape = false;
@@ -288,7 +293,7 @@ impl Editor<'_, '_> {
     }
 
     /// End (exclusive) of the value starting at `self.pos`, without parsing it.
-    fn value_end(&self) -> Result<usize, CompatError> {
+    pub(crate) fn value_end(&self) -> Result<usize, CompatError> {
         let bytes = self.input;
         let start = self.pos;
         match self.peek()? {
@@ -342,7 +347,7 @@ impl Editor<'_, '_> {
     }
 
     #[inline]
-    fn copy_value(&mut self) -> Result<(), CompatError> {
+    pub(crate) fn copy_value(&mut self) -> Result<(), CompatError> {
         let end = self.value_end()?;
         if let Some(slice) = self.input.get(self.pos..end) {
             self.out.extend_from_slice(slice);
@@ -361,15 +366,37 @@ impl Editor<'_, '_> {
         let Some(node) = node.filter(|n| !n.is_identity()) else {
             return self.copy_value();
         };
+        if let Some(leaf) = &node.leaf_conv {
+            return self.apply_leaf_conv(node, leaf);
+        }
         if node.is_value_map_only() {
             return self.apply_value_map(node);
+        }
+        if let Some(partial) = &node.partial_slow {
+            return match self.peek()? {
+                b'{' => self.object_partial_slow(node, partial),
+                b'[' => {
+                    if node.wild.is_some() {
+                        self.array(node)
+                    } else {
+                        self.copy_value()
+                    }
+                }
+                _ => self.copy_value(),
+            };
         }
         if !node.slow.is_empty() || !node.value_map.is_empty() {
             return self.materialize(node);
         }
         match self.peek()? {
             b'{' => self.object(node),
-            b'[' => self.array(node),
+            b'[' => {
+                if node.wild.is_some() {
+                    self.array(node)
+                } else {
+                    self.copy_value()
+                }
+            }
             _ => self.copy_value(),
         }
     }
@@ -435,7 +462,7 @@ impl Editor<'_, '_> {
         Ok(())
     }
 
-    fn materialize(&mut self, node: &Node) -> Result<(), CompatError> {
+    pub(crate) fn materialize(&mut self, node: &Node) -> Result<(), CompatError> {
         let end = self.value_end()?;
         let slice = self.input.get(self.pos..end).ok_or(CompatError::Malformed(self.pos))?;
         let mut value: Value =
@@ -474,6 +501,49 @@ impl Editor<'_, '_> {
                 _ => return Err(CompatError::Malformed(self.pos)),
             }
         }
+    }
+
+    /// Streams an untouched object member, coalescing adjacent compact `"key":<value>` pairs
+    /// into `raw_run` when there is no wildcard sub-trie.
+    #[inline]
+    fn passthrough_member(
+        &mut self,
+        node: &Node,
+        key_span: (usize, usize),
+        raw_key: &[u8],
+        val_start: usize,
+        raw_run: &mut Option<(usize, usize)>,
+        first: &mut bool,
+    ) -> Result<(), CompatError> {
+        let (key_start, key_end) = key_span;
+        if node.wild.is_none()
+            && val_start == key_end.wrapping_add(1)
+            && self.input.get(key_end) == Some(&b':')
+        {
+            let end = self.value_end()?;
+            self.pos = end;
+            match *raw_run {
+                Some((rs, re))
+                    if key_start == re.wrapping_add(1) && self.input.get(re) == Some(&b',') =>
+                {
+                    *raw_run = Some((rs, end));
+                }
+                _ => {
+                    flush_raw(self.input, self.out, raw_run, first);
+                    *raw_run = Some((key_start, end));
+                }
+            }
+        } else {
+            flush_raw(self.input, self.out, raw_run, first);
+            if !*first {
+                self.out.push(b',');
+            }
+            *first = false;
+            self.out.extend_from_slice(raw_key);
+            self.out.push(b':');
+            self.value(node.wild.as_deref())?;
+        }
+        Ok(())
     }
 
     fn object(&mut self, node: &Node) -> Result<(), CompatError> {
@@ -547,36 +617,14 @@ impl Editor<'_, '_> {
                         self.skip_value()?;
                     }
                     None => {
-                        // In compact JSON without a wildcard sub-trie, coalesce consecutive
-                        // untouched `"key":<value>` pairs into a single `extend_from_slice`.
-                        if node.wild.is_none()
-                            && val_start == key_end.wrapping_add(1)
-                            && self.input.get(key_end) == Some(&b':')
-                        {
-                            let end = self.value_end()?;
-                            self.pos = end;
-                            match raw_run {
-                                Some((rs, re))
-                                    if key_start == re.wrapping_add(1)
-                                        && self.input.get(re) == Some(&b',') =>
-                                {
-                                    raw_run = Some((rs, end));
-                                }
-                                _ => {
-                                    flush_raw(self.input, self.out, &mut raw_run, &mut first);
-                                    raw_run = Some((key_start, end));
-                                }
-                            }
-                        } else {
-                            flush_raw(self.input, self.out, &mut raw_run, &mut first);
-                            if !first {
-                                self.out.push(b',');
-                            }
-                            first = false;
-                            self.out.extend_from_slice(raw_key);
-                            self.out.push(b':');
-                            self.value(node.wild.as_deref())?;
-                        }
+                        self.passthrough_member(
+                            node,
+                            (key_start, key_end),
+                            raw_key,
+                            val_start,
+                            &mut raw_run,
+                            &mut first,
+                        )?;
                     }
                 }
                 self.ws();
@@ -615,5 +663,193 @@ impl Editor<'_, '_> {
         }
         self.out.push(b'}');
         Ok(())
+    }
+
+    /// Rewrites an object whose `slow` ops touch only specific top-level keys:
+    /// all other members stream verbatim (with coalesced raw copies), while only
+    /// keys in `partial` are parsed into a tiny `Map` and transformed.
+    fn object_partial_slow(
+        &mut self,
+        node: &Node,
+        partial: &PartialSlow,
+    ) -> Result<(), CompatError> {
+        self.pos = self.pos.wrapping_add(1);
+        self.out.push(b'{');
+        let mut first = true;
+        let mut raw_run: Option<(usize, usize)> = None;
+        let mut seen =
+            if node.has_defaults { SeenMask::new(node.members.len()) } else { SeenMask::Small(0) };
+        let mut slow_map = Map::new();
+        self.ws();
+        if self.peek()? == b'}' {
+            self.pos = self.pos.wrapping_add(1);
+        } else {
+            loop {
+                self.ws();
+                if self.peek()? != b'"' {
+                    return Err(CompatError::Malformed(self.pos));
+                }
+                let key_start = self.pos;
+                let (key_end, saw_escape, is_ascii) = self.scan_key_string(key_start)?;
+                let raw_key =
+                    self.input.get(key_start..key_end).ok_or(CompatError::Malformed(key_start))?;
+                self.pos = key_end;
+                self.ws();
+                self.expect_byte(b':')?;
+                self.ws();
+                let val_start = self.pos;
+                let inner = raw_key
+                    .get(1..raw_key.len().saturating_sub(1))
+                    .ok_or(CompatError::Malformed(key_start))?;
+                let decoded;
+                let key_bytes: &[u8] = if !saw_escape && is_ascii {
+                    inner
+                } else if saw_escape {
+                    decoded = serde_json::from_slice::<String>(raw_key)
+                        .map_err(|_| CompatError::Malformed(key_start))?;
+                    decoded.as_bytes()
+                } else {
+                    std::str::from_utf8(inner).map_err(|_| CompatError::Malformed(key_start))?;
+                    inner
+                };
+                let matched = node.lookup_bytes(key_bytes);
+                let dropped = matched.is_none() && node.drops_bytes(key_bytes);
+                match matched {
+                    Some(index) => {
+                        if node.has_defaults {
+                            seen.set(index);
+                        }
+                        if let Some(member) = node.members.get(index) {
+                            if let Some(output) = &member.output {
+                                if member.output_in_slow {
+                                    let val = self.parse_rewritten_value(Some(&member.node))?;
+                                    slow_map.insert(output.clone(), val);
+                                } else {
+                                    flush_raw(self.input, self.out, &mut raw_run, &mut first);
+                                    if !first {
+                                        self.out.push(b',');
+                                    }
+                                    first = false;
+                                    self.out.extend_from_slice(&member.output_json);
+                                    self.value(Some(&member.node))?;
+                                }
+                            } else {
+                                flush_raw(self.input, self.out, &mut raw_run, &mut first);
+                                self.skip_value()?;
+                            }
+                        }
+                    }
+                    None if dropped => {
+                        flush_raw(self.input, self.out, &mut raw_run, &mut first);
+                        self.skip_value()?;
+                    }
+                    None => {
+                        if partial.contains_bytes(key_bytes) {
+                            let key_str = std::str::from_utf8(key_bytes)
+                                .map_err(|_| CompatError::Malformed(key_start))?
+                                .to_owned();
+                            let val = self.parse_rewritten_value(node.wild.as_deref())?;
+                            slow_map.insert(key_str, val);
+                        } else {
+                            self.passthrough_member(
+                                node,
+                                (key_start, key_end),
+                                raw_key,
+                                val_start,
+                                &mut raw_run,
+                                &mut first,
+                            )?;
+                        }
+                    }
+                }
+                self.ws();
+                match self.peek()? {
+                    b',' => self.pos = self.pos.wrapping_add(1),
+                    b'}' => {
+                        self.pos = self.pos.wrapping_add(1);
+                        break;
+                    }
+                    _ => return Err(CompatError::Malformed(self.pos)),
+                }
+            }
+        }
+        flush_raw(self.input, self.out, &mut raw_run, &mut first);
+        if node.has_defaults {
+            for (index, member) in node.members.iter().enumerate() {
+                if seen.get(index) || member.output.is_none() {
+                    continue;
+                }
+                if member.output_in_slow {
+                    if let (Some(output), Some(default)) = (&member.output, &member.default) {
+                        slow_map.insert(output.clone(), default.clone());
+                    }
+                } else if !member.default_entry_json.is_empty() {
+                    if !first {
+                        self.out.push(b',');
+                    }
+                    first = false;
+                    self.out.extend_from_slice(&member.default_entry_json);
+                } else if let Some(default) = &member.default {
+                    if !first {
+                        self.out.push(b',');
+                    }
+                    first = false;
+                    self.out.extend_from_slice(&member.output_json);
+                    serde_json::to_writer(&mut *self.out, default)
+                        .map_err(|_| CompatError::Malformed(self.pos))?;
+                }
+            }
+        }
+
+        let mut slow_val = Value::Object(slow_map);
+        for op in &node.slow {
+            apply_op(&mut slow_val, op);
+        }
+        if let Value::Object(final_map) = slow_val {
+            for (k, v) in &final_map {
+                if !first {
+                    self.out.push(b',');
+                }
+                first = false;
+                let kb = k.as_bytes();
+                if kb.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
+                    self.out.push(b'"');
+                    self.out.extend_from_slice(kb);
+                    self.out.extend_from_slice(b"\":");
+                } else {
+                    serde_json::to_writer(&mut *self.out, k)
+                        .map_err(|_| CompatError::Malformed(self.pos))?;
+                    self.out.push(b':');
+                }
+                serde_json::to_writer(&mut *self.out, v)
+                    .map_err(|_| CompatError::Malformed(self.pos))?;
+            }
+        }
+        self.out.push(b'}');
+        Ok(())
+    }
+
+    /// Parses the next value into `serde_json::Value`, applying `sub` if non-identity.
+    fn parse_rewritten_value(&mut self, sub: Option<&Node>) -> Result<Value, CompatError> {
+        let Some(sub) = sub.filter(|n| !n.is_identity()) else {
+            let start = self.pos;
+            let end = self.value_end()?;
+            let slice = self.input.get(start..end).ok_or(CompatError::Malformed(start))?;
+            let val: Value =
+                serde_json::from_slice(slice).map_err(|_| CompatError::Malformed(start))?;
+            self.pos = end;
+            return Ok(val);
+        };
+        let start = self.pos;
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.clear();
+        let mut sub_editor =
+            Editor { input: self.input, pos: self.pos, out: &mut scratch, scratch: Vec::new() };
+        sub_editor.value(Some(sub))?;
+        self.pos = sub_editor.pos;
+        let val =
+            serde_json::from_slice::<Value>(&scratch).map_err(|_| CompatError::Malformed(start));
+        self.scratch = scratch;
+        val
     }
 }

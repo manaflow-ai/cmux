@@ -187,6 +187,7 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
   root.setAttribute(LIVE_BACKGROUND_ATTRIBUTE, style);
 
   let frame = 0;
+  let resizeFrame = 0;
   let frames = 0;
   let lastDraw = 0;
   let lastInput = view.performance.now();
@@ -195,11 +196,14 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
   let clock = 0;
   let clockFrom = 0;
   const accent = readAccent(doc);
+  // Hoist MediaQueryList handles once per install instead of calling matchMedia() on every rAF tick.
+  const reducedMotionQuery = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const lightSchemeQuery = view.matchMedia?.("(prefers-color-scheme: light)");
   // The page's scheme as the host set it (data-theme, WebTheme.swift), else the system's.
   const dark = () => {
     const theme = root.dataset.theme;
     if (theme === "light" || theme === "dark") return theme === "dark";
-    return view.matchMedia?.("(prefers-color-scheme: light)").matches !== true;
+    return lightSchemeQuery?.matches !== true;
   };
 
   const resize = () => {
@@ -219,7 +223,12 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     frames++;
   };
-  const allowed = () => !lost && !doc.hidden && !stillOnly(doc) && view.performance.now() - lastInput < IDLE_MS;
+  const allowed = () => {
+    if (lost || doc.hidden) return false;
+    const motion = root.dataset.cmuxMotion;
+    if (motion === "off" || motion === "reduced" || reducedMotionQuery?.matches === true) return false;
+    return view.performance.now() - lastInput < IDLE_MS;
+  };
   /** The shader's time now: the paused clock plus the running stretch. */
   const elapsed = (now: number) => clock + (frame ? (now - clockFrom) / 1000 : 0);
   const tick = (now: number) => {
@@ -252,9 +261,18 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
     start();
   };
   const onVisibility = () => (doc.hidden ? pause() : start());
-  const onResize = () => {
+  const applyResize = () => {
+    resizeFrame = 0;
     resize();
     draw(elapsed(view.performance.now()));
+  };
+  const onResize = () => {
+    if (resizeFrame) return;
+    if (typeof view.requestAnimationFrame === "function") {
+      resizeFrame = view.requestAnimationFrame(applyResize);
+    } else {
+      applyResize();
+    }
   };
   const onLost = (event: Event) => {
     event.preventDefault();
@@ -263,7 +281,7 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
   };
   for (const kind of INPUTS) view.addEventListener(kind, onInput, { passive: true, capture: true });
   doc.addEventListener("visibilitychange", onVisibility);
-  view.addEventListener("resize", onResize);
+  view.addEventListener("resize", onResize, { passive: true });
   canvas.addEventListener("webglcontextlost", onLost);
   resize();
   // The first frame always draws (the still under Reduce Motion), then the loop if it may run.
@@ -274,6 +292,10 @@ export function installLiveBackground(doc: Document, style: LiveBackgroundStyle)
     frames: () => frames,
     running: () => frame !== 0,
     uninstall() {
+      if (resizeFrame) {
+        view.cancelAnimationFrame(resizeFrame);
+        resizeFrame = 0;
+      }
       pause();
       for (const kind of INPUTS) view.removeEventListener(kind, onInput, { capture: true });
       doc.removeEventListener("visibilitychange", onVisibility);

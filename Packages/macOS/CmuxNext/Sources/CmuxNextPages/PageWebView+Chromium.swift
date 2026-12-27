@@ -1,7 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextErrorJournal
+import CmuxNextErrorCapture
 import CmuxNextSettings
 public import CmuxNextWakeups
 import Foundation

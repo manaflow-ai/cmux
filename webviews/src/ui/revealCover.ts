@@ -15,6 +15,7 @@
 
 // The reveal's rules (.ui-reveal, .ui-reveal-text) come with the ref, so every row that uses it has them.
 import "./motion/motion.css";
+import { observeElementResizeBatch, type BatchResizeListener } from "./sharedResizeObserver";
 
 const HOST = ".ui-reveal-host, [data-reveal-host]";
 const VAR = "--ui-reveal-controls-w";
@@ -86,26 +87,27 @@ function write(controls: Element) {
 
 // The controls of each measured host: a resize of the host or its words measures them again.
 const controlsOf = new WeakMap<Element, Element>();
-let observer: ResizeObserver | undefined;
-const observe = (el: Element) => {
-  observer ??=
-    typeof ResizeObserver === "undefined"
-      ? undefined
-      : // A stand-in observer (a test's, a polyfill's) may call back with no entries.
-        // Dedupe targets and split reads from writes so resizing many rows causes one layout.
-        new ResizeObserver((entries?: readonly ResizeObserverEntry[]) => {
-          const seen = new Set<Element>();
-          const plans: CoverPlan[] = [];
-          for (const entry of entries ?? []) {
-            const controls = controlsOf.get(entry.target) ?? entry.target;
-            if (seen.has(controls)) continue;
-            seen.add(controls);
-            const plan = readCover(controls);
-            if (plan) plans.push(plan);
-          }
-          for (const plan of plans) applyCover(plan);
-        });
-  observer?.observe(el);
+
+// Shared per-window batch listener: Phase 1 deduplicates targets and reads geometry while layout is
+// clean, then returns a Phase 2 write thunk so sibling rows and other shared-hub observers never
+// interleave DOM writes with reads during resize waves.
+const onRevealResize: BatchResizeListener = (entries) => {
+  if (entries.length === 0) return;
+  const seen = new Set<Element>();
+  const plans: CoverPlan[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry?.target) continue;
+    const controls = controlsOf.get(entry.target) ?? entry.target;
+    if (seen.has(controls)) continue;
+    seen.add(controls);
+    const plan = readCover(controls);
+    if (plan) plans.push(plan);
+  }
+  if (plans.length === 0) return;
+  return () => {
+    for (let i = 0; i < plans.length; i += 1) applyCover(plans[i]!);
+  };
 };
 
 /// A callback ref for a row's trailing controls: it measures them for the row's text's cover. Once
@@ -113,20 +115,18 @@ const observe = (el: Element) => {
 export function revealControls(el: HTMLElement | null): (() => void) | void {
   if (!el) return;
   write(el);
-  observe(el);
+  const stops: Array<() => void> = [observeElementResizeBatch(el, onRevealResize)];
   const host = hostOf(el);
   const text = host?.hasAttribute("data-reveal-overlap") ? host.querySelector(".ui-reveal-text") : null;
   const watched = host && text ? [host, text] : [];
   for (const target of watched) {
     controlsOf.set(target, el);
-    observe(target);
+    stops.push(observeElementResizeBatch(target, onRevealResize));
   }
   return () => {
-    // A stand-in observer (a test's: observe and disconnect only) may have no unobserve.
-    observer?.unobserve?.(el);
+    for (let i = 0; i < stops.length; i += 1) stops[i]!();
     for (const target of watched) {
-      controlsOf.delete(target);
-      observer?.unobserve?.(target);
+      if (controlsOf.get(target) === el) controlsOf.delete(target);
     }
     if (!host) return;
     host.style.removeProperty(VAR);

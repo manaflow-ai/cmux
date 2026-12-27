@@ -61,7 +61,7 @@ public nonisolated enum AgentPaneGitWrite: Equatable, Sendable {
                                                  "git.worktree.setup.run"]
 
     /// The session host's limit on a worktree name.
-    static let maximumNameCharacters = 100
+    package static let maximumNameCharacters = 100
 
     /// The session host's limit on a message, in UTF-8 bytes (64 KiB).
     public static let maximumMessageBytes = 65_536
@@ -97,14 +97,14 @@ public nonisolated enum AgentPaneGitWrite: Equatable, Sendable {
     }
 
     /// A key as the page mints them (a UUID): 1 to 128 visible ASCII characters.
-    static func isKey(_ key: String) -> Bool {
+    package static func isKey(_ key: String) -> Bool {
         (1...128).contains(key.utf8.count) && key.utf8.allSatisfy { $0 > 0x20 && $0 < 0x7F }
     }
 
     /// A full commit id as git status reports it: 40 (SHA-1) or 64 (SHA-256)
     /// hexadecimal digits. The host compares it exactly, so a short id
     /// could only ever answer `head_moved`.
-    static func isCommit(_ id: String) -> Bool {
+    package static func isCommit(_ id: String) -> Bool {
         [40, 64].contains(id.utf8.count) && id.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
     }
 

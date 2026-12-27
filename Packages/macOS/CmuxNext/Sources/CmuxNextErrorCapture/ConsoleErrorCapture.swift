@@ -104,7 +104,7 @@ public struct ConsoleErrorCapture {
     }
 
     /// The first stack line that names code (V8 `at f (url:1:2)` or JSC `f@url:1:2`).
-    nonisolated static func topFrame(_ stack: String) -> String? {
+    package nonisolated static func topFrame(_ stack: String) -> String? {
         for raw in stack.split(separator: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("at ") { return String(line.dropFirst(3)) }
@@ -129,5 +129,15 @@ private final class ConsoleErrorReceiver: NSObject, WKScriptMessageHandler {
                                                stack: body["stack"] as? String ?? "")
         // Redacted above, so public: the journal must read the text back.
         logger.error("\(text, privacy: .public)")
+    }
+}
+
+package extension String {
+    /// The longest prefix of at most `bytes` UTF-8 bytes that ends on a character boundary.
+    nonisolated func utf8Prefix(_ bytes: Int) -> String {
+        guard utf8.count > bytes else { return self }
+        var end = utf8.index(utf8.startIndex, offsetBy: bytes)
+        while end > utf8.startIndex, String.Index(end, within: self) == nil { end = utf8.index(before: end) }
+        return String(self[..<(String.Index(end, within: self) ?? startIndex)]) + "…"
     }
 }
