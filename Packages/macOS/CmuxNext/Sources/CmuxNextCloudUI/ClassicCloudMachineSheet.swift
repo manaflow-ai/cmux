@@ -23,6 +23,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
     private lazy var basePopup = Self.popup(ClassicCloudStrings.base, identifier: "cmux.classicCloud.new.base", target: self, action: #selector(pickBase))
     private lazy var sizePopup = Self.popup(ClassicCloudStrings.memory, identifier: "cmux.classicCloud.new.size", target: self, action: #selector(pickSize))
     private lazy var networkPopup = Self.popup(ClassicCloudStrings.network, identifier: "cmux.classicCloud.new.network", target: self, action: #selector(pickNetwork))
+    private lazy var networkEdge = networkPopup.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -stack.edgeInsets.right)
     private lazy var editButton = CmuxDialogButtonView(CmuxDialogButton(id: "editNetwork", title: ClassicCloudStrings.editAllowlist, role: .normal), hint: nil, target: self, action: #selector(editNetwork))
     private lazy var agentsBox = ThemedCheckbox(checkboxWithTitle: ClassicCloudStrings.keepUpdatedShort, target: self, action: #selector(toggleAgents))
     private let noteLabel = ClassicCloudCard.label("", font: Typography.caption, ink: .secondary, lines: 2)
@@ -53,12 +54,11 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         addRow(ClassicCloudStrings.memory, [sizePopup], fills: true)
         addRow(ClassicCloudStrings.network, [networkPopup, editButton], fills: true, help: info(ClassicCloudStrings.isolation, ClassicCloudStrings.isolationHelp, page: "https://cmux.com/docs/cloud-security", open: actions.openPage))
         addRow(ClassicCloudStrings.agents, [agentsBox], help: info(ClassicCloudStrings.agentUpdates, ClassicCloudStrings.agentUpdatesHelp, page: "https://cmux.com/docs/cloud/machines#agent-updates", open: actions.openPage))
-        for popup in [basePopup, sizePopup, networkPopup] {
-            let edge = popup.trailingAnchor.constraint(equalTo: nameBox.trailingAnchor)
-            // The allowlist editor shares the network row when visible.
-            edge.priority = .init(999)
-            edge.isActive = true
+        for control in [nameBox, basePopup, sizePopup] as [NSView] {
+            control.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -stack.edgeInsets.right).isActive = true
         }
+        editButton.isHidden = true
+        networkEdge.isActive = true
         // Two lines of room always, so a warning moves nothing.
         noteLabel.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 2).isActive = true
         add(noteLabel)
@@ -99,7 +99,10 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         networkPopup.isEnabled = !form.isFork && isLoaded
         editButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         editButton.title = ClassicCloudStrings.allowlistSummary(form.network)
-        editButton.isHidden = form.isFork || !isLoaded || form.network.mode != .allowlist
+        let hideEditor = form.isFork || !isLoaded || form.network.mode != .allowlist
+        if !hideEditor { networkEdge.isActive = false }
+        editButton.isHidden = hideEditor
+        if hideEditor { networkEdge.isActive = true }
         agentsBox.isEnabled = !form.isFork
         agentsBox.state = form.keepsAgentsUpdated ? .on : .off
         let note = form.note

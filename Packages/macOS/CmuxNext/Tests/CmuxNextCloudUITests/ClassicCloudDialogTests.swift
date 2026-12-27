@@ -65,6 +65,7 @@ import Testing
         let controls = views(in: sheet)
         let field = try #require(controls.first { $0 is ThemedFieldBox })
         let bounds = field.convert(field.bounds, to: sheet)
+        #expect(abs(bounds.maxX - (sheet.bounds.width - sheet.stack.edgeInsets.right)) <= 1)
         let menus = controls.compactMap { $0 as? ThemedPopUpButton }
         #expect(menus.count == 3)
         for menu in menus {
