@@ -1335,8 +1335,22 @@ else
   dir=$(mktemp -d "$base/$(printf '%s' "$branch" | tr / -).XXXXXX") || exit 1
   git clone -q --branch "$branch" -- "$url" "$dir" || exit 1
 fi
+if [ -n "${theirs:-}" ]; then
+  # Another machine named the branch, and git sends the person's credentials to each server that
+  # the branch's files name: a submodule's, or the one in `.lfsconfig`. The person fetches those.
+  if [ -f "$dir/.gitmodules" ]; then
+    echo "acpmux move: its submodules were not fetched: run git submodule update --init there, if you know them" >&2
+  fi
+  if git -C "$dir" config --get-regexp '^filter[.]lfs[.](smudge|process)$' >/dev/null; then
+    if [ -e "$dir/.lfsconfig" ] || [ -L "$dir/.lfsconfig" ] || git -C "$dir" cat-file -e HEAD:.lfsconfig 2>/dev/null; then
+      echo "acpmux move: its Git LFS files were not fetched, since its .lfsconfig names a server: run git lfs pull there, if you know it" >&2
+    else
+      git -C "$dir" lfs pull >/dev/null 2>&1 \
+        || echo "acpmux move: its Git LFS files were not fetched: run git lfs pull there" >&2
+    fi
+  fi
 # Its submodules, as the chat had them: a fresh worktree or clone leaves them empty.
-if [ -f "$dir/.gitmodules" ]; then
+elif [ -f "$dir/.gitmodules" ]; then
   git -C "$dir" submodule update --init --recursive -q >/dev/null 2>&1 \
     || echo "acpmux move: its submodules were not checked out: run git submodule update --init there" >&2
 fi
@@ -1346,19 +1360,31 @@ if [ -n "$sub" ] && [ ! -d "$dir/$sub" ]; then
 fi
 cd -- "$dir/$sub" && pwd -P"#;
 
-/// [`WORKTREE_SCRIPT`] for a checkout whose branch another machine named (a hub move).
+/// [`WORKTREE_SCRIPT`] for a checkout whose branch another machine named (a hub move): it fetches
+/// nothing from a server that the branch's own files name.
 fn hub_worktree_script() -> String {
-    WORKTREE_SCRIPT.to_owned()
+    // `wt` and the clone get it too.
+    format!("theirs=1; export GIT_LFS_SKIP_SMUDGE=1\n{WORKTREE_SCRIPT}")
 }
 
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
 fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Result<String> {
+    prepare_folder_with(host, folder, at, WORKTREE_SCRIPT)
+}
+
+/// [`prepare_folder`], a checkout made by `worktree`.
+fn prepare_folder_with(
+    host: &str,
+    folder: &Folder,
+    at: Option<(&str, &str)>,
+    worktree: &str,
+) -> Result<String> {
     let (script, input) = match folder {
         Folder::Plain { cwd } => (PLAIN_SCRIPT, format!("{cwd}\n")),
         Folder::Worktree { repo, url, branch, subdir, .. } => {
             let pin = at.map_or_else(String::new, |(r, c)| format!("{r}\n{c}\n"));
-            (WORKTREE_SCRIPT, format!("{repo}\n{branch}\n{url}\n{subdir}\n{pin}"))
+            (worktree, format!("{repo}\n{branch}\n{url}\n{subdir}\n{pin}"))
         }
         // Its bundle comes with it: `unbundle_folder` makes it.
         Folder::Bundle { top, .. } => bail!("{top} is made from its bundle, which was not read"),
@@ -1385,7 +1411,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
 /// over ssh makes it there, and returns its path.
 pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
-    prepare_folder("", folder, None)
+    prepare_folder_with("", folder, None, &hub_worktree_script())
 }
 
 /// Explain a remote folder command failure without dropping the only useful diagnostic. SSH
