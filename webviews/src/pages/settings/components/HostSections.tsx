@@ -400,7 +400,16 @@ const ActivityRow = memo(function ActivityRow(p: { time: string; what: string; s
         <div className="row-title">
           {p.what} {p.subject}
         </div>
-        <div className="row-help">{formatDate(new Date(p.time).getTime())}</div>
+        <div className="row-help">
+          {formatDate(new Date(p.time).getTime(), undefined, {
+            year: "numeric",
+            month: "numeric",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+          })}
+        </div>
       </div>
     </div>
   );
