@@ -292,11 +292,16 @@ struct RemoteFailureScanner: Sendable {
             || containsCI(buf, lo, hi, "already owned by another daemon")
     }
 
+    private static let sshOwnPrefixBytes: [[UInt8]] = SSHFailure.sshOwnPrefixes.map { Array($0.utf8) }
+
     private func hasSSHOwnPrefix(_ buf: UnsafeBufferPointer<UInt8>, _ lo: Int, _ hi: Int) -> Bool {
-        hasPrefixStatic(buf, lo, hi, "ssh: ")
-            || hasPrefixStatic(buf, lo, hi, "kex_exchange_identification")
-            || hasPrefixStatic(buf, lo, hi, "Connection closed by")
-            || hasPrefixStatic(buf, lo, hi, "Connection reset by")
+        let len = hi - lo
+        for prefix in Self.sshOwnPrefixBytes where len >= prefix.count {
+            var ok = true
+            for k in 0..<prefix.count where buf[lo + k] != prefix[k] { ok = false; break }
+            if ok { return true }
+        }
+        return false
     }
 
     @inline(__always)
