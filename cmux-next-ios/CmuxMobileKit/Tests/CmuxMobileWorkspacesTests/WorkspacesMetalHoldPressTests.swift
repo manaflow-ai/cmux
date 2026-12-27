@@ -316,6 +316,55 @@ import UIKit
         #expect(list.engine.pressedID == "group.g")
     }
 
+    /// A finger that stays on a row for the scroll view's touch delay shows the row's press then, drawn in that turn,
+    /// as the UIKit list's cell highlights when its scroll view hands it the delayed touch: the menu's ask comes 8 to
+    /// 25 ms later, and the Metal gray showed 2 to 39 ms after the UIKit row's in every drag and menu clip at fd79f5a4.
+    /// The ask keeps the press and the hold goes on as before; a header gets none, and a finger let go lets it go.
+    @Test func aFingerHeldForTheTouchDelayShowsThePressBeforeTheMenuAsks() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("n")
+        func point(_ id: String) throws -> CGPoint {
+            let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+            return list.scrollView.convert(CGPoint(x: row.frame.midX, y: row.frame.midY), from: list)
+        }
+
+        controller.pressDue(at: try point(id))
+        #expect(controller.holdPress.rowID == id)
+        #expect(list.engine.pressedID == id)
+        #expect(drawnPressed(list, id), "drawn in the touch delay's own turn, ahead of the menu's ask")
+        let interaction = UIContextMenuInteraction(delegate: list)
+        let configuration = try #require(try hold(list, interaction, on: id), "the row still has its menu")
+        #expect(list.engine.pressedID == id, "the ask keeps the press")
+        #expect(drawnPressed(list, id))
+        list.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: nil)
+        #expect(list.engine.pressedID == nil, "the menu showing lets the press go, as before")
+        controller.holdPress.touchesEnded([], with: UIEvent())
+
+        controller.pressDue(at: try point("group.g"))
+        #expect(list.engine.pressedID == nil, "a header's press is its own (`pressed(_:)`)")
+        #expect(controller.holdPress.rowID == nil)
+        controller.holdPress.touchesEnded([], with: UIEvent())
+
+        controller.pressDue(at: try point(id))
+        #expect(list.engine.pressedID == id)
+        controller.holdPress.touchesEnded([], with: UIEvent())
+        #expect(list.engine.pressedID == nil, "a finger let go before the ask lets the press go")
+        #expect(list.drawWithCommit())
+        #expect(!drawnPressed(list, id))
+    }
+
+    /// The press is due at the touch's own time plus the scroll view's delay, however late the event reached the app,
+    /// and is off once the finger moves past a long press's allowance (a scroll or a drag).
+    @Test func theTouchDelaysPressIsTimedFromTheTouchAndOffOnceTheFingerMoves() {
+        #expect(abs(WorkspacesMetalHoldPress.delay(touchedAt: 10, now: 10.01) - 0.14) < 1e-9)
+        #expect(abs(WorkspacesMetalHoldPress.delay(touchedAt: 10, now: 10.06) - 0.09) < 1e-9)
+        #expect(WorkspacesMetalHoldPress.delay(touchedAt: 10, now: 10.2) == 0)
+        #expect(WorkspacesMetalHoldPress.stillPressing(from: .zero, to: CGPoint(x: 6, y: 8)))
+        #expect(!WorkspacesMetalHoldPress.stillPressing(from: .zero, to: CGPoint(x: 6, y: 8.1)))
+    }
+
     @Test func aFingerLetGoBeforeTheLiftLetsThePressGo() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
