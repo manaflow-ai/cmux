@@ -311,6 +311,14 @@ impl Peer {
         self.caps.peer_account_switch.load(Ordering::SeqCst)
     }
 
+    /// The link epoch that advertised `capabilities::PEER_ACCOUNT_SWITCH`: sent on that link
+    /// (`request_on`), an account switch never lands on a reconnected older daemon.
+    /// Reads the epoch first; `link_ended` clears the capability flag before advancing the epoch.
+    pub fn supports_peer_account_switch_on(&self) -> Option<u64> {
+        let epoch = self.link_epoch();
+        self.supports_peer_account_switch().then_some(epoch)
+    }
+
     /// Integration-test stand-in for a peer from before `peer-account-switch-v1`: until the next
     /// handshake, as though it had not listed it.
     #[doc(hidden)]

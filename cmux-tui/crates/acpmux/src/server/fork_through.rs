@@ -100,13 +100,15 @@ pub(super) fn start_unsupported(peer: &str) -> RpcError {
 /// Whether a `session/fork` of a chat on `peer` may be sent there: refused here where that machine
 /// would drop part of it and answer with an ordinary fork.
 /// Checks peer capability and owner boundary for account-switch route calls and `session/fork`
-/// before forwarding them to `peer` (`peer_forward.rs`).
+/// before forwarding them to `peer` (`peer_forward.rs`). Returns the pinned link epoch when the
+/// call relies on `capabilities::PEER_ACCOUNT_SWITCH` so a reconnect cannot drop `routeId` on an
+/// older daemon.
 pub(super) fn check_peer_forward(
     conn: &Conn,
     peer: &crate::peer::Peer,
     m: &str,
     params: &Value,
-) -> Result<(), RpcError> {
+) -> Result<Option<u64>, RpcError> {
     if matches!(m, method::MUX_ROUTE_LIST | method::MUX_CHAT_ROUTE_SET) {
         if !super::routes::peer_switch_allowed(conn, params) {
             return Err(super::routes::route_origin_refused());
@@ -114,27 +116,31 @@ pub(super) fn check_peer_forward(
         if !peer.ready() {
             return Err(peer.unreachable_error());
         }
-        if !peer.supports_peer_account_switch() {
+        let Some(epoch) = peer.supports_peer_account_switch_on() else {
             return Err(account_switch_unsupported(&peer.name));
-        }
+        };
+        return Ok(Some(epoch));
     }
     if m == method::SESSION_FORK {
         let owner_switch = super::routes::peer_switch_allowed(conn, params);
-        if asks_account(params) && !owner_switch {
+        let account_switch = asks_account(params);
+        if account_switch && !owner_switch {
             return Err(super::routes::route_origin_refused());
         }
-        if asks_account(params) && !peer.ready() {
+        if account_switch && !peer.ready() {
             return Err(peer.unreachable_error());
         }
+        let epoch = account_switch.then(|| peer.supports_peer_account_switch_on()).flatten();
         check_peer(
             &peer.name,
             |feature| peer.lists(feature),
-            peer.supports_peer_account_switch(),
+            epoch.is_some(),
             owner_switch,
             params,
         )?;
+        return Ok(epoch);
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn check_peer(
