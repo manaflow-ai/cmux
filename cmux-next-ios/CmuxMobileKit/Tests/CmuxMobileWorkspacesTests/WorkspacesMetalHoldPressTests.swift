@@ -105,54 +105,38 @@ import UIKit
         #expect(list.engine.pressedID == nil, "the menu showing lets the press go")
     }
 
-    /// The press is on before the menu is built: built first, the press showed 212 to 307 ms after the touch where the
-    /// UIKit row's showed at 172 to 180 ms (the parity run at cb11ff54). A header's tap fill still showing goes as the
-    /// hold's press takes over.
-    @Test func aHeldRowsPressComesBeforeItsMenuIsBuilt() throws {
+    /// The hold's ask builds no menu: the menu is built as it opens (never, for a drag), as the UIKit list builds its
+    /// own. Built in the ask, it held the main thread 19 to 158 ms as the hold began, the press drawing after it: 200 to
+    /// 358 ms after the touch where the UIKit row's showed at 160 to 183 ms (the parity runs at 87b4d8a9 and db0d55c8,
+    /// and a probe run at db0d logging the ask and the build). A header's tap fill still showing goes as the hold's press
+    /// takes over.
+    @Test func aHeldRowsMenuIsBuiltAsItOpensNotAsTheHoldBegins() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try shown(controller, actions)
         let id = WorkspacesListModel.rowID("o")
         let build = try #require(list.contextMenu)
-        var pressedAtBuild: String?? = .none
-        list.contextMenu = { [weak list] row in
-            pressedAtBuild = .some(list?.engine.pressedID)
+        var builds = 0
+        list.contextMenu = { row in
+            builds += 1
             return build(row)
         }
         // A header's tap fill, waiting for its fold.
         controller.showTapPress("group.g")
         #expect(list.engine.pressedID == "group.g")
         let interaction = UIContextMenuInteraction(delegate: list)
-        try #require(try hold(list, interaction, on: id), "the row has its menu")
-        #expect(pressedAtBuild == .some(id), "the press is on as the menu is built")
-        #expect(list.engine.pressedID == id, "and stays on after it: the menu's building keeps the hold's press")
+        let configuration = try #require(try hold(list, interaction, on: id), "the row offers its menu")
+        #expect(builds == 0, "the hold's ask builds no menu")
+        #expect(configuration.identifier as? NSString == id as NSString)
+        #expect(list.engine.pressedID == id, "the hold's press is on")
         #expect(controller.holdPress.rowID == id)
-    }
-
-    /// The press shows as the scroll view's touch delay passes (it hands the touch's begin over then, as to a
-    /// UICollectionView cell) and the menu's ask that follows keeps it. Waiting for the ask, the Metal row's press showed
-    /// 178 to 358 ms after the touch where the UIKit row's showed at 160 to 182 ms (the parity runs at 87b4d8a9).
-    @Test func aHeldRowsPressShowsAsTheTouchDelayPasses() throws {
-        let (window, controller, actions) = mounted()
-        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
-        let list = try shown(controller, actions)
-        let id = WorkspacesListModel.rowID("o")
-        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
-        let centre = CGPoint(x: row.frame.midX, y: row.frame.midY)
-        // No touch down (a tap's begin handed over as it ended): no press.
-        list.touchDelayPassed(at: centre)
-        #expect(list.engine.pressedID == nil, "no finger holds the row")
-
-        controller.holdPress.touchesBegan([], with: UIEvent())
-        list.touchDelayPassed(at: centre)
-        #expect(list.engine.pressedID == id, "the press shows as the delay passes, before the menu's ask")
-        #expect(controller.holdPress.rowID == id)
-        let interaction = UIContextMenuInteraction(delegate: list)
-        try #require(try hold(list, interaction, on: id), "the row has its menu")
-        #expect(list.engine.pressedID == id, "the menu's ask keeps the press")
-        #expect(controller.holdPress.rowID == id)
-        controller.holdPress.touchesEnded([], with: UIEvent())
-        #expect(list.engine.pressedID == nil, "the finger let go lets it go")
+        #expect(list.drawWithCommit())
+        #expect(drawnPressed(list, id), "and drawn with no menu built")
+        // The menu, built as it opens, from the list as it is then.
+        #expect(build(id) != nil, "the row has a menu to build")
+        // A group header offers its menu too, as the UIKit list's does.
+        #expect(try hold(list, interaction, on: "group.g") != nil)
+        #expect(builds == 0)
     }
 
     @Test func theLiftTakesTheRowUnpressedFromTheImageDrawnAsTheHoldBegan() throws {

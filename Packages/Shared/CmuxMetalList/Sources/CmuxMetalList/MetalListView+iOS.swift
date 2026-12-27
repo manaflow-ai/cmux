@@ -42,16 +42,16 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     public var onSelect: ((_ rowID: String) -> Void)?
     public var onRegion: ((_ rowID: String, _ region: String) -> Void)?
-    /// The menu for a long press on a row (nil: none). The preview is the row as drawn.
+    /// The menu for a long press on a row (nil: none), built when it opens, from the list as it is then, as the UIKit
+    /// list builds its own (`UIContextMenuConfiguration`'s action provider). The preview is the row as drawn.
     public var contextMenu: ((_ rowID: String) -> UIMenu?)?
+    /// Whether a long press on row `rowID` offers a menu, asked as the hold begins (nil: every row does while
+    /// `contextMenu` is set). Cheap: the menu itself is not built then (`contextMenu`).
+    public var menuOffered: ((_ rowID: String) -> Bool)?
     /// A finger held on row `rowID` past the scroll view's touch delay (the menu's interaction asks for the row's menu
     /// then), and nil as the hold lifts the row (the drag's lift, or the menu showing): the host shows its press for
     /// that time, as a collection view highlights the cell under a held finger and lets it go at the lift.
     public var onMenuHold: ((_ rowID: String?) -> Void)?
-    /// A finger held on row `rowID` past the scroll view's touch delay (`+TouchDelay`): the host shows its press then,
-    /// as the UIKit list's cell under the finger.
-    public var onTouchDelay: ((_ rowID: String) -> Void)?
-    let touchDelayView = ListTouchDelayView()
     /// Live views the host lays over a row's menu preview, in the row's coordinates: the parts it draws outside the list
     /// (a spinner, a shimmer), which the drawn row lacks. A UICollectionView's preview is the live cell, parts included.
     public var previewOverlays: ((_ row: ListVisibleRow) -> [UIView])?
@@ -133,7 +133,6 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         }
         scrollView.delegate = self
         scrollView.backgroundColor = .clear
-        installTouchDelay()
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.alwaysBounceVertical = true
         scrollView.showsHorizontalScrollIndicator = false
@@ -423,7 +422,6 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         if abs(scrollView.contentSize.height - height) > 0.5 || scrollView.contentSize.width != bounds.width {
             scrollView.contentSize = CGSize(width: bounds.width, height: height)
         }
-        sizeTouchDelayView()
         let target = CGFloat(engine.offset - systemTop)
         if abs(scrollView.contentOffset.y - target) > 0.25 {
             scrollView.contentOffset.y = target
@@ -474,14 +472,16 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard !engine.isDragging, let row = engine.row(at: convert(location, from: scrollView)) else { return nil }
-        // The hold's press first, then the menu and the row's images: the press waited for the menu to be built and
-        // showed 212 to 307 ms after the touch, where the UIKit row's showed at 172 to 180 ms, a frame after the touch
-        // delay (the parity run at cb11ff54: the menu's ask came 6 to 113 ms after the touch delay's action).
-        onMenuHold?(row.id)
-        let menu = contextMenu?(row.id)
-        if menu != nil, onMenuHold != nil { startHoldImages(row.id) }
-        guard let menu else { return nil }
-        return UIContextMenuConfiguration(identifier: row.id as NSString, previewProvider: nil) { _ in menu }
+        let id = row.id
+        // The hold's press, then the row's images; the menu is built when it opens (never, for a drag). Built here, it
+        // held the main thread 20 to 158 ms as the hold began and the press drew after it: 200 to 358 ms after the
+        // touch, where the UIKit row's showed at 160 to 183 ms (the parity runs at 87b4d8a9 and db0d55c8).
+        onMenuHold?(id)
+        guard contextMenu != nil, menuOffered?(id) ?? true else { return nil }
+        if onMenuHold != nil { startHoldImages(id) }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
+            self?.contextMenu?(id)
+        }
     }
 
     /// The held row's preview, while the finger is down: never waits for the GPU (`holdPreviewImage`). Until its image

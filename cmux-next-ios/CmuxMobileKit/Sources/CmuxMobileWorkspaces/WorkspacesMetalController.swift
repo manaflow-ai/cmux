@@ -702,9 +702,8 @@ final class WorkspacesMetalController: NSObject {
         actions?.scrollBegan?()
     }
 
+    /// The row's menu, built as it opens, from the list as it is then (`MetalListView.contextMenu`).
     private func menu(for id: String) -> UIMenu? {
-        // Any press goes as the menu is built but the hold's own, set just before (`menuHold`), which goes at the lift.
-        if holdPress.rowID == nil || pressedID != holdPress.rowID { clearPress() }
         guard let item = items[id], let section = shownSections.first(where: { $0.items.contains(id) })?.id else { return nil }
         #if DEBUG
         return WorkspacesMetalDragHoldProbe.shared.timed("menu") { actions?.menu(section, item) }
