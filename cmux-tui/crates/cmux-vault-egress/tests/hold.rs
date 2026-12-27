@@ -1,6 +1,6 @@
 //! Hold and retry of model requests toward the hub, against a scripted fake hub.
 
-mod common;
+use super::common;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

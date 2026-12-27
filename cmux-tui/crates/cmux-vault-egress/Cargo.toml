@@ -1,5 +1,6 @@
 [package]
 name = "cmux-vault-egress"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -64,13 +65,10 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 workspace = true
 
 [[test]]
-name = "egress"
-required-features = ["proxy"]
-
-[[test]]
-name = "hold"
-required-features = ["proxy"]
+name = "it"
+path = "tests/it/main.rs"
 
 [[test]]
 name = "logs"
+path = "tests/logs.rs"
 required-features = ["proxy"]

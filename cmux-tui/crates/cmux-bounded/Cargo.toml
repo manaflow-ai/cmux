@@ -1,5 +1,6 @@
 [package]
 name = "cmux-bounded"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -26,3 +27,7 @@ serde_json.workspace = true
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "visit"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "test-util", "time"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

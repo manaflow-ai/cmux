@@ -1,5 +1,6 @@
 [package]
 name = "cmux-api-compat"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -24,3 +25,15 @@ harness = false
 [[bench]]
 name = "version_pin"
 harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "rex_parity_bench"
+path = "tests/rex_parity_bench.rs"
+
+[[test]]
+name = "tolerant_readers"
+path = "tests/tolerant_readers.rs"

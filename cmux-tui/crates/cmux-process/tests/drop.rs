@@ -2,7 +2,6 @@
 //! started, and is reaped; a detached one outlives its handle; the drop
 //! never blocks.
 
-#![cfg(unix)]
 
 use cmux_process::{Command, Stdio};
 use std::io::{BufRead, BufReader};

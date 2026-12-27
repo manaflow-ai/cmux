@@ -1,5 +1,6 @@
 [package]
 name = "cmux-computer-use"
+autotests = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -109,3 +110,7 @@ features = [
 [[example]]
 name = "linux_live"
 required-features = ["desktop"]
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

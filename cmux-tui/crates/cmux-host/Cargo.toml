@@ -1,5 +1,6 @@
 [package]
 name = "cmux-host"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -97,9 +98,5 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
 tempfile = "3"
 
 [[test]]
-name = "linux_agent"
-required-features = ["daemon"]
-
-[[test]]
-name = "server_bootstrap"
-required-features = ["daemon"]
+name = "it"
+path = "tests/it/main.rs"

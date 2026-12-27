@@ -1,5 +1,6 @@
 [package]
 name = "cmux-projection"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -65,9 +66,14 @@ cmux-egress = { path = "../cmux-egress", default-features = false, features = ["
 tempfile = "3"
 
 [[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
 name = "git_mount_restart"
+path = "tests/git_mount_restart.rs"
 required-features = ["nfs"]
 
 [[test]]
-name = "s3_push"
-required-features = ["nfs"]
+name = "overlay_stress"
+path = "tests/overlay_stress.rs"

@@ -1,5 +1,6 @@
 [package]
 name = "cmux-mobile-core"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -26,3 +27,11 @@ cmux-relay-snapshot = { workspace = true, optional = true }
 [dev-dependencies]
 p256 = { version = "0.13", default-features = false, features = ["ecdh", "ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "read_first_r1"
+path = "tests/read_first_r1.rs"

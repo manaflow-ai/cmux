@@ -1,5 +1,6 @@
 [package]
 name = "cmux-classic-import"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -20,3 +21,7 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
