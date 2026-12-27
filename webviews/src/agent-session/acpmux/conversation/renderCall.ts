@@ -3,6 +3,7 @@
 // `cmux.render`, `cmux/render`). An ended turn draws each as a render card (RenderCard.tsx).
 // A harness with no render tool writes the page in a ```cmux-render fence instead (renderFence).
 // A render that names an earlier render's id updates that card in place (cx-ncc.94, `renderPages`).
+import { utf8Encoder } from "../../../ui/utf8";
 import { createContext } from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { documentName, type Artifact } from "./artifactPreview";
@@ -182,7 +183,6 @@ function buildRenderCall(
 /// The id `cmux mcp`'s render returns for a page (cmux-tui render_tool.rs `render_id`): `r`, FNV-1a 32
 /// of its UTF-8 bytes in 8 hex digits, then its byte length in hex.
 export const MAX_RENDER_IDS = 256;
-const utf8Encoder = new TextEncoder();
 
 export function renderId(html: string): string {
   let id = ids.get(html);

@@ -1,5 +1,6 @@
 // l10n-allow-file: fixture file names and sample contents, not shipped UI.
 // An in-memory `cmux.files.*` provider for the browser dev loop (`/files/?mock`) and the gallery.
+import { utf8ByteLength } from "../../ui/utf8";
 import { pageError, type PageClient, type PageHandler } from "../shared/pageClient";
 import {
   FilesOps,
@@ -136,7 +137,7 @@ export class MockFilesProvider implements PageClient {
       name,
       text,
       hash: `mock-${text.length}`,
-      size: new TextEncoder().encode(text).length,
+      size: utf8ByteLength(text),
       binary: false,
       readOnly: false,
     };
