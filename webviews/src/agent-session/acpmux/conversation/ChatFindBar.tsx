@@ -2,6 +2,7 @@
 // native one) with the query, where the reader is among the matches, and the steps. Enter and
 // Cmd-G go to the next match, Shift-Enter and Shift-Cmd-G to the previous one, Escape closes.
 import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { FindPill, type FindPillIconRole } from "../../../ui/FindPill";
 import { findGlass } from "../../../ui/findGlass.experiment";
@@ -99,20 +100,39 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
         scroller.style.setProperty("--acpmux-find-width", w);
       }
     };
+    const doc = node.ownerDocument;
     let frame = 0;
+    let pending = false;
     const scheduleMeasure = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         measure();
       });
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        scheduleMeasure();
+      }
+    }, doc);
     measure();
-    const stopResize = observeElementsResize([node, scroller], measure);
+    const stopResize = observeElementsResize([node, scroller], scheduleMeasure);
     const shell = scroller.closest(".acpmux-shell");
     const moved = typeof MutationObserver === "function" ? new MutationObserver(scheduleMeasure) : undefined;
     if (shell) moved?.observe(shell, { attributes: true, attributeFilter: ["style"] });
     return () => {
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       stopResize();
       moved?.disconnect();

@@ -221,6 +221,24 @@ export const NextStepCard = memo(function NextStepCard({
     measure();
     return observeElementResize(element, measure);
   }, [ask.question, ask.detail, whole, settled]);
+  const send = (text: string, typed = false) => {
+    const label = text.trim();
+    if (!onAnswer || sending !== undefined || !label) return;
+    if (answerKey) claimAnswer(answerKey, label);
+    update({ sending: label });
+    // The answer goes as a reply to the ask: the question quoted with who asked, then the answer
+    // (nextStepAsk.ts `answerPrompt`), so the bubble shows what it answers.
+    void onAnswer(answerPrompt(ask.question, label, asker)).then(
+      () => update({ sent: label }),
+      () => update({ failed: true, typed: typed ? text : undefined }),
+    );
+  };
+  useLayoutEffect(() => {
+    firePrimary.current = () => {
+      if (hasTyped) send(draft, true);
+      else primary.current?.click();
+    };
+  });
   // A wrap-up with nothing to decide (wrapUp.ts) draws nothing: its recap is the agent's answer.
   if (!ask.question) return null;
   if (settled) {
@@ -241,22 +259,6 @@ export const NextStepCard = memo(function NextStepCard({
       </div>
     );
   }
-  const send = (text: string, typed = false) => {
-    const label = text.trim();
-    if (!onAnswer || sending !== undefined || !label) return;
-    if (answerKey) claimAnswer(answerKey, label);
-    update({ sending: label });
-    // The answer goes as a reply to the ask: the question quoted with who asked, then the answer
-    // (nextStepAsk.ts `answerPrompt`), so the bubble shows what it answers.
-    void onAnswer(answerPrompt(ask.question, label, asker)).then(
-      () => update({ sent: label }),
-      () => update({ failed: true, typed: typed ? text : undefined }),
-    );
-  };
-  firePrimary.current = () => {
-    if (hasTyped) send(draft, true);
-    else primary.current?.click();
-  };
   const customize = (action: CustomizeRun) => {
     if (run.phase === "running") return;
     void executeCustomizeRun(action, dispatchRun);

@@ -112,14 +112,16 @@ export function SessionTiming({
     );
   }
   // Geometry only; the daemon owns every duration.
-  const start = Math.min(...turns.map((turn) => turn.startedAt));
-  const end = Math.max(
-    ...turns.map((turn) => {
-      const phases = turnPhases(turn);
-      const last = phases[phases.length - 1];
-      return Math.max(turn.endedAt ?? turn.startedAt, last ? last.at + last.ms : turn.startedAt);
-    }),
-  );
+  let start = Infinity;
+  let end = -Infinity;
+  for (let i = 0; i < turns.length; i += 1) {
+    const turn = turns[i]!;
+    if (turn.startedAt < start) start = turn.startedAt;
+    const phases = turnPhases(turn);
+    const last = phases[phases.length - 1];
+    const turnEnd = Math.max(turn.endedAt ?? turn.startedAt, last ? last.at + last.ms : turn.startedAt);
+    if (turnEnd > end) end = turnEnd;
+  }
   const total = Math.max(1, end - start);
   const place = (at: number, ms: number): CSSProperties =>
     ({

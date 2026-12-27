@@ -1,4 +1,4 @@
-import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { interfaceScale } from "../../ui/interfaceScale";
 // The virtual stack reads the same lengths as the generated CSS grid tokens.
 import grid from "../../../../schemas/layout-grid/layout-grid.json";
 
@@ -117,36 +117,9 @@ export const TRANSCRIPT_LINE_TO_LIVE_STEP =
 /// PROFILE=1, long log). With no inline value the computed one is read once
 /// and kept until <html>'s attributes change or the app says the scale changed.
 export function gridScale(): number {
-  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return 1;
-  const root = document.documentElement;
-  const inline = (root as Partial<HTMLElement>).style?.getPropertyValue?.(INTERFACE_SCALE_VAR);
-  const raw = parseFloat(inline || computedScale(root));
-  return Number.isFinite(raw) && raw > 0 ? raw : 1;
+  if (typeof document === "undefined") return 1;
+  return interfaceScale(undefined, document.documentElement);
 }
-
-const INTERFACE_SCALE_VAR = "--cmux-interface-scale";
-const SCALE_ROOT_ATTRIBUTES = ["style", "class"] as const;
-/// Computed `--cmux-interface-scale` of a page with no inline one, while <html>'s style/class hold still.
-let computed: { root: Element; value: string } | undefined;
-const computedScale = (root: Element): string => {
-  // A stand-in root (a test's plain object) has no attributes to watch: read every time.
-  if (typeof MutationObserver !== "function" || typeof Node === "undefined" || !(root instanceof Node))
-    return getComputedStyle(root).getPropertyValue(INTERFACE_SCALE_VAR);
-  if (computed?.root === root) return computed.value;
-  const value = getComputedStyle(root).getPropertyValue(INTERFACE_SCALE_VAR);
-  const kept = { root, value };
-  computed = kept;
-  let stopWatch: (() => void) | undefined;
-  const forget = () => {
-    if (computed === kept) computed = undefined;
-    stopWatch?.();
-    stopWatch = undefined;
-    root.ownerDocument.defaultView?.removeEventListener("cmux-ui-scale-change", forget);
-  };
-  stopWatch = observeRootAttributes(root.ownerDocument, SCALE_ROOT_ATTRIBUTES, forget);
-  root.ownerDocument.defaultView?.addEventListener("cmux-ui-scale-change", forget);
-  return value;
-};
 
 /// What a row is for the gap rules (grid.md 5.5). Kept per row so a placement skipping DOM-empty rows still picks the gap from neighbours that draw.
 export const MARK_OTHER = 0;
