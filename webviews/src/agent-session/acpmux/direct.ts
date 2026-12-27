@@ -407,6 +407,7 @@ import { permissionFromMessage } from "./direct/permissions";
 import { HIDDEN_SEALED_PAGES_MAX_BYTES, SealedPages, type SealedPageAsk } from "./direct/sealedPages";
 import { trimTurnRenderCacheForHidden } from "./conversation/turnRenderCache";
 import { trimWholeParsesForHidden } from "./conversation/incrementalMarkdown";
+import { trimConversationCachesForHidden } from "./conversation/hiddenStringCache";
 import { trimReplyImageCacheForHidden } from "./chips/replyImageModel";
 import { trimTextLinksCacheForHidden } from "./chips/paths";
 import { trimReplyFoldersCacheForHidden } from "./chips/replyFolders";
@@ -5338,10 +5339,8 @@ export class AcpmuxDirectClient {
   /// Pauses speculative off-chat work immediately on hide and releases V8 caches once the tab
   /// remains hidden past `HIDDEN_TRIM_DELAY_MS`, keeping the active chat untouched.
   private trimHiddenMemory(): void {
-    if (this.warmIdle) {
-      this.warmIdle();
-      this.warmIdle = undefined;
-    }
+    this.warmIdle?.();
+    this.warmIdle = undefined;
     if (this.readAheadTimer !== undefined) {
       clearTimeout(this.readAheadTimer);
       this.readAheadTimer = undefined;
@@ -5360,6 +5359,7 @@ export class AcpmuxDirectClient {
       trimTailCacheForHidden(this.selectedSessionId);
       trimTurnRenderCacheForHidden();
       trimWholeParsesForHidden();
+      trimConversationCachesForHidden();
       trimReplyImageCacheForHidden();
       trimTextLinksCacheForHidden();
       trimReplyFoldersCacheForHidden();
