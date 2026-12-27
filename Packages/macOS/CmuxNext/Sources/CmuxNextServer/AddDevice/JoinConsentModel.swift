@@ -1,5 +1,6 @@
 import Foundation
 public import Observation
+import CmuxNextSettings
 import os
 
 /// This Mac's join consent: the switches of Settings > Devices, the one-time sheet on the first
@@ -40,8 +41,7 @@ public final class JoinConsentModel {
     public private(set) var writing = false
     /// Shows and hides the sheet; the app sets the panel, tests record it.
     @ObservationIgnored public var present: @MainActor (Bool) -> Void = { _ in }
-    /// Opens Settings > Devices at the switch of a surface (the sheet's Settings…); the app sets it to its
-    /// Settings window. It only shows the page: it answers nothing and grants nothing.
+    /// Opens Settings > Devices at the switch of a surface (the sheet's Settings…): it answers nothing and grants nothing.
     @ObservationIgnored public var openSettings: @MainActor (JoinConsentSurface) -> Void = { _ in }
     /// Redraws a showing sheet (its buttons follow ``writing``).
     @ObservationIgnored public var redraw: @MainActor () -> Void = {}
@@ -51,7 +51,7 @@ public final class JoinConsentModel {
     /// app's Mac Screen gate never authorizes a live session. Always false in a Release build.
     @ObservationIgnored public var fixtureActive: @MainActor () -> Bool = { false }
     @ObservationIgnored let services: JoinConsentServices
-    @ObservationIgnored var ownerPause = ConsentOwnerPause()
+    @ObservationIgnored var ownerPause = OwnerQuestionPause()
     /// Invalidated by ``featureSwitched()`` and, in the app, by every settings load as it happens.
     public nonisolated let grantGate = JoinConsentGrantGate()
     /// The newest request's generation; only its result is applied.

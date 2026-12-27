@@ -1,4 +1,5 @@
-public import Foundation; public import CmuxNextSettings
+public import AppKit; public import CmuxNextSettings
+import CmuxNextDesign
 
 extension PageCallContext {
     /// SECURITY: this call counts only when the person's own click or key in `page` backs it: a gesture
@@ -13,7 +14,7 @@ extension PageCallContext {
 
     /// SECURITY: a change to `settings` (nil: every setting) needs the person at this Mac when one is a security
     /// setting: their own click or key in `page`, else Touch ID or the login password (`confirm`, one ask at
-    /// a time), which leaves a way in for assistive technology. A page script, a posted click or an
+    /// a time, not soon after a cancelled one), which leaves a way in for assistive technology. A page script, a posted click or an
     /// Accessibility press alone changes none of them.
     @MainActor public func requirePerson(for settings: [SettingDescriptor]?, on page: String, backs: (@MainActor (TimeInterval) -> Bool)?,
                                          refusal: PageError, gate: PageWideningGate,
@@ -22,8 +23,25 @@ extension PageCallContext {
         if let guarded, guarded.isEmpty { return }
         do { try requirePerson(on: page, backs: backs, refusal: refusal) } catch {
             guard self.page == page, let confirm else { throw error }
+            if let why = gate.ownerWaits { throw PageError(code: refusal.code, message: why, details: refusal.details) }
             let reason = SettingsSchema.protectedChangeReason(guarded?.map(\.title))
             guard await gate.confirmOnce({ await confirm(reason) }) else { throw error }
+        }
+    }
+}
+
+extension PageWideningGate {
+    /// The app's writes outside the page (a menu, the palette, a dialog) ask through this gate too: `personGate` gets
+    /// `owner`'s answer (Touch ID or the login password), or during the wait a no and the reason as a toast in `window`.
+    public func answer(for personGate: SettingsPersonGate, in window: @escaping @MainActor () -> NSWindow?,
+                       owner: @escaping @MainActor (String) async -> Bool) {
+        personGate.ask = { [weak self] reason in
+            guard let self else { return false }
+            if let why = ownerWaits {
+                if let window = window() { CmuxToastCenter.shared.show(CmuxToast(id: "protected-setting-waits", message: why), in: window) }
+                return false
+            }
+            return await confirmOnce { await owner(reason) }
         }
     }
 }

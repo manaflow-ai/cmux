@@ -37,10 +37,19 @@ fn walk(
     }
 }
 
+/// What [`keep_settings`] made of a text.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// The text with exactly the security settings asked for.
+    Text(String),
+    /// No edit gives that: the paths of the security settings that would come out otherwise.
+    Stuck(Vec<Vec<String>>),
+}
+
 /// `then`, the settings file about to take the place of `now`, with the security settings `now` has:
-/// `None` when no edit of `then` gives that. A security setting that a later member of the same name
+/// [`Kept::Stuck`] when no edit of `then` gives that. A security setting that a later member of the same name
 /// replaces is one too: it counts again once the later one is gone. An empty `now` leaves none.
-pub fn keep_settings(now: &Value, then: &str) -> Result<Option<String>, JsoncError> {
+pub fn keep_settings(now: &Value, then: &str) -> Result<Kept, JsoncError> {
     let same = |a: &Value, b: &Value| canonical(a.clone()) == canonical(b.clone());
     let keeps = settings(now);
     let mut text = if then.trim().is_empty() { "{}\n".to_owned() } else { then.to_owned() };
@@ -55,15 +64,21 @@ pub fn keep_settings(now: &Value, then: &str) -> Result<Option<String>, JsoncErr
         }
     }
     let after = settings(&jsonc::parse(&text)?);
-    let kept = after.len() == keeps.len()
-        && keeps.iter().all(|(path, value)| {
-            after.iter().any(|(there, own)| there == path && same(own, value))
-        });
+    let within = |all: &[(Vec<String>, Value)], (path, value): &(Vec<String>, Value)| {
+        all.iter().any(|(there, own)| there == path && same(own, value))
+    };
+    let mut stuck: Vec<Vec<String>> = (keeps.iter().filter(|kept| !within(&after, kept)))
+        .chain(after.iter().filter(|there| !within(&keeps, there)))
+        .map(|(path, _)| path.clone())
+        .collect();
     let mut hidden = Vec::new();
     for (mut path, value) in jsonc::replaced(&text)? {
         walk(Schema::embedded(), &value, &mut path, &mut hidden);
     }
-    Ok((kept && hidden.is_empty()).then_some(text))
+    stuck.extend(hidden.into_iter().map(|(path, _)| path));
+    stuck.sort();
+    stuck.dedup();
+    Ok(if stuck.is_empty() { Kept::Text(text) } else { Kept::Stuck(stuck) })
 }
 
 /// `text` without the member at `path` and the objects that are empty without it.

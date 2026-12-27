@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 @testable import CmuxNextServer
+import CmuxNextSettings
 import Testing
 
 /// The join consent sheet for a person who presses buttons with no click.
@@ -75,7 +76,7 @@ import Testing
     /// The wait: 10 s, twice as long after each cancelled question up to 5 minutes, gone with any other answer.
     @Test func theWaitGrowsWithEachCancelledQuestionAndEndsWithAnAnswer() {
         var clock = ContinuousClock.now
-        var pause = ConsentOwnerPause(now: { clock })
+        var pause = OwnerQuestionPause(now: { clock })
         #expect(!pause.waits)
         for seconds in [10, 20, 40, 80, 160, 300, 300] {
             pause.ended(cancelled: true)

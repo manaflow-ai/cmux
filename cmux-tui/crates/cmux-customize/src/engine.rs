@@ -551,6 +551,10 @@ impl Customize {
         if !removed && !wanted.contains_key(tree::SETTINGS) {
             return Ok(());
         }
+        use cmux_config::person::Kept;
+        fn dotted<'a>(paths: impl Iterator<Item = &'a Vec<String>>) -> Vec<String> {
+            paths.map(|path| path.join(".")).collect()
+        }
         let now = tree::read(&self.roots, tree::SETTINGS)?.unwrap_or_default();
         let now = String::from_utf8_lossy(&now);
         let now = if now.trim().is_empty() { "{}" } else { now.as_ref() };
@@ -561,7 +565,7 @@ impl Customize {
         }
         let (then, exec) = wanted.get(tree::SETTINGS).cloned().unwrap_or_default();
         match cmux_config::person::keep_settings(&now, &String::from_utf8_lossy(&then)) {
-            Ok(Some(text)) => {
+            Ok(Kept::Text(text)) => {
                 if text.as_bytes() != then {
                     wanted.insert(tree::SETTINGS.to_owned(), (text.into_bytes(), exec));
                 }
@@ -569,7 +573,8 @@ impl Customize {
             }
             // An earlier file that does not parse sets nothing.
             Err(_) if keeps.is_empty() => Ok(()),
-            _ => Err(Error::Protected(keeps.iter().map(|(path, _)| path.join(".")).collect())),
+            Ok(Kept::Stuck(paths)) => Err(Error::Protected(dotted(paths.iter()))),
+            Err(_) => Err(Error::Protected(dotted(keeps.iter().map(|(path, _)| path)))),
         }
     }
 }

@@ -13,7 +13,7 @@ enum UserOnlySettingConfirmation {
         settings.userOnlyConfirmation = { [weak services] key, value in
             await ask(spec(key: key, value: value), reason: SettingsSchema.protectedChangeReason([key]), services)
         }
-        settings.personGate.ask = { [weak services] in await owner($0, services) }
+        services.wideningGate.answer(for: settings.personGate, in: { [weak services] in services?.windows.active?.window }, owner: device)
     }
 
     /// What the `--confirm` card shows.
@@ -27,13 +27,12 @@ enum UserOnlySettingConfirmation {
     /// Shows the card on the active window; `reason` is its Touch ID or password question.
     static func ask(_ spec: CmuxDialogSpec, reason: String, _ services: AppServices?) async -> Bool {
         guard let services, let window = services.windows.active?.window else { return false }
-        return await services.personInput.confirmation.ask(spec, over: window) { [weak services] in await owner(reason, services) }
+        return await services.personInput.confirmation.ask(spec, over: window, waits: { [gate = services.wideningGate] in gate.ownerWaits },
+                                                           otherWay: { [gate = services.wideningGate] in await gate.confirmOnce { await device(reason) } })
     }
 
-    /// SECURITY: Touch ID or the login password, one question at a time.
-    private static func owner(_ reason: String, _ services: AppServices?) async -> Bool {
-        await services?.wideningGate.confirmOnce { await LocalDeviceOwnerAuthenticator().authenticate(reason: reason) } ?? false
-    }
+    /// SECURITY: Touch ID or the login password, only through the app's one ``PageWideningGate``.
+    private static func device(_ reason: String) async -> Bool { await LocalDeviceOwnerAuthenticator().authenticate(reason: reason) }
 
     /// The sheet's text: the key and the value it sets (a reset shows the schema default it returns
     /// to). Turning hang reports on also shows the card's privacy summary, because the approval

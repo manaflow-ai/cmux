@@ -18,6 +18,8 @@ import CmuxNextCompat
     /// A turn-on confirm is up: a second one asks nothing and is refused.
     private var confirming = false
     private var claimedGestures: Set<TimeInterval> = []
+    /// The wait after a cancelled question of ``confirmOnce(_:)``.
+    var ownerPause = OwnerQuestionPause()
 
     public nonisolated init() {}
 
@@ -27,13 +29,19 @@ import CmuxNextCompat
     }
 
     /// Asks `confirm` (Touch ID or the login password) once: a second ask while one is up, no confirm, or
-    /// a cancel answers no. A protected setting's other way in when no click of the person's backs it.
+    /// a cancel answers no. A protected setting's other way in when no click of the person's backs it, so any program
+    /// may start it: after a cancelled one it asks nothing for a while (``ownerWaits``).
     public func confirmOnce(_ confirm: (@MainActor () async -> Bool)?) async -> Bool {
-        guard !confirming, let confirm else { return false }
+        guard !confirming, !ownerPause.waits, let confirm else { return false }
         confirming = true
         defer { confirming = false }
-        return await confirm() && !Task.isCancelled
+        let yes = await confirm()
+        ownerPause.ended(cancelled: !yes)
+        return yes && !Task.isCancelled
     }
+
+    /// Why ``confirmOnce(_:)`` asks nothing now: its question was just cancelled. nil when it may ask.
+    public var ownerWaits: String? { ownerPause.waits ? SettingsSchema.protectedChangeWaits : nil }
 
     public final class WritePermit: Sendable {
         private let state = Mutex<(valid: Bool, claimed: Bool)>((true, false))

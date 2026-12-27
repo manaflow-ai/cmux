@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextServer
+import CmuxNextSettings
 import Foundation
 import Testing
 
@@ -214,7 +215,7 @@ import Testing
         fake.asks = [Self.read("a", at: 10)]
         let model = fake.model()
         var clock = ContinuousClock.now
-        model.ownerPause = ConsentOwnerPause(now: { clock })
+        model.ownerPause = OwnerQuestionPause(now: { clock })
         await model.refresh()
         let panel = ReadGrantAskPanel(model: model)
         model.redraw = { [weak panel] in panel?.content.rebuild() }
@@ -239,7 +240,7 @@ import Testing
         _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
         for _ in 0..<200 { await Task.yield() }
         #expect(fake.confirms == 1 && fake.answers.isEmpty && model.askError == JoinConsentStrings.confirmWaits, "asked again at once")
-        clock += ConsentOwnerPause.first
+        clock += OwnerQuestionPause.first
         _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
         for _ in 0..<1000 where model.ask != nil { await Task.yield() }
         #expect(fake.answers.map(\.1) == [true])

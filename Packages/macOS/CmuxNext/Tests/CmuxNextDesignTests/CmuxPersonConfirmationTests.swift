@@ -15,10 +15,10 @@ import Testing
     }
 
     /// Asks on a card and hands it to `act` once it shows; the answer.
-    func ask(_ card: CmuxPersonConfirmation, otherWay: @escaping @MainActor () async -> Bool = { false },
+    func ask(_ card: CmuxPersonConfirmation, waits: @escaping @MainActor () -> String? = { nil }, otherWay: @escaping @MainActor () async -> Bool = { false },
              _ act: @MainActor (CmuxDialogView, Task<Bool, Never>) async throws -> Void) async throws -> Bool {
         let window = window()
-        let answer = Task { await card.ask(Self.spec, over: window, otherWay: otherWay) }
+        let answer = Task { await card.ask(Self.spec, over: window, waits: waits, otherWay: otherWay) }
         while card.panel.dialogView == nil { await Task.yield() }
         try await act(#require(card.panel.dialogView), answer)
         let yes = await answer.value
@@ -53,6 +53,27 @@ import Testing
         }
         #expect(yes)
         #expect(asked == 2)
+    }
+
+    /// After a cancelled question the card says why it does not ask again, once: further presses draw no new card, so
+    /// they never hold off the person's own click.
+    @Test func aPressDuringTheWaitSaysWhyOnceAndAsksNothing() async throws {
+        let card = CmuxPersonConfirmation(isPersonEvent: { _ in false })
+        var asked = 0
+        var why: String? = "Try again in a moment."
+        let yes = try await ask(card, waits: { why }, otherWay: { asked += 1; return true }) { first, _ in
+            try #require(first.buttonView(CmuxPersonConfirmation.otherWayID)).performClick(nil)
+            let told = try #require(card.panel.dialogView)
+            #expect(told.spec.error == why && told.spec.title == Self.spec.title)
+            for _ in 0..<3 { told.buttonView(CmuxPersonConfirmation.otherWayID)?.performClick(nil) }
+            for _ in 0..<5 { await Task.yield() }
+            #expect(card.panel.dialogView === told, "a press drew the card again")
+            #expect(asked == 0)
+            why = nil
+            told.buttonView(CmuxPersonConfirmation.otherWayID)?.performClick(nil)
+        }
+        #expect(yes)
+        #expect(asked == 1)
     }
 
     @Test func aSecondQuestionWhileOneShowsIsANo() async throws {

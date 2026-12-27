@@ -12,6 +12,7 @@ public final class CmuxPersonConfirmation {
 
     let panel = CmuxFloatingDialogPanel(identifier: "cmux.personConfirmation")
     private var otherWay: (@MainActor () async -> Bool)?
+    private var waits: (@MainActor () -> String?)?
     private var answer: CheckedContinuation<Bool, Never>?
     private var asking: Task<Void, Never>?
 
@@ -36,20 +37,38 @@ public final class CmuxPersonConfirmation {
 
     /// Shows the card over `window` and answers. `otherWay` is the other proof of the person. The end of the calling
     /// task takes the card away: a no. While one question shows, another is a no at once, so a run of clicks on
-    /// one card never goes on to answer the next.
-    public func ask(_ spec: CmuxDialogSpec, over window: NSWindow, otherWay: @escaping @MainActor () async -> Bool) async -> Bool {
+    /// one card never goes on to answer the next. `waits`: why `otherWay` cannot ask now (its question was just
+    /// cancelled), which the card then says; nil when it can.
+    public func ask(_ spec: CmuxDialogSpec, over window: NSWindow, waits: @escaping @MainActor () -> String? = { nil },
+                    otherWay: @escaping @MainActor () async -> Bool) async -> Bool {
         guard answer == nil, !Task.isCancelled else { return false }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 answer = continuation
                 self.otherWay = otherWay
+                self.waits = waits
                 panel.anchor = { [weak window] in window }
-                panel.show(spec) { [weak self] in self?.pressed($0) }
-                panel.personOnlyClick?.shown()
+                show(spec)
             }
         } onCancel: {
             MainDelivery().later { self.finish(false) } // after the card is up, whoever cancels
         }
+    }
+
+    private func show(_ spec: CmuxDialogSpec) {
+        panel.show(spec) { [weak self] in self?.pressed($0) }
+        panel.personOnlyClick?.shown()
+    }
+
+    /// Draws `error` on the card and says it to VoiceOver, once: a program's further presses draw nothing, so they
+    /// never hold off the person's own click, which waits a moment after each new card.
+    private func say(_ error: String) {
+        guard var spec = panel.dialogView?.spec, spec.error != error else { return }
+        spec.error = error
+        show(spec)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: error, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     /// A press by click or key. The yes is not answered here: only `onPersonPress` takes it.
@@ -58,6 +77,7 @@ public final class CmuxPersonConfirmation {
         case Self.cancelID: finish(false)
         case Self.otherWayID:
             guard asking == nil, let otherWay else { return }
+            if let why = waits?() { return say(why) }
             // task-owner: one Touch ID or password question; the card's end cancels it.
             asking = Task { [weak self] in
                 let yes = await otherWay()
@@ -75,6 +95,7 @@ public final class CmuxPersonConfirmation {
         asking?.cancel()
         asking = nil
         otherWay = nil
+        waits = nil
         panel.hide()
         answer.resume(returning: yes)
     }
