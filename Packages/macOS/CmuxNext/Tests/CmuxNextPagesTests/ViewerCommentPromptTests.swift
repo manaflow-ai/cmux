@@ -47,4 +47,10 @@ struct ViewerCommentPromptTests {
             quote: ChatQuote(source: "/r/a.md", kind: .markdown, lines: 1...5, quoted: "a\nb\nc\nd\ne"))
         #expect(fiveLines.spec.lines == ["a\nb\nc\nd\n…"])
     }
+
+    @Test func previewHandlesEmptyAndLeadingNewlines() {
+        #expect(ViewerCommentPrompt.preview(of: "") == "")
+        #expect(ViewerCommentPrompt.preview(of: "\n\n\n") == "")
+        #expect(ViewerCommentPrompt.preview(of: "\n\nfirst\n\nsecond\n") == "first\nsecond")
+    }
 }

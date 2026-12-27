@@ -262,4 +262,10 @@ struct LineBuffer {
         defer { pending = Data() }
         return [String(decoding: pending, as: UTF8.self)]
     }
+
+    /// Splits `text` into non-empty lines off the caller's actor.
+    @concurrent
+    public nonisolated static func nonEmptyLines(in text: String) async -> [String] {
+        text.split(whereSeparator: \.isNewline).map(String.init)
+    }
 }
