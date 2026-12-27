@@ -37,8 +37,7 @@ final class MachineBrowserPageTab: BrowserTab {
     private(set) var queuedURL: URL?
 
     var contentView: NSView { view }
-    /// The message shown (debug socket).
-    var messageText: String { view.messageText }
+    var messageText: String { view.messageText } // debug socket
 
     init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, record: MachineBrowserRecord,
          state: @escaping @MainActor () -> MachineBrowserState, openLocally: @escaping @MainActor (URL?) -> Void) {

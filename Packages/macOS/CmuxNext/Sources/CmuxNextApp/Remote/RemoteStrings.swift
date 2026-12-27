@@ -9,6 +9,7 @@ enum RemoteStrings {
     /// The one-list sidebar's pending row of an SSH machine that is connecting (cx-gaq9).
     static func sidebarConnecting(_ machine: String) -> String { String(format: String(localized: "remote.sidebar.connecting", defaultValue: "Connecting to %@…", table: "Remote", bundle: .module.inAppLanguage), machine) }
     static func placeholderOffline(_ machine: String) -> String { String(format: String(localized: "remote.terminal.offline", defaultValue: "%@ is offline", table: "Remote", bundle: .module.inAppLanguage), machine) }
+    static func placeholderWaits(_ machine: String) -> String { String(format: String(localized: "remote.terminal.waits", defaultValue: "This terminal is on %@", table: "Remote", bundle: .module.inAppLanguage), machine) }
     static func placeholderUnknown(_ machine: String) -> String { String(format: String(localized: "remote.terminal.unknown", defaultValue: "%@ is not connected on this Mac", table: "Remote", bundle: .module.inAppLanguage), machine) }
     // An agent chat tab whose session another Mac's acpmux runs.
     static func agentTabElsewhere(_ machine: String) -> String { String(format: String(localized: "remote.agentTab.elsewhere", defaultValue: "This chat runs on %@", table: "Remote", bundle: .module.inAppLanguage), machine) }

@@ -151,6 +151,31 @@ struct OpenedMacWritesTests {
         #expect(world.wire.count("close-terminal") == 1 && world.wire.count("set-terminal-keep") == 0)
     }
 
+    /// The saved screen of such a tab says where the terminal is and offers Connect: one click asks once and shows it.
+    @Test func connectShowsATerminalTheOtherMacDoesNotName() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        let terminals = world.services.remoteTerminals
+        let tab = try #require(try world.fill(world.services.daemon, [
+            TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: Self.unlisted),
+        ]).first)
+        guard case .placeholder = terminals.content(for: tab, home: world.services.daemon) else {
+            Issue.record("a terminal nobody named is shown")
+            return
+        }
+        let page = try #require(terminals.existingPlaceholder(tab.id))
+        #expect(page.statusText.contains("This terminal is on"))
+        let buttons = page.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? NSButton }
+        let connect = try #require(buttons.first { !$0.isHidden && $0.title == RemoteStrings.placeholderConnect }, "no Connect")
+        connect.performClick(nil)
+        try await World.until { world.wire.count("set-terminal-keep") > 0 }
+        try await Self.settle()
+        #expect(world.wire.count("set-terminal-keep") == 1)
+        guard case .terminal = terminals.content(for: tab, home: world.services.daemon) else {
+            Issue.record("the terminal is not shown after Connect")
+            return
+        }
+    }
+
     /// A tab in the machine's own layout: its title and last screen are that machine's to record.
     @Test(arguments: [true, false]) func aTabOfAnotherMacKeepsItsOwnTitleAndScreen(opened: Bool) async throws {
         let world = try await World(opened: opened); defer { world.close() }
@@ -179,7 +204,7 @@ struct OpenedMacWritesTests {
     }
 }
 
-/// A socket that stands in for the other machine's cmux: it answers every request with an empty result and keeps each one.
+/// A socket that stands in for the other machine's cmux: it answers requests with an empty result (a keep names its terminal) and keeps each one.
 private nonisolated final class RecordingCmux: @unchecked Sendable { // `seen` only under `lock`; the descriptor is closed once, in stop
     let path = "/tmp/cn-writes-\(UUID().uuidString.prefix(8).lowercased()).sock"
     private let listener: Int32
@@ -228,6 +253,7 @@ private nonisolated final class RecordingCmux: @unchecked Sendable { // `seen` o
             "app": "cmux-tui", "protocol": 12, "generation": "boot-1", "session": "main", "registry_id": session,
             "capabilities": ["terminal-reap-v1", "remote-terminal-tabs-v1", "loopback-forward-v1", "browser-runtime-v1"],
         ]
+        let kept: [String: Any] = ["surface": 7, "keep": true, "terminal_id": String(repeating: "b", count: 32), "terminal_resource_id": "term_kept"]
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -240,7 +266,7 @@ private nonisolated final class RecordingCmux: @unchecked Sendable { // `seen` o
                 guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let command = request["cmd"] as? String else { continue }
                 lock.withLock { seen.append(request) }
                 guard let id = request["id"],
-                      var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": command == "identify" ? identity : [:]])
+                      var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": command == "identify" ? identity : command == "set-terminal-keep" ? kept : [:]])
                 else { continue }
                 reply.append(0x0A)
                 _ = reply.withUnsafeBytes { send(client, $0.baseAddress, reply.count, 0) }

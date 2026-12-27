@@ -132,10 +132,10 @@ final class RemoteTerminalService {
     }
 
     /// Learns a terminal's public id from its session (`set-terminal-keep`, which also keeps it: its only view is in
-    /// another layout). Never on another of the person's Macs: only its tree names a terminal, else the placeholder stays.
-    private func resolve(_ ref: RemoteTerminalRef, on daemon: DaemonService) {
+    /// another layout). On another of the person's Macs only when `asked` (Connect on the placeholder).
+    private func resolve(_ ref: RemoteTerminalRef, on daemon: DaemonService, asked: Bool = false) {
         let key = Self.key(ref)
-        guard daemon.takesAutomaticChanges, !resolving.contains(key), !unresolvable.contains(key), let connection = daemon.connection else { return }
+        guard asked || daemon.takesAutomaticChanges, !resolving.contains(key), asked || !unresolvable.contains(key), let connection = daemon.connection else { return }
         resolving.insert(key)
         // task-owner: one bounded keep request; `resolving` dedupes it and a gone service drops the result
         Task { [weak self] in
@@ -168,9 +168,13 @@ final class RemoteTerminalService {
         }
         let name = ref.map(machineName) ?? tab.displayTitle
         let daemon = ref.flatMap { services.machines.daemon(session: $0.sessionID) }
-        view.onConnect = daemon.flatMap { connector(for: $0) }
+        let waits = if let ref, let daemon { isAvailable(ref.sessionID) && !daemon.takesAutomaticChanges && resource(for: ref, on: daemon) == nil } else { false }
+        view.onConnect = daemon.flatMap { daemon in
+            waits ? { [weak self, weak daemon] in if let self, let ref, let daemon { resolve(ref, on: daemon, asked: true) } } : connector(for: daemon)
+        }
         let state: RemoteTerminalPlaceholderView.State = switch daemon?.store.connectionState {
         case nil: .unknown
+        case .connected? where waits: .waits
         case .connecting?, .connected?: .reconnecting
         case .disconnected?, .failed?: .offline
         }
