@@ -14,7 +14,14 @@ export const PROMPT_MAX_BYTES = 32 * 1024;
 /** Decided messages kept; every waiting one is kept whatever the count. */
 const DECIDED_KEPT = 16;
 
-export const promptBytes = (text: string) => new TextEncoder().encode(text).length;
+const guestPromptUtf8 = new TextEncoder();
+
+export function promptBytes(text: string): number {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) >= 0x80) return guestPromptUtf8.encode(text).byteLength;
+  }
+  return text.length;
+}
 /** Whether the message is still waiting on the room or the owner. */
 export const isOpen = (prompt: GuestPrompt) => prompt.state === "sending" || prompt.state === "held";
 

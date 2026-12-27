@@ -44,7 +44,10 @@ const MAX_URL_BYTES = 2048;
 const MAX_PATH_BYTES = 4096;
 const utf8 = new TextEncoder();
 const sendable = (value: string, limit: number) =>
-  value.length > 0 && !value.includes("\u0000") && utf8.encode(value).length <= limit;
+  value.length > 0 &&
+  value.length <= limit &&
+  !value.includes("\u0000") &&
+  (value.length * 3 <= limit || utf8.encode(value).byteLength <= limit);
 
 const paths = new Map<string, PathInfo | null>();
 const sites = new Map<string, SiteInfo | null>();

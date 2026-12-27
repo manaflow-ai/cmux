@@ -1,4 +1,5 @@
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { use, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { naturalHeight } from "../../ui/popupHost";
@@ -119,7 +120,13 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
         }
       }
     };
+    const doc = node.ownerDocument;
+    let pending = false;
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") {
         place();
         return;
@@ -152,7 +159,20 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     // The list's rows change as the query narrows it: its natural height decides the side.
     const rows = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(schedule);
     rows?.observe(node, { childList: true, subtree: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     return () => {
+      stopVisibility();
       if (frame) cancelAnimationFrame(frame);
       rows?.disconnect();
       stopResize();
