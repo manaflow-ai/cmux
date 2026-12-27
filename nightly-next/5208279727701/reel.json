@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "build": "5208279727701",
+  "notes": "notes/5208279727701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89984,
+      "title": "perf(fonts): Wave 1 — single-pass auto line-box, parallel face builds, cached source/models, and zero-alloc bounds",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89998,
+      "title": "perf(live-code): Wave 1 — mmap+memmem log scans, scandir+raw-fd swift_sources, concurrent git/nm/gh, and zero-regex symbol census",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89957,
+      "title": "perf(macos): deduplicate acpmux person_enroll & mac_approver_set per live daemon, omitPeers on verifiedEndpoint, and share AcpmuxStatusPool across panes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89957/hv-683c04a0667c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89987,
+      "title": "perf(swift): evict 57 isolated non-App files from CmuxNextAppTests into existing module targets (Wave 22C)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89960,
+      "title": "perf(cmux-next): eliminate acpmux/git/v1-read subprocess storms and off-main LaunchCache equality",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89986,
+      "title": "perf(webviews): preserve host page-hidden in wave, eliminate Thinking JSON.stringify, coalesce ChatFindBar resize, and pause parked page stores",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89806,
+      "title": "perf(bundle): compile-time JSON minification for RESOURCE_OPERATIONS_V2 and zstd-pack remaining cold Rust embeds (-629 KiB/arch)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89959,
+      "title": "perf(webviews): eliminate per-keystroke full-DOM pageHealth scans, zero-alloc permission row filter, honor page-hidden",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89959/hv-f9194ca6e923-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89952,
+      "title": "perf(webviews): trim hidden-page V8 caches on hide and cut redundant composer keydown work",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89952/hv-ce85ae775c41-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89963,
+      "title": "perf(webviews): honor parked-tab hiding in pageReveal/entranceClock and trim composer/sideways hot-path DOM scans",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89963/hv-8eb1fe999c8b-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89968,
+      "title": "perf(webviews): pause parked-tab motion/canvas/clock loops and consolidate shared observers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89980,
+      "title": "perf(webviews): share glass/picker/skeleton ResizeObservers and wire parked-tab visibility wakes across page stores",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89949,
+      "title": "perf(cmux-next): sweep orphan chat pages, fix own-renderer focus race, gate offscreen spinner GPU loops",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89947,
+      "title": "fix(macos): honor Control-click and drag-cancel in Browser UI and guard Escape against IME/modifiers in dialogs and popups",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89981,
+      "title": "perf(cmux-pty): Linux TIOCGPTPEER slave open, move-by-value slave dup, lazy getdtablesize/cached rlimit, macOS input_queue ESC fast path, and 11->0 panic-ratchet",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89981/hv-c35025464bd2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89971,
+      "title": "build(rust): consolidate 10 cmux-tui crate integration test suites from 59 to 18 binaries (wave 57)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89954,
+      "title": "perf(webviews): zero-selector Find DOM walks, cached shadow roots, binary-search Markdown locate, and pooled adaptive find paint (Wave 23A)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89954/hv-7015f398b8ed-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89935,
+      "title": "perf(macos): offload MainActor file I/O, short-circuit notification/sidebar/mention scans, and cache echo/row text attributes (wave 20)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89953,
+      "title": "perf(cmux-rd-engine): unified FrameHistory with buffer recycling, flat StreamMap, zero-alloc poll/probe_tails/p90 RTT, and 1->0 indexing ratchet",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
