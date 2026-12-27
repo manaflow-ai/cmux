@@ -8,10 +8,10 @@ struct TabSymbolCacheLayerContentsTests {
         let cache = TabSymbolCache()
         let first = try #require(cache.layerContents(named: "globe", tint: .systemBlue, pointSize: 11, weight: .semibold, scale: 2))
         let second = try #require(cache.layerContents(named: "globe", tint: .systemBlue, pointSize: 11, weight: .semibold, scale: 2))
-        #expect((first as AnyObject) === (second as AnyObject))
+        #expect(ObjectIdentifier(first as AnyObject) == ObjectIdentifier(second as AnyObject))
 
         let differentWeight = try #require(cache.layerContents(named: "globe", tint: .systemBlue, pointSize: 11, weight: .regular, scale: 2))
-        #expect((first as AnyObject) !== (differentWeight as AnyObject))
+        #expect(ObjectIdentifier(first as AnyObject) != ObjectIdentifier(differentWeight as AnyObject))
 
         let img1 = try #require(cache.image(named: "globe", tint: .systemBlue, pointSize: 11, size: 12, scale: 2))
         let img2 = try #require(cache.image(named: "globe", tint: .systemBlue, pointSize: 11, size: 12, scale: 2))
