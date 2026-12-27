@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
-from select_package_tests import GLOBAL_INPUTS, UNRELATED_PREFIXES, UNRELATED_SUFFIXES, dependency_reader, input_prefixes, package_dirs
+from select_package_tests import GLOBAL_INPUTS, UNRELATED_PREFIXES, UNRELATED_SUFFIXES, dependency_reader, input_globs, input_prefixes, matches_glob, package_dirs
 
 VERSION = 1
 
@@ -54,12 +54,23 @@ def package_keys(root: Path, packages: list[str], extras: list[str], revision: s
     dependencies = dependency_reader(root)
     # All packages classify known paths, including packages outside this selection.
     owners: dict[str, list[str]] = {}
+    glob_owners: dict[str, list[str]] = {}
     selected = set(packages)
     for name in dirs:
         for prefix in input_prefixes(root, name, dirs, dependencies=dependencies):
             bucket = owners.setdefault(prefix.rstrip("/"), [])
             if name in selected:
                 bucket.append(name)
+        for pattern in input_globs(root, name, dirs, dependencies=dependencies):
+            bucket = glob_owners.setdefault(pattern, [])
+            if name in selected:
+                bucket.append(name)
+    # Pre-split static prefix before the first wildcard so non-matching paths
+    # skip fnmatch in O(1).
+    glob_checks = [
+        (pattern.split("*", 1)[0].split("?", 1)[0].split("[", 1)[0], pattern, bucket)
+        for pattern, bucket in glob_owners.items()
+    ]
 
     global_paths = {path.rstrip("/") for path in GLOBAL_INPUTS}
     inputs: dict[str, list[tuple[str, str]]] = {name: [] for name in packages}
@@ -79,6 +90,10 @@ def package_keys(root: Path, packages: list[str], extras: list[str], revision: s
             if ancestor in global_paths:
                 common = True
             ancestor = ancestor.rpartition("/")[0]
+        for static_prefix, pattern, bucket in glob_checks:
+            if path.startswith(static_prefix) and matches_glob(path, pattern):
+                known = True
+                targets.update(bucket)
         for name in targets:
             inputs[name].append(row)
         if common or not (known or path.startswith("Packages/")
