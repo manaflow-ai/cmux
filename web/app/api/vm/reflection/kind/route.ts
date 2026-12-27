@@ -11,8 +11,9 @@ const JSON_HEADERS = {
  * The machine's kind for /etc/cmux/vm-kind (services/vms/vmKind.ts). The
  * guest's root-run cmux-vm-kind-sync asks every minute and writes `owner` or
  * `team`. A missing billing owner is a retryable row-integrity failure; the
- * sync keeps the existing record when a fetch fails. The record is
- * informational only: acpmux no longer trusts it (#26227).
+ * sync keeps the existing record when a fetch fails. acpmux
+ * reads the record: only on an `owner` machine may a chat that came through
+ * the team hub work in the home folder.
  */
 export const GET = coderouterControlRoute("vm_reflection_kind", "/api/vm/reflection/kind", async (request) => {
   const auth = await requireVmPrincipal(request);

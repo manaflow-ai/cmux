@@ -91,7 +91,6 @@ pub enum WriteStep {
     Write,
     Permissions,
     Rename,
-    Link,
 }
 
 /// A temp file removed when dropped, so no failure path leaves one behind.
@@ -187,21 +186,6 @@ impl Store for FileStore {
         self.step(WriteStep::Rename)
             .and_then(|()| fs::rename(&tmp.path, &path))
             .map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    fn create_new(&mut self, file: &str, text: &str, mode: u32) -> Result<bool, String> {
-        let path = self.at(file);
-        let tmp = self.temp_beside(&path, text, mode)?;
-        // link() fails on any existing entry (a file, a dangling symlink, a
-        // directory), so a record written after the caller's check is kept.
-        // The temp name goes when `tmp` drops, linked or not.
-        let linked = self.step(WriteStep::Link).and_then(|()| fs::hard_link(&tmp.path, &path));
-        drop(tmp);
-        match linked {
-            Ok(()) => Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(e) => Err(format!("{}: {e}", path.display())),
-        }
     }
 
     fn remove(&mut self, file: &str) {
@@ -1061,9 +1045,6 @@ impl Worker {
                 self.bind_backoff.reset();
                 // The compiler cache settings the bind kept, for acpmux (`sccache_env.rs`).
                 crate::sccache_env::publish(&self.paths);
-                if let Err(e) = super::client::record_owner_kind(&mut self.store) {
-                    log(&format!("vm-kind write: {e}"));
-                }
                 self.start_live(*bound, key, http, daemon, carrier_generation.zip(first_ticket));
             }
             BindResult::Retry(_) => {
@@ -1091,11 +1072,6 @@ impl Worker {
             Ok(bound) => bound,
             Err(e) => return log(&format!("bound.json unreadable: {e}")),
         };
-        // A machine bound by an older build may have no kind record yet; one
-        // that has a record keeps it.
-        if let Err(e) = super::client::record_owner_kind(&mut self.store) {
-            log(&format!("vm-kind write: {e}"));
-        }
         let loaded = match ensure_install_key(&mut self.store, &self.instance_id, &self.rng) {
             Ok(loaded) => loaded,
             Err(e) => return log(&format!("install key: {e}")),

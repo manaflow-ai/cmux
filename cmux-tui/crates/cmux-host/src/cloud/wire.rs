@@ -15,12 +15,12 @@ pub const BOUND_FILE: &str = "/var/lib/cmux/bound.json";
 /// the platform answering a replay of a bind it already committed.
 pub const BIND_UNANSWERED_FILE: &str = "/var/lib/cmux/bind-unanswered.json";
 /// This VM's kind for processes that cannot read /var/lib/cmux (0700 root):
-/// `owner` or `team`, root-owned, 0644. Informational: it records the kind
-/// cmux assigned, and acpmux does not trust it for any decision (#26227).
-/// The Cloud backend writes it at create, the devbox's cmux-vm-kind-sync
-/// writes the kind it fetched, and a team enroll records `team`. The owner
-/// write here (`super::client::record_owner_kind`) never replaces an
-/// existing record.
+/// `owner` or `team`, root-owned, 0644. acpmux reads it: only on a machine
+/// that says `owner` may a chat that came through the team hub work in the
+/// home folder. The Cloud backend writes it at create, the devbox's
+/// cmux-vm-kind-sync writes the kind it fetched, and a team enroll records
+/// `team`. A bind does not say whose machine it is, so this program never
+/// writes `owner`; a machine with no record is not one person's.
 pub const VM_KIND_FILE: &str = "/etc/cmux/vm-kind";
 pub const STATE_DIR: &str = "/var/lib/cmux";
 pub const INSTALL_KEY_FILE: &str = "/var/lib/cmux/install/key.json";
