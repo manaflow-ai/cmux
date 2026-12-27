@@ -1,4 +1,5 @@
 import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
 import CmuxNextSettings
@@ -45,8 +46,8 @@ struct BrowserDRMFallbackMoverTests {
         }
         func drmShows(_ page: any BrowserTab, in key: String) -> Bool { shown === page }
         func drmSwap(_ key: String, to page: any BrowserTab) { steps.append("swap \(page.engineKind == .webkit ? "webkit" : "cef")"); shown = page }
-        func drmNotice(_ notice: BrowserProtectedMedia.Notice, in key: String) { steps.append(notice == .learned ? "note learned" : "note") }
-        func drmReopen(_ key: String, url: URL, background: Bool, notice: BrowserProtectedMedia.Notice) { steps.append("reopen \(url.host() ?? "") \(background)"); moved = true }
+        func drmNotice(_ notice: CmuxNextBrowserCore.BrowserProtectedMedia.Notice, in key: String) { steps.append(notice == .learned ? "note learned" : "note") }
+        func drmReopen(_ key: String, url: URL, background: Bool, notice: CmuxNextBrowserCore.BrowserProtectedMedia.Notice) { steps.append("reopen \(url.host() ?? "") \(background)"); moved = true }
     }
 
     private static func page(_ address: String) -> MockBrowserTab {
