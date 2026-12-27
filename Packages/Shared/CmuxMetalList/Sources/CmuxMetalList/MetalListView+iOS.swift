@@ -570,6 +570,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         }
         parameters.backgroundColor = .clear
         let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
+        view.targetCenter = center
         return UITargetedPreview(view: view, parameters: parameters,
                                  target: UIPreviewTarget(container: self, center: center))
     }

@@ -18,6 +18,8 @@ final class ListMenuPreviewView: UIImageView {
     var hasOverlays = false
     /// The row as the screen showed it, standing in until the drawn image lands (`MetalListView.liveRowView`).
     var standIn: UIView?
+    /// Where the system flies it, in the list's coordinates (`MetalListView.menuDismissalLanded`).
+    var targetCenter: CGPoint?
     /// The system showed it and has taken it away: it waits for no image (`MetalListView.waitsForImage`).
     private(set) var finished = false
 
@@ -119,6 +121,7 @@ extension MetalListView {
         let done = { [weak self] in
             guard let self, self.menusShown.remove(id) != nil else { return }
             self.menuPreview(of: id, shown: false)
+            self.menuDismissalLanded(id)
         }
         if let animator { animator.addCompletion(done) } else { done() }
     }
