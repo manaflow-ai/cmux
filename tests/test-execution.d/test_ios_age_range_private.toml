@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ios_age_range_private.py"
+lane = "linux-guard"
