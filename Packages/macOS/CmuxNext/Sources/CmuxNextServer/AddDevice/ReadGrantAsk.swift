@@ -99,26 +99,37 @@ public final class ReadGrantAskModel {
         willSet { following?.cancel() }
     }
 
+    /// The read of the person's last return (``personCameBack()``); the next one takes its place.
+    @ObservationIgnored private var returning: Task<Void, Never>? {
+        willSet { returning?.cancel() }
+    }
+
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "read-grant-ask")
 
     public init(services: ReadGrantAskServices) {
         self.services = services
     }
 
-    nonisolated deinit { following?.cancel() }
+    nonisolated deinit {
+        following?.cancel()
+        returning?.cancel()
+    }
 
     /// Reads acpmux's asks and shows the oldest one not yet answered; hides the card when none is left.
     public func refresh() async {
-        guard !writing, let asks = await services.asks() else { return }
-        guard !writing else { return }
+        guard !writing, let asks = await Self.readAsks(services.asks), !writing else { return }
         let next = asks.filter { !dismissed.contains($0.id) }.min { $0.at < $1.at }
         if next?.id != ask?.id { askError = nil }
         ask = next
         present(next != nil)
     }
 
-    /// The person came back to cmux.
-    public func personCameBack() {}
+    /// The person came back to cmux (its activation): reads once more, so a question whose own reads all failed
+    /// (acpmux was down) shows then. Does not wait: the app's activation work goes on.
+    public func personCameBack() {
+        // task-owner: the model, one at a time; ends with its reads (``readAttempts``)
+        returning = Task { [weak self] in await self?.refresh() }
+    }
 
     /// The person's answer to the card. Allow asks for the device owner first (Touch ID or the login
     /// password); Not now drops the ask. Answers the error shown, nil when it took.
@@ -175,6 +186,23 @@ public final class ReadGrantAskModel {
         return false
     }
 
+    /// Reads of acpmux before a refresh gives up: the next change of the folder, or the person coming back to cmux
+    /// (``personCameBack()``), reads again.
+    static let readAttempts = 6
+
+    /// acpmux's asks, read again with jittered backoff (0.25 s doubling to 4 s) while it does not answer: it may be
+    /// starting, and no other event would come for a question it wrote already.
+    static func readAsks(_ read: @MainActor () async -> [ReadGrantAsk]?) async -> [ReadGrantAsk]? {
+        var backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(4), jitter: 0.5)
+        for attempt in 1...readAttempts {
+            if let asks = await read() { return asks }
+            guard attempt < readAttempts else { break }
+            do { try await backoff.wait(owner: "read-grant-ask.read") } catch { return nil }
+        }
+        logger.error("read grant ask: acpmux did not answer \(readAttempts) reads")
+        return nil
+    }
+
     private func refuse(_ message: String) -> String {
         askError = message
         return message
@@ -206,9 +234,12 @@ public struct ReadGrantAskStrings {
         }
     }
 
-    /// A path as the card names it: from `~`, with every character that draws nothing or changes how
-    /// the rest draws written out (``plain(_:)``).
-    static func shown(_ path: String) -> String { plain((path as NSString).abbreviatingWithTildeInPath) }
+    /// A path as the card names it: from `~`, the home folder itself in full (`~` alone says little), with every
+    /// character that draws nothing or changes how the rest draws written out (``plain(_:)``).
+    static func shown(_ path: String) -> String {
+        let short = (path as NSString).abbreviatingWithTildeInPath
+        return plain(short == "~" || short == "~/" ? path : short)
+    }
 
     /// SECURITY: a name another program chose, as one line that reads as it is. A line break, a
     /// bidirectional mark or another invisible character is written as `\u{202E}`, so a folder
