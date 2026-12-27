@@ -206,7 +206,7 @@ impl Index {
     /// or reserved.
     ///
     /// [`used`]: Self::used
-    pub(super) fn reserve<'a>(
+    pub(in crate::hub) fn reserve<'a>(
         &'a self,
         parent: &'a str,
         max: u32,
@@ -244,9 +244,15 @@ impl Reservation<'_> {
     /// live. Under the child's meta lock, like every other
     /// change of its entry ([`Hub::set_status`]), so the index follows the
     /// order of the status writes.
-    pub(in crate::hub) fn settle(self, child: &Session) -> Option<String> {
+    pub(in crate::hub) fn settle(self, child: &Session) -> (String, Option<String>) {
         let m = child.meta.lock().unwrap_or_else(|e| e.into_inner());
-        self.index.note_status_and_reparent_target(self.parent, &child.id, m.status)
+        // Settle against the child's current parent under its metadata lock: if the child was
+        // already moved to an account-switch successor during startup, never re-add a stale
+        // open/live entry under the original parent.
+        let actual_parent =
+            m.subsession.as_ref().map(|l| l.started_by.as_str()).unwrap_or(self.parent);
+        let next = self.index.note_status_and_reparent_target(actual_parent, &child.id, m.status);
+        (actual_parent.to_owned(), next)
     }
 }
 

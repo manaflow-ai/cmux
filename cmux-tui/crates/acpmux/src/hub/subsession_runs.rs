@@ -343,7 +343,7 @@ impl Hub {
         session: &Session,
         provenance: Option<&Value>,
     ) -> Result<Option<RunSlot>, String> {
-        for _ in 0..8 {
+        for _ in 0..16 {
             let Some((parent, max)) = self.run_gate(session, provenance) else {
                 return Ok(None);
             };
@@ -363,14 +363,11 @@ impl Hub {
                 _ => return Ok(None),
             }
         }
-        let Some((parent, max)) = self.run_gate(session, provenance) else {
-            return Ok(None);
-        };
-        let _meta = session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !self.subsession_runs.take(&parent, &session.id, max) {
-            return Err(parent);
-        }
-        Ok(Some(RunSlot { runs: self.subsession_runs.clone(), parent, child: session.id.clone() }))
+        // Concurrent reparenting kept changing the parent; never insert under a stale parent.
+        let current = session
+            .read_meta(|m| m.subsession.as_ref().map(|l| l.started_by.clone()))
+            .unwrap_or_default();
+        Err(current)
     }
 
     /// Counts `session` as waiting for a slot of its current parent until the mark is dropped.

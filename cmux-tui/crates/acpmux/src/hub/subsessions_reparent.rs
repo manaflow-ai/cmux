@@ -28,12 +28,16 @@ impl Hub {
     /// Returns the child's effective parent after following any successors.
     pub(in crate::hub) fn settle_and_follow_reparent(
         &self,
-        slot: super::subsession_index::Reservation<'_>,
+        slot: crate::hub::subsession_index::Reservation<'_>,
         parent: &Arc<Session>,
         child: &Arc<Session>,
     ) -> Arc<Session> {
-        let mut next = slot.settle(child);
-        let mut current = parent.clone();
+        let (settled_parent_id, mut next) = slot.settle(child);
+        let mut current = if settled_parent_id == parent.id {
+            parent.clone()
+        } else {
+            self.session_get(&settled_parent_id).unwrap_or_else(|| parent.clone())
+        };
         for _ in 0..16 {
             let Some(next_id) = next else { break };
             if next_id == current.id {

@@ -228,9 +228,7 @@ async fn reparented_running_child_counts_toward_successor_max_running_limit() {
     let new_parent =
         insert_session(&hub, "lim-new", SessionStatus::Ready, None, None, Some("lim-old"));
     // Cap new_parent to maxRunning = 1.
-    new_parent.write_meta(|m| {
-        m.subsession_limits.max_running = Some(1);
-    });
+    new_parent.meta.lock().unwrap().subsession_limits.max_running = Some(1);
 
     let child_a = insert_session(
         &hub,
@@ -288,4 +286,48 @@ async fn reparented_running_child_counts_toward_successor_max_running_limit() {
     let _slot_b =
         hub.take_run_slot(&child_b, Some(&prov)).expect("child_b admitted").expect("some slot b");
     assert_eq!(hub.subsession_runs.running("lim-new"), 1);
+}
+
+#[tokio::test]
+async fn settle_for_already_moved_child_does_not_readd_stale_entry_to_old_parent() {
+    let hub = test_hub();
+    let p1 = insert_session(&hub, "mv-p1", SessionStatus::Ready, None, None, None);
+    let p2 = insert_session(&hub, "mv-p2", SessionStatus::Ready, None, None, Some("mv-p1"));
+
+    // Reserve on p1, then simulate the child becoming Ready during startup and already being
+    // reparented to p2 before start_subsession calls slot.settle(&child).
+    let slot = hub.subsessions.reserve(&p1.id, 4, &[]).expect("width slot reserved");
+    let child = insert_session(
+        &hub,
+        "mv-child",
+        SessionStatus::Ready,
+        Some(SubsessionLink {
+            started_by: "mv-p1".into(),
+            short_name: "early".into(),
+            depth: 1,
+            offered: false,
+        }),
+        Some(Lineage {
+            parent: "mv-p1".into(),
+            root: "mv-p1".into(),
+            depth: 1,
+            tool_call_id: None,
+        }),
+        Some("mv-p1"),
+    );
+    hub.reparent_open_subsessions(&p1, &p2);
+    assert!(hub.subsessions.open_children("mv-p1").is_empty());
+    assert_eq!(hub.subsessions.open_children("mv-p2"), vec!["mv-child".to_owned()]);
+
+    // Now the original Reservation (which holds p1) settles: it must settle against mv-p2 and
+    // leave zero stale entries on mv-p1.
+    let effective = hub.settle_and_follow_reparent(slot, &p1, &child);
+    assert_eq!(effective.id, "mv-p2");
+    assert!(
+        hub.subsessions.open_children("mv-p1").is_empty(),
+        "old parent must never retain a stale open child entry after settle"
+    );
+    assert_eq!(hub.subsessions.live_count("mv-p1"), 0);
+    assert_eq!(hub.subsessions.open_children("mv-p2"), vec!["mv-child".to_owned()]);
+    assert_eq!(hub.subsessions.live_count("mv-p2"), 1);
 }

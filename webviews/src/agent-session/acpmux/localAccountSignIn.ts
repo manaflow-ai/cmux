@@ -109,8 +109,9 @@ export function localAccountSignIn({
           const family = params.family;
           if (!family || !isLocalSignInFamily(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
+          const requestedFlow = params.flow ?? flow;
           const askedFlow =
-            params.flow ?? (family === "codex" && flow === "browser" && codexBrowserUnavailable ? "device" : flow);
+            family === "codex" && requestedFlow === "browser" && codexBrowserUnavailable ? "device" : requestedFlow;
           const step = await call((live) => live.accountSignInStart(family, sid, params.name, askedFlow));
           if (step.ok === false) return step;
           // An older daemon: no sign-in, so the dialog adds the route as it did before.
@@ -126,7 +127,7 @@ export function localAccountSignIn({
             // the next click, and return an error rather than returning the cancelled browser login.
             if (family === "codex" && askedFlow === "browser" && reply.url === reply.autoUrl) {
               if (reply.loginId) await call((live) => live.accountSignInCancel(reply.loginId, sid));
-              if (!params.flow) codexBrowserUnavailable = true;
+              codexBrowserUnavailable = true;
               return { ok: false, error: { reason: "other" } };
             }
             reply = withoutAutoCallback(reply);
