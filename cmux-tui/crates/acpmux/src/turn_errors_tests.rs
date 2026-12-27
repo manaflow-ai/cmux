@@ -386,3 +386,28 @@ fn cloud_v2_timeouts_and_outages_are_transport_errors() {
         assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
     }
 }
+
+#[test]
+fn missing_agent_session_matches_only_acp_session_not_found_errors() {
+    use crate::rpc::RpcError;
+    for msg in [
+        "Session not found: 01a2b2b3-7c60-7454-9cd3-71222281c4a0",
+        "session not found",
+        "no session cv2_1234",
+        "unknown session id",
+        "Session does not exist",
+    ] {
+        assert!(is_missing_agent_session(&RpcError::new(-32002, msg)), "{msg}");
+        assert!(!is_missing_agent_session(&RpcError::new(-32000, msg)), "{msg}");
+        assert!(!is_missing_agent_session(&RpcError::new(-32603, msg)), "{msg}");
+    }
+    for msg in [
+        "file not found",
+        "resource not found",
+        "not initialized",
+        "no prompt waits for the owner under this id",
+        "Authentication required",
+    ] {
+        assert!(!is_missing_agent_session(&RpcError::new(-32002, msg)), "{msg}");
+    }
+}
