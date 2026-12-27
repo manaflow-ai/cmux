@@ -288,3 +288,11 @@ struct LineBuffer {
         return [String(decoding: pending, as: UTF8.self)]
     }
 }
+
+public extension HostCLI {
+    /// Splits `text` into non-empty lines off the caller's actor.
+    @concurrent
+    nonisolated static func nonEmptyLines(in text: String) async -> [String] {
+        text.split(whereSeparator: \.isNewline).map(String.init)
+    }
+}

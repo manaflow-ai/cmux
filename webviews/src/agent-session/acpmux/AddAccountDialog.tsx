@@ -235,6 +235,8 @@ export function AddAccountPanel({
     [signIn],
   );
   const session = useAccountSignIn(signInVia);
+  const mounted = useRef(true);
+  const submitGeneration = useRef(0);
   const onPendingChangeRef = useRef(onPendingChange);
   onPendingChangeRef.current = onPendingChange;
   const busy = pending || !!session.running;
@@ -243,12 +245,15 @@ export function AddAccountPanel({
   useEffect(() => {
     onPendingChangeRef.current?.(busy);
   }, [busy]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      submitGeneration.current += 1;
+      sending.current = false;
       onPendingChangeRef.current?.(false);
-    },
-    [],
-  );
+    };
+  }, []);
   const signedIn = session.running?.view.state === "signedIn";
   // Older daemons returned the family for the native login. Only pass actual routes to the picker.
   const finishedAccount =
@@ -310,6 +315,7 @@ export function AddAccountPanel({
     if (sending.current || !ready) return;
     if (way === "login" && logIn) {
       sending.current = true;
+      const run = ++submitGeneration.current;
       setPendingState(true);
       setError(undefined);
       // In the submit's turn, so the terminal opens on this click's gesture.
@@ -325,16 +331,19 @@ export function AddAccountPanel({
       void request
         .then(
           (opened) => {
+            if (!mounted.current || submitGeneration.current !== run) return;
             if (opened === "opened") onClose();
             else setError(t(opened === "none" ? "picker.loginNone" : "picker.loginRefused", { cli }));
           },
           () => {
+            if (!mounted.current || submitGeneration.current !== run) return;
             setError(t("picker.loginRefused", { cli }));
           },
         )
         .finally(() => {
+          if (submitGeneration.current !== run) return;
           sending.current = false;
-          setPendingState(false);
+          if (mounted.current) setPendingState(false);
         });
       return;
     }
@@ -355,6 +364,7 @@ export function AddAccountPanel({
     addRoute();
   };
   const addRoute = () => {
+    if (sending.current) return;
     const account: NewChatAccount = {
       id,
       kind: way === "key" ? "direct-api-key" : way === "token" ? CLAUDE_TOKEN_KIND : "direct-subscription",
@@ -368,6 +378,7 @@ export function AddAccountPanel({
     // Every whitespace character out: a terminal that wrapped or padded the token gives back the one it printed.
     if (way === "token") account.secret = normalizeClaudeToken(token);
     sending.current = true;
+    const run = ++submitGeneration.current;
     setPendingState(true);
     setError(undefined);
     // Invoke in the submit's turn so the native one-use gesture still belongs to this request.
@@ -385,8 +396,12 @@ export function AddAccountPanel({
     }
     void request
       .then(
-        () => onAdded(account.id),
+        () => {
+          if (!mounted.current || submitGeneration.current !== run) return;
+          onAdded(account.id);
+        },
         (failure: unknown) => {
+          if (!mounted.current || submitGeneration.current !== run) return;
           setError(
             // retry-prompt-ok: saving again submits the account credentials again: the person chooses
             t("environment.saveFailed", {
@@ -396,8 +411,9 @@ export function AddAccountPanel({
         },
       )
       .finally(() => {
+        if (submitGeneration.current !== run) return;
         sending.current = false;
-        setPendingState(false);
+        if (mounted.current) setPendingState(false);
       });
   };
   const title = multiAccount ? t("picker.addTitle", { brand }) : t("picker.addAccount");

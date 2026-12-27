@@ -178,6 +178,9 @@ impl HubCarrier {
         path: Path,
         quiet: Duration,
     ) -> bool {
+        if matches!(path, Path::Iroh) && !self.iroh.on() {
+            return false;
+        }
         let slot = match path {
             Path::Relay => self.kept.slot(daemon, lane),
             Path::Direct(_) | Path::Punched => self.direct.kept.slot(daemon, lane),
