@@ -11,6 +11,7 @@ import QuartzCore
 import OSLog
 import SwiftUI
 import UIKit
+import os
 
 /// Saved tab groups (Reopen / Delete Saved Tab Group…) and the tab and card menus.
 extension WorkspaceTabsSource {
@@ -97,6 +98,18 @@ extension WorkspaceTabsSource {
             show(named(error.message))
         } else {
             show(TabNotice(action: .other(verb: verb, title: title), macName: macName, reason: Self.message(error)))
+        }
+        CmuxMobileTheme.standard.haptics.error()
+    }
+
+    /// ``switchAgent(_:to:request:prompt:attachments:)`` refused: the Mac's sentence when it is written
+    /// for the person, else one line; the reason goes to the log.
+    func showSwitchFailed(_ error: any Error) {
+        if let error = error as? WorkspaceCreationError, error.isForPerson {
+            show(named(error.message))
+        } else {
+            tabsLog.error("agent switch refused on \(self.macName, privacy: .public): \(Self.message(error), privacy: .public)")
+            show(String(localized: "mobile.tabs.switchAgentFailed", defaultValue: "Couldn't switch agents. Try again.", bundle: .module))
         }
         CmuxMobileTheme.standard.haptics.error()
     }

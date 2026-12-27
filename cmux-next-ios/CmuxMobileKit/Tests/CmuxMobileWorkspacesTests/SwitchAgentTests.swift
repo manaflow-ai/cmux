@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileAgentChat
 import CmuxMobileModel
 import Foundation
@@ -81,3 +82,4 @@ import Testing
         #expect(rig.made.allSatisfy { $0.prompts.isEmpty })
     }
 }
+#endif

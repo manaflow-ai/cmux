@@ -29,7 +29,8 @@ struct HeldAgentPick: Equatable {
 
     /// How far the chat was at a Send.
     struct ChatPoint: Equatable {
-        var turns: Int
+        /// The newest turn read: reading earlier ones is not the chat going on.
+        var turn: String?
         var running: Bool
     }
 

@@ -2543,9 +2543,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let left = sessions.existingStore(id: id, macID: workspace.macID)
         let forked: String
         do {
-            forked = try await creator.backend.switchAgentChat(tab, to: start, request: request, in: workspace)
+            forked = try await creator.backend.switchAgentChat(tab, from: left?.source.boundSessionID, to: start, request: request, in: workspace)
         } catch {
-            show(error, doing: "switch", tab.title)
+            showSwitchFailed(error)
             return false
         }
         // The Mac's list rebuilds a tab's chat when its session changes, but a long list waits
@@ -2558,7 +2558,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         // Only a mock's chats name no session; a chat on no session yet would start a new one.
         let bound = chat.source.boundSessionID
         guard chat !== left, bound == forked || (bound == nil && left?.source.boundSessionID == nil) else {
-            show(WorkspaceCreationError("The chat didn't open"), doing: "switch", tab.title)
+            showSwitchFailed(WorkspaceCreationError("The chat didn't open"))
             return false
         }
         chat.send(prompt: prompt, attachments: attachments)

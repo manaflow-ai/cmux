@@ -24,6 +24,7 @@ import Testing
         let follower = AgentPaneTabFollower()
         follower.refused("b", kept: "a")
         #expect(follower.followed(record("a"), after: record("b"), shown: "b") == nil)
+        #expect(follower.followed(record("c"), after: record("a"), shown: "b") == "c", "the phone moved the tab on since")
     }
 
     /// That switch failed once and was saved later: the phone's next change is followed again.
@@ -42,8 +43,6 @@ import Testing
         #expect(!follower.moved(from: "b"))
         follower.record = { AgentPaneTabRecord(tab: "t1", session: "c") }
         #expect(follower.moved(from: "b"), "another device moved the tab since")
-        follower.refused("b", kept: nil)
-        #expect(follower.moved(from: "b"), "another device had the tab first")
     }
 
     private actor MovingHost: AgentPaneHostProviding {

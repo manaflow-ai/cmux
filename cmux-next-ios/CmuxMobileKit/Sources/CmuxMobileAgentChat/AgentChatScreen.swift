@@ -231,7 +231,7 @@ public final class AgentChatSurface {
             setEffort: { [weak self] level in if self?.switchingAgent == false { self?.heldPick?.effort = level } },
             send: { [weak self, store] attachments in
                 guard let self, var held, !switchingAgent else { return }
-                held.sending(at: .init(turns: store.turnsSeen, running: store.turns.last?.status == .running))
+                held.sending(at: .init(turn: store.turns.last?.id, running: store.turns.last?.status == .running))
                 heldPick = held
                 send(on: held, attachments: attachments, through: switchAgent)
             })

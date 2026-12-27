@@ -529,7 +529,7 @@ import Testing
         let seen = Seen()
         let (backend, workspace) = try await connected(seen)
         let chat = try #require(workspace.tabs.first { $0.id == "s12" })
-        let forked = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "codex", model: "gpt-6-luna", effort: "high"), request: "pick-1", in: workspace)
+        let forked = try await backend.switchAgentChat(chat, from: "sess-a", to: AgentChatStart(harness: "codex", model: "gpt-6-luna", effort: "high"), request: "pick-1", in: workspace)
         #expect(forked == "sess-f")
         #expect(seen.asked.map(\.method) == ["acp.session.fork", "session/set_config_option"])
         let fork = try #require(seen.asked.first?.params)
@@ -551,11 +551,22 @@ import Testing
         let (backend, workspace) = try await connected(seen)
         let chat = try #require(workspace.tabs.first { $0.id == "s12" })
         await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "codex"), request: "pick-1", in: workspace)
+            _ = try await backend.switchAgentChat(chat, from: "sess-a", to: AgentChatStart(harness: "codex"), request: "pick-1", in: workspace)
         }
         #expect(seen.asked.map(\.method) == ["acp.session.fork", "_acpmux/kill"])
         #expect(seen.asked.last?.params["sessionId"] as? String == "sess-f")
         #expect(seen.asked.last?.params["purge"] as? Bool == true)
+    }
+
+    /// Another device moved the tab before this Send: the message was written to the chat it left.
+    @Test func aTabOnAnotherChatIsNotForked() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        await #expect(throws: WorkspaceCreationError.self) {
+            _ = try await backend.switchAgentChat(chat, from: "sess-old", to: AgentChatStart(harness: "codex"), request: "pick-1", in: workspace)
+        }
+        #expect(seen.asked.isEmpty && seen.commands.isEmpty)
     }
 
     /// The Mac refuses a tab over an agent id with a slash, so a profile goes by its last part.
@@ -563,7 +574,7 @@ import Testing
         let seen = Seen()
         let (backend, workspace) = try await connected(seen)
         let chat = try #require(workspace.tabs.first { $0.id == "s12" })
-        _ = try await backend.switchAgentChat(chat, to: AgentChatStart(harness: "providers/deepseek"), request: "pick-1", in: workspace)
+        _ = try await backend.switchAgentChat(chat, from: "sess-a", to: AgentChatStart(harness: "providers/deepseek"), request: "pick-1", in: workspace)
         #expect(seen.asked.first?.params["harness"] as? String == "providers/deepseek")
         #expect(seen.mutations.first?["harness"] as? String == "deepseek")
         #expect(LiveWorkspaceCreationBackend.recordedHarness("a b") == nil)

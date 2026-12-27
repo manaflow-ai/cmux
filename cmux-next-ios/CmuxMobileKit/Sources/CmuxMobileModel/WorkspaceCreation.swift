@@ -516,8 +516,9 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// A started chat's next message on another agent or model, as the Mac's composer sends one: the
     /// chat as it is now is forked onto `start` and `tab` shows the fork from then on. Returns the
     /// fork's session id once the phone's list has the tab on it; the chat it left stays on the Mac.
+    /// `source` is the session the message was written in: a tab on another by now is refused.
     /// `request` is one held pick's: sending it again after a lost answer finds the fork already made.
-    func switchAgentChat(_ tab: WorkspaceTab, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String
+    func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String
     /// The chat menu's Archive: the chat is archived on the Mac and its tab closes.
     func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws
     /// The tab groups saved on `macID` (`list-saved-tab-groups`), each marked open when a live
@@ -625,7 +626,7 @@ extension WorkspaceCreationBackend {
     public func forkAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
-    public func switchAgentChat(_ tab: WorkspaceTab, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
+    public func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
     public func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
@@ -1570,7 +1571,7 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
     /// Puts the switched tab on its new agent, as the Mac's next list does.
     public var onSwitched: (@MainActor (WorkspaceTab, AgentChatStart, Workspace) -> Void)?
 
-    public func switchAgentChat(_ tab: WorkspaceTab, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
+    public func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
         try await settle()
         if let message = failNextFork {
             failNextFork = nil

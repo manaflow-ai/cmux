@@ -22,8 +22,7 @@ public final class AgentPaneTabFollower {
     /// What the store records for the page's tab; nil for a page in no tab, or a tab whose chat another
     /// machine's daemon binds. Observed: a page wired to another tab follows that one.
     public var record: (@MainActor () -> AgentPaneTabRecord?)?
-    /// The page's own switch the store did not take: to `session`, with the tab still on `kept` (nil:
-    /// another device changed the tab first).
+    /// The page's own switch the store did not take: to `session`, which found the tab on `kept`.
     @ObservationIgnored private var refusal: (session: String, kept: String?)?
     @ObservationIgnored private var following: Task<Void, Never>?
 
@@ -52,10 +51,11 @@ public final class AgentPaneTabFollower {
     /// The chat a page showing `shown` goes to now that the record reads `next`, after `last`: a change
     /// from the chat it shows, or one made while the page slept (`last` nil or another tab's). nil for
     /// the page's own switch, which already shows it, and for a record put back because the store
-    /// refused that switch (``refused(_:kept:)``): the page stays where the person took it.
+    /// refused that switch (``refused(_:kept:)``): the page stays where the person took it, until another
+    /// device moves the tab on.
     func followed(_ next: AgentPaneTabRecord, after last: AgentPaneTabRecord?, shown: String?) -> String? {
-        guard let session = next.session, let shown, shown != session, refusal?.session != shown,
-              last?.tab != next.tab || last?.session == shown else { return nil }
+        guard let session = next.session, let shown, shown != session, !(refusal?.session == shown && refusal?.kept == session),
+              last?.tab != next.tab || last?.session == shown || refusal?.session == shown else { return nil }
         return session
     }
 
