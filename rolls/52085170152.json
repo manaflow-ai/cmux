@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52085170152",
+  "recorded_at": "2026-12-27T09:11:50Z",
+  "reason": "cmux-tui ffc9b1f6ea97 changes the image's cmux-tui (pinned 196ed069a079)",
+  "dry_run": false,
+  "cmux_tui": "ffc9b1f6ea975b3470eef96f912fd91696ce085b",
+  "fixes": [
+    {
+      "sha": "dc9f24f987a9117129ff89f9d7f3cfeafecc53a2",
+      "mergedAt": "2026-12-27T00:18:28-08:00",
+      "subject": "perf(bundle): compile-time JSON minification for RESOURCE_OPERATIONS_V2 and zstd-pack remaining cold Rust embeds (-629 KiB/arch) (#89806)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T09:11:50Z",
+    "snapshot_id": "sh-ead8620f18174855b26d9d87557ce7e7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52085170152): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0009cdce96bcd08bb6c6436685d64287b366f67e",
+    "image": "cloud-native-auto-ffc9b1f6-52085170152-1",
+    "revision": "ci-52085170152-1",
+    "at": "2026-12-27T09:11:50Z"
+  },
+  "rolled_back": false
+}
