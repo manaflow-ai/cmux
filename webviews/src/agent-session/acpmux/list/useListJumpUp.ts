@@ -168,6 +168,7 @@ export function useListJumpUp(
     if (byHand) {
       // The reader's own scroll: an idle stretch starts where it rests, a third down the view where a
       // press puts it back, the pinned mark goes, and a way back Jump up held is let go.
+      returning.current = false;
       idle.scrolled(engine.placeUnder(viewHeight / 3));
       dropBack();
     } else if (
@@ -183,6 +184,9 @@ export function useListJumpUp(
       idle.scrolled(restingAnchor(end + viewHeight / 3, false, layout, rows) ?? undefined);
       dropBack();
     }
+    // Consume the in-flight jump-back-to-latest flag once the view actually lands on following
+    // (including async returns when `canLoadNewer` fetches the newest page first).
+    if (following) returning.current = false;
     follows.current = { sessionId, following };
     if (marked && idle.state.mark === undefined) readIdle((count) => count + 1);
     const shows = target && targetIndex >= 0 ? engine.showsPoint(target.rowId, target.offset, targetIndex) : undefined;
@@ -202,6 +206,7 @@ export function useListJumpUp(
     if (sends === seenSends.current) return;
     seenSends.current = sends;
     if (!jumpButton) return;
+    returning.current = false;
     dropBack();
     const marked = idle.state.mark !== undefined;
     idle.sent(promptScan.current.found);
@@ -218,14 +223,19 @@ export function useListJumpUp(
       dropBack();
       view.left();
       if (held.place === null) {
+        const wasFollowing = engine.following;
         returning.current = true;
         view.toLatest();
+        if (wasFollowing && engine.following) returning.current = false;
+      } else {
         returning.current = false;
-      } else engine.scrollToRow(held.place.rowId, 0, held.place.offset, jumpGlide(scroller.current));
+        engine.scrollToRow(held.place.rowId, 0, held.place.offset, jumpGlide(scroller.current));
+      }
       return;
     }
     const place = engine.place();
     if (!target || targetIndex < 0 || place === undefined) return;
+    returning.current = false;
     back.current = { place };
     setJumpBackHeld(true);
     view.left();
@@ -239,14 +249,20 @@ export function useListJumpUp(
     if (!jumpBackHeld) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (!back.current) return;
+      event.preventDefault();
       pressUp();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [jumpBackHeld, pressUp]);
   // Another chat: its own places (its idle stretch loads with it); nothing held from this one.
-  const leftChat = useCommittedEvent(dropBack);
+  const leftChat = useCommittedEvent(() => {
+    returning.current = false;
+    dropBack();
+  });
   useLayoutEffect(() => leftChat(), [leftChat, sessionId]);
 
   // One control at a time: while Jump to latest shows, Jump up waits. A held way back is still Esc's.

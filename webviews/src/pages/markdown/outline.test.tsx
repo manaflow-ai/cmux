@@ -328,3 +328,54 @@ test("editing a heading preserves DOM nodes of subsequent shifted headings in Ou
 
   await unmount();
 });
+
+test("Escape on an open outline calls preventDefault so outer Escape listeners do not also fire", async () => {
+  const { host, unmount } = await mount(HEADINGS);
+  let outerSawUndefaultedEscape = 0;
+  const onWindowKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && !event.defaultPrevented) outerSawUndefaultedEscape += 1;
+  };
+  window.addEventListener("keydown", onWindowKey);
+  try {
+    const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
+    await act(async () => {
+      rail.click();
+    });
+    expect(host.querySelector(".md-outline")?.getAttribute("data-open")).toBe("pinned");
+    const item = host.querySelector<HTMLButtonElement>(".md-outline-item")!;
+    const esc = new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => {
+      item.dispatchEvent(esc);
+    });
+    expect(esc.defaultPrevented).toBe(true);
+    expect(outerSawUndefaultedEscape).toBe(0);
+    expect(host.querySelector(".md-outline")?.getAttribute("data-open")).toBeNull();
+  } finally {
+    window.removeEventListener("keydown", onWindowKey);
+    await unmount();
+  }
+});
+
+test("window blur closes a hover outline when pointer left while dragging the scrollbar", async () => {
+  const { host, unmount } = await mount(HEADINGS);
+  try {
+    const rail = host.querySelector<HTMLButtonElement>(".md-outline-rail")!;
+    const nav = host.querySelector<HTMLElement>(".md-outline")!;
+    await act(async () => {
+      rail.dispatchEvent(new dom.window.MouseEvent("pointerover", { bubbles: true }));
+    });
+    expect(nav.getAttribute("data-open")).toBe("hover");
+    // Pointer leaves while primary button is held (e.g. dragging scrollbar).
+    await act(async () => {
+      nav.dispatchEvent(new dom.window.MouseEvent("pointerout", { bubbles: true, buttons: 1 }));
+    });
+    expect(nav.getAttribute("data-open")).toBe("hover");
+    // Window blurs (pointer released over another window): hover outline must close.
+    await act(async () => {
+      window.dispatchEvent(new dom.window.Event("blur"));
+    });
+    expect(nav.getAttribute("data-open")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
