@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "build": "5217823925601",
+  "notes": "notes/5217823925601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90188,
+      "title": "build(rust): consolidate 30 cmux-tui crate integration test suites from 85 to 45 binaries (wave 61)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90188/hv-c5b750f30ef3-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
