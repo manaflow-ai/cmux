@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "build": "5218450493501",
+  "notes": "notes/5218450493501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90265,
+      "title": "fix(webviews): guard cloud pricing, add device, markdown file pane, top-right morph, and share dialog quirks (wave 19)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89863,
+      "title": "fix(cloud): check local transcripts before registering standalone moves",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90267,
+      "title": "perf(cmux-rd-host): O(1) FrameReader cursor, zero-alloc stream framing/poll, reusable UDP buffer, precomputed bilinear scaling, and 0 Hz idle rx pipe (Wave 37)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90249,
+      "title": "fix(session-info,cloud): restore Move to Cloud / Move to Local machine menu and wire peer move targets",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90249/session-info-move-menu.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89858,
+      "title": "Show when a Cloud chat is starting or a tab couldn’t open",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89858/hv-b98a148d638d-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90254,
+      "title": "perf(acpmux): eliminate 13 React Compiler bailouts across 11 hot chat components (506 memo slots)",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90254/hv-951f28b64053-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90263,
+      "title": "fix(hot-verify): reject ABI-mismatched published PR web bundles before install",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90122,
+      "title": "perf(bundle): deflate cold SwiftPM JSON resources and optimize ComputerUseIcon.icns (-215 KiB logical / -220 KiB APFS)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90192,
+      "title": "fix(acpmux): park prompt admission across pre-admission waits and exempt new chats from startup adoption",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90237,
+      "title": "perf(acpmux): eliminate pack-grow fork materialization/sweep churn, surge triage 20s timeout loop, and iroh service.off retry storm",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90243,
+      "title": "perf(webviews): cut WebKit up/down scroll lag in long agent chats",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90243/hv-2bd5aaa0d04d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90248,
+      "title": "perf(cmux-layout-reducer-ffi): direct output serialization and reusable flat string interning table (Wave 36)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
