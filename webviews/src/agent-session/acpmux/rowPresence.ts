@@ -9,6 +9,7 @@ import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { useEffect, useState } from "react";
 import { isAgentMotionOff } from "../shared/motion";
 import { MOTION_MS } from "../../motion/scale.generated";
+import { motionToken } from "../../ui/motion/motionTokens";
 
 /// How long a leaving row stays in the list: the menu row motion's length (`--agent-motion-move`,
 /// cmux-motion standard), read from the page when it can be.
@@ -40,7 +41,7 @@ function reducedMotion(): boolean {
 
 function leaveMs(): number {
   try {
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--agent-motion-move").trim();
+    const value = motionToken(document.documentElement, "--agent-motion-move", document);
     const number = Number.parseFloat(value);
     if (!Number.isFinite(number) || number < 0) return LEAVE_FALLBACK_MS;
     return value.endsWith("ms") ? number : value.endsWith("s") ? number * 1000 : number;

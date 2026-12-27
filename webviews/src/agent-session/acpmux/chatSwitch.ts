@@ -14,6 +14,7 @@
 import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { MOTION_MS, MOTION_SPRING } from "../../motion/scale.generated";
 import { springEasing } from "../../ui/motion/motionMode";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { entranceAllowed } from "../shared/pageReveal";
 import type { ChatSwitchArm } from "./chatSwitch.experiment";
 
@@ -35,7 +36,7 @@ function motionMode(doc: Document): "full" | "reduced" | "none" {
   const view = doc.defaultView;
   if (!view || !entranceAllowed(doc)) return "none";
   if (root.dataset.cmuxMotion === "off") return "none";
-  const token = view.getComputedStyle(root).getPropertyValue("--agent-motion-in").trim();
+  const token = motionToken(root, "--agent-motion-in", doc);
   if (token && !(Number.parseFloat(token) > 0)) return "none";
   if (root.dataset.cmuxMotion === "reduced" || prefersReducedMotion(view)) return "reduced";
   return "full";
