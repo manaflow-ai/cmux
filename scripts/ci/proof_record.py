@@ -114,6 +114,139 @@ def gh_run(cmd: list[str], tries: int = 4, backoff_s: float = 5.0, **kw) -> subp
 
 # The longest comment render returns: the lane-gh broker refuses a body past 32768, GitHub one past 65536.
 COMMENT_BUDGET = 32000
+SUMMARY_KEEP_MIN = 2000
+SUMMARY_TRUNCATED = "\n\n...(summary truncated to fit comment budget)"
+
+
+def _cap_str(value: object, limit: int) -> object:
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit - 3] + "..."
+    return value
+
+
+def _truncate_summary(summary: str, max_len: int) -> str:
+    """Trim SUMMARY to at most MAX_LEN characters on a line boundary when possible, closing any open code fence."""
+    if len(summary) <= max_len:
+        return summary
+    if max_len <= 0:
+        return ""
+    marker = SUMMARY_TRUNCATED if max_len >= len(SUMMARY_TRUNCATED) + 16 else "..."
+    if max_len < len(marker):
+        return ""
+    close = "\n```"
+    budget = max_len - len(marker) - len(close)
+    if budget <= 0:
+        return marker.lstrip("\n")[:max_len]
+    head = summary[:budget]
+    nl = head.rfind("\n")
+    if nl > 0:
+        head = head[:nl]
+    head = head.rstrip()
+    in_fence = sum(1 for ln in head.splitlines() if ln.lstrip().startswith("```")) % 2 == 1
+    return head + (close if in_fence else "") + marker
+
+
+def _short_captures(record: dict) -> dict:
+    return {**record, "captures": [{**c, "sha256": c["sha256"][:12]} if isinstance(c, dict) and
+                                   isinstance(c.get("sha256"), str) else c for c in record.get("captures") or []]}
+
+
+def _trim_verbose_fields(record: dict) -> dict:
+    """Drop redundant selector/arg lists and cap oversized notes while keeping every gate-relevant field."""
+    out = dict(record)
+    runs = record.get("runs")
+    if isinstance(runs, list):
+        trimmed_runs = []
+        for r in runs:
+            if not isinstance(r, dict):
+                trimmed_runs.append(r)
+                continue
+            nr = {k: v for k, v in r.items() if k != "args"}
+            if "name" in nr:
+                nr["name"] = _cap_str(nr["name"], 200)
+            if "note" in nr:
+                nr["note"] = _cap_str(nr["note"], 300)
+            if "reason" in nr:
+                nr["reason"] = _cap_str(nr["reason"], 300)
+            trimmed_runs.append(nr)
+        out["runs"] = trimmed_runs
+    sel = record.get("selection")
+    if isinstance(sel, dict):
+        nsel = dict(sel)
+        omitted_sel = False
+        for key in ("kit", "ui", "swift", "scripts"):
+            if isinstance(nsel.get(key), list) and nsel[key]:
+                nsel[f"{key}_count"] = len(nsel.pop(key))
+                omitted_sel = True
+        if omitted_sel:
+            nsel["truncated"] = True
+        out["selection"] = nsel
+    unread = record.get("unread")
+    if isinstance(unread, list) and unread:
+        trimmed_unread = [
+            {k: _cap_str(v, 200) for k, v in u.items()} if isinstance(u, dict) else u
+            for u in unread[:10]
+        ]
+        if len(unread) > 10:
+            trimmed_unread.append({"what": f"{len(unread) - 10} more unread entries",
+                                   "why": "truncated to fit budget"})
+        out["unread"] = trimmed_unread
+    vis = record.get("visual")
+    if isinstance(vis, dict) and isinstance(vis.get("changed"), list) and len(vis["changed"]) > 20:
+        nvis = dict(vis)
+        nvis["changed_count"] = len(vis["changed"])
+        nvis["changed"] = vis["changed"][:20]
+        out["visual"] = nvis
+    return out
+
+
+def _trim_captures_and_skipped(record: dict) -> dict:
+    """Drop bulk unchanged captures and excess skipped runs while preserving every failure and unjustified diff."""
+    out = dict(record)
+    caps = record.get("captures")
+    if isinstance(caps, list) and caps:
+        kept = [c for c in caps if isinstance(c, dict) and (c.get("unjustified") or c.get("verdict") == "changed")]
+        if len(kept) > 100:
+            unjust = [c for c in kept if c.get("unjustified")]
+            rest_changed = [c for c in kept if not c.get("unjustified")]
+            kept = unjust + rest_changed[:max(0, 100 - len(unjust))]
+        if len(kept) < len(caps):
+            out["captures"] = kept
+            out["captures_omitted"] = (record.get("captures_omitted") or 0) + (len(caps) - len(kept))
+    runs = record.get("runs")
+    if isinstance(runs, list):
+        active = [r for r in runs if not (isinstance(r, dict) and r.get("result") == "skipped")]
+        skipped = [r for r in runs if isinstance(r, dict) and r.get("result") == "skipped"]
+        if len(skipped) > 10:
+            omitted = len(skipped) - 10
+            out["runs"] = active + skipped[:10] + [
+                {"name": f"... ({omitted} more skipped runs omitted)", "result": "skipped"}
+            ]
+    return out
+
+
+def _trim_extreme(record: dict) -> dict:
+    """Last-resort cap for extreme flow/capture counts so the machine-readable footer still fits COMMENT_BUDGET."""
+    out = dict(record)
+    sel = record.get("selection")
+    if isinstance(sel, dict) and isinstance(sel.get("flows"), list) and len(sel["flows"]) > 100:
+        nsel = dict(sel)
+        nsel["flows_count"] = len(sel["flows"])
+        nsel["flows"] = sel["flows"][:100]
+        nsel["truncated"] = True
+        out["selection"] = nsel
+    caps = record.get("captures")
+    if isinstance(caps, list) and len(caps) > 50:
+        kept = [c for c in caps if isinstance(c, dict) and c.get("unjustified")][:50]
+        out["captures"] = kept
+        out["captures_omitted"] = (record.get("captures_omitted") or 0) + (len(caps) - len(kept))
+    vis = record.get("visual")
+    if isinstance(vis, dict) and isinstance(vis.get("unjustified"), list) and len(vis["unjustified"]) > 50:
+        nvis = dict(vis)
+        nvis["unjustified_count"] = len(vis["unjustified"])
+        nvis["unjustified"] = vis["unjustified"][:50]
+        out["visual"] = nvis
+    return out
 
 
 def render(record: dict, summary_md: str = "") -> str:
@@ -124,23 +257,46 @@ def render(record: dict, summary_md: str = "") -> str:
     head = f"<!-- {KIND} {record['suite']} {record['head_sha']} -->"
     summary = summary_md.strip()
 
-    def comment(body: str) -> str:
-        return f"{head}\n{summary}\n\n<details><summary>Proof record</summary>\n\n```json\n{body}\n```\n</details>\n"
+    def comment(body: str, summ: str = summary) -> str:
+        return f"{head}\n{summ}\n\n<details><summary>Proof record</summary>\n\n```json\n{body}\n```\n</details>\n"
 
     # A comment past COMMENT_BUDGET is refused (the lane-gh broker caps a body at 32768), so the proof never posts
-    # and the gate waits forever (cmux#38466: 201 screens rendered 38365). Tighter forms keep every field the gate
-    # and ui_proof_verdict read; a capture's hash shortens to 12 hex, still naming its picture.
-    short = {**record, "captures": [{**c, "sha256": c["sha256"][:12]} if isinstance(c, dict) and
-                                    isinstance(c.get("sha256"), str) else c for c in record.get("captures") or []]}
-    forms = (json.dumps(record, indent=1, sort_keys=True), json.dumps(record, separators=(",", ":"), sort_keys=True),
-             json.dumps(short, separators=(",", ":"), sort_keys=True))
-    out = comment(forms[-1])
-    for form in forms:
-        if len(comment(form)) <= COMMENT_BUDGET:
-            return comment(form)
-    if len(out) > COMMENT_BUDGET:
-        raise ValueError(f"proof record comment is {len(out)} characters, past {COMMENT_BUDGET}")
-    return out
+    # and the gate waits forever (cmux#38466: 201 screens rendered 38365; cmux#87970: 47 flows rendered 32071).
+    # Try progressively tighter forms while keeping the machine-readable JSON footer intact and valid.
+    short = _short_captures(record)
+    compact = json.dumps(record, separators=(",", ":"), sort_keys=True)
+    short_json = json.dumps(short, separators=(",", ":"), sort_keys=True)
+    initial_forms = (json.dumps(record, indent=1, sort_keys=True), compact, short_json)
+    for form in initial_forms:
+        out = comment(form)
+        if len(out) <= COMMENT_BUDGET:
+            return out
+
+    trimmed = _trim_verbose_fields(short)
+    lean = _trim_captures_and_skipped(trimmed)
+    extreme = _trim_extreme(lean)
+    fallback_forms = (
+        compact,
+        short_json,
+        json.dumps(trimmed, separators=(",", ":"), sort_keys=True),
+        json.dumps(lean, separators=(",", ":"), sort_keys=True),
+        json.dumps(extreme, separators=(",", ":"), sort_keys=True),
+    )
+    min_summary = min(len(summary), SUMMARY_KEEP_MIN)
+    for form in fallback_forms:
+        out = comment(form)
+        if len(out) <= COMMENT_BUDGET:
+            return out
+        room = COMMENT_BUDGET - len(comment(form, ""))
+        if room >= min_summary:
+            return comment(form, _truncate_summary(summary, room))
+
+    last = fallback_forms[-1]
+    room = COMMENT_BUDGET - len(comment(last, ""))
+    if room >= 0:
+        return comment(last, _truncate_summary(summary, room))
+    out = comment(last, "")
+    raise ValueError(f"proof record comment is {len(out)} characters, past {COMMENT_BUDGET}")
 
 
 def parse(comment_body: str) -> dict | None:

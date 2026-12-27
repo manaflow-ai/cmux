@@ -91,6 +91,85 @@ class Record(unittest.TestCase):
         self.assertEqual(back["captures"][0]["sha256"], f"{0:012x}")
         self.assertIn('\n "kind"', pr.render(RECORD))  # a small record keeps the readable indented form
 
+    def test_oversized_summary_truncates_cleanly_without_breaking_json_footer(self):
+        # Long failure tails or huge markdown summaries must never crash render() or break the JSON footer.
+        lines = ["**`cmux ios verify`**: **fail**", "", "```text"]
+        lines += [f"failure detail line {i:04d}: " + "x" * 90 for i in range(450)]
+        lines.append("```")
+        huge_summary = "\n".join(lines)
+        self.assertGreater(len(huge_summary), pr.COMMENT_BUDGET)
+        body = pr.render(RECORD, huge_summary)
+        self.assertLessEqual(len(body), pr.COMMENT_BUDGET)
+        self.assertIn("summary truncated to fit comment budget", body)
+        before_details = body.split("<details>", 1)[0]
+        fence_count = sum(1 for ln in before_details.splitlines() if ln.lstrip().startswith("```"))
+        self.assertEqual(fence_count % 2, 0)
+        self.assertEqual(pr.parse(body), RECORD)
+
+    def test_many_flows_and_huge_test_lists_fit_comment_budget(self):
+        # Reproduces PR #87970 (47 flows, 38+ kit classes, 16+ UI suites) and an even larger 200-flow run.
+        for n_flows, n_kit, n_ui, n_caps in ((50, 40, 18, 120), (200, 180, 90, 180)):
+            with self.subTest(n_flows=n_flows, n_kit=n_kit, n_ui=n_ui, n_caps=n_caps):
+                sel = {
+                    "ios": True, "compile": True,
+                    "flows": [f"flow-{i:03d}-example-surface-check" for i in range(n_flows)],
+                    "kit": [f"CmuxMobileTerminalTests/LongKitSuiteName{i:03d}Tests" for i in range(n_kit)],
+                    "ui": [f"AppSurfaceIntegrationSuite{i:03d}UITests" for i in range(n_ui)],
+                    "swift": [{"package": "CmuxMobileKit", "filter": f"SwiftSuite{i:03d}Tests"} for i in range(15)],
+                    "scripts": ["cargo check --manifest-path cmux-next-ios/rust/Cargo.toml"],
+                }
+                steps = ios_verify.plan(sel, [], [], "never", slim=True)
+                runs = [{**s, "result": "pass", "step": f"{i:024x}", "seconds": 180} for i, s in enumerate(steps)]
+                runs += ios_verify.delegated(sel)
+                caps = [{"name": f"{i:08X}-4C8B-4892-AAAB-66BEE93F5ACA.png", "sha256": f"{i:064x}",
+                         "diff_ratio": 0.0, "verdict": "same"} for i in range(n_caps)]
+                rec = {
+                    **RECORD,
+                    "selection": {k: sel[k] for k in ("flows", "kit", "ui", "swift", "scripts", "compile")},
+                    "runs": ios_verify.public_runs(runs),
+                    "captures": caps,
+                    "visual": {"screens": n_caps, "baselined": False, "baseline_source": "none",
+                               "changed": [], "unjustified": [], "video": False, "diffed": False},
+                    "timing": {"push_to_proof_s": 2100},
+                }
+                snapshot = copy.deepcopy(rec)
+                body = pr.render(rec, ios_verify.summary_md(rec))
+                self.assertEqual(rec, snapshot)  # render must never mutate the caller's record
+                self.assertLessEqual(len(body), pr.COMMENT_BUDGET)
+                parsed = pr.parse(body)
+                self.assertIsNotNone(parsed)
+                self.assertEqual(pr.problems(parsed), [])
+                self.assertEqual(pr.gate(parsed, "ios-flows")[0], "success")
+                self.assertEqual(len(parsed["selection"]["flows"]), n_flows)
+
+    def test_extreme_failing_record_preserves_failures_and_unjustified_diffs(self):
+        big = copy.deepcopy(RECORD)
+        big["verdict"] = "fail"
+        big["runs"] = [
+            {"name": "sim 1/3: 38 kit, 16 ui", "mode": "test", "result": "fail", "step": "a" * 24,
+             "args": ["test", "only=" + ",".join(f"CmuxMobileKit/Suite{i:03d}Tests" for i in range(60))]},
+            *[{"name": f"swift P F{i:03d}", "mode": "delegated", "result": "skipped"} for i in range(40)],
+        ]
+        big["captures"] = [
+            {"name": "regressed.png", "sha256": "f" * 64, "diff_ratio": 0.25, "verdict": "changed", "unjustified": True},
+            *[{"name": f"{i:08X}-4C8B-4892-AAAB-66BEE93F5ACA.png", "sha256": f"{i:064x}",
+               "diff_ratio": 0.0, "verdict": "same"} for i in range(380)],
+        ]
+        big["visual"] = {"screens": 381, "baselined": True, "baseline_source": "nightly",
+                         "changed": [c["name"] for c in big["captures"][:150]],
+                         "unjustified": ["regressed.png"], "video": False, "diffed": True}
+        huge_summary = "Summary header\n" + ("failure line " + "z" * 80 + "\n") * 250
+        body = pr.render(big, huge_summary)
+        self.assertLessEqual(len(body), pr.COMMENT_BUDGET)
+        parsed = pr.parse(body)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(pr.problems(parsed), [])
+        state, desc = pr.gate(parsed, "ios-flows")
+        self.assertEqual(state, "failure")
+        self.assertIn("sim 1/3: 38 kit, 16 ui", desc)
+        self.assertEqual(parsed["visual"]["unjustified"], ["regressed.png"])
+        self.assertTrue(any(c["name"] == "regressed.png" and c.get("unjustified") for c in parsed["captures"]))
+
     def test_problems(self):
         self.assertEqual(pr.problems(RECORD), [])
         bad = copy.deepcopy(RECORD)
@@ -295,6 +374,8 @@ class UnsignedPair(unittest.TestCase):
         self.assertIn(self.PAIR["name"], err)
         self.assertIn("coordinator Mac", err)
         self.assertIn("cmux-next-ios-verify-auto.yml", err)
+        self.assertIn(f"gh workflow run cmux-next-ios-verify-auto.yml -R manaflow-ai/cmux --ref feat-cmux-next -f pr=7 -f sha={HEAD}", err)
+        self.assertIn("--pair-e2e never", err)
 
     def test_a_signed_or_pairless_run_is_not_stopped(self):
         self.assertEqual(ios_verify.unsigned_pair([self.SIM], {}), [])
@@ -431,6 +512,28 @@ class Plan(unittest.TestCase):
         # A newer head's key differs only in its head field, so cmux-ci's supersede (commits aside) replaces
         # the older queued step instead of queueing both.
         self.assertEqual([k.replace(HEAD, "") for k in keys], [k.replace(OTHER, "") for k in moved])
+
+    def test_plan_step_names_are_concise_and_preserve_step_keys(self):
+        sel = self.selection(
+            flows=[f"flow-{i}" for i in range(47)],
+            kit=[f"CmuxMobileTerminalTests/KitSuite{i:02d}Tests" for i in range(38)],
+            ui=[f"SurfaceSuite{i:02d}UITests" for i in range(16)],
+        )
+        steps = ios_verify.plan(sel, [], [], "never", slim=True)
+        self.assertGreaterEqual(len(steps), 2)
+        for i, step in enumerate(steps):
+            self.assertRegex(step["name"], rf"^sim {i + 1}/{len(steps)}: \d+ kit, \d+ ui$")
+            self.assertNotIn("KitSuite", step["name"])
+            self.assertNotIn("SurfaceSuite", step["name"])
+            self.assertRegex(ios_verify.report_check_name(step), ios_verify.REPORT_CHECK_NAME)
+            # step_key hashes full args + the shard prefix before ':', so concise names keep identical keys.
+            legacy_step = {**step, "name": f"sim {i + 1}/{len(steps)}: {' '.join(step['args'])}"}
+            self.assertEqual(ios_verify.step_key(step, HEAD, 87970), ios_verify.step_key(legacy_step, HEAD, 87970))
+        self.assertEqual(ios_verify.step_label(["test", "only=A,B", "video", "slim"]), "2 kit")
+        self.assertEqual(ios_verify.step_label(["test", "ui=U1", "video"]), "1 ui")
+        self.assertEqual(ios_verify.step_label(["test", "video"]), "test")
+        self.assertEqual(ios_verify.step_label(["build"]), "build")
+        self.assertEqual(ios_verify.step_label(["pair-e2e", "reconnect-drops=10,60"]), "pair-e2e reconnect-drops=10,60")
 
     def test_shards_across_workers_with_video(self):
         steps = ios_verify.plan(self.selection(), [], ["cmux22", "cmux23"], "auto")

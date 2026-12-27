@@ -212,6 +212,25 @@ def workers_from(spec: str) -> list[str]:
 
 # ---------- plan ----------
 
+def step_label(words: list[str]) -> str:
+    """Concise human label for one simulator command's words (keeps step names and PR summaries bounded)."""
+    if not words:
+        return ""
+    if words[0] != "test":
+        return " ".join(words)
+    parts = []
+    for word in words[1:]:
+        if word.startswith("only="):
+            count = sum(1 for x in word[5:].split(",") if x)
+            parts.append(f"{count} kit")
+        elif word.startswith("ui="):
+            count = sum(1 for x in word[3:].split(",") if x)
+            parts.append(f"{count} ui")
+        elif word not in ("video", "slim"):
+            parts.append(word)
+    return ", ".join(parts) if parts else "test"
+
+
 def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim: bool = False) -> list[dict]:
     """Plan automatic fleet shards, or one shard per explicit worker, plus pair-e2e when it applies. SLIM (the head's
     simulator script takes `slim`) asks the test steps for an artifact without the app zip and the full video."""
@@ -224,7 +243,7 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim
             words.append("video")
             if slim:
                 words.append("slim")
-        steps.append({"name": f"sim {i + 1}/{len(lines)}: {line}", "mode": words[0], "args": words,
+        steps.append({"name": f"sim {i + 1}/{len(lines)}: {step_label(words)}", "mode": words[0], "args": words,
                       "worker": placements[i % len(placements)]})
     if pair == "never":
         steps = [s for s in steps if s["mode"] != "pair-e2e"]
@@ -1666,7 +1685,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo")
     ap.add_argument("--workers", default=os.environ.get("CMUX_IOS_VERIFY_WORKERS", ""),
                     help="comma-separated worker hints; by default the fleet places two shards")
-    ap.add_argument("--pair-e2e", choices=("auto", "always", "never"), default="auto")
+    ap.add_argument("--pair-e2e", choices=("auto", "always", "never"), default="auto",
+                    help="run pair-e2e when selected (auto), always, or omit it (never; e.g. for Visual-diff on a "
+                    "host without agent account credentials)")
     ap.add_argument("--no-merge-base", action="store_true")
     ap.add_argument("--stale-tooling-ok", action="store_true",
                     help="with --no-merge-base, run even when the base has newer simulator tooling than the head")
@@ -1757,12 +1778,19 @@ def main(argv: list[str] | None = None) -> int:
                       "--no-merge-base (or merge the base into the PR), or pass --stale-tooling-ok to run it anyway",
                       file=sys.stderr, flush=True)
                 return STALE_TOOLING_EXIT
+            if a.pair_e2e == "never" and any(f.get("pair_e2e") for f in manifest["flows"] if f["id"] in selection["flows"]):
+                print("ios verify: --pair-e2e never: skipping pair-e2e (pair-e2e is omitted, not proved)",
+                      file=sys.stderr, flush=True)
             unsigned = unsigned_pair(steps, reused)
             if unsigned:
                 print(f"ios verify: {', '.join(unsigned)} needs the agent account to sign both apps in, and this machine "
                       f"has none ({'/'.join(AGENT_KEYS)} in the environment, or ~/{AGENT_FILES[0]}); an unsigned step "
                       "builds the Mac app and then fails at pairing. Nothing ran and nothing was posted. Run this from a "
-                      "machine with the account (a coordinator Mac), or let cmux-next-ios-verify-auto.yml run it",
+                      "machine with the account (a coordinator Mac), dispatch cmux-next-ios-verify-auto.yml (which holds "
+                      "the secrets): "
+                      f"`gh workflow run cmux-next-ios-verify-auto.yml -R {repo} --ref {view['baseRefName']} "
+                      f"-f pr={view['number']} -f sha={head}`, or pass `--pair-e2e never` to run only the simulator "
+                      "test shards (e.g. for a Visual-diff without pair-e2e; pair-e2e is omitted, not proved)",
                       file=sys.stderr, flush=True)
                 return UNSIGNED_EXIT
             leased = set() if a.pin_strict or not workers or reused else leased_hosts()
