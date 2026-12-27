@@ -135,8 +135,11 @@ public final class BrowserDebugWindow: NSObject, BrowserTabDelegate {
 
     private func writeReport(_ fields: [String: Any], to url: URL?) {
         guard let url, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys]) else { return }
-        let previous = reportWriteTask
-        reportWriteTask = Task.detached(priority: .utility) {
+        reportWriteTask = Self.enqueueReportWrite(data, to: url, after: reportWriteTask)
+    }
+
+    static func enqueueReportWrite(_ data: Data, to url: URL, after previous: Task<Void, Never>?) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
             await previous?.value
             try? data.write(to: url, options: .atomic)
         }
