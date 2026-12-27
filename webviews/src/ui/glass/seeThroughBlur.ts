@@ -330,6 +330,20 @@ export function drawsBackdropOver(view: Window): boolean {
  *   or while the WebGL lens draws (`data-glass-lens`).
  * - Hover cards (`owner === "hover-card"`) blur in every Chromium page (glass.css line 661).
  * - Every other surface blurs only in a see-through page (`data-cmux-see-through` on `<html>`). */
+const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
+const reducedTransparencyQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
+
+function reducedTransparencyMatches(view: Window): boolean {
+  const matchMedia = view.matchMedia;
+  if (typeof matchMedia !== "function") return false;
+  let entry = reducedTransparencyQueries.get(view);
+  if (!entry || entry.matchMedia !== matchMedia) {
+    entry = { matchMedia, query: matchMedia.call(view, REDUCED_TRANSPARENCY_QUERY) };
+    reducedTransparencyQueries.set(view, entry);
+  }
+  return entry.query.matches;
+}
+
 export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", reduceTransparency?: boolean): boolean {
   const root = doc.documentElement;
   if (!root) return false;
@@ -341,9 +355,7 @@ export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", r
   ) {
     return false;
   }
-  const reduced =
-    reduceTransparency ??
-    (typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-transparency: reduce)").matches);
+  const reduced = reduceTransparency ?? reducedTransparencyMatches(view);
   return !reduced;
 }
 
@@ -707,7 +719,7 @@ function activateSeeThroughBlur(
   // The loop may stop mid-fade (opacity is not in its key once shown): the fade's end measures again.
   surface.addEventListener("transitionend", kick);
   surface.addEventListener("animationstart", kick);
-  view.addEventListener("resize", kick);
+  view.addEventListener("resize", kick, { passive: true });
   return () => {
     attached = false;
     if (frame) view.cancelAnimationFrame(frame);
