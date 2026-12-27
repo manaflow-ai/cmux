@@ -72,6 +72,8 @@ final class ListRenderer {
     private var buffers: [MTLBuffer] = []
     private var bufferIndex = 0
     let inFlight = DispatchSemaphore(value: 3)
+    /// Told once when a GPU slot frees (`whenSlotFrees`), from the completion of the frame that held it.
+    let slotWaiter = ListSlotWaiter()
     var quads: [ListQuad] = []
     /// The clear colour of the frame being drawn (`ListRenderSettings`).
     private(set) var background: ListColor?
@@ -178,6 +180,7 @@ final class ListRenderer {
         let encoded = CACurrentMediaTime()
         let stats = stats
         let semaphore = inFlight
+        let slotWaiter = slotWaiter
         let drawables = drawables
         drawables.took(now: encoded)
         let quadCount = quads.count
@@ -197,6 +200,7 @@ final class ListRenderer {
             drawables.shown()
             #endif
             semaphore.signal()
+            slotWaiter.freed()
         }
         #if !targetEnvironment(simulator)
         drawable.addPresentedHandler { shown in
@@ -244,7 +248,10 @@ final class ListRenderer {
             return nil
         }
         inFlight.wait()
-        defer { inFlight.signal() }
+        defer {
+            inFlight.signal()
+            slotWaiter.freed()
+        }
         guard encode(into: texture, commands: commands) else { return nil }
         #if os(macOS)
         if texture.storageMode == .managed, let blit = commands.makeBlitCommandEncoder() {

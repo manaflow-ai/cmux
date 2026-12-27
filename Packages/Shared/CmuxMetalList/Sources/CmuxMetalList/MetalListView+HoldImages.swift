@@ -2,16 +2,18 @@
 // finger is down.
 #if os(iOS)
 import CmuxMetalListCore
+import QuartzCore
 import UIKit
 
 /// The drag's lift and the menu never wait for these images. The hold's main thread waited for the GPU to draw them
 /// (two passes at fed7918e, one behind the press's frame at 0dc09a45 and 0928794d), and on a loaded host (cmux30,
 /// load 109) the hold's move came before the drag's lift began: the row neither lifted nor showed its menu, where the
-/// UIKit list lifted on the same gesture in the same run. Each image is now committed to the GPU and lands when drawn:
-/// - the highlight preview shows its image once drawn; until then it is clear, and the list draws the row under it
-///   (pressed or not, as the screen has it);
-/// - the drag's lift takes the drawn image, or draws it then: the lift has begun, and the system waits for its preview;
-/// - the dismissal preview, after the menu, draws a missing image.
+/// UIKit list lifted on the same gesture in the same run. Each image is now committed to the GPU and lands when drawn.
+/// Until it lands, a preview shows the row as the screen has it, from the render server (`liveRowView`: no GPU wait on
+/// this thread), so the system's lift and scale always move the row, never an empty view:
+/// - the highlight preview, its drawn image replacing the stand-in once it lands (the row stays drawn under it);
+/// - the drag's lift, which has begun and takes its preview now;
+/// - the dismissal preview, after the menu, draws a missing image (no finger is down; `rowImage`).
 extension MetalListView {
     /// The menu's interaction asks for row `id`'s menu (a finger held past the touch delay): its images unpressed (the
     /// lift) and pressed (the highlight, the host's press then showing) start drawing, before the press's frame.
@@ -33,14 +35,13 @@ extension MetalListView {
         rowImageCache?.id == id ? rowImageCache?.images[key] : nil
     }
 
-    /// Starts drawing the images of row `id` the cache lacks and nobody draws yet, in one pass, without waiting. A
-    /// pass that cannot start (three frames on the GPU) is asked again a frame later, while the row is still the one
-    /// cached, up to a second.
+    /// Starts drawing the images of row `id` the cache lacks and nobody draws yet, in one pass, without waiting. A pass
+    /// that cannot start (three frames on the GPU) starts when a GPU slot frees: from the completion of the frame that
+    /// held it (`ListSurface.whenGPUSlotFrees`), while the row is still the one cached.
     func drawRowImagesLater(_ id: String, _ displays: [ListRowDisplay]) {
         if rowImageCache?.id != id {
             rowImageCache = (id, [:])
             rowImagesDrawing = []
-            rowImageRetries = 0
         }
         var missing: [ListRowDisplay] = []
         for display in displays where rowImageCache?.images[display.key] == nil && !rowImagesDrawing.contains(display.key)
@@ -53,11 +54,12 @@ extension MetalListView {
         let begun = rowImageDrawer.map { $0(id, missing, done) } ?? surface.renderRowsLater(id, displays: missing, done: done)
         guard !begun else { return }
         for display in missing { rowImagesDrawing.remove(display.key) }
-        guard rowImageRetries < 60 else { return }
-        rowImageRetries += 1
-        // A GPU slot frees as an earlier frame completes; this asks again on the next frame's time, never waiting.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
-            guard let self, self.rowImageCache?.id == id else { return }
+        guard !rowImagesAwaitSlot else { return }
+        rowImagesAwaitSlot = true
+        surface.whenGPUSlotFrees { [weak self] in
+            guard let self else { return }
+            self.rowImagesAwaitSlot = false
+            guard self.rowImageCache?.id == id else { return }
             self.drawRowImagesLater(id, displays)
         }
     }
@@ -78,8 +80,11 @@ extension MetalListView {
         updatePreviewedRows()
     }
 
-    /// `view` shows `image`: its fill, and the live parts the drawn row lacks (a spinner) over it.
+    /// `view` shows `image` in place of its stand-in: its fill, and the live parts the drawn row lacks (a spinner) over
+    /// it.
     func fill(_ view: ListMenuPreviewView, image: CGImage, row: ListVisibleRow) {
+        view.standIn?.removeFromSuperview()
+        view.standIn = nil
         view.image = UIImage(cgImage: image, scale: surface.scale, orientation: .up)
         view.backgroundColor = .systemBackground
         guard !view.hasOverlays else { return }
@@ -87,8 +92,22 @@ extension MetalListView {
         for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
     }
 
+    /// `row` as the screen shows it now, cut from a render-server snapshot of the list (`snapshotView`, no GPU wait on
+    /// this thread): a preview's stand-in until its drawn image lands. Nil off screen.
+    func liveRowView(_ row: ListVisibleRow) -> UIView? {
+        let started = CACurrentMediaTime()
+        guard window != nil, let snapshot = snapshotView(afterScreenUpdates: false) else { return nil }
+        let clip = UIView(frame: CGRect(origin: .zero, size: row.frame.size))
+        clip.clipsToBounds = true
+        clip.isUserInteractionEnabled = false
+        snapshot.frame.origin = CGPoint(x: -row.frame.minX, y: -row.frame.minY)
+        clip.addSubview(snapshot)
+        surface.onTimed?("preview stand-in", started, (CACurrentMediaTime() - started) * 1000)
+        return clip
+    }
+
     /// Whether a preview of row `id` the system shows, or is about to, still waits for its image: the row stays drawn
-    /// under it.
+    /// under it (its stand-in shows the screen, and a snapshot that follows the list stays whole).
     func waitsForImage(_ id: String) -> Bool {
         menuPreviewViews.allObjects.contains { $0.rowID == id && $0.image == nil && !$0.finished }
     }

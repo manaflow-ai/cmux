@@ -16,6 +16,8 @@ final class ListMenuPreviewView: UIImageView {
     var partsMoving = false
     /// The live parts the drawn row lacks are over its image (`MetalListView.fill`).
     var hasOverlays = false
+    /// The row as the screen showed it, standing in until the drawn image lands (`MetalListView.liveRowView`).
+    var standIn: UIView?
     /// The system showed it and has taken it away: it waits for no image (`MetalListView.waitsForImage`).
     private(set) var finished = false
 
@@ -45,9 +47,8 @@ extension MetalListView {
         if rowImageCache?.id != id {
             rowImageCache = (id, [:])
             rowImagesDrawing = []
-            rowImageRetries = 0
         }
-        guard let image = surface.renderRows(id, displays: [display])?.first else { return nil }
+        guard let image = surface.renderRows(id, displays: [display], why: "rows waited")?.first else { return nil }
         rowImageCache?.images[display.key] = image
         return image
     }

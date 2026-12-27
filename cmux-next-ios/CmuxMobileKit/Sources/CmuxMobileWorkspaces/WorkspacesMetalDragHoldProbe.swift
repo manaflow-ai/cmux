@@ -111,6 +111,11 @@ import os
     /// A timed step that already ran (the list's frames and offscreen row passes, `ListSurface.onTimed`), kept whatever
     /// is watched: a hold's first turn draws the row's images before the hold is known.
     func record(_ name: String, start: Double, ms: Double) {
+        // Each row image the list made or stood in for, and how: `rows waited` is a pass the main thread waited for.
+        if name.hasPrefix("rows") || name.hasPrefix("preview") || name.hasPrefix("lift") {
+            let line = "ROW-IMAGE \(name) ms=\(String(format: "%.1f", ms)) held=\(heldSince > 0)"
+            log.notice("\(line, privacy: .public)")
+        }
         guard ms >= 1 else { return }
         spans.append((name, start, ms))
         if spans.count > 256 { spans.removeFirst(spans.count - 256) }

@@ -182,7 +182,7 @@ import UIKit
                                                                  highlightPreviewForItemWithIdentifier: id as NSString))
         let preview = try #require(highlight.view as? UIImageView)
         if !arrived {
-            #expect(preview.image == nil && preview.backgroundColor == .clear, "clear until its image is drawn")
+            #expect(preview.image == nil, "the row as the screen shows it stands in until its image is drawn")
             window.addSubview(preview)
             #expect(!list.engine.previewedRows.contains(id), "the list draws the row under it meanwhile")
             await withCheckedContinuation { landed = $0 }
@@ -195,6 +195,29 @@ import UIKit
         let pressed = try #require(list.surface.renderRow(id))
         #expect(bytes(preview.image) == bytes(UIImage(cgImage: pressed)), "the pressed row as drawn")
         #expect(preview.backgroundColor == .systemBackground)
+    }
+
+    /// A pass that cannot start (no GPU slot) is asked again when a slot frees, from the completion of the frame that
+    /// held it: no timer.
+    @Test func aPassThatCannotStartStartsWhenAGPUSlotFrees() async throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions, atOnce: false)
+        let id = WorkspacesListModel.rowID("o")
+        var asks = 0
+        var askedAgain: CheckedContinuation<Void, Never>?
+        list.rowImageDrawer = { [weak list] id, displays, done in
+            asks += 1
+            guard asks > 1 else { return false }
+            done(list?.surface.renderRows(id, displays: displays))
+            askedAgain?.resume()
+            askedAgain = nil
+            return true
+        }
+        try hold(list, UIContextMenuInteraction(delegate: list), on: id)
+        #expect(asks == 1, "the first ask could not start")
+        await withCheckedContinuation { askedAgain = $0 }
+        #expect(asks == 2, "asked again once a slot was free")
     }
 
     /// The images held back (an injected drawer that has not finished): the hold still lifts the row and still shows

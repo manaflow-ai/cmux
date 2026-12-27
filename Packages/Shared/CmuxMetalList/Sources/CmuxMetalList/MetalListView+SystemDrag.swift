@@ -64,10 +64,27 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     }
 
     /// The row drawn now, in a view its size, and its slot's centre in this view, both on the screen's pixels.
+    /// The image the hold drew (`+HoldImages`); if it has not landed, the row as the screen shows it (`liveRowView`, no
+    /// GPU wait); only off screen is it drawn here, waiting. A lift that drew its image waited on the main thread as the
+    /// card began to move, where the drag's 27-28 ms drops sat (the parity runs at 68255119).
     func rowPreview(_ id: String) -> (view: UIView, center: CGPoint)? {
         guard let row = engine.lastFrame.rows.first(where: { $0.id == id && $0.index != nil }),
-              let image = rowImage(id) else { return nil }
+              let display = previewDisplay(id) else { return nil }
         let frame = pixelRect(row.frame)
+        if let image = cachedRowImage(id, display.key) {
+            surface.onTimed?("lift drawn", CACurrentMediaTime(), 0)
+            let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
+            view.frame = CGRect(origin: .zero, size: frame.size)
+            for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }
+            return (view, CGPoint(x: frame.midX, y: frame.midY))
+        }
+        if let standIn = liveRowView(row) {
+            surface.onTimed?("lift stand-in", CACurrentMediaTime(), 0)
+            let view = UIView(frame: CGRect(origin: .zero, size: frame.size))
+            view.addSubview(standIn)
+            return (view, CGPoint(x: frame.midX, y: frame.midY))
+        }
+        guard let image = rowImage(id) else { return nil }
         let view = UIImageView(image: UIImage(cgImage: image, scale: surface.scale, orientation: .up))
         view.frame = CGRect(origin: .zero, size: frame.size)
         for overlay in previewOverlays?(row) ?? [] { view.addSubview(overlay) }

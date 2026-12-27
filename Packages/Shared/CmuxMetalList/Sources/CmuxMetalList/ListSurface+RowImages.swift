@@ -20,11 +20,12 @@ extension ListSurface {
     /// Row `id` drawn alone once for each of `displays`, in one offscreen pass the calling thread waits for. Each
     /// display is drawn at a whole pixel offset, a clear pixel row between, and read back as its own image: the same
     /// pixels as a pass of its own. A held row's images do not wait here (`renderRowsLater`).
-    public func renderRows(_ id: String, displays: [ListRowDisplay]) -> [CGImage]? {
+    /// `why`: its name in `onTimed`.
+    public func renderRows(_ id: String, displays: [ListRowDisplay], why: String = "rows") -> [CGImage]? {
         guard let stack = rowStack(id, displays) else { return nil }
         rowRenders += 1
         let started = CACurrentMediaTime()
-        defer { onTimed?("rows", started, (CACurrentMediaTime() - started) * 1000) }
+        defer { onTimed?(why, started, (CACurrentMediaTime() - started) * 1000) }
         return renderImage(stack.frame).flatMap { Self.split($0, stack.slices) }
     }
 
@@ -53,6 +54,12 @@ extension ListSurface {
             onTimed?("rows later", started, (CACurrentMediaTime() - started) * 1000)
         }
         return begun
+    }
+
+    /// Calls `body` once on the main thread when a GPU slot frees: a pass that could not start (`renderRowsLater`
+    /// returned false) starts then, from the completion of the frame that held the slot, not from a timer.
+    public func whenGPUSlotFrees(_ body: @escaping () -> Void) {
+        renderer.whenSlotFrees { DispatchQueue.main.async(execute: body) }
     }
 
     /// The frame that draws row `id` once for each of `displays`, stacked, and where each lands in its pixels.

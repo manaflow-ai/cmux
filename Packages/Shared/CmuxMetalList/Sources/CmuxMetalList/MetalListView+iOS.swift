@@ -98,10 +98,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
     var rowImageCache: (id: String, images: [ListLayoutKey: CGImage])?
-    /// Images of the cached row being drawn without a wait (`+HoldImages`), and how many times a pass that could not
-    /// start has been asked again.
+    /// Images of the cached row being drawn without a wait (`+HoldImages`), and whether a pass that could not start
+    /// waits for a GPU slot.
     var rowImagesDrawing: Set<ListLayoutKey> = []
-    var rowImageRetries = 0
+    var rowImagesAwaitSlot = false
     /// Draws row images without waiting for the GPU (nil: `ListSurface.renderRowsLater`): `done` on the main thread,
     /// false when the pass could not start. Tests put their own here to hold the images back.
     public var rowImageDrawer: ((_ id: String, _ displays: [ListRowDisplay],
@@ -476,7 +476,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     /// The held row's preview, while the finger is down: never waits for the GPU (`holdPreviewImage`). Until its image
-    /// is drawn it is clear and the list draws the row under it.
+    /// is drawn it shows the row as the screen has it (`liveRowView`), the list drawing the row under it.
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        configuration: UIContextMenuConfiguration,
                                        highlightPreviewForItemWithIdentifier identifier: any NSCopying)
@@ -510,7 +510,18 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         // a commit before its platter, and an opaque platter stood over the row for one refresh as the dismissal
         // ended (the pin clip at 68255119 and in the probe run 20261226T015133Z-57445: the slot empty for 23 ms after
         // the list had drawn the row).
-        if let image { fill(view, image: image, row: row) } else { view.backgroundColor = .clear }
+        if let image {
+            fill(view, image: image, row: row)
+        } else if let standIn = liveRowView(row) {
+            // Until the drawn image lands, the row as the screen shows it: the system's lift and scale move the row,
+            // never an empty view.
+            view.addSubview(standIn)
+            view.standIn = standIn
+            view.backgroundColor = .systemBackground
+        } else {
+            view.backgroundColor = .clear
+        }
+        surface.onTimed?(image != nil ? "preview drawn" : "preview waits", CACurrentMediaTime(), 0)
         let parameters = UIPreviewParameters()
         let highlight = row.row.flatMap { item in
             engine.presenter.highlight(.selection, for: item, size: row.frame.size, context: engine.context(for: item))

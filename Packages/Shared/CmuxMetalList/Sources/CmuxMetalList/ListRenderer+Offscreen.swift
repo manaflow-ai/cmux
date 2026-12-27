@@ -1,5 +1,6 @@
 // Offscreen frames that do not hold the calling thread: a held row's menu preview and drag image
 // (`ListSurface.renderRowsLater`, `MetalListView+HoldImages`).
+import Foundation
 import Metal
 import QuartzCore
 
@@ -34,11 +35,43 @@ extension ListRenderer {
         }
         #endif
         let semaphore = inFlight
+        let slotWaiter = slotWaiter
         commands.addCompletedHandler { buffer in
             done(buffer.status == .completed ? texture : nil)
             semaphore.signal()
+            slotWaiter.freed()
         }
         commands.commit()
         return true
+    }
+
+    /// Calls `body` once, on the completion thread of the next frame to free a GPU slot, or at once when one is free
+    /// now (it freed while this was being asked).
+    func whenSlotFrees(_ body: @escaping () -> Void) {
+        slotWaiter.wait(body)
+        if inFlight.wait(timeout: .now()) == .success {
+            inFlight.signal()
+            slotWaiter.freed()
+        }
+    }
+}
+
+/// One caller waiting for a GPU slot, told once from whichever thread frees one.
+final class ListSlotWaiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: (() -> Void)?
+
+    func wait(_ body: @escaping () -> Void) {
+        lock.lock()
+        waiting = body
+        lock.unlock()
+    }
+
+    func freed() {
+        lock.lock()
+        let body = waiting
+        waiting = nil
+        lock.unlock()
+        body?()
     }
 }
