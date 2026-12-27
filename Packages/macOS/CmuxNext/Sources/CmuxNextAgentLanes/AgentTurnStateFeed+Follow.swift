@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextAgentActivity
 public import CmuxNextBridge
 import Foundation
@@ -201,24 +202,59 @@ nonisolated extension AgentWatchPage {
 }
 
 extension AgentTurnStateFeed {
+    private nonisolated static let initializeLine = Data(
+        #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-turn-states","version":"1"},"clientCapabilities":{}}}"#.utf8
+    ) + Data([0x0A])
+
+    private nonisolated static let watchEnabledLine = Data(
+        #"{"jsonrpc":"2.0","id":2,"method":"_acpmux/watch","params":{"enabled":true}}"#.utf8
+    ) + Data([0x0A])
+
+    private nonisolated struct WatchFollowParams: Encodable {
+        let enabled: Bool
+        let afterSeq: UInt64
+        let listEpoch: String
+    }
+
+    private nonisolated struct WatchFollowRequest: Encodable {
+        let jsonrpc = "2.0"
+        let id = 2
+        let method = "_acpmux/watch"
+        let params: WatchFollowParams
+    }
+
     /// `initialize`, then `_acpmux/watch` (id 2) with `watch`'s params, then, unless the watch
     /// follows a cursor, the usage read (id 3, ``usageRequest(cursor:)``), one JSON object per line.
     /// A follow reads no list at all: the usage numbers held stand, and each chat's turn end brings
     /// its own.
     static func watchRequest(_ watch: [String: Any]) -> Data {
-        let initialize: [String: Any] = [
-            "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": ["protocolVersion": 1, "clientInfo": ["name": "cmux-next-turn-states", "version": "1"], "clientCapabilities": [:]],
-        ]
-        var payload = (try? JSONSerialization.data(withJSONObject: initialize)) ?? Data()
-        payload.append(0x0A)
-        payload += watchOnlyRequest(watch)
-        return watch["afterSeq"] == nil ? payload + usageRequest(cursor: nil) : payload
+        let watchLine = watchOnlyRequest(watch)
+        let usage = watch["afterSeq"] == nil ? usageRequest(cursor: nil) : Data()
+        var payload = Data()
+        payload.reserveCapacity(initializeLine.count + watchLine.count + usage.count)
+        payload.append(initializeLine)
+        payload.append(watchLine)
+        payload.append(usage)
+        return payload
     }
 
     /// `_acpmux/watch` alone (id 2) with `params`: the list read again, or followed, on an open
     /// connection.
     static func watchOnlyRequest(_ params: [String: Any]) -> Data {
+        if params.count == 1, params["enabled"] as? Bool == true {
+            return watchEnabledLine
+        }
+        if params.count == 3, let enabled = params["enabled"] as? Bool,
+           let afterSeq = params["afterSeq"] as? UInt64, let listEpoch = params["listEpoch"] as? String {
+            let request = WatchFollowRequest(params: WatchFollowParams(enabled: enabled, afterSeq: afterSeq, listEpoch: listEpoch))
+            var line = (try? JSONCoders.encode(request)) ?? Data()
+            line.append(0x0A)
+            return line
+        }
+        return Self.encodeDynamicWatch(params)
+    }
+
+    private nonisolated static func encodeDynamicWatch(_ params: [String: Any]) -> Data {
         let watch: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "_acpmux/watch", "params": params]
         var line = (try? JSONSerialization.data(withJSONObject: watch)) ?? Data()
         line.append(0x0A)
