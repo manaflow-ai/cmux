@@ -202,7 +202,18 @@ function MorphControl({
     // Escape inside the control closes the set and puts focus back on its control. It listens on the document while
     // the set is open, so the wrapper stays a plain element with no handlers of its own.
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !root.current?.contains(event.target as Node)) return;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape" ||
+        !root.current?.contains(event.target as Node)
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
