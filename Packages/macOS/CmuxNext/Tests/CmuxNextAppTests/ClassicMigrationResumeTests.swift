@@ -154,7 +154,7 @@ extension ClassicMigrationTests {
             let window = try #require(services.windows.active?.state.id)
             var notified = 0
             let agents = Task { @MainActor in
-                for await _ in ObservationStream({ store.workspaces.map(\.name) }) where onboarding.restoresClassic {
+                for await _ in ObservationStream({ store.workspaces.map(\.name) }) where onboarding.classicRestoreProgress.isRestoring {
                     for workspace in store.workspaces where Self.order.contains(workspace.name) {
                         notified += 1
                         services.notifications.moveToTop(workspace, finishedTurn: true)

@@ -21,6 +21,9 @@ public final class ClassicRestoreProgressCoordinator {
     private var progress: ClassicImportProgress?
     private var deferred: ClassicRestoreDisplay?
     public private(set) var waitingForWelcome: Bool
+    /// A run is making classic's workspaces. They keep classic's order and groups meanwhile: a resumed agent that
+    /// notified before its workspace was in its group moved it to the top, out of that group.
+    public private(set) var isRestoring = false
 
     public init(
         waitingForWelcome: Bool = false,
@@ -34,6 +37,13 @@ public final class ClassicRestoreProgressCoordinator {
         self.showPanel = showPanel
         self.updatePanel = updatePanel
         self.dismissPanel = dismissPanel
+    }
+
+    /// Runs `work`, which makes classic's workspaces, with ``isRestoring`` on. Runs never overlap (`migrateClassic`).
+    public func restoring<Result>(_ work: @MainActor () async throws -> Result) async rethrows -> Result {
+        isRestoring = true
+        defer { isRestoring = false }
+        return try await work()
     }
 
     public func publish(_ update: ClassicImportProgress) {

@@ -87,7 +87,6 @@ final class OnboardingService {
     var importClassicSettings: (@MainActor () async throws -> Void)?
     /// The migration run in flight or last finished: a new run waits for it.
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
-    var restoresClassic = false // a run is making classic's workspaces: they keep classic's order and groups, whatever their agents say meanwhile
     private var classicRestoreProgressHandle: ClassicRestoreProgressHandle?
     lazy var classicRestoreProgress = ClassicRestoreProgressCoordinator(
         waitingForWelcome: services.environment.noActivate || (services.environment.relaunchBehind != nil && services.environment.showsClassicWelcome),
