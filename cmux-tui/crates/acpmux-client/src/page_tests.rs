@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 #[test]
 fn constants_hold_the_page_contract() {
@@ -63,7 +64,7 @@ fn a_driver_opens_more_than_sixteen_sids() {
 #[test]
 fn wrong_taken_does_not_release_batch() {
     let mut driver = ListDriver::new();
-    driver.held = Some(HeldBatch { number: 4, changes: Vec::new() });
+    driver.held = Some(HeldBatch { number: 4, credits: Vec::new() });
     assert!(driver.taken(3).is_err());
     assert!(driver.held.is_some());
     assert!(driver.taken(4).is_ok());
@@ -257,12 +258,8 @@ fn deferred_events_cross_batch_without_reprojection() {
     };
     for chat_id in ["a", "b"] {
         driver.deferred.push_back(DeferredChange {
-            change: QueuedChange {
-                change: Change::Whole { sid: "s".into(), cursor: crate::wire::Cursor(1) },
-                sid: Some("s".into()),
-                bytes: 0,
-                charge: false,
-            },
+            credit: ChangeCredit { sid: Some("s".into()), bytes: 0, charge: false },
+            sid: Some("s".into()),
             event: row(chat_id),
         });
     }
@@ -340,4 +337,55 @@ fn older_head_stops_at_two_hundred_rows() {
         }),
         Err(DriverError::Limit("list.limit"))
     );
+}
+
+#[test]
+fn list_batch_json_and_full_head_eviction_preserve_semantics() -> Result<(), String> {
+    let batch = ListBatch {
+        number: 9,
+        events: vec![ListEvent::Origin {
+            sid: "s".into(),
+            origin: "peer".into(),
+            state: "stale".into(),
+        }],
+    };
+    let encoded = batch.json().map_err(|err| err.to_string())?;
+    let parsed: Value = serde_json::from_slice(&encoded).map_err(|err| err.to_string())?;
+    assert_eq!(
+        parsed,
+        json!({"batch": 9, "changes": [{"kind": "origin", "sid": "s", "origin": "peer", "state": "stale"}]})
+    );
+
+    let mut driver = ListDriver::new();
+    driver.slots.insert("s".into(), "all".into());
+    let mut head_rows = Vec::with_capacity(MAX_ROWS);
+    for i in 0..MAX_ROWS {
+        let key = RowRef { origin: "local".into(), chat_id: format!("c{i:03}") };
+        let val = json!({"chatId": key.chat_id, "origin": "local", "updatedMs": (i as u64) + 10});
+        driver.row_values.insert(key.clone(), val);
+        driver.members.entry("s".into()).or_default().insert(key.clone());
+        head_rows.push(key);
+    }
+    driver.heads.insert(
+        "s".into(),
+        Head { slot: "all".into(), before_key: None, edition: 1, rows: head_rows, stopped: true },
+    );
+
+    let older = json!({"chatId": "old", "origin": "local", "updatedMs": 5});
+    assert!(driver.row_change("s".into(), 1, older, false).is_none());
+    assert_eq!(driver.heads.get("s").map(|head| head.rows.len()), Some(MAX_ROWS));
+
+    let newer = json!({"chatId": "new", "origin": "local", "updatedMs": 999});
+    let event = driver
+        .row_change("s".into(), 2, newer, false)
+        .ok_or_else(|| "expected eviction event".to_owned())?;
+    match event {
+        ListEvent::Rows { upserts, remove, .. } => {
+            assert_eq!(upserts.len(), 1);
+            assert_eq!(remove, vec![RowRef { origin: "local".into(), chat_id: "c000".into() }]);
+        }
+        other => return Err(format!("unexpected event: {other:?}")),
+    }
+    assert_eq!(driver.heads.get("s").map(|head| head.rows.len()), Some(MAX_ROWS));
+    Ok(())
 }

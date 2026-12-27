@@ -265,9 +265,14 @@ public final class TitlebarBandButton: ClickableButton {
         }
         guard menuProvider != nil, longPressOpensMenu, let window else { return super.mouseDown(with: event) }
         let deadline = Date().addingTimeInterval(NSEvent.doubleClickInterval)
+        var inside = bounds.contains(convert(event.locationInWindow, from: nil))
         while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: deadline, inMode: .eventTracking, dequeue: true) {
-            if next.type == .leftMouseUp { sendAction(action, to: target); return }
+            inside = bounds.contains(convert(next.locationInWindow, from: nil))
+            if next.type == .leftMouseUp {
+                if inside { sendAction(action, to: target) }
+                return
+            }
         }
-        if let menu = menuProvider?() { showMenu { presentMenu(menu, self) } }
+        if inside, let menu = menuProvider?() { showMenu { presentMenu(menu, self) } }
     }
 }
