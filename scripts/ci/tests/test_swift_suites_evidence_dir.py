@@ -431,6 +431,63 @@ class TargetedSuiteBuildTests(unittest.TestCase):
             self.assertIn("swift test list ", calls2)
             self.assertIn("--test-product TargetATests", calls2)
 
+    def test_web_bundles_overlaps_with_resolve_and_propagates_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = pathlib.Path(temp_dir)
+            pkg = temp / "Packages/macOS/CmuxNext"
+            pkg.mkdir(parents=True)
+            (pkg / "Package.swift").write_text("// swift-tools-version: 6.2\n", encoding="utf-8")
+            marker = temp / "resolve-started"
+            wb_done = temp / "wb-saw-resolve"
+            wb_script = temp / "ensure-web-bundles.sh"
+            wb_script.write_text(
+                "#!/bin/bash\n"
+                "echo web-bundles-ran\n"
+                "if [ \"${WB_FAIL:-0}\" = 1 ]; then echo web-bundles-boom >&2; exit 42; fi\n"
+                f"for _ in $(seq 1 50); do [ -f '{marker}' ] && {{ touch '{wb_done}'; break; }}; sleep 0.05; done\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            wb_script.chmod(0o755)
+            stub_dir = temp / "bin"
+            stub_dir.mkdir()
+            swift = stub_dir / "swift"
+            swift.write_text(
+                "#!/bin/bash\n"
+                f"if [ \"$1\" = package ] && [ \"$2\" = resolve ]; then touch '{marker}'; sleep 0.2; exit 0; fi\n"
+                "if [ \"$1\" = --version ]; then echo 'Swift 6.2'; exit 0; fi\n"
+                "if [ \"$1\" = test ] && [ \"$2\" = list ]; then echo 'Pkg.Suite/testOne'; exit 0; fi\n"
+                "if [ \"$1\" = test ]; then echo 'Test run with 1 test in 1 suite passed after 0.01 seconds.'; exit 0; fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            swift.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{stub_dir}:{os.environ.get('PATH', '')}",
+                "CMUX_SWIFT_TEST_DIRECT": "0",
+                "CMUX_SWIFT_SUITE_TARGETED_BUILD": "0",
+                "CMUX_NEXT_SKIP_TUI_TREE": "1",
+                "CMUX_ENSURE_WEB_BUNDLES": str(wb_script),
+                "CMUX_SWIFTPM_PREFETCH_OFF": "1",
+            }
+            # 1) Overlap proof: ensure-web-bundles.sh observes swift package resolve running concurrently.
+            ok = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout)
+            self.assertTrue(wb_done.exists(), f"web-bundles did not overlap with swift package resolve:\n{ok.stdout}")
+            self.assertIn("web-bundles-ran", ok.stdout)
+            self.assertIn("ci-phase web-bundles", ok.stdout)
+            # 2) Failure propagation: non-zero ensure-web-bundles.sh exits with exact status before swift test runs.
+            bad = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env={**env, "WB_FAIL": "1"}, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(bad.returncode, 42, bad.stdout)
+            self.assertIn("web-bundles-boom", bad.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

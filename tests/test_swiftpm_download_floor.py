@@ -79,6 +79,29 @@ class ACrawlingRouteFallsBack(unittest.TestCase):
             self.assertEqual(fronts({}), ["http://127.0.0.1:18430"])
         self.assertEqual(fronts({"CMUX_CI_EGRESS_FRONT": "off"}), [])
 
+
+    def test_a_crawling_release_proxy_uses_the_throughput_floor_and_falls_back_to_github(self) -> None:
+        seen = []
+
+        def run(args, **kwargs):
+            limit = args[args.index("--speed-limit") + 1] if "--speed-limit" in args else None
+            retry = args[args.index("--retry") + 1] if "--retry" in args else None
+            seen.append((args[-1], limit, retry))
+            raise PREFETCH.subprocess.CalledProcessError(28, args)
+
+        fetched = []
+        PREFETCH.curl_download(
+            URL,
+            Path("/nonexistent"),
+            environ={"CMUX_CI_GITHUB_RELEASE_PROXY": "http://127.0.0.1:18765/v1/release-proxy"},
+            run=run,
+            fetch=lambda u, d, e, r, dl: fetched.append(u),
+        )
+        self.assertEqual(len(seen), 1)
+        self.assertGreaterEqual(int(seen[0][1]), 1 << 20)  # 1 MB/s floor, not 4 KB/s stall
+        self.assertEqual(seen[0][2], "1")
+        self.assertEqual(fetched, [URL])
+
     @unittest.skipUnless((ROOT / "Packages/macOS/CmuxNext/app-ffi-pin.json").is_file(), "cmux's tree only")
     def test_the_app_ffi_archive_takes_the_release_proxy_route(self) -> None:
         seen = []

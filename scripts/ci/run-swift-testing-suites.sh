@@ -290,10 +290,24 @@ phase_table() {
 }
 # The cmux-next web bundles are build output (cx-vn5) that the package reads at
 # test time: without them AgentPaneView.init returns nil and the pane suites crash.
+# Overlap web-bundles (6-44 s) with swiftpm_binary_module_guard (prefetch + resolve)
+# and targeted-build target discovery: ensure-web-bundles.sh writes only under
+# Sources/.../Resources and cloud-ts/out, never touching Package.swift, .build/, or
+# the SwiftPM artifact cache, and is joined right before swift build starts.
+web_bundles_job=""
+web_bundles_log="$evidence_dir/web-bundles.log"
+web_bundles_status_file="$evidence_dir/web-bundles.status"
+web_bundles_seconds_file="$evidence_dir/web-bundles.seconds"
 case "$(cd "$package_path" && pwd -P)" in
   */Packages/macOS/CmuxNext)
-    phase web-bundles
-    (cd "$script_dir/../.." && "${CMUX_ENSURE_WEB_BUNDLES:-scripts/ci/ensure-web-bundles.sh}")
+    (
+      wb_started=$SECONDS
+      wb_status=0
+      (cd "$script_dir/../.." && "${CMUX_ENSURE_WEB_BUNDLES:-scripts/ci/ensure-web-bundles.sh}")         < /dev/null > "$web_bundles_log" 2>&1 || wb_status=$?
+      printf "%s\n" "$wb_status" > "$web_bundles_status_file"
+      printf "%s\n" "$((SECONDS - wb_started))" > "$web_bundles_seconds_file"
+    ) &
+    web_bundles_job=$!
     # The live-daemon suites find this tree's hosted cmux-tui through
     # `pin-cmux-tui.sh path` (about 60 git processes, 7-10 s) and fetch a
     # missing build (20-50 s for an unpublished tree), once in every suite
@@ -376,6 +390,20 @@ if [ "${#only_suites[@]}" -gt 0 ] \
         targeted_build=1
       fi
     fi
+  fi
+fi
+
+if [ -n "$web_bundles_job" ]; then
+  wb_wait_started=$SECONDS
+  wait "$web_bundles_job" || true
+  wb_wait_elapsed=$((SECONDS - wb_wait_started))
+  wb_total_elapsed="$(cat "$web_bundles_seconds_file" 2>/dev/null || echo "$wb_wait_elapsed")"
+  wb_status="$(cat "$web_bundles_status_file" 2>/dev/null || echo 1)"
+  [ ! -f "$web_bundles_log" ] || cat "$web_bundles_log"
+  echo "ci-phase web-bundles ${wb_total_elapsed}s (wait ${wb_wait_elapsed}s)"
+  phase_rows+=("$(printf '%-14s %5ss' "web-bundles" "$wb_wait_elapsed")")
+  if [ "$wb_status" -ne 0 ]; then
+    exit "$wb_status"
   fi
 fi
 

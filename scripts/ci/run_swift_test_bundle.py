@@ -193,35 +193,39 @@ def _list_bundle_workers(bundle_count: int) -> int:
     return max(1, min(bundle_count, cap, 8))
 
 
-def _list_one_bundle(
+def _list_bundle_xctest(
     idx: int,
     bundle: Path,
-    args: argparse.Namespace,
+    xctest_helper: str,
     env: dict[str, str],
     tmp: str,
-) -> tuple[int, list[str], list[str], int, str]:
-    binary = bundle / "Contents" / "MacOS" / bundle.stem
-    if not binary.is_file():
-        return idx, [], [], 1, f"error: test bundle binary not found: {binary}\n"
+) -> tuple[int, str, list[str], int, str]:
+    json_out = Path(tmp) / f"xctest-{idx}.json"
+    xc = subprocess.run(
+        [xctest_helper, str(bundle), str(json_out)],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if xc.returncode != 0:
+        return idx, "xctest", [], xc.returncode, (xc.stdout or "") + (xc.stderr or "")
     xc_cases: list[str] = []
-    st_cases: list[str] = []
-    if args.xctest_helper:
-        json_out = Path(tmp) / f"xctest-{idx}.json"
-        xc = subprocess.run(
-            [args.xctest_helper, str(bundle), str(json_out)],
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if xc.returncode != 0:
-            return idx, [], [], xc.returncode, (xc.stdout or "") + (xc.stderr or "")
-        if json_out.is_file():
-            _collect_xctest_cases(json.loads(json_out.read_text(encoding="utf-8")), xc_cases)
+    if json_out.is_file():
+        _collect_xctest_cases(json.loads(json_out.read_text(encoding="utf-8")), xc_cases)
+    return idx, "xctest", xc_cases, 0, ""
+
+
+def _list_bundle_swift_testing(
+    idx: int,
+    binary: Path,
+    helper: str,
+    env: dict[str, str],
+) -> tuple[int, str, list[str], int, str]:
     st = subprocess.run(
         [
-            args.helper,
+            helper,
             "--test-bundle-path",
             str(binary),
             "--list-tests",
@@ -237,39 +241,67 @@ def _list_one_bundle(
     )
     # Swift Testing exits 69 (EX_UNAVAILABLE) when a bundle holds only XCTest cases.
     if st.returncode == 0:
-        st_cases.extend(line.strip() for line in st.stdout.splitlines() if line.strip())
-    elif st.returncode != 69:
-        return idx, [], [], st.returncode, (st.stdout or "") + (st.stderr or "")
-    return idx, xc_cases, st_cases, 0, ""
+        st_cases = [line.strip() for line in st.stdout.splitlines() if line.strip()]
+        return idx, "swift-testing", st_cases, 0, ""
+    if st.returncode == 69:
+        return idx, "swift-testing", [], 0, ""
+    return idx, "swift-testing", [], st.returncode, (st.stdout or "") + (st.stderr or "")
 
 
 def list_bundles(args: argparse.Namespace) -> int:
     """Discover XCTest and Swift Testing cases in the built --bundle(s) without loading unbuilt targets."""
     bundles = [Path(path) for path in args.bundle]
+    binaries: list[Path] = []
     for bundle in bundles:
         if not bundle.is_dir():
             print(f"error: built .xctest bundle not found: {bundle}", file=sys.stderr, flush=True)
             return 1
+        binary = bundle / "Contents" / "MacOS" / bundle.stem
+        if not binary.is_file():
+            print(f"error: test bundle binary not found: {binary}", file=sys.stderr, flush=True)
+            return 1
+        binaries.append(binary)
     env = phase_environment(args, xctest=False, include_checker=False)
     xctest_cases: list[str] = []
     swift_cases: list[str] = []
-    workers = _list_bundle_workers(len(bundles))
+    # Run xctest-helper and swiftpm-testing-helper concurrently across all bundles
+    # (capped by CMUX_CI_CPU_BUDGET / 8) so even 1-2 bundle runs overlap both dyld loads.
+    task_count = len(bundles) * (2 if args.xctest_helper else 1)
+    workers = _list_bundle_workers(task_count)
     with tempfile.TemporaryDirectory(prefix="swift-bundle-list-") as tmp:
         if workers == 1:
-            results = [_list_one_bundle(idx, bundle, args, env, tmp) for idx, bundle in enumerate(bundles)]
+            results = []
+            for idx, (bundle, binary) in enumerate(zip(bundles, binaries)):
+                if args.xctest_helper:
+                    results.append(_list_bundle_xctest(idx, bundle, args.xctest_helper, env, tmp))
+                results.append(_list_bundle_swift_testing(idx, binary, args.helper, env))
         else:
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [pool.submit(_list_one_bundle, idx, bundle, args, env, tmp) for idx, bundle in enumerate(bundles)]
+                futures = []
+                for idx, (bundle, binary) in enumerate(zip(bundles, binaries)):
+                    if args.xctest_helper:
+                        futures.append(pool.submit(_list_bundle_xctest, idx, bundle, args.xctest_helper, env, tmp))
+                    futures.append(pool.submit(_list_bundle_swift_testing, idx, binary, args.helper, env))
                 results = [fut.result() for fut in futures]
-    results.sort(key=lambda item: item[0])
-    for _, xc_cases, st_cases, rc, err_text in results:
-        if rc != 0:
-            if err_text:
-                sys.stderr.write(err_text)
-                sys.stderr.flush()
-            return rc
-        xctest_cases.extend(xc_cases)
-        swift_cases.extend(st_cases)
+    # Report errors deterministically in bundle order (xctest before swift-testing per bundle).
+    by_bundle: dict[int, dict[str, tuple[list[str], int, str]]] = {i: {} for i in range(len(bundles))}
+    for idx, kind, cases, rc, err_text in results:
+        by_bundle[idx][kind] = (cases, rc, err_text)
+    for idx in range(len(bundles)):
+        for kind in ("xctest", "swift-testing"):
+            entry = by_bundle[idx].get(kind)
+            if entry is None:
+                continue
+            cases, rc, err_text = entry
+            if rc != 0:
+                if err_text:
+                    sys.stderr.write(err_text)
+                    sys.stderr.flush()
+                return rc
+            if kind == "xctest":
+                xctest_cases.extend(cases)
+            else:
+                swift_cases.extend(cases)
     all_cases = xctest_cases + swift_cases
     if args.xctest_out:
         args.xctest_out.write_text(("\n".join(xctest_cases) + "\n") if xctest_cases else "", encoding="utf-8")

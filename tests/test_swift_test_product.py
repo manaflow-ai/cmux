@@ -480,6 +480,50 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue((bin_products / "Sparkle.framework/Versions/B/Sparkle").is_file())
+    def test_list_bundles_runs_xctest_and_swift_testing_helpers_concurrently(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bundle = root / "SingleTargetTests.xctest"
+            binary = bundle / "Contents" / "MacOS" / "SingleTargetTests"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.chmod(0o755)
+            xc_mark = root / "xc-started"
+            st_mark = root / "st-started"
+            overlap_mark = root / "overlapped"
+            xc_helper = root / "xctest-helper"
+            xc_helper.write_text(
+                "#!/bin/bash\n"
+                f"touch '{xc_mark}'\n"
+                f"for _ in $(seq 1 40); do [ -f '{st_mark}' ] && {{ touch '{overlap_mark}'; break; }}; sleep 0.05; done\n"
+                "printf '{\"name\":\"SingleTargetTests.XCSuite\",\"tests\":[{\"name\":\"testXC\"}]}\n' > \"$2\"\n",
+                encoding="utf-8",
+            )
+            xc_helper.chmod(0o755)
+            st_helper = root / "testing-helper"
+            st_helper.write_text(
+                "#!/bin/bash\n"
+                f"touch '{st_mark}'\n"
+                f"for _ in $(seq 1 40); do [ -f '{xc_mark}' ] && {{ touch '{overlap_mark}'; break; }}; sleep 0.05; done\n"
+                "echo SingleTargetTests.STSuite/testST\n",
+                encoding="utf-8",
+            )
+            st_helper.chmod(0o755)
+            out_file = root / "all.txt"
+            xc_file = root / "xc.txt"
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/run_swift_test_bundle.py"), "--list",
+                 "--bundle", str(bundle), "--xctest-helper", str(xc_helper), "--helper", str(st_helper),
+                 "--platform", str(root / "MacOSX.platform"), "--out", str(out_file), "--xctest-out", str(xc_file)],
+                env={**os.environ, "CMUX_CI_CPU_BUDGET": "4"},
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue(overlap_mark.exists(), "xctest-helper and swiftpm-testing-helper did not run concurrently")
+            self.assertEqual(xc_file.read_text(encoding="utf-8").splitlines(), ["SingleTargetTests.XCSuite/testXC"])
+            self.assertEqual(out_file.read_text(encoding="utf-8").splitlines(),
+                             ["SingleTargetTests.XCSuite/testXC", "SingleTargetTests.STSuite/testST"])
+
 
 if __name__ == "__main__":
     unittest.main()

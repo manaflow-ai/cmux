@@ -706,9 +706,11 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
         proxied = release_proxy_url(url, environ)
         if proxied:
             try:
-                # Two retries, not four: GitHub is the fallback.
-                proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg
-                              for i, arg in enumerate(CURL_ARGS)]
+                # Use the throughput floor (1 MB/s) and a single retry for the optional release proxy:
+                # GitHub is the immediate fallback, so a slow or truncated proxy transfer must not burn
+                # 60-120 s at the 4 KB/s stall floor before failing over.
+                proxy_args = ["1" if i > 0 and FLOOR_CURL_ARGS[i - 1] == "--retry" else arg
+                              for i, arg in enumerate(FLOOR_CURL_ARGS)]
                 args, timeout = bounded_try(proxy_args + ["--output", str(destination), proxied], deadline)
                 run(args, check=True, timeout=timeout)
                 return
