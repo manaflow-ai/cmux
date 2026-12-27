@@ -820,6 +820,18 @@ impl Supervisor {
     /// the running ones, and each `always` server that crashed and waits for
     /// its restart (`schedule_server_restart_locked`; it starts again with
     /// no request).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_mirror<R>(&self, f: impl FnOnce(&mut Mirror) -> R) -> R {
+        let mut inner = self.inner.lock().recover_poison();
+        f(&mut inner.mirror)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_catalog<R>(&self, f: impl FnOnce(&Catalog) -> R) -> R {
+        let inner = self.inner.lock().recover_poison();
+        f(&inner.catalog)
+    }
+
     pub fn kept_servers(&self) -> usize {
         Self::kept_servers_locked(&self.inner.lock().recover_poison())
     }

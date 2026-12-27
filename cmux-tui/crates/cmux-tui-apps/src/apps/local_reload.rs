@@ -39,7 +39,7 @@ use super::mirror::{self, Op, Source};
 use super::supervisor::{ApiError, Out, Supervisor};
 
 /// Fingerprints of the local packages (`fingerprint`), by app id.
-type Prints = HashMap<String, u64>;
+pub type Prints = HashMap<String, u64>;
 
 /// What one pass applied: the apps reloaded, the saves refused (the last
 /// good script keeps running) with their init error, the apps removed.
@@ -227,7 +227,7 @@ impl Supervisor {
 
     /// Reads the catalog again and applies what changed in local apps since
     /// `prints`; returns the new fingerprints.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn reload_local_apps(&self, prints: &Prints) -> Prints {
         self.pass(prints, &Scope::All, catalog::load_reusing).0
     }

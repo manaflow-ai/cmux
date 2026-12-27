@@ -99,7 +99,7 @@ impl InputSignal {
 
 impl InputSignal {
     /// Whether a key counts now.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_armed(&self) -> bool {
         self.shared.armed.load(Ordering::Relaxed)
     }
