@@ -79,12 +79,19 @@ const DISMISSED_KEY = "cmux.cloud.retention.dismissed";
 /** At most this many dismissals are remembered (oldest dropped): each names one notice of one machine. */
 const DISMISSED_MAX = 200;
 
+const dismissedCache = new WeakMap<object, { raw: string | null; list: readonly string[] }>();
+
 /** The notices dismissed in this browser profile. Storage can be absent or refuse: then none. */
 export function readDismissed(storage: Pick<Storage, "getItem"> | undefined = safeStorage()): Set<string> {
+  if (!storage) return new Set();
   try {
-    const raw = storage?.getItem(DISMISSED_KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : []);
+    const raw = storage.getItem(DISMISSED_KEY);
+    const cached = dismissedCache.get(storage);
+    if (cached && cached.raw === raw) return new Set(cached.list);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    dismissedCache.set(storage, { raw, list });
+    return new Set(list);
   } catch {
     return new Set();
   }
@@ -94,8 +101,12 @@ export function writeDismissed(
   dismissed: ReadonlySet<string>,
   storage: (Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>) | undefined = safeStorage(),
 ): void {
+  if (!storage) return;
   try {
-    writeStorageIfChanged(storage, DISMISSED_KEY, JSON.stringify([...dismissed].slice(-DISMISSED_MAX)));
+    const list = [...dismissed].slice(-DISMISSED_MAX);
+    const raw = JSON.stringify(list);
+    writeStorageIfChanged(storage, DISMISSED_KEY, raw);
+    dismissedCache.set(storage, { raw, list });
   } catch {
     // A private window or a full store: the notice shows again next time, nothing else changes.
   }
