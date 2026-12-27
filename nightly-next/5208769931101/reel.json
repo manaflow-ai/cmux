@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "build": "5208769931101",
+  "notes": "notes/5208769931101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89961,
+      "title": "perf(bundle): drop 25 dead unreferenced chunk CSS outputs from agent-pane bundle (-325 KiB logical / -372 KiB APFS)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89961/hv-6e62a498bab6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89994,
+      "title": "perf(cmux-relay-snapshot): streaming ECDSA digest, in-place AEAD, stack hex/AAD/salt, O(1) catch_up, amortized delta::apply, and 26->0 panic-ratchet",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89989,
+      "title": "fix(webviews): fix new project IME, stash Escape/stop reset, changelog GoBack retries/guards, sign-in copy reset, and share step races",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89989/hv-a62bfdbc46a7-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89978,
+      "title": "perf(webviews): wave 44 — memoize hot localStorage stores, cache matchMedia queries, consolidate storage listener",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89991,
+      "title": "perf(webviews): drop JSON.stringify in turnRenderCache/subagents/presetApproval, cap reply drafts, memoize recentWallpapers, and mark resize listeners passive",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89991/hv-04a32c7918cc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90002,
+      "title": "perf(webviews): cache stackWheel scroller lookup, route remaining motion tokens through motionTokens, and memoize CloudSectionCards storage",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89997,
+      "title": "perf(acpmux): drop cold peer OnDisk row mirrors and bound ControlBus retention",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89972,
+      "title": "perf(cmux-next): fast-route daemon events/streams, off-main browser icons, MenuBarIconCache, and zero-Foundation HexEncoding",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89972/hv-01c9f0a0469d-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89932,
+      "title": "fix(macos): honor Control-click context menus and cancel divider/Chief drags on Escape or focus loss",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89962,
+      "title": "fix(acpmux): detach failed cold-start child and recover stale -32002 sessions",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
