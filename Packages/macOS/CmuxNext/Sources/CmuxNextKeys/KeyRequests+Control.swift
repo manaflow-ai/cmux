@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 

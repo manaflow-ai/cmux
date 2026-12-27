@@ -2,6 +2,7 @@
 // An open draws the body at full height and fades its ink in over the micro step (120 ms). A close fades the ink out over the exit lead (exitLead.ts, 40 ms) while keeping height, then removes the body in one frame.
 // Only opacity moves, so VirtualTranscript's observer places rows once before paint, not every frame. The chevron turns on the fold's token (conversation.css `.cv-rotor`).
 // Reduce Motion, host animation switches (`data-agent-motion="off"`, `data-cmux-motion` off or reduced, a 0 ms token) and pages without Web Animations skip the fade.
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
@@ -47,15 +48,14 @@ export function foldLook(node: Element): FoldLook {
 export const foldMotion = {
   /// The fold's duration on `node`, in ms.
   duration: (node: Element): number => {
-    const style = styleOf(node);
     // A host move duration of 0 (Reduce Motion, animation off) folds at once.
-    if (cssTimeMs(style?.getPropertyValue("--agent-motion-move") ?? "") === 0) return 0;
-    const ms = cssTimeMs(style?.getPropertyValue(FOLD_DURATION_VAR) ?? "") ?? FOLD_FALLBACK_MS;
+    if (cssTimeMs(motionToken(node, "--agent-motion-move")) === 0) return 0;
+    const ms = cssTimeMs(motionToken(node, FOLD_DURATION_VAR)) ?? FOLD_FALLBACK_MS;
     const look = foldLook(node);
     return look === "jump" ? 0 : look === "quick" ? Math.min(ms, MOTION_MS.quick) : ms;
   },
   /// The settle curve (`--cv-fold-ease`), or its generated copy.
-  easing: (node: Element): string => styleOf(node)?.getPropertyValue(FOLD_EASE_VAR).trim() || MOTION_SETTLE,
+  easing: (node: Element): string => motionToken(node, FOLD_EASE_VAR) || MOTION_SETTLE,
   reducedMotion: (): boolean =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true,
 };

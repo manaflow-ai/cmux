@@ -6,6 +6,7 @@
 // The native twin is AppSceneDateText (Packages/macOS/CmuxNext/.../NativeRender).
 import { useSyncExternalStore } from "react";
 import { intl } from "../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 export type SceneDateStyle = "time" | "timer" | "relative" | "date" | "offset";
 const STYLES = new Set<string>(["time", "timer", "relative", "date", "offset"]);
@@ -102,9 +103,9 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 let now = Date.now();
 let timer: ReturnType<typeof setTimeout> | undefined;
-let watchingVisibility = false;
+let stopVisibility: (() => void) | undefined;
 
-const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const hidden = () => isPageHidden();
 
 function schedule() {
   if (timer !== undefined) clearTimeout(timer);
@@ -130,9 +131,8 @@ function onVisibility() {
 
 function subscribe(listener: Listener): () => void {
   listeners.add(listener);
-  if (!watchingVisibility && typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", onVisibility);
-    watchingVisibility = true;
+  if (!stopVisibility && typeof document !== "undefined") {
+    stopVisibility = onPageVisibilityChange(onVisibility);
   }
   if (listeners.size === 1) {
     now = Date.now();
@@ -143,9 +143,9 @@ function subscribe(listener: Listener): () => void {
     if (listeners.size) return;
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
-    if (watchingVisibility && typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", onVisibility);
-      watchingVisibility = false;
+    if (stopVisibility) {
+      stopVisibility();
+      stopVisibility = undefined;
     }
   };
 }

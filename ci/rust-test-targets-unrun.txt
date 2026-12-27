@@ -136,7 +136,6 @@ cmux-agent-pane-policy:ffi
 cmux-agent-pane-policy:it
 cmux-api-compat:rex_parity_bench
 cmux-api-compat:tolerant_readers
-cmux-app-host:fuzz
 cmux-automations:dst
 cmux-automations:it
 cmux-braid-path:quic_tcp_ttfb_bench
@@ -145,10 +144,7 @@ cmux-browser-host:cli
 cmux-build-identity:build_identity
 cmux-chat-index:degenerate_transcripts
 cmux-chief:corpus
-cmux-cloud-client:hand_written_routes
-cmux-cloud-client:web_redeem
 cmux-customize:it
-cmux-daemon-client:daemon_integration
 cmux-design-core:ffi
 cmux-design-core:it
 cmux-design-core:tokens
@@ -157,14 +153,11 @@ cmux-feed-core:feed_churn_stress
 cmux-files-host:host
 cmux-history:chat_search_fts_scale
 cmux-history:visits_search_scale
-cmux-holder:crash_injection
-cmux-holder:link_bench
 cmux-holder:session_ended
 cmux-hop-relay:it
 cmux-image-linear:compare
 cmux-imessage:reader
 cmux-kitty-media:throughput
-cmux-launch-image:publish_cost
 cmux-live-sync:live
 cmux-mobile-core:read_first_r1  # a bench, #[ignore]d
 cmux-mobile-workspaces-list:pinned_parity

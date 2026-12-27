@@ -406,6 +406,14 @@ import {
 import { permissionFromMessage } from "./direct/permissions";
 import { HIDDEN_SEALED_PAGES_MAX_BYTES, SealedPages, type SealedPageAsk } from "./direct/sealedPages";
 import { trimTurnRenderCacheForHidden } from "./conversation/turnRenderCache";
+import { trimWholeParsesForHidden } from "./conversation/incrementalMarkdown";
+import { trimReplyImageCacheForHidden } from "./chips/replyImageModel";
+import { trimTextLinksCacheForHidden } from "./chips/paths";
+import { trimReplyFoldersCacheForHidden } from "./chips/replyFolders";
+import { trimTurnCheckpointsForHidden } from "./changes/useTurnCheckpoints";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { ownQueue } from "./conversation/queuedMessages";
 import {
   queuedEntry,
@@ -1184,17 +1192,23 @@ function lastScrollAt(): number {
 
 /// Hidden pages' first-frame work (snapshot, prompt index); one visibility listener.
 const waitingForShow = new Set<() => void>();
+let stopWaitingForShow: (() => void) | undefined;
 function waitForShow(wait: () => void): void {
-  if (waitingForShow.size === 0) document.addEventListener("visibilitychange", drawShown);
+  if (waitingForShow.size === 0 && typeof document !== "undefined") {
+    stopWaitingForShow = onPageVisibilityChange(() => drawShown(), document);
+  }
   waitingForShow.add(wait);
 }
 function stopWaiting(wait: () => void): void {
-  if (waitingForShow.delete(wait) && waitingForShow.size === 0)
-    document.removeEventListener("visibilitychange", drawShown);
+  if (waitingForShow.delete(wait) && waitingForShow.size === 0) {
+    stopWaitingForShow?.();
+    stopWaitingForShow = undefined;
+  }
 }
 function drawShown(): void {
   if (!pageShown()) return;
-  document.removeEventListener("visibilitychange", drawShown);
+  stopWaitingForShow?.();
+  stopWaitingForShow = undefined;
   const due = [...waitingForShow];
   waitingForShow.clear();
   for (const wait of due) wait();
@@ -1272,7 +1286,7 @@ function afterPaint(run: () => void): () => void {
   let frame: number | undefined;
   let task: ReturnType<typeof setTimeout> | undefined;
   let done = false;
-  const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+  const hidden = () => !pageShown();
   const stop = () => {
     done = true;
     if (frame !== undefined) cancelAnimationFrame(frame);
@@ -2239,7 +2253,15 @@ export class AcpmuxDirectClient {
     this.onLost = onLost;
     this.selectedSessionId = host.sessionId;
     this.stopWantAll = onWantAllSessions(() => this.readAllSessions());
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.showChanged);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.showChanged);
+      const stopHiddenAttr = observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], this.showChanged);
+      this.stopVisibility = () => {
+        document.removeEventListener("visibilitychange", this.showChanged);
+        stopHiddenAttr();
+      };
+      if (!pageShown()) this.trimHiddenMemory();
+    }
     // Early: only listening pages hear scrolls.
     pageScrollQuiet();
     this.stopAttention = pageAttention()?.subscribe(this.attentionChanged);
@@ -5337,6 +5359,11 @@ export class AcpmuxDirectClient {
       this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
       trimTailCacheForHidden(this.selectedSessionId);
       trimTurnRenderCacheForHidden();
+      trimWholeParsesForHidden();
+      trimReplyImageCacheForHidden();
+      trimTextLinksCacheForHidden();
+      trimReplyFoldersCacheForHidden();
+      trimTurnCheckpointsForHidden(this.selectedSessionId);
     }, AcpmuxDirectClient.HIDDEN_TRIM_DELAY_MS);
   }
 
@@ -5408,6 +5435,7 @@ export class AcpmuxDirectClient {
   };
 
   private stopAttention?: () => void;
+  private stopVisibility?: () => void;
   /// Reader away/back by hand (attention.ts): away leaves turn ends unread; back places "New since you looked".
   private attentionChanged = (): void => {
     const sessionId = this.selectedSessionId;
@@ -20169,7 +20197,8 @@ export class AcpmuxDirectClient {
   private stopPageListeners(): void {
     this.stopWantAll?.();
     this.stopWantAll = undefined;
-    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.showChanged);
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     this.scrollHold?.();
     this.scrollHold = undefined;
     this.scrollStorm.release();
@@ -20258,7 +20287,7 @@ function transcriptSeq(session: Session | undefined): number | undefined {
 }
 
 function pageShown(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
+  return typeof document === "undefined" || !isPageHidden(document);
 }
 
 /// Page shown and hand on it lately (attention.ts); acpmux's `visible`, else turn ends unread.

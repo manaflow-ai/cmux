@@ -115,20 +115,20 @@ export const HARNESS_TOOL_NAMES: Record<Harness, Record<string, CanonicalTool>> 
 };
 
 /// Every harness's names, case-blind. Two harnesses that share a name mean one tool by it.
-const BY_NAME = new Map<string, CanonicalTool>();
-/// Direct exact-case + lowercase lookup table so common names avoid trim/toLowerCase allocations.
-const BY_EXACT_NAME = new Map<string, CanonicalTool>();
+const LOWER_ENTRIES: Array<[string, CanonicalTool]> = [];
+const EXACT_ENTRIES: Array<[string, CanonicalTool]> = [];
 let MAX_NAME_LEN = 0;
-
 for (const names of Object.values(HARNESS_TOOL_NAMES)) {
   for (const [name, tool] of Object.entries(names)) {
     const lower = name.toLowerCase();
-    BY_NAME.set(lower, tool);
-    BY_EXACT_NAME.set(name, tool);
-    BY_EXACT_NAME.set(lower, tool);
+    LOWER_ENTRIES.push([lower, tool]);
+    EXACT_ENTRIES.push([name, tool], [lower, tool]);
     if (lower.length > MAX_NAME_LEN) MAX_NAME_LEN = lower.length;
   }
 }
+const BY_NAME: ReadonlyMap<string, CanonicalTool> = new Map(LOWER_ENTRIES);
+/// Direct exact-case + lowercase lookup table so common names avoid trim/toLowerCase allocations.
+const BY_EXACT_NAME: ReadonlyMap<string, CanonicalTool> = new Map(EXACT_ENTRIES);
 
 const WS_CHAR_RE = /\s/;
 

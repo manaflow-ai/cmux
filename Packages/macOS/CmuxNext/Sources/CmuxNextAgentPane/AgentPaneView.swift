@@ -3,7 +3,7 @@ import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDictation
-import CmuxNextErrorJournal
+import CmuxNextErrorCapture
 public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups

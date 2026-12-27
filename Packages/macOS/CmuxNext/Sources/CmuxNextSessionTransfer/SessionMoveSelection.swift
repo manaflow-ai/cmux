@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// The picker of Move Sessions from Another cmux Build… (cx-yxmkh) as data:

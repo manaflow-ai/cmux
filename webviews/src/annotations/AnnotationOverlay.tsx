@@ -348,7 +348,7 @@ function useSurfaceChanges(doc: Document, active: boolean, watched: () => Watche
         latest.current.measure();
       });
     };
-    view.addEventListener("resize", schedule);
+    view.addEventListener("resize", schedule, { passive: true });
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
       const seen = new Map<Element, () => void>();
@@ -508,7 +508,7 @@ function useSelectionCandidate<C extends OverlayCandidate>(
     doc.addEventListener("keyup", schedule);
     doc.addEventListener("dblclick", schedule);
     doc.addEventListener("selectionchange", schedule);
-    view.addEventListener("resize", schedule);
+    view.addEventListener("resize", schedule, { passive: true });
     return () => {
       if (frame) view.cancelAnimationFrame(frame);
       doc.removeEventListener("pointerdown", pointerDown, true);

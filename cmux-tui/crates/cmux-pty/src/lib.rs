@@ -45,7 +45,7 @@ mod env_tests;
 mod input_queue;
 #[cfg(all(feature = "pty", unix))]
 mod macos;
-#[cfg(test)]
+#[cfg(all(feature = "pty", test, target_os = "linux"))]
 #[path = "../../cmux-unix-socket/src/one_test.rs"]
 mod one_test;
 #[cfg(unix)]
@@ -278,8 +278,7 @@ impl PtyPair {
             anyhow::bail!("PTY command program must not be empty");
         }
         let Self { master, slave } = self;
-        let child = platform::spawn(&slave, command)?;
-        drop(slave);
+        let child = platform::spawn(slave, command)?;
         Ok(SpawnedPty { master, child })
     }
 }
@@ -326,7 +325,7 @@ mod platform {
     }
 
     pub(crate) fn spawn(
-        slave: &Slave,
+        slave: Slave,
         command: PtyCommand,
     ) -> anyhow::Result<Box<dyn Child + Send + Sync>> {
         let mut builder = CommandBuilder::new(command.program);

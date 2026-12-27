@@ -22,6 +22,7 @@
 // `prefers-reduced-motion` also still it in CSS, as they change.
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { cx } from "../cx";
+import { isPageHidden, onPageVisibilityChange } from "../visibleInterval";
 import { type MotionMode, motionMode } from "./motionMode";
 import "./motion.css";
 
@@ -51,7 +52,7 @@ export function DepthLayer({ look = "parallax", surface, className }: DepthLayer
     if (!element || look === "still") return;
     const doc = element.ownerDocument;
     const sync = () => {
-      if (doc.visibilityState === "hidden") {
+      if (isPageHidden(doc)) {
         element.dataset.paused = "";
         return;
       }
@@ -59,8 +60,7 @@ export function DepthLayer({ look = "parallax", surface, className }: DepthLayer
       setMode(motionMode(doc));
     };
     sync();
-    doc.addEventListener("visibilitychange", sync);
-    return () => doc.removeEventListener("visibilitychange", sync);
+    return onPageVisibilityChange(sync, doc);
   }, [look]);
 
   // Lean toward the pointer, on its events only. Coalesced to at most one rAF read+write per

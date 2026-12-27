@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextAccounts
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Testing
 

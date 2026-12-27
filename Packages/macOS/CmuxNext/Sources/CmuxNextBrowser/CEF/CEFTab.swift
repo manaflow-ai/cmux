@@ -616,7 +616,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     func browserDidClose(closesTab: Bool = true) {
         (browserID, sentBackgroundBrowser, sentBackgroundARGB, seeThroughSent) = (nil, nil, nil, false)
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
-        runtime.arriving.ended(id)
+        runtime.arriving.ended(id); runtime.ownChatRenderer.closed(ObjectIdentifier(self))
         paintAsk?.cancel()
         paintAsk = nil
         // Set before the relay ends: a cmux page reads it in its end (`CEFPageChromiumPage`).
@@ -726,7 +726,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func load(_ url: URL) {
         guard !isClosed else { return }
-        if firstRequestedURL == nil { firstRequestedURL = url }
+        if firstRequestedURL == nil { firstRequestedURL = url }; runtime.ownChatRenderer.navigated(ObjectIdentifier(self), url: url, browser: browserID)
         automaticDownloads.userGesture()
         refusesDownloadsUntilGesture = false
         guard browserID != nil || isCreationPending else {
@@ -833,7 +833,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         let shown = isShown
         let wasEmbedderActive = isEmbedderActive
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
-        if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }
+        if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL ?? loadAfterAttach, browser: browserID) }
         // Never activate a hidden page's window (see `attach`): a hidden page keeps the ask until it shows.
         let canTake = shown && pageWindowHostHasArea && !appearedThisTurn
         pendingFocus = focused && (!canTake || browserID == nil)
@@ -949,7 +949,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func close() {
         guard !isClosed else { return }
         isClosed = true
-        runtime.arriving.ended(id)
+        runtime.arriving.ended(id); runtime.ownChatRenderer.closed(ObjectIdentifier(self))
         agentRelay.resumeWaiters(false)
         agentFiles.withdraw()
         titleTimer.cancel()

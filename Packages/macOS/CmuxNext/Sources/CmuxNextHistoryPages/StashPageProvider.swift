@@ -1,6 +1,6 @@
 public import AppKit
 import CmuxNextDesign
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 
@@ -51,7 +51,7 @@ public final class StashPageProvider: PageProvider {
         }
     }
 
-    public func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
+    public func call(_ op: String, params: CmuxNextPageContract.JSONValue, context: PageCallContext) async throws -> CmuxNextPageContract.JSONValue {
         switch op {
         case "cmux.stash.restore":
             let id = try Self.stashID(params)
@@ -88,8 +88,8 @@ public final class StashPageProvider: PageProvider {
         spentGesture = event
     }
 
-    public func subscribe(_ stream: String, filter: CmuxNextSettings.JSONValue, context: PageCallContext,
-                   onEvent: @escaping @MainActor (CmuxNextSettings.JSONValue) -> Void) async throws -> PageSubscription {
+    public func subscribe(_ stream: String, filter: CmuxNextPageContract.JSONValue, context: PageCallContext,
+                   onEvent: @escaping @MainActor (CmuxNextPageContract.JSONValue) -> Void) async throws -> PageSubscription {
         try await relay.subscribe(stream, filter: filter, context: context, onEvent: onEvent)
     }
 
@@ -125,7 +125,7 @@ public final class StashPageProvider: PageProvider {
         do { try await op() } catch { throw PageError.unavailable(describeError(error)) }
     }
 
-    private static func stashID(_ params: CmuxNextSettings.JSONValue) throws -> String {
+    private static func stashID(_ params: CmuxNextPageContract.JSONValue) throws -> String {
         guard case .string(let id)? = params["stash"], !id.isEmpty else { throw PageError.invalidParams("stash is required") }
         return id
     }
@@ -133,7 +133,7 @@ public final class StashPageProvider: PageProvider {
     /// The members a restore or delete names. An absent `members` is every member; a present one
     /// must be a non-empty array of distinct non-empty ids. Anything else (null, a string, an
     /// empty or mixed array) is refused, never read as every member.
-    static func members(_ params: CmuxNextSettings.JSONValue) throws -> [String]? {
+    static func members(_ params: CmuxNextPageContract.JSONValue) throws -> [String]? {
         guard let value = params["members"] else { return nil }
         let refused = PageError.invalidParams("members must be a non-empty array of member ids")
         guard case .array(let items) = value, !items.isEmpty else { throw refused }
@@ -146,7 +146,7 @@ public final class StashPageProvider: PageProvider {
     }
 
     /// `new_workspace`: absent is false; present must be a boolean.
-    static func newWorkspace(_ params: CmuxNextSettings.JSONValue) throws -> Bool {
+    static func newWorkspace(_ params: CmuxNextPageContract.JSONValue) throws -> Bool {
         guard let value = params["new_workspace"] else { return false }
         guard case .bool(let flag) = value else { throw PageError.invalidParams("new_workspace must be a boolean") }
         return flag
