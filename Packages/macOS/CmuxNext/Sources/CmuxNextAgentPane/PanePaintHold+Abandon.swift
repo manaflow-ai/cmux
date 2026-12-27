@@ -39,7 +39,7 @@ extension PanePaintHold {
         }
         // Only retire `outgoing` when switching to a different tab; returning to `outgoing` keeps it live in place.
         if let heldOutgoing, heldOutgoing !== target {
-            (heldRelease ?? retireView)(heldOutgoing)
+            if let heldRelease { heldRelease(heldOutgoing) } else { retireView(heldOutgoing) }
             after.forEach { $0() }
         }
         CATransaction.commit()

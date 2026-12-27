@@ -159,7 +159,7 @@ struct AgentTabSwitchClearAndParkingTests {
         try #require(installed && cover.launchImageView != nil)
 
         var windowMoveSawCoverStillPresent = false
-        let token = NotificationCenter.default.addObserver(forName: browserChildWindowPagesNeedUpdateName, object: window, queue: nil) { _ in
+        let token = NotificationCenter.default.addObserver(forName: Notification.Name("CmuxBrowserChildWindowPagesNeedUpdate"), object: window, queue: nil) { _ in
             MainActor.assumeIsolated {
                 // Only record moves once the page is returning in place (`!oldest.holdsPageAway`).
                 if !oldest.holdsPageAway {
