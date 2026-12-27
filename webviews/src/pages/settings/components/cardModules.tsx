@@ -172,7 +172,8 @@ function BackdropsSlot({
   const router = useSettingsRouter();
   const search = useRouterState({ router, select: (state) => state.location.searchStr });
   const open = new URLSearchParams(search).get("open");
-  return <Backdrops key={JSON.stringify([workspace, open])} focus={focus} workspace={workspace} />;
+  const key = `${workspace === null ? "-" : `s${workspace.length}:${workspace}`}|${open === null ? "-" : `s${open.length}:${open}`}`;
+  return <Backdrops key={key} focus={focus} workspace={workspace} />;
 }
 
 /** Every card. */

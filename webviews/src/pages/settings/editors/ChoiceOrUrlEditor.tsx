@@ -28,9 +28,10 @@ export function ChoiceOrUrlEditor({ row, value, disabled, labelId }: EditorProps
   const [problem, setProblem] = useState<string | null>(null);
   // A new stored value (a Reset, a host update) ends the address being typed and the pick of the
   // address field that went with the old one.
-  const [seen, setSeen] = useState(JSON.stringify(value ?? null));
-  if (seen !== JSON.stringify(value ?? null)) {
-    setSeen(JSON.stringify(value ?? null));
+  const serialized = JSON.stringify(value ?? null);
+  const [seen, setSeen] = useState(serialized);
+  if (seen !== serialized) {
+    setSeen(serialized);
     setAddressPicked(false);
     setDraft(null);
     setProblem(null);

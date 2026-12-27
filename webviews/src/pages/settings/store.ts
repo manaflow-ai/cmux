@@ -1679,8 +1679,8 @@ export class SettingsStore {
   cardAccount(): string | null {
     const accounts = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
     if (!accounts) return null;
-    const team = accounts.teams?.options.find((option) => option.active)?.id ?? null;
-    return JSON.stringify([accounts.cmux.name ?? null, accounts.cmux.detail, team]);
+    const team = accounts.teams?.options.find((option) => option.active)?.id;
+    return `${accounts.cmux.name == null ? "-" : `s${accounts.cmux.name.length}:${accounts.cmux.name}`}|${accounts.cmux.detail == null ? "-" : `s${accounts.cmux.detail.length}:${accounts.cmux.detail}`}|${team == null ? "-" : `s${team.length}:${team}`}`;
   }
 
   /** The card's last host answer (`useCardMemory`), undefined before its first. An answer kept for

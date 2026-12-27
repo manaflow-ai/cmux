@@ -39,11 +39,12 @@ export function SlackAccountsCard() {
   // Remount for account/team changes so late replies cannot cross identities.
   const { scope, cmuxSignedOut } = useSettingsSelector(
     (state) => ({
-      scope: JSON.stringify([
-        state.accounts?.cmux.detail,
-        state.accounts?.cmux.statusKind,
-        state.accounts?.teams?.options.find((option) => option.active)?.id,
-      ]),
+      scope: (() => {
+        const d = state.accounts?.cmux.detail;
+        const s = state.accounts?.cmux.statusKind;
+        const t = state.accounts?.teams?.options.find((option) => option.active)?.id;
+        return `${d == null ? "-" : `s${d.length}:${d}`}|${s === undefined ? "-" : `s${s.length}:${s}`}|${t === undefined ? "-" : `s${t.length}:${t}`}`;
+      })(),
       cmuxSignedOut: state.accounts ? state.accounts.cmux.statusKind !== "success" : false,
     }),
     shallowEqual,
