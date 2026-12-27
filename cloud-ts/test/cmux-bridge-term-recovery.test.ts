@@ -146,11 +146,11 @@ test("two live shells print through a viewer outage: 2 MiB returns exactly once,
     for (const id of ["A", "B"]) writeFileSync(join(cwd, id + ".go"), "");
     await until("both bursts at Control", () => panes.every((p, i) => app.control.termOut(p.termId)?.[1] === starts[i]![1] + (2 << 20) + i));
     expect(panes.map((p) => p.text())).toEqual(before);
-    for (const [i, p] of panes.entries()) {
-      p.type("queued");
-      p.reconnect(110 + i);
-    }
-    await until("queued input", () => panes.every((p) => /:queued:\d+ \d+\n$/.test(p.text())));
+    // Queue both before either reconnects. Swapping destinations must be observable even if both run once.
+    a.type("queuedA");
+    b.type("queuedB");
+    for (const [i, p] of panes.entries()) p.reconnect(110 + i);
+    await until("queued input", () => panes.every((p) => /:queued[AB]:\d+ \d+\n$/.test(p.text())));
     for (const p of panes) p.type("size");
     await until("resized PTYs", () => panes.every((p) => /:size:\d+ \d+\n$/.test(p.text())));
     const burst = Buffer.alloc(2 << 20);
@@ -165,27 +165,31 @@ test("two live shells print through a viewer outage: 2 MiB returns exactly once,
       const output = p.text().slice(before[i]!.length);
       const expected = i ? "\x1b[H\x1b[2J" : burst.toString();
       expect(output.slice(0, expected.length) === expected).toBe(true);
-      expect(output.slice(expected.length)).toMatch(new RegExp(`^${id}:${pid}:queued:\\d+ \\d+\\n${id}:${pid}:size:40 ${110 + i}\\n$`));
+      expect(output.slice(expected.length)).toMatch(new RegExp(`^${id}:${pid}:queued${id}:\\d+ \\d+\\n${id}:${pid}:size:40 ${110 + i}\\n$`));
     }
 
     // Drop only A this time. B must remain usable, and A must get only its own new bytes.
+    const aEnd = a.text().length;
+    const bEnd = b.text().length;
     a.type("again");
     await until("A armed", () => a.text().endsWith("armed\n"));
     const cursor = app.control.termOut(a.termId)![1];
-    const aEnd = a.text().length;
-    const bEnd = b.text().length;
     await a.drop();
     writeFileSync(join(cwd, "again.go"), "");
     b.type("still-here");
     const reply = `A:${pids[0]}:again:40 110\n`;
-    await until("A buffered and B live", () => app.control.termOut(a.termId)?.[1] === cursor + reply.length && b.text().endsWith(":still-here:40 111\n"));
-    expect(a.text().length).toBe(aEnd);
-    expect(b.text().slice(bEnd)).toBe(`B:${pids[1]}:still-here:40 111\n`);
+    const aTail = "armed\n" + reply;
+    const bTail = `B:${pids[1]}:still-here:40 111\n`;
+    await until("A buffered and B live", () => app.control.termOut(a.termId)?.[1] === cursor + reply.length && b.text().length >= bEnd + bTail.length);
+    expect(a.text().slice(aEnd)).toBe("armed\n");
+    expect(b.text().slice(bEnd)).toBe(bTail);
     a.reconnect(110);
-    await until("A back", () => a.text().length >= aEnd + reply.length);
+    await until("A back", () => a.text().length >= aEnd + aTail.length);
     for (const p of panes) p.type("quit");
     await until("both exits", () => panes.every((p) => p.exits.length > 0));
-    expect(a.text().slice(aEnd)).toBe(reply);
+    expect(a.text().slice(aEnd)).toBe(aTail);
+    expect(b.text().slice(bEnd)).toBe(bTail);
+    expect(panes.map((p) => p.errors)).toEqual([[], []]);
     expect(panes.map((p) => p.exits)).toEqual([[7], [7]]);
     await until("both shells reaped", () => pids.every((pid) => !alive(pid)) && panes.every((p) => !app.control.termOwner(p.termId)));
   } finally {
