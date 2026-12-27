@@ -143,7 +143,6 @@ fn the_allowlist_is_what_the_page_sends() {
     sent.insert(constant(&read(&dir, "pickRule.ts"), "PICK_NEXT_METHOD"));
     sent.insert(constant(&direct, "MCP_RECONNECT_METHOD"));
     sent.insert(constant(&direct, "PROJECT_NEW_METHOD"));
-    sent.insert(constant(&read(&dir, "pickRule.ts"), "PICK_NEXT_METHOD"));
     // Auto's Where (autoWhereModel.ts `PLACE_CHAT_METHOD`, sent through direct.ts `placeChat`).
     sent.insert(constant(&read(&dir, "autoWhereModel.ts"), "PLACE_CHAT_METHOD"));
     // A chat's typing (multiplayer/presenceClient.ts) and a failed subagent's, sub-session's or
@@ -172,6 +171,11 @@ fn the_allowlist_is_what_the_page_sends() {
         "the page now sends _acpmux/move_targets: drop this line"
     );
     sent.insert("_acpmux/move_targets".to_owned());
+    // The relay ships before the page. Only pages without the host capability can
+    // omit the reserved method. A page that declares the capability must send it.
+    if !read(&dir, "direct/hostConfig.ts").contains("inferenceModeRelay") {
+        assert!(sent.insert("chat.inference.new".to_owned()), "unnegotiated inference start");
+    }
     // The action trace's status read and span upload (actionTrace.ts), a turn's frames
     // (liveFrames/turnFrames.ts `TURN_FRAMES_METHOD`, sent through direct.ts) and the request
     // checks direct.ts writes itself (`const method = "..."`, then its own frame).
@@ -371,10 +375,17 @@ fn the_page_sends_only_allowed_acpmux_meta() {
     let start = host
         .find("export function newSessionParams(")
         .expect("newSessionParams in direct/hostConfig.ts");
-    let builder = &host[start..];
-    let builder = &builder[..builder.find("\n}").unwrap()];
-    // The launcher resolves the actual local endpoint asynchronously. Include the metadata
-    // added after discovery, immediately before it sends the built session/new request.
+    let body = &host[start..];
+    let body = &body[..body.find("\n}").unwrap()];
+    let mut new = BTreeSet::new();
+    for (at, _) in body.match_indices("acpmux: {") {
+        new.extend(literal_keys(&dir, &host, braced(body, at + "acpmux: ".len())));
+    }
+    assert_eq!(new, policy().known_params["session/new"].acpmux, "session/new _meta.acpmux keys");
+
+    // The dedicated start spreads the ordinary start after excluding non-local
+    // destinations. Its one additional key must be on that request, never on
+    // the shared builder or another request in the same function.
     let launch = direct
         .split_once("private async newSession(")
         .expect("newSession in direct.ts")
@@ -382,20 +393,18 @@ fn the_page_sends_only_allowed_acpmux_meta() {
         .split_once("this.request(\"session/new\"")
         .expect("session/new send in newSession")
         .0;
-    let mut new = BTreeSet::new();
-    for (source, body) in [(&host, builder), (&direct, launch)] {
-        for (at, _) in body.match_indices("acpmux: {") {
-            new.extend(literal_keys(&dir, source, braced(body, at + "acpmux: ".len())));
-        }
+    let can_pin = host.contains("inferenceModeRelay");
+    assert_eq!(launch.contains("this.request(\"chat.inference.new\""), can_pin);
+    if !can_pin {
+        assert!(!launch.contains("inferenceMode"), "unnegotiated inference mode");
+        return;
     }
-    assert!(launch.contains("this.request(\"chat.inference.new\""));
-    assert!(new.remove("inferenceMode"), "missing the pinned inference route");
-    assert_eq!(new, policy().known_params["session/new"].acpmux, "session/new _meta.acpmux keys");
-    // The dedicated start never borrows a billing choice for an adopted or peer chat.
+    let added = sent_acpmux_keys(&dir, launch, "chat.inference.new");
+    assert_eq!(added, BTreeSet::from(["inferenceMode".to_owned()]));
     for key in ["peer", "cloudRegistryId", "adopt"] {
         assert!(new.remove(key));
     }
-    new.insert("inferenceMode".into());
+    new.extend(added);
     assert_eq!(new, policy().known_params["chat.inference.new"].acpmux);
 }
 
