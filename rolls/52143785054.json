@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52143785054",
+  "recorded_at": "2026-12-27T17:32:37Z",
+  "reason": "cmux-tui 1344e1f02f5e changes the image's cmux-tui (pinned 13cfc002b3fa)",
+  "dry_run": false,
+  "cmux_tui": "1344e1f02f5ea04a5184444fde927e3a022a8dac",
+  "fixes": [
+    {
+      "sha": "1344e1f02f5ea04a5184444fde927e3a022a8dac",
+      "mergedAt": "2026-12-27T17:01:30Z",
+      "subject": "fix(acpmux): fail fast on session/resume auth errors to preserve native session id (#90076)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T17:32:37Z",
+    "snapshot_id": "sh-e7c3156937234e7f81f04f4c68c72d2f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52143785054): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "60039fdcbb0721db33aedd0ecc50be64e2e19aa3",
+    "image": "cloud-native-auto-1344e1f0-52143785054-1",
+    "revision": "ci-52143785054-1",
+    "at": "2026-12-27T17:32:37Z"
+  },
+  "rolled_back": false
+}
