@@ -23,7 +23,7 @@ pub const LOCAL_USER: &str = "user_local";
 pub const PROTOCOL: &str = "cmux.protocol/2";
 
 /// Zero-view session-host terminal created for an app's byte-backend terminal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendTerminal {
     pub surface: SurfaceId,
     pub terminal_id: String,

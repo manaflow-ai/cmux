@@ -3,8 +3,6 @@
 //! (plans/cmux-next/tui-tester-rollout.md, msg 2785): a refusal names the
 //! exact update command for the side that is too old.
 
-use std::path::{Component, Path};
-
 /// The npm/PyPI release that contains this binary. Anything else (a local or
 /// test build, or a raw R2 tree artifact stamped `0.0.0-r2.sha-…` that the
 /// app bundles) reports the one cmux-next version, the workspace crate

@@ -2,7 +2,7 @@ use super::*;
 
 impl Supervisor {
     /// Arms `key`'s next tick on its interval's wall-clock boundary, when it ticks and is shown.
-    pub(crate) fn schedule_tick_locked(&self, inner: &mut Inner, key: &MountKey) {
+    pub(in crate::apps) fn schedule_tick_locked(&self, inner: &mut Inner, key: &MountKey) {
         let Some(widget) = inner.mounts.get_mut(key).and_then(|m| m.widget.as_mut()) else {
             return;
         };
@@ -67,7 +67,7 @@ impl Supervisor {
 
     /// Let it crash: `key`'s render threw. The mount stays (the page keeps its last good scene and
     /// marks it stale, never a blank tile), and it is mounted again after `retry_delay`.
-    pub(crate) fn widget_mount_failed_locked(
+    pub(in crate::apps) fn widget_mount_failed_locked(
         &self,
         inner: &mut Inner,
         key: &MountKey,
@@ -103,7 +103,11 @@ impl Supervisor {
     }
 
     /// A widget's render answered: a stale one is fresh again and its backoff starts over.
-    pub(crate) fn widget_mount_good_locked(&self, inner: &mut Inner, key: &MountKey) -> Vec<Out> {
+    pub(in crate::apps) fn widget_mount_good_locked(
+        &self,
+        inner: &mut Inner,
+        key: &MountKey,
+    ) -> Vec<Out> {
         let Some(widget) = inner.mounts.get_mut(key).and_then(|m| m.widget.as_mut()) else {
             return vec![];
         };
@@ -155,7 +159,7 @@ impl Supervisor {
     }
 
     /// Cancels a widget mount's timers (its tick and a pending remount), when it goes away.
-    pub(crate) fn cancel_widget_timers(&self, widget: Option<&WidgetMount>) {
+    pub(in crate::apps) fn cancel_widget_timers(&self, widget: Option<&WidgetMount>) {
         for timer in widget.into_iter().flat_map(|w| [w.timer, w.retry]).flatten() {
             self.timers.cancel(timer);
         }
@@ -165,21 +169,21 @@ impl Supervisor {
 #[cfg(test)]
 impl Supervisor {
     /// Test hook: the tick a widget mount's timer would send, now.
-    pub(crate) fn widget_tick_now(&self, client: u64, mount_id: &str) {
+    pub(in crate::apps) fn widget_tick_now(&self, client: u64, mount_id: &str) {
         let key = MountKey { client, mount_id: mount_id.to_string() };
         let mut inner = self.inner.lock().recover_poison();
         self.send_tick_locked(&mut inner, &key, super::super::supervisor::now_ms());
     }
 
     /// Test hook: whether a widget mount has its next tick armed (`None`: no such widget).
-    pub(crate) fn widget_armed(&self, client: u64, mount_id: &str) -> Option<bool> {
+    pub(in crate::apps) fn widget_armed(&self, client: u64, mount_id: &str) -> Option<bool> {
         let key = MountKey { client, mount_id: mount_id.to_string() };
         let inner = self.inner.lock().recover_poison();
         inner.mounts.get(&key)?.widget.as_ref().map(|w| w.timer.is_some())
     }
 
     /// Test hook: whether a hidden widget mount owes a remount (`None`: no such widget).
-    pub(crate) fn widget_retry_due(&self, client: u64, mount_id: &str) -> Option<bool> {
+    pub(in crate::apps) fn widget_retry_due(&self, client: u64, mount_id: &str) -> Option<bool> {
         let key = MountKey { client, mount_id: mount_id.to_string() };
         let inner = self.inner.lock().recover_poison();
         inner.mounts.get(&key)?.widget.as_ref().map(|w| w.retry_due)

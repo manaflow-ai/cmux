@@ -2,7 +2,7 @@ use super::*;
 
 impl Supervisor {
     /// The Community source, made on first use.
-    pub(crate) fn community(&self) -> Arc<Community> {
+    pub(in crate::apps) fn community(&self) -> Arc<Community> {
         self.community
             .get_or_init(|| {
                 Community::new(
@@ -15,7 +15,7 @@ impl Supervisor {
     }
 
     /// Runs a Community op (see the module doc).
-    pub(crate) fn community_call(&self, op: &str, args: Value) -> Result<Value, ApiError> {
+    pub(in crate::apps) fn community_call(&self, op: &str, args: Value) -> Result<Value, ApiError> {
         match op.strip_prefix("cmux.").unwrap_or(op) {
             "apps.catalog.list" => params(args).and_then(|p| to_value(self.community_list(p)?)),
             "apps.catalog.get" => params(args).and_then(|p| to_value(self.community_get(p)?)),
@@ -52,7 +52,7 @@ impl Supervisor {
 
     /// Tells clients (and the App Store page) to read the catalog again; an
     /// `apps-changed` with no app, so nothing reconciles or activates.
-    pub(crate) fn community_changed(&self) {
+    pub(in crate::apps) fn community_changed(&self) {
         let (sinks, revision) = {
             let inner = self.inner.lock().recover_poison();
             (inner.sinks.clone(), inner.mirror.revision)
@@ -64,7 +64,7 @@ impl Supervisor {
         }
     }
 
-    pub(crate) fn community_installed(&self) -> (Installed, Vec<SyncRecord>) {
+    pub(in crate::apps) fn community_installed(&self) -> (Installed, Vec<SyncRecord>) {
         let sources = git_sources(self.config.state_dir.as_deref());
         let apps: BTreeSet<String> = {
             let inner = self.inner.lock().recover_poison();
@@ -201,7 +201,7 @@ impl Supervisor {
             .ok_or_else(|| ApiError::new("apps.community.unknown", "no such community item"))
     }
 
-    pub(crate) fn community_installs(&self) -> InstallsResult {
+    pub(in crate::apps) fn community_installs(&self) -> InstallsResult {
         let (installed, here) = self.community_installed();
         let (elsewhere, synced_at) = self.community_elsewhere(&installed);
         InstallsResult { here, elsewhere, synced_at }
@@ -229,7 +229,7 @@ impl Supervisor {
 
     /// The updates the cached index knows of, by app id; never starts a
     /// fetch (`installed.list` fills `state.update` from it).
-    pub(crate) fn community_updates_cached(&self) -> BTreeMap<String, UpdateRow> {
+    pub(in crate::apps) fn community_updates_cached(&self) -> BTreeMap<String, UpdateRow> {
         let index = self.community().status(false, false).0.index;
         let (updates, _) = self.community_updates(index.as_deref());
         updates.into_iter().map(|update| (update.app.clone(), update)).collect()
@@ -237,7 +237,7 @@ impl Supervisor {
 
     /// `apps.updates.list`: from the cached index; a due refresh runs off
     /// the request and `apps-changed {transaction: "community"}` follows it.
-    pub(crate) fn community_updates_list(
+    pub(in crate::apps) fn community_updates_list(
         &self,
         p: UpdatesListParams,
     ) -> Result<UpdatesListResult, ApiError> {
@@ -262,7 +262,7 @@ impl Supervisor {
     /// reviewed commit) through `apps.install`'s path, its user-origin check
     /// and its answer. An app with no update (current, not a Community app,
     /// not installed, or no cached index) is refused.
-    pub(crate) fn community_update(
+    pub(in crate::apps) fn community_update(
         &self,
         client: u64,
         p: UpdateParams,

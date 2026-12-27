@@ -764,6 +764,7 @@ fn source_ref(source: &Value) -> Option<String> {
 
 #[path = "community_supervisor.rs"]
 mod supervisor_ops;
+#[cfg(test)]
 use supervisor_ops::{matches, reference_lower};
 #[cfg(test)]
 #[path = "community_tests.rs"]

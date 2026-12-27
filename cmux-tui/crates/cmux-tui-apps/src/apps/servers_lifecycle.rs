@@ -2,7 +2,7 @@ use super::*;
 use crate::panic_free::RecoverPoison;
 
 impl Supervisor {
-    pub(crate) fn server_exit(&self, app: &str, generation: u64, exit: Exit) {
+    pub(in crate::apps) fn server_exit(&self, app: &str, generation: u64, exit: Exit) {
         // The path is read under the lock; the folder goes after it is released.
         let (outs, gone) = {
             let mut inner = self.inner.lock().recover_poison();
@@ -148,7 +148,7 @@ impl Supervisor {
     /// of server_tmp.rs, or why there is none (cx-wmd8x).
     /// A daemon without a state directory (an in-memory session) runs no app
     /// server: there is no private place for its data or sockets (fail closed).
-    pub(crate) fn server_dirs(&self, app: &str) -> Result<(PathBuf, PathBuf), String> {
+    pub(in crate::apps) fn server_dirs(&self, app: &str) -> Result<(PathBuf, PathBuf), String> {
         let base = self.config.state_dir.clone().ok_or_else(|| {
             "this daemon has no state directory, so app servers do not run here".to_string()
         })?;
@@ -216,7 +216,7 @@ impl Supervisor {
 
     /// Uninstall: the server's data and temporary directories go with the
     /// app's storage.
-    pub(crate) fn remove_server_dirs(&self, app: &str) {
+    pub(in crate::apps) fn remove_server_dirs(&self, app: &str) {
         if let Ok((data, tmp)) = self.server_dirs(app) {
             let _ = std::fs::remove_dir_all(data);
             super::super::server_tmp::remove_server_tmp(&tmp);

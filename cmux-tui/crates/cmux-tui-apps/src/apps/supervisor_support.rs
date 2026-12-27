@@ -3,7 +3,7 @@ use super::*;
 impl Supervisor {
     /// The storage database, opened on first use. Lock order: `inner`, then
     /// `storage`.
-    pub(crate) fn storage(&self) -> std::sync::MutexGuard<'_, Option<Storage>> {
+    pub(in crate::apps) fn storage(&self) -> std::sync::MutexGuard<'_, Option<Storage>> {
         let mut guard = self.storage.lock().recover_poison();
         if guard.is_none() {
             let path = self.config.state_dir.as_ref().map(|d| d.join("apps-storage.sqlite"));
@@ -33,7 +33,7 @@ impl Supervisor {
     }
 
     /// Refresh every client after an app changes its page-key overrides.
-    pub(crate) fn page_keys_changed(&self, app: &str) {
+    pub(in crate::apps) fn page_keys_changed(&self, app: &str) {
         let revision =
             self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mirror.revision;
         self.emit(vec![Out::Broadcast(json!({
@@ -45,7 +45,7 @@ impl Supervisor {
     }
 
     /// Writes `apps.json` durably: temp file, fsync, rename.
-    pub(crate) fn persist(&self, mirror: &Mirror) -> std::io::Result<()> {
+    pub(in crate::apps) fn persist(&self, mirror: &Mirror) -> std::io::Result<()> {
         use std::io::Write as _;
         let Some(dir) = &self.config.state_dir else { return Ok(()) };
         // `apps-set` writes off the supervisor lock: two writers never share the temp file.
@@ -65,7 +65,7 @@ impl Supervisor {
     }
 
     /// The grant a host of `key` runs with.
-    pub(crate) fn grant_for(inner: &Inner, key: &HostKey) -> Grant {
+    pub(in crate::apps) fn grant_for(inner: &Inner, key: &HostKey) -> Grant {
         if key.preview {
             return Grant { preview: true, ..Grant::default() };
         }
@@ -132,7 +132,7 @@ static PERSIST_PAUSES: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
 
 /// The next `apps.json` write into `dir` takes `pause` longer.
 #[cfg(test)]
-pub(crate) fn pause_next_persist(dir: &std::path::Path, pause: Duration) {
+pub(in crate::apps) fn pause_next_persist(dir: &std::path::Path, pause: Duration) {
     PERSIST_PAUSES.lock().recover_poison().push((dir.to_path_buf(), pause));
 }
 
@@ -188,7 +188,7 @@ pub(super) fn scope_classes(facts: &mirror::Facts) -> serde_json::Map<String, Va
 }
 
 /// One `apps-list` entry.
-pub(crate) fn entry(
+pub(in crate::apps) fn entry(
     id: &str,
     package: Option<&Package>,
     record: Option<&Record>,

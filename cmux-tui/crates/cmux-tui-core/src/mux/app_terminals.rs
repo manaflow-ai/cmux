@@ -52,7 +52,6 @@ impl FirstView {
 
 /// A backend terminal the session host created.
 #[cfg(unix)]
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) use cmux_tui_apps::BackendTerminal;
 
 impl Mux {
