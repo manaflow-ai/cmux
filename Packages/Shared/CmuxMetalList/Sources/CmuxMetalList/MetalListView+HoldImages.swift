@@ -43,7 +43,7 @@ extension MetalListView {
         return cachedRowImage(id, display.key)
     }
 
-    func cachedRowImage(_ id: String, _ key: ListLayoutKey) -> CGImage? {
+    public func cachedRowImage(_ id: String, _ key: ListLayoutKey) -> CGImage? {
         rowImageCache?.id == id ? rowImageCache?.images[key] : nil
     }
 

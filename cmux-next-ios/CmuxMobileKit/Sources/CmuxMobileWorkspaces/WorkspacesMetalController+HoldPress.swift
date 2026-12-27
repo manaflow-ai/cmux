@@ -1,5 +1,6 @@
 #if os(iOS)
 @preconcurrency import CmuxMetalList
+import CmuxMobileDesign
 import UIKit
 
 /// A row's press fill under a held finger, as the UIKit list's row button (`RowPressStyle`) shows it: on from the
@@ -13,6 +14,8 @@ extension WorkspacesMetalController {
         list.onMenuHold = { [weak self] id in self?.menuHold(id) }
         list.menuOffered = { [weak self] id in self?.menuOffered(id) ?? false }
         holdPress.onEnd = { [weak self] in self?.menuHold(nil) }
+        holdPress.onPressDue = { [weak self] point in self?.pressDue(at: point) }
+        holdPress.onPrepareDue = { [weak self] point in self?.prepareDue(at: point) }
         list.scrollView.addGestureRecognizer(holdPress)
     }
 
@@ -43,6 +46,8 @@ extension WorkspacesMetalController {
             return
         }
         guard swipe == nil, list?.engine.isDragging == false, let item = items[id], case .row = item else { return }
+        // Shown already, by the touch delay's press (`pressDue`): the ask that follows keeps it.
+        if holdPress.rowID == id, pressedID == id { return }
         if pressedID != nil, pressedID != id { clearPress() }
         holdPress.rowID = id
         #if DEBUG
@@ -56,14 +61,52 @@ extension WorkspacesMetalController {
         metal?.pressBegan(id, item)
         #endif
     }
+
+    /// The finger has stayed on a row for the scroll view's touch delay (`WorkspacesMetalHoldPress.pressDelay`): its
+    /// press shows now, drawn in this turn's commit, as the UIKit list's cell highlights when its scroll view hands the
+    /// cell the delayed touch. The menu's ask comes 8 to 25 ms after that moment and found the row plain: the Metal gray
+    /// showed 2 to 39 ms after the UIKit row's in every drag and menu clip at fd79f5a4. `point`: in the scroll view.
+    func pressDue(at point: CGPoint) {
+        guard let list, list.contextMenu != nil, !list.scrollView.isDragging,
+              let row = list.engine.row(at: list.convert(point, from: list.scrollView)) else { return }
+        menuHold(row.id)
+        guard holdPress.rowID == row.id else { return }
+        // The pressed image goes up in a commit of its own, as a cell's highlight does; the press's frame, which waits
+        // for the GPU in its transaction, takes it down as it shows (`MetalListView.standInPressImage`).
+        list.standInPressImage(row.id, backdrop: CmuxMobileTheme.standard.colors.bg.uiColor)
+        list.drawWithCommit(waitsForDrawable: false)
+    }
+
+    /// The finger has stayed on a row past a tap's length (`WorkspacesMetalHoldPress.prepareDelay`): the row's images,
+    /// plain and pressed, start drawing on the GPU, so the pressed one stands in for the press as it shows
+    /// (`MetalListView.standInPressImage`).
+    func prepareDue(at point: CGPoint) {
+        guard let list, list.contextMenu != nil, swipe == nil, !list.scrollView.isDragging else { return }
+        list.prepareHoldImages(at: point)
+    }
 }
 
-/// Watches the list's touches and reports when they end, recognizing nothing and holding no one up: the end of a hold
-/// that never lifted (a finger let go before its menu, a menu with nothing in it).
+/// Watches the list's touches, recognizing nothing and holding no one up. It reports a finger that stayed put for the
+/// scroll view's touch delay (`onPressDue`: the hold's press shows then) and the end of every touch (`onEnd`: the end
+/// of a hold that never lifted, a finger let go before its menu or a menu with nothing in it). It never leaves
+/// `.possible` while the finger is down: a long press recognizer on the list began only at the touch's end, held by the
+/// menu interaction (the touch logs of the hold probe at fd79f5a4), and one that began would take part in the scroll's,
+/// the drag's and the menu's exclusions.
 final class WorkspacesMetalHoldPress: UIGestureRecognizer {
+    /// The scroll view's touch delay: a UICollectionView's cell gets its touch, and highlights, this long after the
+    /// touch-down (149 to 156 ms in the parity runs' logs at fd79f5a4).
+    nonisolated static let pressDelay: TimeInterval = 0.15
+    /// When the row's images start drawing (`onPrepareDue`): past a tap's length, so a tap draws none.
+    nonisolated static let prepareDelay: TimeInterval = 0.10
+    /// How far the finger may move before the press is off (a scroll or a drag), as UILongPressGestureRecognizer's.
+    nonisolated static let allowableMovement: CGFloat = 10
     /// The row the hold's press is on (`menuHold`).
     var rowID: String?
     var onEnd: (() -> Void)?
+    /// The touch-down's point in the view, once the finger has stayed within `allowableMovement` for `pressDelay`.
+    var onPressDue: ((CGPoint) -> Void)?
+    var onPrepareDue: ((CGPoint) -> Void)?
+    private var start: CGPoint?
 
     init() {
         super.init(target: nil, action: nil)
@@ -71,12 +114,66 @@ final class WorkspacesMetalHoldPress: UIGestureRecognizer {
         delaysTouchesEnded = false
     }
 
+    /// How long from now until the press is due, for a touch that came down at `touchedAt` (the touch's own time:
+    /// the event reaches the app 5 to 60 ms after it in the parity runs' logs).
+    nonisolated static func delay(touchedAt: TimeInterval, now: TimeInterval) -> TimeInterval {
+        max(0, touchedAt + pressDelay - now)
+    }
+
+    /// Whether a finger that moved from `start` to `point` is still a press.
+    nonisolated static func stillPressing(from start: CGPoint, to point: CGPoint) -> Bool {
+        hypot(point.x - start.x, point.y - start.y) <= allowableMovement
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        let scrolling = (view as? UIScrollView).map { $0.isDragging || $0.isDecelerating } ?? false
+        guard start == nil, !scrolling, touches.count == 1, (event.allTouches?.count ?? 1) == 1,
+              let touch = touches.first else {
+            cancelDue()
+            return
+        }
+        start = touch.location(in: view)
+        // A duration, as a long press recognizer's own: in the common modes, so a list tracking the finger still runs it.
+        let wait = Self.delay(touchedAt: touch.timestamp, now: ProcessInfo.processInfo.systemUptime)
+        perform(#selector(prepareIsDue), with: nil, afterDelay: max(0, wait - (Self.pressDelay - Self.prepareDelay)),
+                inModes: [.common])
+        perform(#selector(pressIsDue), with: nil, afterDelay: wait, inModes: [.common])
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let start, let touch = touches.first else { return }
+        if !Self.stillPressing(from: start, to: touch.location(in: view)) { cancelDue() }
+    }
+
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
+    override func reset() {
+        super.reset()
+        cancelDue()
+        start = nil
+    }
+
+    @objc private func prepareIsDue() {
+        guard let start, state == .possible else { return }
+        onPrepareDue?(start)
+    }
+
+    @objc private func pressIsDue() {
+        guard let start, state == .possible else { return }
+        onPressDue?(start)
+    }
+
+    private func cancelDue() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(pressIsDue), object: nil)
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(prepareIsDue), object: nil)
+    }
+
     private func finish() {
+        cancelDue()
+        start = nil
         onEnd?()
         state = .failed
     }
