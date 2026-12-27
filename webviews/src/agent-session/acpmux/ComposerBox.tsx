@@ -29,7 +29,8 @@ import { useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2, useComposerV2 } from "./composerV2";
 import { useRowFit } from "./composerRowFit";
-import { MarkdownField, type MarkdownFieldHandle, type MarkdownFieldProps } from "./MarkdownField";
+import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
+import { LazyMarkdownField } from "./LazyMarkdownField";
 import { ContextMenu, type ContextMenuItem, type ContextMenuOpening } from "../../ui/ContextMenu";
 import { ChromeArea, type HideableChromeItem } from "../../ui/HideableChrome";
 import { ComposerListAnchor } from "./backdropLayer";
@@ -533,7 +534,7 @@ export function ComposerBox({
         {/* The prompt's own right-click menu (POLISH.md right-click contract); WebKit's never shows. */}
         <ContextMenu className="acpmux-composer-field-menu" items={fieldMenu} selection="menu" onOpen={onFieldMenuOpen}>
           {/* An editable prompt that drives a listbox: a native combobox cannot hold a multi-line prompt. */}
-          <MarkdownField
+          <LazyMarkdownField
             ref={setPrompt}
             {...field}
             value={value}

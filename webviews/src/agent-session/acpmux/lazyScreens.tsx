@@ -9,7 +9,15 @@
 // their chunk loads, the slot is held by an empty box of the screen's own class, so the composer
 // sits where the loaded screen leaves it: with no box there it drew at the top of the pane and
 // dropped 406 px when the screen arrived (gallery health agent-pane.history#chats, shift 0.53).
-import { lazy, Suspense, useState, type ComponentProps } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
+import {
+  loadArtifactPanel,
+  loadedArtifactPanel,
+  loadNewTabAppSlot,
+  loadedNewTabAppSlot,
+  loadWorkflowSideTab,
+  loadedWorkflowSideTab,
+} from "./lazyAgentPaneChunks";
 
 import type { AddAccountPanel as AddAccountPanelScreen } from "./AddAccountDialog";
 import type { BackgroundTasksPanel as BackgroundTasksPanelScreen } from "./backgroundTasks/BackgroundTasksPanel";
@@ -21,6 +29,9 @@ import type { HarnessesScreen as HarnessesScreenScreen } from "./harnesses/Harne
 import type { Inspector as InspectorScreen } from "./Inspector";
 import type { HistoryScreen as HistoryScreenScreen } from "./newtab/HistoryScreen";
 import type { SandboxRunView as SandboxRunViewScreen } from "./SandboxRunView";
+import type { WorkflowSideTab as WorkflowSideTabScreen } from "./summary/WorkflowSideTab";
+import type { ArtifactPanel as ArtifactPanelScreen } from "./conversation/ArtifactPanel";
+import type { NewTabAppSlot as NewTabAppSlotScreen } from "./newtab/NewTabAppSlot";
 
 /// The slot a body screen fills, held empty until its chunk arrives.
 function BodySlot({ className }: { className: string }) {
@@ -139,4 +150,64 @@ export function AddAccountPanel(props: ComponentProps<typeof AddAccountPanelScre
       <AddAccountPanelLoaded {...props} />
     </Suspense>
   );
+}
+
+export function WorkflowSideTab(props: ComponentProps<typeof WorkflowSideTabScreen>) {
+  const [mod, setMod] = useState(loadedWorkflowSideTab);
+  useEffect(() => {
+    if (mod) return;
+    let live = true;
+    void loadWorkflowSideTab().then(
+      (loaded) => {
+        if (live) setMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mod]);
+  if (!mod) return null;
+  const Loaded = mod.WorkflowSideTab;
+  return <Loaded {...props} />;
+}
+
+export function ArtifactPanel(props: ComponentProps<typeof ArtifactPanelScreen>) {
+  const [mod, setMod] = useState(loadedArtifactPanel);
+  useEffect(() => {
+    if (mod) return;
+    let live = true;
+    void loadArtifactPanel().then(
+      (loaded) => {
+        if (live) setMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mod]);
+  if (!mod) return null;
+  const Loaded = mod.ArtifactPanel;
+  return <Loaded {...props} />;
+}
+
+export function NewTabAppSlot(props: ComponentProps<typeof NewTabAppSlotScreen>) {
+  const [mod, setMod] = useState(loadedNewTabAppSlot);
+  useEffect(() => {
+    if (mod) return;
+    let live = true;
+    void loadNewTabAppSlot().then(
+      (loaded) => {
+        if (live) setMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [mod]);
+  if (!mod) return null;
+  const Loaded = mod.NewTabAppSlot;
+  return <Loaded {...props} />;
 }
