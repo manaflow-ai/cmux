@@ -235,8 +235,8 @@ extension ActionRegistry {
     /// A catalog row's icon: the icon pack's drawing for its symbol when the App gave one (``symbolOverride``: the
     /// fork mark for `arrow.branch`, as the palette and hand-built menus draw it), else ``menuIcon(_:)``.
     func rowIcon(_ symbol: String) -> NSImage? {
-        if symbol != "command", let drawn = symbolOverride?(symbol, NSFont.menuFont(ofSize: 0).pointSize) { return drawn }
-        return Self.menuIcon(symbol)
+        guard symbol != "command" else { return nil }
+        return symbolOverride?(symbol, NSFont.menuFont(ofSize: 0).pointSize) ?? menuIcons.symbol(named: symbol)
     }
 
     /// A right-click row's icon: its action's SF Symbol as a template, inked like the row's text.

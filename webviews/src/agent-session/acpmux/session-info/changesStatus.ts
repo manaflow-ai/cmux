@@ -17,6 +17,7 @@
 // the cache.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { kindTotals } from "../../../fileKinds";
 import { callChipHost } from "../chips/host";
 import {
@@ -37,7 +38,7 @@ export const REGISTER_EVERY_MS = 60_000;
 const WAIT_MS = 1_500;
 const registered = new Map<string, number>();
 
-const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const hidden = () => typeof document !== "undefined" && isPageHidden();
 
 /// Registers the links not registered in the last minute, REGISTER_BATCH to a call, then asks the host
 /// for each one's answer from its cache. Nothing while the page is hidden.

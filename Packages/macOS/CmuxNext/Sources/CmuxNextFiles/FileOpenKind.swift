@@ -30,6 +30,8 @@ public enum FileOpenKind: Sendable, Equatable {
     /// selected in a Files pane tab from a chat, opened in its app from the Files pane.
     case other
 
+    private static let textUTTypes: [UTType] = [.text, .sourceCode, .script, .json, .xml, .propertyList, .yaml]
+
     /// Whether only a person's own click may open this kind this way: an app runs code outside
     /// cmux, so an agent's or a script's open (`cmux file open`) never launches it. A web page is
     /// not one: it renders in a sandboxed browser tab for an agent too (u18051), as any URL an
@@ -48,23 +50,40 @@ public enum FileOpenKind: Sendable, Equatable {
     ///   - isDirectory: the item is a directory (a folder or a package).
     ///   - isPackage: the system treats the directory as one item (an app, a bundle).
     public init(fileName: String, isDirectory: Bool, isPackage: Bool) {
-        let ext = (fileName as NSString).pathExtension.lowercased()
-        if isDirectory {
-            self = isPackage || Self.packageExtensions.contains(ext) ? .app : .folder
+        if isDirectory && isPackage {
+            self = .app
             return
         }
-        if Self.markdownExtensions.contains(ext) { self = .markdown; return }
-        if Self.webExtensions.contains(ext) { self = .web; return }
-        if Self.previewExtensions.contains(ext) { self = .preview; return }
-        if ext.isEmpty || Self.textExtensions.contains(ext) { self = .editor; return }
-        if Self.otherExtensions.contains(ext) { self = .other; return }
+        let scanner = FilePathFastScanner()
+        let fastKind: FileOpenKind? = fileName.utf8.withContiguousStorageIfAvailable { bytes -> FileOpenKind? in
+            guard let range = scanner.extensionRange(in: bytes) else {
+                return isDirectory ? .folder : .editor
+            }
+            if isDirectory {
+                return scanner.isPackageExtension(in: bytes, range: range) ? .app : .folder
+            }
+            return scanner.classifyFileExtension(in: bytes, range: range)
+        } ?? nil
+        if let fastKind {
+            self = fastKind
+            return
+        }
+        let ext = scanner.lowercasedPathExtension(of: fileName)
+        if isDirectory {
+            self = Self.packageExtensions.contains(ext) ? .app : .folder
+            return
+        }
+        if ext.isEmpty { self = .editor; return }
+        if let kind = ext.utf8.withContiguousStorageIfAvailable({ scanner.classifyFileExtension(in: $0, range: 0..<$0.count) }) ?? nil {
+            self = kind
+            return
+        }
         guard let type = UTType(filenameExtension: ext), type.isDeclared else {
             // An extension the system does not know is most often code (`.tsx`, `.zig`).
             self = .editor
             return
         }
-        let text: [UTType] = [.text, .sourceCode, .script, .json, .xml, .propertyList, .yaml]
-        self = text.contains { type.conforms(to: $0) } ? .editor : .other
+        self = Self.textUTTypes.contains { type.conforms(to: $0) } ? .editor : .other
     }
 
     /// The kind of the item at `url`, reading the disk for folders and packages; nil when nothing

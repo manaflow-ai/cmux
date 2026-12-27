@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -135,7 +136,7 @@ nonisolated struct CEFBuiltInExtensions: Equatable, Sendable {
         guard let resources = Bundle.main.resourceURL else { return nil }
         let folder = resources.appendingPathComponent(adBlockerFolder).resolvingSymlinksInPath().standardizedFileURL
         guard let manifest = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")) else { return nil }
-        let digest = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: manifest))
         return digest == adBlockerManifestSHA256 ? folder.path : nil
     }()
 

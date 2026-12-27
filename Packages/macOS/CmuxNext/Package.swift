@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 526555e29b7786ee5588c72e773ca660fad5de38809c54b2ab4e35d338dd2a07
+// app-ffi-pin-checksum: dc3d3e019097deb1b185871be3a701f1c502e381b0a66acfa28ed543c7197e0d
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -968,9 +968,9 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextBrowserImport",
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextImportSuggestions",
+                "CmuxNextProcessEnvironment",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
             ],
@@ -982,7 +982,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextAgentIntegrations",
-                "CmuxNextBrowser",
+                "CmuxNextBrowserCore",
                 "CmuxNextBrowserImport",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
@@ -1352,8 +1352,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextPagesTestSupport",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
                 "CmuxNextPages",
-                "CmuxNextSettings",
                 "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings
@@ -1382,7 +1382,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextAgentIntegrations",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
+                "CmuxNextProcessEnvironment",
                 "CmuxNextSettings",
             ],
             swiftSettings: uiSwiftSettings
@@ -1687,8 +1687,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
-                "CmuxNextSettings",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -1957,7 +1955,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // CCmuxAppFFI: the system calendar ops' rules (cmux-app-ffi src/system_calendar.rs).
                 "CCmuxAppFFI",
                 "CmuxNextActions",
-                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesign",
@@ -2060,7 +2057,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextAgentActivity",
-                "CmuxNextBrowserCore",
                 "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",
@@ -2196,7 +2192,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextPages",
-                "CmuxNextPalette",
                 "CmuxNextRemote",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
@@ -2627,6 +2622,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextSignposts",
                 "CmuxNextWakeups",
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
             ],
             resources: [
                 .process("AccountsActions.xcstrings"),
@@ -2671,6 +2667,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // and the launch rules (cmux-daemon-launch-core).
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
+                "CmuxNextProcessEnvironment",
                 "CmuxNextWakeups",
             ],
             swiftSettings: daemonSwiftSettings,

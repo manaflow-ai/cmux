@@ -21,6 +21,7 @@
 // Stop condition: each animation is finite (its duration); `stop` cancels it on reader input, Jump
 // to latest, a chat switch and unmount, and `fit` when the room it lands in shrinks below what it
 // still holds back (VirtualTranscript).
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { MOTION_EASE_OUT, MOTION_EASE_SEND, MOTION_MS, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import type { AcpmuxRow } from "../model";
 import { geometryOf, type GeometrySource } from "../conversationGeometry";
@@ -65,7 +66,7 @@ export type FollowGlide = {
 /// step scaled as the move is). None under Reduce Motion or with cmux's motion off.
 function glideMs(node: HTMLElement, send = false): number {
   const view = node.ownerDocument.defaultView;
-  if (!view || view.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return 0;
+  if (!view || prefersReducedMotion(view)) return 0;
   if (node.ownerDocument.documentElement.dataset.agentMotion === "off") return 0;
   const token = cssTimeMs(motionToken(node, send ? "--agent-motion-send" : "--agent-motion-move"));
   return token ?? (send ? MOTION_SEND_MS : MOTION_MS.standard);

@@ -29,17 +29,17 @@ public struct FileNamer: Sendable {
     /// The extension stays last: "a.txt" becomes "a copy.txt". For ``Style/number``
     /// a free `name` is returned as is.
     public func freeName(for name: String, style: Style, taken: Set<String>) -> String {
-        let ns = name as NSString
-        let ext = ns.pathExtension
-        let stem = ext.isEmpty ? name : ns.deletingPathExtension
-        let suffix = ext.isEmpty ? "" : "." + ext
         switch style {
         case .number:
             if !taken.contains(name) { return name }
+            let (stem, ext) = FilePathFastScanner().splitStemAndExtension(of: name)
+            let suffix = ext.isEmpty ? "" : "." + ext
             var n = 2
             while taken.contains("\(stem) \(n)\(suffix)") { n += 1 }
             return "\(stem) \(n)\(suffix)"
         case .copy:
+            let (stem, ext) = FilePathFastScanner().splitStemAndExtension(of: name)
+            let suffix = ext.isEmpty ? "" : "." + ext
             let first = "\(stem) \(copyWord)\(suffix)"
             if !taken.contains(first) { return first }
             var n = 2
@@ -57,7 +57,20 @@ public struct FileNamer: Sendable {
     /// Whether `name` can be an item name: not empty, not `.` or `..`, no `/`
     /// or NUL, at most 255 UTF-8 bytes.
     public func isValid(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\u{0}")
+        if let valid = name.utf8.withContiguousStorageIfAvailable({ bytes -> Bool in
+            let count = bytes.count
+            guard count > 0 && count <= 255, let base = bytes.baseAddress else { return false }
+            if count == 1 && base[0] == 0x2E { return false }
+            if count == 2 && base[0] == 0x2E && base[1] == 0x2E { return false }
+            for i in 0..<count {
+                let b = base[i]
+                if b == 0x2F || b == 0x00 { return false }
+            }
+            return true
+        }) {
+            return valid
+        }
+        return !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\u{0}")
             && name.utf8.count <= 255
     }
 }
