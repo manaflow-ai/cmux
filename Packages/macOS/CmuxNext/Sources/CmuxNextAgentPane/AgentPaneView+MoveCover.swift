@@ -282,10 +282,10 @@ extension AgentPaneView: PanePaintHoldUnseen {
     }
 }
 
-/// Cancels pending move-frame timers when an `AgentPaneView` is hidden without drawn parking.
-@MainActor
-public enum AgentPaneHiddenMoveCleanup {
-    public static func cancelIfPending(on view: AgentPaneView) {
+extension AgentPageDrawnParking {
+    /// Cancels pending move-frame timers when an `AgentPaneView` is hidden without drawn parking.
+    public static func cancelHiddenMove(on content: NSView) {
+        guard let view = content as? AgentPaneView else { return }
         view.chromiumMoveWait?.deadline.cancel(); view.chromiumMoveWait = nil; view.chromiumMove = nil; view.movedPageWaiters = []
         if view.holdsPageAway, !view.drawsUnseenForHold, !view.documentCover.heldPageAway {
             view.pageContent.frame = view.topBar.pageFrame(in: view.bounds); view.holdsPageAway = false

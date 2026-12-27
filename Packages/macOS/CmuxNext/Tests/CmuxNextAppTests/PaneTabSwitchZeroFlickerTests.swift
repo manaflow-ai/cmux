@@ -62,8 +62,9 @@ struct PaneTabSwitchZeroFlickerTests {
     final class TabRowSharingChatStub: NSView, PaneParkableContent, PaneTabRowSharing {
         var tabRowToolsWidth: CGFloat? = 128
         var tabRowToolsNeed: CGFloat? = 128
+        var onTabRowToolsChange: (() -> Void)?
         var tabRowTakesLoneTab: Bool { false }
-        func offerTabRow(height: CGFloat, trailingInset: CGFloat, tabs: Bool, toolbar: NSView?, accessoryRoom: CGFloat, in pane: NSView) {}
+        func setTabRow(height: CGFloat, trailingInset: CGFloat) {}
     }
 
     private func makeWindowedPane(tabs: [TabItem] = [TabItem(id: TabID("a"), title: "A"), TabItem(id: TabID("b"), title: "B"), TabItem(id: TabID("c"), title: "C")]) -> (NSWindow, PaneContentView) {

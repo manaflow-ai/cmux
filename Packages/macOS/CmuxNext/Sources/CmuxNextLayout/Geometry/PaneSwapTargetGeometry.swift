@@ -4,7 +4,7 @@ public import CoreGraphics
 /// Pure target-host and layout-sync geometry for pane tab swaps, factored into `CmuxNextLayout` so
 /// `PaneContentView` installs every tab kind at its exact final bounds without ±stripHeight resizes
 /// and skips redundant layout passes on same-geometry warm switches.
-public nonisolated enum PaneSwapTargetGeometry {
+nonisolated extension PaneTargetGeometry {
     /// Target `contentHost` rect for a view whose `fillsPane` state is known (`nil` defers to `hostBounds`).
     public static func expectedHostRect(
         paneBounds: CGRect,

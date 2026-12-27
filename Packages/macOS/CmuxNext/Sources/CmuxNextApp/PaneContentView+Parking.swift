@@ -89,7 +89,7 @@ extension PaneContentView {
         // shown now), as when a view leaves the window.
         NewTabPage.dismissOmnibarEditing(in: view); view.handKeyboardToWindow()
         (view as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
-        if !AgentPageDrawnParking.park(content: view) { view.isHidden = true; if let agent = view as? AgentPaneView { AgentPaneHiddenMoveCleanup.cancelIfPending(on: agent) } } // a Chromium chat or internal page waits drawn
+        if !AgentPageDrawnParking.park(content: view) { view.isHidden = true; AgentPageDrawnParking.cancelHiddenMove(on: view) } // a Chromium chat or internal page waits drawn
         // A hidden agent or internal page stays sized with the pane, so showing it again needs no redraw at a new
         // size (`AgentPageRedraw.awaits`). Terminals and browsers do no work while hidden: `install`
         // sets their frame. A page that shares the tab row is sized by `layoutParked` instead.
@@ -173,7 +173,7 @@ private func paneExpectedHostRect(for view: NSView, in pane: PaneContentView) ->
         else if OmnibarPlacement.current != .separate, pane.verticalTabs == nil, pane.barOrder == .aboveToolbar, (BrowserTabRowField.host(of: view as? BrowserChromeView ?? AgentPaneView.omnibarRow(of: view)) ?? (view as? InternalPageView)?.tabRowField) != nil { view.frame.height >= pane.bounds.height - 1 ? true : nil }
         else { false }
     } else { false }
-    return PaneSwapTargetGeometry.expectedHostRect(paneBounds: pane.bounds, isHolding: pane.contentHost.isHolding, fillsPane: fills, hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeight: pane.stripHeight, chromeMetrics: .current, scale: pane.targetBackingScale)
+    return PaneTargetGeometry.expectedHostRect(paneBounds: pane.bounds, isHolding: pane.contentHost.isHolding, fillsPane: fills, hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeight: pane.stripHeight, chromeMetrics: .current, scale: pane.targetBackingScale)
 }
 func paneTargetHostBounds(for view: NSView, in pane: PaneContentView) -> NSRect {
     if let rect = paneExpectedHostRect(for: view, in: pane) { return CGRect(origin: .zero, size: rect.size) }
@@ -182,7 +182,7 @@ func paneTargetHostBounds(for view: NSView, in pane: PaneContentView) -> NSRect 
 }
 extension PaneContentView {
     func syncLayoutAfterSwap(previous: NSView?, incoming view: NSView?) {
-        let d = PaneSwapTargetGeometry.swapLayoutDecision(currentHostFrame: contentHost.frame, expectedHostFrame: view.flatMap { paneExpectedHostRect(for: $0, in: self) }, viewFrame: view?.frame, currentHostBounds: contentHost.bounds, chromeInvolvesRowSharing: previous is PaneTabRowSharing || view is PaneTabRowSharing, chromeInvolvesToolbarEdge: previous is any ToolbarEdgeHosting || view is any ToolbarEdgeHosting, chromeInvolvesRowField: OmnibarPlacement.current != .separate || rowField.liesUnderRow || rowField.shownOwnRow != nil, hasActiveHoldOrCover: paintHold.kept != nil || launchImageView != nil)
+        let d = PaneTargetGeometry.swapLayoutDecision(currentHostFrame: contentHost.frame, expectedHostFrame: view.flatMap { paneExpectedHostRect(for: $0, in: self) }, viewFrame: view?.frame, currentHostBounds: contentHost.bounds, chromeInvolvesRowSharing: previous is PaneTabRowSharing || view is PaneTabRowSharing, chromeInvolvesToolbarEdge: previous is any ToolbarEdgeHosting || view is any ToolbarEdgeHosting, chromeInvolvesRowField: OmnibarPlacement.current != .separate || rowField.liesUnderRow || rowField.shownOwnRow != nil, hasActiveHoldOrCover: paintHold.kept != nil || launchImageView != nil)
         guard d.needsLayout else { return }; needsLayout = true
         if d.syncNow, window != nil, paintHold.kept == nil, !contentHost.isHolding { layoutSubtreeIfNeeded() }
     }
