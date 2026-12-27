@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52069858707",
+  "recorded_at": "2026-12-27T06:48:44Z",
+  "reason": "cmux-tui a000901b4415 changes the image's cmux-tui (pinned 692a72a1a90d)",
+  "dry_run": false,
+  "cmux_tui": "a000901b4415f0f66eda9b856f4b277d46082501",
+  "fixes": [
+    {
+      "sha": "e3bc9c45a9e98d5ebbbc3a5607919c52be13f70c",
+      "mergedAt": "2026-12-27T06:13:43Z",
+      "subject": "fix(cmux-hop-relay): batch-evict LatestMap at hard cap and protect current key (#89931)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T06:48:44Z",
+    "snapshot_id": "sh-deebbd123a31418f976f29664148ccde",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52069858707): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2728bc722d0a1d55824e3f5b445d7492aee20727",
+    "image": "cloud-native-auto-a000901b-52069858707-1",
+    "revision": "ci-52069858707-1",
+    "at": "2026-12-27T06:48:44Z"
+  },
+  "rolled_back": false
+}
