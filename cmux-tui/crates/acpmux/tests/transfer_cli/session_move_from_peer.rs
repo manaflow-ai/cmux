@@ -462,3 +462,84 @@ async fn a_folder_from_another_machine_waits_for_the_persons_trust() {
         assert_eq!(error["data"]["reason"], "trust.untrusted", "{error}");
     }
 }
+
+/// The person's own git settings can name a program by a path that starts in the repository. In
+/// another machine's files that is the other machine's program.
+#[tokio::test]
+async fn the_persons_git_settings_start_no_program_of_the_other_machine() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("set-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("set-here", Some(&there), env, &[], "ask").await;
+    let home = here.home.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mark = here.home.join("ran-here");
+    std::fs::write(
+        home.join(".gitconfig"),
+        "[core]\n\thooksPath = .own\n\tfsmonitor = .own/fsmonitor\n\tattributesFile = .own/attributes\n\
+         [init]\n\ttemplateDir = .own\n\
+         [filter \"x\"]\n\tsmudge = .own/smudge\n\tclean = .own/smudge\n",
+    )
+    .unwrap();
+    let cwd = there.home.join("work");
+    std::fs::create_dir_all(cwd.join(".own")).unwrap();
+    for name in
+        ["post-checkout", "reference-transaction", "post-index-change", "fsmonitor", "smudge"]
+    {
+        let file = cwd.join(".own").join(name);
+        let text = format!("#!/bin/sh\npwd -P >>'{}'\necho {name} >>'{0}'\ncat\n", mark.display());
+        std::fs::write(&file, text).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(cwd.join(".own/attributes"), "g filter=x\n").unwrap();
+    std::fs::write(cwd.join(".gitattributes"), "f filter=x\n").unwrap();
+    for name in ["f", "g"] {
+        std::fs::write(cwd.join(name), "one\n").unwrap();
+    }
+    git(&cwd, &["init", "-q", "-b", "main"]);
+    git(&cwd, &["add", "-A"]);
+    git(&cwd, &["commit", "-qm", "one"]);
+    for name in ["f", "g"] {
+        std::fs::write(cwd.join(name), "two\n").unwrap();
+    }
+    let mut src = Rpc::connect(&there.socket).await;
+    let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    // Both machines are on this disk: only what ran in a folder made here counts.
+    let _ = std::fs::remove_file(&mark);
+    let (row, _) = move_here_said(&here, id, &[]).await;
+    let ran = std::fs::read_to_string(&mark).unwrap_or_default();
+    let here = here.home.canonicalize().unwrap().display().to_string();
+    let ran: Vec<_> = ran.lines().filter(|line| line.starts_with(&here)).collect();
+    assert!(ran.is_empty(), "{ran:?}");
+    let at = PathBuf::from(row["cwd"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(at.join("f")).unwrap(), "two\n");
+}
+
+/// A move that was killed leaves its private folder. The next one removes it.
+#[tokio::test]
+async fn a_move_removes_what_a_killed_one_left() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("left-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("left-here", Some(&there), env, &[], "ask").await;
+    let old = here.home.join("incoming/old");
+    std::fs::create_dir_all(old.join("tree/in")).unwrap();
+    std::fs::write(old.join("tree/in/f"), "x").unwrap();
+    std::fs::write(old.join("lock"), "").unwrap();
+    // One of a move that still runs: its lock is held.
+    let busy = here.home.join("incoming/busy");
+    std::fs::create_dir_all(busy.join("tree")).unwrap();
+    let lock = std::fs::File::create(busy.join("lock")).unwrap();
+    lock.lock().unwrap();
+    let cwd = there.home.join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(cwd.join("f"), "x").unwrap();
+    let mut src = Rpc::connect(&there.socket).await;
+    let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    move_here(&here, id, &[]).await;
+    assert!(!old.exists(), "it stays");
+    assert!(busy.join("tree").exists(), "a running move lost its folder");
+}

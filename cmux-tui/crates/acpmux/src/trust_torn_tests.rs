@@ -159,3 +159,70 @@ fn a_new_folder_waits_unless_an_answer_covers_it() {
     assert!(hold_new(&paths, &sub).is_err(), "no move into a folder that cannot be held");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A move puts another machine's files in `~/Projects/moved`. No agent's own level answers for a
+/// folder there, as Claude Code's for a folder above does: only an answer for it, or for a folder
+/// above it there.
+#[test]
+fn a_moved_folder_is_trusted_by_an_answer_only() {
+    let (root, paths, _) = scratch("moved");
+    let moved = root.join(crate::trust_auto::MOVED);
+    let (top, deep) = (moved.join("work.x1"), moved.join("work.x1/a/b"));
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::create_dir_all(root.join("Projects/movedon")).unwrap();
+    std::fs::write(&paths.claude_json, trusting(&root.join("Projects"))).unwrap();
+    std::fs::write(
+        &paths.codex_config,
+        format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", top.display()),
+    )
+    .unwrap();
+    let level = |folder: &Path| {
+        let got = get_at(&paths, &folder.to_string_lossy(), Some(&root)).unwrap();
+        assert_eq!(
+            level_in(&got, "claude", true),
+            level_in(&got, "claude", false),
+            "the same for a Web client"
+        );
+        level_in(&got, "claude", true)
+    };
+    let set = |folder: &Path, level: &str| {
+        set(&paths, &folder.to_string_lossy(), level).unwrap();
+    };
+    for folder in [&top, &top.join("a"), &deep] {
+        assert_eq!(level(folder), Level::Untrusted, "{folder:?}");
+    }
+    for folder in [&moved, &root.join("Projects/movedon")] {
+        assert_eq!(level(folder), Level::Trusted, "{folder:?} is the person's own");
+    }
+    set(&top, "trusted");
+    assert_eq!(level(&deep), Level::Trusted, "the nearest answer");
+    set(&top.join("a"), "untrusted");
+    assert_eq!((level(&deep), level(&top)), (Level::Untrusted, Level::Trusted));
+    // An answer that is no word acpmux writes is none, and so is a lost record.
+    let odd = serde_json::to_string(&json!({top.to_str().unwrap(): "yes"})).unwrap();
+    std::fs::write(&paths.record, odd).unwrap();
+    assert_eq!(level(&deep), Level::Untrusted);
+    std::fs::remove_file(&paths.record).unwrap();
+    assert_eq!(level(&deep), Level::Untrusted);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A folder that both agents trust already gets no new question.
+#[test]
+fn a_new_folder_that_the_agents_trust_does_not_wait() {
+    let (root, paths, work) = scratch("hold-agents");
+    let made = work.join("made").to_string_lossy().into_owned();
+    std::fs::create_dir_all(&made).unwrap();
+    std::fs::write(&paths.claude_json, trusting(&work)).unwrap();
+    let codex = |level: &str| {
+        let text = format!("[projects.\"{made}\"]\ntrust_level = \"{level}\"\n");
+        std::fs::write(&paths.codex_config, text).unwrap();
+    };
+    codex("trusted");
+    hold_new(&paths, &made).unwrap();
+    assert!(!untrusted(&paths, &made));
+    codex("untrusted");
+    hold_new(&paths, &made).unwrap();
+    assert!(untrusted(&paths, &made), "one agent does not");
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -153,3 +153,19 @@ fn the_person_is_told_what_did_not_come_and_that_the_original_stays() {
     let many = LeftOut { other: (0..25).map(|n| n.to_string()).collect(), ..LeftOut::default() };
     assert!(many.notice(at).unwrap().contains(" 19 and 5 more. The original"));
 }
+
+/// A Mac's tar packs a file's access rules and attributes as `._NAME`, and sets them again.
+#[test]
+fn a_macs_rules_for_a_file_stay_out() {
+    use Of::{File, Link};
+    let (names, left) = kept(&[
+        ("./._.", File("rules")),
+        ("./._in", File("rules")),
+        ("./in/._f", File("rules")),
+        ("./in/f", File("x")),
+        ("./in/._l", Link("f")),
+        ("./in/._d/f", File("x")),
+    ]);
+    assert_eq!(names, ["in/f", "in/._d/f"]);
+    assert_eq!(left, LeftOut::default(), "they are no files of the person");
+}

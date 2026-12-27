@@ -137,6 +137,58 @@ fn our_own_repository_is_as_it_was_made() {
     assert!(linked.is_err(), "a link into it");
 }
 
+/// What git keeps is on the disk like the files are.
+#[test]
+fn the_repository_made_here_counts_in_the_limit() {
+    let base = tempfile::tempdir().unwrap();
+    for name in ["tree", "blank"] {
+        let to = base.path().join(name);
+        assert!(StdCommand::new("git").args(["init", "-q"]).arg(to).status().unwrap().success());
+    }
+    let looked = || look(&base.path().join("tree"), &base.path().join("blank"));
+    looked().unwrap();
+    let big = base.path().join("tree/.git/objects/pack/pack-1.pack");
+    write(&big, "");
+    fs::File::options().write(true).open(big).unwrap().set_len(pack::MAX_UNPACKED + 1).unwrap();
+    let why = format!("{:#}", looked().expect_err("counted"));
+    assert!(why.contains("more than 2 GiB"), "{why}");
+}
+
+/// `git diff` writes no copy and no rename for a move, and each one can write a whole file more.
+#[test]
+fn another_machines_patch_copies_no_file() {
+    let base = tempfile::tempdir().unwrap();
+    let tree = base.path().canonicalize().unwrap().join("tree");
+    let run = |args: &[&str]| {
+        let out = StdCommand::new("git").arg("-C").arg(&tree).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    write(&tree.join("big"), "x\n");
+    run(&["init", "-q"]);
+    run(&["add", "big"]);
+    run(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]);
+    for how in ["copy", "rename"] {
+        let carry = Carry {
+            base: run(&["rev-parse", "HEAD"]),
+            patch: format!(
+                "diff --git a/big b/more\nsimilarity index 100%\n{how} from big\n{how} to more\n"
+            )
+            .into_bytes(),
+            staged_patch: Vec::new(),
+            intent_to_add: Vec::new(),
+            intent_placeholders: Vec::new(),
+            affected_paths: b"more\0big\0".to_vec(),
+            recovery_paths: b"more\0big\0".to_vec(),
+            files: 2,
+            left_out: Vec::new(),
+        };
+        let applied = apply_carry("", &tree.to_string_lossy(), &carry, true);
+        assert!(applied.is_err(), "{how}");
+        assert!(!tree.join("more").exists(), "{how}");
+    }
+}
+
 /// The other machine names the chat's folder in its files.
 #[test]
 fn the_chats_folder_is_not_gits_own_and_git_finds_our_repository_in_it() {
@@ -255,13 +307,9 @@ fn the_person_is_told_what_can_start_programs_and_what_did_not_come() {
     assert!(!came.notice("studio", Path::new("/there/work"), false).contains("lanes"));
 }
 
-/// On a Mac's own disk `ref\u{17f}` is `refs`, so git opens a repository that no list of names
-/// shows. The test fails on another disk, where it would show nothing.
+/// Fails on another disk than a Mac's own, where the two tests below would show nothing.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_repository_that_only_apfs_reads_as_one_is_found() {
-    let base = tempfile::tempdir().unwrap();
-    let top = base.path().canonicalize().unwrap();
+fn on_apfs(top: &Path) {
     let path = std::ffi::CString::new(top.to_string_lossy().as_bytes()).unwrap();
     // SAFETY: `path` ends with a zero byte and `disk` is a whole statfs that the call fills.
     let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
@@ -269,7 +317,16 @@ fn a_repository_that_only_apfs_reads_as_one_is_found() {
     // SAFETY: the kernel ends the name with a zero byte.
     let kind = unsafe { std::ffi::CStr::from_ptr(disk.f_fstypename.as_ptr()) };
     assert_eq!(kind.to_str().unwrap(), "apfs");
+}
 
+/// On a Mac's own disk `ref\u{17f}` is `refs`, so git opens a repository that no list of names
+/// shows.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_repository_that_only_apfs_reads_as_one_is_found() {
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().canonicalize().unwrap();
+    on_apfs(&top);
     write(&top.join("odd/HEAD"), "ref: refs/heads/main\n");
     write(&top.join("odd/object\u{17f}/k"), "x");
     write(&top.join("odd/ref\u{17f}/k"), "x");
@@ -282,4 +339,27 @@ fn a_repository_that_only_apfs_reads_as_one_is_found() {
     assert_eq!(String::from_utf8_lossy(&git.stdout).trim(), odd, "git opens it as a repository");
     let why = format!("{:#}", look(&top, &top).unwrap_err());
     assert!(why.contains("hold a git repository in odd"), "{why}");
+}
+
+/// The same for a link into the repository made here, spelled as only this disk reads it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_that_only_apfs_reads_into_our_repository_is_found() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    on_apfs(&base);
+    for name in ["tree", "blank"] {
+        let to = base.join(name);
+        assert!(StdCommand::new("git").args(["init", "-q"]).arg(to).status().unwrap().success());
+    }
+    fs::create_dir(base.join("tree/in")).unwrap();
+    for to in ["../.GIT/config", "../.Git", "../.g\u{131}t/config"] {
+        let link = base.join("tree/in/link");
+        symlink(to, &link).unwrap();
+        // The dotless i is another name on this disk.
+        let reads = link.exists();
+        let found = look(&base.join("tree"), &base.join("blank"));
+        assert_eq!(found.is_err(), reads, "{to}: {found:?}");
+        fs::remove_file(link).unwrap();
+    }
 }
