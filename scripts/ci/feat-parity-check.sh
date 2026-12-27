@@ -578,6 +578,111 @@ sys.exit(1)' "$file")" || { echo "error: go.dev lists no $file" >&2; return 3; }
   export PATH="$dir/go/bin:$PATH" GOROOT="$dir/go"
   echo "go: $(command -v go) ($(go version | awk '{print $3}'))"
 }
+# Pre-seed no-op check: when the checkout has cmux-tui/Cargo.toml and a cmux-tui-clippy-changed.py
+# that supports --size-out, run the ~0.2 s package-selection probe right after pinned cargo so a PR
+# that only touched non-member paths under cmux-tui/ skips ghostty-next, zig, pinned go, and the
+# 25-169 s clippy-base-seed restore. Any error or non-empty size file fails open to the full path.
+clippy_preseed_noop() { # BASE
+  local base="$1" size_file="$tools/preseed-size" out rc=0
+  [[ -f "$root/cmux-tui/Cargo.toml" ]] || return 1
+  grep -Fq -- "--size-out" "$tools/cmux-tui-clippy-changed.py" 2>/dev/null || return 1
+  rm -f -- "$size_file"
+  out="$(python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --size-out "$size_file" 2>&1)" || rc=$?
+  if [[ "$rc" -eq 0 && ! -s "$size_file" && "$out" == *"no cmux-tui workspace package changed"* ]]; then
+    printf "%s\n" "$out"
+    return 0
+  fi
+  return 1
+}
+
+# Run independent clippy-changed / compile-rust setup steps in parallel with clippy-base-seed restore,
+# then replay each step log, duration and exit status in deterministic order.
+# Usage: run_clippy_parallel_setup BASE RUN_SELF_TEST(0|1)
+run_clippy_parallel_setup() {
+  local base="$1" run_selftest="$2" need_zig=0
+  local p_self="" p_gh="" p_go="" p_seed="" p_verdict=""
+  local name log rc_file sec_file rc sec go_root
+  local -a names=() keys=()
+  if ! command -v zig >/dev/null 2>&1; then need_zig=1; fi
+
+  _bg_step() { # KEY CMD...
+    local key="$1" t0=$SECONDS rc=0
+    shift
+    "$@" > "$tools/bg-$key.log" 2>&1 || rc=$?
+    printf "%s\n" "$rc" > "$tools/bg-$key.rc"
+    printf "%s\n" "$((SECONDS - t0))" > "$tools/bg-$key.sec"
+  }
+
+  if [[ "$run_selftest" -eq 1 ]]; then
+    names+=("clippy-changed self-test"); keys+=("selftest")
+    _bg_step selftest python3 .github/scripts/test_cmux_tui_clippy_changed.py &
+    p_self=$!
+  fi
+
+  names+=("ghostty-next"); keys+=("ghostty")
+  if [[ "$need_zig" -eq 1 ]]; then
+    names+=("zig"); keys+=("zig")
+    (
+      _bg_step ghostty ghostty_next
+      _bg_step zig ./scripts/install-zig-ci.sh
+    ) &
+    p_gh=$!
+  else
+    _bg_step ghostty ghostty_next &
+    p_gh=$!
+  fi
+
+  names+=("pinned go"); keys+=("go")
+  (
+    t0=$SECONDS; rc=0; prev_goroot="${GOROOT:-}"
+    use_pinned_go "$root" > "$tools/bg-go.log" 2>&1 || rc=$?
+    if [[ "$rc" -eq 0 && -n "${GOROOT:-}" && "$GOROOT" != "$prev_goroot" && -x "${GOROOT}/bin/go" ]]; then
+      printf "%s\n" "$GOROOT" > "$tools/bg-go.goroot"
+    fi
+    printf "%s\n" "$rc" > "$tools/bg-go.rc"
+    printf "%s\n" "$((SECONDS - t0))" > "$tools/bg-go.sec"
+  ) &
+  p_go=$!
+
+  names+=("clippy base seed"); keys+=("seed")
+  _bg_step seed bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR" &
+  p_seed=$!
+
+  names+=("clippy base verdict"); keys+=("verdict")
+  _bg_step verdict bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base" &
+  p_verdict=$!
+
+  [[ -z "$p_self" ]] || wait "$p_self" || true
+  wait "$p_gh" || true
+  wait "$p_go" || true
+  wait "$p_seed" || true
+  wait "$p_verdict" || true
+
+  if [[ -s "$tools/bg-go.goroot" ]]; then
+    go_root="$(cat "$tools/bg-go.goroot")"
+    export PATH="$go_root/bin:$PATH" GOROOT="$go_root"
+  fi
+
+  local i
+  for ((i = 0; i < ${#keys[@]}; i++)); do
+    name="${names[$i]}"
+    log="$tools/bg-${keys[$i]}.log"
+    rc_file="$tools/bg-${keys[$i]}.rc"
+    sec_file="$tools/bg-${keys[$i]}.sec"
+    rc="$(cat "$rc_file" 2>/dev/null || echo 1)"
+    sec="$(cat "$sec_file" 2>/dev/null || echo 0)"
+    echo "=== step $name: (parallel setup)"
+    [[ -f "$log" ]] && cat "$log"
+    last_rc=$rc
+    if [[ "$rc" -eq 0 ]]; then
+      step_rows+=("$name"$'\t'"pass"$'\t'"$sec")
+    else
+      step_rows+=("$name"$'\t'"FAIL (exit $rc)"$'\t'"$sec")
+      [[ "$first_rc" -ne 0 ]] || first_rc=$rc
+    fi
+  done
+}
+
 if [[ "$mode" == clippy-changed ]]; then
   # cmux-tui-spec.yml `clippy (changed cmux-tui packages)`.
   base="$(required_base "$workspace")"
@@ -610,15 +715,19 @@ if [[ "$mode" == clippy-changed ]]; then
   # Match cmux-tui-clippy-seed.yml and compile-rust so acpmux-build-id / cmux-build-identity stay
   # fresh against the base seed and never invalidate the shared warm target across commits.
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
-  step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
-  step "ghostty-next" ghostty_next
-  if ! command -v zig >/dev/null 2>&1; then
-    step "zig" ./scripts/install-zig-ci.sh
-  fi
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
-  step "pinned go" use_pinned_go "$root"
+  if clippy_preseed_noop "$base"; then
+    changed_host="$(git diff --no-renames --name-only "$base" HEAD 2>/dev/null || true)"
+    if [[ -n "$changed_host" ]] && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf "%s\n" "$changed_host"); then
+      step "clippy-changed self-test" python3 .github/scripts/test_cmux_tui_clippy_changed.py
+      step_rows+=("cargo clippy --all-targets on changed cmux-tui packages"$'\t'"pass (no workspace package)"$'\t'"0")
+      step_rows+=("Cloud host identity tests"$'\t'"pass (no workspace package)"$'\t'"0")
+      step_rows+=("Rust panic ratchet on changed cmux-tui packages"$'\t'"pass (no workspace package)"$'\t'"0")
+      finish
+    fi
+  fi
   # The target lives in the checkout's .build, which a fleet worker's warm cargo slot keeps between steps at one
   # path (HQ build-fleet step_warm.go; the worker measures the slot, counts it against its disk floor and wipes it
   # over its cap), so the next step rechecks only what changed. Before, it was cmux-tui/target in a fresh checkout:
@@ -627,13 +736,10 @@ if [[ "$mode" == clippy-changed ]]; then
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
   step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
-  # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
-  # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
-  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  # Run independent setup steps (self-test, ghostty-next/zig, pinned go, base verdict) concurrently
+  # with the cold clippy-base-seed restore so they hide behind it instead of adding serial wall time.
+  run_clippy_parallel_setup "$base" 1
   ensure_clippy_workspace_hack_marker
-  # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml): a member the base already fails to compile and this
-  # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
-  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   cap_clippy_jobs
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
@@ -684,10 +790,40 @@ if [[ "$mode" == head-check ]]; then
   # Not incremental, as clippy-changed (whose warm target this shares): sccache serves the unchanged crates.
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
-  ghostty_next || exit 3
-  if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
-  use_pinned_cargo "$root/cmux-tui" || exit 3
-  use_pinned_go "$root" || exit 3
+  hc_tmp="$(mktemp -d)"
+  (
+    ghostty_next || exit 3
+    if ! command -v zig >/dev/null 2>&1; then ./scripts/install-zig-ci.sh || exit 3; fi
+  ) > "$hc_tmp/ghostty.log" 2>&1 &
+  hc_gh_pid=$!
+  (
+    use_pinned_cargo "$root/cmux-tui" || exit 3
+    cargo_dir="$(dirname "$(cd "$root/cmux-tui" && rustup which cargo)")" || exit 3
+    printf "%s\n" "$cargo_dir" > "$hc_tmp/cargo.dir"
+  ) > "$hc_tmp/cargo.log" 2>&1 &
+  hc_cargo_pid=$!
+  (
+    prev_goroot="${GOROOT:-}"
+    use_pinned_go "$root" || exit 3
+    if [[ -n "${GOROOT:-}" && "$GOROOT" != "$prev_goroot" && -x "${GOROOT}/bin/go" ]]; then
+      printf "%s\n" "$GOROOT" > "$hc_tmp/go.goroot"
+    fi
+  ) > "$hc_tmp/go.log" 2>&1 &
+  hc_go_pid=$!
+  hc_rc=0
+  wait "$hc_gh_pid" || hc_rc=3
+  wait "$hc_cargo_pid" || hc_rc=3
+  wait "$hc_go_pid" || hc_rc=3
+  cat "$hc_tmp/ghostty.log" "$hc_tmp/cargo.log" "$hc_tmp/go.log" 2>/dev/null || true
+  if [[ "$hc_rc" -ne 0 ]]; then rm -rf "$hc_tmp"; exit 3; fi
+  if [[ -s "$hc_tmp/cargo.dir" ]]; then
+    export PATH="$(cat "$hc_tmp/cargo.dir"):$PATH"
+  fi
+  if [[ -s "$hc_tmp/go.goroot" ]]; then
+    hc_goroot="$(cat "$hc_tmp/go.goroot")"
+    export PATH="$hc_goroot/bin:$PATH" GOROOT="$hc_goroot"
+  fi
+  rm -rf "$hc_tmp"
   prepare_clippy_seed_cargo_home
   cargo_mem_cap
   # clippy-changed's warm target: the dependencies are the same check metadata, so a warm slot rechecks only what
@@ -814,17 +950,31 @@ if [[ "$mode" == land-gates ]]; then
     if ! git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null; then
       is_shallow="$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null || echo false)"
       if [[ "$is_shallow" == true ]]; then
-        for d in 25 200 1000; do
-          if ! _git_fetch_negotiated "$remote" "$now" "$tip" "--depth=$d"; then
-            if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip" "--depth=$d"; then
+        # When $tip is already local, negotiate a plain delta fetch WITHOUT --depth first:
+        # --negotiation-tip="$tip" transfers only $tip..$now without overwriting .git/shallow
+        # (passing --depth=25 truncated .git/shallow above HEAD's fork point, breaking merge-base
+        # and forcing deepen_merge_base into --deepen=200 -> --deepen=1000 -> --unshallow).
+        if git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null; then
+          if ! _git_fetch_negotiated "$remote" "$now" "$tip"; then
+            if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip"; then
               now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
             fi
           fi
-          if git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
-              git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null; then
-            break
-          fi
-        done
+        fi
+        if ! { git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+            git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null; }; then
+          for d in 25 200 1000; do
+            if ! _git_fetch_negotiated "$remote" "$now" "$tip" "--depth=$d"; then
+              if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip" "--depth=$d"; then
+                now="$(git -C "$root" rev-parse FETCH_HEAD 2>/dev/null || echo "$now")"
+              fi
+            fi
+            if git -C "$root" cat-file -e "$now^{commit}" 2>/dev/null &&
+                git -C "$root" merge-base --is-ancestor "$tip" "$now" 2>/dev/null; then
+              break
+            fi
+          done
+        fi
       else
         if ! _git_fetch_negotiated "$remote" "$now" "$tip"; then
           if _git_fetch_negotiated "$remote" "refs/heads/$requiredChecksBranch" "$tip"; then
@@ -906,18 +1056,16 @@ if [[ "$mode" == compile-rust ]]; then
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
-  step "ghostty-next" ghostty_next
-  if ! command -v zig >/dev/null 2>&1; then
-    step "zig" ./scripts/install-zig-ci.sh
-  fi
   step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
-  step "pinned go" use_pinned_go "$root"
+  if clippy_preseed_noop "$base"; then
+    step_rows+=("compile (changed cmux-tui crates)"$'\t'"pass (no workspace package)"$'\t'"0")
+    finish
+  fi
   [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$root/.build/cmux-tui-clippy-target"
   echo "cargo target: $CARGO_TARGET_DIR"
   step "clippy seed cargo-home" prepare_clippy_seed_cargo_home
-  step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
+  run_clippy_parallel_setup "$base" 0
   ensure_clippy_workspace_hack_marker
-  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
   if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   cap_clippy_jobs
   clippy_stay_serial=0

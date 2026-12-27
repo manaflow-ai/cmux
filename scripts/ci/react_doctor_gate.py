@@ -34,6 +34,7 @@ data leaves the machine.
 """
 import argparse
 import collections
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -104,14 +105,65 @@ def run_install(directory):
     subprocess.run(cmd, cwd=directory, env=env, check=True, stdout=sys.stderr)
 
 
+def _scan_workers(count):
+    if count <= 1:
+        return 1
+    raw = os.environ.get("CMUX_REACT_DOCTOR_JOBS") or os.environ.get("CMUX_CI_CPU_BUDGET") or ""
+    if raw.isdigit() and int(raw) > 0:
+        cap = int(raw)
+    else:
+        cap = os.cpu_count() or 2
+    return max(1, min(count, cap, 4))
+
+
+def _prepare_tool_and_projects(projects):
+    """Install missing react-doctor tool and project dependencies in parallel.
+
+    Returns (binary, project_install_futures) where each project future is resolved inside
+    main()'s per-project error handler (never swallowing TimeoutExpired here).
+    """
+    binary = os.path.join(TOOL_DIR, "node_modules", ".bin", "react-doctor")
+    tasks = []
+    if not os.path.exists(binary):
+        tasks.append((None, TOOL_DIR))
+    for project in projects:
+        directory = os.path.join(REPO, project)
+        if not os.path.isdir(os.path.join(directory, "node_modules")):
+            tasks.append((project, directory))
+    if len(tasks) <= 1:
+        if len(tasks) == 1 and tasks[0][0] is None:
+            return ensure_tool(), {}
+        return ensure_tool(), {}
+    project_futures = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_scan_workers(len(tasks))) as pool:
+        tool_fut = None
+        for project, directory in tasks:
+            fut = pool.submit(run_install, directory)
+            if project is None:
+                tool_fut = fut
+            else:
+                project_futures[project] = fut
+        if tool_fut is not None:
+            tool_fut.result()
+        # Wait for all project installs to complete before exiting the pool; futures retain
+        # any exception so main() reports them cleanly under each project row.
+        concurrent.futures.wait(project_futures.values())
+    return ensure_tool(), project_futures
+
+
 def scan(binary, project, out_dir):
     directory = os.path.join(REPO, project)
     if not os.path.isdir(os.path.join(directory, "node_modules")):
         run_install(directory)
     out = os.path.join(out_dir, report_name(project) + ".json")
     env = {**os.environ, "REACT_DOCTOR_NO_TELEMETRY": "1", "NO_COLOR": "1"}
-    cmd = [binary, ".", "-y", "--no-score", "--no-supply-chain", "--blocking", "none",
-           "--json", "--json-out", out]
+    # The gate ratchets only error-severity diagnostics (`error_counts` ignores warnings).
+    # In react-doctor 0.9+, `--no-warnings` skips warning-only whole-corpus maintainability passes
+    # (e.g. duplicate-jsx-subtree) while still running every error-severity lint and project rule.
+    cmd = [binary, ".", "-y", "--no-score", "--no-supply-chain", "--blocking", "none"]
+    if os.environ.get("CMUX_REACT_DOCTOR_INCLUDE_WARNINGS") != "1":
+        cmd.append("--no-warnings")
+    cmd.extend(["--json", "--json-out", out])
     result = run_bounded(cmd, cwd=directory, env=env, capture_output=True, text=True, timeout=1200)
     if result.returncode != 0 or not os.path.exists(out):
         sys.stderr.write(result.stderr[-4000:])
@@ -223,15 +275,36 @@ def main(argv=None):
 
     out_dir = args.out_dir or tempfile.mkdtemp(prefix="react-doctor-")
     os.makedirs(out_dir, exist_ok=True)
-    binary = None if args.from_json_dir else ensure_tool()
+    if args.from_json_dir:
+        binary, project_install_futures = None, {}
+    else:
+        binary, project_install_futures = _prepare_tool_and_projects(projects)
     baseline = load_baseline()
     failed = False
     table = ["| Project | Errors | Baseline | Warnings | New errors |", "|---|---:|---:|---:|---:|"]
+
+    scan_futures = {}
+    if not args.from_json_dir and len(projects) > 1 and _scan_workers(len(projects)) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=_scan_workers(len(projects))) as pool:
+            for project in projects:
+                inst_fut = project_install_futures.get(project)
+                if inst_fut is not None and inst_fut.exception() is not None:
+                    scan_futures[project] = inst_fut
+                    continue
+                print(f"react-doctor: scanning {project}", file=sys.stderr, flush=True)
+                scan_futures[project] = pool.submit(scan, binary, project, out_dir)
+            concurrent.futures.wait(scan_futures.values())
+
     for project in projects:
         try:
             if args.from_json_dir:
                 path = os.path.join(args.from_json_dir, report_name(project) + ".json")
+            elif project in scan_futures:
+                path = scan_futures[project].result()
             else:
+                inst_fut = project_install_futures.get(project)
+                if inst_fut is not None:
+                    inst_fut.result()
                 print(f"react-doctor: scanning {project}", file=sys.stderr, flush=True)
                 path = scan(binary, project, out_dir)
             report = load_report(path)

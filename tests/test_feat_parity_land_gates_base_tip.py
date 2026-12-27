@@ -216,7 +216,53 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.assertTrue(fetches)
         for line in fetches:
             self.assertNotIn("--depth=1000", line, f"shallow fetch escalated unnecessarily to --depth=1000: {line}")
-        self.assertTrue(any("--depth=25" in line for line in fetches), f"expected --depth=25 in {fetches}")
+            self.assertNotIn("--unshallow", line, f"shallow fetch escalated unnecessarily to --unshallow: {line}")
+        self.assertTrue(
+            any(f"--negotiation-tip={deep_recorded}" in line and "--depth=" not in line for line in fetches),
+            f"expected negotiated delta fetch without --depth truncation in {fetches}",
+        )
+        self.assertEqual(git(shallow, "rev-parse", "--is-shallow-repository"), "true")
+
+    def test_shallow_checkout_fetches_moved_tip_without_retruncating_merge_base(self):
+        git(self.work, "checkout", "-q", "-B", "feat-cmux-next", self.recorded)
+        for i in range(6):
+            (self.work / f"base-{i}.txt").write_text(f"{i}\n")
+            git(self.work, "add", f"base-{i}.txt")
+            git(self.work, "commit", "-qm", f"base {i}")
+        recorded_after = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        git(self.work, "checkout", "-q", "-B", "pr-shallow", self.recorded)
+        (self.work / "pr-shallow.txt").write_text("ok\n")
+        git(self.work, "add", "pr-shallow.txt")
+        git(self.work, "commit", "-qm", "pr shallow")
+        pr_head = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "push", "-q", "origin", "HEAD:refs/heads/pr-shallow")
+        git(self.work, "checkout", "-q", "-B", "feat-cmux-next", recorded_after)
+        (self.work / "listed.txt").write_text("a.yml\n")
+        git(self.work, "commit", "-qam", "fix on tip")
+        for i in range(3):
+            (self.work / f"tip-{i}.txt").write_text(f"{i}\n")
+            git(self.work, "add", f"tip-{i}.txt")
+            git(self.work, "commit", "-qm", f"tip {i}")
+        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+
+        shallow = self.dir / "shallow-work"
+        git(self.dir, "init", "-q", str(shallow))
+        git(shallow, "remote", "add", "origin", self.origin.as_uri())
+        git(shallow, "fetch", "-q", "--depth=1", "origin", pr_head)
+        git(shallow, "checkout", "-q", "--detach", "FETCH_HEAD")
+        self.assertEqual(git(shallow, "rev-parse", "--is-shallow-repository"), "true")
+
+        log_file = self.dir / "shallow-fetch.log"
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", PATH=self._make_git_spy(log_file))
+        got = subprocess.run(["bash", str(SCRIPT), "land-gates", recorded_after], cwd=shallow, env=env,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertIn("judged once, at the tip", got.stdout)
+        fetches = self._fetch_lines(log_file)
+        self.assertFalse(any("--unshallow" in line for line in fetches), f"unexpected --unshallow: {fetches}")
+        self.assertFalse(any("--depth=25" in line for line in fetches), f"unexpected --depth=25 truncation: {fetches}")
 
 
 if __name__ == "__main__":

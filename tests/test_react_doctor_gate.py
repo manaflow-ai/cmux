@@ -115,6 +115,70 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate.select_projects(["cmux-tui/src/main.rs", "web-other/x"]), [])
         self.assertEqual(gate.select_projects(["scripts/react-doctor/package.json"]), gate.PROJECTS)
 
+    def test_scan_passes_no_warnings_by_default_and_honors_opt_in(self):
+        seen_cmds = []
+        proj_dir = os.path.join(self.tmp, "repo", "webviews")
+        os.makedirs(os.path.join(proj_dir, "node_modules"))
+
+        def fake_run(cmd, cwd=None, env=None, capture_output=False, text=False, timeout=None):
+            seen_cmds.append(list(cmd))
+            out_path = cmd[cmd.index("--json-out") + 1]
+            with open(out_path, "w") as handle:
+                json.dump(report(), handle)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(gate, "REPO", os.path.join(self.tmp, "repo")), \
+                mock.patch.object(gate, "run_bounded", side_effect=fake_run):
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CMUX_REACT_DOCTOR_INCLUDE_WARNINGS", None)
+                gate.scan("/fake/react-doctor", "webviews", self.reports)
+            with mock.patch.dict(os.environ, {"CMUX_REACT_DOCTOR_INCLUDE_WARNINGS": "1"}):
+                gate.scan("/fake/react-doctor", "webviews", self.reports)
+
+        self.assertIn("--no-warnings", seen_cmds[0])
+        self.assertNotIn("--no-warnings", seen_cmds[1])
+
+    def test_parallel_preinstall_and_scan_preserve_order(self):
+        import threading
+        repo_dir = os.path.join(self.tmp, "repo")
+        tool_dir = os.path.join(repo_dir, "scripts", "react-doctor")
+        os.makedirs(tool_dir)
+        for p in ("webviews", "web"):
+            os.makedirs(os.path.join(repo_dir, p))
+
+        install_barrier = threading.Barrier(3, timeout=5)
+        scan_barrier = threading.Barrier(2, timeout=5)
+
+        def fake_install(directory):
+            install_barrier.wait()
+            if directory == tool_dir:
+                bin_dir = os.path.join(tool_dir, "node_modules", ".bin")
+                os.makedirs(bin_dir, exist_ok=True)
+                with open(os.path.join(bin_dir, "react-doctor"), "w") as handle:
+                    handle.write("#!/bin/sh\n")
+            else:
+                os.makedirs(os.path.join(directory, "node_modules"), exist_ok=True)
+
+        def fake_scan(binary, project, out_dir):
+            scan_barrier.wait()
+            out_path = os.path.join(out_dir, gate.report_name(project) + ".json")
+            with open(out_path, "w") as handle:
+                json.dump(report(), handle)
+            return out_path
+
+        out = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_install", side_effect=fake_install), \
+                mock.patch.object(gate, "scan", side_effect=fake_scan), \
+                mock.patch.dict(os.environ, {"CMUX_REACT_DOCTOR_JOBS": "4"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = gate.main(["--project", "webviews", "--project", "web", "--out-dir", self.reports])
+
+        self.assertEqual(code, 0, out.getvalue())
+        text = out.getvalue()
+        self.assertLess(text.index("react-doctor: webviews:"), text.index("react-doctor: web:"))
+
 
 if __name__ == "__main__":
     unittest.main()

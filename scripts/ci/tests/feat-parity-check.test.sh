@@ -532,4 +532,65 @@ for n in 1 2; do
   ! unobstructed "$TMP/cut" "$n" || fail "a shallow cut above $n merge base(s) was missed"
   unobstructed "$TMP/no-cut" "$n" || fail "a cut outside the range blocked $n merge base(s)"
 done
+# Pre-seed no-op fast-exit: when cmux-tui/Cargo.toml exists and cmux-tui-clippy-changed.py supports --size-out
+# and reports no cmux-tui workspace package changed (with an empty/absent size file), both compile-rust and
+# clippy-changed skip ghostty-next, pinned go, clippy-base-seed restore, and clippy-base-seed verdict.
+NOOP="$TMP/preseed-noop"
+mkdir -p "$NOOP/.github/scripts" "$NOOP/ghostty-next" "$NOOP/cmux-tui/crates/cmux-tailnet" "$NOOP/cmux-tui/docs" "$NOOP/scripts/ci"
+printf '[workspace]\nmembers = []\n' >"$NOOP/cmux-tui/Cargo.toml"
+: >"$NOOP/ghostty-next/build.zig"
+echo 1.24.0 >"$NOOP/cmux-tui/crates/cmux-tailnet/go-version"
+for f in cargo-mem-jobs.sh; do cp "$ROOT/scripts/ci/$f" "$NOOP/scripts/ci/"; done
+printf 'import sys\nsys.exit(0)\n' >"$NOOP/.github/scripts/test_cmux_tui_clippy_changed.py"
+: >"$NOOP/.github/scripts/cmux-tui-fmt-changed.py"
+printf 'import sys\nsys.exit(1)\n' >"$NOOP/scripts/ci/cargo_test_verdict.py"
+cat >"$NOOP/.github/scripts/cmux-tui-clippy-changed.py" <<NOOPPY
+import os, sys
+open("$TMP/calls", "a").write("noop-clippy " + " ".join(sys.argv[1:]) + "\n")
+if "--size-out" in sys.argv:
+    if os.environ.get("NOOP_HAS_PKG") == "1":
+        idx = sys.argv.index("--size-out")
+        open(sys.argv[idx + 1], "w").write("2\n")
+        print("cmux-tui-clippy-changed: selected 2 package(s)")
+    else:
+        print("cmux-tui-clippy-changed: no cmux-tui workspace package changed")
+    sys.exit(0)
+print("cmux-tui-clippy-changed: full run")
+NOOPPY
+cat >"$NOOP/scripts/ci/clippy-base-seed.sh" <<NOOPSEED
+#!/bin/bash
+echo "noop-seed \$*" >> "$TMP/calls"
+if [[ "\$1" == cargo-home-prepare ]]; then
+  want="\$PWD/.build/clippy-seed-cargo-home"
+  mkdir -p "\$want"
+  echo "\$want"
+fi
+NOOPSEED
+chmod +x "$NOOP/scripts/ci/clippy-base-seed.sh"
+git_fixture_init "$NOOP" && git -C "$NOOP" add -A && git -C "$NOOP" -c user.email=t@t -c user.name=t commit -qm base
+nbase=$(git -C "$NOOP" rev-parse HEAD)
+echo "doc edit" >"$NOOP/cmux-tui/docs/note.md"
+git -C "$NOOP" add -A && git -C "$NOOP" -c user.email=t@t -c user.name=t commit -qm "non-member doc edit"
+printf '#!/bin/bash\necho "go version go1.24.0 linux/amd64"\n' >"$TMP/bin/go"
+printf '#!/bin/bash\n' >"$TMP/bin/zig"
+chmod +x "$TMP/bin/go" "$TMP/bin/zig"
+
+: >"$TMP/calls"
+out=$( (cd "$NOOP" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" compile-rust "$nbase") 2>&1) || fail "compile-rust pre-seed no-op failed: $out"
+! grep -q '^noop-seed restore' "$TMP/calls" || fail "compile-rust pre-seed no-op ran clippy-base-seed restore: $(calls)"
+! grep -q '^noop-seed verdict' "$TMP/calls" || fail "compile-rust pre-seed no-op ran clippy-base-seed verdict: $(calls)"
+grep -q 'pass (no workspace package)' < <(printf '%s\n' "$out") || fail "compile-rust pre-seed no-op summary missing: $out"
+
+: >"$TMP/calls"
+out=$( (cd "$NOOP" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" clippy-changed "$nbase") 2>&1) || fail "clippy-changed pre-seed no-op failed: $out"
+! grep -q '^noop-seed restore' "$TMP/calls" || fail "clippy-changed pre-seed no-op ran clippy-base-seed restore: $(calls)"
+grep -q 'pass (no workspace package)' < <(printf '%s\n' "$out") || fail "clippy-changed pre-seed no-op summary missing: $out"
+
+# When --size-out writes a non-empty size file (workspace packages changed), the full seeded path runs.
+: >"$TMP/calls"
+out=$( (cd "$NOOP" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k NOOP_HAS_PKG=1 /bin/bash "$SCRIPT" compile-rust "$nbase") 2>&1) || fail "compile-rust with changed workspace package failed: $out"
+grep -q '^noop-seed restore' "$TMP/calls" || fail "compile-rust with changed workspace package skipped clippy-base-seed restore: $(calls)"
+grep -q 'full run' < <(printf '%s\n' "$out") || fail "compile-rust with changed workspace package did not run full clippy: $out"
+rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
+
 printf 'feat-parity-check tests: ok\n'
