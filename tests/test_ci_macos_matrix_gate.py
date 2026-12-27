@@ -627,9 +627,13 @@ class SequentialGateTest(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, base_dir, True)
         # Pre-create all fixture directories and executable stubs on the main thread before spawning workers
         # so no worker writes an executable script while another worker forks.
+        # Schedule the slowest sleep-bearing cases first so they overlap with the fast cases.
         names = (
-            "cached_for_next",
             "pull_warm_background",
+            "pull_warm_disabled",
+            "router_vm_slots",
+            "slot_dead_takeover",
+            "cached_for_next",
             "changed_pin",
             "cross_disk_floor",
             "reclaim_then_fetch",
@@ -639,8 +643,6 @@ class SequentialGateTest(unittest.TestCase):
             "major_fails_twice",
             "single_major_leg",
             "leg_noroom",
-            "slot_dead_takeover",
-            "router_vm_slots",
             "live_job_inuse",
             "api_handed_over",
             "api_host_noroom",
@@ -681,12 +683,14 @@ class SequentialGateTest(unittest.TestCase):
                     fx.log.unlink()
                 run2 = fx.run_gate("--majors", "26")
                 out2, calls2 = fx.output, fx.calls()
+                return name, (run1, out1, leg1, warming_now, inuse_now, warming_after, warm_log, cached_26,
+                              run2, out2, calls2)
+            if name == "pull_warm_disabled":
+                root = fx.dir / "root"
                 (fx.dir / "pull-sleep").write_text("3")
-                shutil.rmtree(root / "cache/26")
                 run3 = fx.run_gate("--majors", "26", NIGHTLY_MATRIX_PULL_SECONDS="1", NIGHTLY_MATRIX_LEG="fallback",
                                    NIGHTLY_MATRIX_WARM_SECONDS="0")
-                return name, (run1, out1, leg1, warming_now, inuse_now, warming_after, warm_log, cached_26,
-                              run2, out2, calls2, run3, fx.output, (root / "cache/26").exists())
+                return name, (run3, fx.output, (root / "cache/26").exists())
             if name == "changed_pin":
                 home = fx.dir / "root/cache/15"
                 home.mkdir(parents=True)
@@ -800,7 +804,7 @@ class SequentialGateTest(unittest.TestCase):
             raise AssertionError(f"unknown case {name}")
 
         cls._cases = {}
-        workers = min(6, max(2, _usable_cpus()))
+        workers = min(len(names), 10, max(2, _usable_cpus()))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for name, outcome in pool.map(run_case, names):
                 cls._cases[name] = outcome
@@ -912,7 +916,8 @@ class SequentialGateTest(unittest.TestCase):
         26.9 GB pull at 1200 s and deleted it, so every night began at 0% and the leg failed 9 nights of 13. A cut pull
         is the host's problem (noroom, exit 0) and goes on outside the job, so the next leg there finds it cached."""
         (run1, out1, leg1, warming_now, inuse_now, warming_after, warm_log, cached_26,
-         run2, out2, calls2, run3, out3, cache_26_after_off) = self._cases["pull_warm_background"]
+         run2, out2, calls2) = self._cases["pull_warm_background"]
+        run3, out3, cache_26_after_off = self._cases["pull_warm_disabled"]
         self.assertEqual(run1.returncode, 0, run1.stdout + run1.stderr)
         self.assertIn("verdict=noroom", out1)
         self.assertEqual((leg1["major"], leg1["leg"], leg1["verdict"]), ("26", "fallback", "noroom"))

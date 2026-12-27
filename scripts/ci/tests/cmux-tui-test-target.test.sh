@@ -2,7 +2,13 @@
 # Exercise the canonical save helper without building Cargo or accessing R2.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+TMP=$(mktemp -d)
+lock_pid=""
+cleanup() {
+  [[ -n "$lock_pid" ]] && kill "$lock_pid" 2>/dev/null || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
 repo="$TMP/repo"
 mkdir -p "$repo/scripts/ci" "$repo/cmux-tui" "$TMP/bin"
 cp "$ROOT/scripts/ci/cmux-tui-test-target.sh" "$repo/scripts/ci/"
@@ -131,7 +137,7 @@ echo archive > "$TMPDIR/archive"
 rm -rf "$dir".r2-restoring.*
 mine="$(mktemp -d "$dir.r2-restoring.XXXXXX")"; mkdir -p "$mine/debug/.fingerprint/acpmux-1" "$mine/fast-test/deps"
 [[ -z "${STUB_CUT:-}" ]] || exit 124
-sleep 1
+[[ -z "${STUB_SLEEP:-}" ]] || sleep "$STUB_SLEEP"
 [[ -d "$mine/debug" ]] || { echo "another restore deleted this unpack"; exit 1; }
 rm -rf "$dir"; mv "$mine" "$dir"; rm -f "$TMPDIR/archive"
 SH
@@ -151,7 +157,7 @@ nothing_left() {
 if command -v flock >/dev/null 2>&1; then
   # Four steps at once: one download, and every step has the build.
   rm -rf "$TARGET"; : > "$CALLS"
-  for i in 1 2 3 4; do restore 1 > "$TMP/r$i" & done; wait
+  for i in 1 2 3 4; do STUB_SLEEP=0.25 restore 1 > "$TMP/r$i" & done; wait
   [[ "$(cat "$CALLS")" == restore ]] || { echo "restored $(wc -l < "$CALLS") times" >&2; cat "$TMP"/r[1-4] >&2; exit 1; }
   [[ -d "$TARGET/debug/.fingerprint/acpmux-1" && "$(cat "$TMP"/r[1-4] | grep -c 'already holds a workspace build')" == 3 ]]
   nothing_left
@@ -165,9 +171,15 @@ if command -v flock >/dev/null 2>&1; then
   # A step that ends soon neither waits for the lock past half its time nor starts a restore it would be killed in.
   rm -rf "$TARGET"; : > "$CALLS"
   lock="$(ls "$TMP"/rt/cmux-tui-target-*.lock)"
-  flock "$lock" sleep 8 & sleep 0.5; began=$SECONDS
+  ( flock -x 9; exec sleep 8 ) 9>"$lock" & lock_pid=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    flock -n "$lock" true 2>/dev/null || break
+    sleep 0.05
+  done
+  began=$SECONDS
   CI_STEP_DEADLINE=$(($(date +%s) + 6)) restore 4 | grep -q 'another step still restores after [23] s'
-  ((SECONDS - began < 6)); wait
+  ((SECONDS - began < 6))
+  kill "$lock_pid" 2>/dev/null || true; wait "$lock_pid" 2>/dev/null || true; lock_pid=""
   CI_STEP_DEADLINE=$(($(date +%s) + 40)) restore 4 | grep -q 'nothing restored'
   [[ ! -s "$CALLS" ]]; nothing_left
   # A 300 s step's restore ends before the step does; its cut does not keep a longer step from trying.

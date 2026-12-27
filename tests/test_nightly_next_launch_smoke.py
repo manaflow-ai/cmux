@@ -793,15 +793,16 @@ class GateScriptTests(unittest.TestCase):
     @staticmethod
     def _cache_key(plan: list[str], attempt_seconds: str, stale: dict | None,
                    stale_folder: bool, summary: str, soak: int | None, mounted: bool,
-                   soak_code: str | None) -> tuple:
+                   soak_code: str | None, soak_wait: str = "60") -> tuple:
         stale_key = None if stale is None else json.dumps(stale, sort_keys=True)
-        return (tuple(plan), attempt_seconds, stale_key, stale_folder, summary, soak, mounted, soak_code)
+        return (tuple(plan), attempt_seconds, stale_key, stale_folder, summary, soak, mounted, soak_code, soak_wait)
 
     @staticmethod
     def _prepare_gate_dir(root: Path, plan: list[str], attempt_seconds: str = "60",
                           stale: dict | None = None, stale_folder: bool = False,
                           summary: str = "summary.md", soak: int | None = 0,
-                          mounted: bool = False, soak_code: str | None = None) -> tuple[list[str], dict[str, str], Path, Path, str]:
+                          mounted: bool = False, soak_code: str | None = None,
+                          soak_wait: str | None = None) -> tuple[list[str], dict[str, str], Path, Path, str]:
         if True:
             calls = root / "calls.log"
             ci = root / "scripts" / "ci"
@@ -912,7 +913,7 @@ class GateScriptTests(unittest.TestCase):
             env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(root / "runner"), "STUB_PLAN": ",".join(plan),
                    "LAUNCH_SMOKE_ATTEMPT_SECONDS": attempt_seconds, "LAUNCH_SMOKE_KILL_GRACE": "1",
                    "GITHUB_STEP_SUMMARY": str(root / summary), "STUB_CALLS": str(calls),
-                   "LAUNCH_SMOKE_SOAK_WAIT": os.environ.get("LAUNCH_SMOKE_SOAK_WAIT", "60")}
+                   "LAUNCH_SMOKE_SOAK_WAIT": soak_wait if soak_wait is not None else os.environ.get("LAUNCH_SMOKE_SOAK_WAIT", "60")}
             if mounted:
                 # The job's one mount of this DMG (final-dmg-mount.sh): the stub names the app in it.
                 (ci / "nightly-steps" / "final-dmg-mount.sh").write_text(
@@ -933,10 +934,10 @@ class GateScriptTests(unittest.TestCase):
     def _exec_gate(cls, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
                    stale_folder: bool = False, summary: str = "summary.md",
                    soak: int | None = 0, mounted: bool = False,
-                   soak_code: str | None = None) -> tuple[int, str, bool, list[str], Path, str]:
+                   soak_code: str | None = None, soak_wait: str | None = None) -> tuple[int, str, bool, list[str], Path, str]:
         with tempfile.TemporaryDirectory() as tmp:
             prepared = cls._prepare_gate_dir(
-                Path(tmp), plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code
+                Path(tmp), plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code, soak_wait
             )
             return cls._run_prepared_gate(prepared)
 
@@ -1007,20 +1008,29 @@ class GateScriptTests(unittest.TestCase):
             (["crash", "crash"], {"stale_folder": True}),
             (["cut-crash", "cut-crash"], {"attempt_seconds": "2", "stale": cls._STALE_OLD_PASS}),
             (["stubborn"], {"attempt_seconds": "1"}),
+            (["seeded-no-home"], {"soak": 0, "mounted": True,
+                                  "soak_code": "import sys, time; time.sleep(1); print('soak-evidence'); sys.exit(0)\n"}),
+            (["seeded-no-home"], {"soak": 1, "mounted": True,
+                                  "soak_code": "import sys, time; time.sleep(1); print('soak-evidence'); sys.exit(1)\n"}),
+            (["seeded-no-home"], {"soak": 3, "mounted": True,
+                                  "soak_code": "import sys, time; time.sleep(1); print('soak-evidence'); sys.exit(3)\n"}),
+            (["seeded-no-home"], {"mounted": True, "soak_wait": "1",
+                                  "soak_code": "import time; time.sleep(50)  # past the wait\n"}),
         )
         cls._gate_cache = {}
         base_dir = Path(tempfile.mkdtemp(prefix="gate-prewarm-"))
         cls.addClassCleanup(shutil.rmtree, base_dir, True)
         cpus = os.cpu_count() or 4
-        # Timed scenarios wait on 1-2s stub sleeps (near-zero CPU); scheduling them first in one bounded
-        # pool lets fast scenarios share idle slots while timed sleeps overlap across 8-12 workers.
-        pool_workers = min(len(scenarios), min(12, max(8, cpus * 2)))
+        # Timed scenarios wait on 1-2s stub sleeps (near-zero CPU); scheduling the longest 2-attempt
+        # timed cases first across a bounded pool overlaps all stub sleeps into one wave.
+        pool_workers = min(len(scenarios), min(24, max(12, cpus * 2)))
 
         fast_items = []
         timed_items = []
         seen_keys = set()
         for index, (plan, kwargs) in enumerate(scenarios):
             attempt_seconds = kwargs.get("attempt_seconds", "60")
+            soak_wait = kwargs.get("soak_wait", "60")
             key = cls._cache_key(
                 plan,
                 attempt_seconds,
@@ -1030,6 +1040,7 @@ class GateScriptTests(unittest.TestCase):
                 kwargs.get("soak", 0),
                 kwargs.get("mounted", False),
                 kwargs.get("soak_code"),
+                soak_wait,
             )
             if key in seen_keys:
                 continue
@@ -1037,24 +1048,33 @@ class GateScriptTests(unittest.TestCase):
             scenario_root = base_dir / f"s-{index}"
             scenario_root.mkdir()
             prepared = cls._prepare_gate_dir(scenario_root, plan, **kwargs)
-            (fast_items if attempt_seconds == "60" else timed_items).append((key, prepared))
+            is_timed = attempt_seconds != "60" or kwargs.get("soak_code") is not None
+            if is_timed:
+                # 2-attempt timed scenarios sleep up to 2x longer than 1-attempt ones: start them first.
+                timed_items.append((0 if len(plan) >= 2 else 1, key, prepared))
+            else:
+                fast_items.append((key, prepared))
+
+        timed_items.sort(key=lambda row: row[0])
+        ordered_timed = [(k, p) for _, k, p in timed_items]
 
         def run_item(item):
             key, prepared = item
             return key, cls._run_prepared_gate(prepared)
 
         with ThreadPoolExecutor(max_workers=pool_workers) as pool:
-            for key, outcome in pool.map(run_item, [*timed_items, *fast_items]):
+            for key, outcome in pool.map(run_item, [*ordered_timed, *fast_items]):
                 cls._gate_cache[key] = outcome
 
     def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
                  stale_folder: bool = False, summary: str = "summary.md",
                  soak: int | None = 0, mounted: bool = False,
                  soak_code: str | None = None) -> tuple[int, str, bool]:
-        key = self._cache_key(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code)
+        soak_wait = os.environ.get("LAUNCH_SMOKE_SOAK_WAIT", "60")
+        key = self._cache_key(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code, soak_wait)
         outcome = self._gate_cache.get(key)
         if outcome is None:
-            outcome = self._exec_gate(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code)
+            outcome = self._exec_gate(plan, attempt_seconds, stale, stale_folder, summary, soak, mounted, soak_code, soak_wait)
             self._gate_cache[key] = outcome
         code, output, cleaned, call_lines, root, summary_text = outcome
         self.call_lines = list(call_lines)
@@ -1450,16 +1470,46 @@ class PostPublishSeededHomeTests(unittest.TestCase):
 class RecordTheVerdictStepTests(unittest.TestCase):
     """The smoke job's step 'Record the verdict', run as the runner runs it, on attempts that a harness left."""
 
-    def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
-        """(exit, output, GITHUB_OUTPUT, summary). JUDGE: the text of another nightly_next_launch_smoke.py."""
-        step = next(s for s in _load_yaml(WORKFLOW)["jobs"]["smoke"]["steps"]
-                    if s.get("name") == "Record the verdict")
-        self.assertNotIn("${{", step["run"])  # nothing for the runner to expand: the text below is what runs
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._step = next(s for s in _load_yaml(WORKFLOW)["jobs"]["smoke"]["steps"]
+                         if s.get("name") == "Record the verdict")
+        cls._judge_source = (ROOT / "scripts" / "ci" / "nightly_next_launch_smoke.py").read_text()
+        old_judge = (
+            "import sys\nif sys.argv[1] == 'verdict':\n    print('pass')\nelif sys.argv[1] == 'evidence':\n"
+            "    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('ok\n')\nelse:\n"
+            "    sys.stderr.write('invalid choice\n')\n    sys.exit(2)\n"
+        )
+        prewarm = (
+            ([(0, BOTH_HOMES)], None),
+            ([(0, SEED_FAULT)], None),
+            ([(1, SEEDED_CRASH), (0, SEED_NOT_READ)], None),
+            ([(0, PASSED)], None),
+            ([(0, seeded_unchecked("cannot-run", "RuntimeError: a\n::error title=x::b\n::set-output name=verdict::crash"))], None),
+            ([(1, SEEDED_CRASH), (1, SEEDED_CRASH)], None),
+            ([(1, SEEDED_CRASH)], None),
+            ([(1, SEEDED_NO_HOME), (1, SEEDED_NO_HOME)], None),
+            ([(0, SEED_FAULT)], old_judge),
+            ([(0, SEED_FAULT)], old_judge.replace("sys.exit(2)", "sys.exit(1)")),
+        )
+        cls._step_cache: dict[str, tuple[int, str, str, str]] = {}
+        if "${{" in cls._step["run"]:
+            return
+        with ThreadPoolExecutor(max_workers=min(len(prewarm), max(2, os.cpu_count() or 4), 8)) as pool:
+            results = list(pool.map(lambda item: (cls._step_key(*item), cls._exec_step(*item)), prewarm))
+        cls._step_cache = dict(results)
+
+    @staticmethod
+    def _step_key(attempts: list[tuple[int, dict]], judge: str | None) -> str:
+        return json.dumps([attempts, judge], sort_keys=True)
+
+    @classmethod
+    def _exec_step(cls, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts" / "ci").mkdir(parents=True)
-            source = ROOT / "scripts" / "ci" / "nightly_next_launch_smoke.py"
-            (root / "scripts" / "ci" / source.name).write_text(judge if judge is not None else source.read_text())
+            (root / "scripts" / "ci" / "nightly_next_launch_smoke.py").write_text(
+                judge if judge is not None else cls._judge_source)
             for n, (status, report) in enumerate(attempts, 1):
                 out = root / "temp" / "launch-smoke" / f"attempt-{n}"
                 out.mkdir(parents=True)
@@ -1471,11 +1521,19 @@ class RecordTheVerdictStepTests(unittest.TestCase):
                    "GITHUB_STEP_SUMMARY": str(root / "summary")}
             for name in ("output", "summary"):
                 (root / name).write_text("")
-            result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+            result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", cls._step["run"]],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=60)
             return (result.returncode, result.stdout + result.stderr, (root / "output").read_text(),
                     (root / "summary").read_text())
 
+    def run_step(self, attempts: list[tuple[int, dict]], judge: str | None = None) -> tuple[int, str, str, str]:
+        """(exit, output, GITHUB_OUTPUT, summary). JUDGE: the text of another nightly_next_launch_smoke.py."""
+        self.assertNotIn("${{", self._step["run"])  # nothing for the runner to expand: the text below is what runs
+        key = self._step_key(attempts, judge)
+        cached = self._step_cache.get(key)
+        if cached is not None:
+            return cached
+        return self._exec_step(attempts, judge)
     def test_a_pass_of_both_homes_says_nothing_more(self) -> None:
         status, output, outputs, summary = self.run_step([(0, BOTH_HOMES)])
         self.assertEqual((status, outputs), (0, "verdict=pass\n"), output)

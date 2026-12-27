@@ -4,8 +4,11 @@
 17 Nightly runs (12-20..26) lost a 653 MB delta basis this way: 1.0 to 1.7 GB came in per 300 s, but each try was killed
 after 120 s and the next one started from zero.
 """
+import concurrent.futures
 import hashlib
 import http.server
+import math
+import multiprocessing
 import io
 import json
 import os
@@ -197,5 +200,122 @@ class Resume(unittest.TestCase):
         self.assertNotIn("from zero", done.stderr)
 
 
+def _available_cpus() -> int:
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                return max(1, math.ceil(quota / period))
+    except OSError:
+        pass
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            return max(1, len(os.sched_getaffinity(0)))
+    except OSError:
+        pass
+    return max(1, os.cpu_count() or 1)
+
+
+_RESUME_PRIORITY = {
+    "test_damaged_kept_bytes_are_dropped_and_fetched_once_from_zero": 0,
+    "test_a_silent_server_ends_the_download_and_the_next_one_goes_on": 1,
+    "test_what_another_artifact_left_is_not_used": 2,
+    "test_the_deadline_ends_a_moving_download_and_keeps_it": 3,
+    "test_one_trickling_connection_is_replaced": 4,
+}
+
+
+def _run_one_case(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        not set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        or os.environ.get("TEST_DOWNLOAD_RUN_ARTIFACT_RESUME_SERIAL") == "1"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = [
+        ("Resume", method) for method in loader.getTestCaseNames(Resume)
+    ]
+    workers = min(_available_cpus(), 8, len(work))
+    if workers <= 1 or len(work) < 2:
+        return
+    work.sort(key=lambda item: (_RESUME_PRIORITY.get(item[1], 99), item[1]))
+    started = time.monotonic()
+    # Generate the 40 MiB zip fixture once in the parent so forked workers share it via COW.
+    Resume.setUpClass()
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    try:
+        ctx = multiprocessing.get_context("fork")
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            for ran, fails, errs, sk, xf, xp in pool.map(_run_one_case, work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+    finally:
+        try:
+            Resume.tearDownClass()
+        finally:
+            Resume.doClassCleanups()
+    elapsed = time.monotonic() - started
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    sys.exit(0 if ok else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

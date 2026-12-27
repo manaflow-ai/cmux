@@ -23,11 +23,16 @@ import collections
 import concurrent.futures
 import importlib.util
 import json
+import math
+import multiprocessing
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
+import threading
+import time
 import unicodedata
 import unittest
 from pathlib import Path
@@ -187,6 +192,44 @@ BY_NAME = {"import_module", "__import__"}
 _SCANS: dict[tuple[str, int, int], tuple] = {}
 
 
+def _scan_one_for_pool(item: tuple[str, int, int, bool]):
+    path_str, mtime_ns, size, ignore_errors = item
+    try:
+        return (path_str, mtime_ns, size), scan_file(Path(path_str)), None
+    except (SyntaxError, UnicodeDecodeError) as err:
+        if ignore_errors:
+            return (path_str, mtime_ns, size), None, None
+        return (path_str, mtime_ns, size), None, err
+
+
+def _prewarm_scans(paths: list[Path], *, ignore_errors: bool = False) -> None:
+    missing: list[tuple[str, int, int, bool]] = []
+    for path in paths:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if key not in _SCANS:
+            missing.append((key[0], key[1], key[2], ignore_errors))
+    if (
+        len(missing) < 32
+        or sys.modules.get(__name__) is None
+        or os.environ.get("TEST_SCRIPT_MODULE_LOADS_SERIAL") == "1"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        return
+    workers = min(_available_cpus(), 8, len(missing))
+    if workers <= 1:
+        return
+    ctx = multiprocessing.get_context("fork")
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+        for key, value, err in pool.map(_scan_one_for_pool, missing, chunksize=8):
+            if err is not None:
+                raise err
+            if value is not None:
+                _SCANS[key] = value
+
+
 def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[int, str]]]:
     """scan_file(path), once per file version: three tests walk the same ~1,400 files (about 47 s each on a loaded
     runner, 2026-12-12), so a file's parse is kept by its path, mtime and size. A raise is not kept."""
@@ -275,8 +318,27 @@ def _scan_tree(tree: ast.AST) -> tuple[set[str], list[tuple[int, str, str]], lis
     if not has_loader_call and not has_by_name_call:
         return imported, [], []
 
-    def names(node: ast.AST) -> set[str]:
-        return {n.id for n in ast.walk(node) if type(n) is ast.Name}
+    names_cache: dict[int, frozenset[str]] = {}
+    py_literal_cache: dict[int, str | None] = {}
+
+    def names(node: ast.AST) -> frozenset[str]:
+        key = id(node)
+        cached = names_cache.get(key)
+        if cached is None:
+            cached = frozenset(n.id for n in ast.walk(node) if type(n) is ast.Name)
+            names_cache[key] = cached
+        return cached
+
+    def direct_py_literal(node: ast.AST) -> str | None:
+        key = id(node)
+        if key not in py_literal_cache:
+            found_lit = None
+            for n in ast.walk(node):
+                if type(n) is ast.Constant and isinstance(n.value, str) and n.value.endswith(".py"):
+                    found_lit = n.value
+                    break
+            py_literal_cache[key] = found_lit
+        return py_literal_cache[key]
 
     helpers: set[str] = set()
     import_helpers: set[str] = set()
@@ -326,16 +388,26 @@ def _scan_tree(tree: ast.AST) -> tuple[set[str], list[tuple[int, str, str]], lis
                     pending.append(target)
         return not repo_path_names.isdisjoint(names(node))
 
-    def file_name(node: ast.AST, seen: frozenset[str] = frozenset()) -> str | None:
-        for n in ast.walk(node):
-            if type(n) is ast.Constant and isinstance(n.value, str) and n.value.endswith(".py"):
-                return n.value
+    def file_name(node: ast.AST) -> str | None:
+        direct = direct_py_literal(node)
+        if direct is not None:
+            return direct
         table = get_assigns()
-        for name in names(node) - seen:
+        # Shared visited set makes reachability O(V + E) instead of O(N!) across flat file-wide assigns.
+        visited: set[str] = set()
+        pending = collections.deque(names(node))
+        while pending:
+            name = pending.popleft()
+            if name in visited:
+                continue
+            visited.add(name)
             for value in table.get(name, ()):
-                found = file_name(value, seen | {name})
-                if found:
+                found = direct_py_literal(value)
+                if found is not None:
                     return found
+                for nxt in names(value):
+                    if nxt not in visited:
+                        pending.append(nxt)
         return None
 
     def literal(call: ast.Call) -> str | None:
@@ -386,6 +458,9 @@ def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]],
     loaders: dict[str, list[tuple[str, int, str]]] = collections.defaultdict(list)
     unread: list[str] = []
     tests = test_files(root)
+    scripts = sorted(set(root.glob("scripts/**/*.py")) - set(tests))
+    _prewarm_scans(tests, ignore_errors=False)
+    _prewarm_scans(scripts, ignore_errors=True)
     for path in tests:
         rel = path.relative_to(root).as_posix()
         imported, loads, unknown = scan(path)
@@ -398,7 +473,7 @@ def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]],
             loaders[stem].append((rel, line, called))
     # Scripts import their siblings by name, and a test that imports such a script imports them with it.
     script_importers: dict[str, set[str]] = collections.defaultdict(set)
-    for path in sorted(set(root.glob("scripts/**/*.py")) - set(tests)):
+    for path in scripts:
         try:
             imported, _, _ = scan(path)
         except (SyntaxError, UnicodeDecodeError):
@@ -485,7 +560,12 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
 # gets instead of the real module.
 STUBS_LEFT = textwrap.dedent('''
     import importlib, json, os, sys, types
-    root, order, stems = sys.argv[1], json.loads(sys.argv[2]), set(json.loads(sys.argv[3]))
+    root = sys.argv[1]
+    if len(sys.argv) >= 4:
+        order, stems = json.loads(sys.argv[2]), set(json.loads(sys.argv[3]))
+    else:
+        payload = json.loads(sys.stdin.read())
+        order, stems = payload["order"], set(payload["stems"])
     def real(module):
         return isinstance(module, types.ModuleType) and (
             getattr(module, "__spec__", None) is not None or getattr(module, "__file__", None))
@@ -747,10 +827,14 @@ class ScriptModuleLoadTests(unittest.TestCase):
         # Both orders at once, each in its own interpreter: one after the other they were the longest single guard
         # file's main cost in CI (about 190 s, 2026-12-12).
         orders = (shared, list(reversed(shared)))
+        def _run_one_object(order):
+            with tempfile.TemporaryDirectory(prefix="sml-one-obj-") as sub_tmp:
+                return subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
+                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                      env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": sub_tmp})
+
         with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
-            runs = [pool.submit(subprocess.run, [sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
-                                cwd=ROOT, capture_output=True, text=True, timeout=600,
-                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}) for order in orders]
+            runs = [pool.submit(_run_one_object, order) for order in orders]
         for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
                 done = run.result()
@@ -877,9 +961,11 @@ class ScriptModuleLoadTests(unittest.TestCase):
                     "scripts/cmux-next/test_split_scale_background.py"):
             self.assertIn(rel, order)
         stems = sorted({p.stem for p in [*ROOT.glob("scripts/**/*.py"), *ROOT.glob("tests/*.py")]})
-        done = subprocess.run([sys.executable, "-c", STUBS_LEFT, str(ROOT), json.dumps(order), json.dumps(stems)], cwd=ROOT,
-                              capture_output=True, text=True, timeout=600,
-                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        with tempfile.TemporaryDirectory(prefix="sml-stubs-") as sub_tmp:
+            done = subprocess.run([sys.executable, "-c", STUBS_LEFT, str(ROOT)], cwd=ROOT,
+                                  input=json.dumps({"order": order, "stems": stems}),
+                                  capture_output=True, text=True, timeout=600,
+                                  env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": sub_tmp})
         self.assertEqual(done.returncode, 0, done.stderr[-4000:])
         result = json.loads(done.stdout.strip().splitlines()[-1])
         self.assertEqual(result["left"], {}, json.dumps(result, indent=1))
@@ -907,20 +993,168 @@ class ScriptModuleLoadTests(unittest.TestCase):
         driver = ("import sys, unittest\nsys.path.insert(0, sys.argv[1])\n"
                   "suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[2:])\n"
                   "sys.exit(not unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful())\n")
-        for order in ((STUB_POLLUTER, STUB_VICTIM), (STUB_VICTIM, STUB_POLLUTER)):
+        orders = ((STUB_POLLUTER, STUB_VICTIM), (STUB_VICTIM, STUB_POLLUTER))
+        def _run_procs(order):
+            with tempfile.TemporaryDirectory(prefix="sml-procs-") as sub_tmp:
+                return subprocess.run([sys.executable, "-c", driver, str(STUB_SUITES), *order],
+                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                      env={**os.environ, "TMPDIR": sub_tmp})
+
+        with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
+            runs = [pool.submit(_run_procs, order) for order in orders]
+        for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
-                done = subprocess.run([sys.executable, "-c", driver, str(STUB_SUITES), *order], cwd=ROOT,
-                                      capture_output=True, text=True, timeout=600)
+                done = run.result()
                 self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
 
     @unittest.skipUnless(importlib.util.find_spec("pytest"), "needs pytest")
     def test_the_route_polluter_and_its_victim_pass_in_either_order(self):
-        for order in ((POLLUTER, VICTIM), (VICTIM, POLLUTER)):
+        orders = ((POLLUTER, VICTIM), (VICTIM, POLLUTER))
+        def _run_route(order):
+            with tempfile.TemporaryDirectory(prefix="sml-route-") as sub_tmp:
+                return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                       "-p", "no:randomly", *order],
+                                      cwd=ROOT, capture_output=True, text=True, timeout=600,
+                                      env={**os.environ, "TMPDIR": sub_tmp})
+
+        with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:
+            runs = [pool.submit(_run_route, order) for order in orders]
+        for order, run in zip(orders, runs):
             with self.subTest(first=order[0]):
-                done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-                                       *order], cwd=ROOT, capture_output=True, text=True, timeout=600)
+                done = run.result()
                 self.assertEqual(done.returncode, 0, done.stdout[-4000:] + done.stderr[-2000:])
 
 
+def _available_cpus() -> int:
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                return max(1, math.ceil(quota / period))
+    except OSError:
+        pass
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            return max(1, len(os.sched_getaffinity(0)))
+    except OSError:
+        pass
+    return max(1, os.cpu_count() or 1)
+
+
+_PARALLEL_PRIORITY = {
+    "test_importing_the_sharing_test_files_in_either_order_leaves_one_module_per_file": 0,
+    "test_the_route_polluter_and_its_victim_pass_in_either_order": 1,
+    "test_no_test_file_leaves_a_stub_module_behind": 2,
+    "test_the_procs_stub_polluter_and_its_victim_pass_in_either_order": 3,
+    "test_no_test_file_can_exit_at_import": 4,
+    "test_no_test_loads_by_path_a_file_another_test_imports_by_name": 5,
+    "test_the_import_only_scan_matches_the_full_scan": 6,
+}
+
+
+def _run_one_case(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        not set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        or os.environ.get("TEST_SCRIPT_MODULE_LOADS_SERIAL") == "1"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = []
+    for name, obj in list(globals().items()):
+        if isinstance(obj, type) and issubclass(obj, unittest.TestCase) and obj is not unittest.TestCase:
+            if obj.__module__ != __name__:
+                continue
+            for method in loader.getTestCaseNames(obj):
+                work.append((name, method))
+    workers = min(_available_cpus(), 6, len(work))
+    if workers <= 1 or len(work) < 4:
+        return
+    work.sort(key=lambda item: (_PARALLEL_PRIORITY.get(item[1], 99), item[0], item[1]))
+    started = time.monotonic()
+    # Pre-warm _SCANS in parallel across a fork pool while single-threaded, then run the
+    # subprocess-heavy test methods concurrently via threads (never forking a second pool).
+    try:
+        two_object_loads()
+    except Exception:
+        pass
+    serial_methods = {"test_a_git_that_fails_is_an_error_not_findings"}
+    serial_work = [item for item in work if item[1] in serial_methods]
+    parallel_work = [item for item in work if item[1] not in serial_methods]
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    for item in serial_work:
+        ran, fails, errs, sk, xf, xp = _run_one_case(item)
+        total_run += ran
+        all_failures.extend(fails)
+        all_errors.extend(errs)
+        total_skipped += sk
+        total_xfail += xf
+        total_xpass += xp
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers, len(parallel_work))) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.map(_run_one_case, parallel_work):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    elapsed = time.monotonic() - started
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    sys.exit(0 if ok else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

@@ -2,8 +2,11 @@
 """Exercise the uploader CLI and headers received after urllib processing."""
 from __future__ import annotations
 
+import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import math
+import multiprocessing
 import http.server
 import json
 import os
@@ -74,16 +77,21 @@ class R2UploadRequestsTests(unittest.TestCase):
             PYTHONDONTWRITEBYTECODE="1",
             SSL_CERT_FILE=str(cls.cert),
         )
-        cls._prewarm_slow_cases()
+        cls._slow_cases: dict[str, tuple] = {}
 
     @classmethod
-    def _prewarm_slow_cases(cls) -> None:
-        base_dir = Path(tempfile.mkdtemp(prefix="r2-upload-slow-"))
-        cls.addClassCleanup(shutil.rmtree, base_dir, True)
+    def _get_slow_case(cls, name: str):
+        cached = cls._slow_cases.get(name)
+        if cached is not None:
+            return cached
+        with tempfile.TemporaryDirectory(prefix=f"r2-upload-slow-{name}-") as tmp_dir:
+            _, outcome = cls._run_slow_case(name, Path(tmp_dir))
+        cls._slow_cases[name] = outcome
+        return outcome
 
-        def run_slow(name: str):
-            work = base_dir / name
-            work.mkdir()
+    @classmethod
+    def _run_slow_case(cls, name: str, work: Path):
+        if True:
             env = dict(cls._base_env)
             if name == "slow_large_put":
                 env["CMUX_R2_UPLOAD_IDLE_SECONDS"] = "2"
@@ -264,10 +272,7 @@ class R2UploadRequestsTests(unittest.TestCase):
 
             raise AssertionError(f"unknown slow case {name}")
 
-        order = ("slow_large_put", "download_trickles", "download_never_starts", "write_once_trickles")
-        workers = min(4, max(2, _usable_cpus()))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            cls._slow_cases = dict(pool.map(run_slow, order))
+
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -634,7 +639,7 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertNotIn("R2 DMG ", self.upload(name + ".signature.json", "--write-once", endpoint=endpoint).stderr)
 
     def test_a_slow_large_put_is_bounded_by_idle_gaps_not_total_time(self):
-        result, elapsed, received, body = self._slow_cases["slow_large_put"]
+        result, elapsed, received, body = self._get_slow_case("slow_large_put")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreater(elapsed, 2 * 2)
         self.assertEqual(received, [None, body])
@@ -660,7 +665,7 @@ class R2UploadRequestsTests(unittest.TestCase):
                     self.assertIn("immutable-r2-conflict", result.stdout)
 
     def test_a_download_that_trickles_is_cut_at_its_deadline(self):
-        result, elapsed, target_exists, partial_exists = self._slow_cases["download_trickles"]
+        result, elapsed, target_exists, partial_exists = self._get_slow_case("download_trickles")
         self.assertNotEqual(result.returncode, 0)
         self.assertLess(elapsed, 8)
         self.assertIn("too slow", result.stderr)
@@ -668,13 +673,13 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertFalse(partial_exists)
 
     def test_a_download_whose_answer_never_starts_is_cut_at_its_deadline(self):
-        result, elapsed = self._slow_cases["download_never_starts"]
+        result, elapsed = self._get_slow_case("download_never_starts")
         self.assertNotEqual(result.returncode, 0)
         self.assertLess(elapsed, 5)
         self.assertIn("too slow", result.stderr)
 
     def test_a_write_once_read_back_that_trickles_is_cut_and_retried(self):
-        result, elapsed, get_count = self._slow_cases["write_once_trickles"]
+        result, elapsed, get_count = self._get_slow_case("write_once_trickles")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(elapsed, 8)
         self.assertIn("too slow", result.stderr)
@@ -1259,5 +1264,124 @@ class R2UploadRequestsTests(unittest.TestCase):
         self.assertGreaterEqual(len(range_gets), 4, "expected parallel Range GETs for parts 1..N-1")
 
 
+def _available_cpus() -> int:
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                return max(1, math.ceil(quota / period))
+    except OSError:
+        pass
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            return max(1, len(os.sched_getaffinity(0)))
+    except OSError:
+        pass
+    return max(1, os.cpu_count() or 1)
+
+
+_R2_PRIORITY = {
+    "test_a_slow_large_put_is_bounded_by_idle_gaps_not_total_time": 0,
+    "test_a_download_that_trickles_is_cut_at_its_deadline": 1,
+    "test_a_download_whose_answer_never_starts_is_cut_at_its_deadline": 2,
+    "test_a_write_once_read_back_that_trickles_is_cut_and_retried": 3,
+    "test_signed_requests_never_follow_redirects": 4,
+}
+
+
+def _run_one_case(item: tuple[str, str]):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        method_name,
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _maybe_run_parallel() -> None:
+    if (
+        not set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        or os.environ.get("TEST_R2_UPLOAD_REQUESTS_SERIAL") == "1"
+        or threading.active_count() != 1
+        or multiprocessing.current_process().daemon
+        or not hasattr(os, "fork")
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    work: list[tuple[str, str]] = [
+        ("R2UploadRequestsTests", method)
+        for method in loader.getTestCaseNames(R2UploadRequestsTests)
+    ]
+    workers = min(_available_cpus(), 8, len(work))
+    if workers <= 1 or len(work) < 4:
+        return
+    work.sort(key=lambda item: (_R2_PRIORITY.get(item[1], 99), item[1]))
+    started = time.monotonic()
+    # Generate TLS cert once in the parent so forked workers share it and overlap slow cases with all others.
+    R2UploadRequestsTests.setUpClass()
+    total_run = 0
+    all_failures: list[tuple[str, str]] = []
+    all_errors: list[tuple[str, str]] = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    try:
+        ctx = multiprocessing.get_context("fork")
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            for _name, ran, fails, errs, sk, xf, xp in pool.map(_run_one_case, work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+    finally:
+        try:
+            R2UploadRequestsTests.tearDownClass()
+        finally:
+            R2UploadRequestsTests.doClassCleanups()
+    elapsed = time.monotonic() - started
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    sys.exit(0 if ok else 1)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main(verbosity=2)

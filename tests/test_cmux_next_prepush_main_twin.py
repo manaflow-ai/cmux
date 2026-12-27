@@ -458,7 +458,15 @@ def _run_parallel_main(priority_classes=()):
             for method in loader.getTestCaseNames(obj):
                 work.append((obj.__name__, method))
     prio = set(priority_classes)
-    work.sort(key=lambda item: (0 if item[0] in prio else 1, item[0], item[1]))
+    method_prio = {
+        "test_an_always_tail_job_is_refused_and_not_cancelled_passes": 0,
+        "test_a_step_edit_in_a_scheduled_file_main_already_lacked_warns_and_passes": 1,
+        "test_a_branch_cut_from_main_adding_its_scheduled_file_passes": 2,
+        "test_a_job_with_no_timeout_is_refused": 3,
+        "test_a_change_main_already_has_passes": 4,
+        "test_a_runner_only_change_passes": 5,
+    }
+    work.sort(key=lambda item: (0 if item[0] in prio else 1, method_prio.get(item[1], 99), item[0], item[1]))
     workers = min(len(work), min(_available_cpus(), 8))
     if workers < 2:
         unittest.main()
