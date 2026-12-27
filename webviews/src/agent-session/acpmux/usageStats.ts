@@ -202,10 +202,8 @@ export function compactingUsage(
   if (!reading) return undefined;
   const under = (n: unknown) =>
     typeof n === "number" && Number.isFinite(n) && n > 0 && (reading.size <= 0 || n < reading.size) ? n : undefined;
-  const windows = [
-    under(breakdown?.maxTokens),
-    under(stats?.autocompact === "capped" ? stats.autocompactCap : undefined),
-  ];
-  const known = windows.filter((n): n is number => n !== undefined);
-  return known.length === 0 ? reading : { ...reading, size: Math.min(...known) };
+  const first = under(breakdown?.maxTokens);
+  const second = under(stats?.autocompact === "capped" ? stats.autocompactCap : undefined);
+  const capped = first === undefined ? second : second === undefined ? first : Math.min(first, second);
+  return capped === undefined ? reading : { ...reading, size: capped };
 }

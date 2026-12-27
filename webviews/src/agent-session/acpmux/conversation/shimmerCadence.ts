@@ -159,7 +159,10 @@ export function startShimmerCadence(element: HTMLElement, cadence = DEFAULT_SHIM
       reducedMotion?.matches ||
       root.dataset.reducedMotion === "true" ||
       root.dataset.statusIndicators === "static" ||
-      [root.dataset.cmuxMotion, root.dataset.agentMotion].some((motion) => motion === "off" || motion === "reduced");
+      root.dataset.cmuxMotion === "off" ||
+      root.dataset.cmuxMotion === "reduced" ||
+      root.dataset.agentMotion === "off" ||
+      root.dataset.agentMotion === "reduced";
     const next = visible && !blocked;
     const period = continuousPeriod(root);
     if (next === running && period === runningPeriod) return;

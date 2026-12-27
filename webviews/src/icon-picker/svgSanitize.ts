@@ -4,6 +4,7 @@
 // Allowlist, not denylist: shapes, paint servers, clip paths, masks and internal `<use>` only.
 // No scripts, no event attributes, no external references (href, url(), @import), no
 // foreignObject, no images, no animation, no text (fonts are external resources).
+import { sharedDOMParser, sharedXMLSerializer } from "../ui/domParser";
 import { utf8ByteLengthExceeds } from "./iconValue";
 
 export const MAX_SVG_BYTES = 64 * 1024;
@@ -151,7 +152,7 @@ function clean(element: Element, removed: { count: number }) {
 }
 
 /** The sanitized SVG text, or why it was refused. */
-export function sanitizeSVG(text: string, parser: DOMParser = new DOMParser()): SanitizeResult {
+export function sanitizeSVG(text: string, parser: DOMParser = sharedDOMParser() ?? new DOMParser()): SanitizeResult {
   if (utf8ByteLengthExceeds(text, MAX_SVG_BYTES)) return { ok: false, reason: "tooLarge" };
   const doc = parser.parseFromString(text, "image/svg+xml");
   const root = doc.documentElement;
@@ -164,5 +165,5 @@ export function sanitizeSVG(text: string, parser: DOMParser = new DOMParser()): 
     return { ok: false, reason: "notSVG" };
   }
   clean(root, { count: 0 });
-  return { ok: true, svg: new XMLSerializer().serializeToString(root) };
+  return { ok: true, svg: sharedXMLSerializer().serializeToString(root) };
 }

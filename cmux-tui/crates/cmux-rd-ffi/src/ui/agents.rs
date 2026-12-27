@@ -8,17 +8,24 @@ use cmux_share_approval::{ShareApproval, VERSION};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
-        "redeemParams" => args::<RedeemArgs>(a).map(|r| redeem_params(&r)),
+        "redeemParams" => args::<RedeemArgs>(a).and_then(|r| answer(&redeem_params(&r))),
         "redeemRefused" => {
-            Ok(Value::Bool(redeem_refused(a.get("error").and_then(Value::as_str).unwrap_or(""))))
+            let v = a.to_value();
+            answer(&redeem_refused(v.get("error").and_then(Value::as_str).unwrap_or("")))
         }
-        "redeemGrant" => Ok(redeem_grant(a.get("answer").unwrap_or(&Value::Null))),
-        "notice" => Ok(notice(a.get("notice").unwrap_or(&Value::Null))),
-        "approval" => args::<ApprovalArgs>(a).map(approval),
+        "redeemGrant" => {
+            let v = a.to_value();
+            answer(&redeem_grant(v.get("answer").unwrap_or(&Value::Null)))
+        }
+        "notice" => {
+            let v = a.to_value();
+            answer(&notice(v.get("notice").unwrap_or(&Value::Null)))
+        }
+        "approval" => args::<ApprovalArgs>(a).and_then(|ap| answer(&approval(ap))),
         _ => return None,
     })
 }

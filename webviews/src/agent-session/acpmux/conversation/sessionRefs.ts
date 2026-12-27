@@ -196,7 +196,11 @@ function missKeptMs(query: string): number {
 /// What `query` resolved to: its session, null for none, undefined before it was asked.
 export function knownSessionRef(query: string): SessionRefTarget | null | undefined {
   forgetStaleMiss(query);
-  return known.get(query);
+  if (!known.has(query)) return undefined;
+  const hit = known.get(query)!;
+  known.delete(query);
+  known.set(query, hit);
+  return hit;
 }
 
 function forgetStaleMiss(query: string): void {
@@ -210,7 +214,12 @@ function forgetStaleMiss(query: string): void {
 /// daemon) is an answer: no session, for `MISS_KEPT_MS` (backing off on repeat misses).
 export function resolveSessionRef(query: string): Promise<SessionRefTarget | null> {
   forgetStaleMiss(query);
-  if (known.has(query)) return Promise.resolve(known.get(query)!);
+  if (known.has(query)) {
+    const hit = known.get(query)!;
+    known.delete(query);
+    known.set(query, hit);
+    return Promise.resolve(hit);
+  }
   const inFlight = pending.get(query);
   if (inFlight) return inFlight;
   if (!resolver) return Promise.resolve(null);

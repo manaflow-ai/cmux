@@ -4,6 +4,8 @@
 // reuse their observed compact cap height instead of flipping `data-preview` back and forth
 // every frame.
 
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 type SharedResize = {
   observer: ResizeObserver;
   callbacks: WeakMap<Element, Set<() => void>>;
@@ -80,8 +82,15 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
     applyEdge(height, client);
   };
 
+  let pendingMeasure = false;
+  let pendingEdge = false;
+  const doc = node.ownerDocument;
   const scheduleEdge = () => {
     if (!alive) return;
+    if (isPageHidden(doc)) {
+      pendingEdge = true;
+      return;
+    }
     if (view?.requestAnimationFrame) {
       if (edgeFrame !== undefined) return;
       edgeFrame = view.requestAnimationFrame(() => {
@@ -136,6 +145,11 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
   };
 
   const schedule = () => {
+    if (!alive) return;
+    if (isPageHidden(doc)) {
+      pendingMeasure = true;
+      return;
+    }
     if (frame !== undefined) return;
     if (view?.requestAnimationFrame) {
       frame = view.requestAnimationFrame(() => {
@@ -180,10 +194,34 @@ export function watchOutputViewport(node: HTMLElement, onOverflow: (overflow: bo
     }
   }
 
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!alive) return;
+    if (hidden) {
+      if (frame !== undefined) {
+        view?.cancelAnimationFrame(frame);
+        frame = undefined;
+        pendingMeasure = true;
+      }
+      if (edgeFrame !== undefined) {
+        view?.cancelAnimationFrame(edgeFrame);
+        edgeFrame = undefined;
+        pendingEdge = true;
+      }
+    } else if (pendingMeasure) {
+      pendingMeasure = false;
+      pendingEdge = false;
+      schedule();
+    } else if (pendingEdge) {
+      pendingEdge = false;
+      scheduleEdge();
+    }
+  }, doc);
   node.addEventListener("scroll", scheduleEdge, { passive: true });
-  measure();
+  if (isPageHidden(doc)) pendingMeasure = true;
+  else measure();
   return () => {
     alive = false;
+    stopVisibility();
     if (frame !== undefined) view?.cancelAnimationFrame(frame);
     if (edgeFrame !== undefined) view?.cancelAnimationFrame(edgeFrame);
     observer?.disconnect();

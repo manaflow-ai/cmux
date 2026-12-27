@@ -12,9 +12,28 @@ final class PaletteKeycapsView: NSView {
     var keycaps: [String] = [] {
         didSet {
             guard keycaps != oldValue else { return }
+            invalidateLayoutCache()
             invalidateIntrinsicContentSize()
             needsDisplay = true
         }
+    }
+
+    private struct LayoutCache {
+        let fontPointSize: CGFloat
+        let rowFontPointSize: CGFloat
+        let keycapSize: CGFloat
+        let keycapPadding: CGFloat
+        let keycapGap: CGFloat
+        let keycapThen: String?
+        let pieces: [Piece]
+        let widths: [CGFloat]
+        let intrinsicSize: NSSize
+    }
+
+    private var layoutCache: LayoutCache?
+
+    private func invalidateLayoutCache() {
+        layoutCache = nil
     }
 
     nonisolated override var isFlipped: Bool { true }
@@ -88,11 +107,48 @@ final class PaletteKeycapsView: NSView {
         }
     }
 
+    private func resolvedLayout() -> LayoutCache {
+        let fontSize = Self.font.pointSize
+        let rowFontSize = PaletteLayout.rowFont.pointSize
+        let keycapSize = PaletteLayout.keycapSize
+        let keycapPadding = PaletteLayout.keycapPadding
+        let keycapGap = PaletteLayout.keycapGap
+        if let cached = layoutCache,
+           cached.fontPointSize == fontSize,
+           cached.rowFontPointSize == rowFontSize,
+           cached.keycapSize == keycapSize,
+           cached.keycapPadding == keycapPadding,
+           cached.keycapGap == keycapGap,
+           cached.keycapThen == nil || cached.keycapThen == PaletteStrings.keycapThen {
+            return cached
+        }
+        let resolvedPieces = pieces
+        let hasThen = resolvedPieces.contains(.then)
+        let widths = resolvedPieces.map(width)
+        let intrinsic: NSSize
+        if resolvedPieces.isEmpty {
+            intrinsic = .zero
+        } else {
+            let total = widths.reduce(0, +) + keycapGap * CGFloat(resolvedPieces.count - 1)
+            intrinsic = NSSize(width: total, height: keycapSize)
+        }
+        let built = LayoutCache(
+            fontPointSize: fontSize,
+            rowFontPointSize: rowFontSize,
+            keycapSize: keycapSize,
+            keycapPadding: keycapPadding,
+            keycapGap: keycapGap,
+            keycapThen: hasThen ? PaletteStrings.keycapThen : nil,
+            pieces: resolvedPieces,
+            widths: widths,
+            intrinsicSize: intrinsic
+        )
+        layoutCache = built
+        return built
+    }
+
     override var intrinsicContentSize: NSSize {
-        let pieces = pieces
-        guard !pieces.isEmpty else { return .zero }
-        return NSSize(width: pieces.map(width).reduce(0, +) + PaletteLayout.keycapGap * CGFloat(pieces.count - 1),
-                      height: PaletteLayout.keycapSize)
+        resolvedLayout().intrinsicSize
     }
 
     /// Where `text` draws in `rect` (flipped), on the pixel grid. Its ink is centered left to right. Up and down, a
@@ -130,9 +186,9 @@ final class PaletteKeycapsView: NSView {
         let size = PaletteLayout.keycapSize
         let y = (bounds.height - size) / 2
         let radius = PaletteLayout.keycapCornerRadius
+        let layout = resolvedLayout()
         performWithTheme {
-            for piece in pieces {
-                let width = width(piece)
+            for (piece, width) in zip(layout.pieces, layout.widths) {
                 let rect = NSRect(x: x, y: y, width: width, height: size)
                 let legendRect = NSRect(x: x, y: (legendMidY ?? bounds.midY) - size / 2, width: width, height: size)
                 switch piece {

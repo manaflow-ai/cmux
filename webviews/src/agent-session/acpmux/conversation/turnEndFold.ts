@@ -39,7 +39,7 @@ import {
   isLiveClockNode,
   placeCopy,
 } from "./turnFold";
-import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING } from "./turns";
+import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING, SUPERSEDED } from "./turns";
 import { isLineRow, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
 import { retainedFoldCover, type RetainedFoldEnvelope, type RetainedFoldPath } from "./retainedFoldCover";
@@ -279,6 +279,20 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
   for (let index = after.length - 1; index >= 0; index -= 1) {
     const row = after[index]!;
     if (row.id === prompt) return undefined;
+    // A mid-turn steer (`steeredLiveTurn`) closes the pre-steer stretch's `worked-<prompt>` while
+    // the same turn keeps running, placing a steer prompt and synthetic `superseded-*` footer below
+    // it. That is a steer, not a turn end: playing `playTurnEnd` there holds the sent steer bubble
+    // invisible (`opacity: 0`) and clips/shifts the live line and preceding reply.
+    if (
+      (row.kind === "user" &&
+        !isLineRow(row) &&
+        (row.steer !== undefined ||
+          row.continues === true ||
+          (row.pending === true && row.delivery?.queued === true))) ||
+      (row.kind === "turnSummary" && row.id.startsWith(`${SUPERSEDED}-`))
+    ) {
+      return undefined;
+    }
     // An ended header only (turns.ts `turnHeaderId`).
     if (row.id === worked) return row.turnPhase === "running" ? undefined : worked;
   }

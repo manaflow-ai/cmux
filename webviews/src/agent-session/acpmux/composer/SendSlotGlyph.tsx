@@ -249,18 +249,17 @@ function morphPath(from: SlotGlyph, to: SlotGlyph, progress: number): string {
   const p = easeOut(Math.min(1, Math.max(0, progress)));
   const a = PATHS[from]!;
   const b = PATHS[to]!;
-  return [0, 1]
-    .map((stroke) => {
-      const start = samples(a[stroke]!);
-      const end = samples(b[stroke]!);
-      return start
-        .map(([x, y], index) => {
-          const [ex, ey] = end[index]!;
-          return `${index === 0 ? "M" : "L"}${(x + (ex - x) * p).toFixed(2)} ${(y + (ey - y) * p).toFixed(2)}`;
-        })
-        .join("");
-    })
-    .join("");
+  let out = "";
+  for (let stroke = 0; stroke < 2; stroke += 1) {
+    const start = samples(a[stroke]!);
+    const end = samples(b[stroke]!);
+    for (let i = 0; i < start.length; i += 1) {
+      const [x, y] = start[i]!;
+      const [ex, ey] = end[i]!;
+      out += `${i === 0 ? "M" : "L"}${(x + (ex - x) * p).toFixed(2)} ${(y + (ey - y) * p).toFixed(2)}`;
+    }
+  }
+  return out;
 }
 
 function PathMorph({
@@ -288,7 +287,7 @@ function PathMorph({
     const start = now();
     let frame = 0;
     const tick = () => {
-      const elapsed = now() - start;
+      const elapsed = isPageHidden(node.ownerDocument) ? MORPH_MS : now() - start;
       node.setAttribute("d", morphPath(from, to, elapsed / MORPH_MS));
       if (elapsed >= MORPH_MS) end.current?.();
       else frame = requestAnimationFrame(tick);

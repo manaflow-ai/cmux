@@ -88,7 +88,7 @@ test("sending keeps existing transcript rows mounted and does not redraw them", 
     row("reply-1", "assistant", "Earlier reply"),
     { ...row("summary-1", "turnSummary", ""), text: undefined, status: "completed", durationMs: 4_000 } as AcpmuxRow,
   ];
-  const render = (rows: AcpmuxRow[], sends: number) =>
+  const render = (rows: AcpmuxRow[], sends: number, working = false) =>
     act(async () => {
       root.render(
         <VirtualTranscript
@@ -96,6 +96,7 @@ test("sending keeps existing transcript rows mounted and does not redraw them", 
           registry={registry}
           sessionId="session-1"
           sends={sends}
+          working={working}
           canLoadOlder
           onToggleActivity={onToggleActivity}
           expanded={new Set()}
@@ -118,6 +119,11 @@ test("sending keeps existing transcript rows mounted and does not redraw them", 
       ["prompt-2", 1],
     ]);
     expect([...unmounts.entries()].filter(([, count]) => count > 0)).toEqual([]);
+    expect(renders.get("prompt-1")).toBe(before.get("prompt-1"));
+    expect(renders.get("reply-1")).toBe(before.get("reply-1"));
+    // Flipping `working` false -> true when the new turn starts must also not invalidate
+    // `RowFrameCache` or redraw earlier mounted rows.
+    await render(afterSend, 1, true);
     expect(renders.get("prompt-1")).toBe(before.get("prompt-1"));
     expect(renders.get("reply-1")).toBe(before.get("reply-1"));
   } finally {

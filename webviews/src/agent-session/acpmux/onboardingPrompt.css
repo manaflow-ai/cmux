@@ -6,7 +6,7 @@
 :is(.nt-field, .acpmux-newtab-field).acpmux-md-field:has(> .cmux-onb-prompt) > :is(.acpmux-md-root, .acpmux-md-standin, .cmux-onb-prompt) {
   grid-area: 1 / 1;
 }
-:is(.nt-field, .acpmux-newtab-field).acpmux-md-field:has(> .cmux-onb-prompt:not(:empty)) > :not(.cmux-onb-prompt) {
+:is(.nt-field, .acpmux-newtab-field).acpmux-md-field:has(> .cmux-onb-prompt:not(:empty)) > :where(.acpmux-md-root, .acpmux-md-standin) {
   visibility: hidden;
 }
 .cmux-onb-prompt {
