@@ -4,12 +4,13 @@
 // `conversation-scheduled-changed` for it (`batch.scheduled`) or a reconnect; a change the page
 // makes shows at once from the owner's answer. Rows read it through `useScheduled`.
 import { useCallback, useSyncExternalStore } from "react";
+import { compareLocale } from "../../ui/compareLocale";
 import type { PageClient } from "../shared/pageClient";
 import { HomeOps, type HomeAttachment, type HomeScheduleChange, type HomeScheduled } from "./types";
 
 const NONE: readonly HomeScheduled[] = [];
 
-const byTime = (a: HomeScheduled, b: HomeScheduled) => a.sendAt - b.sendAt || a.id.localeCompare(b.id);
+const byTime = (a: HomeScheduled, b: HomeScheduled) => a.sendAt - b.sendAt || compareLocale(a.id, b.id);
 
 export class ScheduledBook {
   private readonly lists = new Map<string, readonly HomeScheduled[]>();

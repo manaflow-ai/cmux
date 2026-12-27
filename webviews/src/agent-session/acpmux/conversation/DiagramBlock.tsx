@@ -18,6 +18,7 @@ import {
   renderMermaid,
   renderVega,
 } from "../../../pages/markdown/diagrams";
+import { sharedXMLSerializer } from "../../../ui/domParser";
 import { useT } from "../i18n";
 import { useViewportReach } from "../useNearViewport";
 import { postNative } from "../native";
@@ -135,7 +136,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
     if (!svg) return;
     savingRef.current = true;
     const id = ++saveGeneration.current;
-    const text = new XMLSerializer().serializeToString(svg);
+    const text = sharedXMLSerializer().serializeToString(svg);
     // The host's save panel (`pane.saveFile`, as the side panel's Save); a host that has none, or
     // failed to write, is as good as none: copy the SVG instead.
     void runSaveDiagram(text, mode).then((outcome) => {
