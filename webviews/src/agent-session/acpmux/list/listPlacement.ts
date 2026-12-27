@@ -99,7 +99,11 @@ export function placeList(
     if (previous.rows === rows && previous.estimate === estimate) {
       // The same rows with no height read since: the same placement.
       if (!changed || changed.length === 0) return previous;
-      reuse = { layout: previous.layout, kept: Math.min(...changed), from: rows.length, changed };
+      let minChanged = changed[0]!;
+      for (let i = 1; i < changed.length; i += 1) {
+        if (changed[i]! < minChanged) minChanged = changed[i]!;
+      }
+      reuse = { layout: previous.layout, kept: minChanged, from: rows.length, changed };
     } else {
       // A row after the kept ones can change the last drawn kept rows' height (a reply's action row,
       // a status edge): two drawn rows back are placed again.

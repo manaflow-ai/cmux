@@ -72,11 +72,11 @@ import { deliberateClick } from "../conversation/useAnchoredCollapse";
 import { useBesideStack } from "../conversation/useBesideStack";
 import { attachUserScrollIntent, USER_SCROLL_INTENT_MS, userScrollIntent } from "../conversation/userScroll";
 import { useRowRepositories } from "../conversation/useRowRepositories";
-import { editableTarget, wheelScrollsDown } from "../conversation/wheelChain";
+import { editableTarget, wheelScrollsDown, wheelScrollsUp } from "../conversation/wheelChain";
 import { noteTranscriptMount } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
-import { type AcpmuxRow, type PlacedLayout, finalFooterId, restRoom, transcriptRowWidth } from "../model";
+import { type AcpmuxRow, type PlacedLayout, finalFooterId, restRoom, rowFrameKey, transcriptRowWidth } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
@@ -250,7 +250,7 @@ class RowKeyVersionTracker {
     if (!changed && prev !== rows) {
       const start = keptPrefix(prev, rows);
       for (let i = start; i < rows.length; i += 1) {
-        if (prev[i]!.id !== rows[i]!.id) {
+        if (rowFrameKey(prev[i]!) !== rowFrameKey(rows[i]!)) {
           changed = true;
           break;
         }
@@ -296,7 +296,7 @@ class RowSizeChangeTracker {
       let structural = false;
       const scanStart = Math.max(0, start - 1);
       for (let index = scanStart; index < rows.length; index += 1) {
-        if (previousRows[index]!.id !== rows[index]!.id) {
+        if (rowFrameKey(previousRows[index]!) !== rowFrameKey(rows[index]!)) {
           structural = true;
           break;
         }
@@ -1181,7 +1181,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const drawn = entry ? drawnHeightFromEntry(entry) : drawnHeightOf(element as HTMLElement);
       if (drawn !== undefined && index >= 0 && index < rowsRef.current.length) {
         const row = rowsRef.current[index]!;
-        const key = `${frameKeyRef.current}:${row.id}`;
+        const key = `${frameKeyRef.current}:${rowFrameKey(row)}`;
         const sig = `${row.version}:${measureSigBaseRef.current}:${disclosureRevision()}`;
         const cache = measuredKeysRef.current;
         cache.delete(key);
@@ -1223,7 +1223,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [estimateGaps],
   );
 
-  const getRowKey = useCallback((index: number) => `${frameKey}:${rows[index]?.id ?? index}`, [frameKey, rows]);
+  const getRowKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return `${frameKey}:${row ? rowFrameKey(row) : index}`;
+    },
+    [frameKey, rows],
+  );
   const getScrollElement = useCallback(() => scroller.current, []);
 
   // Compute initialOffset once for mount so first render starts at the tail (or openAt).
@@ -1671,6 +1677,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   /// brings a scrolled-up chat back to the bottom; carried from #82771).
   const readerDownAtRef = useRef<number | undefined>(undefined);
   const upwardWheelPxRef = useRef(0);
+  const upwardWheelAtRef = useRef(Number.NEGATIVE_INFINITY);
   /// Net upward travel of the reader's own scroll events (not this list's writes, not a layout clamp) while
   /// following. WebKit scrolls a passive-wheel scroller on its scrolling thread and can hand the page the
   /// scroll before its wheel (later still while a streamed render holds the main thread): counting only
@@ -1711,6 +1718,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const stopFollowing = useCallback(
     (options?: { releaseSendTop?: boolean }) => {
+      upwardWheelPxRef.current = 0;
       upwardScrollPxRef.current = 0;
       readerActedRef.current = true;
       openAtSettleUntilRef.current = 0;
@@ -2353,7 +2361,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         const index = Number(rawIndex);
         if (!Number.isInteger(index) || index < 0 || index >= rows.length) continue;
         const row = rows[index]!;
-        const key = `${frameKey}:${row.id}`;
+        const key = `${frameKey}:${rowFrameKey(row)}`;
         const sig = `${row.version}:${measureSigBase}:${disclosureRev}`;
         if (cachedCount > 0 && virtualApi.hasCachedSize(index) && cache.get(key) === sig) {
           cache.delete(key);
@@ -3252,6 +3260,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         );
         updateFollowing(true, true);
       } else if (readerMoved && followingRef.current && delta < -0.5 && pulledUpByReader) {
+        upwardWheelPxRef.current = 0;
         upwardScrollPxRef.current = 0;
         setSendTopState((prev) => (prev.room === 0 || prev.released ? prev : { ...prev, released: true }));
         // Off at once, as `stopFollowing` does: a row landing before the next render must not pin the
@@ -3439,6 +3448,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     captureDisclosureAnchor,
     prepareDisclosureClose,
     giveTrayRoomOnWheel,
+    canLoadOlder: canLoadOlder && Boolean(onLoadOlder),
+    canLoadNewer: canLoadNewer && Boolean(onLoadNewer),
   });
   useLayoutEffect(() => {
     inputHandlersRef.current = {
@@ -3454,6 +3465,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       captureDisclosureAnchor,
       prepareDisclosureClose,
       giveTrayRoomOnWheel,
+      canLoadOlder: canLoadOlder && Boolean(onLoadOlder),
+      canLoadNewer: canLoadNewer && Boolean(onLoadNewer),
     };
   });
 
@@ -3487,7 +3500,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     const onNativeWheel = (event: WheelEvent) => {
       if (railOwnsWheel(event)) return;
-      inputHandlersRef.current.stopListGlide();
       const trackedH = boxMeasuredRef.current && boxHeightRef.current > 0 ? boxHeightRef.current : 0;
       let clientH = trackedH;
       const px =
@@ -3496,6 +3508,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           : wheelPixels(event, 0);
       // Horizontal drift (`deltaY === 0`) neither advances nor resets upward scroll accumulation.
       if (px === 0) return;
+      // Inner scrollable tool outputs / code blocks consume their own wheel before reaching the transcript.
+      const scrollsTranscript =
+        typeof event.composedPath !== "function" || (px < 0 ? wheelScrollsUp(event, el) : wheelScrollsDown(event, el));
+      if (!scrollsTranscript) return;
+      inputHandlersRef.current.stopListGlide();
       resizingUntilRef.current = 0;
       resizeRestorePendingRef.current = false;
       openAtSettleUntilRef.current = 0;
@@ -3507,28 +3524,34 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (px < 0) {
         scrollIntentDirRef.current = "up";
         readerDownAtRef.current = undefined;
+        const wheelNow = performance.now();
+        if (wheelNow - upwardWheelAtRef.current > UP_SCROLL_GESTURE_MS) upwardWheelPxRef.current = 0;
         upwardWheelPxRef.current += -px;
-        const top = el.scrollTop;
-        const atTop = top <= originRef.current + 1;
-        olderAsk.wheeledUp(-px, atTop);
+        upwardWheelAtRef.current = wheelNow;
         if (followingRef.current && upwardWheelPxRef.current >= WHEEL_BREAK_PX) {
           inputHandlersRef.current.stopFollowing();
         }
-        const scrollH = el.scrollHeight;
-        inputHandlersRef.current.checkOlder(true, true, viewH > 0 ? { top, viewH, scrollH } : undefined);
+        if (inputHandlersRef.current.canLoadOlder) {
+          const top = el.scrollTop;
+          const atTop = top <= originRef.current + 1;
+          olderAsk.wheeledUp(-px, atTop);
+          const scrollH = el.scrollHeight;
+          inputHandlersRef.current.checkOlder(true, true, viewH > 0 ? { top, viewH, scrollH } : undefined);
+        }
       } else {
         scrollIntentDirRef.current = "down";
-        const scrollsDown = wheelScrollsDown(event, el);
-        if (scrollsDown) readerDownAtRef.current = performance.now();
+        readerDownAtRef.current = performance.now();
         upwardWheelPxRef.current = Math.max(0, upwardWheelPxRef.current - px);
-        if (scrollsDown && inputHandlersRef.current.giveTrayRoomOnWheel()) return;
-        const top = el.scrollTop;
-        const scrollH = el.scrollHeight;
-        const measured = viewH > 0 ? { top, viewH, scrollH } : undefined;
-        inputHandlersRef.current.maybeReengageAtBottom(measured);
-        inputHandlersRef.current.maybeFetchNewer(
-          measured ? { top, viewH, maxTop: Math.max(0, scrollH - viewH) } : undefined,
-        );
+        if (inputHandlersRef.current.giveTrayRoomOnWheel()) return;
+        if (!followingRef.current || inputHandlersRef.current.canLoadNewer) {
+          const top = el.scrollTop;
+          const scrollH = el.scrollHeight;
+          const measured = viewH > 0 ? { top, viewH, scrollH } : undefined;
+          inputHandlersRef.current.maybeReengageAtBottom(measured);
+          inputHandlersRef.current.maybeFetchNewer(
+            measured ? { top, viewH, maxTop: Math.max(0, scrollH - viewH) } : undefined,
+          );
+        }
       }
     };
     const onPointerDown = (event: PointerEvent) => {

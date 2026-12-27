@@ -2507,6 +2507,8 @@
       ],
       "packages": [],
       "reads": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages/",
         "webviews/src/pages/*/main.tsx"
       ]
     },
