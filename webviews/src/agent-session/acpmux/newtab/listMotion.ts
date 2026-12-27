@@ -7,6 +7,7 @@
 // Rows are told apart by their keys, never by position. Only transform animates (Web Animations),
 // and a change mid-motion starts from what is on screen. Reduce Motion drops the slides (rule 7):
 // its move token is 0.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { hasDeliveredInitialResize, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
 import { isPageHidden } from "../../../ui/visibleInterval";
@@ -207,7 +208,7 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     shownKeys.current = currentKeys;
     if (!changed) return;
     const style = getComputedStyle(root);
-    const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const reduced = prefersReducedMotion();
     const move = reduced ? 0 : seconds(style.getPropertyValue("--agent-motion-move")) * 1000;
     const easing = style.getPropertyValue("--agent-ease-out").trim() || "ease-out";
     // CSS cannot cancel Web Animations API instances. The explicit host policy is still honored

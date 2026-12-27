@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { flushSync } from "react-dom";
 import { writeScrollTop } from "../conversation/scrollController";
 import { type AcpmuxRow, type PlacedLayout } from "../model";
@@ -116,7 +117,7 @@ export function jumpToLatestWith(
   if (focused) focusComposer?.();
   // cmux's animations off (ui.animations) or the system's Reduce Motion: it lands in one frame, and
   // with no glide in flight nothing aims one again at a moved end.
-  const reduce = isAgentMotionOff() || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const reduce = isAgentMotionOff() || prefersReducedMotion();
   // The layout the room just taken committed (flushSync above), not the one this render closed over.
   const target = Math.max(0, latestLayout.current.layout.totalHeight - node.clientHeight);
   // The reader's own press: Jump up's mark goes and an idle stretch starts at the latest message, so
@@ -165,7 +166,7 @@ export function placeViewWith(
   scrolledTo.current = { top: node.scrollTop, atLatest: false };
   follow(false);
   const target = () => physicalScrollTop(node, Math.max(0, top()));
-  const reduce = isAgentMotionOff() || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const reduce = isAgentMotionOff() || prefersReducedMotion();
   placing.current = true;
   const glideFrom = jumpGlideStart(node.scrollTop, target(), node.clientHeight);
   if (!reduce && glideFrom !== node.scrollTop) {
