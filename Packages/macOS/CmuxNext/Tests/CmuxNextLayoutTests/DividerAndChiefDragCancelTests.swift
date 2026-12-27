@@ -88,4 +88,71 @@ import Testing
         #expect(panel.frame == startFrame)
         #expect(moves == 0)
     }
+
+    @Test func dividerDragCancelsWhenChildWindowResignsKeyOrOtherWindowBecomesKey() throws {
+        _ = NSApplication.shared
+        let handle = DividerHandleView(kind: .split(SplitID("s2")), axis: .horizontal)
+        handle.frame = NSRect(x: 100, y: 0, width: 10, height: 400)
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        let other = NSWindow(contentRect: NSRect(x: 500, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        child.isReleasedWhenClosed = false
+        other.isReleasedWhenClosed = false
+        defer { parent.removeChildWindow(child); child.close(); other.close(); parent.close() }
+        parent.contentView?.addSubview(handle)
+        parent.addChildWindow(child, ordered: .above)
+
+        var cancels = 0
+        handle.onDrag = { if case .cancelled = $0 { cancels += 1 } }
+        let pt = handle.convert(CGPoint(x: 5, y: 200), to: nil)
+
+        // Chromium child window resigns key mid-drag.
+        handle.mouseDown(with: try Self.mouse(.leftMouseDown, at: pt, in: parent))
+        #expect(handle.isDragging)
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: child)
+        #expect(!handle.isDragging)
+        #expect(cancels == 1)
+
+        // Another cmux window becomes key mid-drag.
+        handle.mouseDown(with: try Self.mouse(.leftMouseDown, at: pt, in: parent))
+        #expect(handle.isDragging)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: other)
+        #expect(!handle.isDragging)
+        #expect(cancels == 2)
+    }
+
+    @Test func chiefLauncherPanelDragCancelsOnEscapeWithoutDismissingOrSaving() throws {
+        _ = NSApplication.shared
+        let suite = "ChiefLauncherDragCancelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let frames = FloatingChatFrames(defaults: defaults, storageKey: "frames")
+        let launcher = ChiefLauncherPanel(frames: frames)
+        defer { launcher.close() }
+
+        var dismissed = 0
+        launcher.onDismiss = { dismissed += 1 }
+        let startOrigin = NSPoint(x: 240, y: 240)
+        launcher.setFrame(NSRect(origin: startOrigin, size: CGSize(width: 400, height: 300)), display: false)
+        launcher.orderFrontRegardless()
+
+        let down = CGPoint(x: 200, y: 150)
+        let dragged = CGPoint(x: 260, y: 120)
+        launcher.sendEvent(try Self.mouse(.leftMouseDown, at: down, in: launcher))
+        launcher.sendEvent(try Self.mouse(.leftMouseDragged, at: dragged, in: launcher))
+        #expect(launcher.frame.origin != startOrigin)
+
+        launcher.sendEvent(try Self.escapeKey(in: launcher))
+        #expect(launcher.frame.origin == startOrigin)
+        #expect(dismissed == 0, "Escape during launcher drag must restore frame instead of dismissing")
+
+        // Late mouseUp must not save or move after cancellation.
+        launcher.sendEvent(try Self.mouse(.leftMouseUp, at: dragged, in: launcher))
+        #expect(launcher.frame.origin == startOrigin)
+        if let screen = launcher.screen {
+            #expect(frames.frame(onDisplay: FloatingChatFrames.display(screen)) == nil,
+                    "cancelled drag must not persist its intermediate frame")
+        }
+    }
 }

@@ -78,9 +78,9 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     /// The panel's own window while it floats (``ChiefLauncherPanel``); nil keeps a floating panel in the window.
     public let launcher: ChiefLauncherPanel?
 
-    private enum Chrome { case bar, strip, rest }
+    enum Chrome { case bar, strip, rest }
     private let backdrop = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, interactive: true)
-    private let bar = NSView()
+    let bar = NSView()
     private let title: NSTextField
     private let dockButton = NSButton()
     private let hideButton = NSButton()
@@ -96,12 +96,12 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     private let chiefMark = NSImageView()
     private let body = NSView()
     /// The floating place (or the docked rect), in the superview (y up): a collapsing style's whole chat.
-    private var expanded = NSRect.zero
+    var expanded = NSRect.zero
     /// A click on the resting shape grows it until the keys leave.
     private var holdsOpen = false
-    private var press: (start: NSPoint, frame: NSRect, expanded: NSRect, edges: Set<NSRectEdge>, moved: Bool)?
-    private var dragCancelMonitor: Any?
-    private var dragCancelObservers: [NSObjectProtocol] = []
+    var press: (start: NSPoint, frame: NSRect, expanded: NSRect, edges: Set<NSRectEdge>, moved: Bool)?
+    var dragCancelMonitor: Any?
+    var dragCancelObservers: [NSObjectProtocol] = []
     private var styleTask: Task<Void, Never>?
     private var sourced: Look?
     /// The cmux window's content the panel was last mounted for.
@@ -176,7 +176,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
 
     /// Floating in its own window (``launcher``), not in the cmux window: the window moves and resizes, the panel
     /// fills it.
-    private var inLauncher: Bool { launcher.map { superview === $0.contentView } ?? false }
+    var inLauncher: Bool { launcher.map { superview === $0.contentView } ?? false }
 
     /// A press in the window's top row on a floating panel moves the panel, never the window; on a docked panel's
     /// bar it moves the window, as any titlebar background does.
@@ -351,7 +351,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
 
     // MARK: Shapes
 
-    private var chrome: Chrome {
+    var chrome: Chrome {
         guard floating else { return .bar }
         switch style {
         case .panel: return .bar
@@ -374,7 +374,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     private var restsAsBar: Bool { style == .composeBar || style == .seeThroughBar }
 
     /// The smallest floating place the style keeps: a collapsing style's place may be as small as its resting shape.
-    private var leastFloating: CGSize { style.collapses ? restSize : ChiefPanelFrame.minimumSize }
+    var leastFloating: CGSize { style.collapses ? restSize : ChiefPanelFrame.minimumSize }
 
     /// The resting shape in `place` (y up): along its bottom, the compose bars full width, the pill and the bubble
     /// at its right.
@@ -397,14 +397,14 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     }
 
     /// `rect` moved (and, past the window's size, shrunk) to lie inside the superview.
-    private func inside(_ rect: NSRect) -> NSRect {
+    func inside(_ rect: NSRect) -> NSRect {
         guard let host = superview?.bounds, host.width > 0, host.height > 0 else { return rect }
         let w = min(rect.width, host.width), h = min(rect.height, host.height)
         return NSRect(x: min(max(host.minX, rect.minX), host.maxX - w), y: min(max(host.minY, rect.minY), host.maxY - h), width: w, height: h)
     }
 
     /// The floating place that keeps the resting shape at `shape` (y up), from the place `before` a drag.
-    private func place(resting shape: NSRect, before: NSRect) -> NSRect {
+    func place(resting shape: NSRect, before: NSRect) -> NSRect {
         let top = superview?.bounds.maxY ?? shape.maxY
         let h = max(shape.height, min(before.height, top - shape.minY))
         switch style {
@@ -536,7 +536,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
 
     /// The edges a press at `point` (this view's coordinates, y down) resizes, as the superview names them (y up);
     /// none while the panel rests.
-    private func resizeEdges(at point: NSPoint) -> Set<NSRectEdge> {
+    func resizeEdges(at point: NSPoint) -> Set<NSRectEdge> {
         guard chrome != .rest else { return [] }
         let b = Self.resizeBand
         var edges = Set<NSRectEdge>()
@@ -556,100 +556,6 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
         let hit = super.hitTest(point)
         if bar.frame.contains(local), let hit, hit === bar || !(hit is NSButton) && hit.isDescendant(of: bar) { return self }
         return hit
-    }
-
-    override public func mouseDown(with event: NSEvent) {
-        guard floating, !inLauncher, !event.modifierFlags.contains(.control), let superview else { return super.mouseDown(with: event) }
-        press = (superview.convert(event.locationInWindow, from: nil), frame, expanded, resizeEdges(at: convert(event.locationInWindow, from: nil)), false)
-        startDragCancelWatch()
-    }
-
-    override public func mouseDragged(with event: NSEvent) {
-        guard var press, let superview else { return super.mouseDragged(with: event) }
-        let point = superview.convert(event.locationInWindow, from: nil)
-        let dx = point.x - press.start.x, dy = point.y - press.start.y
-        if !press.moved, hypot(dx, dy) < 3 { return }
-        press.moved = true
-        self.press = press
-        let start = press.frame, least = leastFloating
-        var next = start
-        if press.edges.isEmpty { next.origin = NSPoint(x: start.minX + dx, y: start.minY + dy) }
-        if press.edges.contains(.minX) { next.origin.x = min(start.maxX - least.width, start.minX + dx); next.size.width = start.maxX - next.minX }
-        if press.edges.contains(.maxX) { next.size.width = max(least.width, start.width + dx) }
-        if press.edges.contains(.minY) { next.origin.y = min(start.maxY - least.height, start.minY + dy); next.size.height = start.maxY - next.minY }
-        if press.edges.contains(.maxY) { next.size.height = max(least.height, start.height + dy) }
-        next = press.edges.isEmpty ? inside(next).integral : next.intersection(superview.bounds).integral
-        frame = next
-        expanded = chrome == .rest ? place(resting: next, before: press.expanded).integral : next
-    }
-
-    override public func mouseUp(with event: NSEvent) {
-        guard let press, let superview else { return super.mouseUp(with: event) }
-        self.press = nil
-        stopDragCancelWatch()
-        guard press.moved else {
-            if chrome == .rest { focusChief() }
-            return
-        }
-        let size = superview.bounds.size
-        actions.moved(ChiefPanelFrame.fitting(CGRect(x: expanded.minX, y: size.height - expanded.maxY, width: expanded.width, height: expanded.height),
-                                              in: size, minimum: leastFloating))
-    }
-
-    override public func resetCursorRects() {
-        guard floating, !inLauncher else { return }
-        addCursorRect(bar.frame, cursor: .openHand)
-        guard chrome != .rest else { return }
-        let b = Self.resizeBand
-        addCursorRect(NSRect(x: 0, y: 0, width: b, height: bounds.height), cursor: .resizeLeftRight)
-        addCursorRect(NSRect(x: bounds.width - b, y: 0, width: b, height: bounds.height), cursor: .resizeLeftRight)
-        addCursorRect(NSRect(x: 0, y: 0, width: bounds.width, height: b), cursor: .resizeUpDown)
-        addCursorRect(NSRect(x: 0, y: bounds.height - b, width: bounds.width, height: b), cursor: .resizeUpDown)
-    }
-
-    override public func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil { cancelDrag() }
-    }
-
-    override public func cancelOperation(_ sender: Any?) {
-        if press != nil { cancelDrag() } else { super.cancelOperation(sender) }
-    }
-
-    func cancelDrag() {
-        stopDragCancelWatch()
-        guard let press else { return }
-        self.press = nil
-        if press.moved {
-            frame = press.frame
-            expanded = press.expanded
-        }
-    }
-
-    private func startDragCancelWatch() {
-        stopDragCancelWatch()
-        dragCancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.press != nil, event.keyCode == 53 else { return event }
-            self.cancelDrag()
-            return nil
-        }
-        let nc = NotificationCenter.default
-        var specs: [(Notification.Name, AnyObject?)] = [(NSApplication.didResignActiveNotification, nil)]
-        if let window { specs.append((NSWindow.didResignKeyNotification, window)) }
-        dragCancelObservers = specs.map { name, object in
-            nc.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { // main-proof: observer on queue: .main
-                    self?.cancelDrag()
-                }
-            }
-        }
-    }
-
-    private func stopDragCancelWatch() {
-        if let dragCancelMonitor { NSEvent.removeMonitor(dragCancelMonitor) }
-        dragCancelMonitor = nil
-        for observer in dragCancelObservers { NotificationCenter.default.removeObserver(observer) }
-        dragCancelObservers.removeAll()
     }
 
     // MARK: Esc

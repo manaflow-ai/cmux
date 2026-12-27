@@ -333,16 +333,21 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
             if event.keyCode == 53 { self.cancelOperation(nil) }
             return event.keyCode == 53 ? nil : event
         }
-        let nc = NotificationCenter.default
-        var specs: [(Notification.Name, AnyObject?)] = [(NSApplication.didResignActiveNotification, nil)]
-        if let window { specs.append((NSWindow.didResignKeyNotification, window)) }
-        dragFocusObservers = specs.map { name, object in
-            nc.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+        let names: [Notification.Name] = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification]
+        dragFocusObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated { // main-proof: observer on queue: .main
-                    self?.cancelOperation(nil)
+                    if let self, self.dragLostFocus(note) { self.cancelOperation(nil) }
                 }
             }
         }
+    }
+
+    private func dragLostFocus(_ note: Notification) -> Bool {
+        if note.name == NSApplication.didResignActiveNotification { return true }
+        guard let myWindow = window, let target = note.object as? NSWindow else { return false }
+        let inFamily = target === myWindow || target.parent === myWindow || myWindow.parent === target
+        return note.name == NSWindow.didResignKeyNotification ? inFamily : !inFamily
     }
 
     private func stopKeyMonitor() {
