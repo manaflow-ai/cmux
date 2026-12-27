@@ -79,6 +79,19 @@ struct ClassicRestoreProgressCoordinatorTests {
         #expect(!coordinator.waitingForWelcome)
     }
 
+    /// The run ends before its last rows reach a sidebar: they show under a resting pointer too, then rows hold still.
+    @Test func aRunFillsTheSidebarUntilItsLastRowsHadTimeToArrive() async {
+        var now = ContinuousClock.now
+        let coordinator = ClassicRestoreProgressCoordinator(modal: { nil }, showPanel: { _ in }, updatePanel: { _ in },
+                                                            dismissPanel: {}, now: { now })
+        #expect(!coordinator.fillsSidebar)
+        await coordinator.restoring { #expect(coordinator.fillsSidebar) }
+        #expect(!coordinator.isRestoring)
+        #expect(coordinator.fillsSidebar)
+        now += ClassicRestoreProgressCoordinator.lastRows + .seconds(1)
+        #expect(!coordinator.fillsSidebar)
+    }
+
     @Test func closingDuringTheFinalLedgerWriteDoesNotShowPrematureSuccessOrLoseTheFailure() {
         var shown: [Int] = []
         var dismissed = 0

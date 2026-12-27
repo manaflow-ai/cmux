@@ -65,7 +65,7 @@ final class SidebarBridge {
         let frames = FrameBatcher(owner: "SidebarRows", budgeted: .visible, on: services.mainWork) // yields to input/motion holds
         rowFeed = SidebarRowFeed(schedule: { frames.scheduleFrame($0) }, keeps: { [weak services, weak state] id in state.map { services?.windows.registry.value.lists(id.rawValue, in: $0.id) == true } ?? false })
         container = SidebarContainerView(model: model)
-        model.onIntent = { [weak self] intent in self?.handle(intent) }
+        model.onIntent = { [weak self] intent in self?.handle(intent) }; model.showsChangesUnderPointer = { [weak services] in services?.onboarding.classicRestoreProgress.fillsSidebar ?? false }
         model.chatMoveTargets = { [weak self] id in self.map { ChatMoveDrop(host: $0.services).targets(of: id) } ?? [] }
         // Link rows draw the favicon at their item's icon address, from this app's favicons.
         model.itemFavicon = { [weak services] in services?.favicons.image(for: $0, profile: .default).map { SidebarFavicon($0.cgImage) } }

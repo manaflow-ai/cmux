@@ -130,6 +130,10 @@ public final class SidebarModel {
     /// When this app's user last asked for a sidebar change (`noteUserIntent`): only a change
     /// that follows within `userIntentWindow` moves rows on a spring (calm-sidebar-movement).
     @ObservationIgnored var userIntentAt: ContinuousClock.Instant?
+    /// Whether changes show also while the pointer rests over the rows (the app: while Classic's workspaces come back).
+    /// The hold keeps rows from jumping under a reader; a restore only fills the list, and held back it left the
+    /// sidebar at its first rows, its groups at "0 workspaces", beside a progress bar at 100%.
+    @ObservationIgnored public var showsChangesUnderPointer: @MainActor () -> Bool = { false }
     /// The clock `noteUserIntent` reads; tests inject a fixed instant.
     @ObservationIgnored public var userIntentClock: @MainActor () -> ContinuousClock.Instant = { .now }
     /// True once: at the first structural set after the user's move.
