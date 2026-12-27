@@ -180,3 +180,38 @@ fn reads_nobody_asked_for_run_no_program_of_the_repository() {
     }
     assert!(ran.is_empty(), "these reads ran a program the repository names: {ran:?}");
 }
+
+/// `log.showSignature` checks each signed commit that `git log` prints, with the program the
+/// repository's settings name for it.
+#[test]
+fn the_new_commits_are_listed_without_the_repositorys_signature_program() {
+    let temp = tempfile::tempdir().unwrap();
+    let (marker, dir) = (temp.path().join("ran"), temp.path().join("repo"));
+    std::fs::create_dir_all(&dir).unwrap();
+    run(&dir, &["init", "-q", "-b", "main"]);
+    run(&dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let slept = read_state(&dir).unwrap();
+    let tree = git(&dir, &["rev-parse", "HEAD^{tree}"]).unwrap();
+    let signed = format!(
+        "tree {tree}\nparent {}\nauthor t <t@t> 1700000000 +0000\n\
+         committer t <t@t> 1700000000 +0000\n\
+         gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\nsecond\n",
+        slept.head
+    );
+    std::fs::write(dir.join("commit"), signed).unwrap();
+    let id = git(&dir, &["hash-object", "-t", "commit", "-w", "commit"]).unwrap();
+    run(&dir, &["update-ref", "HEAD", &id]);
+    let program = temp.path().join("gpg");
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    run(&dir, &["config", "log.showSignature", "true"]);
+    run(&dir, &["config", "gpg.program", program.to_str().unwrap()]);
+    let moved = read_moved(&dir, &slept, &read_state(&dir).unwrap());
+    assert_eq!(moved.commits.len(), 1, "{:?}", moved.commits);
+    assert!(moved.commits[0].ends_with("second"), "{:?}", moved.commits);
+    assert!(!marker.exists(), "a program the repository names ran");
+}
