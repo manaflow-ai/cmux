@@ -489,8 +489,9 @@ public final class CloudAuth {
     @discardableResult
     public func beginSignIn(selectAccount: Bool = false) -> Task<Bool, Never> {
         guard !captureCleanupActive else { return Task { false } }
-        let inApp = usesCaptureFixture ? nil : openSignInInApp.map { open in
-            { [weak self] (url: URL) in self?.signInPage = url; return open(url) }
+        var inApp: (@MainActor (URL) -> Bool)?
+        if !usesCaptureFixture, let open = openSignInInApp {
+            inApp = { [weak self] url in self?.signInPage = url; return open(url) }
         }
         switch signInWindow().place(defaultBrowser: CloudSignInWindow.currentDefaultBrowser(), inApp: inApp != nil) {
         case .inApp:
