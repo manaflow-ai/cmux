@@ -732,36 +732,53 @@ def cmd_pair(args: argparse.Namespace, ctx: Context) -> int:
                                      scales=scales, even=kind == "video")
     suffix = ".png" if kind == "image" else ".mp4"
     background = "0x" + "".join(f"{c:02x}" for c in hex_color(args.background))
+    outputs = [args.out_dir / f"{sanitize(label)}{suffix}" for label in labels]
+    seen_outputs: set[Path] = set()
+    duplicates = set()
+    for out in outputs:
+        resolved = out.resolve()
+        if resolved in seen_outputs:
+            duplicates.add(out.name)
+        seen_outputs.add(resolved)
+    if duplicates:
+        raise PolishError(f"labels resolve to the same output: {', '.join(sorted(duplicates))}; use distinct --label values")
     if not ctx.dry_run:
         args.out_dir.mkdir(parents=True, exist_ok=True)
     jobs = []
-    for index, (media, label, placement) in enumerate(zip(inputs, labels, placements)):
-        out = args.out_dir / f"{sanitize(label)}{suffix}"
+    for index, (media, label, placement, out) in enumerate(zip(inputs, labels, placements, outputs)):
         prepare_out(out, paths, ctx)
         chain = place_filter(0, (media.w, media.h), placement, canvas, background, "v")
         argv = ffmpeg(["-i", str(media.path), "-filter_complex", chain, "-map", "[v]", *encode_args(kind, out)])
         jobs.append((index, media, label, placement, out, argv))
+
+    def write_pair_sidecar(job) -> None:
+        index, media, label, placement, out, _ = job
+        ctx.write_json(sidecar_path(out), sidecar(
+            args, command="pair", source=private_path(media.path), dims=canvas,
+            scale=tidy(scales[index]) if scales else None, labels=[label],
+            extra={"fit": bool(args.fit), "fit_factor": placement.factor,
+                   "placed": {"x": placement.x, "y": placement.y, "w": placement.w, "h": placement.h},
+                   "source_dims": {"w": media.w, "h": media.h},
+                   "pair": [private_path(path) for path in paths]}))
+
     if not ctx.dry_run and len(jobs) > 1 and ctx.run is subprocess.run:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
-            list(pool.map(lambda j: ctx.ffmpeg(j[5]), jobs))
-        for index, media, label, placement, out, _ in jobs:
-            ctx.write_json(sidecar_path(out), sidecar(
-                args, command="pair", source=private_path(media.path), dims=canvas,
-                scale=tidy(scales[index]) if scales else None, labels=[label],
-                extra={"fit": bool(args.fit), "fit_factor": placement.factor,
-                       "placed": {"x": placement.x, "y": placement.y, "w": placement.w, "h": placement.h},
-                       "source_dims": {"w": media.w, "h": media.h},
-                       "pair": [private_path(path) for path in paths]}))
+            futures = [pool.submit(ctx.ffmpeg, job[5]) for job in jobs]
+            first_error = None
+            for job, future in zip(jobs, futures):
+                try:
+                    future.result()
+                except Exception as error:
+                    if first_error is None:
+                        first_error = error
+                else:
+                    write_pair_sidecar(job)
+        if first_error is not None:
+            raise first_error
     else:
-        for index, media, label, placement, out, argv in jobs:
-            ctx.ffmpeg(argv)
-            ctx.write_json(sidecar_path(out), sidecar(
-                args, command="pair", source=private_path(media.path), dims=canvas,
-                scale=tidy(scales[index]) if scales else None, labels=[label],
-                extra={"fit": bool(args.fit), "fit_factor": placement.factor,
-                       "placed": {"x": placement.x, "y": placement.y, "w": placement.w, "h": placement.h},
-                       "source_dims": {"w": media.w, "h": media.h},
-                       "pair": [private_path(path) for path in paths]}))
+        for job in jobs:
+            ctx.ffmpeg(job[5])
+            write_pair_sidecar(job)
     return 0
 
 
@@ -1064,6 +1081,21 @@ def sbs_window(diverge_start: float, diverge_end: float, duration: float, *, pad
                      round(used_pad, 3), capped)
 
 
+def sbs_divergence(before: Media, after: Media, size: tuple[int, int], fps: float, ctx: Context, *,
+                   threshold: int, min_fraction: float, cut_fraction: float):
+    """Decode and compare here so the full-frame lists and their futures die before output encoding begins."""
+    if ctx.run is subprocess.run:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            fb = pool.submit(gray_frames, before, size, fps, ctx)
+            fa = pool.submit(gray_frames, after, size, fps, ctx)
+            before_frames, after_frames = fb.result(), fa.result()
+    else:
+        before_frames = gray_frames(before, size, fps, ctx)
+        after_frames = gray_frames(after, size, fps, ctx)
+    return divergence(before_frames, after_frames, threshold=threshold, min_fraction=min_fraction,
+                      cut_fraction=cut_fraction)
+
+
 def cmd_sbs(args: argparse.Namespace, ctx: Context) -> int:
     paths = [args.before, args.after]
     if ctx.run is subprocess.run:
@@ -1086,16 +1118,8 @@ def cmd_sbs(args: argparse.Namespace, ctx: Context) -> int:
     if duration <= 0:
         raise PolishError("ffprobe gave no duration for one of the clips")
     size = analysis_size(before, args.analysis_width)
-    if ctx.run is subprocess.run:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            fb = pool.submit(gray_frames, before, size, args.analysis_fps, ctx)
-            fa = pool.submit(gray_frames, after, size, args.analysis_fps, ctx)
-            before_frames, after_frames = fb.result(), fa.result()
-    else:
-        before_frames = gray_frames(before, size, args.analysis_fps, ctx)
-        after_frames = gray_frames(after, size, args.analysis_fps, ctx)
-    found = divergence(before_frames, after_frames,
-                       threshold=args.threshold, min_fraction=args.min_fraction, cut_fraction=args.cut_fraction)
+    found = sbs_divergence(before, after, size, args.analysis_fps, ctx, threshold=args.threshold,
+                           min_fraction=args.min_fraction, cut_fraction=args.cut_fraction)
     if found is None:
         raise PolishError(
             f"{before.path.name} and {after.path.name} never differ (no frame with >= {args.min_fraction:g} of "
@@ -1397,3 +1421,4 @@ def main(argv: Sequence[str] | None = None, runner: Runner | None = None, out=No
 
 if __name__ == "__main__":
     sys.exit(main())
+
