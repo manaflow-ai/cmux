@@ -2,7 +2,6 @@
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
 import { machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
-import { gatedPlaceModes } from "../../autoCloudLab";
 import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import type { MachineCardModel } from "../../machineCardModel";
@@ -70,6 +69,10 @@ export type EnvironmentInput = {
   machineTitle?: string;
   /// The machine row's tooltip when it is not the machine's raw name: a Cloud v2 machine's id.
   machineHelp?: string;
+  /// True while a move is in flight for this chat: draws the row's working indicator.
+  machineWorking?: boolean;
+  /// Active move/machine state word (e.g. "Moving", "Copying files") replacing the static kind word.
+  machineStateWord?: string;
   /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
   machineCard?: { model: MachineCardModel; wake?: () => void };
 };
@@ -256,7 +259,9 @@ export function environmentSection(
       : title && machine.name && title !== machine.name
         ? { help: machine.name }
         : {}),
-    trailing: t(moves ? MACHINE_KIND_LABELS[machine.kind] : SESSION_INFO_MACHINE_WORDS[machine.kind]),
+    trailing:
+      input.machineStateWord ?? t(moves ? MACHINE_KIND_LABELS[machine.kind] : SESSION_INFO_MACHINE_WORDS[machine.kind]),
+    ...(input.machineWorking ? { working: true } : {}),
     ...(machinePlace?.menu.length ? machinePlace : {}),
     ...machineMenu,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
@@ -357,23 +362,8 @@ export function environmentSection(
           }
         : {}),
     });
-  if (moves && cloud && !machinePlace && !machineMenu) {
-    // The web's Runs On menu: the row shows the choice, its menu the three in the web's order.
-    const names = { auto: "composer.auto", cloud: "hybrid.pin.cloud", local: "hybrid.pin.local" } as const;
-    rows.push({
-      id: "runsOn",
-      symbol: "cloud",
-      title: t("hybrid.pin"),
-      trailing: t(names[cloud.view.pin]),
-      menu: gatedPlaceModes(["local", "auto", "cloud"] as const).map((pin) => ({
-        label: t(names[pin]),
-        action: actions.add(`environment.runsOn:${pin}`, () => cloud.setPin(pin)),
-      })),
-      menuLabel: t("hybrid.pin"),
-    });
-  } else if (remoteControl) {
-    // Without Keep Running or Runs On (none, or the machine row offers the choices), Remote Control keeps its row
-    // until AutoCloud's share slider replaces it.
+  if (remoteControl) {
+    // The machine row owns Cloud/Local moves; Remote Control keeps its switch row.
     const label = t("sessionInfo.environment.remoteControl");
     // The web's switch: a checkbox button that flips it.
     const toggle = actions.add("environment.remoteControl", () => remoteControl.set(!remoteControl.on));

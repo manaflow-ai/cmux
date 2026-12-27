@@ -21,17 +21,14 @@ extension CloudHandlers {
         services.agentTabs.machineTargets = { [weak services] tab in
             guard let services else { return [] }
             services.devices.warmDevicesIfNeeded()
-            let key = services.agentTabs.resolvedKey(tab)
-            guard let chat = CloudMoveTargets.chat(for: key, services: services) else { return [] }
+            guard let chat = CloudMoveTargets.chat(for: services.agentTabs.resolvedKey(tab), services: services) else { return [] }
             return CloudMoveTargetRules().targets(chat).map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) }
         }
         services.agentTabs.moveAgentToMachine = { [weak services, weak registry] tab, machine in
             guard let services, let registry else { return false }
             let key = services.agentTabs.resolvedKey(tab)
-            guard let chat = CloudMoveTargets.chat(for: key, services: services),
-                  let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return false }
-            let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine)
-            return registry.perform(ActionID(rawValue: target.action), invocation: invocation)
+            guard let chat = CloudMoveTargets.chat(for: key, services: services), let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return false }
+            return registry.perform(ActionID(rawValue: target.action), invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine))
         }
         bindSSHMove(into: registry, context: context)
     }

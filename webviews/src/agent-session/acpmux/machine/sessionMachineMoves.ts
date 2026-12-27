@@ -193,11 +193,7 @@ export function machineMenuEntries(
   for (const item of moveItems) {
     const targetKind = item.targetId ? targets.find((target) => target.id === item.targetId)?.kind : undefined;
     const symbol =
-      item.direction === "toLocal"
-        ? "laptopcomputer"
-        : targetKind === "ssh"
-          ? "server.rack"
-          : "icloud.and.arrow.up";
+      item.direction === "toLocal" ? "laptopcomputer" : targetKind === "ssh" ? "server.rack" : "icloud.and.arrow.up";
     const subtitle = item.subtitle ?? (item.direction === "toLocal" && !item.disabled ? shownLocal : undefined);
     out.push({
       id: item.id,

@@ -224,7 +224,6 @@ test("a scratchpad chat lists only its machine: no folder row and no Save", asyn
   expect(environment.querySelector("[data-machine]")?.textContent).toBe(`studio-mac${translate("composer.envLocal")}`);
   expect(environment.querySelector(".acpmux-session-info-row[title]")).toBeNull();
   expect([...environment.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-    `studio-mac${translate("composer.envLocal")}`,
     translate("sessionInfo.environment.shareScreen"),
   ]);
 });
@@ -388,7 +387,6 @@ test("without folder actions the project is plain text; sharing still has its se
     rows: projectsRows,
   });
   expect([...environment.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-    `studio-mac${translate("composer.envLocal")}`,
     translate("sessionInfo.environment.shareScreen"),
   ]);
   expect(environment.querySelector("a")).toBeNull();

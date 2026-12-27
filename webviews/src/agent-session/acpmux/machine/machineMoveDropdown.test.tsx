@@ -9,14 +9,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { setCloudMachinesForTest } from "../cloudMachines";
-import { resetCloudV2Place, setCloudV2Mover } from "../cloudV2Place";
+import { cloudV2PlaceOf, resetCloudV2Place, setCloudV2Mover } from "../cloudV2Place";
 import { setHeaderState, resetHeaderStateForTests, type HeaderMoveTarget } from "../header/headerState";
+import { useSessionInfoCloud } from "../hybrid/useSessionInfoCloud";
 import { translate } from "../i18n";
 import { setNativeHost } from "../native";
 import type { MoveView, PlaceState } from "../place/placeModel";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { environmentSection } from "../session-info/native/environment";
-import { NativeInfoActions } from "../session-info/native/model";
+import { runNativeSessionInfoAction } from "../session-info/native/host";
+import { NativeInfoActions, type NativeSessionInfo as NativeSessionInfoModel } from "../session-info/native/model";
+import { NativeSessionInfo } from "../session-info/native/NativeSessionInfo";
 import { MachineChipView, type MachineChipActions, type MachineChipProps } from "./MachineChip";
 import { machineMoveItems } from "./machineChipModel";
 import { machineMenuEntries } from "./sessionMachineMoves";
@@ -587,5 +590,271 @@ describe("Native Session Info machine menu entries", () => {
     );
     const allNativeStrings = JSON.stringify(nativeSection?.rows ?? []);
     expect(allNativeStrings.toLowerCase()).not.toContain("autocloud");
+  });
+});
+
+describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
+  test("Finding 1: cloudV2PlaceOf and useSessionInfoCloud never overwrite non-bridge remote/SSH/Cloud chats to local", async () => {
+    setCloudV2Mover({
+      on: () => true,
+      move: async () => true,
+      policy: async () => undefined,
+    });
+    // Non-bridge remote chat with no app place stays undefined (never synthesized as { mode: 'local', at: 'local' }).
+    expect(cloudV2PlaceOf(undefined, "ssh-1", true, { onBridge: false, remote: true })).toBeUndefined();
+    const appRemotePlace: PlaceState = { mode: "cloud", at: "cloud", cloudName: "build-box" };
+    expect(cloudV2PlaceOf(appRemotePlace, "ssh-1", true, { onBridge: false, remote: true })).toEqual(appRemotePlace);
+
+    // useSessionInfoCloud returns undefined for a non-bridge remote chat, so no spurious Move to Local appears.
+    let observed: ReturnType<typeof useSessionInfoCloud> = undefined;
+    function Probe() {
+      observed = useSessionInfoCloud("ssh-1", undefined, { onBridge: false, remote: true });
+      return null;
+    }
+    root = createRoot(installDom());
+    await act(async () => root!.render(<Probe />));
+    await settle();
+    expect(observed).toBeUndefined();
+  });
+
+  test("Finding 2: SSH targets do not hide Cloud v2 Move to Cloud; cloudEnabled gates cloud targets; retrying suppresses targets", () => {
+    // SSH target + Cloud v2 active -> both SSH target and default Move to Cloud appear.
+    const withSshAndCloudV2 = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: [],
+        offloadReasons: {},
+        targets: [{ id: "ssh-build", label: "build-box", kind: "ssh" }],
+        cloudMachines: [{ id: "m1", name: "cloud-home", stage: "ready" }],
+        choices: { modes: ["local", "cloud"], pin: "local" },
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(withSshAndCloudV2.map((item) => item.label)).toEqual([
+      "Move to Cloud (build-box)",
+      "Move to Cloud (cloud-home)",
+    ]);
+
+    // Deduplicates when an explicit target already names the default Cloud machine.
+    const deduped = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: [],
+        offloadReasons: {},
+        targets: [{ id: "peer:cloud-home", label: "cloud-home", kind: "ssh" }],
+        cloudMachines: [{ id: "m1", name: "cloud-home", stage: "ready" }],
+        choices: { modes: ["local", "cloud"], pin: "local" },
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(deduped.map((item) => item.label)).toEqual(["Move to Cloud (cloud-home)"]);
+
+    // With cloudEnabled: false, cloud targets are hidden while SSH targets remain.
+    const cloudOff = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: ["move"],
+        offloadReasons: {},
+        targets: [
+          { id: "cloud-1", label: "cloud-home", kind: "cloud" },
+          { id: "ssh-1", label: "build-box", kind: "ssh" },
+        ],
+        cloudEnabled: false,
+      },
+      translate,
+    );
+    expect(cloudOff.map((item) => item.id)).toEqual(["move-cloud:ssh-1"]);
+
+    // While retrying a failed move (and not moving), remote targets are suppressed so Retry stands alone.
+    const retrying = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: true,
+        offloads: ["move"],
+        offloadReasons: {},
+        targets: [{ id: "ssh-1", label: "build-box", kind: "ssh" }],
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(retrying).toEqual([]);
+  });
+
+  test("Finding 3: a prior completed or cancelled place.move never shadows inlineMoveError", async () => {
+    const { actions } = recorder();
+    const completedMove: PlaceState = {
+      mode: "local",
+      at: "local",
+      move: { ...MOVING_TO_CLOUD, state: "live", canCancel: false, canRetry: false },
+    };
+    root = createRoot(installDom());
+    await act(async () =>
+      root!.render(
+        <MachineChipView
+          trigger="row"
+          machine={{ kind: "local", name: "studio-mac" }}
+          place={completedMove}
+          targets={[{ id: "peer:cloud-home", label: "cloud-home", kind: "cloud" }]}
+          actions={actions}
+          moveError="Peer rejected the move."
+        />,
+      ),
+    );
+    await settle();
+    await openMenu();
+    expect(document.querySelector(".acpmux-machine-menu-failed-head")?.textContent).toBe("Peer rejected the move.");
+  });
+
+  test("Finding 4: NativeSessionInfo refreshes on open and marks machine row working + disables menu while move is in flight", async () => {
+    let resolveMove: (() => void) | undefined;
+    const calls: Array<{ method: string; params: unknown }> = [];
+    const published: NativeSessionInfoModel[] = [];
+    setNativeHost(async (method, params) => {
+      calls.push({ method, params });
+      if (method === "pane.sessionInfo") {
+        const info = (params as { info?: NativeSessionInfoModel }).info;
+        if (info) published.push(info);
+        return {};
+      }
+      if (method === "pane.moveToMachine") {
+        await new Promise<void>((resolve) => {
+          resolveMove = resolve;
+        });
+        return { ran: true };
+      }
+      if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
+      return {};
+    });
+    setHeaderState({
+      version: 1,
+      moveTargets: [{ id: "peer:cloud-home", label: "cloud-home", kind: "cloud" }],
+    });
+
+    root = createRoot(installDom());
+    await act(async () =>
+      root!.render(
+        <NativeSessionInfo
+          shown
+          width={320}
+          top={28}
+          side={0}
+          label="Session Info"
+          summary={{ sessionId: "sess-native", hostKind: "local", cwd: "/Users/demo/Projects/cmux" }}
+          machineName="studio-mac"
+          links={[]}
+          produced={[]}
+          artifacts={0}
+          documents={[]}
+          rows={[]}
+          agents={[]}
+          waiting={new Set()}
+          statuses={{}}
+          processes={[]}
+          listed
+          transcriptTasks={[]}
+          agentSide={[]}
+          sessions={[]}
+          workflows={[]}
+        />,
+      ),
+    );
+    await settle();
+
+    // Opening native Session Info refreshes pane.tabState and cloudMachine.list.
+    expect(calls).toContainEqual({ method: "pane.tabState", params: { refresh: true } });
+    expect(calls.some((call) => call.method === "cloudMachine.list")).toBe(true);
+
+    const initialMachine = published
+      .at(-1)
+      ?.sections.find((s) => s.id === "environment")
+      ?.rows.find((r) => r.id === "machine");
+    expect(initialMachine?.working).toBeUndefined();
+    expect(initialMachine?.menu?.map((m) => ({ label: m.label, disabled: m.disabled === true }))).toEqual([
+      { label: "Move to Cloud (cloud-home)", disabled: false },
+    ]);
+
+    // Trigger the native menu action while pane.moveToMachine remains pending.
+    const moveActionId = initialMachine!.menu![0]!.action;
+    await act(async () => {
+      runNativeSessionInfoAction({ id: moveActionId });
+    });
+    await settle();
+
+    const busyMachine = published
+      .at(-1)
+      ?.sections.find((s) => s.id === "environment")
+      ?.rows.find((r) => r.id === "machine");
+    expect(busyMachine?.working).toBe(true);
+    expect(busyMachine?.trailing).toBe(translate("machineChip.state.switching"));
+    expect(busyMachine?.menu?.map((m) => ({ label: m.label, disabled: m.disabled === true }))).toEqual([
+      { label: "Move to Cloud (cloud-home)", disabled: true },
+    ]);
+
+    // Settling clears the pending busy state and re-enables the row.
+    await act(async () => {
+      resolveMove?.();
+    });
+    await settle();
+
+    const settledMachine = published
+      .at(-1)
+      ?.sections.find((s) => s.id === "environment")
+      ?.rows.find((r) => r.id === "machine");
+    expect(settledMachine?.working).toBeUndefined();
+    expect(settledMachine?.trailing).toBe(translate("composer.envLocal"));
+    expect(settledMachine?.menu?.[0]?.disabled).toBeUndefined();
+  });
+
+  test("Finding 5 & polish: legacy Runs On never resurrects, Remote Control stays, and unstarted chat shows OS-neutral Local", async () => {
+    root = createRoot(installDom());
+    await act(async () =>
+      root!.render(
+        <EnvironmentSection
+          summary={{ sessionId: "sess-1", hostKind: "local", cwd: "/Users/demo/Projects/cmux" }}
+          machineName="studio-mac"
+          cloud={{
+            view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
+            setPin: () => undefined,
+          }}
+          remoteControl={{ on: true, set: () => undefined }}
+        />,
+      ),
+    );
+    await settle();
+    expect(document.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
+    expect(document.body.textContent).toContain(translate("sessionInfo.environment.remoteControl"));
+
+    // Native environmentSection also never emits legacy runsOn and preserves Remote Control.
+    const native = environmentSection(
+      {
+        summary: { sessionId: "sess-1", hostKind: "local", cwd: "/Users/demo/Projects/cmux" },
+        machineName: "studio-mac",
+        cloud: {
+          view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
+          setPin: () => undefined,
+        },
+        remoteControl: { on: true, set: () => undefined },
+      },
+      new NativeInfoActions(),
+      translate,
+    );
+    expect(native?.rows.some((r) => r.id === "runsOn")).toBe(false);
+    expect(native?.rows.some((r) => r.id === "remoteControl")).toBe(true);
+
+    // Unstarted chat (no sessionId) renders OS-neutral "Local" rather than "This Mac".
+    await act(async () => root!.render(<EnvironmentSection machineName="studio-mac" />));
+    await settle();
+    expect(document.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(
+      translate("composer.envLocal"),
+    );
   });
 });

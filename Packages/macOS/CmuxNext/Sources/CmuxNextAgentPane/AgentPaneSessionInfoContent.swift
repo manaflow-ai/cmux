@@ -831,7 +831,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         }
         if !line.menu.isEmpty {
             menuButton = SessionInfoButtonView(button: .init(label: line.menuLabel ?? line.title, symbol: line.action == nil ? "chevron.up.chevron.down" : "ellipsis", action: "__menu__", disabled: false), ink: ink)
-            menuButton?.onPress = { [weak self] in self?.showMenu() }
+            menuButton?.isRowOwned = line.action == nil; menuButton?.setAccessibilityElement(line.action != nil); menuButton?.onPress = { [weak self] in self?.showMenu() }
         }
         if line.reorderable {
             let grip = SessionInfoGripView(rest: colors.secondary, lit: colors.primary)
@@ -1303,7 +1303,7 @@ final class SessionInfoButtonView: NSView {
     private let content: NSView
     private var hovered = false { didSet { paint() } }
     private var tracking: NSTrackingArea?
-    var onPress: (() -> Void)?
+    var onPress: (() -> Void)?; var isRowOwned = false
     private var enabled: Bool { button.disabled != true }
 
     init(button: AgentPaneSessionInfoModel.Button, ink: SessionInfoInk) {
@@ -1364,8 +1364,8 @@ final class SessionInfoButtonView: NSView {
     override func accessibilityPerformPress() -> Bool { press() }
 
     // Keyboard: with Full Keyboard Access an enabled button is a key view; Space or Return presses it.
-    override var acceptsFirstResponder: Bool { enabled }
-    override var canBecomeKeyView: Bool { enabled && NSApp.isFullKeyboardAccessEnabled }
+    override var acceptsFirstResponder: Bool { enabled && !isRowOwned }
+    override var canBecomeKeyView: Bool { enabled && !isRowOwned && NSApp.isFullKeyboardAccessEnabled }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: Metrics.buttonCornerRadius, yRadius: Metrics.buttonCornerRadius).fill() }
     override func keyDown(with event: NSEvent) {

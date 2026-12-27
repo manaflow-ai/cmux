@@ -99,15 +99,15 @@ test("the segmented look offers Local, AutoCloud and Cloud in that order, the pi
 
 test("the stacked look keeps the kind word on the row and puts the choices on a line under it", () => {
   const doc = machineRow("local", "stacked");
-  expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
+  expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.envLocal"));
   expect(doc.querySelector(".acpmux-machine-place-line [role='radiogroup']")).not.toBeNull();
 });
 
-test("with no placement modes: the machine row and Runs On are as before", () => {
+test("with no placement modes: legacy Runs On row is never resurrected", () => {
   const doc = machineRow("local", "menu", []);
   expect(doc.querySelector('[data-menu="MachinePlace"], [data-testid="session-info-machine-place"]')).toBeNull();
   expect(doc.querySelector("[data-machine] [data-machine-kind]")).not.toBeNull();
-  expect(doc.querySelector('[data-testid="session-info-runs-on"]')).not.toBeNull();
+  expect(doc.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
 });
 
 // Leo, 2026-12-01: "this is not an experiment. dont do off by default"; "cuz this area could also have the move to
@@ -332,7 +332,9 @@ test("the shipped machine row is the 1-click machine dropdown when moves or Clou
   expect(withCloud.querySelector('[data-menu="Machine"]')).not.toBeNull();
   expect(withCloud.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
   expect(withCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
-  expect(withCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.envLocal"));
+  expect(withCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(
+    translate("composer.envLocal"),
+  );
   expect(withCloud.body.textContent?.toLowerCase()).not.toContain("autocloud");
 
   const localPlain = new JSDOM(
@@ -344,7 +346,9 @@ test("the shipped machine row is the 1-click machine dropdown when moves or Clou
     ),
   ).window.document;
   expect(localPlain.querySelector('[data-menu="Machine"]')).toBeNull();
-  expect(localPlain.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.envLocal"));
+  expect(localPlain.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(
+    translate("composer.envLocal"),
+  );
 
   const onCloud = new JSDOM(
     renderToStaticMarkup(

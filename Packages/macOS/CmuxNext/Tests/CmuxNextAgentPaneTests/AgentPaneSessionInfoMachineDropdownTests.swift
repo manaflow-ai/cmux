@@ -31,5 +31,10 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         #expect(machine.acceptsFirstResponder)
         #expect(machine.accessibilityRole() == .popUpButton)
         #expect(machine.line.menu.map(\.label) == ["Move to Cloud (cloud-home)"])
+        // The trailing chevron indicator is owned by the row, so it must not create a duplicate Tab stop or VoiceOver button.
+        let nestedButtons = all(machine).compactMap { $0 as? SessionInfoButtonView }
+        #expect(nestedButtons.count == 1)
+        #expect(!nestedButtons[0].acceptsFirstResponder)
+        #expect(!nestedButtons[0].isAccessibilityElement())
     }
 }

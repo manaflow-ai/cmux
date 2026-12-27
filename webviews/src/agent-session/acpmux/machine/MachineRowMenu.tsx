@@ -8,49 +8,10 @@ import { useAutoCloudLab } from "../chatDisplay";
 import { useCloudV2Place, type CloudV2Chat } from "../cloudV2Place";
 import { setHeaderState, useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
-import type { MoveView, PlaceState } from "../place/placeModel";
 import { MachineChipView, type MachineChooserLook } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
-import type { MachineChipWhere } from "./machineChipModel";
+import { syntheticMovingPlace, type MachineChipWhere } from "./machineChipModel";
 import { offloadsOf, sessionMachineMoves } from "./sessionMachineMoves";
-
-function syntheticMovingPlace(
-  base: PlaceState | undefined,
-  session: string,
-  direction: "toCloud" | "toLocal",
-  startedMs: number,
-  machine: MachineChipWhere,
-): PlaceState {
-  const move: MoveView = {
-    session,
-    direction,
-    trigger: "person",
-    from: machine.name ?? "",
-    to: "",
-    state: "moving",
-    step: "sync",
-    stepIndex: 3,
-    stepCount: 8,
-    startedMs,
-    elapsedMs: 0,
-    budgetMs: 0,
-    overBudget: false,
-    canCancel: false,
-    finishing: false,
-    runsAt: direction === "toCloud" ? "local" : "cloud",
-    carries: [],
-    interruptsTurn: false,
-    canRetry: false,
-  };
-  return {
-    mode: base?.mode ?? (machine.kind === "cloud" ? "cloud" : "local"),
-    at: base?.at ?? (machine.kind === "cloud" ? "cloud" : "local"),
-    ...(base?.cloudName ? { cloudName: base.cloudName } : {}),
-    ...(base?.modes ? { modes: base.modes } : {}),
-    ...(base?.blocked ? { blocked: base.blocked } : {}),
-    move,
-  };
-}
 
 export function MachineRowMenu({
   session,
@@ -78,9 +39,13 @@ export function MachineRowMenu({
     { session: string; direction: "toCloud" | "toLocal"; startedMs: number } | undefined
   >();
   const [inlineError, setInlineError] = useState<{ session: string; message: string } | undefined>();
-  // Cloud v2 (cloudV2Place.ts): applies to local chats and Cloud v2 bridge chats; non-bridge remote/cloud chats keep header.place.
-  const v2Place = useCloudV2Place(header.place, session, useAutoCloudLab(), ownCloudV2);
-  const place = machine.kind === "local" || ownCloudV2?.onBridge ? v2Place : header.place;
+  // Cloud v2 (cloudV2Place.ts): shared remote guard ensures non-bridge remote/Cloud/SSH chats keep header.place.
+  const ownChat: CloudV2Chat | undefined = ownCloudV2?.onBridge
+    ? ownCloudV2
+    : machine.kind !== "local"
+      ? { onBridge: false, remote: true }
+      : undefined;
+  const place = useCloudV2Place(header.place, session, useAutoCloudLab(), ownChat);
   const sessionPlace = place && (!place.move?.session || place.move.session === session) ? place : undefined;
   const activePending = pending?.session === session ? pending : undefined;
   const effectivePlace =

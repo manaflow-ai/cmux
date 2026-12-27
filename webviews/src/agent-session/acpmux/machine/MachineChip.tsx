@@ -252,7 +252,11 @@ export function MachineChipView({
       : undefined);
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
   // What happened, in plain words (Rust's cause, machineChipModel.ts failedLines), and its detail under it.
-  const failed = move && failedLines(move, { thisMac: row ? localCancelTarget : thisMac, cloud: t("place.cloud") });
+  // Gated by `rows.failed` so a prior completed/cancelled `place.move` never shadows `inlineMoveError`.
+  const failed =
+    rows.failed && move
+      ? failedLines(move, { thisMac: row ? localCancelTarget : thisMac, cloud: t("place.cloud") })
+      : undefined;
   const failedLine = failed
     ? t(failed.headline.key, failed.headline.params)
     : (inlineMoveError ?? t("machineChip.lastFailedPlain"));

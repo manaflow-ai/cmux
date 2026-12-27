@@ -5,7 +5,6 @@
 // (cmux-cloud-start-core `moves`, `computer_status`); this only picks the words and which rows draw.
 //
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
-import type { OffloadKind } from "../environments";
 import type { CloudMachine } from "../cloudMachines";
 import type { OffloadKind, OffloadReasons } from "../environments";
 import type { HeaderMoveTarget } from "../header/headerState";
@@ -331,6 +330,46 @@ export function defaultCloudTargetName(
   return shownMachineName(active[0]!.name);
 }
 
+/// Synthesizes an in-flight `moving` `PlaceState` while a direct RPC (`pane.moveToMachine` / `action.run`)
+/// is pending before the host pushes `place.move`, shared by web `MachineRowMenu` and native `NativeSessionInfo`.
+export function syntheticMovingPlace(
+  base: PlaceState | undefined,
+  session: string,
+  direction: "toCloud" | "toLocal",
+  startedMs: number,
+  machine: MachineChipWhere,
+): PlaceState {
+  const move: MoveView = {
+    session,
+    direction,
+    trigger: "person",
+    from: machine.name ?? "",
+    to: "",
+    state: "moving",
+    step: "sync",
+    stepIndex: 3,
+    stepCount: 8,
+    startedMs,
+    elapsedMs: 0,
+    budgetMs: 0,
+    overBudget: false,
+    canCancel: false,
+    finishing: false,
+    runsAt: direction === "toCloud" ? "local" : "cloud",
+    carries: [],
+    interruptsTurn: false,
+    canRetry: false,
+  };
+  return {
+    mode: base?.mode ?? (machine.kind === "cloud" ? "cloud" : "local"),
+    at: base?.at ?? (machine.kind === "cloud" ? "cloud" : "local"),
+    ...(base?.cloudName ? { cloudName: base.cloudName } : {}),
+    ...(base?.modes ? { modes: base.modes } : {}),
+    ...(base?.blocked ? { blocked: base.blocked } : {}),
+    move,
+  };
+}
+
 /// Computes the 1-click bidirectional move rows (`Move to Cloud` / `Move to Cloud (<name>)` and
 /// `Move to Local`) for Session Info's top-right machine dropdown. Symmetric, OS-neutral, and never
 /// leaks legacy "AutoCloud" or "Move to This Mac" labels.
@@ -362,42 +401,53 @@ export function machineMoveItems(
 ): MachineMoveItem[] {
   const items: MachineMoveItem[] = [];
   const onRemote = where.kind === "cloud" || where.kind === "ssh";
-  const remoteTargets = otherMoveTargets(targets, where, shownName);
+  const remoteTargets = otherMoveTargets(targets, where, shownName).filter(
+    (target) => cloudEnabled || target.kind !== "cloud",
+  );
 
   if (!onRemote) {
-    if (remoteTargets.length > 0) {
-      for (const target of remoteTargets) {
-        const disabled = moving || target.reason !== undefined;
-        const subtitle = target.reason?.trim() ? target.reason : !disabled ? target.status : undefined;
+    if (retrying && !moving) return items;
+
+    for (const target of remoteTargets) {
+      const disabled = moving || target.reason !== undefined;
+      const subtitle = target.reason?.trim() ? target.reason : !disabled ? target.status : undefined;
+      items.push({
+        id: `move-cloud:${target.id}`,
+        label: moveToCloudLabel(target.label, t),
+        direction: "toCloud",
+        runKind: "target",
+        targetId: target.id,
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    }
+
+    const canDefaultCloud = cloudEnabled && (offloads.includes("move") || Boolean(choices?.modes.includes("cloud")));
+    if (canDefaultCloud) {
+      const cloudName = defaultCloudTargetName(cloudMachines);
+      // Only suppress the default Cloud move when an explicit target already covers it:
+      // an SSH machine must never hide Cloud v2's `Move to Cloud`, and a named target matching
+      // `defaultCloudTargetName` is never duplicated.
+      const coveredByTarget = cloudName
+        ? remoteTargets.some((target) => shownMachineName(target.label)?.toLowerCase() === cloudName.toLowerCase())
+        : remoteTargets.some((target) => target.kind === "cloud");
+      if (!coveredByTarget) {
+        const gate =
+          choices?.blocked && !machinePlaceOpen("cloud", choices.blocked)
+            ? machinePlaceGate(choices.blocked)
+            : undefined;
+        const refusal = offloadReasons.move;
+        const disabled = moving || refusal !== undefined || gate !== undefined;
+        const subtitle = refusal?.trim() ? refusal : gate ? t(gate.note) : undefined;
         items.push({
-          id: `move-cloud:${target.id}`,
-          label: moveToCloudLabel(target.label, t),
+          id: "move-cloud",
+          label: moveToCloudLabel(cloudName, t),
           direction: "toCloud",
-          runKind: "target",
-          targetId: target.id,
+          runKind: offloads.includes("move") ? "offload-move" : "place-cloud",
           ...(disabled ? { disabled: true } : {}),
           ...(subtitle ? { subtitle } : {}),
         });
       }
-      return items;
-    }
-
-    const canDefaultCloud = cloudEnabled && (offloads.includes("move") || Boolean(choices?.modes.includes("cloud")));
-    if (canDefaultCloud && !(retrying && !moving)) {
-      const gate =
-        choices?.blocked && !machinePlaceOpen("cloud", choices.blocked) ? machinePlaceGate(choices.blocked) : undefined;
-      const refusal = offloadReasons.move;
-      const disabled = moving || refusal !== undefined || gate !== undefined;
-      const subtitle = refusal?.trim() ? refusal : gate ? t(gate.note) : undefined;
-      const cloudName = defaultCloudTargetName(cloudMachines);
-      items.push({
-        id: "move-cloud",
-        label: moveToCloudLabel(cloudName, t),
-        direction: "toCloud",
-        runKind: offloads.includes("move") ? "offload-move" : "place-cloud",
-        ...(disabled ? { disabled: true } : {}),
-        ...(subtitle ? { subtitle } : {}),
-      });
     }
     return items;
   }
@@ -444,18 +494,20 @@ export function machineMoveItems(
     }
   }
 
-  for (const target of remoteTargets) {
-    const disabled = moving || target.reason !== undefined;
-    const subtitle = target.reason?.trim() ? target.reason : !disabled ? target.status : undefined;
-    items.push({
-      id: `move-cloud:${target.id}`,
-      label: moveToCloudLabel(target.label, t),
-      direction: "toCloud",
-      runKind: "target",
-      targetId: target.id,
-      ...(disabled ? { disabled: true } : {}),
-      ...(subtitle ? { subtitle } : {}),
-    });
+  if (!(retrying && !moving)) {
+    for (const target of remoteTargets) {
+      const disabled = moving || target.reason !== undefined;
+      const subtitle = target.reason?.trim() ? target.reason : !disabled ? target.status : undefined;
+      items.push({
+        id: `move-cloud:${target.id}`,
+        label: moveToCloudLabel(target.label, t),
+        direction: "toCloud",
+        runKind: "target",
+        targetId: target.id,
+        ...(disabled ? { disabled: true } : {}),
+        ...(subtitle ? { subtitle } : {}),
+      });
+    }
   }
 
   return items;
