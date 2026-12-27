@@ -101,7 +101,7 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     // keeps Core, Geometry and their tests, and needs neither local package (both feed only the UI).
     let appleOnly: Set<String> = [
         "CmuxConversationUI", "CmuxConversationMacUI", "CmuxConversationLabMac", "CmuxConversationTranslation",
-        "CmuxConversationMacUITests",
+        "CmuxConversationMacUITests", "CmuxStreamingVideo",
     ]
     package.targets.removeAll { appleOnly.contains($0.name) }
     package.products.removeAll { appleOnly.contains($0.name) }
