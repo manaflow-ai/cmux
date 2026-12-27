@@ -34,7 +34,7 @@ export function resetKeepCountCacheForTest(): void {
 }
 
 function keepCountKey(plan: string | null, kept: number, on: boolean): string {
-  return JSON.stringify([plan, kept, on]);
+  return `${plan === null ? "-" : `${plan.length}:${plan}`}|${kept}|${on ? 1 : 0}`;
 }
 
 function readKeepCount(key: string, params: Record<string, unknown>): Promise<KeepCount | undefined> {
