@@ -30,6 +30,8 @@ export type StashTransport = {
 const NONE: readonly StashedDraft[] = [];
 /// The most drafts one chat holds, as acpmux keeps (`stash.rs` STASH_LIMIT).
 export const STASH_LIMIT = 5;
+/// Maximum chats retained in `stacks` and `changes` (LRU) so long-lived sessions stay bounded.
+export const MAX_STASH_CHATS = 128;
 let transport: StashTransport | undefined;
 const stacks = new Map<string, readonly StashedDraft[]>();
 /// The chats a composer shows, read again when the transport comes.
@@ -38,9 +40,20 @@ const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
 };
+function pruneChatMap<V>(map: Map<string, V>): void {
+  if (map.size <= MAX_STASH_CHATS) return;
+  for (const key of map.keys()) {
+    if (map.size <= MAX_STASH_CHATS) break;
+    if (wanted.has(key) || pushes.has(key) || moving.has(key)) continue;
+    map.delete(key);
+  }
+}
 const setStack = (chat: string, list: readonly StashedDraft[]) => {
-  if (list.length) stacks.set(chat, list);
-  else stacks.delete(chat);
+  if (list.length) {
+    stacks.delete(chat);
+    stacks.set(chat, list);
+    pruneChatMap(stacks);
+  } else stacks.delete(chat);
   emit();
 };
 
@@ -85,7 +98,18 @@ const pushes = new Map<string, Set<Promise<unknown>>>();
 
 /// Pushes and drops begun or ended, per chat: a list read while one was out may not hold it.
 const changes = new Map<string, number>();
-const changed = (chat: string) => changes.set(chat, (changes.get(chat) ?? 0) + 1);
+const changed = (chat: string) => {
+  const next = (changes.get(chat) ?? 0) + 1;
+  changes.delete(chat);
+  changes.set(chat, next);
+  pruneChatMap(changes);
+};
+
+/// Tests only: current bounded cache sizes.
+export const draftStashCacheSizesForTests = (): { stacks: number; changes: number } => ({
+  stacks: stacks.size,
+  changes: changes.size,
+});
 
 /// Reads `chat`'s stack from acpmux. A failed read keeps what the page had; an answer read while a
 /// push or drop was out is dropped and the stack read again, so it never takes back a stash the
