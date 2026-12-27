@@ -3,6 +3,8 @@ public import CmuxNextCompat
 public import Foundation
 public import WebKit
 
+public typealias BrowserSiteEngineMatching = CmuxNextCompat.BrowserSiteEngineMatching
+
 /// What cmux does when a Chromium tab's protected (DRM) media cannot play: `off`, `knownSites` or
 /// `learned` (the default).
 ///
