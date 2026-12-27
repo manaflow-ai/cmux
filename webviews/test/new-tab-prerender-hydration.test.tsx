@@ -659,6 +659,35 @@ describe("themed, already-known prerendered New Tab boot (no unthemed blank comp
     expect(handle!.pendingSubmit).toEqual({ cmd: false, alt: false });
   });
 
+  test("boot critical CSS uses :where() specificity + container-query width and boot chrome renders live icon classes, chevrons, agent-mark slot, and mic button", () => {
+    const css = criticalNewTabCss();
+    expect(css).toContain("container-type:inline-size");
+    expect(css).toContain(":where(#nt-boot>.nt-composer){width:calc(100cqw/var(--cmux-composer-zoom,1))");
+    expect(css).toContain(":where(#nt-boot-input){");
+    expect(css).not.toContain("#nt-boot-input{");
+
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        cwd: "/Users/leo/Projects/cmux",
+        host: "This Mac",
+        startAs: { harness: "claude", model: "claude-opus-4-6" },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude /Users/leo/Projects/cmux": { modeId: "ask", name: "Ask" } }),
+    );
+    initNewTabBoot(doc, win);
+    expect(doc.querySelector("#nt-boot .nt-above svg.acpmux-location-icon")).not.toBeNull();
+    expect(doc.querySelector("#nt-boot .nt-above svg.acpmux-macbook-icon")).not.toBeNull();
+    expect(doc.querySelector("#nt-boot .nt-foot .acpmux-model .agent-mark")).not.toBeNull();
+    expect(doc.querySelector("#nt-boot .nt-foot .acpmux-model .acpmux-chevron")).not.toBeNull();
+    expect(doc.querySelector("#nt-boot .nt-foot .acpmux-access-trigger .acpmux-chevron")).not.toBeNull();
+    expect(doc.querySelector("#nt-boot .acpmux-composer-actions .acpmux-mic")).not.toBeNull();
+  });
+
   test("initNewTabBoot renders Cloud machine label and cloud:<harness> effort when ctx.startAs.place is cloud", () => {
     const { win, doc } = makeBootDom({
       bridge: "cmuxPage",
