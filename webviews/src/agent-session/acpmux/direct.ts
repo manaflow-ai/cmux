@@ -5301,8 +5301,20 @@ export class AcpmuxDirectClient {
     this.listChangedWhileHidden = true;
   }
 
-  /// Releases speculative off-chat V8 caches when this tab goes hidden in a shared CEF renderer,
-  /// keeping the active chat's DOM, rows, events, and scroll position untouched so returning is instant.
+  /// Delay before dropping speculative off-chat caches on hide so quick tab switches do not
+  /// trigger full-page `_acpmux/events` re-fetch storms when switching back.
+  private static readonly HIDDEN_TRIM_DELAY_MS = 30_000;
+  private hiddenTrimTimer?: ReturnType<typeof setTimeout>;
+
+  private cancelHiddenTrim(): void {
+    if (this.hiddenTrimTimer !== undefined) {
+      clearTimeout(this.hiddenTrimTimer);
+      this.hiddenTrimTimer = undefined;
+    }
+  }
+
+  /// Pauses speculative off-chat work immediately on hide and releases V8 caches once the tab
+  /// remains hidden past `HIDDEN_TRIM_DELAY_MS`, keeping the active chat untouched.
   private trimHiddenMemory(): void {
     if (this.warmIdle) {
       this.warmIdle();
@@ -5314,13 +5326,18 @@ export class AcpmuxDirectClient {
       this.readAheadOwed = true;
     }
     this.readAheadQueue = [];
-    this.warmedRows.clear();
-    this.warmedTails.clear();
-    this.leftRows.clear();
-    this.turnPreviewCache = undefined;
-    this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
-    trimTailCacheForHidden(this.selectedSessionId);
-    trimTurnRenderCacheForHidden();
+    if (this.hiddenTrimTimer !== undefined) return;
+    this.hiddenTrimTimer = setTimeout(() => {
+      this.hiddenTrimTimer = undefined;
+      if (this.closed || pageShown()) return;
+      this.warmedRows.clear();
+      this.warmedTails.clear();
+      this.leftRows.clear();
+      this.turnPreviewCache = undefined;
+      this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
+      trimTailCacheForHidden(this.selectedSessionId);
+      trimTurnRenderCacheForHidden();
+    }, AcpmuxDirectClient.HIDDEN_TRIM_DELAY_MS);
   }
 
   private addSessions = (more: Session[]): void => {
@@ -5340,6 +5357,8 @@ export class AcpmuxDirectClient {
       }
       this.pauseListWhileHidden();
       this.trimHiddenMemory();
+    } else {
+      this.cancelHiddenTrim();
     }
     if (this.listPausedWhileHidden && pageShown() && !this.closed) {
       this.listPausedWhileHidden = false;
@@ -5351,8 +5370,9 @@ export class AcpmuxDirectClient {
     if (this.listChangedWhileHidden && pageShown() && !this.closed) {
       this.listChangedWhileHidden = false;
       // Hidden notices weren't reduced: refresh once on show. An owed read ahead waits for it, else
-      // it reads the stale list.
+      // it reads the stale list (clear `this.readAheadOwed` now so line below does not schedule twice).
       const readAheadOwed = this.readAheadOwed;
+      this.readAheadOwed = false;
       void this.refreshSessions().then(
         () => {
           if (readAheadOwed && !this.closed) this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
@@ -16493,13 +16513,12 @@ export class AcpmuxDirectClient {
   /// mid-stream updates that `queueReadAhead` will immediately discard.
   private shouldRescheduleReadAhead(session: Session): boolean {
     if (!this.readAheadAt.has(session.sessionId) || !this.isBackgroundReadAheadEligible(session)) return false;
-    const hasTail = Boolean(keptTail(session.sessionId));
-    if (session.status === "running" && hasTail) return false;
+    if (session.status === "running") return false;
     const seq = transcriptSeq(session);
     const nothingAt = this.readAheadNothing.get(session.sessionId);
     if (nothingAt !== undefined && seq === nothingAt) return false;
     const seen = this.readAheadSeq.get(session.sessionId);
-    if (hasTail && seq !== undefined && seen !== undefined && seq === seen) return false;
+    if (seq !== undefined && seen !== undefined && seq === seen) return false;
     return true;
   }
 
@@ -20107,6 +20126,7 @@ export class AcpmuxDirectClient {
     // Rows and cursor for the next client.
     this.sessionPages.keep();
     this.sessionPages.stop();
+    this.cancelHiddenTrim();
     clearTimeout(this.readAheadTimer);
     this.readAheadTimer = undefined;
     this.readAheadQueue = [];

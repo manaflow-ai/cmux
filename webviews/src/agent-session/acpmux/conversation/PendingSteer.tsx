@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { useT } from "../i18n";
 import type { AcpmuxRow, QueueEdit } from "../model";
@@ -44,10 +44,26 @@ export function PendingSteer({
   const { unsteer, canStepNow } = useContext(TurnActionsContext);
   const newest = useContext(NewestSteerContext);
   const chat = useContext(SteerChatContext);
-  const [sending, setSending] = useState(false);
   const waiting = row.steer === "waiting";
-  const [kept, setKept] = useState(false);
   const promptId = row.steerPromptId;
+  const scopeKey = `${chat}\0${row.id}\0${promptId ?? ""}`;
+  const [sendingFor, setSendingFor] = useState<string | undefined>(undefined);
+  const [keptFor, setKeptFor] = useState<string | undefined>(undefined);
+  const sending = sendingFor === scopeKey;
+  const kept = keptFor === scopeKey;
+  const mounted = useRef(true);
+  const activeScope = useRef(scopeKey);
+  const inFlightFor = useRef<string | undefined>(undefined);
+  const attempt = useRef(0);
+  useLayoutEffect(() => {
+    activeScope.current = scopeKey;
+  }, [scopeKey]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const sent = useSentNow();
   // On its way or going again by itself, past its first second (PromptDelivery.tsx). A steer or a
   // prompt queued behind the turn has its own terms (queued above, or gone once sent now: Leo,
@@ -113,11 +129,30 @@ export function PendingSteer({
               title={t("composer.queueEditMessage")}
               disabled={busy || !takeBack}
               onClick={() => {
-                if (!takeBack) return;
-                setSending(true);
-                void takeBack()
-                  .then((result) => setKept(result === "refused"))
-                  .finally(() => setSending(false));
+                if (!takeBack || inFlightFor.current === scopeKey) return;
+                const target = scopeKey;
+                const id = ++attempt.current;
+                inFlightFor.current = target;
+                setSendingFor(target);
+                let reply: Promise<TakeBack>;
+                try {
+                  reply = Promise.resolve(takeBack());
+                } catch (error) {
+                  reply = Promise.reject(error);
+                }
+                void reply
+                  .then(
+                    (result) => {
+                      if (!mounted.current || activeScope.current !== target || attempt.current !== id) return;
+                      setKeptFor(result === "refused" ? target : undefined);
+                    },
+                    () => undefined,
+                  )
+                  .finally(() => {
+                    if (inFlightFor.current === target && attempt.current === id) inFlightFor.current = undefined;
+                    if (!mounted.current || attempt.current !== id) return;
+                    setSendingFor((now) => (now === target ? undefined : now));
+                  });
               }}
             >
               <Close size={ROW_ICON} />
@@ -152,8 +187,24 @@ export function PendingSteer({
                   void sendPromptNow(promptId, sendNow);
                   return;
                 }
-                setSending(true);
-                void sendNow().finally(() => setSending(false));
+                if (inFlightFor.current === scopeKey) return;
+                const target = scopeKey;
+                const id = ++attempt.current;
+                inFlightFor.current = target;
+                setSendingFor(target);
+                let reply: Promise<boolean>;
+                try {
+                  reply = Promise.resolve(sendNow());
+                } catch (error) {
+                  reply = Promise.reject(error);
+                }
+                void reply
+                  .catch(() => false)
+                  .finally(() => {
+                    if (inFlightFor.current === target && attempt.current === id) inFlightFor.current = undefined;
+                    if (!mounted.current || attempt.current !== id) return;
+                    setSendingFor((now) => (now === target ? undefined : now));
+                  });
               }}
             >
               {sendingNow ? t("steerQueue.state.sending") : t("steer.sendNow")}

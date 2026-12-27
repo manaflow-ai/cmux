@@ -303,12 +303,12 @@ extension AgentTabStore {
             let (outcome, sequence) = await self?.bindScoped(scoped, surface, expected, session, harness) ?? (.failed, nil)
             switch outcome {
             case .taken:
-                if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
+                self?.views[scoped]?.model.tabFollower.bound(); if let sequence { store.noteSettled(transaction, at: sequence) } else { store.noteSettledAtNextSnapshot(transaction) }
             case .conflict:
-                store.rejectIntent(transaction)
+                if expected != session { self?.views[scoped]?.model.tabFollower.refused(session, kept: expected) }; store.rejectIntent(transaction)
                 if expected != session { self?.actionRegistry?.refuse(RefusalStrings.agentTabSessionConflict) } // a harness alone: silent
             case .failed:
-                store.rejectIntent(transaction)
+                if expected != session { self?.views[scoped]?.model.tabFollower.refused(session, kept: expected) }; store.rejectIntent(transaction)
                 if expected != session { self?.actionRegistry?.refuse(RefusalStrings.agentTabSessionNotSaved) }
             }
         }

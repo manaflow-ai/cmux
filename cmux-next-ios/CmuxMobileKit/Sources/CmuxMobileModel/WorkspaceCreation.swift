@@ -513,6 +513,12 @@ public protocol WorkspaceCreationBackend: AnyObject {
     /// `turn_result` is record `seq` (acpmux `acp.session.fork {throughSeq}`), in a new tab
     /// beside it, returned once the Mac lists it.
     func forkAgentChat(_ tab: WorkspaceTab, through seq: Int, in workspace: Workspace) async throws -> WorkspaceTab
+    /// A started chat's next message on another agent or model, as the Mac's composer sends one: the
+    /// chat as it is now is forked onto `start` and `tab` shows the fork from then on. Returns the
+    /// fork's session id once the phone's list has the tab on it; the chat it left stays on the Mac.
+    /// `source` is the session the message was written in: a tab on another by now is refused.
+    /// `request` is one held pick's: sending it again after a lost answer finds the fork already made.
+    func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String
     /// The chat menu's Archive: the chat is archived on the Mac and its tab closes.
     func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws
     /// The tab groups saved on `macID` (`list-saved-tab-groups`), each marked open when a live
@@ -618,6 +624,9 @@ extension WorkspaceCreationBackend {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
     public func forkAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
+        throw WorkspaceCreationError("Not connected to this Mac")
+    }
+    public func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
         throw WorkspaceCreationError("Not connected to this Mac")
     }
     public func archiveAgentChat(_ tab: WorkspaceTab, in workspace: Workspace) async throws {
@@ -1555,6 +1564,22 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         }
         return WorkspaceTab(id: "t-\(UUID().uuidString.prefix(8).lowercased())", kind: .agent, title: tab.title, subtitle: "Fork",
                             harness: tab.harness)
+    }
+
+    /// The agent and model each tab's chat was switched to, by tab id: what the mock chat then runs.
+    public private(set) var switched: [String: AgentChatStart] = [:]
+    /// Puts the switched tab on its new agent, as the Mac's next list does.
+    public var onSwitched: (@MainActor (WorkspaceTab, AgentChatStart, Workspace) -> Void)?
+
+    public func switchAgentChat(_ tab: WorkspaceTab, from source: String?, to start: AgentChatStart, request: String, in workspace: Workspace) async throws -> String {
+        try await settle()
+        if let message = failNextFork {
+            failNextFork = nil
+            throw WorkspaceCreationError(message, isForPerson: true)
+        }
+        switched[tab.id] = start
+        onSwitched?(tab, start, workspace)
+        return "fork-\(tab.id)"
     }
 
     public private(set) var archived: [String] = []

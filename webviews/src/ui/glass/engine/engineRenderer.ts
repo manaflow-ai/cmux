@@ -233,7 +233,9 @@ export class PointerLight {
       this.value[0] = event.clientX;
       this.value[1] = event.clientY;
     }
-    this.target = [event.clientX, event.clientY, 1];
+    this.target[0] = event.clientX;
+    this.target[1] = event.clientY;
+    this.target[2] = 1;
     this.onMove();
   };
 
