@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
-import CmuxNextAgentPane
+import CmuxNextAgentLanes; import CmuxNextAgentPane
 import CmuxNextDaemonService
 import CmuxNextOnboarding
 import CmuxNextSettings

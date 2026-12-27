@@ -31,6 +31,7 @@
 //! which is what OpenSSL 3.5+ `pkeyutl -sign -rawin` writes (scripts/cmux-next/web-ota-pointer.py).
 //! The NIST ACVP vectors in tests/fixtures hold the verifier to FIPS 204.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -39,10 +40,9 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use aws_lc_rs::signature::{ML_DSA_87, UnparsedPublicKey};
 use base64::Engine as _;
-use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
+use serde::{Deserialize, Serialize};
 
-use crate::ct_eq;
+use crate::{Key, ct_eq, ct_eq_bytes, key_id_hex};
 
 const MAX_RATCHET_BYTES: u64 = 64 * 1024;
 
@@ -91,7 +91,7 @@ pub const PARTNERS: &[(&str, &str, &str, bool)] = &[(
 
 /// The id of a raw ML-DSA-87 public key: the first 16 hex digits of its SHA-256, as for ed25519.
 pub fn key_id(raw: &[u8]) -> String {
-    Sha256::digest(raw).iter().take(8).map(|b| format!("{b:02x}")).collect()
+    String::from_utf8(key_id_hex(raw).to_vec()).unwrap_or_default()
 }
 
 fn is_key_id(text: &str) -> bool {
@@ -109,7 +109,7 @@ fn validate_partner(partner: &Partner) -> Result<(), String> {
             partner.key.len()
         ));
     }
-    if !is_key_id(&partner.id) || !ct_eq(&key_id(&partner.key), &partner.id) {
+    if !is_key_id(&partner.id) || !ct_eq_bytes(&key_id_hex(&partner.key), partner.id.as_bytes()) {
         return Err(format!(
             "ML-DSA-87 partner {} does not match its public key digest",
             partner.id
@@ -129,26 +129,33 @@ pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> bool {
 /// [`PARTNERS`], decoded. A row whose key is not 2592 bytes or whose id is not its [`key_id`] is
 /// rejected by [`shipped_partners`]; this returns the valid compiled entries.
 pub fn partners() -> Vec<Partner> {
-    shipped_partners().unwrap_or_default()
+    shipped_partners().map(<[Partner]>::to_vec).unwrap_or_default()
 }
 
-fn shipped_partners() -> Result<Vec<Partner>, String> {
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let mut out = Vec::with_capacity(PARTNERS.len());
-    for (classical_id, id, key_b64, required) in PARTNERS {
-        let key = b64
-            .decode(key_b64)
-            .map_err(|_| format!("compiled ML-DSA-87 partner {id} is not valid base64"))?;
-        let partner = Partner {
-            classical_id: (*classical_id).to_owned(),
-            id: (*id).to_owned(),
-            key,
-            required: *required,
-        };
-        validate_partner(&partner)?;
-        out.push(partner);
+fn shipped_partners() -> Result<&'static [Partner], String> {
+    static SHIPPED: OnceLock<Result<Vec<Partner>, String>> = OnceLock::new();
+    let cached = SHIPPED.get_or_init(|| {
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let mut out = Vec::with_capacity(PARTNERS.len());
+        for (classical_id, id, key_b64, required) in PARTNERS {
+            let key = b64
+                .decode(key_b64)
+                .map_err(|_| format!("compiled ML-DSA-87 partner {id} is not valid base64"))?;
+            let partner = Partner {
+                classical_id: (*classical_id).to_owned(),
+                id: (*id).to_owned(),
+                key,
+                required: *required,
+            };
+            validate_partner(&partner)?;
+            out.push(partner);
+        }
+        Ok(out)
+    });
+    match cached {
+        Ok(list) => Ok(list.as_slice()),
+        Err(err) => Err(err.clone()),
     }
-    Ok(out)
 }
 
 fn parse_one_partner(
@@ -229,7 +236,20 @@ pub fn partners_from_json(json: &str) -> Vec<Partner> {
 /// and strict typed JSON (rejecting duplicate keys).
 /// Returns `Ok(None)` when the file does not exist, `Ok(Some(ids))` when valid, or `Err(())`
 /// when the file exists but cannot be read or parsed (which puts the ratchet into fail-closed mode).
-fn read_ratchet_file(path: &Path) -> Result<Option<BTreeSet<String>>, ()> {
+#[derive(Deserialize)]
+struct RatchetFileRef<'a> {
+    schema: u64,
+    #[serde(borrow)]
+    armed: Vec<Cow<'a, str>>,
+}
+
+#[derive(Serialize)]
+struct RatchetWire<'a> {
+    schema: u64,
+    armed: &'a BTreeSet<String>,
+}
+
+fn read_ratchet_bytes(path: &Path) -> Result<Option<Vec<u8>>, ()> {
     for attempt in 0..3 {
         let sym_meta = match std::fs::symlink_metadata(path) {
             Ok(meta) if meta.file_type().is_file() => meta,
@@ -260,30 +280,46 @@ fn read_ratchet_file(path: &Path) -> Result<Option<BTreeSet<String>>, ()> {
             }
         }
         let _ = attempt;
-        let mut bytes = Vec::new();
+        let cap = usize::try_from(fd_meta.len()).unwrap_or(0).saturating_add(1);
+        let mut bytes = Vec::with_capacity(cap);
         file.take(MAX_RATCHET_BYTES + 1).read_to_end(&mut bytes).map_err(|_| ())?;
         if bytes.len() as u64 > MAX_RATCHET_BYTES {
             return Err(());
         }
-        #[derive(Deserialize)]
-        struct RatchetFile {
-            schema: u64,
-            armed: Vec<String>,
-        }
-        let parsed: RatchetFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
-        if parsed.schema != 1 {
-            return Err(());
-        }
-        let mut ids = BTreeSet::new();
-        for id in parsed.armed {
-            if !is_key_id(&id) {
-                return Err(());
-            }
-            ids.insert(id);
-        }
-        return Ok(Some(ids));
+        return Ok(Some(bytes));
     }
     Err(())
+}
+
+fn read_ratchet_file(path: &Path) -> Result<Option<BTreeSet<String>>, ()> {
+    let Some(bytes) = read_ratchet_bytes(path)? else { return Ok(None) };
+    let parsed: RatchetFileRef<'_> = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if parsed.schema != 1 {
+        return Err(());
+    }
+    let mut ids = BTreeSet::new();
+    for id in parsed.armed {
+        if !is_key_id(&id) {
+            return Err(());
+        }
+        ids.insert(id.into_owned());
+    }
+    Ok(Some(ids))
+}
+
+fn read_ratchet_first_armed<'a>(path: &Path, keys: &'a [Key]) -> Result<Option<&'a str>, ()> {
+    let Some(bytes) = read_ratchet_bytes(path)? else { return Ok(None) };
+    let parsed: RatchetFileRef<'_> = serde_json::from_slice(&bytes).map_err(|_| ())?;
+    if parsed.schema != 1 {
+        return Err(());
+    }
+    if !parsed.armed.iter().all(|id| is_key_id(id)) {
+        return Err(());
+    }
+    Ok(keys
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .find(|id| parsed.armed.iter().any(|armed| armed.as_ref() == *id)))
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -414,7 +450,8 @@ fn persist_ratchet_set(path: &Path, ids: &mut BTreeSet<String>) -> Result<(), St
     if ids.is_empty() {
         return Ok(());
     }
-    let body = serde_json::json!({"schema": 1, "armed": ids}).to_string();
+    let body = serde_json::to_string(&RatchetWire { schema: 1, armed: ids })
+        .map_err(|err| format!("cannot serialize ML-DSA-87 ratchet {}: {err}", path.display()))?;
     if body.len() as u64 > MAX_RATCHET_BYTES {
         return Err(format!("ratchet {} exceeds {MAX_RATCHET_BYTES} bytes", path.display()));
     }
@@ -538,6 +575,7 @@ pub fn ratchet_armed(classical_id: &str) -> bool {
 }
 
 /// One `signatures` entry, as [`prepare`] reads it.
+#[derive(Clone, Copy)]
 pub(crate) struct Entry<'a> {
     pub key_id: &'a str,
     pub alg: Option<&'a str>,
@@ -553,41 +591,18 @@ pub(crate) struct DomainCheck {
     any_required: bool,
 }
 
-/// Validates partner definitions and checks every present ML-DSA-87 signature matching any partner
-/// of any trusted key in `trusted_ids`. Fails closed immediately on any malformed partner or
-/// invalid ML-DSA-87 signature (never falls through to another key).
-pub(crate) fn prepare(
-    trusted_ids: &[&str],
+fn verify_domain_partners(
+    domain_partners: &[&Partner],
     payload: &[u8],
     entries: &[Entry<'_>],
-    extra: &[Partner],
+    any_required: bool,
 ) -> Result<DomainCheck, String> {
-    let mut all_partners = shipped_partners()?;
-    for partner in extra {
-        validate_partner(partner)?;
-        if let Some(existing) = all_partners.iter_mut().find(|p| {
-            ct_eq(&p.classical_id, &partner.classical_id)
-                && ct_eq(&p.id, &partner.id)
-                && p.key == partner.key
-        }) {
-            existing.required |= partner.required;
-        } else {
-            all_partners.push(partner.clone());
-        }
-    }
-    let domain_partners: Vec<Partner> = all_partners
-        .into_iter()
-        .filter(|p| trusted_ids.iter().any(|id| ct_eq(id, &p.classical_id)))
-        .collect();
-    let any_required = domain_partners.iter().any(|p| p.required);
     let mut pq_good_for = BTreeSet::new();
     for entry in entries {
-        let matching: Vec<&Partner> =
-            domain_partners.iter().filter(|p| ct_eq(&p.id, entry.key_id)).collect();
-        if matching.is_empty() {
-            continue;
-        }
-        for partner in matching {
+        for partner in domain_partners {
+            if !ct_eq(&partner.id, entry.key_id) {
+                continue;
+            }
             if entry.alg != Some(ALG) || !verify(&partner.key, payload, entry.sig) {
                 return Err(format!("the ML-DSA-87 signature by {} does not check", partner.id));
             }
@@ -597,20 +612,93 @@ pub(crate) fn prepare(
     Ok(DomainCheck { pq_good_for, any_required })
 }
 
+/// Validates partner definitions and checks every present ML-DSA-87 signature matching any partner
+/// of any trusted key in `keys`. Fails closed immediately on any malformed partner or
+/// invalid ML-DSA-87 signature (never falls through to another key).
+pub(crate) fn prepare(
+    keys: &[Key],
+    payload: &[u8],
+    entries: &[Entry<'_>],
+    extra: &[Partner],
+) -> Result<DomainCheck, String> {
+    let shipped = shipped_partners()?;
+    if extra.is_empty() {
+        let mut any_required = false;
+        let mut any_domain = false;
+        for partner in shipped {
+            if keys.iter().any(|(id, _)| ct_eq(id, &partner.classical_id)) {
+                any_domain = true;
+                any_required |= partner.required;
+            }
+        }
+        let mut pq_good_for = BTreeSet::new();
+        if any_domain {
+            for entry in entries {
+                for partner in shipped {
+                    if !keys.iter().any(|(id, _)| ct_eq(id, &partner.classical_id))
+                        || !ct_eq(&partner.id, entry.key_id)
+                    {
+                        continue;
+                    }
+                    if entry.alg != Some(ALG) || !verify(&partner.key, payload, entry.sig) {
+                        return Err(format!(
+                            "the ML-DSA-87 signature by {} does not check",
+                            partner.id
+                        ));
+                    }
+                    pq_good_for.insert(partner.classical_id.clone());
+                }
+            }
+        }
+        return Ok(DomainCheck { pq_good_for, any_required });
+    }
+
+    for partner in extra {
+        validate_partner(partner)?;
+    }
+    let mut domain_partners: Vec<&Partner> = Vec::with_capacity(shipped.len() + extra.len());
+    let mut any_required = false;
+    for partner in shipped {
+        if keys.iter().any(|(id, _)| ct_eq(id, &partner.classical_id)) {
+            any_required |= partner.required;
+            domain_partners.push(partner);
+        }
+    }
+    for partner in extra {
+        if !keys.iter().any(|(id, _)| ct_eq(id, &partner.classical_id)) {
+            continue;
+        }
+        any_required |= partner.required;
+        let duplicate = domain_partners.iter().any(|existing| {
+            ct_eq(&existing.classical_id, &partner.classical_id)
+                && ct_eq(&existing.id, &partner.id)
+                && existing.key == partner.key
+        });
+        if !duplicate {
+            domain_partners.push(partner);
+        }
+    }
+    verify_domain_partners(&domain_partners, payload, entries, any_required)
+}
+
 fn enforce_with(
     ratchet: &mut Ratchet,
-    trusted_ids: &[&str],
+    keys: &[Key],
     verified_classical: &[&str],
     domain: &DomainCheck,
 ) -> Result<(), String> {
     ratchet.sync_from_disk();
-    let hybrid_verified: Vec<&str> =
-        verified_classical.iter().copied().filter(|id| domain.pq_good_for.contains(*id)).collect();
-    if !hybrid_verified.is_empty() {
-        for id in hybrid_verified {
-            ratchet.arm(id)?;
+    if !domain.pq_good_for.is_empty() {
+        let mut any_hybrid = false;
+        for &id in verified_classical {
+            if domain.pq_good_for.contains(id) {
+                any_hybrid = true;
+                ratchet.arm(id)?;
+            }
         }
-        return Ok(());
+        if any_hybrid {
+            return Ok(());
+        }
     }
     if domain.any_required {
         let first = verified_classical.first().copied().unwrap_or("");
@@ -622,7 +710,7 @@ fn enforce_with(
         return Err("the ML-DSA-87 ratchet state is unreadable; a classical-only file is refused"
             .to_owned());
     }
-    if let Some(armed_id) = trusted_ids.iter().copied().find(|id| ratchet.armed(id)) {
+    if let Some((armed_id, _)) = keys.iter().find(|(id, _)| ratchet.armed(id)) {
         return Err(format!(
             "key {armed_id} in this keyring has signed with ML-DSA-87 before; a file without ML-DSA-87 is refused"
         ));
@@ -631,26 +719,27 @@ fn enforce_with(
 }
 
 /// Applies the hybrid requirement and one-way ratchet across the caller's trusted keyring:
-/// once any key in `trusted_ids` is required to use ML-DSA-87 or has armed the ratchet, no
-/// classical-only signature by any key in `trusted_ids` may open an envelope.
+/// once any key in `keys` is required to use ML-DSA-87 or has armed the ratchet, no
+/// classical-only signature by any key in `keys` may open an envelope.
 pub(crate) fn enforce(
-    trusted_ids: &[&str],
+    keys: &[Key],
     verified_classical: &[&str],
     domain: &DomainCheck,
     ratchet_path: Option<&Path>,
 ) -> Result<(), String> {
     match ratchet_path {
         Some(path) => {
-            let hybrid_verified: Vec<&str> = verified_classical
-                .iter()
-                .copied()
-                .filter(|id| domain.pq_good_for.contains(*id))
-                .collect();
-            if !hybrid_verified.is_empty() {
-                let mut ids: BTreeSet<String> =
-                    hybrid_verified.into_iter().map(str::to_owned).collect();
-                persist_ratchet_set(path, &mut ids)?;
-                return Ok(());
+            if !domain.pq_good_for.is_empty() {
+                let mut ids = BTreeSet::new();
+                for &id in verified_classical {
+                    if domain.pq_good_for.contains(id) {
+                        ids.insert(id.to_owned());
+                    }
+                }
+                if !ids.is_empty() {
+                    persist_ratchet_set(path, &mut ids)?;
+                    return Ok(());
+                }
             }
             if domain.any_required {
                 let first = verified_classical.first().copied().unwrap_or("");
@@ -658,17 +747,10 @@ pub(crate) fn enforce(
                     "key {first} needs an ML-DSA-87 partner signature too, and the file has none"
                 ));
             }
-            match read_ratchet_file(path) {
-                Ok(Some(armed)) => {
-                    if let Some(armed_id) =
-                        trusted_ids.iter().copied().find(|id| armed.contains(*id))
-                    {
-                        return Err(format!(
-                            "key {armed_id} in this keyring has signed with ML-DSA-87 before; a file without ML-DSA-87 is refused"
-                        ));
-                    }
-                    Ok(())
-                }
+            match read_ratchet_first_armed(path, keys) {
+                Ok(Some(armed_id)) => Err(format!(
+                    "key {armed_id} in this keyring has signed with ML-DSA-87 before; a file without ML-DSA-87 is refused"
+                )),
                 Ok(None) => Ok(()),
                 Err(()) => Err(
                     "the ML-DSA-87 ratchet state is unreadable; a classical-only file is refused"
@@ -678,7 +760,7 @@ pub(crate) fn enforce(
         }
         None => {
             let mut r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);
-            enforce_with(&mut r, trusted_ids, verified_classical, domain)
+            enforce_with(&mut r, keys, verified_classical, domain)
         }
     }
 }

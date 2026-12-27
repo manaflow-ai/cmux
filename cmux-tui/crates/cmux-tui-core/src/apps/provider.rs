@@ -367,7 +367,7 @@ impl Supervisor {
         let Some(&client) = inner.providers.get(family_of(op)) else { return Err(unavailable(op)) };
         let version =
             inner.catalog.packages.get(app).map(|p| p.version.clone()).unwrap_or_default();
-        if serde_json::to_vec(&params).map_or(usize::MAX, |b| b.len()) > MAX_PARAMS_BYTES {
+        if crate::json_bytes::json_bytes(&params) > MAX_PARAMS_BYTES {
             return Err(
                 json!({ "code": "validation.invalid", "message": "params are larger than 64 KiB", "retryable": false }),
             );

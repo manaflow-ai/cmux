@@ -36,7 +36,6 @@ export_icon() {
 JSON
 }
 
-# AppIconLight and AppIconDark are the older, flat Mac artwork.
 export_icon Light ComposerLight light
 export_icon Dark ComposerDark dark
 export_icon Mono Mono mono

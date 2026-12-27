@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Loads and saves usage history.
 public protocol FrecencyPersisting: AnyObject {
@@ -18,11 +19,11 @@ public final class UserDefaultsFrecencyPersistence: FrecencyPersisting {
 
     public func load() -> FrecencyStore? {
         guard let data = defaults.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(FrecencyStore.self, from: data)
+        return try? JSONCoders.decode(FrecencyStore.self, from: data)
     }
 
     public func save(_ store: FrecencyStore) {
-        guard let data = try? JSONEncoder().encode(store) else { return }
+        guard let data = try? JSONCoders.encode(store) else { return }
         defaults.set(data, forKey: key)
     }
 }

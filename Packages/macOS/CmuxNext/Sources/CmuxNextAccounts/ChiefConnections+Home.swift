@@ -1,4 +1,4 @@
-public import CmuxNextHomeEngine
+public import CmuxNextHomeModel
 
 public extension HomeChiefConnection {
     /// The Chief card's row for `provider` from the app's connection model (cmux issue 34263).
@@ -17,7 +17,7 @@ public extension HomeChiefConnection {
     }
 }
 
-public extension HomeChiefConnectionsSection.Source {
+public extension HomeChiefConnectionsSource {
     /// The Chief card's Google connections from the app's model (cmux issue 34263): its rows, a
     /// re-read when the card opens, and Connect or Disconnect.
     @MainActor

@@ -64,7 +64,21 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         2,
         "TerminalExitOutcome, TerminalExit: drop deny_unknown_fields",
     ),
-    ("cmux-tui/crates/acpmux/src/wireguard.rs", 1, "StaticPeer: drop deny_unknown_fields"),
+    (
+        "cmux-tui/crates/acpmux/src/agent_host/frames.rs",
+        2,
+        "intended closed: ControllerFrame and HostFrame follow the protocol version both sides agree on in hello",
+    ),
+    (
+        "cmux-tui/crates/acpmux/src/wireguard_config.rs",
+        1,
+        "intended strict: StaticPeer is this machine's own configuration, and a misspelled key must fail the start check",
+    ),
+    (
+        "cmux-tui/crates/cmux-wire-lockstep/src/lib.rs",
+        1,
+        "intended strict: Manifest is a committed file this repo's checks read, never a peer's message",
+    ),
     (
         "cmux-tui/crates/acpmux/src/placement/sub_fork_wire.rs",
         1,
@@ -81,7 +95,7 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "HereKind: becomes `#[serde(other)] Unknown`",
     ),
     (
-        "cmux-tui/crates/acpmux/src/protocol/session.rs",
+        "cmux-tui/crates/acpmux/src/protocol/session_changes.rs",
         1,
         "RetryKind: becomes `#[serde(other)] Unknown`",
     ),
@@ -109,11 +123,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "cmux-tui/crates/cmux-tui-core/src/protocol_key.rs",
         1,
         "ProtocolModifiers: drop deny_unknown_fields",
-    ),
-    (
-        "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/wireguard_multipath.rs",
-        1,
-        "InterfaceKind: becomes `#[serde(other)] Unknown`",
     ),
     (
         "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/wireguard_roam.rs",

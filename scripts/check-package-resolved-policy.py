@@ -416,16 +416,23 @@ def file_texts_at(ref: str, paths: Sequence[str]) -> dict[str, str]:
 def _iter_gitignores() -> list[Path]:
     allowed_top_dirs = {prefix.rstrip("/") for prefix in ALLOWED_IGNORED_PREFIXES}
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk("."):
-        if dirpath == ".":
-            dirnames[:] = [
-                d for d in dirnames
-                if d not in SKIPPED_DIRS and d not in allowed_top_dirs
-            ]
-        else:
-            dirnames[:] = [d for d in dirnames if d not in SKIPPED_DIRS]
-        if ".gitignore" in filenames:
-            found.append(Path(dirpath) / ".gitignore")
+    stack = [(".", True)]
+    while stack:
+        cur, is_top = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIPPED_DIRS and (not is_top or name not in allowed_top_dirs):
+                                stack.append((entry.path, False))
+                        elif name == ".gitignore":
+                            found.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     found.sort()
     return found
 

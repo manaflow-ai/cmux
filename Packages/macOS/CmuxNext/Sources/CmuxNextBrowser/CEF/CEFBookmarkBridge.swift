@@ -1,4 +1,4 @@
-import Foundation
+import Foundation; public import CmuxNextWakeups
 
 /// The chrome.bookmarks bridge (plans/cmux-next/bookmarks.md section 4; fork
 /// API 22). cmux owns the bookmark tree; Chromium's model of every persistent

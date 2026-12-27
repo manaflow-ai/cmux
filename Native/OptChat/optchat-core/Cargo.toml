@@ -5,6 +5,7 @@ edition = "2021"
 description = "OptChat memory: append-only log, binary summary tree, incremental view, compactor order (sans I/O)"
 license = "GPL-3.0-or-later"
 publish = false
+autotests = false
 # In the OptChat workspace (optchat-chief's Cargo.lock).
 workspace = "../optchat-chief"
 
@@ -12,3 +13,7 @@ workspace = "../optchat-chief"
 [dependencies]
 
 [dev-dependencies]
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

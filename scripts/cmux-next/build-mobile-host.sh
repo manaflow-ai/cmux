@@ -79,7 +79,8 @@ done < <(
   printf 'HEAD:%s\n' "${inputs[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
   printf 'missing\n%.0s' "${inputs[@]}"
 )
-key_material+="$(git -C "$repo_root" diff HEAD -- "${inputs[@]}" 2>/dev/null || true)"
+# --full-index: git abbreviates object names by the repository's size, so a shallow checkout keyed otherwise.
+key_material+="$(git -C "$repo_root" diff --full-index HEAD -- "${inputs[@]}" 2>/dev/null || true)"
 key_material+="$(git -C "$repo_root" ls-files --others --exclude-standard -- "${inputs[@]}" 2>/dev/null || true)"
 if command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256; }; else sha256() { sha256sum; }; fi
 source_key="$(printf '%s' "$key_material" | sha256 | cut -c1-16)"

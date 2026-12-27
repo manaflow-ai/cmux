@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+autotests = false
 description = "cmux-next-ios Mac bridge: registers the Mac, answers WebRTC and WireGuard dials, serves link channels"
 
 [lints]
@@ -61,3 +62,32 @@ cmux-rd-core.workspace = true
 cmux-rd-engine.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Referenced by scripts/measure/pair-allow-readback.sh (`--test host`).
+[[test]]
+name = "host"
+path = "tests/host.rs"
+
+# Mutates process-wide `control::set_phone_credentials`.
+[[test]]
+name = "phone_full_rights"
+path = "tests/phone_full_rights.rs"
+
+# Referenced by .github/workflows/ios-reliability-matrix.yml and ci/steps.toml.
+[[test]]
+name = "reliability_matrix"
+path = "tests/reliability_matrix.rs"
+
+# Installs process-wide `cmux_egress::capture`.
+[[test]]
+name = "seeded_secret"
+path = "tests/seeded_secret.rs"
+
+# Referenced by cmux-next-ios/FlowSuite/flows/terminal-size-steady-under-output.json.
+[[test]]
+name = "terminal_view_requests"
+path = "tests/terminal_view_requests.rs"

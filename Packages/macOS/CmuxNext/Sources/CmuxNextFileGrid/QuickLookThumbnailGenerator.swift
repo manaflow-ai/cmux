@@ -17,7 +17,7 @@ public nonisolated struct QuickLookThumbnailGenerator: ThumbnailGenerating {
     ///   - url: the file.
     ///   - side: the tile's side in points.
     ///   - scale: the screen's backing scale.
-    public func thumbnail(for url: URL, side: CGFloat, scale: CGFloat) async -> CGImage? {
+    @concurrent public func thumbnail(for url: URL, side: CGFloat, scale: CGFloat) async -> CGImage? {
         let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: side, height: side), scale: scale,
                                                    representationTypes: .thumbnail)
         return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).cgImage
@@ -26,7 +26,7 @@ public nonisolated struct QuickLookThumbnailGenerator: ThumbnailGenerating {
     /// The movie's duration from AVFoundation, nil when it has none.
     ///
     /// - Parameter url: the file.
-    public func duration(for url: URL) async -> TimeInterval? {
+    @concurrent public func duration(for url: URL) async -> TimeInterval? {
         guard let time = try? await AVURLAsset(url: url).load(.duration), time.isNumeric else { return nil }
         let seconds = time.seconds
         return seconds.isFinite && seconds > 0 ? seconds : nil

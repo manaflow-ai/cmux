@@ -288,10 +288,16 @@ impl ReserveTracker {
         }
 
         let budget = AgentBudget::of(setting, sample);
-        let here: Vec<&AgentUse> =
-            sample.agents.iter().filter(|a| !self.moved.contains_key(&a.session)).collect();
-        let cores: f64 = here.iter().map(|a| a.cpu_cores.max(0.0)).sum();
-        let rss: u64 = here.iter().map(|a| a.rss_bytes).sum();
+        let has_moved = !self.moved.is_empty();
+        let mut cores = 0.0f64;
+        let mut rss = 0u64;
+        for a in &sample.agents {
+            if has_moved && self.moved.contains_key(&a.session) {
+                continue;
+            }
+            cores += a.cpu_cores.max(0.0);
+            rss = rss.saturating_add(a.rss_bytes);
+        }
         let present = sample.idle_ms.is_some_and(|idle| idle < PRESENT_MS);
         let over_reserve = cores > budget.cores || rss > budget.rss_bytes;
         let Some(reason) = Self::reason(sample, present, &budget, cores, rss) else {
@@ -316,9 +322,10 @@ impl ReserveTracker {
             a.cpu_cores.max(0.0) / budget.cores.max(f64::MIN_POSITIVE)
                 + a.rss_bytes as f64 / (budget.rss_bytes.max(1) as f64)
         };
-        let Some(pick) = here
+        let Some(pick) = sample
+            .agents
             .iter()
-            .filter(|a| a.movable)
+            .filter(|a| a.movable && (!has_moved || !self.moved.contains_key(&a.session)))
             .max_by(|a, b| share(a).total_cmp(&share(b)).then_with(|| b.session.cmp(&a.session)))
         else {
             return ReserveVerdict::Hold { why: HoldWhy::NoneMovable };
@@ -392,6 +399,10 @@ impl ReserveTracker {
         rss: u64,
     ) -> ReserveVerdict {
         let within = ReserveVerdict::Hold { why: HoldWhy::Within };
+        if self.moved.is_empty() {
+            self.fits_since_ms = None;
+            return within;
+        }
         // The longest-out agent that may return: stayed long enough, not pinned, between turns.
         let candidate = self
             .moved

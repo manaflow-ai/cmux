@@ -97,12 +97,13 @@ impl SpringParameters {
     /// Simulated with the app's own stepper (cmux-next `perceivedDuration`).
     /// Timed APIs use it as the token's ease-out equivalent.
     pub fn visible_end(&self) -> f64 {
+        let step = StepMatrix::new(SUBSTEP, *self);
         let mut s = SpringValue::new(0.);
         s.target = 1.;
         let mut elapsed = 0.;
         let mut last_outside = 0.;
         while elapsed < 3. {
-            s.step(SUBSTEP, *self);
+            step.step_value(&mut s);
             elapsed += SUBSTEP;
             if (1. - s.value).abs() > 0.005 {
                 last_outside = elapsed;
@@ -117,12 +118,16 @@ impl SpringParameters {
     /// The visible end as a display at `hz` shows it: the first frame from
     /// which a step stays within 0.5% of its target (the spec's table).
     pub fn visible_end_at(&self, hz: f64) -> f64 {
+        let dt = 1. / hz;
+        let step = StepMatrix::new(dt.clamp(0., MAX_FRAME), *self);
+        let valid_dt = !(dt.is_nan() || dt <= 0.);
         let mut s = SpringValue::new(0.);
         s.target = 1.;
-        let dt = 1. / hz;
         let (mut frame, mut last_outside) = (0u32, 0u32);
         while (frame as f64) * dt < 3. {
-            s.step(dt, *self);
+            if valid_dt {
+                step.step_value(&mut s);
+            }
             frame += 1;
             if (1. - s.value).abs() > 0.005 {
                 last_outside = frame;
@@ -137,17 +142,97 @@ impl SpringParameters {
     /// Seconds until a `travel` pt move stops at `hz` frames per second
     /// (within 0.25 pt and 2 pt/s, the display-link stop rule).
     pub fn rest_time(&self, travel: f32, hz: f64) -> f64 {
+        let dt = 1. / hz;
+        let step = StepMatrix::new(dt.clamp(0., MAX_FRAME), *self);
+        let valid_dt = !(dt.is_nan() || dt <= 0.);
         let mut s = SpringValue::new(0.);
         s.target = travel;
-        let dt = 1. / hz;
         let mut elapsed = 0.;
         while elapsed < 5. {
             elapsed += dt;
-            if !s.advance(dt, *self, GEOMETRY_EPSILON) {
+            if !s.is_moving() {
+                break;
+            }
+            if valid_dt {
+                step.step_value(&mut s);
+            }
+            if s.is_settled(GEOMETRY_EPSILON) {
+                s.snap();
                 break;
             }
         }
         elapsed
+    }
+}
+
+/// Precomputed 2x2 closed-form state-transition matrix for stepping a spring
+/// by a fixed `dt` (`x' = a*x + b*v`, `v' = c*x + d*v`), hoisting the
+/// `exp`/`sin_cos`/`sqrt`/`exp_m1` calls out of fixed-timestep loops.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StepMatrix {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+}
+
+impl StepMatrix {
+    pub(crate) fn new(dt: f64, p: SpringParameters) -> Self {
+        let p = p.finite_or(MotionSpring::Move.base());
+        let w0 = p.omega();
+        let zeta = p.damping_fraction.max(0.);
+        let t = dt;
+        if t.is_nan() || t <= 0. {
+            return Self { a: 1., b: 0., c: 0., d: 1. };
+        }
+        if zeta == 1. {
+            let decay = (-w0 * t).exp();
+            let wt = w0 * t;
+            return Self {
+                a: decay * (1. + wt),
+                b: decay * t,
+                c: -decay * w0 * wt,
+                d: decay * (1. - wt),
+            };
+        }
+        if zeta < 1. {
+            let wd = w0 * ((1. - zeta) * (1. + zeta)).sqrt();
+            let decay = (-zeta * w0 * t).exp();
+            let (s, c) = (wd * t).sin_cos();
+            let sinc = s / wd;
+            let zw = zeta * w0;
+            return Self {
+                a: decay * (c + zw * sinc),
+                b: decay * sinc,
+                c: -decay * w0 * w0 * sinc,
+                d: decay * (c - zw * sinc),
+            };
+        }
+        let root = ((zeta - 1.) * (zeta + 1.)).sqrt();
+        let r1 = -w0 / (zeta + root);
+        let gap = 2. * w0 * root;
+        let decay = (r1 * t).exp();
+        let relative = (-gap * t).exp();
+        let mix = -(-gap * t).exp_m1() / gap;
+        Self {
+            a: decay * (1. - r1 * mix),
+            b: decay * mix,
+            c: -decay * w0 * w0 * mix,
+            d: decay * (relative + r1 * mix),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn apply(&self, x0: f64, v0: f64) -> (f64, f64) {
+        (self.a * x0 + self.b * v0, self.c * x0 + self.d * v0)
+    }
+
+    #[inline]
+    fn step_value(&self, s: &mut SpringValue) {
+        let target = f64::from(s.target);
+        let (x, v) = self.apply(f64::from(s.value) - target, f64::from(s.velocity));
+        s.value = (target + x) as f32;
+        s.velocity = v as f32;
     }
 }
 

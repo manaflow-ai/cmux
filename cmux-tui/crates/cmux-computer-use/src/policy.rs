@@ -279,10 +279,18 @@ pub fn protected_prefixes() -> &'static [&'static str] {
 const PROTECTED_PREFIXES: &[&str] =
     &["com.apple.coreauthentication.", "com.apple.localauthentication.", "com.cmuxterm.remote."];
 
+#[inline]
+fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 /// Never usable, in any mode, and not on the editable list.
 fn protected(app_id: &str) -> bool {
-    let id = app_id.to_ascii_lowercase();
-    PROTECTED_IDS.contains(&id.as_str()) || PROTECTED_PREFIXES.iter().any(|p| id.starts_with(p))
+    PROTECTED_IDS.iter().any(|p| app_id.eq_ignore_ascii_case(p))
+        || PROTECTED_PREFIXES.iter().any(|p| starts_with_ascii_ci(app_id, p))
 }
 
 /// One deny-list entry: an exact app id, a `prefix*` glob, or `name:App Name`.
@@ -309,11 +317,16 @@ impl AppMatcher {
     }
 
     pub fn matches(&self, app: &TargetApp) -> bool {
-        let id = app.id.to_ascii_lowercase();
         match self {
-            AppMatcher::Exact(e) => id == *e,
-            AppMatcher::Prefix(p) => id.starts_with(p.as_str()),
-            AppMatcher::Name(n) => app.name.to_lowercase() == *n,
+            AppMatcher::Exact(e) => app.id.eq_ignore_ascii_case(e),
+            AppMatcher::Prefix(p) => starts_with_ascii_ci(&app.id, p),
+            AppMatcher::Name(n) => {
+                if app.name.is_ascii() && n.is_ascii() {
+                    app.name.eq_ignore_ascii_case(n)
+                } else {
+                    app.name.to_lowercase() == *n
+                }
+            }
         }
     }
 }

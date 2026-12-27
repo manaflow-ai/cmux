@@ -19,7 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 TOOL = ROOT / "scripts/cmux-next/pack-markdown-libraries.py"
 LIBRARIES = ROOT / "Resources/markdown-viewer"
-NAMES = ("mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js", "vega-embed.min.js")
+NAMES = ("mermaid.min.js", "ondine.min.js", "vega.min.js", "vega-lite.min.js")
+PRUNED = ("highlight.min.js", "marked.min.js", "shell.html", "github-markdown.css", "markdown-sanitizer.js", "vega-embed.min.js", "viewer-navigation.js", "highlight-github.css", "highlight-github-dark.css")
 
 
 def run(*args: str) -> subprocess.CompletedProcess:
@@ -29,13 +30,15 @@ def run(*args: str) -> subprocess.CompletedProcess:
 def copy_libraries(d: Path) -> Path:
     folder = d / "markdown-viewer"
     folder.mkdir()
-    for name in (*NAMES, "marked.min.js", "shell.html"):
+    for name in (*NAMES, *PRUNED, "ondine.LICENSE"):
         shutil.copy(LIBRARIES / name, folder / name)
     return folder
 
 
 def test_every_library_unpacks_to_itself(d: Path) -> None:
     folder = copy_libraries(d)
+    (folder / "vega-embed.min.js.xz").write_bytes(b"stale")
+    (folder / "vega-embed.min.js.xz.sha256").write_bytes(b"stale")
     r = run(str(folder), "--cache", str(d / "cache"))
     assert r.returncode == 0, r.stderr
     lines = [line for line in r.stdout.splitlines() if line.startswith("packed ")]
@@ -48,9 +51,12 @@ def test_every_library_unpacks_to_itself(d: Path) -> None:
         assert lzma.decompress(packed) == original, name
         raw_total += len(original)
         packed_total += len(packed)
-    # What a first page loads stays as it was.
-    assert (folder / "marked.min.js").read_bytes() == (LIBRARIES / "marked.min.js").read_bytes()
-    assert (folder / "shell.html").exists()
+    # Classic viewer and dev-only files are pruned from the built app bundle, while licenses stay.
+    for name in PRUNED:
+        assert not (folder / name).exists(), f"{name} should be pruned"
+        assert not (folder / (name + ".xz")).exists(), f"{name}.xz should be pruned"
+        assert not (folder / (name + ".xz.sha256")).exists(), f"{name}.xz.sha256 should be pruned"
+    assert (folder / "ondine.LICENSE").read_bytes() == (LIBRARIES / "ondine.LICENSE").read_bytes()
     # The PR's measured cut was 4.76 MB; under 3 MB means the libraries or the packing changed.
     assert raw_total - packed_total > 3_000_000, (raw_total, packed_total)
 
@@ -61,7 +67,7 @@ def test_a_second_run_changes_nothing_and_the_cache_is_reused(d: Path) -> None:
     assert run(str(folder), "--cache", str(cache)).returncode == 0
     first = {p.name: p.read_bytes() for p in folder.iterdir()}
     r = run(str(folder), "--cache", str(cache))
-    assert r.returncode == 0 and "packed" not in r.stdout, r.stdout
+    assert r.returncode == 0 and "packed" not in r.stdout and "pruned" not in r.stdout, r.stdout
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == first
     # Xcode copies the folder again on an incremental build: the raw files come back beside the .xz.
     for name in NAMES:

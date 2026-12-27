@@ -40,18 +40,10 @@ pub struct CursorPos {
 impl CursorPos {
     pub fn encode(&self) -> [u8; CURSOR_POS_LEN] {
         let flags = if self.visible { cursor_flags::VISIBLE } else { 0 };
-        let bytes = self
-            .shape
-            .to_le_bytes()
-            .into_iter()
-            .chain(self.x.to_le_bytes())
-            .chain(self.y.to_le_bytes())
-            .chain([flags]);
-        let mut out = [0u8; CURSOR_POS_LEN];
-        for (slot, byte) in out.iter_mut().zip(bytes) {
-            *slot = byte;
-        }
-        out
+        let [s0, s1, s2, s3] = self.shape.to_le_bytes();
+        let [x0, x1, x2, x3] = self.x.to_le_bytes();
+        let [y0, y1, y2, y3] = self.y.to_le_bytes();
+        [s0, s1, s2, s3, x0, x1, x2, x3, y0, y1, y2, y3, flags]
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
@@ -121,45 +113,100 @@ pub fn shape_id(width: u32, height: u32, hot_x: u32, hot_y: u32, rgba: &[u8]) ->
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
+const B64_INVALID: u8 = 0xff;
+#[rustfmt::skip]
+const B64_DECODE: [u8; 256] = [
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,  62, 255, 255, 255,  63,
+     52,  53,  54,  55,  56,  57,  58,  59,  60,  61, 255, 255, 255, 255, 255, 255,
+    255,   0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  10,  11,  12,  13,  14,
+     15,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25, 255, 255, 255, 255, 255,
+    255,  26,  27,  28,  29,  30,  31,  32,  33,  34,  35,  36,  37,  38,  39,  40,
+     41,  42,  43,  44,  45,  46,  47,  48,  49,  50,  51, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+];
+
 /// Standard base64 with padding: a shape's pixels in its control message.
 pub fn base64_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
-        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
-        for i in 0..4 {
-            let digit = BASE64.get(((n >> (18 - 6 * i)) & 63) as usize).copied();
-            match digit {
-                Some(digit) if i <= chunk.len() => out.push(char::from(digit)),
-                _ => out.push('='),
-            }
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut chunks = bytes.chunks_exact(3);
+    for chunk in &mut chunks {
+        if let [b0, b1, b2] = *chunk {
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+            let a = BASE64.get(((n >> 18) & 63) as usize).copied().unwrap_or(b'=');
+            let b = BASE64.get(((n >> 12) & 63) as usize).copied().unwrap_or(b'=');
+            let c = BASE64.get(((n >> 6) & 63) as usize).copied().unwrap_or(b'=');
+            let d = BASE64.get((n & 63) as usize).copied().unwrap_or(b'=');
+            out.extend_from_slice(&[a, b, c, d]);
         }
     }
-    out
+    match *chunks.remainder() {
+        [b0] => {
+            let n = u32::from(b0) << 16;
+            let a = BASE64.get(((n >> 18) & 63) as usize).copied().unwrap_or(b'=');
+            let b = BASE64.get(((n >> 12) & 63) as usize).copied().unwrap_or(b'=');
+            out.extend_from_slice(&[a, b, b'=', b'=']);
+        }
+        [b0, b1] => {
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8);
+            let a = BASE64.get(((n >> 18) & 63) as usize).copied().unwrap_or(b'=');
+            let b = BASE64.get(((n >> 12) & 63) as usize).copied().unwrap_or(b'=');
+            let c = BASE64.get(((n >> 6) & 63) as usize).copied().unwrap_or(b'=');
+            out.extend_from_slice(&[a, b, c, b'=']);
+        }
+        _ => {}
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Decodes standard base64 with padding; `None` for anything else.
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
     if !bytes.len().is_multiple_of(4) {
         return None;
     }
-    let value = |c: u8| BASE64.iter().position(|&b| b == c).map(|v| v as u32);
+    let lut = |c: u8| {
+        let v = B64_DECODE.get(usize::from(c)).copied().unwrap_or(B64_INVALID);
+        (v != B64_INVALID).then_some(u32::from(v))
+    };
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    let quads = bytes.len() / 4;
-    for (i, quad) in bytes.chunks(4).enumerate() {
-        let last = i + 1 == quads;
-        let pad = quad.iter().rev().take_while(|&&c| c == b'=').count();
-        if pad > 2 || (pad > 0 && !last) {
-            return None;
+    let body_len = bytes.len() - 4;
+    for quad in bytes.get(..body_len).unwrap_or_default().chunks_exact(4) {
+        let [c0, c1, c2, c3] = *quad else { return None };
+        let (v0, v1, v2, v3) = (lut(c0)?, lut(c1)?, lut(c2)?, lut(c3)?);
+        let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+    }
+    let last = bytes.get(body_len..)?;
+    let [c0, c1, c2, c3] = *last else { return None };
+    let pad = if c3 == b'=' { if c2 == b'=' { 2 } else { 1 } } else { 0 };
+    match pad {
+        0 => {
+            let (v0, v1, v2, v3) = (lut(c0)?, lut(c1)?, lut(c2)?, lut(c3)?);
+            let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+            out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8, n as u8]);
         }
-        let mut n = 0u32;
-        for &c in quad.iter().take(4 - pad) {
-            n = (n << 6) | value(c)?;
+        1 => {
+            let (v0, v1, v2) = (lut(c0)?, lut(c1)?, lut(c2)?);
+            let n = (v0 << 18) | (v1 << 12) | (v2 << 6);
+            out.extend_from_slice(&[(n >> 16) as u8, (n >> 8) as u8]);
         }
-        n <<= 6 * pad as u32;
-        let decoded = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-        out.extend(decoded.iter().take(3 - pad));
+        _ => {
+            let (v0, v1) = (lut(c0)?, lut(c1)?);
+            let n = (v0 << 18) | (v1 << 12);
+            out.push((n >> 16) as u8);
+        }
     }
     Some(out)
 }

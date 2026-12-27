@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextCloud
 public import Foundation
@@ -85,7 +86,7 @@ public nonisolated struct CloudApprovalAnswer: Sendable {
                 continue
             }
             let outcome = next["outcome"] as? [String: Any] ?? [:]
-            let reply = (outcome["reply"]).flatMap { $0 is NSNull ? nil : (try? JSONSerialization.data(withJSONObject: $0)).flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) } }
+            let reply = (outcome["reply"]).flatMap { $0 is NSNull ? nil : (try? JSONSerialization.data(withJSONObject: $0)).flatMap { try? JSONCoders.decode(JSONValue.self, from: $0) } }
             switch outcome["kind"] as? String {
             case "approved": return reply
             case "answeredElsewhere": throw Failure.answered(request: request)

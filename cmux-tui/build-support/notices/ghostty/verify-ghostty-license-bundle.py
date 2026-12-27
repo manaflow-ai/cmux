@@ -63,34 +63,38 @@ def require(condition: bool, message: str) -> None:
 
 
 def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as source:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def regular_files(root: Path) -> set[str]:
     result: set[str] = set()
-    for directory, directory_names, file_names in os.walk(
-        root, topdown=True, followlinks=False
-    ):
-        directory_path = Path(directory)
-        for name in directory_names:
-            path = directory_path / name
-            require(not path.is_symlink(), f"license tree contains a symlink: {path}")
-            require(
-                stat.S_ISDIR(path.lstat().st_mode),
-                f"license tree contains a non-directory entry: {path}",
-            )
-        for name in file_names:
-            path = directory_path / name
-            metadata = path.lstat()
-            require(
-                stat.S_ISREG(metadata.st_mode),
-                f"license tree contains a non-regular file: {path}",
-            )
-            result.add(path.relative_to(root).as_posix())
+    stack = [(str(root), "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        with os.scandir(current) as it:
+            for entry in it:
+                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                metadata = entry.stat(follow_symlinks=False)
+                mode = metadata.st_mode
+                if stat.S_ISLNK(mode):
+                    # Preserve original error wording for directory symlinks vs file symlinks.
+                    if os.path.isdir(entry.path):
+                        require(False, f"license tree contains a symlink: {entry.path}")
+                    require(False, f"license tree contains a non-regular file: {entry.path}")
+                if stat.S_ISDIR(mode):
+                    stack.append((entry.path, rel))
+                else:
+                    require(
+                        stat.S_ISREG(mode),
+                        f"license tree contains a non-regular file: {entry.path}",
+                    )
+                    result.add(rel)
     return result
 
 

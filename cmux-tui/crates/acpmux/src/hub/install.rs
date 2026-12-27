@@ -263,10 +263,10 @@ impl Hub {
         let idle_rhythm = self.restored_rhythm(&meta);
         // A chat of an agent that steers saved without `steering` (an older build) still steers once
         // adopted.
-        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref())
-            || super::steer_end::steers_unadvertised(meta.agent_info.as_ref());
+        meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_deref())
+            || super::steer_end::steers_unadvertised(meta.agent_info.as_deref());
         // Older builds saved the external adapter's flag as permission to send a second prompt.
-        if super::steer_end::steer_wire(meta.agent_info.as_ref())
+        if super::steer_end::steer_wire(meta.agent_info.as_deref())
             == super::steer_end::SteerWire::Queue
         {
             meta.steering = false;
@@ -275,11 +275,11 @@ impl Hub {
         // Antigravity session) still gets its synthetic Full access row on restore.
         let family = crate::web_modes::family_of(&meta);
         if let Some(modes) = meta.modes.as_mut() {
-            start_mode::augment_standin_modes(&family, modes);
+            permission_modes::augment_shared_standin_modes(&family, modes);
         }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
-        let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
+        let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_deref());
         // A chat that moved away stays frozen after a restart: prompts, queue, drafts and
         // policy changes refuse as while it moved (`queue::moving_error`).
         let moving = meta.moved_to.as_ref().map(|_| transfer_out::MOVED_AWAY.to_owned());

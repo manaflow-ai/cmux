@@ -49,16 +49,14 @@ nonisolated public struct WebUpdateStore: Sendable {
 
     public func readState() -> WebUpdateState {
         guard let data = try? Data(contentsOf: stateFile),
-              let state = try? JSONDecoder().decode(WebUpdateState.self, from: data)
+              let state = try? JSONCoders.decode(WebUpdateState.self, from: data)
         else { return WebUpdateState() }
         return state
     }
 
     public func write(_ state: WebUpdateState) throws {
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        try encoder.encode(state).write(to: stateFile, options: .atomic)
+        try JSONCoders.encodePrettySorted(state).write(to: stateFile, options: .atomic)
     }
 
     /// The folder of `pointer`'s update when it is on disk and its files still match the signed

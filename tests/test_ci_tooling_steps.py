@@ -13,13 +13,18 @@ condition with its own id, so a new step can be neither left out of the selectio
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
+import multiprocessing
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -34,6 +39,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import tooling_steps  # noqa: E402
+
+_REAL_ROOT_RESOLVED = ROOT.resolve()
+_ORIG_REPO_LOAD = tooling_steps.Repo.load
+_REAL_REPO_CACHE = None
+
+
+def _cached_repo_load(cls, root):
+    global _REAL_REPO_CACHE
+    if Path(root).resolve() == _REAL_ROOT_RESOLVED:
+        if _REAL_REPO_CACHE is None:
+            _REAL_REPO_CACHE = _ORIG_REPO_LOAD(root)
+        return _REAL_REPO_CACHE
+    return _ORIG_REPO_LOAD(root)
+
+
+tooling_steps.Repo.load = classmethod(_cached_repo_load)
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _spec = importlib.util.spec_from_file_location("git_fixture_env", os.path.join(os.path.dirname(
@@ -682,8 +703,11 @@ class RealWorkflow(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if getattr(cls, "_setup_done", False):
+            return
         cls.document = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
         cls.job = cls.document["jobs"]["tooling-tests"]
+        cls._setup_done = True
 
     def test_every_run_step_is_setup_or_selected_by_its_own_id(self):
         ids = []
@@ -889,5 +913,143 @@ class SideBySide(unittest.TestCase):
         self.assertFalse(out.exists(), "no ran=true: each step's own if: runs it")
 
 
+
+def _available_cpus_tooling_steps():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+@contextlib.contextmanager
+def _managed_fork_pool_tooling_steps(workers):
+    pool = multiprocessing.get_context("fork").Pool(processes=workers)
+    try:
+        yield pool
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: pool workers terminated above
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: pool closed after all tests finished
+
+
+def _run_one_tooling_steps_test(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(method_name)])
+    result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_tooling_steps():
+    t0 = time.perf_counter()
+    loader = unittest.defaultTestLoader
+    work = []
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+        ):
+            for method in loader.getTestCaseNames(obj):
+                work.append((obj.__name__, method))
+    work.sort()
+    if not work:
+        return 0
+    # Pre-warm immutable Repo(ROOT) and parsed workflow before fork() for COW sharing.
+    tooling_steps.Repo.load(ROOT)
+    RealWorkflow.setUpClass()
+
+    workers = min(len(work), min(_available_cpus_tooling_steps(), 8))
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    with _managed_fork_pool_tooling_steps(workers) as pool:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_tooling_steps_test, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+
+    elapsed = time.perf_counter() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    if not ok:
+        out.write("FAILED")
+        if all_failures:
+            infos.append(f"failures={len(all_failures)}")
+        if all_errors:
+            infos.append(f"errors={len(all_errors)}")
+    else:
+        out.write("OK")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        len(sys.argv) == 1
+        and os.environ.get("TEST_CI_TOOLING_STEPS_SERIAL") != "1"
+        and _available_cpus_tooling_steps() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        sys.exit(_run_parallel_tooling_steps())
     unittest.main()

@@ -1,4 +1,9 @@
 package import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// Finds the pull request an agent session opened. Claude Code writes a
 /// `{"type":"pr-link","prUrl":…}` line into the session's transcript
@@ -57,13 +62,63 @@ package nonisolated struct VaultPullRequests: Sendable {
         let start = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
         // concurrency-allow: one capped tail read; the app runs it in a detached task (`url`), off the main actor
         guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return nil }
-        let text = String(decoding: data, as: UTF8.self)
-        for line in text.split(separator: "\n").reversed() where line.contains("pr-link") {
-            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  object["type"] as? String == "pr-link", let link = object["prUrl"] as? String,
-                  let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { continue }
-            return url
+        return Self.lastPullRequest(in: data)
+    }
+
+    /// Backward raw-byte line scanner over a transcript tail: avoids allocating a full UTF-8 `String`
+    /// and splitting all lines when the newest `pr-link` record sits near the end (or is absent).
+    package static func lastPullRequest(in data: Data) -> URL? {
+        guard data.count >= 7 else { return nil }
+        return data.withUnsafeBytes { rawBuf -> URL? in
+            guard let base = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            var end = rawBuf.count
+            while end > 0 {
+                // Skip trailing/empty newlines (matches `split(separator: "\n")`).
+                while end > 0 && base[end &- 1] == 0x0A { end &-= 1 }
+                if end == 0 { break }
+                var start = end &- 1
+                while start > 0 && base[start &- 1] != 0x0A { start &-= 1 }
+                let len = end &- start
+                if len >= 7, containsPRLinkMarker(base + start, count: len) {
+                    let lineData = Data(bytes: base + start, count: len)
+                    if let url = parsePRLinkURL(lineData) {
+                        return url
+                    }
+                }
+                end = start
+            }
+            return nil
         }
-        return nil
+    }
+
+    /// Fast raw-byte search for ASCII `"pr-link"` using `memchr` on `p` (0x70).
+    @inline(__always)
+    private static func containsPRLinkMarker(_ ptr: UnsafePointer<UInt8>, count: Int) -> Bool {
+        var offset = 0
+        let limit = count &- 7
+        while offset <= limit {
+            guard let found = memchr(ptr + offset, 0x70, (limit &- offset) &+ 1) else {
+                return false
+            }
+            let pos = UnsafeRawPointer(found) - UnsafeRawPointer(ptr)
+            if ptr[pos &+ 1] == 0x72 && ptr[pos &+ 2] == 0x2D && ptr[pos &+ 3] == 0x6C
+                && ptr[pos &+ 4] == 0x69 && ptr[pos &+ 5] == 0x6E && ptr[pos &+ 6] == 0x6B {
+                return true
+            }
+            offset = pos &+ 1
+        }
+        return false
+    }
+
+    private static func parsePRLinkURL(_ lineData: Data) -> URL? {
+        let parsed = (try? JSONSerialization.jsonObject(with: lineData) as? [String: Any])
+            ?? (try? JSONSerialization.jsonObject(with: Data(String(decoding: lineData, as: UTF8.self).utf8)) as? [String: Any])
+        guard let object = parsed,
+              object["type"] as? String == "pr-link",
+              let link = object["prUrl"] as? String,
+              let url = URL(string: link),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        return url
     }
 }

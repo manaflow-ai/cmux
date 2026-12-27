@@ -8,7 +8,8 @@ import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
-import { createStrings } from "../shared/i18n";
+import { type Strings } from "../shared/i18n";
+import { renderLocalized } from "../shared/localizedRoot";
 import table from "./generated/strings.json";
 import { MockTasksProvider } from "./mockProvider";
 import { followTasksPalette } from "./palette";
@@ -29,15 +30,7 @@ function subscribeLayout(listener: () => void): () => void {
 }
 const readLayout = () => parseLayout(document.documentElement.dataset.tasksLayout);
 
-function Root({
-  store,
-  copy,
-  strings,
-}: {
-  store: TasksStore;
-  copy: (text: string) => void;
-  strings: ReturnType<typeof createStrings>;
-}) {
+function Root({ store, copy, strings }: { store: TasksStore; copy: (text: string) => void; strings: Strings }) {
   const layout = useSyncExternalStore(subscribeLayout, readLayout, readLayout);
   return <TasksPage store={store} strings={strings} layout={layout} copy={copy} />;
 }
@@ -61,13 +54,15 @@ export function mountTasksPage(root: HTMLElement, client: PageClient | null = de
     const web = () => navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"));
     void (client ? client.call(CLIPBOARD_WRITE, { text }).catch(web) : web()).catch(() => {});
   };
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
-  document.title = strings.t("pane.title");
-  createRoot(root).render(
-    <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
-      <Root store={store} copy={copy} strings={strings} />
-    </UiProvider>,
+  renderLocalized(
+    createRoot(root),
+    table,
+    (strings) => (
+      <UiProvider container={root} popupHost={appPopupHost(client)} dir={languageDirection(strings.language)}>
+        <Root store={store} copy={copy} strings={strings} />
+      </UiProvider>
+    ),
+    (strings) => strings.t("pane.title"),
   );
   return store;
 }

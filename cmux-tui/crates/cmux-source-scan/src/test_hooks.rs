@@ -56,7 +56,8 @@ use std::fmt;
 use std::path::Path;
 
 use crate::source::{
-    ReadError, line_of, read_source, rel_path, rust_files, snippet, visit_macro_body,
+    ReadError, line_of, module_of, par_map, read_source, rel_path, rust_files, snippet,
+    visit_macro_body,
 };
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
@@ -182,38 +183,41 @@ impl fmt::Display for Finding {
 /// a source it skipped would read as clean.
 pub fn judge_tree(crate_dir: &Path) -> Result<Vec<Finding>, ReadError> {
     let src = crate_dir.join("src");
-    let mut files = Vec::new();
-    let mut krate = Crate::default();
-    for path in rust_files(&src)? {
-        let rel = rel_path(crate_dir, &path);
-        let text = read_source(&path)?;
-        let module = module_of(&rel_path(&src, &path));
-        let parsed = syn::parse_file(&text);
-        if let (Ok(file), Some(module)) = (&parsed, &module) {
+    let loaded = par_map(&rust_files(&src)?, |path| {
+        let (text, from_src) = (read_source(path)?, rel_path(&src, path));
+        let ok = syn::parse_file(&text).is_ok();
+        let active = !ok || text.contains("static");
+        Ok((rel_path(crate_dir, path), from_src, text, ok, active))
+    });
+    let (mut krate, mut active) = (Crate::default(), Vec::new());
+    for item in loaded {
+        let (rel, from_src, text, ok, is_active) = item?;
+        let module = module_of(&from_src);
+        if is_active {
+            let parsed = syn::parse_file(&text);
+            active.push((rel, from_src, text.clone(), parsed, module.clone()));
+        }
+        if ok && let Some(module) = module {
             krate
                 .files
-                .insert(module.join("::"), Indexed { names: names_of(file), text: text.clone() });
+                .insert(module.join("::"), Indexed { names: std::cell::OnceCell::new(), text });
         }
-        files.push((rel, text, parsed, module));
     }
     let memo = Memo::default();
-    // Each file's serializers, by its path from `src/`, so a file can name one its tests module holds.
-    let mut serializers: HashMap<String, HashSet<String>> = HashMap::new();
-    for (rel, text, parsed, module) in &files {
-        let at = module.as_deref().map(|module| (&krate, module, &memo));
-        let own = serializers_of(text, parsed, at);
-        serializers.insert(rel_path(&src, &crate_dir.join(rel)), own);
+    let mut serializers: HashMap<String, HashSet<String>> = HashMap::with_capacity(active.len());
+    for (_, from_src, text, parsed, module) in &active {
+        let at = module.as_deref().map(|m| (&krate, m, &memo));
+        serializers.insert(from_src.clone(), serializers_of(text, parsed, at));
     }
     let mut found = Vec::new();
-    for (rel, text, parsed, module) in &files {
-        let at = module.as_deref().map(|module| (&krate, module, &memo));
-        let from_src = rel_path(&src, &crate_dir.join(rel));
+    for (rel, from_src, text, parsed, module) in &active {
+        let at = module.as_deref().map(|m| (&krate, m, &memo));
         let children: HashSet<String> = parsed
             .as_ref()
-            .map(|file| child_files(&from_src, file))
+            .map(|f| child_files(from_src, f))
             .unwrap_or_default()
             .iter()
-            .filter_map(|child| serializers.get(child))
+            .filter_map(|c| serializers.get(c))
             .flatten()
             .cloned()
             .collect();
@@ -274,24 +278,8 @@ pub struct Crate {
 }
 
 struct Indexed {
-    names: Names,
+    names: std::cell::OnceCell<Names>,
     text: String,
-}
-
-/// The module path of the file at `rel` (from `src/`), or None for a binary's (`main.rs`,
-/// `bin/...`).
-fn module_of(rel: &str) -> Option<Vec<String>> {
-    let stem = rel.strip_suffix(".rs")?;
-    let mut parts: Vec<&str> = stem.split('/').collect();
-    match parts.as_slice() {
-        ["lib"] => parts.clear(),
-        ["main"] | ["bin", ..] => return None,
-        _ if parts.last() == Some(&"mod") => {
-            parts.pop();
-        }
-        _ => {}
-    }
-    Some(std::iter::once("crate").chain(parts).map(String::from).collect())
 }
 
 fn names_of(file: &syn::File) -> Names {
@@ -1042,9 +1030,12 @@ impl<'a> Resolver<'a> {
         let krate = self.krate?;
         let (name, module) = segs.split_last()?;
         let file = krate.files.get(&module.join("::"))?;
+        let fnames = file
+            .names
+            .get_or_init(|| syn::parse_file(&file.text).map(|f| names_of(&f)).unwrap_or_default());
         let lines: Vec<&str> = file.text.lines().collect();
         let target = Resolver {
-            names: &file.names,
+            names: fnames,
             lines: &lines,
             krate: Some(krate),
             file: module.to_vec(),
@@ -1052,12 +1043,11 @@ impl<'a> Resolver<'a> {
             at: Vec::new(),
             memo: self.memo,
         };
-        if let Some(def) = file.names.top.get(name) {
+        if let Some(def) = fnames.top.get(name) {
             return Some(target.def(caller, name, def, args, env, stack, facts));
         }
         // A re-export at the file's top (`pub use x::Name;`).
-        let at_top: Vec<&String> = file
-            .names
+        let at_top: Vec<&String> = fnames
             .candidates
             .get(name)?
             .iter()
@@ -1067,7 +1057,7 @@ impl<'a> Resolver<'a> {
         let [full] = at_top.as_slice() else {
             return None;
         };
-        if !file.names.local(full, &mut Vec::new()) {
+        if !fnames.local(full, &mut Vec::new()) {
             let last = full.rsplit("::").next().unwrap_or(full);
             return Some(caller.foreign(last, args, env, stack, facts));
         }

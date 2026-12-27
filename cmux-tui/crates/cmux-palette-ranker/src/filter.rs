@@ -48,21 +48,29 @@ impl QueryFilter {
 
 const OPERATORS: [&str; 3] = ["in", "kind", "is"];
 
-fn words(name: &str) -> impl Iterator<Item = String> + '_ {
-    name.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
+#[inline]
+fn word_starts_with_lower(word: &str, lower_prefix: &str) -> bool {
+    if word.is_ascii() && lower_prefix.is_ascii() {
+        return word
+            .as_bytes()
+            .get(..lower_prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(lower_prefix.as_bytes()));
+    }
+    word.to_lowercase().starts_with(lower_prefix)
 }
 
 /// The sections `value` names (see the module docs).
 fn named(value: &str, section_names: &[Vec<String>]) -> BTreeSet<i64> {
-    let value = value.to_lowercase();
+    let value = if value.is_ascii() { value.to_ascii_lowercase() } else { value.to_lowercase() };
     // `in:tabs` also names a section whose word is "tab", and `in:chats` one named "chat".
     let singular = value.strip_suffix('s').filter(|stem| !stem.is_empty());
     let mut found = BTreeSet::new();
     for (index, names) in section_names.iter().enumerate() {
-        let hit = names.iter().flat_map(|name| words(name)).any(|word| {
-            word.starts_with(&value) || singular.is_some_and(|stem| word.starts_with(stem))
+        let hit = names.iter().any(|name| {
+            name.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).any(|word| {
+                word_starts_with_lower(word, &value)
+                    || singular.is_some_and(|stem| word_starts_with_lower(word, stem))
+            })
         });
         if hit && let Ok(index) = i64::try_from(index) {
             found.insert(index);
@@ -74,6 +82,16 @@ fn named(value: &str, section_names: &[Vec<String>]) -> BTreeSet<i64> {
 /// Reads the filter tokens of `query` against the page's `section_names` (one list of names per
 /// section index: its title, its id).
 pub fn parse(query: &str, section_names: &[Vec<String>]) -> QueryFilter {
+    if !query.contains(':') {
+        let mut rest = String::with_capacity(query.len());
+        for token in query.split_whitespace() {
+            if !rest.is_empty() {
+                rest.push(' ');
+            }
+            rest.push_str(token);
+        }
+        return QueryFilter { rest, include: Vec::new(), exclude: Vec::new(), applied: false };
+    }
     let mut include = BTreeSet::new();
     let mut exclude = BTreeSet::new();
     let mut rest: Vec<&str> = Vec::new();

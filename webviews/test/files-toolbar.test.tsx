@@ -45,6 +45,7 @@ function file(path: string, extra: Partial<ActiveFileState> = {}): ActiveFileSta
     text: "",
     savedText: "",
     hash: "h",
+    navSeq: 1,
     loadSeq: 1,
     size: 10,
     binary: false,

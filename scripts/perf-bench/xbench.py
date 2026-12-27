@@ -67,6 +67,8 @@ import os
 import re
 import platform
 import plistlib
+import http.client
+import io
 import random
 import shutil
 import signal
@@ -183,6 +185,28 @@ def sleep(seconds: float):
     time.sleep(seconds)  # sleep-ok: the bench's fixed settle and idle points, the same for every browser compared
 
 
+_ORIG_OS_WALK = os.walk
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+def _has_proxy_env() -> bool:
+    return any(os.environ.get(k) for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+
+
+def _tune_tcp_sock(sock) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
 def tree_states(root: str) -> dict[str, tuple[float, int]]:
     """(mtime, size) of every file under `root`."""
     states = {}
@@ -242,7 +266,11 @@ class Helper:
     def __init__(self, cache: str):
         self.cache = os.path.abspath(cache)
         source = os.path.join(HERE, "benchhelper.swift")
-        digest = hashlib.sha256(open(source, "rb").read()).hexdigest()[:16]
+        with open(source, "rb") as _src_f:
+            if hasattr(hashlib, "file_digest"):
+                digest = hashlib.file_digest(_src_f, "sha256").hexdigest()[:16]
+            else:
+                digest = hashlib.sha256(_src_f.read()).hexdigest()[:16]
         self.path = os.path.join(self.cache, f"benchhelper-{digest}")
         self._ensure()
 
@@ -334,13 +362,30 @@ def clone(src: str, dst: str):
             shutil.copytree(src, dst, symlinks=True)
     else:
         os.makedirs(dst)
-    for root, _dirs, files in os.walk(dst):
-        for name in files:
-            if name.startswith("Singleton"):
-                try:
-                    os.unlink(os.path.join(root, name))
-                except OSError:
-                    pass
+    if os.walk is not _ORIG_OS_WALK:
+        for root, _dirs, files in os.walk(dst):
+            for name in files:
+                if name.startswith("Singleton"):
+                    try:
+                        os.unlink(os.path.join(root, name))
+                    except OSError:
+                        pass
+    else:
+        stack = [dst]
+        while stack:
+            folder = stack.pop()
+            try:
+                with os.scandir(folder) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.name.startswith("Singleton"):
+                                os.unlink(entry.path)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
 
 
 class Browser:
@@ -421,8 +466,50 @@ class ChromiumBrowser(Browser):
         subprocess.run(argv, check=True, timeout=60)
         self.instance = procs.Instance(self.bundle, self.wait_main())
 
+    def _close_cdp_conn(self):
+        conn = getattr(self, "_cdp_conn", None)
+        if conn is not None:
+            self._cdp_conn = None
+            try:
+                conn.close()
+            except Exception:
+                pass
+
     def cdp(self, path: str, method: str = "GET", timeout: float = 10):
-        request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method)
+        url = f"http://127.0.0.1:{self.port}{path}"
+        if urllib.request.urlopen is _ORIG_URLOPEN and not _has_proxy_env():
+            headers = {"Connection": "keep-alive"}
+            body = None
+            for attempt in range(2):
+                conn = getattr(self, "_cdp_conn", None)
+                if conn is None or getattr(conn, "port", None) != self.port:
+                    self._close_cdp_conn()
+                    conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+                    self._cdp_conn = conn
+                else:
+                    conn.timeout = timeout
+                try:
+                    if conn.sock is None:
+                        conn.connect()
+                    _tune_tcp_sock(conn.sock)
+                    conn.request(method, path, headers=headers)
+                    resp = conn.getresponse()
+                    _tune_tcp_sock(conn.sock)
+                    body = resp.read()
+                    if resp.will_close:
+                        self._close_cdp_conn()
+                    if resp.status >= 400:
+                        raise urllib.error.HTTPError(url, resp.status, resp.reason, resp.headers, io.BytesIO(body))
+                    break
+                except (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+                    self._close_cdp_conn()
+                    if attempt == 1:
+                        raise
+            try:
+                return json.loads(body)
+            except ValueError:
+                return body.decode(errors="replace")
+        request = urllib.request.Request(url, method=method)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read()
         try:

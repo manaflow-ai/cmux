@@ -38,6 +38,18 @@ public struct ErrorNormalizer {
 
     /// Returns the template of `message`.
     public func template(_ message: String) -> String {
+        var copy = message
+        if let fast = copy.withUTF8({ bytes -> String? in
+            guard ErrorRedactorFastPath.isASCII(bytes) else { return nil }
+            return ErrorNormalizerFastPath.templateASCII(message, bytes: bytes, maxBytes: maxBytes)
+        }) {
+            return fast
+        }
+        return templateSlowPath(message)
+    }
+
+    /// Reference `NSRegularExpression` pipeline for non-ASCII inputs (and parity testing).
+    func templateSlowPath(_ message: String) -> String {
         var text = message
         for (rule, replacement) in Self.rules {
             text = rule.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),

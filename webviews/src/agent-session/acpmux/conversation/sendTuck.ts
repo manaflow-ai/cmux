@@ -18,6 +18,7 @@
 import { MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 import { INLINE_TOKEN } from "../attachments";
@@ -123,19 +124,15 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
   // the send, which moves the box's top by its height while the field stays, and a copy moved by the
   // box's top started under the composer.
   const placed = top;
-  const moved =
-    typeof ResizeObserver === "function"
-      ? new ResizeObserver(() => {
-          const mainTop = main.getBoundingClientRect().top;
-          const now = box.getBoundingClientRect().top - mainTop;
-          under.style.height = `${Math.max(0, now)}px`;
-          const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
-          const fieldNow = typed?.getBoundingClientRect().top;
-          const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
-          for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
-        })
-      : undefined;
-  moved?.observe(box);
+  const stopMoved = observeElementResize(box, () => {
+    const mainTop = main.getBoundingClientRect().top;
+    const now = box.getBoundingClientRect().top - mainTop;
+    under.style.height = `${Math.max(0, now)}px`;
+    const typed = editor.isConnected ? editor : box.querySelector(".acpmux-composer-prompt [contenteditable]");
+    const fieldNow = typed?.getBoundingClientRect().top;
+    const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
+    for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
+  });
   const away = () => {
     if (doc.visibilityState === "hidden") end();
   };
@@ -143,7 +140,7 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
   const end = () => {
     if (running !== end) return;
     running = undefined;
-    moved?.disconnect();
+    stopMoved();
     doc.removeEventListener("visibilitychange", away);
     view.removeEventListener("pagehide", end);
     upper.cancel();

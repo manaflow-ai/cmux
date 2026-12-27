@@ -414,8 +414,9 @@ class Coverage(unittest.TestCase):
         step = tomllib.loads((ROOT / "ci/steps.toml").read_text(encoding="utf-8"))["step"]["unix-only-on-windows"]
         self.assertIn(f"{crate}/**", step["inputs"])
         commands = [line.strip() for line in step["run"].splitlines()]
-        default = "python3 -I scripts/ci/unix_only_on_windows.py --github || rc=1"
-        explicit = f"python3 -I scripts/ci/unix_only_on_windows.py --github --crate {crate} || rc=1"
+        scan = "scripts/ci/new_red_only.sh unix-only-on-windows -- python3 -I scripts/ci/unix_only_on_windows.py --github"
+        default = f"{scan} || rc=1"
+        explicit = f"{scan} --crate {crate} || rc=1"
         self.assertEqual(commands.count(default), 1, "keep the default scanner invocation")
         self.assertEqual(commands.count('exit "$rc"'), 1, "propagate scan failures")
         self.assertEqual(

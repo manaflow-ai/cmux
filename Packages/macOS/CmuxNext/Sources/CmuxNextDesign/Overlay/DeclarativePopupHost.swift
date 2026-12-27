@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 
 /// A generated popup model rendered by AppKit, including editable fields and native child menus.
 @MainActor
@@ -225,7 +226,7 @@ final class DeclarativePopupHost {
     }
 
     private func deliver(_ event: NativePopupEvent) {
-        guard let data = try? JSONEncoder().encode(event),
+        guard let data = try? JSONCoders.encode(event),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         send(object)
     }

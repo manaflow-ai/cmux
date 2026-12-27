@@ -21,60 +21,71 @@ pub enum TextGroup {
     Other,
 }
 
-const COMPRESSED_EXT: &[&str] = &[
-    "gz", "tgz", "zip", "jar", "whl", "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "mp4",
-    "mov", "m4v", "m4a", "mkv", "webm", "mp3", "aac", "ogg", "opus", "flac", "zst", "xz", "bz2",
-    "7z", "rar", "br", "woff", "woff2", "pack", "lz4", "apk", "ipa", "nupkg", "crx", "xpi", "docx",
-    "xlsx", "pptx", "odt", "epub", "dmg", "car", "jxl",
-];
+#[inline]
+fn has_compressed_magic(head: &[u8]) -> bool {
+    let at_zero = match head.first().copied() {
+        Some(0x1f) => head.starts_with(&[0x1f, 0x8b]), // gzip
+        Some(b'P') => head.starts_with(b"PK\x03\x04") || head.starts_with(b"PACK"), // zip / git pack
+        Some(0x89) => head.starts_with(&[0x89, b'P', b'N', b'G']),                  // png
+        Some(0xff) => head.starts_with(&[0xff, 0xd8, 0xff]),                        // jpeg
+        Some(b'G') => head.starts_with(b"GIF8"),                                    // gif
+        Some(0x28) => head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]),                  // zstd
+        Some(0xfd) => head.starts_with(&[0xfd, b'7', b'z', b'X', b'Z']),            // xz
+        Some(b'B') => head.starts_with(b"BZh"),                                     // bzip2
+        Some(b'7') => head.starts_with(&[b'7', b'z', 0xbc, 0xaf]),                  // 7z
+        Some(b'R') => head.starts_with(b"Rar!"),                                    // rar
+        Some(0x1a) => head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]), // matroska, webm
+        Some(b'O') => head.starts_with(b"OggS"),                   // ogg
+        Some(b'f') => head.starts_with(b"fLaC"),                   // flac
+        Some(b'w') => head.starts_with(b"wOF2") || head.starts_with(b"wOFF"), // woff2 / woff
+        Some(0x04) => head.starts_with(&[0x04, 0x22, 0x4d, 0x18]), // lz4 frame
+        _ => false,
+    };
+    at_zero || head.get(4..8) == Some(b"ftyp") || head.get(8..12) == Some(b"WEBP")
+}
 
-/// Magic numbers of compressed formats: (offset, bytes).
-const MAGIC: &[(usize, &[u8])] = &[
-    (0, &[0x1f, 0x8b]),                   // gzip
-    (0, b"PK\x03\x04"),                   // zip family
-    (0, &[0x89, b'P', b'N', b'G']),       // png
-    (0, &[0xff, 0xd8, 0xff]),             // jpeg
-    (0, b"GIF8"),                         // gif
-    (0, &[0x28, 0xb5, 0x2f, 0xfd]),       // zstd
-    (0, &[0xfd, b'7', b'z', b'X', b'Z']), // xz
-    (0, b"BZh"),                          // bzip2
-    (0, &[b'7', b'z', 0xbc, 0xaf]),       // 7z
-    (0, b"Rar!"),                         // rar
-    (8, b"WEBP"),                         // webp (RIFF....WEBP)
-    (4, b"ftyp"),                         // mp4, mov, heic, avif
-    (0, &[0x1a, 0x45, 0xdf, 0xa3]),       // matroska, webm
-    (0, b"OggS"),                         // ogg
-    (0, b"fLaC"),                         // flac
-    (0, b"PACK"),                         // git pack
-    (0, b"wOF2"),                         // woff2
-    (0, b"wOFF"),                         // woff
-    (0, &[0x04, 0x22, 0x4d, 0x18]),       // lz4 frame
-];
+#[inline]
+fn classify_ext(ext: &[u8]) -> Option<Kind> {
+    // Longest known extension ("svelte") is 6 bytes; anything longer cannot match.
+    if ext.is_empty() || ext.len() > 6 {
+        return None;
+    }
+    let mut lower = [0u8; 6];
+    for (dst, &b) in lower.iter_mut().zip(ext.iter()) {
+        *dst = b.to_ascii_lowercase();
+    }
+    let lower = lower.get(..ext.len()).unwrap_or_default();
+    match lower {
+        b"gz" | b"tgz" | b"zip" | b"jar" | b"whl" | b"png" | b"jpg" | b"jpeg" | b"gif"
+        | b"webp" | b"avif" | b"heic" | b"mp4" | b"mov" | b"m4v" | b"m4a" | b"mkv" | b"webm"
+        | b"mp3" | b"aac" | b"ogg" | b"opus" | b"flac" | b"zst" | b"xz" | b"bz2" | b"7z"
+        | b"rar" | b"br" | b"woff" | b"woff2" | b"pack" | b"lz4" | b"apk" | b"ipa" | b"nupkg"
+        | b"crx" | b"xpi" | b"docx" | b"xlsx" | b"pptx" | b"odt" | b"epub" | b"dmg" | b"car"
+        | b"jxl" => Some(Kind::Compressed),
+        b"js" | b"mjs" | b"cjs" | b"ts" | b"tsx" | b"jsx" | b"py" | b"rb" | b"sh" | b"lua"
+        | b"php" => Some(Kind::Text(TextGroup::Script)),
+        b"json" | b"jsonl" | b"lock" | b"yaml" | b"yml" | b"toml" | b"map" => {
+            Some(Kind::Text(TextGroup::Json))
+        }
+        b"rs" | b"c" | b"h" | b"cc" | b"cpp" | b"hpp" | b"m" | b"mm" | b"swift" | b"go"
+        | b"java" | b"kt" | b"zig" => Some(Kind::Text(TextGroup::Native)),
+        b"html" | b"htm" | b"css" | b"scss" | b"svg" | b"xml" | b"vue" | b"svelte" => {
+            Some(Kind::Text(TextGroup::Markup))
+        }
+        b"md" | b"txt" | b"rst" | b"adoc" => Some(Kind::Text(TextGroup::Prose)),
+        _ => None,
+    }
+}
 
 /// The kind of a file named `name` whose content starts with `head`.
 pub fn classify(name: &str, head: &[u8]) -> Kind {
-    if MAGIC.iter().any(|(at, magic)| head.get(*at..at + magic.len()) == Some(magic)) {
+    if has_compressed_magic(head) {
         return Kind::Compressed;
     }
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    if COMPRESSED_EXT.contains(&ext.as_str()) {
-        return Kind::Compressed;
-    }
-    let group = match ext.as_str() {
-        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "py" | "rb" | "sh" | "lua" | "php" => {
-            Some(TextGroup::Script)
-        }
-        "json" | "jsonl" | "lock" | "yaml" | "yml" | "toml" | "map" => Some(TextGroup::Json),
-        "rs" | "c" | "h" | "cc" | "cpp" | "hpp" | "m" | "mm" | "swift" | "go" | "java" | "kt"
-        | "zig" => Some(TextGroup::Native),
-        "html" | "htm" | "css" | "scss" | "svg" | "xml" | "vue" | "svelte" => {
-            Some(TextGroup::Markup)
-        }
-        "md" | "txt" | "rst" | "adoc" => Some(TextGroup::Prose),
-        _ => None,
-    };
-    if let Some(group) = group {
-        return Kind::Text(group);
+    if let Some((_, ext)) = name.rsplit_once('.')
+        && let Some(kind) = classify_ext(ext.as_bytes())
+    {
+        return kind;
     }
     if looks_text(head) { Kind::Text(TextGroup::Other) } else { Kind::Binary }
 }
@@ -87,7 +98,7 @@ fn looks_text(head: &[u8]) -> bool {
     }
     let printable = head
         .iter()
-        .filter(|b| b.is_ascii_graphic() || b.is_ascii_whitespace() || **b >= 0x80)
+        .filter(|&&b| (b >= 0x20 && b != 0x7f) || matches!(b, b'\t' | b'\n' | 0x0c | b'\r'))
         .count();
     head.is_empty() || printable * 10 >= head.len() * 9
 }

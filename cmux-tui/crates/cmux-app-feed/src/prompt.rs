@@ -2,16 +2,17 @@
 //! command a shell would read, the other input fields, the offered options and whether it is a
 //! question for a person rather than a tool permission.
 
-use crate::json::{arr_at, canonical, obj_at, sha256_hex, str_at};
-use crate::text::{count, cut, scrub, shell_quoted, visible};
+use crate::json::{arr_at, canonical, canonical_array, canonical_sha256, obj_at, str_at};
+use crate::text::{count, cut_cow, scrub_cow, visible_cow, write_shell_quoted};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// The SHA-256 of the request's sorted-key JSON: an answer goes back only to the prompt it was
 /// posted for.
 pub fn digest(request: &Value) -> String {
-    sha256_hex(canonical(request).as_bytes())
+    canonical_sha256(request)
 }
 
 /// A tool input's `command` as a shell would read it: a string as is, an argv of strings
@@ -20,11 +21,22 @@ pub fn shown_command(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::String(text) => Some(text.clone()),
         Value::Array(parts) => {
-            let words: Option<Vec<&str>> = parts.iter().map(Value::as_str).collect();
-            Some(match words {
-                Some(words) => words.into_iter().map(shell_quoted).collect::<Vec<_>>().join(" "),
-                None => canonical(&Value::Array(parts.clone())),
-            })
+            if parts.iter().all(Value::is_string) {
+                let cap: usize =
+                    parts.iter().filter_map(Value::as_str).map(|w| w.len().saturating_add(1)).sum();
+                let mut out = String::with_capacity(cap);
+                for (index, part) in parts.iter().enumerate() {
+                    if index > 0 {
+                        out.push(' ');
+                    }
+                    if let Some(word) = part.as_str() {
+                        write_shell_quoted(word, &mut out);
+                    }
+                }
+                Some(out)
+            } else {
+                Some(canonical_array(parts))
+            }
         }
         other => Some(canonical(other)),
     }
@@ -44,27 +56,50 @@ pub const SHOWN_FIELDS: usize = 8;
 /// The input summary of `input`, `None` when there is nothing to show and nothing was left out.
 pub fn input_summary(input: &Map<String, Value>) -> Option<InputSummary> {
     let mut fields = BTreeMap::new();
-    let env = input.iter().find(|(key, _)| key.to_lowercase() == "env");
-    let mut truncated = env.is_some_and(|(_, value)| !value.as_object().is_some_and(Map::is_empty));
-    let mut shown: Vec<(&String, &Value)> = input
-        .iter()
-        .filter(|(key, _)| key.to_lowercase() != "env" && key.as_str() != "command")
-        .collect();
-    shown.sort_by(|a, b| (a.0 != "cwd", a.0).cmp(&(b.0 != "cwd", b.0)));
+    let mut truncated = false;
+    let mut found_env = false;
+    let mut shown: Vec<(&str, &Value)> = Vec::with_capacity(input.len());
+    for (key, value) in input {
+        if key.eq_ignore_ascii_case("env") {
+            if !found_env {
+                found_env = true;
+                truncated = !value.as_object().is_some_and(Map::is_empty);
+            }
+            continue;
+        }
+        if key.as_str() == "command" {
+            continue;
+        }
+        shown.push((key.as_str(), value));
+    }
+    shown.sort_unstable_by(|a, b| (a.0 != "cwd", a.0).cmp(&(b.0 != "cwd", b.0)));
     if shown.len() > SHOWN_FIELDS {
         truncated = true;
     }
-    for (key, value) in shown.iter().take(SHOWN_FIELDS) {
-        let raw = value.as_str().map_or_else(|| canonical(value), str::to_owned);
-        let scrubbed = scrub(&raw);
-        if scrubbed != raw {
+    for &(key, value) in shown.iter().take(SHOWN_FIELDS) {
+        let raw: Cow<'_, str> = match value.as_str() {
+            Some(s) => Cow::Borrowed(s),
+            None => Cow::Owned(canonical(value)),
+        };
+        let scrubbed = scrub_cow(&raw);
+        if matches!(scrubbed, Cow::Owned(_)) && *scrubbed != *raw {
             truncated = true;
         }
-        let text = visible(&scrubbed);
-        if count(key) > 40 || count(&text) > 200 {
+        let text = visible_cow(&scrubbed);
+        let (cut_text, text_cut) = cut_cow(&text, 200);
+        if text_cut {
             truncated = true;
         }
-        fields.insert(cut(&visible(key), 40), cut(&text, 200));
+        let vis_key = visible_cow(key);
+        let (cut_key, key_cut) = cut_cow(&vis_key, 40);
+        if matches!(vis_key, Cow::Borrowed(_)) {
+            if key_cut {
+                truncated = true;
+            }
+        } else if count(key) > 40 {
+            truncated = true;
+        }
+        fields.insert(cut_key.into_owned(), cut_text.into_owned());
     }
     if fields.len() < shown.len().min(SHOWN_FIELDS) {
         truncated = true;
@@ -101,6 +136,12 @@ pub fn option(allow: bool, offered: &[Value]) -> Option<String> {
     })
 }
 
+/// Borrowed slice of the request's offered options (avoids cloning `Vec<Value>`).
+#[inline]
+pub(crate) fn offered_slice(request: &Value) -> &[Value] {
+    arr_at(request, "options").map_or(&[], Vec::as_slice)
+}
+
 /// The request's offered options.
 pub fn offered(request: &Value) -> Vec<Value> {
     arr_at(request, "options").cloned().unwrap_or_default()
@@ -126,33 +167,50 @@ pub fn is_question(request: &Value) -> bool {
 
 /// True when the request is a tool permission with both an allow and a deny to answer.
 pub fn is_tool_permission(request: &Value) -> bool {
-    let offered = offered(request);
-    !is_question(request) && option(true, &offered).is_some() && option(false, &offered).is_some()
+    let offered = offered_slice(request);
+    !is_question(request) && option(true, offered).is_some() && option(false, offered).is_some()
+}
+
+fn clean_banner_line(raw: &str) -> Option<String> {
+    let scrubbed = scrub_cow(raw);
+    let vis = visible_cow(&scrubbed);
+    let trimmed = vis.trim();
+    if trimmed.is_empty() { None } else { Some(trimmed.to_owned()) }
+}
+
+pub(crate) fn summary_with_command(request: &Value, command: Option<&str>) -> String {
+    let title =
+        request.get("toolCall").and_then(|call| str_at(call, "title")).and_then(clean_banner_line);
+    let cmd = command.and_then(clean_banner_line);
+    match (title, cmd) {
+        (Some(first), Some(second)) if first == second => cut_cow(&first, 300).0.into_owned(),
+        (Some(first), Some(second)) => {
+            let mut joined = String::with_capacity(first.len() + 1 + second.len());
+            joined.push_str(&first);
+            joined.push('\n');
+            joined.push_str(&second);
+            cut_cow(&joined, 300).0.into_owned()
+        }
+        (Some(only), None) | (None, Some(only)) => cut_cow(&only, 300).0.into_owned(),
+        (None, None) => String::new(),
+    }
 }
 
 /// The prompt's banner: its title and command, scrubbed and trimmed, one line when they agree.
 pub fn summary(request: &Value) -> String {
-    let call = request.get("toolCall");
-    let title = call.and_then(|call| str_at(call, "title")).map(str::to_owned);
     let command = shown_command(
-        call.and_then(|call| call.get("rawInput")).and_then(|input| input.get("command")),
+        request
+            .get("toolCall")
+            .and_then(|call| call.get("rawInput"))
+            .and_then(|input| input.get("command")),
     );
-    let lines: Vec<String> = [title, command]
-        .into_iter()
-        .flatten()
-        .map(|line| visible(&scrub(&line)).trim().to_owned())
-        .filter(|line| !line.is_empty())
-        .collect();
-    let unique = match lines.as_slice() {
-        [first, second] if first == second => vec![first.clone()],
-        _ => lines,
-    };
-    cut(&unique.join("\n"), 300)
+    summary_with_command(request, command.as_deref())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::sha256_hex;
     use serde_json::json;
 
     #[test]

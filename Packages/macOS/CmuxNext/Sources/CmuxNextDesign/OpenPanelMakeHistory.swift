@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 /// What this app last saw of its panel service: how long its last `NSOpenPanel()` held the main thread, kept across
 /// launches of the app (its user defaults). ``MadeAheadPanelStore`` makes a panel ahead of a click (a speculative
@@ -57,7 +58,7 @@ final class OpenPanelMakeHistory {
     /// The last make of this app, from any of its launches.
     var last: Record? {
         guard let data = defaults.data(forKey: Self.recordKey) else { return nil }
-        return try? JSONDecoder().decode(Record.self, from: data)
+        return try? JSONCoders.decode(Record.self, from: data)
     }
 
     /// Whether a warm-up may make a panel now, and if not, why (for the store's one log notice).
@@ -86,7 +87,7 @@ final class OpenPanelMakeHistory {
     }
 
     private func store(_ record: Record) {
-        guard let data = try? JSONEncoder().encode(record) else { return }
+        guard let data = try? JSONCoders.encode(record) else { return }
         defaults.set(data, forKey: Self.recordKey)
     }
 

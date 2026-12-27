@@ -13,7 +13,7 @@ nonisolated extension SignedHelperStaging {
         _ = try? await AsyncProcess().run(request)
     }
     /// `/usr/bin/ditto --noqtn`: a bundle copy that keeps the signature and drops quarantine.
-    static func ditto(_ source: URL, _ destination: URL) async -> Bool {
+    @concurrent static func ditto(_ source: URL, _ destination: URL) async -> Bool {
         let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/ditto"), ["--noqtn", source.path, destination.path],
                                      environment: ["PATH": "/usr/bin:/bin"], timeout: .seconds(60))
         guard let outcome = try? await AsyncProcess().run(request) else { return false }

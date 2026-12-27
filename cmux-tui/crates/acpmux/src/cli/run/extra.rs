@@ -1050,7 +1050,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     )
                     .await?;
                     if json_out {
-                        print_json(&v);
+                        print_json(&status_json(v, show_token));
                         return Ok(());
                     }
                     println!(
@@ -1222,13 +1222,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 return Ok(());
             }
             if json_out {
-                let (written, config) = match std::fs::read_to_string(&path) {
-                    Ok(s) => (true, serde_json::from_str::<Value>(&s).unwrap_or(Value::String(s))),
-                    Err(_) => (false, serde_json::to_value(Config::load()?)?),
-                };
-                print_json(
-                    &json!({"path": path, "written": written, "config": config, "home": home()}),
-                );
+                print_json(&config_json(&path, show_token)?);
                 return Ok(());
             }
             println!("# {}", path.display());
@@ -1981,7 +1975,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
 #[path = "extra_text.rs"]
 mod text;
 use text::{
-    config_text_without_tokens, place_session, print_lifecycle_report, print_start_modes, web_line,
+    config_json, config_text_without_tokens, place_session, print_lifecycle_report,
+    print_start_modes, status_json, web_line,
 };
 
 #[cfg(all(test, acpmux_tests_cli))]

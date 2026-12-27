@@ -41,6 +41,7 @@ impl Rng {
 }
 
 /// A hash of a lattice point to 0..1.
+#[inline]
 pub fn hash2(x: i32, y: i32, seed: u64) -> f32 {
     let mut h = (x as u32 as u64).wrapping_mul(0x9E37_79B1)
         ^ (y as u32 as u64).wrapping_mul(0x85EB_CA77).rotate_left(17)
@@ -54,6 +55,7 @@ pub fn hash2(x: i32, y: i32, seed: u64) -> f32 {
 }
 
 /// Smooth value noise in 0..1.
+#[inline]
 pub fn value(x: f32, y: f32, seed: u64) -> f32 {
     let (fx, fy) = (x.floor(), y.floor());
     let (ix, iy) = (fx as i32, fy as i32);
@@ -72,6 +74,7 @@ pub fn value(x: f32, y: f32, seed: u64) -> f32 {
 }
 
 /// Fractal value noise in 0..1: `octaves` layers, each twice the frequency and half the weight.
+#[inline]
 pub fn fbm(x: f32, y: f32, seed: u64, octaves: u32) -> f32 {
     let (mut sum, mut weight, mut total) = (0.0, 0.5, 0.0);
     let (mut px, mut py) = (x, y);

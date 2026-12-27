@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import json
 import plistlib
 import re
@@ -272,6 +273,24 @@ def check_macos(tree: Path, links: dict, pin: dict, hand: str | None = None) -> 
 
 # ---------------------------------------------------------------- app link (the real link)
 
+def _sha256_file(path: Path) -> str:
+    with open(path, "rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+        return h.hexdigest()
+
+
+def _is_macho_file(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) in MACHO_MAGIC
+    except OSError:
+        return False
+
+
 APP_IN_ARTIFACT = "cmux-ios.xcarchive/Products/Applications/cmux.app"
 MACHO_MAGIC = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # Zig-source packages that a pinned build-graph fact excludes from the iOS app.
@@ -346,12 +365,30 @@ def decide_owners(members: list[dict], app_symbols: set[str]) -> tuple[dict, dic
 def zig_absent_reason(source: Path, package: str, only_file: str, guard: str | None, resource: bool, app_files: list[str]) -> str | None:
     """Why a Zig-source package cannot be in the iOS app, or None (keep it listed)."""
     pattern = re.compile(rf'(?:lazyDependency|dependency)\("{re.escape(package)}"')
+    zig_files: list[tuple[str, str]] = []
+    stack = [(os.fspath(source), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if not rel_prefix and name in ("zig-pkg", ".zig-cache", "zig-out"):
+                                continue
+                            stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif name.endswith(".zig"):
+                            zig_files.append((f"{rel_prefix}{name}", entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    zig_files.sort(key=lambda pair: pair[0].split("/"))
     uses = []
-    for path in sorted(source.rglob("*.zig")):
-        relative = path.relative_to(source).as_posix()
-        if relative.startswith(("zig-pkg/", ".zig-cache/", "zig-out/")):
-            continue
-        lines = path.read_text(errors="replace").splitlines()
+    for relative, full_path in zig_files:
+        with open(full_path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
         uses += [(relative, lines, index) for index, line in enumerate(lines) if pattern.search(line)]
     if not uses or any(relative != only_file for relative, _, _ in uses):
         return None
@@ -419,7 +456,7 @@ def app_link(xcframework: Path, artifact: Path, job: str, source_commit: str, gh
         "pin_sha256": pin["sha256"],
         "evidence": {
             "cmux_ci_job": job,
-            "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            "artifact_sha256": _sha256_file(artifact),
             "source_commit": source_commit,
             "app": APP_IN_ARTIFACT,
             "binaries": binaries,
@@ -748,10 +785,27 @@ def check_app(app: Path) -> list[str]:
                     errors.append(f"{app.name}: {language}.lproj/{table}.strings has no {key!r}")
             except FileNotFoundError:
                 errors.append(f"{app.name}: no {language}.lproj/{table}.strings")
-    files = sorted(path for path in app.rglob("*") if path.is_file())
-    binaries = [path for path in files if path.read_bytes()[:4] in MACHO_MAGIC]
+    file_pairs: list[tuple[str, str]] = []
+    stack = [(os.fspath(app), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel_prefix}{name}/"))
+                        elif entry.is_file(follow_symlinks=True):
+                            file_pairs.append((f"{rel_prefix}{name}", entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    file_pairs.sort(key=lambda pair: pair[0].split("/"))
+    binaries = [Path(full_path) for _, full_path in file_pairs if _is_macho_file(full_path)]
     errors += libintl_errors(ghostty_kit_pin()["sha256"], binaries)
-    errors += app_link_errors(binaries, [path.relative_to(app).as_posix() for path in files], json.loads(LINK_SET.read_text()))
+    errors += app_link_errors(binaries, [rel for rel, _ in file_pairs], json.loads(LINK_SET.read_text()))
     return errors
 
 

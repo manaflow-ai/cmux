@@ -31,8 +31,7 @@ import "./styles.css";
 export function mountChangelogPage(root: HTMLElement, client: PageClient | null = defaultClient()): ChangelogStore {
   const store = new ChangelogStore(client);
   routeChipHost(client);
-  const strings = createStrings(table);
-  document.documentElement.lang = strings.language;
+  let strings = createStrings(table);
   document.title = strings.t("changelog.page.title");
   const react = createRoot(root);
   const render = () =>
@@ -60,6 +59,13 @@ export function mountChangelogPage(root: HTMLElement, client: PageClient | null 
   window.addEventListener("hashchange", () => {
     render();
     void store.setSpan(parseSpan(location.hash));
+  });
+  globalThis.document?.defaultView?.addEventListener("languagechange", () => {
+    const next = createStrings(table);
+    if (next.language === strings.language) return;
+    strings = next;
+    document.title = strings.t("changelog.page.title");
+    render();
   });
   return store;
 }

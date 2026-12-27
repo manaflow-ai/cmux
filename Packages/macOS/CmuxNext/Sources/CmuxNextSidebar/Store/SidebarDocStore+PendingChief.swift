@@ -1,4 +1,5 @@
 import Foundation
+import CmuxNextCompat
 
 // A Chief dragged in draws, counts as placed and comes off before the daemon answers (#23933). The mirror owns the
 // pending change, its order and its rollback, so where the Chief draws is the mirror's row: the Chief's item has one id
@@ -54,7 +55,7 @@ struct SidebarPendingChief: Hashable {
 
     private static func decode<Value: Decodable>(_ type: Value.Type, _ object: Any?) -> Value? {
         guard let object, let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        return try? JSONCoders.decode(type, from: data)
     }
 }
 

@@ -1,5 +1,5 @@
 public import Foundation
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextBrowserAutomation
 
 /// Why a provider frame could not be encoded or decoded.

@@ -1784,6 +1784,7 @@ async fn dispatch_method(
             // Ordered by the chat's prompt admission from here (`hub/prompt_admission.rs`), bounded.
             let admission = crate::hub::prompt_admission::admit(&s, &hub.scope, received).await;
             let answer_due = admission.answer_due();
+            prompt_sender::settle_pane(hub, conn, &s, &params).await?;
             attach(hub, conn, &s.id);
             if person_asks(conn) {
                 super::lane_parent::person_wrote(hub, &s);
@@ -1994,6 +1995,8 @@ async fn dispatch_method(
                 .or(declared)
                 .or_else(|| conn.caller().map(|id| hub.session_name(id)))
                 .filter(|_| !person_message);
+            let persons_own =
+                provenance.is_none() && agent.is_none() && person_admitted(conn, &params);
             let flag = |k| mux_meta(&params).and_then(|m| m.get(k)).and_then(Value::as_bool);
             let steer = flag("steer").or_else(|| params.get("steer").and_then(Value::as_bool));
             let steer = steer.unwrap_or(false);
@@ -2160,11 +2163,8 @@ async fn dispatch_method(
                 steer_now: steer && flag("steerNow") == Some(true),
                 interrupt_turn: s.guarded_steer(&params)?,
                 provenance,
-                // The peer's word only on a peer daemon's own link (`person_admitted`): a paired
-                // machine's client link is served as Peer too; its flag proves nothing.
-                human_authenticated: person_message
-                    && (conn.is_person()
-                        || (conn.origin == super::Origin::Peer && person_admitted(conn, &params))),
+                human_authenticated: person_message && prompt_sender::teammate(conn, &params),
+                persons_own,
                 unproven_owner,
                 agent,
                 class,
@@ -2401,12 +2401,8 @@ async fn dispatch_method(
             let reply = cmux_tailnet_front::PlacementReply::from(&applied);
             serde_json::to_value(reply).map_err(|e| RpcError::internal(e.to_string()))
         }
-        // `listCounts`: only what `acpmux ls --json` reads (`Hub::list_counts`), skipping the full
-        // status's budgeted host, disk and agent reads; an older daemon sends the full status.
-        method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
-            Ok(hub.list_counts())
-        }
-        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
+        // Lightweight modes (`listCounts`, `hostPressure`, `omitPeers`) run in `shutdown_drain::status_for`.
+        method::MUX_STATUS => Ok(super::shutdown_drain::status_for(hub, &params).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -3949,11 +3945,11 @@ async fn dispatch_method(
             if restart {
                 hub.restart_requested.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-            hub.stop_idle_reaper();
-            // Committed only here, with no await before the stop is woken: a request that failed
-            // above leaves nothing armed for a later stop. Listeners already handed to a
-            // take-over start are that process's to serve: this stop then does not exec in place.
+            // Committed before waking `hub.shutdown` (including via `stop_idle_reaper()`):
+            // otherwise the daemon loop can reach `handoff::confirm()` first and turn a checked
+            // restart into a plain exit. Handed listeners stay with the take-over process.
             let handoff = checked && handed.is_empty() && crate::daemon::commit_handoff();
+            hub.stop_idle_reaper();
             hub.shutdown.notify_waiters();
             hub.shutdown.notify_one();
             let kept = if end_agents {

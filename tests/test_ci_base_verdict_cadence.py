@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The coalesced base workflows that judge the feat-cmux-next tip give a verdict at least every 30 minutes.
+"""The coalesced base workflows that judge the feat-cmux-next tip give a verdict within a bound each.
 
 What went wrong (2026-12-13): `gh run list -b feat-cmux-next -L 60` of "cmux-next live-code seed" listed 58 cancelled
 runs, 2 running, and no success or failure; "cmux-next base linux" listed 54 cancelled, 2 failed, 4 running. The
@@ -19,6 +19,10 @@ opens, and run times vary by about 10 min either way, so 20 leaves the 30-minute
 lanes that a lane is free at each window: lanes x window >= the slowest observed run. Every job-level group that
 holds a lane splits by the same lanes: one job group shared by the lanes queues their jobs behind each other, and a
 newer pending job replaces (cancels) the older pending one.
+
+base linux is capped instead (AT_ONCE, 2026-12-26). Enough lanes for every window meant a new run every 20 minutes while
+several older ones were still at work, each on five Linux machines for up to 110 minutes, and jobs that a release or a
+pull request waits for queued behind them. It runs two at a time, so a verdict lands about every slowest / 2 minutes.
 """
 from __future__ import annotations
 
@@ -38,8 +42,11 @@ BOUND_MINUTES = 30
 MAX_WINDOW_MINUTES = 20
 # workflow file -> (the slowest observed push run on feat-cmux-next, in minutes, and the run that took it)
 CADENCE = {
-    "cmux-next-base-linux.yml": (87, "run 49127249584, a9a7c834, a red base, 2026-12-13"),
     "cmux-next-live-code-seed.yml": (117, "run 49104926050, a cold owned Mac, 2026-12-13"),
+}
+# workflow file -> (runs at once, the bound on the minutes between two verdicts, the slowest observed run, that run)
+AT_ONCE = {
+    "cmux-next-base-linux.yml": (2, 80, 110, "run 51776664938, 6a7620d6, a red base, 2026-12-25"),
 }
 
 
@@ -81,8 +88,19 @@ class BaseVerdictCadence(unittest.TestCase):
                                         f"({evidence}): every lane is busy when a window opens and the window "
                                         "starts nothing")
 
+    def test_a_capped_workflow_runs_that_many_at_once_and_still_gives_a_verdict(self):
+        for name, (runs, bound, slowest, evidence) in AT_ONCE.items():
+            with self.subTest(workflow=name):
+                doc = load(name)
+                hold = int(doc["jobs"]["coalesce"]["with"]["hold_minutes"])
+                self.assertEqual(len(lanes_of(doc["concurrency"]["group"])), runs, f"{name}: runs at once")
+                self.assertIs(doc["concurrency"]["cancel-in-progress"], False, f"{name}: a started run always finishes")
+                self.assertLessEqual(slowest / runs + hold, bound,
+                                     f"{name}: {runs} at once with a {hold}-minute window and runs of up to {slowest} "
+                                     f"min ({evidence}) leave more than {bound} min between two verdicts")
+
     def test_lanes_take_turns_by_run_number(self):
-        for name in CADENCE:
+        for name in (*CADENCE, *AT_ONCE):
             with self.subTest(workflow=name):
                 lanes = lanes_of(load(name)["concurrency"]["group"])
                 sizes = sorted(len(v) for v in lanes.values())
@@ -91,7 +109,7 @@ class BaseVerdictCadence(unittest.TestCase):
                     self.assertIn("feat-cmux-next", group)
 
     def test_job_groups_split_by_the_same_lanes(self):
-        for name in CADENCE:
+        for name in (*CADENCE, *AT_ONCE):
             with self.subTest(workflow=name):
                 doc = load(name)
                 lanes = lanes_of(doc["concurrency"]["group"])

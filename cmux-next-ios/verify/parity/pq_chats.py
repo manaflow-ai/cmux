@@ -45,6 +45,11 @@ ACPMUX_GLOB = os.environ.get("PQ_ACPMUX_SOCK", "")
 
 def acpmux(method, params=None):
     check(ACPMUX_GLOB, "PQ_ACPMUX_SOCK (the rig Mac's acpmux socket glob) is not set")
+    if pq.can_local_rsh():
+        try:
+            return pq.local_acpmux_rpc(ACPMUX_GLOB, method, params, client_name="pq_chats", timeout=60)
+        except Exception as exc:
+            check(False, f"acpmux {method}: {str(exc)[:300]}")
     r = pq.rsh(f"python3 -c {shlex.quote(_ACPMUX)} {shlex.quote(ACPMUX_GLOB)} {shlex.quote(method)} "
                f"{shlex.quote(json.dumps(params or {}))}", timeout=60)
     check(r.returncode == 0, f"acpmux {method}: {r.stderr.strip()[:300]}")

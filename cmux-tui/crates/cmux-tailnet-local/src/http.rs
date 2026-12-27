@@ -163,7 +163,7 @@ fn parse_head(head: &[u8]) -> Result<Head, Error> {
         let Some((name, value)) = line.split_once(':') else { continue };
         let value = value.trim();
         if name.eq_ignore_ascii_case("transfer-encoding") {
-            if value.to_ascii_lowercase().contains("chunked") {
+            if value.as_bytes().windows(7).any(|w| w.eq_ignore_ascii_case(b"chunked")) {
                 framing = Framing::Chunked;
             }
         } else if name.eq_ignore_ascii_case("content-length") && framing != Framing::Chunked {

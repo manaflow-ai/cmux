@@ -49,6 +49,11 @@ public final class FileActionsMenu {
 
     private let apps: any FileAppsProviding
     private let actions: Actions
+    private let appIconCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 128
+        return cache
+    }()
     private let quickLook = QuickLookSource()
 
     /// A menu builder.
@@ -127,14 +132,23 @@ public final class FileActionsMenu {
         row.submenu = submenu
         let apps = self.apps
         // task-owner: one LaunchServices lookup; ends when the submenu is filled
+        let iconCache = appIconCache
         Task { @MainActor in
             let list = await apps.openWithList(forFileNamed: name, isDirectory: isDirectory)
             submenu.removeAllItems()
             for (index, app) in list.apps.enumerated() {
                 let title = app.isDefault ? FileActionStrings.defaultApp(app.name) : app.name
                 let item = menuRow(title, nil) { Self.run(resolve) { file in Task { _ = await apps.open([file], withApplicationAt: app.url) } } }
-                let icon = NSWorkspace.shared.icon(forFile: app.url.path)
-                icon.size = NSSize(width: 16, height: 16)
+                let key = app.url.path as NSString
+                let icon: NSImage
+                if let cached = iconCache.object(forKey: key) {
+                    icon = cached
+                } else {
+                    let loaded = NSWorkspace.shared.icon(forFile: app.url.path)
+                    loaded.size = NSSize(width: 16, height: 16)
+                    iconCache.setObject(loaded, forKey: key)
+                    icon = loaded
+                }
                 item.image = icon
                 submenu.addItem(item)
                 if index == 0, app.isDefault, list.apps.count > 1 { submenu.addItem(.separator()) }

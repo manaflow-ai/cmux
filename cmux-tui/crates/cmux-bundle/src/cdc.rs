@@ -49,6 +49,55 @@ const fn gear() -> [u64; 256] {
     table
 }
 
+#[inline]
+fn gear_byte(b: u8) -> u64 {
+    // A u8 always indexes the 256-word table; `get` keeps the hot loop free of panics.
+    GEAR.get(usize::from(b)).copied().unwrap_or(0)
+}
+
+#[inline]
+fn scan_phase(slice: &[u8], base: usize, hash: &mut u64, mask: u64) -> Option<usize> {
+    let mut h = *hash;
+    let mut chunks = slice.chunks_exact(4);
+    let mut pos = base;
+    for chunk in chunks.by_ref() {
+        let &[b0, b1, b2, b3] = chunk else {
+            break;
+        };
+        h = (h << 1).wrapping_add(gear_byte(b0));
+        if h & mask == 0 {
+            *hash = h;
+            return Some(pos + 1);
+        }
+        h = (h << 1).wrapping_add(gear_byte(b1));
+        if h & mask == 0 {
+            *hash = h;
+            return Some(pos + 2);
+        }
+        h = (h << 1).wrapping_add(gear_byte(b2));
+        if h & mask == 0 {
+            *hash = h;
+            return Some(pos + 3);
+        }
+        h = (h << 1).wrapping_add(gear_byte(b3));
+        if h & mask == 0 {
+            *hash = h;
+            return Some(pos + 4);
+        }
+        pos += 4;
+    }
+    for &b in chunks.remainder() {
+        h = (h << 1).wrapping_add(gear_byte(b));
+        pos += 1;
+        if h & mask == 0 {
+            *hash = h;
+            return Some(pos);
+        }
+    }
+    *hash = h;
+    None
+}
+
 /// The length of the first chunk of `data` (all of it when it is short).
 pub fn cut(data: &[u8]) -> usize {
     let n = data.len();
@@ -58,13 +107,15 @@ pub fn cut(data: &[u8]) -> usize {
     let end = n.min(MAX);
     let normal = end.min(AVG);
     let mut hash = 0u64;
-    for (i, &b) in data.iter().enumerate().take(end).skip(MIN) {
-        // A u8 always indexes the 256-word table; `get` keeps the hot loop free of panics.
-        hash = (hash << 1).wrapping_add(GEAR.get(usize::from(b)).copied().unwrap_or(0));
-        let mask = if i < normal { MASK_SMALL } else { MASK_LARGE };
-        if hash & mask == 0 {
-            return i + 1;
-        }
+    if let Some(phase1) = data.get(MIN..normal)
+        && let Some(cut_at) = scan_phase(phase1, MIN, &mut hash, MASK_SMALL)
+    {
+        return cut_at;
+    }
+    if let Some(phase2) = data.get(normal..end)
+        && let Some(cut_at) = scan_phase(phase2, normal, &mut hash, MASK_LARGE)
+    {
+        return cut_at;
     }
     end
 }

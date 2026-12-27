@@ -108,10 +108,10 @@ const result = await build({
   minify: !cssInputsOnly,
   write: !cssInputsOnly,
   legalComments: "none",
-  // An imported PNG or WOFF2 becomes a data URL: a page ships as one index.html and its CSP allows
-  // `img-src data:` and fonts from data: only (the chat's interface font choices,
+  // An imported PNG, WebP, or WOFF2 becomes a data URL: a page ships as one index.html and its CSP
+  // allows `img-src data:` and fonts from data: only (the chat's interface font choices,
   // chatFonts/faces.ts, and the Updated card doodle's handwriting, both behind a dynamic import).
-  loader: { ".png": "dataurl", ".woff2": "dataurl" },
+  loader: { ".png": "dataurl", ".webp": "dataurl", ".woff2": "dataurl" },
   alias: shikiAlias === "-" ? {} : { shiki: path.resolve(shikiAlias) },
   logLevel: "warning",
   ...(split

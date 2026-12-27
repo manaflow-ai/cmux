@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The relay deploy's and the migrate journey's builds restore the cargo build cloud-journey-pr.yml seeds, same key.
+"""The migrate journey's and the capsule replay's builds restore the cargo build cloud-journey-pr.yml seeds, same key.
 
-cloudflare-relay.yml's build-journey-cmux built cmux-tui cold on every feat-cmux-next push. It ran past its
+The relay deploy (now in the cmux-platform repo) built cmux-tui cold on every feat-cmux-next push. It ran past its
 40-minute bound (job 139602427664) or filled the runner's disk (run 45710386290), so journey-staging was
 skipped and deploy-production never ran: production's relay fell hours behind staging.
 
-It now restores the compiled dependencies cloud-journey-pr.yml's `seed` saves to R2. That only hits when
+Each consumer restores the compiled dependencies cloud-journey-pr.yml's `seed` saves to R2. That only hits when
 both jobs compute the same key, which hashes the CARGO_PROFILE_* and CARGO_INCREMENTAL variables the
 workflow sets (scripts/cmux-next/cloud-journey-cargo-key.sh). migrate-journey-pr.yml's `migrate` built cold too
 (13m58s of a run the 50-minute timeout cancelled, run 45899973376) and restores the same cache, as does
@@ -44,7 +44,6 @@ def profile_env(document: dict, job: str) -> dict[str, str]:
 
 # (workflow, job) pairs that restore the cargo build cloud-journey-pr.yml's `seed` saves.
 CONSUMERS = [
-    ("cloudflare-relay.yml", "build-journey-cmux"),
     ("migrate-journey-pr.yml", "migrate"),
     ("repro-capsule-journey.yml", "replay"),
 ]

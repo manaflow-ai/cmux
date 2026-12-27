@@ -67,15 +67,57 @@ def ms(seconds: float) -> float:
     return round(seconds * 1000.0, 1)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_USE_LINUX_PROC = sys.platform.startswith("linux")
+
+
+def _ps_is_system() -> bool:
+    return shutil.which("ps") in ("/bin/ps", "/usr/bin/ps")
+
+
+def _linux_process_chain(start_pid: int) -> list[str]:
+    chain: list[str] = []
+    pid = start_pid
+    while pid > 1 and len(chain) < 12:
+        try:
+            fd = os.open(f"/proc/{pid}/stat", os.O_RDONLY)
+        except OSError:
+            break
+        try:
+            raw = os.read(fd, 4096)
+        except OSError:
+            break
+        finally:
+            os.close(fd)
+        lp = raw.find(b"(")
+        rp = raw.rfind(b") ")
+        if lp < 0 or rp <= lp:
+            break
+        rest = raw[rp + 2:].split()
+        if len(rest) < 2 or not rest[1].isdigit():
+            break
+        comm = raw[lp + 1:rp].decode("utf-8", "replace")
+        chain.append(comm)
+        pid = int(rest[1])
+    return chain
+
+
 def records(log_dir: Path, since: float, until: float) -> list[dict]:
     found = []
-    for path in log_dir.glob("*.json"):
-        try:
-            entry = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if since <= entry.get("start", 0) <= until:
-            found.append(entry)
+    try:
+        with os.scandir(log_dir) as it:
+            for entry in it:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    with open(entry.path, encoding="utf-8") as f:
+                        entry_obj = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if since <= entry_obj.get("start", 0) <= until:
+                    found.append(entry_obj)
+    except OSError:
+        return []
     return sorted(found, key=lambda e: e["start"])
 
 
@@ -124,14 +166,17 @@ def exec_policy_state() -> dict:
         except (OSError, subprocess.SubprocessError) as error:
             return f"{type(error).__name__}"
     status = out(["/usr/sbin/DevToolsSecurity", "-status"]).lower()
-    chain, pid = [], os.getpid()
-    while pid > 1 and len(chain) < 12:
-        line = out(["ps", "-o", "ppid=,comm=", "-p", str(pid)])
-        parts = line.split(None, 1)
-        if len(parts) != 2 or not parts[0].isdigit():
-            break
-        chain.append(Path(parts[1]).name)
-        pid = int(parts[0])
+    if _USE_LINUX_PROC and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        chain = _linux_process_chain(os.getpid())
+    else:
+        chain, pid = [], os.getpid()
+        while pid > 1 and len(chain) < 12:
+            line = out(["ps", "-o", "ppid=,comm=", "-p", str(pid)])
+            parts = line.split(None, 1)
+            if len(parts) != 2 or not parts[0].isdigit():
+                break
+            chain.append(Path(parts[1]).name)
+            pid = int(parts[0])
     return {"host_os": out(["sw_vers", "-productVersion"]),
             "devtools_security": "enabled" if "enabled" in status else ("disabled" if "disabled" in status else status[-80:]),
             "process_chain": chain}

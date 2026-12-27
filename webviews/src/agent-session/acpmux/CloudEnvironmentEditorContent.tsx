@@ -2,13 +2,18 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { EnvironmentSheet } from "../../pages/cloud/EnvironmentSheet";
 import { EnvironmentStore } from "../../pages/cloud/environmentStore";
 import { createStrings } from "../../pages/shared/i18n";
-import table from "../../pages/cloud/generated/strings.json";
+import table from "../../pages/cloud/environment/generated/strings.json";
 import { postNative } from "./native";
 import { cloudEnvironmentRequest, closeCloudEnvironmentRequest, subscribeCloudEnvironment } from "./cloudEnvironment";
 
 export default function CloudEnvironmentEditorContent() {
   const request = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
-  const [strings] = useState(() => createStrings(table));
+  const [strings, setStrings] = useState(() => createStrings(table));
+  useEffect(() => {
+    const onLanguageChange = () => setStrings(createStrings(table));
+    window.addEventListener("languagechange", onLanguageChange);
+    return () => window.removeEventListener("languagechange", onLanguageChange);
+  }, []);
   const [store] = useState(
     () =>
       new EnvironmentStore({

@@ -70,7 +70,10 @@ inputs=(cmux-tui/crates/cmux-rd-host cmux-tui/crates/cmux-codecs cmux-tui/crates
 # so not in the Xcode phase (test_screen_sharing_helper_inputs.py reads only inputs=).
 stub_inputs=(scripts/ci/screen_sharing_helper_release.py Assets.xcassets/AppIcon-Nightly.appiconset)
 keyed=("${inputs[@]}" "${stub_inputs[@]}")
-size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
+# Optimize the bundled macOS helper for size (matching cmux-tui, cmux-app-ffi, and DiffSidecar):
+# ScreenCaptureKit and VideoToolbox handle capture/encode in OS frameworks, while opt-level=z cuts
+# stripped binary size ~25% and release build time ~25% without disabling panic unwinding.
+size_profile=(CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
 features="link computer-use"
 key_material="${size_profile[*]} features=$features"$'\n'
 # Batch all 17 HEAD:<input> lookups into one git cat-file --batch-check fork
@@ -87,7 +90,8 @@ done < <(
   printf 'HEAD:%s\n' "${keyed[@]}" | git -C "$repo_root" cat-file --batch-check='%(objectname)' 2>/dev/null ||
   printf 'missing\n%.0s' "${keyed[@]}"
 )
-key_material+="$(git -C "$repo_root" diff HEAD -- "${keyed[@]}" 2>/dev/null || true)"
+# --full-index: git abbreviates object names by the repository's size, so a shallow checkout keyed otherwise.
+key_material+="$(git -C "$repo_root" diff --full-index HEAD -- "${keyed[@]}" 2>/dev/null || true)"
 # Untracked files by content, not only by name: editing a new, uncommitted module must change the key.
 untracked_files=()
 while IFS= read -r untracked; do

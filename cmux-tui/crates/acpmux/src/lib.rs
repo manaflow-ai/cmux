@@ -333,6 +333,7 @@ pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
 pub(crate) mod harness_magic_keys;
+pub(crate) mod harness_memory;
 #[path = "cli/harness_secret.rs"]
 pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
@@ -464,6 +465,7 @@ pub mod native;
 pub mod no_panic;
 pub mod notice_read;
 pub mod offer_mcp;
+pub(crate) mod ollama;
 pub mod oom_rank;
 pub mod opaque_agent_id;
 pub(crate) mod opencode_ask;

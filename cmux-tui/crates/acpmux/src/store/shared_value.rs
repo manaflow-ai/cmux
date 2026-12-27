@@ -108,6 +108,12 @@ impl SharedValue {
     }
 }
 
+impl Default for SharedValue {
+    fn default() -> Self {
+        Self::from(Value::Null)
+    }
+}
+
 impl From<Value> for SharedValue {
     fn from(value: Value) -> Self {
         let hash = hash_of(&value);

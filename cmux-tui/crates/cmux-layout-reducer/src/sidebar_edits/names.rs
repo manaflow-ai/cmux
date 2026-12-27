@@ -17,11 +17,9 @@ pub fn valid_group_name(name: &str) -> bool {
     if label.is_empty() {
         return false;
     }
-    let lower = label.to_lowercase();
-    if ["grp_", "ws_", "tab_", "pane_", "win_", "workspace_group:"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-    {
+    if ["grp_", "ws_", "tab_", "pane_", "win_", "workspace_group:"].iter().any(|prefix| {
+        label.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    }) {
         return false;
     }
     !is_uuid(label)
@@ -29,18 +27,19 @@ pub fn valid_group_name(name: &str) -> bool {
 
 /// Foundation's `UUID(uuidString:)`: 8-4-4-4-12 hex digits, either case.
 fn is_uuid(text: &str) -> bool {
-    let parts: Vec<&str> = text.split('-').collect();
-    parts.len() == 5
-        && parts.iter().zip([8, 4, 4, 4, 12]).all(|(part, len)| {
+    let mut parts = text.split('-');
+    [8, 4, 4, 4, 12].iter().all(|&len| {
+        parts.next().is_some_and(|part| {
             part.len() == len && part.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
+    }) && parts.next().is_none()
 }
 
 /// Whether two group names are one label: equal once outer whitespace is
 /// trimmed, ignoring case.
 pub fn same_group_name(listed: &str, asked: &str) -> bool {
     let (listed, asked) = (listed.trim(), asked.trim());
-    listed == asked || listed.to_lowercase() == asked.to_lowercase()
+    listed == asked || crate::sidebar_row_content::title::eq_ignore_case(listed, asked)
 }
 
 /// The first listed group named `name` that may hold workspace `id` (the

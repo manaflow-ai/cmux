@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# guard-inputs: scripts/cmux-next/check-motion-tokens.py scripts/cmux-next/motion_inventory.py scripts/cmux-next/motion-tokens-baseline.tsv schemas/motion-scale/motion-scale.json plans/cmux-next/spec-proposals/visuals/design-tokens.json Packages/macOS/CmuxNext/Sources/ webviews/src/ first-party-apps/ cmux-tui/crates/acpmux/web/
 """Motion and colour token ratchet for cmux NEXT: no new raw animation duration, no new raw colour outside the
 token files (Leo, 2026-11-10: "the slow animations, ugly, incoherent UI ... we need to be holding ourselves to high
 standards").

@@ -81,8 +81,13 @@ const CATALOG_LIMIT: u64 = 4 * MANIFEST_LIMIT;
 fn read_limited(path: &Path, limit: u64) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let file = std::fs::File::open(path).ok()?;
-    let mut raw = Vec::new();
-    file.take(limit + 1).read_to_end(&mut raw).ok()?;
+    let cap = file
+        .metadata()
+        .ok()
+        .and_then(|md| usize::try_from(md.len().min(limit.saturating_add(1))).ok())
+        .unwrap_or(0);
+    let mut raw = Vec::with_capacity(cap);
+    file.take(limit.saturating_add(1)).read_to_end(&mut raw).ok()?;
     Some(raw)
 }
 
@@ -132,36 +137,64 @@ fn referenced_files(dir: &Path, m: &Value) -> Vec<Issue> {
             continue;
         }
         let full = dir.join(&p);
-        if !full.exists() {
-            out.push(Issue::error(at, "path.missing", format!("{p} does not exist")));
-            continue;
-        }
+        let main_file = if at == "/runtime/main" {
+            match std::fs::File::open(&full) {
+                Ok(file) => Some(file),
+                Err(_) if !full.exists() => {
+                    out.push(Issue::error(at, "path.missing", format!("{p} does not exist")));
+                    continue;
+                }
+                Err(_) => None,
+            }
+        } else {
+            if !full.exists() {
+                out.push(Issue::error(at, "path.missing", format!("{p} does not exist")));
+                continue;
+            }
+            None
+        };
         // A folder entry (`web/`) covers the folder itself (`runtime.web.root: "web"`) and
         // everything under it.
-        if let Some(files) = &files
-            && !files.iter().any(|f| {
+        if let Some(files) = &files {
+            let p_trimmed = p.trim_end_matches('/');
+            if !files.iter().any(|f| {
                 let f = f.trim_end_matches('/');
-                let p = p.trim_end_matches('/');
-                p == f || p.starts_with(&format!("{f}/"))
-            })
-        {
-            out.push(Issue::error(
-                at.clone(),
-                "path.notInFiles",
-                format!("{p} is not listed in files"),
-            ));
+                p_trimmed
+                    .strip_prefix(f)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            }) {
+                out.push(Issue::error(
+                    at.clone(),
+                    "path.notInFiles",
+                    format!("{p} is not listed in files"),
+                ));
+            }
         }
-        if at == "/runtime/main" {
-            if std::fs::metadata(&full).map(|md| md.len() > MAIN_LIMIT).unwrap_or(false) {
+        if let Some(file) = main_file {
+            use std::io::Read as _;
+            let md = file.metadata().ok();
+            if md.as_ref().is_some_and(|m| m.len() > MAIN_LIMIT) {
                 out.push(Issue::error(at, "limit.main", "runtime.main is larger than 2 MiB"));
-            } else if let Ok(script) = std::fs::read(&full) {
-                // The script the host runs: no character that hides what it
-                // does (hidden.rs). Not UTF-8 is the host's own refusal.
-                if let Some(issue) = std::str::from_utf8(&script)
-                    .ok()
-                    .and_then(|text| crate::hidden::script_issue(&at, &p, text))
-                {
-                    out.push(issue);
+            } else {
+                let cap = md
+                    .and_then(|m| usize::try_from(m.len().min(MAIN_LIMIT.saturating_add(1))).ok())
+                    .unwrap_or(0);
+                let mut script = Vec::with_capacity(cap);
+                if file.take(MAIN_LIMIT.saturating_add(1)).read_to_end(&mut script).is_ok() {
+                    if script.len() as u64 > MAIN_LIMIT {
+                        out.push(Issue::error(
+                            at,
+                            "limit.main",
+                            "runtime.main is larger than 2 MiB",
+                        ));
+                    } else if let Some(issue) = std::str::from_utf8(&script)
+                        .ok()
+                        .and_then(|text| crate::hidden::script_issue(&at, &p, text))
+                    {
+                        // The script the host runs: no character that hides what it
+                        // does (hidden.rs). Not UTF-8 is the host's own refusal.
+                        out.push(issue);
+                    }
                 }
             }
         }
@@ -179,15 +212,26 @@ fn referenced_files(dir: &Path, m: &Value) -> Vec<Issue> {
 /// `referenced_files`; every file read here also resolves through symlinks to
 /// a place inside the package ([`inside`]) and is read only up to its limit.
 fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
+    let Some(list) = m.pointer("/contributes/wallpapers").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    if list.is_empty() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    let mut ids: Vec<String> = Vec::new();
-    let list = m.pointer("/contributes/wallpapers").and_then(Value::as_array);
-    for (i, w) in list.into_iter().flatten().enumerate() {
+    let mut ids: std::collections::HashSet<String> =
+        std::collections::HashSet::with_capacity(list.len());
+    let canonical_root = dir.canonicalize().ok();
+    for (i, w) in list.iter().enumerate() {
         let at = format!("/contributes/wallpapers/{i}/path");
         let Some(rel) = w["path"].as_str() else { continue };
         let manifest_rel = format!("{}/wallpaper.json", rel.trim_end_matches('/'));
         let limit = cmux_wallpaper_manifest::MAX_MANIFEST_BYTES as u64;
-        let raw = match inside(dir, &manifest_rel).and_then(|path| read_limited(&path, limit)) {
+        let raw = match canonical_root
+            .as_deref()
+            .and_then(|root| inside_root(root, dir, &manifest_rel))
+            .and_then(|path| read_limited(&path, limit))
+        {
             Some(raw) if raw.len() as u64 > limit => {
                 out.push(Issue::error(
                     at,
@@ -217,18 +261,21 @@ fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
                 continue;
             }
         };
-        if ids.contains(&manifest.id) {
+        if !ids.insert(manifest.id.clone()) {
             out.push(Issue::error(
                 at.clone(),
                 "wallpaper.duplicate",
                 format!("wallpaper id {} is contributed twice", manifest.id),
             ));
         }
-        ids.push(manifest.id.clone());
         // The manifest's shader path is checked relative (no `..`, no leading `/`).
         let shader_rel = format!("{}/{}", rel.trim_end_matches('/'), manifest.shader);
         let limit = cmux_wallpaper_manifest::MAX_SOURCE_BYTES as u64;
-        match inside(dir, &shader_rel).and_then(|path| read_limited(&path, limit)) {
+        match canonical_root
+            .as_deref()
+            .and_then(|root| inside_root(root, dir, &shader_rel))
+            .and_then(|path| read_limited(&path, limit))
+        {
             None => out.push(Issue::error(
                 at,
                 "wallpaper.program",
@@ -286,10 +333,14 @@ fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
 /// resolved the same way: an extension cannot point its catalog at a file
 /// outside its own folder (the check `Package::read` made before the
 /// fragment was kept here).
+fn inside_root(root: &Path, dir: &Path, rel: &str) -> Option<std::path::PathBuf> {
+    let path = dir.join(rel).canonicalize().ok()?;
+    path.starts_with(root).then_some(path)
+}
+
 fn inside(dir: &Path, rel: &str) -> Option<std::path::PathBuf> {
     let root = dir.canonicalize().ok()?;
-    let path = dir.join(rel).canonicalize().ok()?;
-    path.starts_with(&root).then_some(path)
+    inside_root(&root, dir, rel)
 }
 
 /// The catalog fragment, parsed, and its issues.

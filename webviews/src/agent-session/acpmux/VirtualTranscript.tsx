@@ -6351,7 +6351,7 @@ function TranscriptView({
         if (range && range.getBoundingClientRect().height > 0) {
           scrollRangeInBoxes(node, range);
           const before = node.scrollTop;
-          scrollRangeIn(node, range, dockSpaceRef.current);
+          scrollRangeIn(node, range, dockSpaceRef.current, topInsetRef.current);
           if (node.scrollTop !== before) findMoved(node);
         }
         const at = findMatchOffset(node);
@@ -6368,7 +6368,7 @@ function TranscriptView({
     // Inner scrollers first (a command's output scrolls on its own), then the transcript.
     scrollRangeInBoxes(node, current);
     const before = node.scrollTop;
-    scrollRangeIn(node, current, dockSpaceRef.current);
+    scrollRangeIn(node, current, dockSpaceRef.current, topInsetRef.current);
     if (node.scrollTop !== before) findMoved(node);
     // Rows are immutable snapshots, so their identity changes when streamed text or a revealed
     // fold changes. The mounted-range signature catches virtualization entering/leaving rows.

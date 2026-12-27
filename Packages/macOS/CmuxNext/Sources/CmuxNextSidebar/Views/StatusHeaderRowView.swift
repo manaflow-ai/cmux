@@ -8,6 +8,7 @@ import CmuxNextDesign
 final class StatusHeaderRowView: SidebarRowView, SidebarFoldRingView {
     var isKeyboardFocused = false {
         didSet {
+            guard isKeyboardFocused != oldValue else { return }
             performWithTheme {
                 layer?.borderColor = Palette.focusRing.cgColor
                 layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0

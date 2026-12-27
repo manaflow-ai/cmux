@@ -53,11 +53,12 @@ afterEach(async () => {
 });
 
 /// The box's sizes, as a 220px box over 500px of lines scrolled to `top`.
-function place(box: HTMLElement, top: number) {
+async function place(box: HTMLElement, top: number) {
   Object.defineProperty(box, "scrollHeight", { configurable: true, value: 500 });
   Object.defineProperty(box, "clientHeight", { configurable: true, value: 220 });
   box.scrollTop = top;
   box.dispatchEvent(new dom!.window.Event("scroll"));
+  await new Promise<void>((resolve) => dom!.window.requestAnimationFrame(() => resolve()));
 }
 
 test("a long run fades only where more is hidden: under it at the top, over it at the end", async () => {

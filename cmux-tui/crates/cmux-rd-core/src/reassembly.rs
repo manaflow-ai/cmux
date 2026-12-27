@@ -14,13 +14,16 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use cmux_rd_proto::{
-    DatagramHeader, DatagramKind, FrameBody, MAX_NACK_FRAMES, MAX_NACK_INDEXES, Nack, REF_NONE,
-    fec_blocks, flags,
+    DatagramHeader, DatagramKind, FRAME_LTR_PREFIX_LEN, FRAME_PREFIX_LEN, FrameBody,
+    MAX_NACK_FRAMES, MAX_NACK_INDEXES, Nack, REF_NONE, fec_blocks, flags,
 };
 
 use crate::cc::{OUTAGE_FREEZE_MAX_US, outage_threshold_us};
 use crate::fec;
 use crate::link::ViewerLinkState;
+
+/// Top bit of `FrameBody`'s encoded `au_len` marking an inline LTR token.
+const TOKEN_FLAG: u32 = 1 << 31;
 
 /// A frame ready to decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,54 +52,135 @@ pub enum FrameLoss {
 /// The NACK schedule's intervals, read once per call.
 struct Timing {
     nack_after_us: u64,
-    /// The reorder grace counts from when each gap is first seen
-    /// ([`Reassembler::set_gap_grace`]).
     gap_grace: bool,
     deadline_us: u64,
     window_us: u64,
-    /// The D12 outage threshold ([`crate::cc::outage_threshold_us`]): no frame
-    /// is given up sooner than this after its first shard.
     outage_us: u64,
-    /// The link's time away so far, the current outage included: the
-    /// give-up clock stands still for it.
     away_us: u64,
+}
+
+/// Storage for a pending frame's received shards.
+#[derive(Debug)]
+enum ShardStore {
+    /// Fast path: data shards `0..prefix_count` arrived strictly in order and live
+    /// contiguously in `buf`, eliminating per-shard `Vec<u8>` allocations and
+    /// allowing zero-copy `FrameBody` extraction on completion.
+    InOrder { buf: Vec<u8>, prefix_count: u16 },
+    /// General path: out-of-order arrival or parity shard arrived before all data
+    /// shards completed. Length is always `total` (`count + fec_count`).
+    Sparse(Vec<Option<Vec<u8>>>),
 }
 
 #[derive(Debug)]
 struct Pending {
-    /// The link's time away when this frame's first shard arrived: the time
-    /// away since then is what this frame's give-up clock skips.
     away_base_us: u64,
     first_seen_us: u64,
     last_seen_us: u64,
-    /// When the frame first had enough shards to decode.
     complete_us: Option<u64>,
     highest_index: u16,
-    /// When each data shard was last requested, and how often (`None`: never). Each
-    /// shard keeps its own retry clock: a gap exposed after the frame's first request
-    /// is asked for at once, not a whole retry interval later (that wait was most of
-    /// the ~45 ms one lost shard cost at 1% loss).
+    /// Lazily allocated on the first NACK emitted for this frame.
     nacked: Vec<Option<NackMark>>,
-    /// When each missing data shard was first seen missing (a higher index
-    /// of this frame arrived): its reorder grace counts from then, so a shard
-    /// overtaken in a burst is not requested the moment the gap shows.
+    /// Lazily allocated on the first out-of-order gap observed for this frame.
     gap_seen_us: Vec<Option<u64>>,
     flags: u8,
     count: u16,
+    total: u16,
+    blocks: u16,
     shard_len: Option<usize>,
-    shards: Vec<Option<Vec<u8>>>,
-    /// Received payload bytes counted against [`MAX_PENDING_BYTES`] (shards
-    /// rebuilt from parity are not counted).
+    received_total: u16,
+    received_data: u16,
+    decodable: bool,
+    /// Per-block received counts for multi-block frames (`blocks > 1`); empty when `blocks == 1`.
+    block_received: Vec<u16>,
+    blocks_ready: u16,
+    store: ShardStore,
     held: usize,
-    /// The rebuilt body once the frame is decodable (`Err`: it did not
-    /// rebuild or parse). Kept so a frame is rebuilt once.
     body: Option<Result<FrameBody, ()>>,
+}
+
+impl Pending {
+    #[inline]
+    fn has_shard(&self, i: usize) -> bool {
+        match &self.store {
+            ShardStore::InOrder { prefix_count, .. } => i < usize::from(*prefix_count),
+            ShardStore::Sparse(shards) => shards.get(i).is_some_and(Option::is_some),
+        }
+    }
+
+    fn insert_shard(&mut self, index: usize, payload: &[u8]) {
+        let count = usize::from(self.count);
+        let total = usize::from(self.total);
+        match &mut self.store {
+            ShardStore::InOrder { buf, prefix_count }
+                if index == usize::from(*prefix_count) && index < count =>
+            {
+                if *prefix_count == 0 && count > 1 && !payload.is_empty() {
+                    buf.reserve(payload.len().saturating_mul(count.min(32)));
+                }
+                buf.extend_from_slice(payload);
+                *prefix_count += 1;
+            }
+            ShardStore::InOrder { buf, prefix_count } => {
+                let mut shards = vec![None; total];
+                let existing = usize::from(*prefix_count);
+                if existing > 0 {
+                    let slen = self.shard_len.unwrap_or(0);
+                    if slen == 0 {
+                        for slot in shards.iter_mut().take(existing) {
+                            *slot = Some(Vec::new());
+                        }
+                    } else {
+                        for (slot, chunk) in
+                            shards.iter_mut().take(existing).zip(buf.chunks_exact(slen))
+                        {
+                            *slot = Some(chunk.to_vec());
+                        }
+                    }
+                }
+                if let Some(slot) = shards.get_mut(index) {
+                    *slot = Some(payload.to_vec());
+                }
+                self.store = ShardStore::Sparse(shards);
+            }
+            ShardStore::Sparse(shards) => {
+                if let Some(slot) = shards.get_mut(index) {
+                    *slot = Some(payload.to_vec());
+                }
+            }
+        }
+        self.received_total += 1;
+        if index < count {
+            self.received_data += 1;
+        }
+        if !self.decodable {
+            if self.blocks == 1 {
+                if self.received_total >= self.count {
+                    self.decodable = true;
+                }
+            } else {
+                let blocks = usize::from(self.blocks);
+                if self.block_received.is_empty() {
+                    self.block_received = vec![0u16; blocks];
+                }
+                let block = if index < count { index % blocks } else { (index - count) % blocks };
+                let needed = if block < count { (count - 1 - block) / blocks + 1 } else { 0 };
+                if let Some(cnt) = self.block_received.get_mut(block) {
+                    *cnt += 1;
+                    if usize::from(*cnt) == needed {
+                        self.blocks_ready += 1;
+                    }
+                }
+                if self.received_data >= self.count || self.blocks_ready >= self.blocks {
+                    self.decodable = true;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 struct NackMark {
     at_us: u64,
-    /// When the shard was first requested: the frame's give-up counts from it.
     first_us: u64,
     times: u8,
 }
@@ -108,40 +192,22 @@ pub const NACK_RETRY_FLOOR_US: u64 = 5_000;
 /// Reassembly state for one display stream.
 #[derive(Debug)]
 pub struct Reassembler {
-    /// The longest a frame may wait for missing shards: the ceiling of the
-    /// repair window, and a hard cap counted from the frame's first shard.
     deadline_us: u64,
-    /// The reorder grace before a gap is NACKed, for the give-up schedule
-    /// (the NACK calls take their own).
     nack_after_us: u64,
-    /// The reorder grace counts from when each gap is first seen
-    /// ([`Self::set_gap_grace`]); off: from the frame's first shard.
     gap_grace: bool,
-    /// Retry NACKs at an interval derived from the measured repair round trip
-    /// ([`Self::set_rtt_nack_retry`]); off: at the caller's `retry_us`.
     rtt_retry: bool,
-    /// The session's round trip from outside (clock pings, the link's path).
     path_rtt_us: Option<u64>,
-    /// Smoothed round trip from a NACK to the shard it asked for, and its
-    /// deviation, from shards asked for once (the answer to a retried shard is
-    /// ambiguous).
     repair_rtt: RttEstimator,
-    /// Recent gaps between the first shards of new frames (the frame interval).
     frame_gaps: VecDeque<u64>,
-    /// The newest frame seen so far and when its first shard arrived.
+    cached_frame_interval_us: u64,
     newest_started: Option<(u32, u64)>,
     pending: BTreeMap<u32, Pending>,
-    /// Newest frame released to the decoder (0 = none).
     last_released: u32,
-    /// Frames at or below this number are finished (released or lost).
     finished_through: u32,
     losses: Vec<FrameLoss>,
     need_recovery: bool,
     pending_bytes: usize,
-    /// Recently released frames that a recovery frame may reference.
     released_recent: VecDeque<u32>,
-    /// Whether the link is up or away (an outage, design D12), from the
-    /// arrivals of datagrams of any kind.
     link: ViewerLinkState,
 }
 
@@ -164,21 +230,14 @@ pub const NACK_AFTER_US: u64 = 5_000;
 /// and jitter (design D6: give up after RTT + 10 ms).
 pub const REPAIR_MARGIN_US: u64 = 10_000;
 
-/// Frame intervals the repair window never goes under, so a round trip
-/// measured too short does not give up frames a repair would have saved.
+/// Frame intervals the repair window never goes under.
 pub const MIN_REPAIR_FRAMES: u64 = 2;
 
-/// Repair windows a frame waits after its newest gap was first requested,
-/// so the request and a retry each get one round trip: at 1% loss about 2%
-/// of single requests fail, and the retry turns those frames from losses (a
-/// recovery frame and a stall) into one more window. Never past the
-/// deadline, so on a long path the wait is the base's 200 ms.
+/// Repair windows a frame waits after its newest gap was first requested.
 pub const REPAIR_WINDOWS: u64 = 2;
 
 /// The frame interval assumed until frames arrive (60 fps).
 pub const DEFAULT_FRAME_INTERVAL_US: u64 = 16_667;
-/// Bounds of the measured frame interval (120 fps to 30 fps), so a burst or an
-/// idle screen does not move the floor of the repair window far.
 const MIN_FRAME_INTERVAL_US: u64 = 8_333;
 const MAX_FRAME_INTERVAL_US: u64 = 33_333;
 
@@ -188,10 +247,7 @@ const TIMING_SAMPLES: usize = 16;
 /// Repair samples needed before they count toward the round trip.
 const MIN_REPAIR_SAMPLES: u32 = 3;
 
-/// A smoothed round trip and its variation, as TCP keeps them (RFC 6298:
-/// SRTT and RTTVAR with gains 1/8 and 1/4). Timers wait SRTT + 4 RTTVAR, so
-/// one fast or slow sample moves them a little and a jittery path waits
-/// longer than a steady one.
+/// A smoothed round trip and its variation, as TCP keeps them (RFC 6298).
 #[derive(Debug, Clone, Default)]
 pub struct RttEstimator {
     srtt_us: u64,
@@ -225,33 +281,89 @@ impl RttEstimator {
     }
 }
 
-/// The repair window for a path with round trip `rtt_us`: RTT + 10 ms, at
-/// least [`MIN_REPAIR_FRAMES`] frame intervals, at most `ceiling_us`. With no
-/// round trip known yet, the ceiling.
+/// The repair window for a path with round trip `rtt_us`.
 pub fn repair_window_us(rtt_us: Option<u64>, frame_interval_us: u64, ceiling_us: u64) -> u64 {
     let floor = frame_interval_us.saturating_mul(MIN_REPAIR_FRAMES).min(ceiling_us);
     rtt_us.map_or(ceiling_us, |rtt| rtt.saturating_add(REPAIR_MARGIN_US).clamp(floor, ceiling_us))
 }
 
-fn median(samples: &VecDeque<u64>) -> Option<u64> {
-    let mut sorted: Vec<u64> = samples.iter().copied().collect();
-    sorted.sort_unstable();
-    sorted.get(sorted.len() / 2).copied()
+fn median_stack(samples: &VecDeque<u64>) -> Option<u64> {
+    let n = samples.len();
+    if n == 0 {
+        return None;
+    }
+    let mut buf = [0u64; TIMING_SAMPLES];
+    let mut len = 0usize;
+    for &v in samples {
+        if let Some(slot) = buf.get_mut(len) {
+            *slot = v;
+            len += 1;
+        }
+    }
+    let slice = buf.get_mut(..len)?;
+    slice.sort_unstable();
+    slice.get(len / 2).copied()
 }
 
-fn push_sample(samples: &mut VecDeque<u64>, sample: u64) {
-    if samples.len() >= TIMING_SAMPLES {
-        samples.pop_front();
+/// Parses the `FrameBody` prefix (16 or 24 bytes) directly from a slice without copying.
+#[inline]
+fn parse_frame_prefix(bytes: &[u8]) -> Option<(usize, usize, u64, u32, Option<u64>)> {
+    let raw_len = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?);
+    let au_len = (raw_len & !TOKEN_FLAG) as usize;
+    let t_capture_us = u64::from_le_bytes(bytes.get(4..12)?.try_into().ok()?);
+    let ref_frame = u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?);
+    let (prefix_len, ltr_token) = if raw_len & TOKEN_FLAG != 0 {
+        let token = u64::from_le_bytes(bytes.get(16..24)?.try_into().ok()?);
+        (FRAME_LTR_PREFIX_LEN, Some(token))
+    } else {
+        (FRAME_PREFIX_LEN, None)
+    };
+    Some((prefix_len, au_len, t_capture_us, ref_frame, ltr_token))
+}
+
+/// Decodes a `FrameBody` directly from `data_shards` in a single allocation and copy.
+fn decode_from_shards(data_shards: &[Option<Vec<u8>>]) -> Result<FrameBody, ()> {
+    if data_shards.len() == 1 {
+        let first = data_shards.first().and_then(Option::as_deref).unwrap_or(&[]);
+        return FrameBody::decode(first).map_err(|_| ());
     }
-    samples.push_back(sample);
+    let first = data_shards.first().and_then(Option::as_deref).ok_or(())?;
+    if first.len() < FRAME_LTR_PREFIX_LEN {
+        let total_len: usize = data_shards.iter().flatten().map(Vec::len).sum();
+        let mut bytes = Vec::with_capacity(total_len);
+        for shard in data_shards.iter().flatten() {
+            bytes.extend_from_slice(shard);
+        }
+        return FrameBody::decode(&bytes).map_err(|_| ());
+    }
+    let (prefix_len, au_len, t_capture_us, ref_frame, ltr_token) =
+        parse_frame_prefix(first).ok_or(())?;
+    let total_len: usize = data_shards.iter().flatten().map(Vec::len).sum();
+    if total_len.checked_sub(prefix_len).is_none_or(|avail| avail < au_len) {
+        return Err(());
+    }
+    let mut access_unit = Vec::with_capacity(au_len);
+    let mut remaining = au_len;
+    let first_tail = first.get(prefix_len..).unwrap_or_default();
+    let take = first_tail.len().min(remaining);
+    access_unit.extend_from_slice(first_tail.get(..take).unwrap_or_default());
+    remaining -= take;
+    for shard in data_shards.iter().skip(1).flatten() {
+        if remaining == 0 {
+            break;
+        }
+        let take = shard.len().min(remaining);
+        access_unit.extend_from_slice(shard.get(..take).unwrap_or_default());
+        remaining -= take;
+    }
+    if remaining != 0 {
+        return Err(());
+    }
+    Ok(FrameBody { t_capture_us, ref_frame, ltr_token, access_unit })
 }
 
 impl Reassembler {
-    /// `deadline_us`: the longest a frame may wait for missing shards. A
-    /// missing shard is NACKed after the caller's reorder grace, again every
-    /// retry interval ([`Self::nack_retry_us`]) while missing, and the frame is given up
-    /// [`REPAIR_WINDOWS`] repair windows ([`Self::repair_window_us`]) after
-    /// its newest gap's first request, never later than `deadline_us`.
+    /// Creates a reassembler with default reorder grace [`NACK_AFTER_US`].
     pub fn new(deadline_us: u64) -> Self {
         Self::with_nack_after(deadline_us, NACK_AFTER_US)
     }
@@ -265,7 +377,8 @@ impl Reassembler {
             rtt_retry: false,
             path_rtt_us: None,
             repair_rtt: RttEstimator::default(),
-            frame_gaps: VecDeque::new(),
+            frame_gaps: VecDeque::with_capacity(TIMING_SAMPLES),
+            cached_frame_interval_us: DEFAULT_FRAME_INTERVAL_US,
             newest_started: None,
             pending: BTreeMap::new(),
             last_released: 0,
@@ -278,29 +391,33 @@ impl Reassembler {
         }
     }
 
-    /// Records that a datagram of any kind arrived on the link at `now_us`
-    /// (video goes through [`Self::push`], which records it too): an outage
-    /// in progress ends.
+    fn record_frame_gap(&mut self, gap: u64) {
+        if self.frame_gaps.len() >= TIMING_SAMPLES {
+            self.frame_gaps.pop_front();
+        }
+        self.frame_gaps.push_back(gap);
+        self.cached_frame_interval_us = median_stack(&self.frame_gaps)
+            .unwrap_or(DEFAULT_FRAME_INTERVAL_US)
+            .clamp(MIN_FRAME_INTERVAL_US, MAX_FRAME_INTERVAL_US);
+    }
+
+    /// Records that a datagram of any kind arrived on the link at `now_us`.
     pub fn note_datagram(&mut self, now_us: u64) {
         let rtt = self.rtt_us();
         self.link.on_arrival(now_us, rtt);
     }
 
-    /// True while the link is away (silent past
-    /// [`crate::cc::outage_threshold_us`]).
+    /// True while the link is away (silent past [`crate::cc::outage_threshold_us`]).
     pub fn link_away(&self, now_us: u64) -> bool {
         self.link.is_away(now_us, self.rtt_us())
     }
 
-    /// The session's round trip as measured outside reassembly (clock pings,
-    /// the link's path probe); `None` when unknown.
+    /// The session's round trip as measured outside reassembly.
     pub fn set_path_rtt_us(&mut self, rtt_us: Option<u64>) {
         self.path_rtt_us = rtt_us;
     }
 
-    /// The round trip a repair takes: the larger of the path's round trip and
-    /// the smoothed NACK-to-repair time plus its variation once a few repairs
-    /// arrived.
+    /// The round trip a repair takes.
     pub fn rtt_us(&self) -> Option<u64> {
         let repair = self.repair_rtt.estimate_us(MIN_REPAIR_SAMPLES);
         match (self.path_rtt_us, repair) {
@@ -311,28 +428,20 @@ impl Reassembler {
 
     /// The interval between frames, from recent first-shard arrivals.
     pub fn frame_interval_us(&self) -> u64 {
-        median(&self.frame_gaps)
-            .unwrap_or(DEFAULT_FRAME_INTERVAL_US)
-            .clamp(MIN_FRAME_INTERVAL_US, MAX_FRAME_INTERVAL_US)
+        self.cached_frame_interval_us
     }
 
     /// How long a frame waits for its NACKed shards before it is given up.
     pub fn repair_window_us(&self) -> u64 {
-        repair_window_us(self.rtt_us(), self.frame_interval_us(), self.deadline_us)
+        repair_window_us(self.rtt_us(), self.cached_frame_interval_us, self.deadline_us)
     }
 
-    /// Counts each gap's reorder grace from when the gap is first seen (a
-    /// higher shard of its frame arrived), not from the frame's first shard:
-    /// a shard overtaken late in a frame's arrival is not requested the
-    /// moment the gap shows. Off by default.
+    /// Counts each gap's reorder grace from when the gap is first seen.
     pub fn set_gap_grace(&mut self, on: bool) {
         self.gap_grace = on;
     }
 
-    /// Retries NACKs every `max(2 x smoothed repair RTT + 4 x its deviation,
-    /// NACK_RETRY_FLOOR_US)`, at most the caller's `retry_us`, once a repair was
-    /// measured. Off by default: a retry sooner than the caller's cadence can ask
-    /// again for a resend that was only slow, so the host sends it twice.
+    /// Retries NACKs every `max(2 x smoothed repair RTT + 4 x its deviation, NACK_RETRY_FLOOR_US)`.
     pub fn set_rtt_nack_retry(&mut self, on: bool) {
         self.rtt_retry = on;
     }
@@ -360,8 +469,7 @@ impl Reassembler {
         self.last_released
     }
 
-    /// True after a loss until a keyframe or a frame that references
-    /// [`Self::last_released`] is released.
+    /// True after a loss until a keyframe or a frame that references [`Self::last_released`].
     pub fn need_recovery(&self) -> bool {
         self.need_recovery
     }
@@ -390,79 +498,130 @@ impl Reassembler {
             || too_far
             || no_room
         {
-            self.expire(now_us);
             return self.release_ready(now_us);
         }
         let total = usize::from(header.count) + usize::from(header.fec_count);
+        let prev_interval = self.cached_frame_interval_us;
         match self.newest_started {
             Some((frame, _)) if header.frame <= frame => {}
             Some((_, at)) => {
                 if now_us > at {
-                    push_sample(&mut self.frame_gaps, now_us - at);
+                    self.record_frame_gap(now_us - at);
                 }
                 self.newest_started = Some((header.frame, now_us));
             }
             None => self.newest_started = Some((header.frame, now_us)),
         }
+
+        // Fast path: standalone single-shard frame with no older pending frames.
+        // Decodes straight from the borrowed payload with zero BTreeMap or Vec allocations.
+        if total == 1
+            && header.count == 1
+            && header.index == 0
+            && self.pending.is_empty()
+            && payload.len() <= MAX_PENDING_BYTES
+        {
+            return match FrameBody::decode(payload) {
+                Ok(body) => {
+                    let mut out = Vec::new();
+                    self.release_body(
+                        header.frame,
+                        header.flags,
+                        now_us,
+                        now_us,
+                        now_us,
+                        body,
+                        &mut out,
+                    );
+                    out
+                }
+                Err(_) => {
+                    self.lose(header.frame);
+                    Vec::new()
+                }
+            };
+        }
+
         let away_base_us = self.link.away_total_us();
-        let entry = self.pending.entry(header.frame).or_insert_with(|| Pending {
-            away_base_us,
-            first_seen_us: now_us,
-            last_seen_us: now_us,
-            complete_us: None,
-            highest_index: header.index,
-            nacked: vec![None; usize::from(header.count)],
-            gap_seen_us: vec![None; usize::from(header.count)],
-            flags: header.flags,
-            count: header.count,
-            shard_len: None,
-            shards: vec![None; total],
-            held: 0,
-            body: None,
+        let entry = self.pending.entry(header.frame).or_insert_with(|| {
+            let blocks = fec_blocks(header.count, header.fec_count) as u16;
+            Pending {
+                away_base_us,
+                first_seen_us: now_us,
+                last_seen_us: now_us,
+                complete_us: None,
+                highest_index: header.index,
+                nacked: Vec::new(),
+                gap_seen_us: Vec::new(),
+                flags: header.flags,
+                count: header.count,
+                total: total as u16,
+                blocks,
+                shard_len: None,
+                received_total: 0,
+                received_data: 0,
+                decodable: false,
+                block_received: Vec::new(),
+                blocks_ready: 0,
+                store: ShardStore::InOrder { buf: Vec::new(), prefix_count: 0 },
+                held: 0,
+                body: None,
+            }
         });
-        // Every shard of a frame has the same length (the session's shard size); a shard
-        // of another length is refused, and pending payload bytes are capped.
+        let prev_last_seen = entry.last_seen_us;
         let shard_len_ok = entry.shard_len.is_none_or(|l| l == payload.len());
+        let index = usize::from(header.index);
         let mut repair_sample = None;
-        if entry.shards.len() == total
+        if usize::from(entry.total) == total
             && entry.count == header.count
             && shard_len_ok
             && self.pending_bytes + payload.len() <= MAX_PENDING_BYTES
-            && entry.shards.get(usize::from(header.index)).is_some_and(Option::is_none)
+            && index < total
+            && !entry.has_shard(index)
         {
             entry.shard_len = Some(payload.len());
-            // A shard requested once arriving times the repair round trip.
-            if let Some(Some(mark)) = entry.nacked.get(usize::from(header.index))
+            if let Some(Some(mark)) = entry.nacked.get(index)
                 && mark.times == 1
             {
                 repair_sample = Some(now_us.saturating_sub(mark.at_us));
             }
             entry.last_seen_us = now_us;
-            // Data shards this arrival skipped over are gaps from now on. Those
-            // under the previous highest index were marked when it arrived.
-            let index = usize::from(header.index);
             let from = if entry.held == 0 { 0 } else { usize::from(entry.highest_index) + 1 };
-            for j in from..index.min(usize::from(entry.count)) {
-                if entry.shards.get(j).is_some_and(Option::is_none)
-                    && let Some(seen) = entry.gap_seen_us.get_mut(j)
-                {
-                    seen.get_or_insert(now_us);
+            let to = index.min(usize::from(entry.count));
+            if from < to {
+                for j in from..to {
+                    if !entry.has_shard(j) {
+                        if entry.gap_seen_us.is_empty() {
+                            entry.gap_seen_us.resize(usize::from(entry.count), None);
+                        }
+                        if let Some(seen) = entry.gap_seen_us.get_mut(j) {
+                            seen.get_or_insert(now_us);
+                        }
+                    }
                 }
             }
             entry.highest_index = entry.highest_index.max(header.index);
             self.pending_bytes += payload.len();
             entry.held += payload.len();
-            if let Some(slot) = entry.shards.get_mut(index) {
-                *slot = Some(payload.to_vec());
-            }
-            if entry.complete_us.is_none() && Self::decodable(entry) {
+            entry.insert_shard(index, payload);
+            if entry.complete_us.is_none() && entry.decodable {
                 entry.complete_us = Some(now_us);
             }
         }
+        let entry_decodable = entry.decodable;
         if let Some(sample) = repair_sample {
             self.repair_rtt.sample(sample);
         }
-        self.expire(now_us);
+        if prev_interval != self.cached_frame_interval_us
+            || repair_sample.is_some()
+            || now_us < prev_last_seen
+            || self.deadline_us == 0
+        {
+            self.expire(now_us);
+        }
+        if !entry_decodable && self.pending.len() == 1 {
+            return Vec::new();
+        }
         self.release_ready(now_us)
     }
 
@@ -477,51 +636,50 @@ impl Reassembler {
     pub fn missing(&self, now_us: u64, after_us: u64) -> Vec<(u32, Vec<u16>)> {
         self.pending
             .iter()
-            .filter(|(_, p)| {
-                now_us.saturating_sub(p.first_seen_us) >= after_us && !Self::decodable(p)
-            })
+            .filter(|(_, p)| now_us.saturating_sub(p.first_seen_us) >= after_us && !p.decodable)
             .map(|(&frame, p)| {
-                let missing =
-                    (0..p.count).filter(|&i| p.shards[usize::from(i)].is_none()).collect();
+                let missing = (0..p.count).filter(|&i| !p.has_shard(usize::from(i))).collect();
                 (frame, missing)
             })
             .collect()
     }
 
     /// The next missing-shard request: first after the reorder grace, then
-    /// at the retry cadence. Each shard has its own deadline, so neither a
-    /// request for another frame nor one for another shard of the same frame
-    /// can delay its repair request.
+    /// at the retry cadence.
     pub fn next_nack_us(&self, after_us: u64, retry_us: u64) -> Option<u64> {
         let retry_us = self.nack_retry_us(retry_us);
         let grace = self.gap_grace;
         self.pending
             .values()
-            .filter(|p| !Self::decodable(p))
+            .filter(|p| !p.decodable)
             .filter_map(|p| Self::nack_at(p, after_us, retry_us, grace))
             .min()
     }
 
-    fn timing(&self) -> Timing {
+    fn timing_with_away(&self, rtt: Option<u64>, away_us: u64) -> Timing {
         Timing {
             nack_after_us: self.nack_after_us,
             gap_grace: self.gap_grace,
             deadline_us: self.deadline_us,
-            window_us: self.repair_window_us(),
-            outage_us: outage_threshold_us(self.rtt_us()),
-            away_us: self.link.away_total_us(),
+            window_us: repair_window_us(rtt, self.cached_frame_interval_us, self.deadline_us),
+            outage_us: outage_threshold_us(rtt),
+            away_us,
         }
     }
 
-    /// [`Self::timing`] with the time away at `now_us`, the current outage included.
+    fn timing(&self) -> Timing {
+        self.timing_with_away(self.rtt_us(), self.link.away_total_us())
+    }
+
     fn timing_at(&self, now_us: u64) -> Timing {
-        Timing { away_us: self.link.away_total_us_at(now_us, self.rtt_us()), ..self.timing() }
+        let rtt = self.rtt_us();
+        self.timing_with_away(rtt, self.link.away_total_us_at(now_us, rtt))
     }
 
     /// When the earliest missing data shard of `p` is due for a request.
     fn nack_at(p: &Pending, after_us: u64, retry_us: u64, grace: bool) -> Option<u64> {
         (0..usize::from(p.count))
-            .filter(|&i| p.shards.get(i).is_some_and(Option::is_none))
+            .filter(|&i| !p.has_shard(i))
             .map(|i| Self::shard_nack_at(p, i, after_us, retry_us, grace))
             .min()
     }
@@ -533,11 +691,6 @@ impl Reassembler {
         }
     }
 
-    /// When missing data shard `i`, not requested yet, is due. A large frame
-    /// may still be arriving after the reorder grace: an observed gap can be
-    /// requested after the grace (from when the gap was first seen with the
-    /// gap grace on, else from the frame's first shard); its unseen tail only
-    /// becomes a gap after arrivals stop for a grace period.
     fn first_request_due(p: &Pending, i: usize, after_us: u64, grace: bool) -> u64 {
         if i >= Self::observed_data(p) {
             return p.last_seen_us.saturating_add(after_us);
@@ -546,44 +699,33 @@ impl Reassembler {
         seen.unwrap_or(p.first_seen_us).saturating_add(after_us)
     }
 
-    /// When the first request of a gap not requested yet is due, if any.
-    fn first_request_at(p: &Pending, after_us: u64, grace: bool) -> Option<u64> {
-        (0..usize::from(p.count))
-            .filter(|&i| {
-                p.shards.get(i).is_some_and(Option::is_none)
-                    && p.nacked.get(i).is_some_and(Option::is_none)
-            })
-            .map(|i| Self::first_request_due(p, i, after_us, grace))
-            .min()
-    }
-
     fn observed_data(p: &Pending) -> usize {
         (usize::from(p.highest_index) + 1).min(usize::from(p.count))
     }
 
-    /// Takes the due NACKs that fit in one feedback packet: the shards whose
-    /// own request is due. Only shards actually requested advance their retry
-    /// deadlines. Repaired frames disappear from this schedule as soon as
-    /// their data is complete.
+    /// Takes the due NACKs that fit in one feedback packet.
     pub fn take_nacks(&mut self, now_us: u64, after_us: u64, retry_us: u64) -> Vec<Nack> {
         let retry_us = self.nack_retry_us(retry_us);
         let grace = self.gap_grace;
         self.pending
             .iter_mut()
             .filter(|(_, p)| {
-                !Self::decodable(p)
+                !p.decodable
                     && Self::nack_at(p, after_us, retry_us, grace).is_some_and(|at| now_us >= at)
             })
             .take(MAX_NACK_FRAMES)
             .map(|(&frame, p)| {
                 let indexes: Vec<u16> = (0..usize::from(p.count))
                     .filter(|&i| {
-                        p.shards.get(i).is_some_and(Option::is_none)
+                        !p.has_shard(i)
                             && now_us >= Self::shard_nack_at(p, i, after_us, retry_us, grace)
                     })
                     .take(MAX_NACK_INDEXES)
                     .map(|i| i as u16)
                     .collect();
+                if !indexes.is_empty() && p.nacked.is_empty() {
+                    p.nacked.resize(usize::from(p.count), None);
+                }
                 for &i in &indexes {
                     if let Some(slot) = p.nacked.get_mut(usize::from(i)) {
                         let (first_us, times) = slot.map_or((now_us, 0), |m| (m.first_us, m.times));
@@ -600,25 +742,17 @@ impl Reassembler {
     }
 
     /// The earliest time at which [`Self::tick`] drops an incomplete frame,
-    /// or `None` when no frame waits. Callers arm one timer for it instead of
-    /// ticking on a fixed period.
-    ///
-    /// An outage that starts before a frame's give-up time holds its clock,
-    /// so with nothing arriving it is given up only once the pause runs out
-    /// ([`OUTAGE_FREEZE_MAX_US`]); an arrival moves the time again.
+    /// or `None` when no frame waits.
     pub fn next_expiry_us(&self) -> Option<u64> {
         let t = self.timing();
         let last_arrival = self.link.last_arrival_us();
         self.pending
             .values()
-            .filter(|p| !Self::decodable(p))
+            .filter(|p| !p.decodable)
             .map(|p| {
                 let unpaused = Self::give_up_unpaused_at(p, &t);
                 let at = Self::give_up_at(p, &t).saturating_add(1);
                 match last_arrival {
-                    // Inside the current silence: an arrival decides it (the
-                    // push expires the frame then); with none, the silence
-                    // becomes an outage and the clock stands still until the cap.
                     Some(last) if at > last => {
                         unpaused.saturating_add(OUTAGE_FREEZE_MAX_US).saturating_add(1)
                     }
@@ -628,12 +762,6 @@ impl Reassembler {
             .min()
     }
 
-    /// When an incomplete frame is given up: [`REPAIR_WINDOWS`] repair
-    /// windows after its newest gap was first requested (or is due to be, or
-    /// after the time its tail would be NACKed when shards kept arriving),
-    /// and never later than the deadline from its first shard: the base's
-    /// wait is the most a frame waits. Both stand still while the link is
-    /// away (an outage, design D12), for at most [`OUTAGE_FREEZE_MAX_US`].
     fn give_up_at(p: &Pending, t: &Timing) -> u64 {
         let paused = t.away_us.saturating_sub(p.away_base_us).min(OUTAGE_FREEZE_MAX_US);
         Self::give_up_unpaused_at(p, t).saturating_add(paused)
@@ -641,28 +769,46 @@ impl Reassembler {
 
     fn give_up_unpaused_at(p: &Pending, t: &Timing) -> u64 {
         let tail_nack = p.last_seen_us.saturating_add(t.nack_after_us);
-        let newest_first_request = (0..usize::from(p.count))
-            .filter(|&i| p.shards.get(i).is_some_and(Option::is_none))
-            .filter_map(|i| p.nacked.get(i).copied().flatten().map(|m| m.first_us))
-            .max();
-        let first_request = Self::first_request_at(p, t.nack_after_us, t.gap_grace);
-        let from = [Some(tail_nack), newest_first_request, first_request]
-            .into_iter()
-            .flatten()
-            .max()
-            .unwrap_or(tail_nack);
-        // Never sooner than the outage threshold from the first shard: a hold
-        // shorter than it is not an outage, so the give-up pause never starts,
-        // and a frame given up inside it would be one its burst completes.
+        // Fast O(1) path: when no shard has been NACKed and no out-of-order gap timestamps
+        // exist with monotonic arrival times, every `first_request_due` is <= `tail_nack`.
+        let from = if p.nacked.is_empty()
+            && (p.gap_seen_us.is_empty() || !t.gap_grace)
+            && p.first_seen_us <= p.last_seen_us
+        {
+            tail_nack
+        } else {
+            let mut newest_first_request: Option<u64> = None;
+            let mut first_request: Option<u64> = None;
+            for i in 0..usize::from(p.count) {
+                if p.has_shard(i) {
+                    continue;
+                }
+                match p.nacked.get(i).copied().flatten() {
+                    Some(mark) => {
+                        newest_first_request = Some(
+                            newest_first_request.map_or(mark.first_us, |v| v.max(mark.first_us)),
+                        );
+                    }
+                    None => {
+                        let due = Self::first_request_due(p, i, t.nack_after_us, t.gap_grace);
+                        first_request = Some(first_request.map_or(due, |v| v.min(due)));
+                    }
+                }
+            }
+            let mut m = tail_nack;
+            if let Some(v) = newest_first_request {
+                m = m.max(v);
+            }
+            if let Some(v) = first_request {
+                m = m.max(v);
+            }
+            m
+        };
         from.saturating_add(t.window_us.saturating_mul(REPAIR_WINDOWS))
             .max(p.first_seen_us.saturating_add(t.outage_us))
             .min(p.first_seen_us.saturating_add(t.deadline_us))
     }
 
-    /// A give-up time `at` that fell inside the link's current silence waits
-    /// until the silence is known to be an outage or not: an arrival before
-    /// the outage threshold ([`crate::cc::outage_threshold_us`]) gives the
-    /// frame up then, and past it the outage's time away holds its clock.
     fn silence_may_be_outage(&self, at: u64, now_us: u64) -> bool {
         let rtt = self.rtt_us();
         match (self.link.last_arrival_us(), self.link.away_from_us(rtt)) {
@@ -671,62 +817,47 @@ impl Reassembler {
         }
     }
 
-    fn decodable(p: &Pending) -> bool {
-        let count = usize::from(p.count);
-        if p.shards.iter().filter(|s| s.is_some()).count() < count {
-            return false;
-        }
-        // A frame over one FEC block needs enough shards in every block (design D6).
-        let blocks = Self::blocks(p);
-        blocks == 1
-            || p.shards.get(..count).is_some_and(|data| data.iter().all(Option::is_some))
-            || fec::decodable_blocks(&p.shards, count, blocks)
-    }
-
-    /// The frame's FEC blocks (cmux-rd-proto `fec_blocks`): one unless it is larger.
-    fn blocks(p: &Pending) -> usize {
-        let parity = p.shards.len().saturating_sub(usize::from(p.count));
-        fec_blocks(p.count, u16::try_from(parity).unwrap_or(u16::MAX))
-    }
-
     fn expire(&mut self, now_us: u64) {
+        if self.pending.is_empty() {
+            return;
+        }
         let t = self.timing_at(now_us);
-        let expired: Vec<u32> = self
-            .pending
-            .iter()
-            .filter(|(_, p)| {
+        let mut expired: Option<Vec<u32>> = None;
+        for (&f, p) in &self.pending {
+            if !p.decodable {
                 let at = Self::give_up_at(p, &t);
-                !Self::decodable(p) && now_us > at && !self.silence_may_be_outage(at, now_us)
-            })
-            .map(|(&f, _)| f)
-            .collect();
-        for frame in expired {
-            self.take_pending(&frame);
-            self.lose(frame);
+                if now_us > at && !self.silence_may_be_outage(at, now_us) {
+                    expired.get_or_insert_with(Vec::new).push(f);
+                }
+            }
+        }
+        if let Some(expired) = expired {
+            for frame in expired {
+                self.take_pending(&frame);
+                self.lose(frame);
+            }
         }
         // Frames older than a finished frame can never be released in order.
-        let stale: Vec<u32> =
-            self.pending.range(..=self.finished_through).map(|(&f, _)| f).collect();
-        for frame in stale {
-            self.take_pending(&frame);
-            self.lose(frame);
+        while let Some((&f, _)) = self.pending.first_key_value() {
+            if f > self.finished_through {
+                break;
+            }
+            self.take_pending(&f);
+            self.lose(f);
         }
     }
 
-    /// The frame to try next: the oldest pending frame if it is decodable,
-    /// else the oldest decodable frame that needs none of the older waiting
-    /// frames (a keyframe, a tile, or a frame whose reference was released).
+    /// The frame to try next.
     fn next_candidate(&mut self) -> Option<u32> {
         let (&oldest, p) = self.pending.iter().next()?;
-        if Self::decodable(p) {
+        if p.decodable {
             return Some(oldest);
         }
         let (last_released, recent) = (self.last_released, &self.released_recent);
         for (&frame, p) in self.pending.iter_mut().skip(1) {
-            if !Self::decodable(p) {
+            if !p.decodable {
                 continue;
             }
-            // A tile frame is standalone too, so a complete one skips older gaps.
             if p.flags & (flags::KEYFRAME | flags::TILE) != 0 {
                 return Some(frame);
             }
@@ -744,12 +875,28 @@ impl Reassembler {
 
     /// Rebuilds and parses a decodable frame's body, once.
     fn assemble(p: &mut Pending) -> &Result<FrameBody, ()> {
-        let (count, blocks) = (usize::from(p.count), Self::blocks(p));
-        let shards = &mut p.shards;
-        p.body.get_or_insert_with(|| {
-            fec::reconstruct_blocks(shards, count, blocks).map_err(|_| ())?;
-            let bytes: Vec<u8> = shards[..count].iter().flatten().flatten().copied().collect();
-            FrameBody::decode(&bytes).map_err(|_| ())
+        let count = usize::from(p.count);
+        let blocks = usize::from(p.blocks);
+        let needs_fec = p.received_data < p.count;
+        let store = &mut p.store;
+        p.body.get_or_insert_with(|| match store {
+            ShardStore::InOrder { buf, .. } => {
+                let (prefix_len, au_len, t_capture_us, ref_frame, ltr_token) =
+                    parse_frame_prefix(buf).ok_or(())?;
+                if buf.len().checked_sub(prefix_len).is_none_or(|avail| avail < au_len) {
+                    return Err(());
+                }
+                let mut access_unit = std::mem::take(buf);
+                access_unit.copy_within(prefix_len..prefix_len + au_len, 0);
+                access_unit.truncate(au_len);
+                Ok(FrameBody { t_capture_us, ref_frame, ltr_token, access_unit })
+            }
+            ShardStore::Sparse(shards) => {
+                if needs_fec {
+                    fec::reconstruct_blocks(shards, count, blocks).map_err(|_| ())?;
+                }
+                decode_from_shards(shards.get(..count).unwrap_or_default())
+            }
         })
     }
 
@@ -766,22 +913,57 @@ impl Reassembler {
         self.finished_through = self.finished_through.max(frame);
     }
 
-    fn complete(frame: u32, p: &Pending, body: FrameBody, now_us: u64) -> CompleteFrame {
-        CompleteFrame {
-            frame,
-            flags: p.flags,
-            body,
-            first_shard_us: p.first_seen_us,
-            last_shard_us: p.complete_us.unwrap_or(p.last_seen_us),
-            released_us: now_us,
+    #[allow(clippy::too_many_arguments)]
+    fn release_body(
+        &mut self,
+        frame: u32,
+        frame_flags: u8,
+        first_shard_us: u64,
+        last_shard_us: u64,
+        now_us: u64,
+        body: FrameBody,
+        out: &mut Vec<CompleteFrame>,
+    ) {
+        self.finished_through = self.finished_through.max(frame);
+        let tile = frame_flags & flags::TILE != 0;
+        let keyframe = !tile && (frame_flags & flags::KEYFRAME != 0 || body.ref_frame == REF_NONE);
+        let referenced = !tile && self.last_released != 0 && body.ref_frame == self.last_released;
+        let recovers = !tile
+            && frame_flags & flags::RECOVERY != 0
+            && self.released_recent.contains(&body.ref_frame);
+        if tile || keyframe || referenced || recovers {
+            self.last_released = frame;
+            if !tile {
+                if keyframe {
+                    self.released_recent.clear();
+                }
+                if self.released_recent.len() >= RECOVERY_WINDOW {
+                    self.released_recent.pop_front();
+                }
+                self.released_recent.push_back(frame);
+            }
+            self.need_recovery = false;
+            out.push(CompleteFrame {
+                frame,
+                flags: frame_flags,
+                body,
+                first_shard_us,
+                last_shard_us,
+                released_us: now_us,
+            });
+        } else {
+            self.losses.push(FrameLoss::BrokenReference { frame, ref_frame: body.ref_frame });
+            self.need_recovery = true;
         }
     }
 
     fn release_ready(&mut self, now_us: u64) -> Vec<CompleteFrame> {
         let mut out = Vec::new();
         while let Some(frame) = self.next_candidate() {
-            let older: Vec<u32> = self.pending.range(..frame).map(|(&f, _)| f).collect();
-            for f in older {
+            while let Some((&f, _)) = self.pending.first_key_value() {
+                if f >= frame {
+                    break;
+                }
                 self.take_pending(&f);
                 self.lose(f);
             }
@@ -791,35 +973,15 @@ impl Reassembler {
                 self.lose(frame);
                 continue;
             };
-            self.finished_through = self.finished_through.max(frame);
-            if p.flags & flags::TILE != 0 {
-                // A tile top-off (rd change C3) depends on no frame of this
-                // stream; its ref_frame names the surface stream's video frame.
-                self.last_released = frame;
-                self.need_recovery = false;
-                out.push(Self::complete(frame, &p, body, now_us));
-                continue;
-            }
-            let keyframe = p.flags & flags::KEYFRAME != 0 || body.ref_frame == REF_NONE;
-            let referenced = self.last_released != 0 && body.ref_frame == self.last_released;
-            let recovers =
-                p.flags & flags::RECOVERY != 0 && self.released_recent.contains(&body.ref_frame);
-            if keyframe || referenced || recovers {
-                self.last_released = frame;
-                if keyframe {
-                    // An IDR flushes every reference before it.
-                    self.released_recent.clear();
-                }
-                if self.released_recent.len() >= RECOVERY_WINDOW {
-                    self.released_recent.pop_front();
-                }
-                self.released_recent.push_back(frame);
-                self.need_recovery = false;
-                out.push(Self::complete(frame, &p, body, now_us));
-            } else {
-                self.losses.push(FrameLoss::BrokenReference { frame, ref_frame: body.ref_frame });
-                self.need_recovery = true;
-            }
+            self.release_body(
+                frame,
+                p.flags,
+                p.first_seen_us,
+                p.complete_us.unwrap_or(p.last_seen_us),
+                now_us,
+                body,
+                &mut out,
+            );
         }
         out
     }

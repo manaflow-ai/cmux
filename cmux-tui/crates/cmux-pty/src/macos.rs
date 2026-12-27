@@ -769,21 +769,13 @@ mod linux_tests {
     fn oversized_descriptor_limit_fails_without_scanning_when_fast_paths_are_unavailable() {
         const CHILD_ENV: &str = "CMUX_PTY_HIGH_FD_FALLBACK_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            crate::one_test::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
                 .arg(
                     "macos::linux_tests::oversized_descriptor_limit_fails_without_scanning_when_fast_paths_are_unavailable",
                 )
                 .arg("--exact")
                 .arg("--nocapture")
-                .env(CHILD_ENV, "1")
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "PTY fallback scanned an oversized descriptor table:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+                .env(CHILD_ENV, "1"));
             return;
         }
 
@@ -803,21 +795,13 @@ mod linux_tests {
     fn close_range_fallback_enumerates_the_child_descriptor_table() {
         const CHILD_ENV: &str = "CMUX_PTY_CHILD_FD_TABLE_SECCOMP_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            crate::one_test::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
                 .arg(
                     "macos::linux_tests::close_range_fallback_enumerates_the_child_descriptor_table",
                 )
                 .arg("--exact")
                 .arg("--nocapture")
-                .env(CHILD_ENV, "1")
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "PTY fallback inspected the parent's descriptor table:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+                .env(CHILD_ENV, "1"));
             return;
         }
 

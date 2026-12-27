@@ -1,4 +1,3 @@
-public import CmuxNextPages
 public import CmuxNextSettings
 
 /// Settings > Mobile's "Allow Everything Your iPhone Needs": the host lists' `phone_access` card
@@ -19,7 +18,7 @@ public final class PhoneAccessPageRoute: PageProvider {
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard op == Self.grantOp else { throw PageError.unknownOp(op) }
-        guard context.page == PageDescriptor.settings.id, context.userGesture else {
+        guard context.page == "cmux.settings", context.userGesture else {
             throw PageError(code: "cmux.settings.user_only", message: "only you can allow access on this Mac")
         }
         guard let name = params["kind"]?.stringValue, await grant(name) else {

@@ -148,6 +148,8 @@ public nonisolated struct DocumentTitleRule {
     /// A Markdown document's own title: a front-matter `title:`, else its first heading when that is
     /// an H1 (ATX `# T` or setext `T` over `===`). Nil when the first heading is a lower level or
     /// there is none. Fenced code and HTML comments are skipped.
+    private nonisolated static let frontMatterTitleTrimSet = CharacterSet(charactersIn: " \t\"'")
+
     public static func heading(in text: String) -> String? {
         var lines = text.prefix(headLimit).split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.hasSuffix("\r") ? $0.dropLast() : $0 }
@@ -158,7 +160,7 @@ public nonisolated struct DocumentTitleRule {
            let close = lines.prefix(41).dropFirst().firstIndex(where: { ["---", "..."].contains($0.trimmingCharacters(in: .whitespaces)) }) {
             index = close + 1
             if let line = lines[1..<close].first(where: { $0.hasPrefix("title:") }) {
-                let value = clean(String(line.dropFirst(6)).trimmingCharacters(in: CharacterSet(charactersIn: " \t\"'")))
+                let value = clean(String(line.dropFirst(6)).trimmingCharacters(in: Self.frontMatterTitleTrimSet))
                 if !value.isEmpty { return value }
             }
         }

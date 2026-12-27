@@ -4,6 +4,7 @@ import CmuxNextAgentPane
 import CmuxNextDesign
 import CmuxNextPages
 @testable import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 @testable import CmuxNextApp
@@ -32,7 +33,7 @@ import Testing
         func click(_ pid: Int64) throws -> NSEvent {
             second += 1
             let cgEvent = try #require(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
-                                               mouseCursorPosition: .zero, mouseButton: .left))
+                                               mouseCursorPosition: .zero, mouseButton: .left)?.withoutHeldKeys())
             cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: pid)
             cgEvent.setIntegerValueField(.eventSourceStateID, value: Int64(CGEventSourceStateID.hidSystemState.rawValue))
             cgEvent.timestamp = second * 1_000_000_000

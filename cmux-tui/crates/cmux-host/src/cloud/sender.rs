@@ -235,6 +235,8 @@ pub struct Reporter {
     activity: Activity,
     /// The updater's block (`updater/look.rs`), when this machine's updater checked.
     updater: Option<Value>,
+    /// How the machine's agent turns ended ([`Reporter::set_turn_ends`]).
+    turn_ends: Vec<Value>,
     /// The last finished wake's timing block (`wake_echo.rs`) until a report carrying it is
     /// accepted.
     wake: Option<Value>,
@@ -262,6 +264,7 @@ impl Reporter {
             daemon,
             activity: Activity::default(),
             updater: None,
+            turn_ends: Vec::new(),
             wake: None,
             wake_in_flight: None,
             state: MachineState::Running,
@@ -340,6 +343,12 @@ impl Reporter {
     ) -> Option<OpRequest> {
         self.updater = updater;
         if report { self.trigger("updater", now) } else { None }
+    }
+
+    /// How the machine's agent turns ended (acpmux `hub/turn_ends.rs`), one block per acpmux
+    /// daemon: the next report carries them, and none is due for them.
+    pub fn set_turn_ends(&mut self, blocks: Vec<Value>) {
+        self.turn_ends = blocks;
     }
 
     /// A wake's timing finished: the next report carries its block, and one is due.
@@ -492,6 +501,9 @@ impl Reporter {
         });
         if let (Some(updater), Some(map)) = (&self.updater, params.as_object_mut()) {
             map.insert("updater".to_owned(), updater.clone());
+        }
+        if let (false, Some(map)) = (self.turn_ends.is_empty(), params.as_object_mut()) {
+            map.insert("turn_ends".to_owned(), json!(self.turn_ends));
         }
         if let (Some(wake), Some(map)) = (&self.wake, params.as_object_mut()) {
             map.insert("wake".to_owned(), wake.clone());

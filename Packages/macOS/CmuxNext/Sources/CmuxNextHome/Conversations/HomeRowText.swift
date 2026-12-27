@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import MessagesLabHome
 import CmuxHomeCore
 public import Foundation
@@ -100,11 +101,12 @@ extension InboxRow {
             return HomeRowPreview(text: preview.replacingOccurrences(of: "\n", with: " "), isReply: false)
         }
         // An agent's Markdown shows as the transcript shows it: no markers.
-        let text = HomeMarkdownPreview(preview, author: last.author, in: summary).text.replacingOccurrences(of: "\n", with: " ")
+        let previewStrings = MessagesLabHomeView.packageStrings.inAppLanguage
+        let text = HomeMarkdownPreview(preview, author: last.author, in: summary, strings: previewStrings).text.replacingOccurrences(of: "\n", with: " ")
         if let reaction = last.reactions.last {
             let who = reaction.author == me ? HomeConversationStrings.you
                 : (summary.participants.first { $0.id == reaction.author }?.displayName ?? "")
-            let quoted = HomeMarkdownPreview(last.plainText, author: last.author, in: summary).text.replacingOccurrences(of: "\n", with: " ")
+            let quoted = HomeMarkdownPreview(last.plainText, author: last.author, in: summary, strings: previewStrings).text.replacingOccurrences(of: "\n", with: " ")
             return HomeRowPreview(text: HomeConversationStrings.reaction(reaction.kind, by: who, to: quoted), isReply: false)
         }
         return HomeRowPreview(text: text, isReply: last.replyTo != nil)

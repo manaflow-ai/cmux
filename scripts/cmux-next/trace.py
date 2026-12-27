@@ -86,7 +86,84 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_launch import LaunchError  # noqa: E402  (a failed launch is a SystemExit subclass: a stage error, not a signal)
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 SUBSYSTEM = "com.cmuxterm.app.next"
+
+
+def _linux_pid_ppid_command(proc="/proc"):
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    rows = []
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            pdir = entry.path
+            try:
+                with open(os.path.join(pdir, "stat"), "rb") as fh:
+                    raw_stat = fh.read(512)
+            except OSError:
+                continue
+            lparen = raw_stat.find(b"(")
+            rparen = raw_stat.rfind(b")")
+            if lparen < 0 or rparen < 0:
+                continue
+            parts = raw_stat[rparen + 1:].split()
+            if len(parts) < 2:
+                continue
+            try:
+                ppid = int(parts[1])
+            except ValueError:
+                continue
+            cmd = ""
+            try:
+                with open(os.path.join(pdir, "cmdline"), "rb") as fh:
+                    raw_cmd = fh.read()
+                if raw_cmd:
+                    cmd = raw_cmd.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "surrogateescape").strip()
+            except OSError:
+                pass
+            if not cmd:
+                comm = raw_stat[lparen + 1:rparen].decode("utf-8", "surrogateescape")
+                cmd = f"[{comm}]" if comm else ""
+            if cmd:
+                rows.append((int(name), ppid, cmd))
+    return rows
+
+
+def _linux_pgid_live_members(target_pgid, proc="/proc"):
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return None
+    found = []
+    with entries as it:
+        for entry in it:
+            name = entry.name
+            if not name.isdigit():
+                continue
+            try:
+                with open(os.path.join(entry.path, "stat"), "rb") as fh:
+                    raw = fh.read(512)
+            except OSError:
+                continue
+            rparen = raw.rfind(b")")
+            if rparen < 0:
+                continue
+            parts = raw[rparen + 1:].split()
+            if len(parts) < 3:
+                continue
+            if parts[0].startswith(b"Z"):
+                continue
+            try:
+                if int(parts[2]) == target_pgid:
+                    found.append(int(name))
+            except ValueError:
+                continue
+    return found
 # Tracks that are not OS threads (signpost lanes, daemon spans, stalls, syscalls, driver) get ids from here up
 # (SyntheticTracks). Perfetto's JSON importer reads pid and tid as uint32 and puts an event whose id does not fit
 # on the pid's own track, where slices of different tracks overlap without nesting and are dropped; under 2^31
@@ -416,7 +493,16 @@ def role_from_name(name):
 
 def ps_snapshot(bundle):
     """{pid: {role, command, ppid}} of the bundle's processes and WindowServer."""
-    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True).stdout
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        rows = _linux_pid_ppid_command()
+        if rows is not None:
+            found = {}
+            for pid, ppid, cmd in rows:
+                role = role_of(cmd, bundle)
+                if role:
+                    found[pid] = {"role": role, "command": cmd[:400], "ppid": ppid}
+            return found
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     found = {}
     for line in out.splitlines():
         parts = line.strip().split(None, 2)
@@ -977,6 +1063,10 @@ class WrappedCommand:
         """PIDs in the command's process group that still run, its leader included while it runs."""
         if self.proc is None:
             return []
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            found = _linux_pgid_live_members(self.proc.pid)
+            if found is not None:
+                return found
         out = subprocess.run(["ps", "-axo", "pid=,pgid=,stat="], capture_output=True, text=True, timeout=PS_S).stdout
         found = []
         for line in out.splitlines():

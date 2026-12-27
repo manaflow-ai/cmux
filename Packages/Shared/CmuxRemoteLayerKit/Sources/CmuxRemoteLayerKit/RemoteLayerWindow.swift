@@ -20,6 +20,20 @@ public final class RemoteLayerApplication: NSApplication {
         return panes.first { $0.hostFocused } ?? panes.first
     }
 
+    /// The element with the keyboard, for an assistive app. AppKit asks a window of its own that is key, and tells a
+    /// field it is focused only if this names it. With cmux in the background there is no such window, and a field the
+    /// app had just focused read as not focused, where the same app in a window of its own says it is.
+    public override var accessibilityFocusedUIElement: Any? {
+        // main-proof: checked first
+        guard Thread.isMainThread, let pane = MainActor.assumeIsolated({ focusedPane }) else { return super.accessibilityFocusedUIElement }
+        return pane.accessibilityFocusedUIElement
+    }
+
+    /// The pane window with cmux's keyboard, unless a window of the helper's own (a panel) is key.
+    private var focusedPane: NSWindow? {
+        super.keyWindow == nil ? windows.first { ($0 as? RemoteLayerWindow)?.hostFocused == true } : nil
+    }
+
     /// Makes `app` the SDK's application when something made a plain `NSApplication` before the helper: an
     /// `NSHostingView` or a window made before ``RemoteLayerHelper/init(name:view:)`` makes one, and the helper then
     /// drew as an inactive app (gray selections, no caret blink, first clicks only activating) with nothing sent to no
@@ -53,6 +67,13 @@ final class RemoteLayerWindow: NSWindow {
     var hostActive = false
     /// The pane has cmux's keyboard.
     var hostFocused = false
+    /// The window server's number of cmux's window, while the helper's elements stand in it.
+    var hostWindowNumber: Int?
+
+    /// The window an assistive app is told an element here is in, by number. AppKit asks this private method of
+    /// `NSWindow` for it. With this window's own, a computer-use tool that works in cmux's window took the helper's
+    /// elements for another window's, and pressed a tab of cmux in place of a checkbox (Peekaboo 4.11.0, 2026-12-22).
+    @objc(accessibilityWindowNumber) func numberForAssistiveApps() -> Int { hostWindowNumber ?? windowNumber }
 
     override var isKeyWindow: Bool { hostFocused && hostActive }
     override var isMainWindow: Bool { hostActive }
@@ -88,6 +109,13 @@ final class RemoteLayerWindow: NSWindow {
         level = .normal
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenNone]
         animationBehavior = .none
+        // The Tab order is worked out again when it is next used after views come and go, as in the window SwiftUI's
+        // hosting view gets as an app's content (and Interface Builder's default). Without it AppKit works out a new
+        // table row's part of the order at once, laying the row out first: an assistive app reading a list's rows
+        // makes a row for each one off screen, and the helper's elements read 1.6 times slower than in the app's
+        // own window (cua-driver's look 831 ms against 131 ms for cmux's copy, 2026-12-23). A helper that links its
+        // key views by hand sets this back to false from its view (PROTOCOL.md, "Keyboard and text input").
+        autorecalculatesKeyViewLoop = true
     }
 
     /// The window's Core Animation context id: the root layer of its tree is what cmux shows. 0 before the window has

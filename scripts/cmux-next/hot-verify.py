@@ -1251,8 +1251,11 @@ class Side:
             pid = int((app.parent / "pid").read_text().strip())
         except (OSError, ValueError, LookError):
             return None
-        done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
-        exe = done.stdout.strip()
+        if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            exe = _linux_pid_comm(pid)
+        else:
+            done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
+            exe = done.stdout.strip()
         return pid if exe.startswith(f"{app}/Contents/MacOS/") else None
 
     def env(self) -> dict:
@@ -1377,6 +1380,30 @@ def kept_dev_server(state: dict, tree: Path | None, head: str | None = None) -> 
     return port if dev_server_answers(port) else None
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _linux_pid_comm(pid: int, proc: str = "/proc") -> str:
+    try:
+        return os.readlink(f"{proc}/{pid}/exe").removesuffix(" (deleted)")
+    except OSError:
+        pass
+    try:
+        with open(f"{proc}/{pid}/comm", "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def _linux_pid_command(pid: int, proc: str = "/proc") -> str:
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    return raw.rstrip(b"\x00").replace(b"\x00", b" ").decode("utf-8", "replace")
+
+
 def starting_dev_server(pid: int) -> bool:
     """PID is still the web-overlay.sh a run started, the leader of its own process group, so killing that group
     stops nothing else."""
@@ -1385,13 +1412,26 @@ def starting_dev_server(pid: int) -> bool:
             return False
     except OSError:
         return False
-    done = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        return "web-overlay.sh" in _linux_pid_command(pid)
+    done = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
     return "web-overlay.sh" in done.stdout
 
 
 def process_runs(pid: int, name: str) -> bool:
     """PID is still a process whose command is NAME (a recorded pid never names another program)."""
-    done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+    if sys.platform == "linux" and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        comm = _linux_pid_comm(pid)
+        if not comm:
+            return False
+        if Path(comm).name == name:
+            return True
+        try:
+            with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="replace") as fh:
+                return fh.read().strip() == name
+        except OSError:
+            return False
+    done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=10)
     return Path(done.stdout.strip()).name == name
 
 

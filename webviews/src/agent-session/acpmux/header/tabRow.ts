@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { viewStore } from "../paneViewStore";
 import { setPopupInsetTop } from "../../../ui/popupInset";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 
 /// The pane's tab row the chat header's tools may sit in (CmuxNextAgentPane AgentPaneTabRow; Leo
 /// 2026-10-14, "why is there even a top bar"). The App offers it with the `tabRow` event only while
@@ -218,11 +219,9 @@ export function useTabRowTools(
       reportedNeed.current = fit.need;
       report(fit.width, fit.need);
     };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (rowElement) observer.observe(rowElement);
+    const stopResize = observeElementsResize([element, rowElement], measure);
     measure();
-    stop.current = () => observer.disconnect();
+    stop.current = stopResize;
   }, [row, report, parked]);
   useEffect(() => {
     follow();

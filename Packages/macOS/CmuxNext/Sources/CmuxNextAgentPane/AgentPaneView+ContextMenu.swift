@@ -283,7 +283,7 @@ extension AgentPaneView {
 
     /// The page lit the opener of the menu `popupID` names (`messageMenu.ts`); it goes dark now.
     private func reportMessageMenuClosed(_ popupID: String?) {
-        guard let popupID, let data = try? JSONEncoder().encode(popupID) else { return }
+        guard let popupID, let data = try? JSONCoders.encode(popupID) else { return }
         let id = String(decoding: data, as: UTF8.self)
         evaluateScript("window.dispatchEvent(new CustomEvent('cmux-message-menu-closed', {detail: \(id)}))")
     }

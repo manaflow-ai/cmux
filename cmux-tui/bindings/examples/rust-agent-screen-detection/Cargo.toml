@@ -1,5 +1,6 @@
 [package]
 name = "cmux-agent-screen-detection"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
@@ -45,3 +46,7 @@ panic = "abort"
 # is unchanged.
 [profile.release.build-override]
 strip = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

@@ -1,6 +1,7 @@
 public import CmuxNextControl
 import CmuxNextDevices
 import CmuxNextSettings
+import CmuxNextCompat
 #if DEBUG
 import Foundation
 
@@ -199,7 +200,7 @@ extension MacScreenPages {
         guard let settings else { return ["error": "no Settings > Devices"] }
         do {
             let data = try JSONSerialization.data(withJSONObject: JSONValue.object(params).foundationObject)
-            let run = try JSONDecoder().decode(MacScreenDevicesSettings.Run.self, from: data)
+            let run = try JSONCoders.decode(MacScreenDevicesSettings.Run.self, from: data)
             return Self.json(await settings.run(run))
         } catch {
             return ["error": .string("\(error)")]
@@ -207,7 +208,7 @@ extension MacScreenPages {
     }
 
     static func json(_ value: some Encodable) -> JSONValue {
-        (try? JSONValue.parse(JSONEncoder().encode(value))) ?? .null
+        (try? JSONValue.parse(JSONCoders.encode(value))) ?? .null
     }
 
     private var hubState: JSONValue {

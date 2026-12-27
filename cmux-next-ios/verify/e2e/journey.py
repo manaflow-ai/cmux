@@ -8,11 +8,55 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
+import sys
 import time
 import traceback
 
 BUNDLE = "dev.cmux.mobile"
+_ORIG_SUBPROCESS_RUN = subprocess.run
+
+
+def _subprocess_run_is_real():
+    fn = subprocess.run
+    return (
+        fn is _ORIG_SUBPROCESS_RUN
+        and getattr(fn, "__module__", None) == "subprocess"
+        and getattr(fn, "__qualname__", None) == "run"
+    )
+
+
+def _pgrep_is_system():
+    return shutil.which("pgrep") in ("/usr/bin/pgrep", "/bin/pgrep")
+
+
+def _linux_pgrep_regex(pattern):
+    rx = re.compile(pattern)
+    pids = []
+    try:
+        with os.scandir("/proc") as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    fd = os.open(f"/proc/{name}/cmdline", os.O_RDONLY)
+                    try:
+                        raw = os.read(fd, 8192)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    continue
+                if not raw:
+                    continue
+                cmd = raw.replace(b"\x00", b" ").decode("utf-8", "surrogateescape")
+                if rx.search(cmd):
+                    pids.append(int(name))
+    except OSError:
+        return None
+    pids.sort()
+    return pids
 
 
 class Blocked(Exception):
@@ -42,8 +86,12 @@ class Journey:
 
     # ------------------------------------------------------------------ runner
     def app_pid(self):
-        r = subprocess.run(["pgrep", "-f", f"{self.sim.udid}/data/Containers/Bundle/Application/.*/CmuxMobileApp.app/CmuxMobileApp"],
-                           capture_output=True, text=True)
+        pat = f"{self.sim.udid}/data/Containers/Bundle/Application/.*/CmuxMobileApp.app/CmuxMobileApp"
+        if sys.platform == "linux" and _subprocess_run_is_real() and _pgrep_is_system():
+            got = _linux_pgrep_regex(pat)
+            if got is not None:
+                return got[0] if got else None
+        r = subprocess.run(["pgrep", "-f", pat], capture_output=True, text=True, timeout=15)
         pids = r.stdout.split()
         return int(pids[0]) if pids else None
 

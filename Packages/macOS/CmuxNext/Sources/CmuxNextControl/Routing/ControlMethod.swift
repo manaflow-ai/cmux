@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextSettings
 public import CmuxNextWakeups
 
@@ -174,29 +174,29 @@ public struct ControlCall: Sendable {
     public let startsTerminal: Bool
     /// Whether the request's work started (`not_run` vs `in_progress`).
     public let progress: ControlCallProgress
-    /// `MainThreadEngineStart.total` when the request started (nil in the
+    /// `MainThreadEngineStart.mark` when the request started (nil in the
     /// initializer: now): main-thread time in Chromium's start after it moves
     /// `deadline` out.
-    public let engineStartMark: Duration
+    public let engineStartMark: MainThreadEngineStart.Mark
     /// The method's owner on the app's main-thread board (``ControlMethod/owner``), set by the
     /// router; nil for a call built by hand (the work queue interns its method then).
     public internal(set) var owner: MainTaskOwner?
 
     public init(request: ControlRequest, snapshot: ControlSnapshot, connection: ControlConnectionID,
                 deadline: ContinuousClock.Instant, startsTerminal: Bool = false, progress: ControlCallProgress = ControlCallProgress(),
-                engineStartMark: Duration? = nil) {
+                engineStartMark: MainThreadEngineStart.Mark? = nil) {
         self.request = request
         self.snapshot = snapshot
         self.connection = connection
         self.deadline = deadline
         self.startsTerminal = startsTerminal
         self.progress = progress
-        self.engineStartMark = engineStartMark ?? MainThreadEngineStart.shared.total
+        self.engineStartMark = engineStartMark ?? MainThreadEngineStart.shared.mark
     }
 
     /// `deadline` moved out by the main-thread time in Chromium's start so far.
     public var movedDeadline: ContinuousClock.Instant {
-        MainThreadEngineStart.shared.movedDeadline(deadline, countingFrom: engineStartMark)
+        engineStartMark.movedDeadline(deadline)
     }
 
     public var method: String { request.method }

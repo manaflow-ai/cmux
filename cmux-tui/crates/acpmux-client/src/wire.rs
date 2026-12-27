@@ -9,6 +9,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::fmt;
 use std::mem::size_of;
 
+#[path = "wire_chat_op.rs"]
+mod chat_op;
+pub(crate) use chat_op::ReadChatOp;
+
 pub use acpmux_list_types::folders::FolderRow;
 pub use acpmux_list_types::{ListFilter, OriginState};
 
@@ -883,69 +887,6 @@ pub enum ChatOp {
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
-}
-
-// Read from the JSON map directly, as `DeltaOp` is: an internally tagged enum buffers its
-// fields, which a `RawJson` cannot come through.
-impl<'de> Deserialize<'de> for ChatOp {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Known::<ChatOp>::deserialize(deserializer)?
-            .into_op::<D::Error>(&["row", "text", "patch", "queue", "presence"])
-    }
-}
-
-impl<'de> Deserialize<'de> for Known<ChatOp> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        type Op = ChatOp;
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Fields {
-            op: String,
-            seq: Option<u64>,
-            row: Option<RawJson>,
-            body_len: Option<u64>,
-            row_id: Option<u64>,
-            text: Option<RawJson>,
-            entry: Option<QueueItem>,
-            removed: Option<String>,
-            count: Option<u32>,
-            head: Option<QueueHead>,
-            participants: Option<Vec<PresencePerson>>,
-            trimmed: Option<usize>,
-        }
-        let fields = Fields::deserialize(deserializer)?;
-        let seq = fields.seq;
-        Ok(Known(match fields.op.as_str() {
-            "row" => Ok(Op::Row {
-                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
-                row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
-                body_len: fields.body_len,
-            }),
-            "text" => Ok(Op::Text {
-                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
-                row_id: fields.row_id.ok_or_else(|| D::Error::missing_field("rowId"))?,
-                text: fields.text.ok_or_else(|| D::Error::missing_field("text"))?,
-            }),
-            "patch" => Ok(Op::Patch {
-                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
-                row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
-            }),
-            "queue" => Ok(Op::Queue {
-                seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
-                entry: fields.entry,
-                removed: fields.removed,
-                count: fields.count.ok_or_else(|| D::Error::missing_field("count"))?,
-                head: fields.head,
-            }),
-            "presence" => Ok(Op::Presence {
-                participants: fields
-                    .participants
-                    .ok_or_else(|| D::Error::missing_field("participants"))?,
-                trimmed: fields.trimmed.unwrap_or_default(),
-            }),
-            _ => Err(fields.op),
-        }))
-    }
 }
 
 /// A chat's delta frame: `{sid, replay?, ops}`. A resume's frames set `replay`; its last, the

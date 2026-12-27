@@ -478,3 +478,14 @@ fn every_line_promises_turn_end() {
     assert_eq!(t.line(2, false, 1_000).unwrap()["acp_activity"]["turn_end"], 1);
     assert_eq!(t.line(0, false, 2_000).unwrap()["acp_activity"]["turn_end"], 1);
 }
+
+/// How the turns ended rides along with a line and makes none of its own.
+#[test]
+fn turn_ends_go_with_the_next_line() {
+    let mut t = Tracker::default();
+    assert!(t.line(0, true, 0).unwrap()["acp_activity"].get("turn_ends").is_none());
+    let block = json!({"build": "0123456789ab", "since": 1, "kinds": {}});
+    t.turn_ends(Some(block.clone()));
+    assert!(t.line(0, false, 0).is_none());
+    assert_eq!(t.line(0, true, 0).unwrap()["acp_activity"]["turn_ends"], block);
+}

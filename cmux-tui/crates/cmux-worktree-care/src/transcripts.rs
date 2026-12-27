@@ -2,6 +2,9 @@
 //! unique data, so one goes only when all of these hold, each checked again
 //! right before:
 //!
+//! - the person turned it on (`worktrees.cleanOldTranscripts`, off by default,
+//!   or `care.families.<name>: true`); otherwise the family is switched off and
+//!   its folder is not even read;
 //! - it is older than the family's age ([`DEFAULT_DAYS`], or
 //!   `CMUX_CARE_TRANSCRIPT_DAYS`), the same at every disk pressure;
 //! - no running session is its owner (the Claude Code registry names the
@@ -28,6 +31,9 @@ use crate::store::Store;
 
 /// The default age, in days, past which a transcript may go.
 pub const DEFAULT_DAYS: u64 = 90;
+/// The transcript families. They lie in other programs' folders and hold the
+/// person's own chats, so a caller leaves them off unless the person asked.
+pub const FAMILIES: [&str; 2] = ["claude-transcripts", "codex-transcripts"];
 /// How deep below the root transcripts lie (codex: `YYYY/MM/DD/file`; claude:
 /// `project/session/subagents/file`).
 const DEPTH: usize = 5;

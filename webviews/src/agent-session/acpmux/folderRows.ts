@@ -7,12 +7,37 @@ export type RowBlock = { key: string; rows: string[]; ids: string[] };
 
 /// The rows the menu showed at its first paint with rows: each folder's place, the rows themselves, and the folded or
 /// opened repositories they were drawn with.
-export type ShownRows = { places: ReadonlyMap<string, number>; rows: ReadonlySet<string>; folds: unknown };
+export type ShownRows = {
+  places: ReadonlyMap<string, number>;
+  rows: ReadonlySet<string>;
+  folds: unknown;
+  /** Exact blocks array this snapshot was captured from when all block ids and rows were disjoint. */
+  source?: readonly RowBlock[];
+  /** Flattened rows of `source`, returned directly when `keptRows` receives the same `source`. */
+  ordered?: string[];
+};
 
 export function shownRows(blocks: readonly RowBlock[], folds: unknown): ShownRows {
   const places = new Map<string, number>();
-  blocks.forEach((block, at) => block.ids.forEach((id) => places.has(id) || places.set(id, at)));
-  return { places, rows: new Set(blocks.flatMap((block) => block.rows)), folds };
+  const rows = new Set<string>();
+  const ordered: string[] = [];
+  let disjoint = true;
+  for (let at = 0; at < blocks.length; at += 1) {
+    const block = blocks[at]!;
+    if (block.ids.length === 0) disjoint = false;
+    for (let i = 0; i < block.ids.length; i += 1) {
+      const id = block.ids[i]!;
+      if (places.has(id)) disjoint = false;
+      else places.set(id, at);
+    }
+    for (let i = 0; i < block.rows.length; i += 1) {
+      const row = block.rows[i]!;
+      if (rows.has(row)) disjoint = false;
+      else rows.add(row);
+      ordered.push(row);
+    }
+  }
+  return disjoint ? { places, rows, folds, source: blocks, ordered } : { places, rows, folds };
 }
 
 /// The list as `kept` showed it, while the menu stays open with nothing typed (cmux#53226: rows moved under the
@@ -23,6 +48,7 @@ export function shownRows(blocks: readonly RowBlock[], folds: unknown): ShownRow
 /// one (the repository's row is the main checkout's, cmux#53226); its other rows keep their shown order. A block that arrives later waits for the next
 /// open, except the current folder's (listed after the kept ones); a block that went away leaves.
 export function keptRows(kept: ShownRows, blocks: readonly RowBlock[], current: string | undefined): string[] {
+  if (kept.source === blocks && kept.ordered) return kept.ordered;
   const placed: { at: number; rows: string[] }[] = [];
   const late: string[] = [];
   const keptOrder = new Map([...kept.rows].map((row, index) => [row, index]));

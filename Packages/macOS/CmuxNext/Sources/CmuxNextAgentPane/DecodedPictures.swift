@@ -66,12 +66,14 @@ nonisolated struct DecodedPictures {
     /// `image` as a bitmap of its own. An image an encoded file backs (ImageIO's: it says what it was read from)
     /// decodes where it is first drawn, which for a layer's contents is the main thread; it is drawn here instead,
     /// once. A bitmap already is returned as it is. Any thread: not the main one for a page's worth of pixels.
+    private nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     static func bitmap(of image: CGImage) -> CGImage {
         guard image.utType != nil, image.width > 0, image.height > 0 else { return image }
         let alpha: CGImageAlphaInfo = image.keepsClearPixels ? .premultipliedLast : .noneSkipLast
         // In the picture's own colors when a bitmap can hold them: the live page that replaces it must not shift.
         let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
-            ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            ?? Self.sRGBColorSpace
         guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: space, bitmapInfo: alpha.rawValue) else { return image }
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)

@@ -766,14 +766,26 @@ def swift_files(root: Path, explicit: list[str]) -> list[tuple[Path, str]]:
         scan_dir = root / scan_root
         if not scan_dir.is_dir():
             continue
-        for dirpath, dirnames, filenames in os.walk(scan_dir):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                if not name.endswith(".swift"):
-                    continue
-                abs_path = Path(dirpath) / name
-                rel = abs_path.relative_to(root).as_posix()
-                out.append((abs_path, rel))
+        scan_clean = str(scan_root).rstrip("/")
+        init_prefix = "" if not scan_clean or scan_clean == "." else f"{scan_clean}/"
+        stack = [(os.fspath(scan_dir), init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS:
+                                    stack.append((entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if name.endswith(".swift"):
+                            out.append((Path(entry.path), f"{rel_prefix}{name}"))
+            except OSError:
+                pass
     return sorted(out, key=lambda pair: pair[1])
 
 

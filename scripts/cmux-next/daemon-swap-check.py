@@ -353,7 +353,13 @@ def stop(proc: subprocess.Popen) -> float:
 
 
 def digest(binary: Path) -> str:
-    return hashlib.sha256(binary.read_bytes()).hexdigest()
+    with open(binary, "rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+        return h.hexdigest()
 
 
 def version(binary: Path) -> str:
@@ -603,10 +609,33 @@ class Daemon:
             kill_owned(hosts)
 
 
+def _scandir_matching(root: Path, *, suffix: str = "", exact: str = "") -> list[Path]:
+    out: list[Path] = []
+    if not root.is_dir():
+        return out
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif (exact and name == exact) or (suffix and name.endswith(suffix)):
+                            out.append(Path(entry.path))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return out
+
+
 def host_pids(state: Path) -> dict[str, int]:
     """terminal id -> host pid, from the host records under the state dir."""
     found: dict[str, int] = {}
-    for path in state.rglob("*.json"):
+    for path in _scandir_matching(state, suffix=".json"):
         try:
             record = json.loads(path.read_text())
         except (OSError, ValueError):
@@ -618,7 +647,7 @@ def host_pids(state: Path) -> dict[str, int]:
 
 
 def claim_hosts(state: Path, owned: Owned) -> None:
-    for path in state.rglob("*.json"):
+    for path in _scandir_matching(state, suffix=".json"):
         try:
             record = json.loads(path.read_text())
             if isinstance(record, dict) and "host_pid" in record:
@@ -812,7 +841,7 @@ def shutdown_laps(root: Path, signal_wall: float, exit_wall: float) -> dict:
 
 def startup_laps(root: Path, pid: int | None) -> dict:
     """The daemon's own `startup-timings.jsonl` line for PID: its steps to the first answer."""
-    for path in root.rglob("startup-timings.jsonl"):
+    for path in _scandir_matching(root, exact="startup-timings.jsonl"):
         for line in reversed(path.read_text().splitlines()):
             try:
                 row = json.loads(line)

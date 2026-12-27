@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// The `cmux.rd/1` control messages (JSON on the stream carrier's type-1
@@ -134,11 +135,11 @@ nonisolated extension RemoteRdControl: Codable {
 
     /// The JSON payload of a type-1 stream frame.
     public func json() throws -> Data {
-        try JSONEncoder().encode(self)
+        try JSONCoders.encode(self)
     }
 
     /// Parses a type-1 stream frame payload.
     public static func parse(_ json: Data) throws -> RemoteRdControl {
-        try JSONDecoder().decode(RemoteRdControl.self, from: json)
+        try JSONCoders.decode(RemoteRdControl.self, from: json)
     }
 }

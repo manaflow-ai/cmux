@@ -339,7 +339,16 @@ export function readOffsetIn(
   if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
 }
 
-const skipResizeAdjustmentDuringScroll = (): false => false;
+/// During active scroll, still compensate first-time measurements (`!itemSizeCache.has(key)`)
+/// of newly-mounted rows whose top sits above the viewport (`item.start < scrollOffset`) so
+/// estimate->actual height deltas on tool calls / thoughts never skip visible rows under the
+/// reader's trackpad. Already-measured rows re-measuring during scroll stay suppressed so live
+/// growth never fights an active scroll gesture.
+const adjustFirstMeasureDuringScroll = (
+  item: VirtualItem,
+  _delta: number,
+  instance: Virtualizer<HTMLDivElement, Element>,
+): boolean => !instance.itemSizeCache.has(item.key) && item.start < (instance.scrollOffset ?? 0);
 
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
@@ -359,6 +368,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const pointerHeldRef = useRef(false);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
   const offsetReadRef = useRef(false);
+  const batchReadOffsetRef = useRef(false);
   const visibleSizeChange = useRef(false);
   const lastHoldOffsetRef = useRef(0);
   const inCommitRef = useRef(false);
@@ -421,15 +431,29 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
     // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
     measureElement: (element, entry, instance) => {
-      if (entry && !offsetReadRef.current) {
-        offsetReadRef.current = true;
-        queueMicrotask(() => {
-          offsetReadRef.current = false;
-          visibleSizeChange.current = false;
-        });
-        if (scrollInputPendingRef.current || pointerHeldRef.current) {
-          scrollInputPendingRef.current = false;
-          readOffsetIn(instance, readOffsetRef.current);
+      if (entry) {
+        if (!offsetReadRef.current) {
+          offsetReadRef.current = true;
+          queueMicrotask(() => {
+            offsetReadRef.current = false;
+            batchReadOffsetRef.current = false;
+            visibleSizeChange.current = false;
+          });
+        }
+        if (!batchReadOffsetRef.current) {
+          let needsMomentumRead = false;
+          if (instance.isScrolling) {
+            const index = instance.indexFromElement(element);
+            needsMomentumRead =
+              index >= 0 &&
+              index < instance.options.count &&
+              !instance.itemSizeCache.has(instance.options.getItemKey(index));
+          }
+          if (scrollInputPendingRef.current || pointerHeldRef.current || needsMomentumRead) {
+            batchReadOffsetRef.current = true;
+            scrollInputPendingRef.current = false;
+            readOffsetIn(instance, readOffsetRef.current);
+          }
         }
       }
       const size = measureElement(element, entry, instance);
@@ -484,12 +508,10 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     observeElementOffset: (instance, cb) => {
       const reportOffset = (offset: number, scrolling: boolean) => {
         const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
-        if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
+        if (adjustment === undefined || adjustment === adjustFirstMeasureDuringScroll) {
           // A growing row must not compete with a wheel gesture. At rest, let TanStack
           // decide which rows are above the viewport and need to move the scroll position.
-          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling
-            ? skipResizeAdjustmentDuringScroll
-            : undefined;
+          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling ? adjustFirstMeasureDuringScroll : undefined;
         }
         cb(offset, scrolling);
       };
@@ -577,7 +599,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
           win?.removeEventListener("lostpointercapture", onPointerEnd);
           win?.removeEventListener("blur", onPointerEnd);
         }
-        if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
+        if (instance.shouldAdjustScrollPositionOnItemSizeChange === adjustFirstMeasureDuringScroll) {
           instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
         }
         cleanup?.();

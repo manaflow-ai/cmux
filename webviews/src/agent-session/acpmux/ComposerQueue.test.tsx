@@ -1928,3 +1928,98 @@ test("transcript-rendered Stop & send omits the clashing steer arrow and uses un
     target.remove();
   }
 });
+
+test("failed saves reopen clean display text without duplicating annotations, while refused saves preserve annotations and skill identity for Composer.restore", async () => {
+  const { withAnnotations, parseAnnotatedPrompt } = await import("./annotations/annotationModel");
+  // Include both a slash command and a Codex skill sharing the name `commit` so skill identity matters.
+  const commands = [
+    { name: "commit", description: "Slash command" },
+    { name: "$commit", description: "Commit changes" },
+  ];
+  const annotations = [
+    {
+      id: "ann-1",
+      text: "the retry path",
+      annotation: "keep display text clean",
+      source: { messageId: "m-1", startOffset: 0, endOffset: 14 },
+    },
+  ];
+  const wirePrompt = withAnnotations("/$commit fix the queue", annotations);
+  const annotatedQueue = [
+    { id: "p-ann", prompt: wirePrompt, preview: "fix the queue" },
+    { id: "p-other", prompt: "second prompt", preview: "second prompt" },
+  ];
+
+  // 1. Failed save (`native.not_connected`): editor reopens with clean display text (no raw JSON / `/$`),
+  //    and retrying Save sends a single annotations block (never duplicated) with `/$commit` restored.
+  const calls: { edit: QueueEdit; resolve(ok: boolean): void; reject(error: Error): void }[] = [];
+  const lost: [string, string][] = [];
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={annotatedQueue}
+        chat="c"
+        t={t}
+        commands={commands}
+        onChange={(_id, edit) => new Promise<boolean>((resolve, reject) => calls.push({ edit, resolve, reject }))}
+        onRemove={async () => true}
+        onLost={(text, id) => lost.push([id, text])}
+      />,
+    );
+  });
+
+  await startEdit(container, "p-ann");
+  const field = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-ann"] textarea')!;
+  expect(field.value).toBe("/commit fix the queue");
+  expect(field.value).not.toContain("<response-annotations>");
+  expect(field.value).not.toContain("/$commit");
+
+  await act(async () => {
+    field.value = "/commit fix the queue cleanly";
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    field.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.edit).toEqual({
+    op: "update",
+    text: withAnnotations("/$commit fix the queue cleanly", annotations),
+  });
+
+  // Fail before reaching acpmux -> editor reopens with clean text (NOT raw JSON or `/$commit`).
+  await act(async () => {
+    calls[0]!.reject(Object.assign(new Error("not connected"), { code: "native.not_connected" }));
+  });
+  await settle();
+  const reopened = container.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-ann"] textarea')!;
+  expect(reopened).not.toBeNull();
+  expect(reopened.value).toBe("/commit fix the queue cleanly");
+  expect(reopened.value).not.toContain("<response-annotations>");
+  expect(reopened.value).not.toContain("/$commit");
+
+  // Retry Save -> wire text has exactly ONE annotations block and matches the first save verbatim.
+  await act(async () => {
+    reopened.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  });
+  expect(calls).toHaveLength(2);
+  const retriedText = (calls[1]!.edit as { text: string }).text;
+  expect(retriedText).toBe(withAnnotations("/$commit fix the queue cleanly", annotations));
+  expect(retriedText.match(/<response-annotations>/g)?.length).toBe(1);
+  expect(parseAnnotatedPrompt(retriedText)?.request).toBe("/$commit fix the queue cleanly");
+
+  // 2. Refused save (`resolve(false)`, already started) hands the wire prompt to `onLost` so
+  //    `Composer.restore` rebuilds the annotation chip and preserves the `/$commit` skill choice
+  //    (instead of dropping annotations or turning the skill into the `/commit` command).
+  await act(async () => {
+    calls[1]!.resolve(false);
+  });
+  await settle();
+  expect(lost).toHaveLength(1);
+  expect(lost[0]![0]).toBe("p-ann");
+  expect(lost[0]![1]).toBe(retriedText);
+  expect(parseAnnotatedPrompt(lost[0]![1])?.request).toBe("/$commit fix the queue cleanly");
+  expect(parseAnnotatedPrompt(lost[0]![1])?.annotations).toHaveLength(1);
+});

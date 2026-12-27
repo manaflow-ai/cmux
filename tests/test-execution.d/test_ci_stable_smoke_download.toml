@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_ci_stable_smoke_download.py"
+lane = "linux-guard"

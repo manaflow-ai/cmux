@@ -319,7 +319,7 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
     private func encodeIfNewest(_ entries: [Entry], pendingTrust: [PendingTrust], generation: Int) -> Data? {
         guard written.withLock({ generation > $0 }), !unreadableBlocks() else { return nil }
         do {
-            return try Self.encoder.encode(Document(entries: entries, pendingTrust: pendingTrust))
+            return try JSONCoders.encodeISO8601(Document(entries: entries, pendingTrust: pendingTrust))
         } catch {
             Self.logger.error("agent pane prompt journal encode failed: \(String(describing: error), privacy: .public)")
             return nil
@@ -343,7 +343,7 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
             setAsideUnreadableFile()
             return
         }
-        guard let document = try? Self.decoder.decode(Document.self, from: data) else {
+        guard let document = try? JSONCoders.decodeISO8601(Document.self, from: data) else {
             setAsideUnreadableFile()
             Self.logger.error("agent pane prompt journal unreadable; set aside, starting empty")
             return
@@ -383,7 +383,7 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
             // An unreadable journal still in place is never written over (setAsideUnreadableFile).
             if unreadableBlocks() { return false }
             do {
-                let data = try Self.encoder.encode(Document(entries: entries, pendingTrust: pendingTrust))
+                let data = try JSONCoders.encodeISO8601(Document(entries: entries, pendingTrust: pendingTrust))
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: url, options: [.atomic])
                 last = generation
@@ -395,15 +395,4 @@ public nonisolated final class AgentPanePromptJournal: Sendable {
         }
     }
 
-    private static var encoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        return encoder
-    }
-
-    private static var decoder: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return decoder
-    }
 }

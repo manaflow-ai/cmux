@@ -487,9 +487,13 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const nextMaxH = Math.max(146, Math.min(252, Math.floor(available - POPOVER_CHROME_HEIGHT)));
     setScrollMaxH((prev) => (prev === nextMaxH ? prev : nextMaxH));
 
-    // Apply exact card width before measuring offsetTop so wrapped content never skews Y lock.
+    // Apply exact card width before measuring offsetTop so wrapped content never skews Y lock,
+    // skipping redundant writes on scroll so offsetTop/offsetHeight do not force a layout.
     if (cardRect.width > 0) {
-      pop.style.width = `${cardRect.width}px`;
+      const nextWidth = `${cardRect.width}px`;
+      if (pop.style.width !== nextWidth) {
+        pop.style.width = nextWidth;
+      }
     }
     const lessTop = offsetTopWithin(less, pop);
     const lessHeight = less.offsetHeight || trigRect.height;
@@ -543,10 +547,18 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   useEffect(() => {
     if (!open) return;
     const scroller = wrapRef.current?.closest(".content") as HTMLElement | null;
-    const onTrack = () => measureAndLock("track");
+    let frame = 0;
+    const onTrack = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        measureAndLock("track");
+      });
+    };
     scroller?.addEventListener("scroll", onTrack, { passive: true });
     window.addEventListener("resize", onTrack, { passive: true });
     return () => {
+      if (frame) window.cancelAnimationFrame(frame);
       scroller?.removeEventListener("scroll", onTrack);
       window.removeEventListener("resize", onTrack);
     };

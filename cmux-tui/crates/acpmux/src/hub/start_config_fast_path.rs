@@ -44,7 +44,7 @@ fn session_offers(meta: &SessionMeta, model: &str, level: &str) -> bool {
     meta.config_options
         .as_deref()
         .and_then(Value::as_array)
-        .and_then(|options| crate::model_catalog::option_efforts(options, meta.models.as_ref()))
+        .and_then(|options| crate::model_catalog::option_efforts(options, meta.models.as_deref()))
         .is_some_and(|(id, choices)| id == model && choices.iter().any(|e| e == level))
 }
 

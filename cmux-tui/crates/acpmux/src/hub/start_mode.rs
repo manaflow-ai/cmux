@@ -376,7 +376,7 @@ fn available(meta: &crate::store::SessionMeta) -> Vec<String> {
 
 /// The modes a session's harness offers: id and name.
 fn offered(meta: &crate::store::SessionMeta) -> Vec<(String, Option<String>)> {
-    meta.modes.as_ref().map(super::permission_modes::offered_from).unwrap_or_default()
+    meta.modes.as_deref().map(super::permission_modes::offered_from).unwrap_or_default()
 }
 
 /// The full-access mode among `available`, if the harness has one.
@@ -718,7 +718,7 @@ impl Hub {
             .iter()
             .map(|(id, ..)| serde_json::json!({"id": id}))
             .collect();
-        meta.modes = Some(serde_json::json!({ "availableModes": modes }));
+        meta.modes = Some(serde_json::json!({ "availableModes": modes }).into());
         self.start_mode_of(&meta).await
     }
 
@@ -749,7 +749,7 @@ impl Hub {
             .iter()
             .map(|(id, ..)| serde_json::json!({"id": id}))
             .collect();
-        meta.modes = Some(serde_json::json!({ "availableModes": modes }));
+        meta.modes = Some(serde_json::json!({ "availableModes": modes }).into());
         if self.wider_mode_policy(&meta, mode, false).await.is_some() {
             return None;
         }

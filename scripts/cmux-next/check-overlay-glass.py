@@ -720,15 +720,8 @@ def scan_popup_hosts(
         findings = []
         seen = set()
         base = os.path.join(root, SOURCES)
-        root_prefix = root.rstrip(os.sep) + os.sep
-        plen = len(root_prefix)
-        for directory, dirs, files in os.walk(base):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-            for name in sorted(files):
-                if not name.endswith(".swift"):
-                    continue
-                path = os.path.join(directory, name)
-                rel = path[plen:].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
+        for path, _, rel in _scandir_swift_sources(base, f"{SOURCES.rstrip('/')}/"):
+            if True:
                 raw = _raw_cache.get(path) if _raw_cache is not None else None
                 if raw is None:
                     with open(path, encoding="utf-8", errors="replace") as handle:
@@ -746,6 +739,39 @@ def scan_popup_hosts(
             f"{rel}:1: [popup-host] stale allowance: no popup host {host or '(top level)'} here; remove it"
         )
     return findings
+
+
+def _scandir_swift_sources(base: str, init_prefix: str) -> list[tuple[str, str, str]]:
+    if not os.path.isdir(base):
+        return []
+    work: list[tuple[str, str, str]] = []
+    stack = [(base, init_prefix)]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        subdirs: list[tuple[str, str]] = []
+        swifts: list[tuple[str, str, str]] = []
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in SKIP_DIRS:
+                                subdirs.append((entry.path, f"{rel_prefix}{name}/"))
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(".swift"):
+                        swifts.append((entry.path, name, f"{rel_prefix}{name}"))
+        except OSError:
+            continue
+        if swifts:
+            swifts.sort(key=lambda item: item[1])
+            work.extend(swifts)
+        if subdirs:
+            subdirs.sort(key=lambda item: item[1], reverse=True)
+            stack.extend(subdirs)
+    return work
 
 
 def _scan_overlay_chunk(
@@ -886,17 +912,7 @@ def scan(root: str) -> list[str]:
     popup_findings: list[str] = []
     popup_seen: set[tuple[str, str]] = set()
     base = os.path.join(root, SOURCES)
-    root_prefix = root.rstrip(os.sep) + os.sep
-    plen = len(root_prefix)
-    work: list[tuple[str, str, str]] = []
-    for directory, dirs, files in os.walk(base):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-        for name in sorted(files):
-            if not name.endswith(".swift"):
-                continue
-            path = os.path.join(directory, name)
-            rel = path[plen:].replace(os.sep, "/") if path.startswith(root_prefix) else os.path.relpath(path, root).replace(os.sep, "/")
-            work.append((path, name, rel))
+    work = _scandir_swift_sources(base, f"{SOURCES.rstrip('/')}/")
     workers = min(os.cpu_count() or 1, 8)
     if (
         len(work) >= 256

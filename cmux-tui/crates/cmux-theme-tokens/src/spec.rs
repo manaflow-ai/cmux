@@ -15,6 +15,7 @@
 //! `accent`) stay in `tokens.rs`. Another form fails loudly: read it, never
 //! guess.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use crate::Rgb;
@@ -61,6 +62,7 @@ pub(crate) struct Inputs {
 /// The parsed theme section.
 pub(crate) struct Spec {
     formulas: Vec<(String, Formula)>,
+    index: HashMap<String, usize>,
     pub minimum_text_contrast: f64,
     pub minimum_mark_contrast: f64,
 }
@@ -74,6 +76,7 @@ pub(crate) fn spec() -> &'static Spec {
     SPEC.get_or_init(|| {
         Spec::parse(&DESIGN_TOKENS.inflate()).unwrap_or(Spec {
             formulas: Vec::new(),
+            index: HashMap::new(),
             minimum_text_contrast: crate::MINIMUM_TEXT_CONTRAST,
             minimum_mark_contrast: crate::MINIMUM_MARK_CONTRAST,
         })
@@ -106,8 +109,13 @@ impl Spec {
                 formulas.push((token.clone(), formula));
             }
         }
+        let mut index = HashMap::with_capacity(formulas.len());
+        for (i, (name, _)) in formulas.iter().enumerate() {
+            index.entry(name.clone()).or_insert(i);
+        }
         Ok(Spec {
             formulas,
+            index,
             minimum_text_contrast: constant("minimumTextContrast")?,
             minimum_mark_contrast: constant("minimumMarkContrast")?,
         })
@@ -120,7 +128,8 @@ impl Spec {
     }
 
     fn eval(&self, token: &str, inputs: &Inputs, depth: usize) -> Rgb {
-        let Some(formula) = self.formulas.iter().find(|(name, _)| name == token).map(|(_, f)| f)
+        let Some(formula) =
+            self.index.get(token).and_then(|&i| self.formulas.get(i)).map(|(_, f)| f)
         else {
             return Rgb::default();
         };

@@ -13437,6 +13437,18 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
+			<string>The Keep Running switch shows how many chats your plan keeps running, the hours used, and what turning it on will do.</string>
+			<key>pfm_name</key>
+			<string>experiments.keepRunningCount</string>
+			<key>pfm_title</key>
+			<string>Keep Running Count</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
 			<string>Inbox shows your GitHub notifications</string>
 			<key>pfm_name</key>
 			<string>feed.github.enabled</string>

@@ -1884,9 +1884,31 @@ def build_digest(repo: Path, build: LocalBuild) -> str:
     digest = hashlib.sha256()
     for item in build.inputs:
         path = root / item
-        files = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path] * path.is_file()
-        for file in files:
-            digest.update(file.relative_to(root).as_posix().encode() + b"\0" + file.read_bytes() + b"\0")
+        if path.is_dir():
+            base_rel = path.relative_to(root).as_posix()
+            init_prefix = "" if base_rel == "." else f"{base_rel}/"
+            found: list[tuple[str, str]] = []
+            stack = [(os.fspath(path), init_prefix)]
+            while stack:
+                cur, prefix = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append((entry.path, f"{prefix}{entry.name}/"))
+                                elif entry.is_file(follow_symlinks=True):
+                                    found.append((f"{prefix}{entry.name}", entry.path))
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+            found.sort(key=lambda pair: pair[0].split("/"))
+            for rel, full_path in found:
+                with open(full_path, "rb") as fh:
+                    digest.update(rel.encode() + b"\0" + fh.read() + b"\0")
+        elif path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.hexdigest()
 
 

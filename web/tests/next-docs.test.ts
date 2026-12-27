@@ -125,7 +125,7 @@ describe("cmux-next docs", () => {
   test("the Cloud page's agent prompt is cmux setup's cloud_session prompt", () => {
     const generated = readFileSync(join(repo, "docs/chief-setup-prompts.md"), "utf8");
     const section = generated.split("\n## ").find((part) => part.startsWith("Work in cmux Cloud"));
-    const prompt = section?.match(/```text\n([^\n]+)\n```/)?.[1]?.replace("--agent AGENT", "--agent claude");
+    const prompt = section?.match(/```text\n([^\n]+)\n```/)?.[1];
     const blocks = nextDocPage("cloud")!.body.flatMap((block) => ("code" in block && block.lang === "text" ? [block.code] : []));
     expect(prompt).toBeDefined();
     expect(blocks).toEqual([prompt!]);
@@ -154,7 +154,7 @@ describe("cmux-next docs", () => {
     // llms.txt sent agents to cmux.com/docs/nightly/next/start.md, which 404s (the same zone as above), until 11-30.
     expect(llms).not.toContain("/docs/nightly/next");
     for (const page of nextDocPages) expect(llms).toContain(`/feat-cmux-next/docs/cmux-next/guide/${page.slug}.md`);
-    // An outside agent on Linux needs no Mac and no clone.
+    // An outside agent on Linux reads how the CLI installs there, and that it starts no Cloud chat yet.
     expect(JSON.stringify(body)).toContain("https://cmux.com/tui/install.sh");
   });
 
@@ -201,8 +201,8 @@ describe("cmux-next docs", () => {
       "cmux acp ls", "cmux acp new", "cmux acp send", "cmux acp wait", "cmux acp last", "cmux acp daemon",
       "cmux device list", "cmux device doctor", "cmux device revoke",
       // The Rust CLI's sign-in and chat commands, as cmux setup's cloud_chat prompt writes them
-      // (docs/chief-setup-prompts.md), and classic's machine verbs.
-      "cmux login", "cmux whoami", "cmux chat --on", "cmux vm pause",
+      // (docs/chief-setup-prompts.md).
+      "cmux login", "cmux whoami", "cmux chat --on", "cmux chat move",
     ]);
     const unknown: string[] = [];
     for (const page of nextDocPages) {

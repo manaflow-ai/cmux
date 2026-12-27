@@ -38,7 +38,9 @@ struct PictureInPictureSettingOffTests {
 
         func all(_ items: [NSMenuItem]) -> [NSMenuItem] { items.flatMap { [$0] + ($0.submenu.map { all($0.items) } ?? []) } }
         func tabRow() -> NSMenuItem? {
-            let menu = services.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: key), implied: .browserFocused)
+            // Named here: the short tab menu does not list it (#76346).
+            let menu = services.registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: key),
+                                                         entries: [.action(id)], implied: .browserFocused)
             return all(menu.items).first { ActionRegistry.menuRun(of: $0)?.id == id }
         }
         func cardRow() -> NSMenuItem? {

@@ -29,6 +29,8 @@ and git ls-remote (no network) and checks what it does to the run:
 
 from __future__ import annotations
 
+import math
+import multiprocessing
 import os
 import re
 import shutil
@@ -36,6 +38,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -563,12 +566,39 @@ def signal_case(signum: int, whole_group: bool, want_cancels: int, want_code: in
     return test
 
 
+_SCENARIOS: list[tuple[str, object]] = []
+
+
+def _available_cpus() -> int:
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                return max(1, math.ceil(quota / period))
+    except OSError:
+        pass
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            return max(1, len(os.sched_getaffinity(0)))
+    except OSError:
+        pass
+    return max(1, os.cpu_count() or 1)
+
+
+def _run_scenario_index(index: int) -> list[str]:
+    name, test = _SCENARIOS[index]
+    local_failures: list[str] = []
+    scenario(local_failures, name, test)
+    return local_failures
+
+
 def main() -> int:
     if not shutil.which("bash") or not shutil.which("git"):
         print("bash and git are required", file=sys.stderr)
         return 1
     failures: list[str] = []
-    for name, test in [
+    scenarios = [
         ("a dispatch that gets HTTP 5xx is tried again", dispatch_server_error_is_retried),
         ("three 5xx dispatches give up and say no run was created", dispatch_server_errors_give_up_and_say_no_run),
         ("a 5xx dispatch whose run GitHub did create is adopted, not dispatched twice",
@@ -611,8 +641,31 @@ def main() -> int:
          state_read_gh_cannot_answer_is_not_still_running),
         ("a state that stays unreadable ends the wait with exit 5, run untouched", unreadable_state_ends_the_wait_and_says_so),
         ("one failed state read waits again", one_failed_state_read_waits_again),
-    ]:
-        scenario(failures, name, test)
+    ]
+    workers = min(_available_cpus(), 8, len(scenarios))
+    if (
+        os.environ.get("TEST_VERIFY_CMUX_TUI_HOSTED_SERIAL") != "1"
+        and workers > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and hasattr(os, "fork")
+    ):
+        _SCENARIOS[:] = scenarios
+        ctx = multiprocessing.get_context("fork")
+        pool = ctx.Pool(processes=workers)
+        try:
+            for item_failures in pool.map(_run_scenario_index, range(len(scenarios))):
+                failures.extend(item_failures)
+        except BaseException:
+            pool.terminate()
+            pool.join()  # bounded: worker scenarios enforce subprocess timeouts
+            raise
+        else:
+            pool.close()
+            pool.join()  # bounded: worker scenarios already completed map()
+    else:
+        for name, test in scenarios:
+            scenario(failures, name, test)
     workflow_jobs_fail_fast(failures)
     fail_fast_filter_names_the_job(failures)
     if failures:

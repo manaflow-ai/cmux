@@ -58,6 +58,10 @@ fn run_within<T: Send + 'static>(
 
 pub const SETTING_CLEAN_BUILD_CACHES: &str = "worktrees.cleanBuildCaches";
 pub const SETTING_AUTO_CLEANUP: &str = "worktrees.autoCleanup";
+/// Whether old Claude and Codex transcripts are archived and removed: off unless `true`.
+pub const SETTING_CLEAN_OLD_TRANSCRIPTS: &str = "worktrees.cleanOldTranscripts";
+/// Whether unused Tart and Lume machines are archived and removed: off unless `true`.
+pub const SETTING_CLEAN_UNUSED_VMS: &str = "worktrees.cleanUnusedVMs";
 pub const FAMILY_SETTING_PREFIX: &str = "care.families.";
 
 /// Whether automatic passes are on: the setting, else on; an unreadable file turns them off.
@@ -87,20 +91,50 @@ pub fn clean_build_caches_enabled() -> bool {
     }
 }
 
-/// Families switched off with `care.families.<name>: false`.
-/// Read raw: the settings schema does not list them yet.
+/// The switch a family needs, for the families of a person's own data in other programs' folders.
+fn opt_in(family: &str) -> Option<&'static str> {
+    if cmux_worktree_care::transcripts::FAMILIES.contains(&family) {
+        Some(SETTING_CLEAN_OLD_TRANSCRIPTS)
+    } else if cmux_worktree_care::vm_images::MACHINES.contains(&family) {
+        Some(SETTING_CLEAN_UNUSED_VMS)
+    } else {
+        None
+    }
+}
+
+/// Families switched off: `care.families.<name>: false`, and the [`opt_in`] families unless the
+/// person turned them on. Read raw: the settings schema does not list these keys yet.
 pub fn families_off() -> Vec<String> {
-    let crate::user_settings::Settings::Parsed(doc) = crate::user_settings::read() else {
-        return Vec::new();
+    families_off_in(&crate::user_settings::read())
+}
+
+/// [`families_off`] for `settings`. Transcripts and virtual machines are the person's own data in
+/// other programs' folders, so with no settings file, an unreadable one, or neither key set, they
+/// are off:
+/// - `care.families.<name>` set by hand decides for that family, as it always did (`true` still
+///   does nothing where `worktrees.cleanBuildCaches` is off);
+/// - else the family's own switch ([`opt_in`]) must be `true`.
+pub(crate) fn families_off_in(settings: &crate::user_settings::Settings) -> Vec<String> {
+    let flag = |key: &str| match settings {
+        crate::user_settings::Settings::Parsed(doc) => {
+            crate::user_settings::value(doc, key).and_then(|v| v.as_bool())
+        }
+        _ => None,
     };
+    let caches = flag(SETTING_CLEAN_BUILD_CACHES) != Some(false);
     let mut names: Vec<&'static str> = vec![care::WORKTREES];
     names.extend(cmux_worktree_care::caches::family_names());
     names
         .into_iter()
         .filter(|name| {
-            crate::user_settings::value(&doc, &format!("{FAMILY_SETTING_PREFIX}{name}"))
-                .and_then(|v| v.as_bool())
-                == Some(false)
+            let own = flag(&format!("{FAMILY_SETTING_PREFIX}{name}"));
+            let Some(switch) = opt_in(name) else { return own == Some(false) };
+            let on = flag(switch) == Some(true);
+            match own {
+                Some(false) => true,
+                Some(true) => !(caches || on),
+                None => !on,
+            }
         })
         .map(String::from)
         .collect()

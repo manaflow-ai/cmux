@@ -140,6 +140,8 @@ struct LaunchShellTests {
             height: min(610, visible.height - 76).rounded()
         )
         try Self.saveLayoutCache(in: support, window: saved, on: screen)
+        // An earlier run's state: without it the plan is a first launch ever, which restores no frame.
+        try Data("{}\n".utf8).write(to: support.appending(path: "launch-times.jsonl"))
 
         let marks = LaunchShellMarks()
         // New build key ("new-build+2" != "old-build+1"), simulating a nightly update with no stage 0 window.

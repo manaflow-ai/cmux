@@ -619,7 +619,7 @@ impl Hub {
         };
         if let Some(mode) = &spawn_start_mode {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).modes =
-                Some(json!({ "currentModeId": mode }));
+                Some(json!({ "currentModeId": mode }).into());
         }
         let spawned = self
             .ensure_checked_child(

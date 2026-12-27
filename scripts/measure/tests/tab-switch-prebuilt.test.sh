@@ -183,14 +183,16 @@ if mode == 'two-apps': shutil.copytree(app, dest / 'second.app')
 PY_DITTO
 chmod +x "$tmp/bin/cmux-ci" "$tmp/bin/ditto"
 artifact_check() {
-  local mode="$1" want="$2" message="$3" expected_calls="$4" got rc
-  : > "$tmp/artifact-calls"
+  local mode="$1" want="$2" message="$3" expected_calls="$4" got rc case_tmp="$tmp/art-$1"
+  mkdir -p "$case_tmp"
+  cp -R "$repo" "$case_tmp/repo"
+  : > "$case_tmp/artifact-calls"
   set +e
   got="$(
     exec 2>&1
-    cd "$repo"
+    cd "$case_tmp/repo"
     export PATH="$tmp/bin:$PATH" ARTIFACT_CASE="$mode" ARTIFACT_SHA="$sha"
-    export ARTIFACT_CALLS="$tmp/artifact-calls" ARTIFACT_APP_FIXTURE="$app" ARTIFACT_TEST_ROOT="$tmp"
+    export ARTIFACT_CALLS="$case_tmp/artifact-calls" ARTIFACT_APP_FIXTURE="$app" ARTIFACT_TEST_ROOT="$case_tmp"
     source scripts/measure/tab-switch.sh
     # The real temporary directory is owned by this runner and its EXIT trap.
     mktemp() { command /usr/bin/mktemp -d "$ARTIFACT_TEST_ROOT/managed.XXXXXX"; }
@@ -203,23 +205,69 @@ artifact_check() {
   rc=$?
   set -e
   [[ "$rc" == "$want" && "$got" == *"$message"* ]] || { echo "FAIL artifact $mode: $rc: $got"; exit 1; }
-  [[ "$(tr '\n' ',' < "$tmp/artifact-calls")" == "$expected_calls" ]] || { echo "FAIL unexpected artifact calls: $mode"; exit 1; }
-  [[ -z "$(command /usr/bin/find "$tmp" -maxdepth 1 -name 'managed.*' -print)" ]] || { echo "FAIL owned temp leaked: $mode"; exit 1; }
+  [[ "$(tr '\n' ',' < "$case_tmp/artifact-calls")" == "$expected_calls" ]] || { echo "FAIL unexpected artifact calls: $mode"; exit 1; }
+  [[ -z "$(command /usr/bin/find "$case_tmp" -maxdepth 1 -name 'managed.*' -print)" ]] || { echo "FAIL owned temp leaked: $mode"; exit 1; }
   echo "ok   managed artifact $mode; owned temp cleaned"
 }
-artifact_check success 97 PAST_ARTIFACT_SELECTION status,artifact,
-for state in queued running failed cancelled wrong-job wrong-kind wrong-ref; do
-  artifact_check "$state" 3 'completed cmux build' status,
-done
-artifact_check no-artifact 3 'no SHA256 app artifact' status,
-artifact_check download-failed 3 'non-zero exit status 19' status,artifact,
-artifact_check wrong-digest 3 'does not match the build receipt' status,artifact,
-artifact_check extract-failed 3 'non-zero exit status 18' status,artifact,
-artifact_check no-app 3 'exactly one app bundle' status,artifact,
-artifact_check two-apps 3 'exactly one app bundle' status,artifact,
-artifact_check dirty 3 'clean full CMUXCommit' status,artifact,
-artifact_check wrong-app-head 3 'does not match build=' status,artifact,
-artifact_check nightly 3 'dedicated tagged DEV bundle' status,artifact,
+
+run_parallel_batch() { # runs queued commands in _pb_cmds (delimited via functions) bounded to 6 workers
+  local max_jobs=6
+  if [[ "${TAB_SWITCH_PREBUILT_SERIAL:-0}" == "1" ]]; then
+    max_jobs=1
+  fi
+  local pids=() outs=() idx=0 rc_all=0
+  for fn in "$@"; do
+    idx=$((idx + 1))
+    local out="$tmp/batch-${fn}-${idx}.out"
+    outs+=("$out")
+    if (( max_jobs <= 1 )); then
+      "$fn"
+    else
+      ( "$fn" ) >"$out" 2>&1 &
+      pids+=("$!")
+      while (( ${#pids[@]} >= max_jobs )); do
+        set +e
+        wait "${pids[0]}"
+        rc=$?
+        set -e
+        (( rc != 0 )) && rc_all=1
+        pids=("${pids[@]:1}")
+      done
+    fi
+  done
+  if (( max_jobs > 1 )); then
+    for pid in "${pids[@]}"; do
+      set +e
+      wait "$pid"
+      rc=$?
+      set -e
+      (( rc != 0 )) && rc_all=1
+    done
+    for out in "${outs[@]}"; do
+      [[ -f "$out" ]] && cat "$out"
+    done
+    if (( rc_all != 0 )); then exit 1; fi
+  fi
+}
+
+art_01() { artifact_check success 97 PAST_ARTIFACT_SELECTION status,artifact,; }
+art_02() { artifact_check queued 3 'completed cmux build' status,; }
+art_03() { artifact_check running 3 'completed cmux build' status,; }
+art_04() { artifact_check failed 3 'completed cmux build' status,; }
+art_05() { artifact_check cancelled 3 'completed cmux build' status,; }
+art_06() { artifact_check wrong-job 3 'completed cmux build' status,; }
+art_07() { artifact_check wrong-kind 3 'completed cmux build' status,; }
+art_08() { artifact_check wrong-ref 3 'completed cmux build' status,; }
+art_09() { artifact_check no-artifact 3 'no SHA256 app artifact' status,; }
+art_10() { artifact_check download-failed 3 'non-zero exit status 19' status,artifact,; }
+art_11() { artifact_check wrong-digest 3 'does not match the build receipt' status,artifact,; }
+art_12() { artifact_check extract-failed 3 'non-zero exit status 18' status,artifact,; }
+art_13() { artifact_check no-app 3 'exactly one app bundle' status,artifact,; }
+art_14() { artifact_check two-apps 3 'exactly one app bundle' status,artifact,; }
+art_15() { artifact_check dirty 3 'clean full CMUXCommit' status,artifact,; }
+art_16() { artifact_check wrong-app-head 3 'does not match build=' status,artifact,; }
+art_17() { artifact_check nightly 3 'dedicated tagged DEV bundle' status,artifact,; }
+run_parallel_batch art_01 art_02 art_03 art_04 art_05 art_06 art_07 art_08 art_09 art_10 art_11 art_12 art_13 art_14 art_15 art_16 art_17
 
 # Exercise the sidebar wrapper with the same managed receipts and the real tag parser.
 cat > "$repo/scripts/cmux-next/sidebar-stress-profiles.py" <<'PY_PROFILES'
@@ -232,17 +280,18 @@ assert pathlib.Path(report).name == 'sidebar-stress.json'
 assert tickers == '10'
 print('SIDEBAR_PROFILES')
 PY_PROFILES
-mkdir "$tmp/sidebar-scratch"
 sidebar_check() {
-  local mode="$1" want="$2" message="$3" expected_calls="$4" got rc
+  local mode="$1" want="$2" message="$3" expected_calls="$4" got rc case_tmp="$tmp/side-$1"
   shift 4
-  : > "$tmp/artifact-calls"
+  mkdir -p "$case_tmp/scratch"
+  cp -R "$repo" "$case_tmp/repo"
+  : > "$case_tmp/artifact-calls"
   set +e
   got="$(
     exec 2>&1
-    cd "$repo"
-    export PATH="$tmp/bin:$PATH" TMPDIR="$tmp/sidebar-scratch" ARTIFACT_CASE="$mode" ARTIFACT_SHA="$sha"
-    export ARTIFACT_CALLS="$tmp/artifact-calls" ARTIFACT_APP_FIXTURE="$app"
+    cd "$case_tmp/repo"
+    export PATH="$tmp/bin:$PATH" TMPDIR="$case_tmp/scratch" ARTIFACT_CASE="$mode" ARTIFACT_SHA="$sha"
+    export ARTIFACT_CALLS="$case_tmp/artifact-calls" ARTIFACT_APP_FIXTURE="$app"
     mktemp() { command /usr/bin/mktemp -d "$TMPDIR/owned.XXXXXX"; }
     git() {
       if [[ "$1" == submodule ]]; then echo UNEXPECTED_SUBMODULE_FETCH; exit 91; fi
@@ -254,13 +303,14 @@ sidebar_check() {
   rc=$?
   set -e
   [[ "$rc" == "$want" && "$got" == *"$message"* ]] || { echo "FAIL sidebar $mode: $rc: $got"; exit 1; }
-  [[ "$(tr '\n' ',' < "$tmp/artifact-calls")" == "$expected_calls" ]] || { echo "FAIL sidebar artifact calls"; exit 1; }
-  [[ -z "$(ls -A "$tmp/sidebar-scratch")" ]] || { echo "FAIL sidebar temp leaked"; exit 1; }
+  [[ "$(tr '\n' ',' < "$case_tmp/artifact-calls")" == "$expected_calls" ]] || { echo "FAIL sidebar artifact calls"; exit 1; }
+  [[ -z "$(ls -A "$case_tmp/scratch")" ]] || { echo "FAIL sidebar temp leaked"; exit 1; }
   echo "ok   sidebar artifact $mode; owned temp cleaned"
 }
-sidebar_check success 0 SIDEBAR_PROFILES status,artifact, "artifact-job=$job" "build=$sha" --tickers 10
-sidebar_check wrong-digest 3 'does not match the build receipt' status,artifact, "artifact-job=$job" "build=$sha"
-sidebar_check wrong-app-head 3 'does not match build=' status,artifact, "artifact-job=$job" "build=$sha"
-sidebar_check missing-build 2 'must be supplied together' '' "artifact-job=$job"
-sidebar_check override-app 2 '--app is set by the managed artifact run' '' "artifact-job=$job" "build=$sha" "--app=$app"
+side_01() { sidebar_check success 0 SIDEBAR_PROFILES status,artifact, "artifact-job=$job" "build=$sha" --tickers 10; }
+side_02() { sidebar_check wrong-digest 3 'does not match the build receipt' status,artifact, "artifact-job=$job" "build=$sha"; }
+side_03() { sidebar_check wrong-app-head 3 'does not match build=' status,artifact, "artifact-job=$job" "build=$sha"; }
+side_04() { sidebar_check missing-build 2 'must be supplied together' '' "artifact-job=$job"; }
+side_05() { sidebar_check override-app 2 '--app is set by the managed artifact run' '' "artifact-job=$job" "build=$sha" "--app=$app"; }
+run_parallel_batch side_01 side_02 side_03 side_04 side_05
 echo 'tab-switch-prebuilt: passed'

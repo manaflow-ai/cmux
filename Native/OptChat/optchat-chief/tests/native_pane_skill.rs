@@ -31,9 +31,7 @@ fn the_native_pane_skill_ships_to_every_chief() {
     // waits for the person's click, then a look at the pane's picture and the iteration.
     let steps = [
         ".package(path: \"CmuxRemoteLayerKit\")",
-        "RemoteLayerApplication.shared",
-        "NSHostingView(rootView: ContentView())",
-        "RemoteLayerHelper(name: \"$NAME\", view: view)",
+        "RemoteLayerHelper(name: \"$NAME\", rootView: ContentView())",
         "--version | awk '$1 == \"app\"",
         "sparse-checkout set --no-cone /Packages/Shared/CmuxRemoteLayerKit/",
         "--depth 1 --filter=blob:none origin \"$COMMIT\"",

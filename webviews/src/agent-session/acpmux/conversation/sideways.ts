@@ -17,6 +17,7 @@ import {
   SIDEWAYS_SCROLLER_ATTRIBUTE,
   sidewaysEdges,
 } from "../../../scrollers";
+import { createSharedResizeBatchObserver } from "../../../ui/sharedResizeObserver";
 import { MORE_BELOW, moreBelow } from "./moreBelow";
 
 /// On a sideways scroller while content lies past its right edge.
@@ -96,17 +97,23 @@ export function watchSideways(container: HTMLElement): () => void {
   /// The change observer of `container` and of each shadow root in it, so one leaves with its host.
   const observers = new Map<Node, MutationObserver>();
   let frame: number | undefined;
-  const resize = view?.ResizeObserver
-    ? new view.ResizeObserver((entries) => {
-        const batch = new Set<Element>();
-        for (const { target } of entries) {
-          const owner = targetToBox.get(target);
-          if (owner && watched.has(owner)) batch.add(owner);
-          if (hosts.has(target)) adopt(target, batch);
-        }
-        if (batch.size > 0) flushBoxes(batch);
-      })
-    : undefined;
+  const scheduleFlush = () => {
+    if (frame !== undefined) return;
+    if (view?.requestAnimationFrame) {
+      frame = view.requestAnimationFrame(flush);
+    } else {
+      flush();
+    }
+  };
+  const resize = createSharedResizeBatchObserver((entries) => {
+    const batch = new Set<Element>();
+    for (const { target } of entries) {
+      const owner = targetToBox.get(target);
+      if (owner && watched.has(owner)) batch.add(owner);
+      if (hosts.has(target)) adopt(target, batch);
+    }
+    if (batch.size > 0) flushBoxes(batch);
+  });
   const observe = (root: Node) => {
     if (!view?.MutationObserver || observers.has(root)) return;
     const observer = new view.MutationObserver((records) => changed(records));
@@ -116,7 +123,8 @@ export function watchSideways(container: HTMLElement): () => void {
   const watch = (box: Element, pending?: Set<Element>) => {
     if (watched.has(box)) return;
     const onScroll = () => {
-      writeBox(readBox(box));
+      dirty.add(box);
+      scheduleFlush();
     };
     const sized = [box, ...box.children];
     // A page-side sideways box (a table, a Shell body) fades its thumb in and out by script: WebKit
@@ -194,7 +202,7 @@ export function watchSideways(container: HTMLElement): () => void {
       for (const node of record.addedNodes) take(node, dirty);
       for (const node of record.removedNodes) drop(node);
     }
-    frame ??= view?.requestAnimationFrame(flush);
+    scheduleFlush();
   }
   function flush() {
     frame = undefined;
@@ -212,7 +220,10 @@ export function watchSideways(container: HTMLElement): () => void {
   take(container, initial);
   if (initial.size > 0) flushBoxes(initial);
   return () => {
-    if (frame !== undefined) view?.cancelAnimationFrame(frame);
+    if (frame !== undefined) {
+      view?.cancelAnimationFrame(frame);
+      frame = undefined;
+    }
     for (const observer of observers.values()) observer.disconnect();
     observers.clear();
     resize?.disconnect();

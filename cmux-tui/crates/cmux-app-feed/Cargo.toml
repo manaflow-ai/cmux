@@ -19,3 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 unicode-segmentation.workspace = true
+
+[[bench]]
+name = "hot_paths"
+harness = false

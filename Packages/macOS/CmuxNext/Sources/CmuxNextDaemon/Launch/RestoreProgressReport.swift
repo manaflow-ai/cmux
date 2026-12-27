@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The session owner is still restoring: one progress line of `server ensure --restore-progress`
 /// (`{"progress":"restoring","session":…,"pid":…,"waited_ms":…}`, every 5 s, cmux-tui `print_progress`).
@@ -32,7 +33,7 @@ public struct RestoreProgressReport: Sendable, Equatable {
     static func parse(_ line: String, at now: Date = Date()) -> RestoreProgressReport? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("{"), trimmed.contains("\"progress\""),
-              let decoded = try? JSONDecoder().decode(Line.self, from: Data(trimmed.utf8)),
+              let decoded = try? JSONCoders.decode(Line.self, from: Data(trimmed.utf8)),
               decoded.progress == "restoring" else { return nil }
         return RestoreProgressReport(session: decoded.session, pid: decoded.pid.flatMap { Int32(exactly: $0) },
                                      waitedMs: decoded.waitedMs, updatedAt: now)

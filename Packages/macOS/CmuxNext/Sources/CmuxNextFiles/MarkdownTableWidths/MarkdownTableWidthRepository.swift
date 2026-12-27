@@ -1,5 +1,6 @@
 import CryptoKit
 public import Foundation
+import CmuxNextCompat
 
 /// Keeps Markdown table column widths with the file, in its `com.cmux.markdown.tables` extended
 /// attribute, and mirrors them into a small app-side copy per file under Application Support
@@ -62,7 +63,7 @@ public actor MarkdownTableWidthRepository: MarkdownTableWidthStoring {
     public func read(_ path: String) async -> Data? {
         if let value = attributes.read(name, at: path), value.count <= maxBytes { return value }
         guard let url = copyURL(for: path), let data = try? Data(contentsOf: url),
-              let copy = try? JSONDecoder().decode(Copy.self, from: data), copy.path == path else { return nil }
+              let copy = try? JSONCoders.decode(Copy.self, from: data), copy.path == path else { return nil }
         // Reading counts as use for the oldest-first pruning.
         try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return Data(copy.value.utf8)
@@ -99,7 +100,7 @@ public actor MarkdownTableWidthRepository: MarkdownTableWidthStoring {
         }
         do {
             try fileManager.createDirectory(at: fallback, withIntermediateDirectories: true)
-            try JSONEncoder().encode(Copy(path: path, value: text)).write(to: url, options: .atomic)
+            try JSONCoders.encode(Copy(path: path, value: text)).write(to: url, options: .atomic)
         } catch {
             return false
         }

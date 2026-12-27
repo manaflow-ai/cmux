@@ -79,13 +79,19 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
         return "\(parts[0]) \(channel[0]) \(channel[1].prefix(7))"
     }
 
+    private static let lineBreakTagRegex = try? NSRegularExpression(pattern: "<br\\s*/?>|</p>|</li>")
+    private static let htmlTagRegex = try? NSRegularExpression(pattern: "<[^>]+>")
+    private static let listMarkerCharacters = CharacterSet(charactersIn: "-•* ")
+
     /// Non-empty lines of a description, markup and list markers removed.
     static func lines(_ description: String?) -> [String] {
         guard let description else { return [] }
-        let plain = description.replacingOccurrences(of: "<br\\s*/?>|</p>|</li>", with: "\n", options: .regularExpression)
-            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        let withNewlines = lineBreakTagRegex?.stringByReplacingMatches(
+            in: description, range: NSRange(description.startIndex..., in: description), withTemplate: "\n") ?? description
+        let plain = htmlTagRegex?.stringByReplacingMatches(
+            in: withNewlines, range: NSRange(withNewlines.startIndex..., in: withNewlines), withTemplate: "") ?? withNewlines
         return plain.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "-•* ")) }
+            .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: listMarkerCharacters) }
             .filter { !$0.isEmpty }
     }
 

@@ -1,6 +1,5 @@
 import CmuxNextActions
 import CmuxNextDaemon
-import CmuxNextSettings
 import Foundation
 
 extension AgentCLIUpdateActions {

@@ -38,6 +38,7 @@ import argparse
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -97,13 +98,29 @@ def _tree_entries(root: Path, archive_root: str, paths: list[str]) -> dict[str, 
 
 
 def _package_files(package: Path) -> list[str]:
-    files = []
-    for path in sorted(package.rglob("*")):
-        rel = path.relative_to(package)
-        if ".git" in rel.parts:
-            continue
-        if path.is_symlink() or path.is_file():
-            files.append(rel.as_posix())
+    files: list[str] = []
+    stack: list[tuple[str, str]] = [(os.fspath(package), "")]
+    while stack:
+        cur, rel_prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    if name == ".git":
+                        continue
+                    rel = f"{rel_prefix}{name}"
+                    try:
+                        if entry.is_symlink():
+                            files.append(rel)
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel}/"))
+                        elif entry.is_file(follow_symlinks=False):
+                            files.append(rel)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    files.sort(key=lambda p: p.split("/"))
     return files
 
 

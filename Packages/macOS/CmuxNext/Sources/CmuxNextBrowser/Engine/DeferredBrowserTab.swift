@@ -1,4 +1,4 @@
-public import AppKit
+public import AppKit; public import CmuxNextWakeups
 public import Foundation
 public import Observation
 
@@ -90,4 +90,8 @@ public final class DeferredBrowserTab: BrowserTab {
     public func exitContentFullscreen() {}
     public func showDevTools() {}
     public func close() { started = true }
+}
+
+extension DeferredBrowserTab {
+    public func fetchFavicon(_ url: URL) async -> NSImage? { await BrowserFaviconLoader.shared.favicon(at: url, profile: profileID) }
 }

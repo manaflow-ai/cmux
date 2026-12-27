@@ -9,7 +9,7 @@ import Testing
 
 /// The production registry path with a retained ledger shared by two UI instances.
 @MainActor struct AgentCLIUpdateRecoveryTests {
-    typealias JSONValue = CmuxNextSettings.JSONValue
+    typealias JSONValue = CmuxNextDaemon.JSONValue
 
     @MainActor final class Ledger {
         var rows: [String: AgentCLIStoredIntent] = [:]

@@ -1,5 +1,5 @@
 public import CmuxNextDesign
-import struct CmuxNextControl.LaunchPriorChat
+import struct CmuxNextCompat.LaunchPriorChat
 public import CmuxNextWakeups
 
 /// The launch's second gate: it opens when the front chat drew live (`agent_pane.page_painted`, the page's own app, not

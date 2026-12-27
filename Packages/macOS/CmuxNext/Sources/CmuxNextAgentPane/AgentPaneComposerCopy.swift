@@ -151,7 +151,7 @@ extension AgentPaneImageCopies {
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
         let html = "<span data-cmux-composer-copy=\"\(copyID)\" style=\"white-space: pre-wrap\">\(escaped)</span>"
-        guard let order, let encoded = try? JSONEncoder().encode(files), let names = String(data: encoded, encoding: .utf8) else { return html }
+        guard let order, let encoded = try? JSONCoders.encode(files), let names = String(data: encoded, encoding: .utf8) else { return html }
         let metadata = [order, names].map {
             $0.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
                 .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")

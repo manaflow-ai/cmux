@@ -12,7 +12,7 @@ public struct RemoteUpdateNeed: Sendable, Equatable {
 extension RemoteProbe {
     /// Asks `binary` about the machine whose `remote-probe --json` is this probe; nil when the
     /// binary cannot answer (an app whose cmux-tui predates the command), so nothing is installed.
-    public func updateNeed(asking binary: URL) async -> RemoteUpdateNeed? {
+    @concurrent public func updateNeed(asking binary: URL) async -> RemoteUpdateNeed? {
         guard let result = try? await SSHProcessRunner.run([binary.path, "remote", "update-need", "--probe-json", "-"],
                                                            input: .data(Data(json.utf8)),
                                                            environment: ProcessInfo.processInfo.environment,

@@ -1,6 +1,6 @@
 public import AppKit
 import CmuxNextDesign
-import CmuxNextSettings
+public import CmuxNextSettings
 import Foundation
 
 /// A small transient surface of the page with no room in it shows past the window's edge

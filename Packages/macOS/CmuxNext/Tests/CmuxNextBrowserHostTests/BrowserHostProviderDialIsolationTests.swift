@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextBrowserAutomation
 @testable import CmuxNextBrowserHost
 import Darwin

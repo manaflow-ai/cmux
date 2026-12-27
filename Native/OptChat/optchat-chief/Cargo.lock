@@ -264,7 +264,6 @@ dependencies = [
  "cmux-json",
  "cmux-unix-socket",
  "hmac",
- "ring",
  "serde",
  "serde_json",
  "sha2",
@@ -1011,7 +1010,6 @@ dependencies = [
  "base64",
  "indexmap",
  "quick-xml",
- "serde",
  "time",
 ]
 

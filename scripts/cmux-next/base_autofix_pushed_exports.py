@@ -148,8 +148,10 @@ def write_manifest(root: Path, pack: Path, sha: str, env: dict[str, str]) -> dic
 class Api:
     """The GitHub REST calls the lookup makes. Tests replace it."""
 
-    def __init__(self, token: str, repo: str, base: str, deadline: float):
+    def __init__(self, token: str, repo: str, base: str, deadline: float, spare: str = ""):
         self.token, self.repo, self.base, self.deadline = token, repo, base.rstrip("/"), deadline
+        # Takes over for good at the first 401: the token expired during the wait.
+        self.spare = spare
         self._json_cache: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
         self._json_cache_bytes = 0
 
@@ -179,6 +181,10 @@ class Api:
                 self._json_cache.move_to_end(path)
                 # Parse anew so a caller's mutation cannot change the retained server response.
                 return json.loads(cached[1])
+            if error.code == 401 and self.spare:
+                print("the read token expired; going on with the spare one", file=sys.stderr)
+                self.token, self.spare = self.spare, ""
+                return self.json(path)
             raise Miss(f"GET {path.split('?')[0]} failed: {error}") from error
         except (OSError, urllib.error.URLError) as error:
             raise Miss(f"GET {path.split('?')[0]} failed: {error}") from error
@@ -644,7 +650,8 @@ def main(argv: list[str] | None = None) -> int:
             raise Miss(args.skip)
         sha, tree = git(root, "rev-parse", "HEAD"), tree_of(root, "HEAD")
         api = Api(env.get("GH_TOKEN") or "", env.get("GITHUB_REPOSITORY", ""),
-                  env.get("GITHUB_API_URL", "https://api.github.com"), time.monotonic() + args.wait)
+                  env.get("GITHUB_API_URL", "https://api.github.com"), time.monotonic() + args.wait,
+                  spare=env.get("GH_TOKEN_SPARE") or "")
         if not api.token:
             raise Miss("no read token (GH_TOKEN, the route App's): not waiting on the shared GITHUB_TOKEN budget")
         remote = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env.get('GITHUB_REPOSITORY', '')}"

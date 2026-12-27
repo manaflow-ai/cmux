@@ -573,7 +573,7 @@ async fn a_cold_start_waiting_on_recovery_reads_the_new_credential() {
     assert_eq!(hub.pause(&session).await.unwrap()["paused"], true);
     let lock = session.spawn_lock.lock().await;
     let mut recovery = std::pin::pin!(hub.use_claude_machine_login(&session));
-    assert!(futures::poll!(recovery.as_mut()).is_pending());
+    assert!(futures_util::poll!(recovery.as_mut()).is_pending());
     let mut start = std::pin::pin!(hub.child_for(&session));
     use super::super::full_access_bound::AT_OPERATION_ENTRY;
     AT_OPERATION_ENTRY.with(|hook| hook.set(Some(|_| {})));

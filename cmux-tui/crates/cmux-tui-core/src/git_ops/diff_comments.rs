@@ -202,7 +202,7 @@ pub(super) fn save(
     comment.insert("id".into(), Value::String(id));
     comment.insert("createdAt".into(), created);
     comment.insert("updatedAt".into(), Value::String(now));
-    let bytes = serde_json::to_vec(&comment).map(|bytes| bytes.len()).unwrap_or(usize::MAX);
+    let bytes = crate::json_bytes::object_bytes(&comment);
     if bytes > MAX_COMMENT_BYTES {
         return Err(ResourceError::validation_invalid(
             Some("comment"),

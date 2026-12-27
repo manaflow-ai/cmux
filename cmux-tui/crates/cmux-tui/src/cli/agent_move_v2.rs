@@ -184,6 +184,13 @@ fn app_origin(
     }
 }
 
+/// The API a move talks to: the one the app's token is for, else (no token yet) the one the app
+/// bundle selects. The bundle cannot know a backend the app was started with (`--cloud-backend`):
+/// asked first, it sent that app's token to another API, whose 401 read as "sign in again".
+fn known_origin(minted: Option<&str>, bundled: Option<String>) -> Option<String> {
+    minted.map(str::to_owned).or(bundled)
+}
+
 /// The env the bridge runs with: Cloud v2 on the app's API, the app's token, the app's acpmux.
 ///
 /// The bridge's first call to Cloud waited on its own mint (the token command: a process, the app,
@@ -227,17 +234,16 @@ fn bridge_env(
             .is_none()
             .then(super::cloud_environment::bundle_api_origin)
             .and_then(Result::ok);
-        let origin = if let Some(origin) = bundled {
-            origin
-        } else if let Some(origin) = minted_origin.filter(|_| seed.is_some()) {
-            origin.to_owned()
-        } else {
-            seed = None;
-            app_origin(
-                |team| super::auth_token::app_token_in_for(global, team),
-                std::thread::sleep,
-            )?
-        };
+        let origin =
+            if let Some(origin) = known_origin(minted_origin.filter(|_| seed.is_some()), bundled) {
+                origin
+            } else {
+                seed = None;
+                app_origin(
+                    |team| super::auth_token::app_token_in_for(global, team),
+                    std::thread::sleep,
+                )?
+            };
         env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
         expected = Some(origin);
     }

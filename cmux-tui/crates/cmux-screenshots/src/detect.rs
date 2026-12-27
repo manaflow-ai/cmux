@@ -109,8 +109,46 @@ impl Source {
     }
 }
 
+fn contains_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
+    let Some((&first, rest)) = needle_lower.split_first() else {
+        return true;
+    };
+    let Some(limit) = haystack.len().checked_sub(needle_lower.len()) else {
+        return false;
+    };
+    let upper = first.to_ascii_uppercase();
+    for (i, &b) in haystack.iter().take(limit + 1).enumerate() {
+        if (b == first || b == upper)
+            && haystack
+                .get(i + 1..i + 1 + rest.len())
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(rest))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether a preference key names a save folder (`exportPath`, `saveFolder`, `SaveLocation`...).
 pub fn looks_like_folder_key(key: &str) -> bool {
+    if key.is_ascii() {
+        let bytes = key.as_bytes();
+        if bytes.get(..2).is_some_and(|p| p.eq_ignore_ascii_case(b"ns"))
+            || contains_ascii_ci(bytes, b"recent")
+        {
+            return false;
+        }
+        return [
+            &b"path"[..],
+            &b"folder"[..],
+            &b"location"[..],
+            &b"directory"[..],
+            &b"savedir"[..],
+            &b"exportdir"[..],
+        ]
+        .iter()
+        .any(|w| contains_ascii_ci(bytes, w));
+    }
     let lowered = key.to_lowercase();
     if lowered.starts_with("ns") || lowered.contains("recent") {
         return false;
@@ -123,6 +161,14 @@ pub fn looks_like_folder_key(key: &str) -> bool {
 /// A path with `.`, `..` and repeated slashes removed and no trailing slash
 /// (`URL.standardizedFileURL.path`).
 pub fn standardize(path: &str) -> String {
+    if path == "/"
+        || (path.starts_with('/')
+            && !path.ends_with('/')
+            && !path.contains("//")
+            && !path.contains("/."))
+    {
+        return path.to_owned();
+    }
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -133,7 +179,16 @@ pub fn standardize(path: &str) -> String {
             _ => parts.push(part),
         }
     }
-    format!("/{}", parts.join("/"))
+    if parts.is_empty() {
+        return "/".to_owned();
+    }
+    let total: usize = parts.iter().map(|p| p.len() + 1).sum();
+    let mut out = String::with_capacity(total);
+    for part in parts {
+        out.push('/');
+        out.push_str(part);
+    }
+    out
 }
 
 /// `base` with `relative` appended (`appendingPathComponent`; not standardized).
@@ -142,11 +197,19 @@ pub fn join(base: &str, relative: &str) -> String {
     if relative.is_empty() {
         return base.to_owned();
     }
-    format!("{}/{relative}", base.trim_end_matches('/'))
+    let base = base.trim_end_matches('/');
+    let mut out = String::with_capacity(base.len() + 1 + relative.len());
+    out.push_str(base);
+    out.push('/');
+    out.push_str(relative);
+    out
 }
 
 fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(text.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while let Some(&current) = bytes.get(i) {

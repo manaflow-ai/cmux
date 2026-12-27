@@ -1039,15 +1039,17 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const firstGap = rows.length > 0 && estimateGaps.length > 0 ? estimateGaps[0]! : 0;
   const contentStart = topInset + THREAD_TOP;
+  const stackStale = stack.space > 0 && !tookSession && stack.chat !== sessionId;
+  const stackPlanSpace = stackStale ? Math.max(0, stack.space - stack.tray - stack.notice) : stack.space;
   const stackPlanBase = {
     session: sessionKey,
     tookSession,
-    space: stack.space,
-    tray: stack.tray,
-    notice: stack.notice,
+    space: stackPlanSpace,
+    tray: stackStale ? 0 : stack.tray,
+    notice: stackStale ? 0 : stack.notice,
     copy: copyDock,
     card: stack.card,
-    queuedKey,
+    queuedKey: stackStale ? "" : queuedKey,
     rows,
     estimateHeights: estimate.heights,
     estimateGaps,
@@ -1064,7 +1066,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // forth while the dock grew or shrank (chat-flow-shift-budget background, 1.5 px at the turn's end).
   // `stackRoom.reach` holds cleared composer lines on send, dequeued queue cards until their row
   // lands, tray/notice room, and scrolled-up room stability (listStackRoom.ts).
-  const effectiveDockSpace = preStackRoom.reach ?? Math.max(stack.space, copyDock);
+  const effectiveDockSpace = preStackRoom.reach ?? Math.max(stackPlanSpace, copyDock);
   const baseBottomPadding = Math.ceil(Math.max(0, effectiveDockSpace + restExtra));
 
   // Estimated content span (without footRoom) for openHold settling and foot-seating short chats.
@@ -1372,7 +1374,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const measuredGrowth = stackTracker.measuredGrowth(sessionKey, tookSession, rows, measuredGeometry);
   const stackRoom = stackTracker.plan({ ...stackPlanBase, rowsGrew: measuredGrowth.grew });
   const measuredBaseBottomPadding = Math.ceil(
-    Math.max(0, (stackRoom.reach ?? Math.max(stack.space, copyDock)) + restExtra),
+    Math.max(0, (stackRoom.reach ?? Math.max(stackPlanSpace, copyDock)) + restExtra),
   );
   if (
     measuredBaseBottomPadding !== baseBottomPadding &&
@@ -1392,7 +1394,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   );
   useTrayToggle(dock, trayView);
   const rawPlannedTail =
-    sendTopRoom === 0 && liveTailRoom === 0 && !canLoadNewer
+    !pendingScroll && !released && sendTopRoom === 0 && liveTailRoom === 0 && !canLoadNewer
       ? tailTracker.plan({
           session: sessionKey,
           tookSession,
@@ -2337,6 +2339,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (cachedCount === 0 && measuredKeysRef.current.size > 0) {
       measuredKeysRef.current.clear();
     }
+    let measuredCount = 0;
     if (thread.current) {
       const cache = measuredKeysRef.current;
       const disclosureRev = disclosureRevision();
@@ -2366,6 +2369,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (oldest === undefined) break;
         cache.delete(oldest);
       }
+      measuredCount = measured.length;
       if (measured.length > 0) {
         // Align virtualizer offset before `refreshItemSizes` so its internal `readOffsetIn`
         // does not emit a synchronous `flushSync` notification inside `useLayoutEffect`.
@@ -2388,7 +2392,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     // `scrollTop` so the browser never clamps against stale pre-measurement `scrollHeight`.
     const freshTotal = Math.max(box.height, virtualApi.getTotalSize());
     syncMeasuredSpacer(freshTotal);
-    const maxTop = Math.max(0, Math.max(el.scrollHeight, freshTotal) - viewH);
+    const openScrollHeight = measuredCount > 0 ? freshTotal : Math.max(el.scrollHeight, freshTotal);
+    const maxTop = Math.max(0, openScrollHeight - viewH);
     const landed = writeProgrammaticScrollTop(el, maxTop, "open");
     const synced = el.clientHeight > 0 ? landed : maxTop;
     virtualApi.syncOffset(synced);
@@ -4096,7 +4101,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }
   // Running-turn tail room (`listTailRoom.ts`): holds room when bottom rows shrink mid-turn
   // (e.g. Antigravity/Gemini thoughts auto-folding) and lets subsequent streaming fill it cleanly.
-  const tailEligible = sendTopPlan.room === 0 && liveTailRoom === 0 && !canLoadNewer;
+  const tailEligible = !pendingScroll && !released && sendTopPlan.room === 0 && liveTailRoom === 0 && !canLoadNewer;
   const plannedTail = tailEligible ? rawPlannedTail : undefined;
   const nextTailHold = tailEligible ? Math.ceil(plannedTail?.hold ?? 0) : 0;
   if (tailRoomState.session !== sessionKey || tailRoomState.hold !== nextTailHold) {
@@ -4109,13 +4114,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         ? lastScrollTopRef.current
         : (scroller.current?.scrollTop ?? lastScrollTopRef.current);
     const viewTop = Math.max(0, trackedTop - contentStart);
-    const stackStale = stack.space > 0 && !tookSession && stack.chat !== sessionId;
-    if (stackStale) {
+    // Read post-layout measurements (`virtualApi.getMeasurements()`) so `stackTracker` and
+    // `tailTracker` never commit stale pre-`refreshItemSizes` estimates from Commit 1.
+    const freshMeasurements = virtualApi.getMeasurements();
+    if (stackStale || pendingScroll || released) {
       stackTracker.reset(sessionKey);
     } else {
       const committedGeometry = snapshotGeometryFromMeasurements(
         rows,
-        virtualMeasurements,
+        freshMeasurements,
         estimate.heights,
         estimateGaps,
         measureShift,
@@ -4136,16 +4143,21 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         { rows, geometry: committedGeometry, end: committedGeometry.totalHeight, viewTop },
       );
     }
-    tailTracker.commit(
-      sessionKey,
-      plannedTail,
-      rows,
-      virtualMeasurements,
-      estimate.heights,
-      estimateGaps,
-      measureShift,
-      viewTop,
-    );
+    if (pendingScroll || released) {
+      tailTracker.reset(sessionKey);
+    } else {
+      tailTracker.commit(
+        sessionKey,
+        plannedTail,
+        rows,
+        freshMeasurements,
+        estimate.heights,
+        estimateGaps,
+        measureShift,
+        viewTop,
+        virtualApi.hasCachedSize,
+      );
+    }
   });
 
   // Release held room for a dequeued prompt once its wait (`stackRoom.until`) expires, gliding

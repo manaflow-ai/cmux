@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Picks the binary that serves a VS Code install in the browser and builds its launch.
@@ -96,7 +97,7 @@ public struct VSCodeServeWebLaunchPlanner: Sendable {
             .appendingPathComponent("cli/serve-web", isDirectory: true)
         func server(in entry: URL) -> URL { entry.appendingPathComponent("bin/code-server", isDirectory: false) }
         if let raw = data(cache.appendingPathComponent("lru.json", isDirectory: false)),
-           let ids = try? JSONDecoder().decode([String].self, from: raw) {
+           let ids = try? JSONCoders.decode([String].self, from: raw) {
             for id in ids where isSafeComponent(id) {
                 let candidate = server(in: cache.appendingPathComponent(id, isDirectory: true))
                 if isExecutable(candidate.path) { return candidate }
@@ -112,7 +113,7 @@ public struct VSCodeServeWebLaunchPlanner: Sendable {
     private func dataFolderName(_ vscode: URL) -> String {
         struct Product: Decodable { let dataFolderName: String? }
         let product = vscode.appendingPathComponent("Contents/Resources/app/product.json", isDirectory: false)
-        guard let raw = data(product), let name = (try? JSONDecoder().decode(Product.self, from: raw))?.dataFolderName,
+        guard let raw = data(product), let name = (try? JSONCoders.decode(Product.self, from: raw))?.dataFolderName,
               isSafeComponent(name) else { return ".vscode" }
         return name
     }

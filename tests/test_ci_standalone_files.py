@@ -37,6 +37,7 @@ Fix: python3 tests/test_ci_standalone_files.py --fix
 from __future__ import annotations
 
 import ast
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -96,16 +97,149 @@ def tracked_files(root: Path = ROOT) -> tuple[str, ...]:
 
 
 @lru_cache(maxsize=None)
-def materialized(entries: tuple[str, ...], cone: bool, root: Path = ROOT) -> frozenset[str]:
-    """The tracked files a sparse checkout with these patterns holds, as git itself decides."""
+def _tracked_index(root: Path = ROOT) -> tuple[frozenset[str], dict[str, list[str]]]:
+    files = tracked_files(root)
+    exact = frozenset(files)
+    by_dir: dict[str, list[str]] = {}
+    for rel in files:
+        idx = rel.find("/")
+        while idx >= 0:
+            prefix = rel[:idx]
+            by_dir.setdefault(prefix, []).append(rel)
+            idx = rel.find("/", idx + 1)
+    return exact, by_dir
+
+
+_GLOB_CHARS = frozenset("*?[\\")
+
+
+def _materialize_literal_no_cone(entries: tuple[str, ...], root: Path) -> frozenset[str] | None:
+    """Exact fast path for non-cone sparse lists made solely of anchored literal paths/dirs.
+
+    Returns None whenever any entry uses negation (`!`), globbing (`*`, `?`, `[`, `\\`), or an
+    unanchored pattern without `/`, so git itself resolves every non-trivial rule.
+    """
+    cleaned: list[tuple[str, bool]] = []
+    for raw in entries:
+        e = raw.strip()
+        if not e or e.startswith("#"):
+            continue
+        if e.startswith("!") or any(c in _GLOB_CHARS for c in e):
+            return None
+        trailing_slash = e.endswith("/")
+        norm = e.strip("/")
+        if not norm or "/" not in e:
+            return None
+        cleaned.append((norm, trailing_slash))
+    exact, by_dir = _tracked_index(root)
+    matched: set[str] = set()
+    for norm, trailing_slash in cleaned:
+        if not trailing_slash and norm in exact:
+            matched.add(norm)
+        children = by_dir.get(norm)
+        if children:
+            matched.update(children)
+    return frozenset(matched)
+
+
+def _usable_cpus() -> int:
+    cpus = os.cpu_count() or 1
+    candidates = [Path("/sys/fs/cgroup/cpu.max")]
+    try:
+        for line in Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines():
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[2].startswith("/"):
+                rel = parts[2].lstrip("/")
+                if rel:
+                    candidates.insert(0, Path("/sys/fs/cgroup") / rel / "cpu.max")
+    except OSError:
+        pass
+    for cg in candidates:
+        try:
+            raw = cg.read_text(encoding="utf-8").split()
+            if len(raw) == 2 and raw[0] != "max":
+                quota, period = int(raw[0]), int(raw[1])
+                if quota > 0 and period > 0:
+                    cpus = min(cpus, max(1, (quota + period - 1) // period))
+                    break
+        except OSError:
+            continue
+    return max(1, cpus)
+
+
+def _parallel_workers() -> int:
+    if os.environ.get("TEST_CI_STANDALONE_FILES_SERIAL") == "1":
+        return 1
+    return min(8, _usable_cpus())
+
+
+def _materialize_uncached(entries: tuple[str, ...], cone: bool, root: Path, tracked_stdin: str) -> frozenset[str]:
     with tempfile.NamedTemporaryFile("w", suffix=".sparse", delete=False) as rules:
         rules.write("".join(f"{e}\n" for e in entries))
     try:
         out = _git("sparse-checkout", "check-rules", "-z", "--cone" if cone else "--no-cone",
-                   "--rules-file", rules.name, stdin="\0".join(tracked_files(root)) + "\0", root=root)
+                   "--rules-file", rules.name, stdin=tracked_stdin, root=root)
     finally:
         os.unlink(rules.name)
     return frozenset(p for p in out.split("\0") if p)
+
+
+_MATERIALIZED_CACHE: dict[tuple[tuple[str, ...], bool, Path], frozenset[str]] = {}
+
+
+def _clear_materialized_caches() -> None:
+    _MATERIALIZED_CACHE.clear()
+    _tracked_index.cache_clear()
+    _STATIC_REFS_CACHE.clear()
+    _MAIN_GUARD_CACHE.clear()
+
+
+def materialized(entries: tuple[str, ...], cone: bool, root: Path = ROOT) -> frozenset[str]:
+    """The tracked files a sparse checkout with these patterns holds, as git itself decides."""
+    key = (entries, cone, root)
+    cached = _MATERIALIZED_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if not cone:
+        fast = _materialize_literal_no_cone(entries, root)
+        if fast is not None:
+            _MATERIALIZED_CACHE[key] = fast
+            return fast
+    tracked_stdin = "\0".join(tracked_files(root)) + "\0"
+    result = _materialize_uncached(entries, cone, root, tracked_stdin)
+    _MATERIALIZED_CACHE[key] = result
+    return result
+
+
+materialized.cache_clear = _clear_materialized_caches  # type: ignore[attr-defined]
+
+
+def _warm_materialized(requests: list[tuple[tuple[str, ...], bool]], root: Path) -> None:
+    missing: list[tuple[tuple[str, ...], bool]] = []
+    seen: set[tuple[tuple[str, ...], bool]] = set()
+    for entries, cone in requests:
+        req = (entries, cone)
+        if req in seen or (entries, cone, root) in _MATERIALIZED_CACHE:
+            continue
+        seen.add(req)
+        if not cone:
+            fast = _materialize_literal_no_cone(entries, root)
+            if fast is not None:
+                _MATERIALIZED_CACHE[(entries, cone, root)] = fast
+                continue
+        missing.append(req)
+    if not missing:
+        return
+    tracked_stdin = "\0".join(tracked_files(root)) + "\0"
+    workers = min(_parallel_workers(), len(missing))
+    if workers <= 1 or len(missing) <= 1:
+        for entries, cone in missing:
+            _MATERIALIZED_CACHE[(entries, cone, root)] = _materialize_uncached(entries, cone, root, tracked_stdin)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda req: _materialize_uncached(req[0], req[1], root, tracked_stdin), missing))
+    for (entries, cone), result in zip(missing, results):
+        _MATERIALIZED_CACHE[(entries, cone, root)] = result
 
 
 # --- file sets --------------------------------------------------------------------------------
@@ -137,6 +271,7 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
     scripts/ci holds cmux-infra's ci-stable copy, whose files can import a module this repository no
     longer tracks (#80529: ci-stable pr_router.py and self_edit_sweep.py import pr_merge_diff.py)."""
     found = set()
+    script_texts: dict[str, str] = {}
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         doc = sparse_imports._load_workflow(path)
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
@@ -154,9 +289,13 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
                 # A step whose overlay body moved into a script it runs (nightly.yml's
                 # scripts/ci/nightly-steps/use-local-cmux-infra.sh) is read through that script.
                 for script in re.findall(r"scripts/ci/[\w./-]+\.sh", run):
-                    script_path = root / script
-                    if script_path.is_file():
-                        run += "\n" + script_path.read_text(encoding="utf-8", errors="replace")
+                    body = script_texts.get(script)
+                    if body is None:
+                        script_path = root / script
+                        body = script_path.read_text(encoding="utf-8", errors="replace") if script_path.is_file() else ""
+                        script_texts[script] = body
+                    if body:
+                        run += "\n" + body
                 inline_overlay = (
                     ("ci-infra/stable" in run or "CI_INFRA_PIN" in run)
                     and OVERLAY_DIR in run
@@ -302,9 +441,9 @@ def workflow_sets(root: Path = ROOT):
     """(label, files, run) for each non-cone sparse checkout in this repo's workflows."""
     full = jobs_with_a_full_checkout(root)
     overlay = jobs_with_the_overlay(root)
-    for workflow, job, step, entries in sparse_imports.non_cone_sparse_steps(root):
-        if (workflow, job) in full:
-            continue
+    steps = [item for item in sparse_imports.non_cone_sparse_steps(root) if (item[0], item[1]) not in full]
+    _warm_materialized([(tuple(entries), False) for _, _, _, entries in steps], root)
+    for workflow, job, step, entries in steps:
         files = materialized(tuple(entries), False, root)
         run = workflow_run_scripts(root / ".github" / "workflows" / workflow, job, step, entries, root)
         if (workflow, job) in overlay:
@@ -315,7 +454,9 @@ def workflow_sets(root: Path = ROOT):
 def manifest_sets(root: Path = ROOT):
     """(label, files, run) for each external consumer's set in .github/standalone-files.json."""
     doc = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
-    for item in doc["sets"]:
+    items = doc["sets"]
+    _warm_materialized([(tuple(item["files"]), bool(item.get("cone", False))) for item in items], root)
+    for item in items:
         entries = item["files"]
         files = materialized(tuple(entries), bool(item.get("cone", False)), root)
         run = item.get("run")
@@ -337,8 +478,23 @@ def _norm(rel: str) -> str | None:
     return None if out.startswith("..") else out
 
 
+_STATIC_REFS_CACHE: dict[tuple[str, Path], dict[str, str]] = {}
+_MAIN_GUARD_CACHE: dict[tuple[str, Path], bool] = {}
+
+
 def static_refs(script: str, root: Path = ROOT) -> dict[str, str]:
     """Repository files `script` reaches by import or `source` -> the file that reaches it."""
+    if root == ROOT:
+        cached = _STATIC_REFS_CACHE.get((script, root))
+        if cached is not None:
+            return cached
+    result = _static_refs_uncached(script, root)
+    if root == ROOT:
+        _STATIC_REFS_CACHE[(script, root)] = result
+    return result
+
+
+def _static_refs_uncached(script: str, root: Path = ROOT) -> dict[str, str]:
     if script.endswith(".py"):
         return sparse_imports.import_closure(script, root)
     try:
@@ -371,14 +527,23 @@ def static_refs(script: str, root: Path = ROOT) -> dict[str, str]:
 
 def has_main_guard(script: str, root: Path = ROOT) -> bool:
     """Only a script whose main() waits behind `if __name__ == "__main__"` is safe to load here."""
+    if root == ROOT:
+        cached = _MAIN_GUARD_CACHE.get((script, root))
+        if cached is not None:
+            return cached
     try:
         tree = ast.parse((root / script).read_text(encoding="utf-8"))
     except (OSError, SyntaxError, UnicodeDecodeError):
+        if root == ROOT:
+            _MAIN_GUARD_CACHE[(script, root)] = False
         return False
-    for node in tree.body:
-        if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test) and "__main__" in ast.unparse(node.test):
-            return True
-    return False
+    guarded = any(
+        isinstance(node, ast.If) and "__name__" in ast.unparse(node.test) and "__main__" in ast.unparse(node.test)
+        for node in tree.body
+    )
+    if root == ROOT:
+        _MAIN_GUARD_CACHE[(script, root)] = guarded
+    return guarded
 
 
 def load(script_path: Path, cwd: Path, home: Path) -> tuple[bool, str]:
@@ -401,46 +566,124 @@ def copy_set(files: frozenset[str], dest: Path, root: Path = ROOT) -> None:
         src = root / rel
         if src.is_symlink() or not src.is_file():
             continue  # a submodule gitlink or a symlink: nothing a lone fetch would carry either
-        shutil.copyfile(src, target)
+        try:
+            os.link(src, target)
+        except OSError:
+            shutil.copyfile(src, target)
 
 
 def find_misses(sets, root: Path = ROOT) -> list[str]:
     """One line per (set, run script, what it needs that the set leaves out)."""
-    misses: list[str] = []
-    baseline: dict[str, tuple[bool, str]] = {}
+    ordered_misses: list[tuple[int, int, int, int, str]] = []
     done: set[tuple[frozenset[str], str]] = set()
-    with tempfile.TemporaryDirectory() as tmp:
-        home = Path(tmp) / "home"
-        home.mkdir()
-        for label, files, run in sets:
-            run = [s for s in run if (root / s).is_file()]
-            if not run:
+    static_cache: dict[str, dict[str, str]] = {}
+    main_guard_cache: dict[str, bool] = {}
+    baseline_scripts: list[str] = []
+    baseline_seen: set[str] = set()
+    alone_groups: dict[frozenset[str], list[tuple[int, int, str, str]]] = {}
+
+    for set_idx, (label, files, run) in enumerate(sets):
+        run = [s for s in run if (root / s).is_file()]
+        if not run:
+            continue
+        for run_idx, script in enumerate(run):
+            sub_idx = 0
+            if script not in files:
+                ordered_misses.append((set_idx, 0, run_idx, sub_idx, f"{label}: {script} runs outside its sparse set"))
+                sub_idx += 1
+            refs = static_cache.get(script)
+            if refs is None:
+                refs = static_refs(script, root)
+                static_cache[script] = refs
+            for dep, importer in sorted(refs.items()):
+                if dep not in files:
+                    via = "" if importer == script else f" (via {importer})"
+                    ordered_misses.append((set_idx, 0, run_idx, sub_idx,
+                                           f"{label}: {script} imports {dep}, not in its set{via}"))
+                    sub_idx += 1
+        if len(files) > MAX_COPY_FILES:
+            continue
+        for run_idx, script in enumerate(run):
+            if not script.endswith(".py") or (files, script) in done:
                 continue
-            for script in run:
-                if script not in files:
-                    misses.append(f"{label}: {script} runs outside its sparse set")
-                for dep, importer in sorted(static_refs(script, root).items()):
-                    if dep not in files:
-                        via = "" if importer == script else f" (via {importer})"
-                        misses.append(f"{label}: {script} imports {dep}, not in its set{via}")
-            runnable = [s for s in run if s.endswith(".py") and has_main_guard(s, root)
-                        and (files, s) not in done]
-            if not runnable or len(files) > MAX_COPY_FILES:
+            guarded = main_guard_cache.get(script)
+            if guarded is None:
+                guarded = has_main_guard(script, root)
+                main_guard_cache[script] = guarded
+            if not guarded:
                 continue
-            alone = Path(tempfile.mkdtemp(dir=tmp))
-            copy_set(files, alone, root)
-            for script in runnable:
-                done.add((files, script))
-                if script not in baseline:
-                    baseline[script] = load(root / script, root, home)
-                if not baseline[script][0]:
-                    continue  # does not load in the full tree either (a missing third-party module)
-                ok, tail = load(alone / script, alone, home)
-                if not ok:
-                    misses.append(f"{label}: {script} fails to load with only its set:\n    "
-                                  + tail.replace("\n", "\n    "))
-            shutil.rmtree(alone, ignore_errors=True)
-    return misses
+            done.add((files, script))
+            if script not in baseline_seen:
+                baseline_seen.add(script)
+                baseline_scripts.append(script)
+            alone_groups.setdefault(files, []).append((set_idx, run_idx, label, script))
+
+    if baseline_scripts:
+        workers = _parallel_workers()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            def _run_baseline(script: str) -> tuple[str, tuple[bool, str]]:
+                home = Path(tempfile.mkdtemp(prefix="home-", dir=tmp_path))
+                try:
+                    return script, load(root / script, root, home)
+                finally:
+                    shutil.rmtree(home, ignore_errors=True)
+
+            def _materialize_tree(group: tuple[frozenset[str], list[tuple[int, int, str, str]]]):
+                files, entries = group
+                alone = Path(tempfile.mkdtemp(prefix="alone-", dir=tmp_path))
+                copy_set(files, alone, root)
+                return alone, entries
+
+            def _run_alone(task: tuple[Path, int, int, str, str]):
+                alone, set_idx, run_idx, label, script = task
+                home = Path(tempfile.mkdtemp(prefix="home-", dir=tmp_path))
+                try:
+                    ok, tail = load(alone / script, alone, home)
+                finally:
+                    shutil.rmtree(home, ignore_errors=True)
+                return set_idx, run_idx, label, script, ok, tail
+
+            groups = list(alone_groups.items())
+            if workers <= 1:
+                baseline = dict(_run_baseline(s) for s in baseline_scripts)
+                for files, entries in groups:
+                    live = [e for e in entries if baseline[e[3]][0]]
+                    if not live:
+                        continue
+                    alone, _ = _materialize_tree((files, live))
+                    for set_idx, run_idx, label, script in live:
+                        _, _, _, _, ok, tail = _run_alone((alone, set_idx, run_idx, label, script))
+                        if not ok:
+                            ordered_misses.append((set_idx, 1, run_idx, 0,
+                                                   f"{label}: {script} fails to load with only its set:\n    "
+                                                   + tail.replace("\n", "\n    ")))
+                    shutil.rmtree(alone, ignore_errors=True)
+            else:
+                # Overlap baseline and alone loads in one pool so a script that blocks until RUN_SECONDS
+                # pays that wait once instead of twice; alone results for scripts that fail baseline are discarded.
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    tree_futs = [pool.submit(_materialize_tree, g) for g in groups]
+                    alone_dirs = [tf.result() for tf in tree_futs]
+                    baseline_futs = [pool.submit(_run_baseline, s) for s in baseline_scripts]
+                    alone_futs = [
+                        pool.submit(_run_alone, (alone, set_idx, run_idx, label, script))
+                        for alone, entries in alone_dirs
+                        for set_idx, run_idx, label, script in entries
+                    ]
+                    baseline = dict(bf.result() for bf in baseline_futs)
+                    for af in alone_futs:
+                        set_idx, run_idx, label, script, ok, tail = af.result()
+                        if not baseline[script][0]:
+                            continue  # does not load in the full tree either (a missing third-party module)
+                        if not ok:
+                            ordered_misses.append((set_idx, 1, run_idx, 0,
+                                                   f"{label}: {script} fails to load with only its set:\n    "
+                                                   + tail.replace("\n", "\n    ")))
+
+    ordered_misses.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    return [item[4] for item in ordered_misses]
 
 
 # --- fix: write each workflow's static misses into its sparse list ---------------------------

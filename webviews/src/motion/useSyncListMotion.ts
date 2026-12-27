@@ -127,7 +127,12 @@ export function useSyncListMotion<R extends SyncRow>(
     );
     // A row that came back while its old copy faded out: the copy is gone (items drops it), so
     // its fade and its exit entry go too.
-    const back = [...exiting.keys()].filter((id) => rows.some((row) => row.id === id));
+    const back: string[] = [];
+    if (exiting.size > 0) {
+      for (const row of rows) {
+        if (exiting.has(row.id)) back.push(row.id);
+      }
+    }
     if (back.length > 0) {
       for (const id of back) {
         running.current.get(exitKey(id))?.cancel();

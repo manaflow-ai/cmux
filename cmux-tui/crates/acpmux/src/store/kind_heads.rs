@@ -478,8 +478,11 @@ fn copy_inode(path: &Path) -> Option<u64> {
 }
 
 /// Reads `len` bytes of `file` at `at`.
-fn read_at(file: &mut std::fs::File, at: u64, len: u32) -> std::io::Result<Vec<u8>> {
-    use std::io::Seek as _;
+fn read_at<R: std::io::Read + std::io::Seek>(
+    file: &mut R,
+    at: u64,
+    len: u32,
+) -> std::io::Result<Vec<u8>> {
     file.seek(std::io::SeekFrom::Start(at))?;
     let mut buf = vec![0u8; usize::try_from(len).unwrap_or(usize::MAX)];
     file.read_exact(&mut buf)?;
@@ -597,8 +600,8 @@ impl LocalStore {
         }
         #[cfg(test)]
         SEGMENT_OPENS.with(|n| n.set(n.get() + 1));
-        let mut file = crate::config::private_state_file(path)?;
-        let stamp = kind_index::Stamp::of(&file)?;
+        let mut file = cold_segments::open_segment(path)?;
+        let stamp = kind_index::Stamp::of_segment(&file)?;
         // A system that names no birth time keeps no copy, so no heads.
         if stamp.id.2 == 0 {
             return self.keyed_whole(id, index, path, &scan, keep, visit);
@@ -685,7 +688,7 @@ impl LocalStore {
         id: &str,
         index: u32,
         path: &Path,
-        mut file: Option<std::fs::File>,
+        mut file: Option<cold_segments::SegmentFile>,
         heads: &SegmentHeads,
         kinds: &[&str],
         keep: &mut dyn FnMut(&KindHead<'_>) -> bool,
@@ -698,26 +701,23 @@ impl LocalStore {
                 (view.unread || kinds.contains(&view.kind)) && keep(&view)
             })
             .collect();
-        let mut copy_file = None;
+        let mut copy_file: Option<kind_index::Source> = None;
         let mut records = Vec::with_capacity(picked.len());
         for head in picked {
-            let source = match head.place {
+            let line = match head.place {
                 Place::Segment => {
                     if file.is_none() {
-                        file = Some(crate::config::private_state_file(path).ok()?);
+                        file = Some(cold_segments::open_segment(path).ok()?);
                     }
-                    file.as_mut()?
+                    read_at(file.as_mut()?, head.at, head.len).ok()?
                 }
                 Place::Copy => {
                     if copy_file.is_none() {
-                        let copy =
-                            crate::config::private_state_file(&self.kind_index_path(id, index));
-                        copy_file = Some(copy.ok()?);
+                        copy_file = kind_index::open_copy(&self.kind_index_path(id, index));
                     }
-                    copy_file.as_mut()?
+                    read_at(copy_file.as_mut()?, head.at, head.len).ok()?
                 }
             };
-            let line = read_at(source, head.at, head.len).ok()?;
             if !line.ends_with(b"\n") || record_seq(&line) != head.seq {
                 return None;
             }
@@ -807,3 +807,7 @@ fn settled_for() -> std::time::Duration {
     }
     SETTLED
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "kind_heads_cold_tests.rs"]
+mod cold_tests;

@@ -1,5 +1,21 @@
 use super::*;
 
+/// A chat a paired device starts on a Cloud machine with no folder lasts across a reboot, in a
+/// folder of its own: never the name it asked for, which could be another chat's.
+#[test]
+fn a_device_chat_on_a_cloud_machine_gets_a_fresh_durable_folder() {
+    let of = |cloud_peer, cloud_vm| peer_folder("chat-1".into(), cloud_peer, cloud_vm);
+    let (PeerFolder::Chats(a), PeerFolder::Chats(b)) = (of(false, true), of(false, true)) else {
+        panic!("a device chat on a Cloud machine left ~/chats");
+    };
+    assert!(crate::hub::worktree_care::scratch::is_device_chat_name(&a), "{a}");
+    assert_ne!(a, b);
+    // A Cloud peer keeps its name, and any other machine its temporary folder.
+    assert_eq!(of(true, true), PeerFolder::Chats("chat-1".into()));
+    assert_eq!(peer_folder("7".into(), true, true), PeerFolder::Chats("peer-7".into()));
+    assert_eq!(of(false, false), PeerFolder::Temp("chat-1".into()));
+}
+
 #[test]
 fn cloud_peer_uses_a_durable_chat_folder() {
     let home = std::env::temp_dir().join(format!("cmux-cloud-peer-{}", std::process::id()));
@@ -23,6 +39,26 @@ fn cloud_peer_uses_a_durable_chat_folder() {
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
     }
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// The first chats of a machine, started at the same moment, all find `~/chats` missing: one makes
+/// it, and the others go on in the folder it made.
+#[test]
+fn first_chats_at_the_same_moment_all_get_their_folder() {
+    for _ in 0..50 {
+        let home = tempfile::tempdir().unwrap();
+        let (home, start) = (home.path(), std::sync::Barrier::new(8));
+        std::thread::scope(|scope| {
+            for chat in 0..8 {
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    let made = cloud_chat_folder_under(home, &format!("chat-{chat}"));
+                    assert!(made.as_ref().is_ok_and(|dir| dir.is_dir()), "{made:?}");
+                });
+            }
+        });
+    }
 }
 
 /// A lane host, 2026-11-28: `~/chats` was this user's folder at mode 775, and every start

@@ -93,20 +93,53 @@ DEFAULT_COMPONENT_ROOTS = (
 
 def walk_files(root: Path):
     """Yields (relative posix path, size) for every regular file under root."""
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort()
-        for name in sorted(filenames):
-            p = Path(dirpath) / name
-            if p.is_symlink() or not p.is_file():
+    def _walk(dirpath: str, rel_prefix: str):
+        dirs: list[tuple[str, str]] = []
+        files: list[tuple[str, os.DirEntry]] = []
+        try:
+            with os.scandir(dirpath) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            dirs.append((name, entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            files.append((name, entry))
+                    except OSError:
+                        pass
+        except OSError:
+            return
+        files.sort(key=lambda item: item[0])
+        for name, entry in files:
+            try:
+                size = entry.stat(follow_symlinks=False).st_size
+            except OSError:
                 continue
-            yield p.relative_to(root).as_posix(), p.stat().st_size
+            yield (f"{rel_prefix}{name}", size)
+        dirs.sort(key=lambda item: item[0])
+        for name, subpath in dirs:
+            yield from _walk(subpath, f"{rel_prefix}{name}/")
+
+    yield from _walk(os.fspath(root), "")
 
 
 def all_paths(root: Path):
     """Every file, directory and symlink under root, relative, posix."""
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        for name in dirnames + filenames:
-            yield (Path(dirpath) / name).relative_to(root).as_posix()
+    stack: list[tuple[str, str]] = [(os.fspath(root), "")]
+    while stack:
+        dirpath, rel_prefix = stack.pop()
+        try:
+            with os.scandir(dirpath) as it:
+                for entry in it:
+                    rel = f"{rel_prefix}{entry.name}"
+                    yield rel
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{rel}/"))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def component_of(rel: str, roots=DEFAULT_COMPONENT_ROOTS) -> str:
@@ -294,11 +327,107 @@ def dmg_estimate(path: str) -> int:
 
 
 def sha256_of(path: str) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
         while chunk := f.read(4 * MIB):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
+
+
+def _thin_macho_parts_from_header(buf: bytes, slice_size: int) -> dict[str, int] | None:
+    if len(buf) < 32:
+        return None
+    magic = struct.unpack_from("<I", buf, 0)[0]
+    if magic != 0xFEEDFACF:
+        return None
+    ncmds = struct.unpack_from("<I", buf, 16)[0]
+    parts = {"code and data": 0, "unwind tables": 0, "symbols": 0, "export trie": 0, "code signature": 0}
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", buf[off:off + 8])
+        if cmd == 0x19:  # LC_SEGMENT_64
+            seg = buf[off + 8: off + 24].rstrip(b"\0").decode(errors="replace")
+            nsects = struct.unpack("<I", buf[off + 64: off + 68])[0]
+            so = off + 72
+            for _s in range(nsects):
+                sect = buf[so: so + 16].rstrip(b"\0").decode(errors="replace")
+                ssize = struct.unpack("<Q", buf[so + 40: so + 48])[0]
+                stype = struct.unpack("<I", buf[so + 64: so + 68])[0] & 0xFF
+                if stype not in (0x1, 0xC, 0x12):  # zerofill takes no file bytes
+                    key = ("unwind tables" if sect in UNWIND_SECTIONS
+                           else "debug info" if seg == "__DWARF" else "code and data")
+                    parts[key] = parts.get(key, 0) + ssize
+                so += 80
+        elif cmd == 0x2:  # LC_SYMTAB
+            _so, nsyms, _st, strsize = struct.unpack("<IIII", buf[off + 8: off + 24])
+            parts["symbols"] += nsyms * 16 + strsize
+        elif cmd == 0x80000033:  # LC_DYLD_EXPORTS_TRIE: dataoff, datasize
+            parts["export trie"] += struct.unpack("<I", buf[off + 12: off + 16])[0]
+        elif cmd in (0x22, 0x80000022):  # LC_DYLD_INFO(_ONLY): its last pair is export_off, export_size
+            parts["export trie"] += struct.unpack("<I", buf[off + 44: off + 48])[0]
+        elif cmd == 0x1D:  # LC_CODE_SIGNATURE
+            parts["code signature"] += struct.unpack("<I", buf[off + 12: off + 16])[0]
+        off += size
+    parts["headers, link edit and padding"] = max(0, slice_size - sum(parts.values()))
+    return parts
+
+
+def macho_parts_file(path: str, total_size: int | None = None) -> dict[str, int] | None:
+    """Like macho_parts(), reading only Mach-O headers and load commands from disk (0 heap copy of code/data)."""
+    with open(path, "rb") as fh:
+        if total_size is None:
+            fh.seek(0, os.SEEK_END)
+            total_size = fh.tell()
+            fh.seek(0)
+        if total_size < 32:
+            return None
+        head = fh.read(32)
+        if len(head) < 32:
+            return None
+        magic_be = struct.unpack_from(">I", head, 0)[0]
+        if magic_be in (0xCAFEBABE, 0xCAFEBABF):
+            wide = magic_be == 0xCAFEBABF
+            n = struct.unpack_from(">I", head, 4)[0]
+            entry = 32 if wide else 20
+            if n == 0 or n > 16 or 8 + n * entry > total_size:
+                return None
+            fh.seek(8)
+            table = fh.read(n * entry)
+            if len(table) < n * entry:
+                return None
+            parts: dict[str, int] = {}
+            for i in range(n):
+                e = table[entry * i: entry * (i + 1)]
+                off, size = struct.unpack(">QQ", e[8:24]) if wide else struct.unpack(">II", e[8:16])
+                if off >= total_size:
+                    continue
+                slice_len = min(size, total_size - off)
+                if slice_len < 32:
+                    continue
+                fh.seek(off)
+                shdr = fh.read(32)
+                if len(shdr) < 32 or struct.unpack_from("<I", shdr, 0)[0] != 0xFEEDFACF:
+                    continue
+                ncmds = struct.unpack_from("<I", shdr, 16)[0]
+                sizeofcmds = struct.unpack_from("<I", shdr, 20)[0]
+                cmd_read = min(sizeofcmds if (sizeofcmds or ncmds == 0) else slice_len - 32, slice_len - 32)
+                sbuf = shdr + fh.read(cmd_read)
+                for k, v in (_thin_macho_parts_from_header(sbuf, slice_len) or {}).items():
+                    parts[k] = parts.get(k, 0) + v
+            if not parts:
+                return None
+            rest = "headers, link edit and padding"
+            parts[rest] = parts.get(rest, 0) + max(0, total_size - sum(parts.values()))
+            return parts
+        if struct.unpack_from("<I", head, 0)[0] != 0xFEEDFACF:
+            return None
+        ncmds = struct.unpack_from("<I", head, 16)[0]
+        sizeofcmds = struct.unpack_from("<I", head, 20)[0]
+        cmd_read = min(sizeofcmds if (sizeofcmds or ncmds == 0) else total_size - 32, total_size - 32)
+        buf = head + fh.read(cmd_read)
+        return _thin_macho_parts_from_header(buf, total_size)
 
 
 def macho_parts(data: bytes) -> dict[str, int] | None:
@@ -387,13 +516,13 @@ def file_facts(job: tuple[str, str]) -> dict:
     path = os.path.join(root, rel)
     with open(path, "rb") as f:
         head = f.read(4)
-    facts = {"rel": rel, "bytes": os.path.getsize(path), "dmg": dmg_estimate(path), "sha256": sha256_of(path)}
+    size = os.path.getsize(path)
+    facts = {"rel": rel, "bytes": size, "dmg": dmg_estimate(path), "sha256": sha256_of(path)}
     if head in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
-        with open(path, "rb") as f:
-            try:
-                facts["macho"] = macho_parts(f.read())
-            except struct.error:  # truncated load commands: counted as a plain file
-                facts["macho"] = None
+        try:
+            facts["macho"] = macho_parts_file(path, size)
+        except struct.error:  # truncated load commands: counted as a plain file
+            facts["macho"] = None
     return facts
 
 
@@ -702,15 +831,15 @@ def breakdown_facts(job: tuple[str, str]) -> dict:
     """A file's size, hash and Mach-O parts, without the DMG estimate (runs in a worker)."""
     root, rel = job
     path = os.path.join(root, rel)
-    facts = {"rel": rel, "bytes": os.path.getsize(path), "sha256": sha256_of(path)}
+    size = os.path.getsize(path)
+    facts = {"rel": rel, "bytes": size, "sha256": sha256_of(path)}
     with open(path, "rb") as f:
         head = f.read(4)
     if head in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
-        with open(path, "rb") as f:
-            try:
-                facts["macho"] = macho_parts(f.read())
-            except struct.error:
-                facts["macho"] = None
+        try:
+            facts["macho"] = macho_parts_file(path, size)
+        except struct.error:
+            facts["macho"] = None
     return facts
 
 

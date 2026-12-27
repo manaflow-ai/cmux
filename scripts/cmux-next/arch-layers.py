@@ -88,19 +88,37 @@ def load_graph(dump: str | None, mapped_types: set[str]) -> dict[str, list[str]]
     return graph
 
 
+def _scandir_swift(root: Path) -> list[str]:
+    found: list[str] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif name.endswith(".swift") and entry.is_file(follow_symlinks=True):
+                            found.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return found
+
+
 def swift_lines(path: Path) -> int:
     if not path.is_dir():
         return 0
     total = 0
-    for dirpath, _, filenames in os.walk(path):
-        for fname in filenames:
-            if not fname.endswith(".swift"):
-                continue
-            with open(os.path.join(dirpath, fname), "rb") as handle:
-                raw = handle.read()
-            if b"\r" in raw:
-                raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            total += raw.count(b"\n")
+    for fpath in _scandir_swift(path):
+        with open(fpath, "rb") as handle:
+            raw = handle.read()
+        if b"\r" in raw:
+            raw = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        total += raw.count(b"\n")
     return total
 
 
@@ -206,11 +224,7 @@ def impurities(target: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     if not target.is_dir():
         return found
-    paths: list[Path] = []
-    for dirpath, _, filenames in os.walk(target):
-        for fname in filenames:
-            if fname.endswith(".swift"):
-                paths.append(Path(dirpath) / fname)
+    paths = [Path(p) for p in _scandir_swift(target)]
     paths.sort()
     for path in paths:
         if len(found) == len(IMPURE):
@@ -259,12 +273,15 @@ def grep_counts(closure=None) -> dict[str, int]:
     texts: dict[str, str] = {}
     roots = [(closure.repo / d, d) for d in closure.scope.sources] if closure else [(SOURCES, counts.SOURCES)]
     for root, prefix in roots:
-        for path in root.rglob("*.swift"):
-            text = path.read_text(errors="ignore")
+        root_str = os.fspath(root)
+        root_len = len(root_str.rstrip(os.sep)) + 1
+        for fpath in _scandir_swift(root):
+            with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read()
             for name, pattern in COUNTS.items():
                 totals[name] += len(pattern.findall(text))
-            # Keyed like the repository path, so a file's Swift module (its package directory) is the same.
-            texts[f"{prefix}/{path.relative_to(root).as_posix()}"] = text
+            rel = fpath[root_len:].replace(os.sep, "/")
+            texts[f"{prefix}/{rel}"] = text
     totals["nc_observers"] = counts.observer_registrations(texts, closure.scope if closure else None).total()
     return totals
 

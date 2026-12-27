@@ -19,7 +19,7 @@ enum LiveWebHandlers {
     static let stopID: ActionID = "liveWeb.stop"
     static let swiftStartID: ActionID = "liveSwift.start"
     static let swiftStopID: ActionID = "liveSwift.stop"
-    private static let toast = CLIRowToast(id: "live-web", category: "live-web", didNotFinish: { LiveWebStrings.didNotFinish }, failed: { LiveWebStrings.failed($0) }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) }
+    private static var toast: CLIRowToast { CLIRowToast(id: "live-web", category: "live-web", didNotFinish: { LiveWebStrings.didNotFinish }, failed: { LiveWebStrings.failed($0) }, runCLI: { await BundledCLIRun.run($0, $1, timeout: $2).map { CLIRunOutput(status: $0.status, stdout: $0.stdout, stderr: $0.stderr) } }) { _ = CmuxToastCenter.shared.show(CmuxToast(id: $0, message: $1, duration: $2), in: $3) } }
     /// `start` may install the checkout's webviews packages first, then waits up to 60 s for the server.
     private static let startTimeout: Duration = .seconds(300)
 

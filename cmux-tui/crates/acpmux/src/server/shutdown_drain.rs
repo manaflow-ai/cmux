@@ -74,6 +74,33 @@ pub(crate) fn holding_a_restart(hub: &Hub) -> Vec<String> {
     methods
 }
 
+/// `_acpmux/status` with this `true` answers only `host_pressure` (`Hub::host_pressure_only`),
+/// skipping peers, disk, agent and gauge work; an older daemon ignores it and sends full status.
+pub(crate) const HOST_PRESSURE_ONLY: &str = "hostPressure";
+/// `_acpmux/status` with this `true` omits the `peers` array (~72% of a fleet daemon's status
+/// bytes) for callers that only read local daemon metadata; an older daemon sends full status.
+pub(crate) const OMIT_PEERS: &str = "omitPeers";
+
+/// `_acpmux/status` dispatched by its lightweight mode flags:
+/// - `listCounts: true`: only closed counts and peers (`Hub::list_counts`).
+/// - `hostPressure: true`: only `host_pressure` (`Hub::host_pressure_only`), skipping peers/disk/agents.
+/// - `omitPeers: true`: full status without the `peers` array (~72% smaller on fleet hosts).
+pub(crate) async fn status_for(hub: &Hub, params: &Value) -> Value {
+    if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) {
+        return hub.list_counts();
+    }
+    if params.get(HOST_PRESSURE_ONLY) == Some(&Value::Bool(true)) {
+        return hub.host_pressure_only().await;
+    }
+    let mut reply = status(hub).await;
+    if params.get(OMIT_PEERS) == Some(&Value::Bool(true))
+        && let Some(fields) = reply.as_object_mut()
+    {
+        fields.remove("peers");
+    }
+    reply
+}
+
 /// `_acpmux/status`'s answer: the hub's status, its pending update, and [`REQUESTS_IN_FLIGHT`].
 pub(crate) async fn status(hub: &Hub) -> Value {
     let mut status = crate::update_pending::with(hub.status().await).await;

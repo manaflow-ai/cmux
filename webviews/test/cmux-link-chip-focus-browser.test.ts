@@ -54,7 +54,14 @@ await requireBrowserLane("cmux-link-chip-focus-browser.test.ts", async () => {
       platform: "browser",
       jsx: "automatic",
       define: { "process.env.NODE_ENV": '"development"' },
-      loader: { ".css": "empty", ".svg": "text", ".woff2": "empty", ".png": "empty", ".json": "json" },
+      loader: {
+        ".css": "empty",
+        ".svg": "text",
+        ".woff2": "empty",
+        ".png": "empty",
+        ".webp": "empty",
+        ".json": "json",
+      },
       write: false,
       logLevel: "silent",
     });

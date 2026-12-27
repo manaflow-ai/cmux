@@ -4,7 +4,8 @@ import CmuxNextAgentPane
 import CmuxNextAppCore
 @testable import CmuxNextApp
 import CmuxNextBridge
-import CmuxNextDaemon
+@testable import CmuxNextDaemon
+import CmuxNextDaemonService
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
@@ -26,7 +27,7 @@ struct ClassicMigrationTests {
     private static let fixture = ClassicTestHome.groupsFixture
 
     /// What the tree holds after a run.
-    private struct Tree {
+    struct Tree {
         /// Workspace names (Home and the launch's New Tab page left out).
         var names: [String] = []
         /// Group name by workspace name.
@@ -42,7 +43,7 @@ struct ClassicMigrationTests {
 
     /// A Mac that ran classic: the daemon's home folder with classic's session file, the
     /// migration's folder the daemon keeps there, and a daemon state folder, all under one scratch folder.
-    private final class Mac {
+    final class Mac {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cn-migrate-\(UUID().uuidString.prefix(8))")
         var home: ClassicTestHome { ClassicTestHome(root: root) }
         var session: URL { home.session() }
@@ -53,6 +54,8 @@ struct ClassicMigrationTests {
         var bundleID = "com.cmuxterm.app.next"
         var migration: URL { home.migration(bundleID) }
         var ledger: URL { migration.appendingPathComponent("ledger.json") }
+        /// Connects the app to this Mac's daemon again after its connection went (set at launch).
+        var connect: (@Sendable () -> DaemonConnection)?
 
         func readLedger() throws -> ClassicTestLedger { try ClassicTestLedger.read(migration) }
 
@@ -82,7 +85,7 @@ struct ClassicMigrationTests {
     /// The first app launch on `mac`: restore and the launch's migration, then `after`.
     /// `verified: false` connects without the install key, so the daemon refuses `classic_import.*` as it refuses an
     /// app it cannot verify.
-    private func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted, verified: Bool = true,
+    func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted, verified: Bool = true,
                         after: @MainActor (AppServices) async throws -> Void = { _ in }) async throws -> Tree {
         let binary = try #require(SameTreeDaemonBinary.url)
         // `classic_import.*` is the verified app's only: the daemon gets an install key and the
@@ -104,10 +107,12 @@ struct ClassicMigrationTests {
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
         services.onboarding.classicSessionsDirectory = mac.home.classic
-        services.daemon.start {
-            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: verified ? key : nil)),
+        let connect: @Sendable () -> DaemonConnection = {
+            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, sessionEvents: true, clientHello: .init(installKey: verified ? key : nil)),
                              endpointProvider: launcher.endpointProvider)
         }
+        mac.connect = connect
+        services.daemon.start(makeConnection: connect)
         services.windows.restoreWhenLoaded()
         defer {
             services.daemon.shutdownConnection()
@@ -146,7 +151,7 @@ struct ClassicMigrationTests {
         try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in .accepted }
     }
 
-    private static func read(_ services: AppServices) -> Tree {
+    static func read(_ services: AppServices) -> Tree {
         let store = services.daemon.store
         var tree = Tree(notice: services.onboarding.classicImportNotice)
         let groups = Dictionary(store.personal.groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -216,7 +221,7 @@ struct ClassicMigrationTests {
         let mac = try Mac()
         _ = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
-            await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
+            await #expect(throws: ClassicSettingsNotImported.self) { try await Self.relaunch(services) }
             let interrupted = try mac.readLedger()
             #expect(interrupted.state == "inProgress")
             let names = Self.read(services).names
@@ -272,6 +277,20 @@ struct ClassicMigrationTests {
         #expect(FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
     }
 
+    /// The first update keeps classic's sidebar order, groups between ungrouped workspaces included.
+    @Test func theFirstUpdateKeepsClassicsOrder() async throws {
+        let expected = ["alpha", "in one", "beta", "in two", "gamma"]
+        let mac = try Mac { Self.mixed(&$0, expected, one: ["in one"], two: ["in two"]) }
+        let tree = try await launch(mac) { services in
+            await services.placementsSettled()
+            let store = services.daemon.store
+            let window = try #require(services.windows.active?.state.id)
+            let names = services.sidebarRows(window: window).compactMap { store.workspace(id: $0)?.name }
+            #expect(names.filter(expected.contains) == expected, "\(names)")
+        }
+        #expect(tree.groups["in one"] == "Backend" && tree.groups["in two"] == "Second", "\(tree.groups)")
+    }
+
     /// A person who already set NEXT up by hand (classic's workspaces never came over, so they made their own) still
     /// gets every classic workspace at the next launch, without being asked (Aziz, 2026-12-17: "we migrate their
     /// workspaces regardless"). Their own keep their place on top; classic's join the bottom of the sidebar, its pin
@@ -301,21 +320,10 @@ struct ClassicMigrationTests {
             let mine = window.flatMap { services.windows.states[$0] }
             shownAfter = mine?.workspaceID
             ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
-            // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
-            if let state = mine, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
-                let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
-                order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
-                    .flatMap(\.nodes).flatMap { node -> [String] in
-                        switch node {
-                        case .workspace(let workspace): [workspace.id.rawValue]
-                        case .group(let group): group.workspaces.map(\.id.rawValue)
-                        case .item: []
-                        }
-                    }
-            }
+            if let mine { order = services.sidebarRows(window: mine.id) }
         }
         for name in Self.classicNames + ["mine one", "mine two"] { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
-        #expect(tree.pinned.contains("pinned one"), "\(tree.pinned)")
+        #expect(tree.pinned.contains("pinned one") && tree.groups["split api"] == "Backend", "\(tree.pinned) \(tree.groups)")
         let imported = order.filter { !own.contains($0) }
         let lastOwn = own.compactMap { order.firstIndex(of: $0) }.max()
         #expect(lastOwn != nil && !imported.isEmpty && imported.allSatisfy { order.firstIndex(of: $0)! > lastOwn! },
@@ -425,6 +433,9 @@ struct ClassicMigrationTests {
             while Self.read(services).groups["made while downgraded"] == nil, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
             }
+            // The person typed that name: it is pinned, so no tab title takes its place.
+            let named = services.daemon.store.workspaces.first { $0.name == "made while downgraded" }
+            #expect(named?.nameSource == .user)
         }
         #expect(tree.names.filter { $0 == "made while downgraded" }.count == 1, "\(tree.names)")
         #expect(tree.names.filter { $0 == "split api" }.count == 1 && !tree.names.contains("renamed in classic"), "\(tree.names)")
@@ -448,6 +459,64 @@ struct ClassicMigrationTests {
         #expect(tree.names.filter { $0 == "pinned one" }.count == 1, "\(tree.names)")
         let resumed = try mac.readLedger()
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
+    }
+
+    /// A half-made workspace the person has started something in since is never closed: the next launch makes the
+    /// workspace again beside it.
+    @Test func aHalfMadeWorkspaceSomeoneWorksInIsNotClosed() async throws {
+        let mac = try Mac()
+        let key = ClassicTestHome.pinnedKey
+        _ = try await launch(mac) { services in
+            var ledger = try mac.readLedger()
+            let half = try #require(ledger.workspaces[key]?.nextWorkspace)
+            ledger.state = "inProgress"
+            ledger.workspaces[key]?.stage = "created"
+            try ledger.write(mac.migration)
+            let store = services.daemon.store
+            let tab = try #require(store.workspace(id: half)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            // Reported right before the run: its cleanup must not read the store before this shows there.
+            _ = try await #require(services.daemon.connection).request(ReportAgentRequest(surface: tab.surface, state: .idle))
+            let resume = try await Self.relaunch(services)
+            #expect(resume.decision == .resume && resume.opened.count == 1 && resume.opened != [half], "\(resume)")
+            #expect(store.workspace(id: half) != nil, "the workspace in use was closed")
+        }
+        let ledger = try mac.readLedger()
+        #expect(ledger.state == "completed" && ledger.workspaces[key]?.stage == "done", "\(ledger)")
+    }
+
+    /// What a failed import and the next run's cleanup close: only a workspace nothing runs in, by the daemon's state
+    /// at that moment. An agent the store does not show yet keeps its workspace, and so does a store that cannot catch up.
+    @Test func aHalfMadeWorkspaceClosesOnlyWhenTheDaemonShowsItUnused() async throws {
+        let mac = try Mac()
+        _ = try await launch(mac) { services in
+            let daemon = services.daemon, store = daemon.store
+            let connection = try #require(daemon.connection)
+            let made = try #require(try mac.readLedger().workspaces[ClassicTestHome.pinnedKey]?.nextWorkspace)
+            let half = HalfMadeWorkspace(made, on: daemon)
+            let tab = try #require(store.workspace(id: made)?.screens.flatMap(\.panes).flatMap(\.tabs).first)
+            _ = try await daemon.appliedThroughSyncBarrier()
+
+            // The store cannot catch up: the unused workspace stays.
+            store.eventHold = { _ in true }
+            _ = try await connection.request(ReportAgentRequest(surface: tab.surface, state: .idle))
+            #expect(!tab.runsCommandOrAgent, "fixture: the report is not late")
+            await half.closeUnlessUsed()
+            #expect(!tab.runsCommandOrAgent, "fixture: the store caught up while held")
+
+            // The report arrives while the close waits: the workspace is in use.
+            let close = Task { await half.closeUnlessUsed() }
+            try await Task.sleep(for: .milliseconds(300))
+            store.releaseHeldEvents()
+            await close.value
+            _ = try await daemon.appliedThroughSyncBarrier()
+            #expect(tab.runsCommandOrAgent && store.workspace(id: made) != nil, "the workspace in use was closed")
+
+            // The agent ended: nothing runs there.
+            _ = try await connection.request(ReportAgentRequest(surface: tab.surface, state: .done))
+            await half.closeUnlessUsed()
+            _ = try await daemon.appliedThroughSyncBarrier()
+            #expect(store.workspace(id: made) == nil, "the unused workspace stayed open")
+        }
     }
 
     /// A terminal whose shell ends at once (a broken login file) costs its own tab, never the workspace: the import

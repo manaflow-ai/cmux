@@ -355,15 +355,27 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {
+        let ext = pathExtension.lowercased()
         // Module scripts need a JavaScript type, and UTType does not know every extension (.mjs).
-        switch pathExtension.lowercased() {
+        switch ext {
         case "js", "mjs": return "text/javascript"
         case "css": return "text/css"
-        case "html": return "text/html"
+        case "html", "htm": return "text/html"
         case "json": return "application/json"
         case "wasm": return "application/wasm"
+        case "svg": return "image/svg+xml"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "ico": return "image/vnd.microsoft.icon"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
+        case "txt": return "text/plain"
+        case "pdf": return "application/pdf"
+        case "": return "application/octet-stream"
         default: break
         }
-        return UTType(filenameExtension: pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        return UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
     }
 }

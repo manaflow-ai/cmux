@@ -1,6 +1,6 @@
+import CmuxNextBrowserCore
 import AppKit
 import CmuxNextDesign
-import CmuxNextPages
 import UniformTypeIdentifiers
 
 /// The windows one bubble opens: the certificate viewer, site settings and on-device site data.
@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// (webviews/src/pages/certificate, site-settings, site-data) drawn from `PageInfoWindowWire`.
 final class PageInfoWindows {
     /// Makes a window's React page; tests pass their own.
-    var makeWebContent: @MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)? = { BrowserChromeWebHost($0) }
+    var makeWebContent: @MainActor (BrowserChromeWebPage) -> (any BrowserChromeWebContent)? = { _ in nil }
     private var certificate: PageInfoWebWindow?
     private var siteSettings: SiteSettingsSource?
     private var siteData: PageInfoWebWindow?

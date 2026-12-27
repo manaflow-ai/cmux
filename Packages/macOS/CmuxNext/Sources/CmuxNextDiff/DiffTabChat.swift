@@ -1,5 +1,4 @@
 public import CmuxNextAgentPane
-public import CmuxNextDaemonService
 import Foundation
 
 /// The chat on this Mac that opened a diff tab (hq #7563): Send to agent hands it the tab's review
@@ -17,7 +16,7 @@ public struct DiffTabChat: Sendable {
     }
 
     /// The chat whose acpmux session id is `session`, for a diff tab whose session host is `link`'s.
-    public static func of(session: String?, on link: AgentPaneGitLink, replies: AcpmuxReplySender,
+    public static func of(session: String?, on link: any DiffGitLink, replies: AcpmuxReplySender,
                           environment: AcpmuxEnvironment?) -> DiffTabChat? {
         of(session: session, hostSends: link.sendsDiffComments, isLocal: link.isLocal, replies: replies,
            environment: environment)

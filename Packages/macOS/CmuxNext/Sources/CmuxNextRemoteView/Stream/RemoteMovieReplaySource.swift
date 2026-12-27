@@ -119,8 +119,11 @@ public nonisolated final class RemoteMovieReplaySource: RemoteViewStreamSource {
     }
 
     /// Starts the replay from the beginning; a second call ends the first replay.
-    public func accessUnits() -> AsyncStream<RemoteAccessUnit> {
-        let (stream, continuation) = AsyncStream.makeStream(of: RemoteAccessUnit.self, bufferingPolicy: .bufferingNewest(8))
+    public func accessUnits() -> AsyncStream<RemoteAccessUnit> { accessUnits(keeping: .bufferingNewest(8)) }
+
+    /// `accessUnits()` with its own rule for a reader that falls behind: a viewer keeps the newest units, as live.
+    func accessUnits(keeping units: AsyncStream<RemoteAccessUnit>.Continuation.BufferingPolicy) -> AsyncStream<RemoteAccessUnit> {
+        let (stream, continuation) = AsyncStream.makeStream(of: RemoteAccessUnit.self, bufferingPolicy: units)
         let samples = samples, codec = codec, loops = loops, rate = rate, period = period
         // task-owner: this replay; ends with its last loop, the stream's consumer, or the next replay
         let task = Task.detached(priority: .userInitiated) {

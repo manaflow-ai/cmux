@@ -25,7 +25,7 @@ use crate::{Graph, Node, State, quantiles};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -102,15 +102,31 @@ struct Tool {
 /// `{"seq":N,"at":N,"dir":"D","kind":"K"` without a full parse: most lines are streamed chunks
 /// whose bodies the analysis never reads.
 fn header(line: &str) -> Option<(i64, &str, &str)> {
-    line.get(..64)?.find("\"at\":")?;
-    let (_, rest) = line.split_once("\"at\":")?;
-    let at_end = rest.find(|c: char| !c.is_ascii_digit())?;
-    let (at, rest) = rest.split_at_checked(at_end)?;
-    let at: i64 = at.parse().ok()?;
-    let (_, rest) = rest.split_once("\"dir\":\"")?;
-    let (dir, rest) = rest.split_once('"')?;
-    let (_, rest) = rest.split_once("\"kind\":\"")?;
-    let (kind, _) = rest.split_once('"')?;
+    let prefix = line.get(..64)?;
+    let at_idx = prefix.find("\"at\":")?;
+    let after_at = line.get(at_idx + 5..)?;
+    let mut at: i64 = 0;
+    let mut digits = 0usize;
+    for &b in after_at.as_bytes() {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        at = at.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+        digits += 1;
+    }
+    if digits == 0 || digits == after_at.len() {
+        return None;
+    }
+    let rest = after_at.get(digits..)?;
+    let dir_start = rest.find("\"dir\":\"")? + 7;
+    let after_dir = rest.get(dir_start..)?;
+    let dir_end = after_dir.find('"')?;
+    let dir = after_dir.get(..dir_end)?;
+    let after_dir_q = after_dir.get(dir_end + 1..)?;
+    let kind_start = after_dir_q.find("\"kind\":\"")? + 8;
+    let after_kind = after_dir_q.get(kind_start..)?;
+    let kind_end = after_kind.find('"')?;
+    let kind = after_kind.get(..kind_end)?;
     Some((at, dir, kind))
 }
 
@@ -314,139 +330,190 @@ impl Turn {
     }
 }
 
-fn read_session(dir: &Path, session: &str, since_ms: i64, since: SystemTime, report: &mut Report) {
+fn read_session(
+    dir: &Path,
+    session: &str,
+    since_ms: i64,
+    since: SystemTime,
+    line_buf: &mut Vec<u8>,
+    report: &mut Report,
+) {
     let Ok(entries) = fs::read_dir(dir.join("events")) else { return };
-    let mut files: Vec<PathBuf> = entries
+    let mut files: Vec<(PathBuf, u64)> = entries
         .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".ndjson"))
-        .filter(|e| e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m >= since))
-        .map(|e| e.path())
+        .filter(|e| e.file_name().as_encoded_bytes().ends_with(b".ndjson"))
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            let modified = meta.modified().ok()?;
+            (modified >= since).then(|| (e.path(), meta.len()))
+        })
         .collect();
     if files.is_empty() {
         return;
     }
-    files.sort();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
     report.sessions_read += 1;
     let mut queued: HashMap<String, i64> = HashMap::new();
     let mut dequeued: Option<(String, i64)> = None;
     let mut turn: Option<Turn> = None;
-    for path in files {
-        let Ok(file) = fs::File::open(&path) else { continue };
+    const WHOLE_FILE_LIMIT: u64 = 64 * 1024 * 1024;
+    let mut process_line = |line: &str, report: &mut Report| {
+        let Some((at, dir, kind)) = header(line) else {
+            report.bad_lines += 1;
+            return;
+        };
+        if at < since_ms {
+            return;
+        }
+        let full = || serde_json::from_str::<Value>(line).ok();
+        match (dir, kind) {
+            ("mux", "queued") => {
+                if let Some(id) = full().and_then(|v| {
+                    v.pointer("/msg/promptId").and_then(Value::as_str).map(str::to_string)
+                }) {
+                    queued.insert(id, at);
+                }
+            }
+            ("mux", "dequeued") => {
+                let id = full()
+                    .and_then(|v| {
+                        v.pointer("/msg/promptId").and_then(Value::as_str).map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                dequeued = Some((id, at));
+            }
+            ("mux", "turn_started") => {
+                let id = full()
+                    .and_then(|v| {
+                        v.pointer("/msg/promptId").and_then(Value::as_str).map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                let deq =
+                    dequeued.take().filter(|(d, _)| d == &id || id.is_empty()).map(|(_, t)| t);
+                turn = Some(Turn {
+                    session: session.to_string(),
+                    queued: queued.remove(&id),
+                    prompt_id: id,
+                    dequeued: deq,
+                    started: at,
+                    ..Turn::default()
+                });
+            }
+            ("mux", "turn_end") => {
+                if let Some(t) = turn.take() {
+                    t.finish(at, report);
+                }
+            }
+            _ => {
+                let Some(t) = turn.as_mut() else { return };
+                if t.out.is_none() {
+                    if dir == "out" && kind == "session/prompt" {
+                        t.out = Some(at);
+                        t.waker = t.prev.take();
+                    } else {
+                        if dir == "in" {
+                            t.last_in = Some(at);
+                        }
+                        // Our own write's receipts (`_acpmux/host_queued`, `claude.stdin`) are the
+                        // write, not what woke it.
+                        if kind != "status" && dir != "out" {
+                            t.prev = Some((at, format!("{dir}:{kind}")));
+                        }
+                    }
+                    return;
+                }
+                if dir != "in" {
+                    return;
+                }
+                if t.first_in.is_none() && FIRST_IN.contains(&kind) {
+                    t.first_in = Some(at);
+                }
+                if kind == "tool_call" || kind == "tool_call_update" {
+                    let Some(v) = full() else { return };
+                    let u = v.pointer("/msg/params/update").unwrap_or(&Value::Null);
+                    let Some(id) = u.get("toolCallId").and_then(Value::as_str) else {
+                        return;
+                    };
+                    let at_index = match t.tool_index.get(id) {
+                        Some(&i) => i,
+                        None => {
+                            let name = u
+                                .pointer("/_meta/claude/tool")
+                                .and_then(Value::as_str)
+                                .or(u.get("title").and_then(Value::as_str))
+                                .unwrap_or("tool");
+                            t.tools.push(Tool {
+                                name: name.chars().take(40).collect(),
+                                detail: None,
+                                start: at,
+                                end: None,
+                            });
+                            t.tool_index.insert(id.to_string(), t.tools.len() - 1);
+                            t.tools.len() - 1
+                        }
+                    };
+                    let Some(tool) = t.tools.get_mut(at_index) else { return };
+                    if tool.detail.is_none()
+                        && let Some(cmd) = u.pointer("/rawInput/command").and_then(Value::as_str)
+                    {
+                        tool.detail = command_word(cmd);
+                    }
+                    if matches!(
+                        u.get("status").and_then(Value::as_str),
+                        Some("completed" | "failed")
+                    ) && tool.end.is_none()
+                    {
+                        tool.end = Some(at);
+                    }
+                }
+            }
+        }
+    };
+    for (path, file_len) in files {
+        let Ok(mut file) = fs::File::open(&path) else { continue };
         report.files_read += 1;
-        for line in BufReader::with_capacity(1 << 20, file).lines() {
-            let Ok(line) = line else {
+        if file_len <= WHOLE_FILE_LIMIT {
+            line_buf.clear();
+            line_buf.reserve((file_len as usize).saturating_add(1));
+            if file.read_to_end(line_buf).is_err() {
                 report.bad_lines += 1;
-                continue;
-            };
-            let Some((at, dir, kind)) = header(&line) else {
-                report.bad_lines += 1;
-                continue;
-            };
-            if at < since_ms {
                 continue;
             }
-            let full = || serde_json::from_str::<Value>(&line).ok();
-            match (dir, kind) {
-                ("mux", "queued") => {
-                    if let Some(id) = full().and_then(|v| {
-                        v.pointer("/msg/promptId").and_then(Value::as_str).map(str::to_string)
-                    }) {
-                        queued.insert(id, at);
+            if let Ok(text) = std::str::from_utf8(line_buf) {
+                for line in text.lines() {
+                    process_line(line, report);
+                }
+            } else {
+                let body = line_buf.strip_suffix(b"\n").unwrap_or(line_buf);
+                for raw in body.split(|&b| b == b'\n') {
+                    let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+                    match std::str::from_utf8(raw) {
+                        Ok(line) => process_line(line, report),
+                        Err(_) => report.bad_lines += 1,
                     }
                 }
-                ("mux", "dequeued") => {
-                    let id = full()
-                        .and_then(|v| {
-                            v.pointer("/msg/promptId").and_then(Value::as_str).map(str::to_string)
-                        })
-                        .unwrap_or_default();
-                    dequeued = Some((id, at));
-                }
-                ("mux", "turn_started") => {
-                    let id = full()
-                        .and_then(|v| {
-                            v.pointer("/msg/promptId").and_then(Value::as_str).map(str::to_string)
-                        })
-                        .unwrap_or_default();
-                    let deq =
-                        dequeued.take().filter(|(d, _)| d == &id || id.is_empty()).map(|(_, t)| t);
-                    turn = Some(Turn {
-                        session: session.to_string(),
-                        queued: queued.remove(&id),
-                        prompt_id: id,
-                        dequeued: deq,
-                        started: at,
-                        ..Turn::default()
-                    });
-                }
-                ("mux", "turn_end") => {
-                    if let Some(t) = turn.take() {
-                        t.finish(at, report);
+            }
+        } else {
+            let mut reader = BufReader::with_capacity(256 * 1024, file);
+            loop {
+                line_buf.clear();
+                match reader.read_until(b'\n', line_buf) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(_) => {
+                        report.bad_lines += 1;
+                        break;
                     }
                 }
-                _ => {
-                    let Some(t) = turn.as_mut() else { continue };
-                    if t.out.is_none() {
-                        if dir == "out" && kind == "session/prompt" {
-                            t.out = Some(at);
-                            t.waker = t.prev.take();
-                        } else {
-                            if dir == "in" {
-                                t.last_in = Some(at);
-                            }
-                            // Our own write's receipts (`_acpmux/host_queued`, `claude.stdin`) are the
-                            // write, not what woke it.
-                            if kind != "status" && dir != "out" {
-                                t.prev = Some((at, format!("{dir}:{kind}")));
-                            }
-                        }
-                        continue;
+                if line_buf.last() == Some(&b'\n') {
+                    line_buf.pop();
+                    if line_buf.last() == Some(&b'\r') {
+                        line_buf.pop();
                     }
-                    if dir != "in" {
-                        continue;
-                    }
-                    if t.first_in.is_none() && FIRST_IN.contains(&kind) {
-                        t.first_in = Some(at);
-                    }
-                    if kind == "tool_call" || kind == "tool_call_update" {
-                        let Some(v) = full() else { continue };
-                        let u = v.pointer("/msg/params/update").unwrap_or(&Value::Null);
-                        let Some(id) = u.get("toolCallId").and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let at_index = match t.tool_index.get(id) {
-                            Some(&i) => i,
-                            None => {
-                                let name = u
-                                    .pointer("/_meta/claude/tool")
-                                    .and_then(Value::as_str)
-                                    .or(u.get("title").and_then(Value::as_str))
-                                    .unwrap_or("tool");
-                                t.tools.push(Tool {
-                                    name: name.chars().take(40).collect(),
-                                    detail: None,
-                                    start: at,
-                                    end: None,
-                                });
-                                t.tool_index.insert(id.to_string(), t.tools.len() - 1);
-                                t.tools.len() - 1
-                            }
-                        };
-                        let Some(tool) = t.tools.get_mut(at_index) else { continue };
-                        if tool.detail.is_none()
-                            && let Some(cmd) =
-                                u.pointer("/rawInput/command").and_then(Value::as_str)
-                        {
-                            tool.detail = command_word(cmd);
-                        }
-                        if matches!(
-                            u.get("status").and_then(Value::as_str),
-                            Some("completed" | "failed")
-                        ) && tool.end.is_none()
-                        {
-                            tool.end = Some(at);
-                        }
-                    }
+                }
+                match std::str::from_utf8(line_buf) {
+                    Ok(line) => process_line(line, report),
+                    Err(_) => report.bad_lines += 1,
                 }
             }
         }
@@ -462,11 +529,13 @@ pub fn read(root: &Path, hours: f64, now: SystemTime) -> Report {
     let Ok(entries) = fs::read_dir(root) else { return report };
     let mut dirs: Vec<(String, PathBuf)> = entries
         .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink()))
         .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
         .collect();
     dirs.sort();
+    let mut line_buf = Vec::with_capacity(4096);
     for (session, dir) in dirs {
-        read_session(&dir, &session, since_ms, since, &mut report);
+        read_session(&dir, &session, since_ms, since, &mut line_buf, &mut report);
     }
     report
 }

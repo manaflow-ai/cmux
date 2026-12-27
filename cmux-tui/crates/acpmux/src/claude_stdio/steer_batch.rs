@@ -76,7 +76,7 @@ pub(super) const BATCH_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// The bytes `content` takes in the line written to Claude Code (its JSON).
 fn part_bytes(content: &[Value]) -> usize {
-    content.iter().map(|b| serde_json::to_string(b).map_or(0, |s| s.len())).sum()
+    content.iter().map(crate::hub::page_bytes::json_bytes).sum()
 }
 
 /// `parts` in order, as lines that each hold whole messages of one kind (`same_kind`) and at most

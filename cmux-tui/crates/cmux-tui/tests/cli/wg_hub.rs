@@ -19,26 +19,29 @@ fn write_wg_hub_config(dir: &std::path::Path, mode: u32) -> PathBuf {
     config
 }
 
+/// A config for one hub and the running peer it handshakes with.
+async fn hub_config_and_peer() -> (String, cmux_wg::WgNet) {
+    use base64::Engine as _;
+
+    let cmux_wg::testing::LoopbackPair { client, server, server_socket, .. } =
+        cmux_wg::testing::loopback_pair().await.unwrap();
+    let peer = cmux_wg::WgNet::start(server, server_socket).await.unwrap();
+    let encoder = base64::engine::general_purpose::STANDARD;
+    let contents = format!(
+        "[Interface]\nPrivateKey = {}\nAddress = 10.200.0.1/32\nMTU = 1200\n\n[Peer]\nPublicKey = {}\nAllowedIPs = 10.200.0.0/24, fdcc::/64\nEndpoint = {}\nPersistentKeepalive = 5\n",
+        encoder.encode(client.private_key.as_ref()),
+        encoder.encode(client.peer_public_key),
+        client.endpoint.unwrap(),
+    );
+    (contents, peer)
+}
+
 #[test]
 fn wg_hub_reports_readiness_and_removes_its_socket_on_sigterm() {
-    use base64::Engine;
-
     let dir = TestTempDir::create("wg-hub");
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
-    let (contents, peer) = runtime.block_on(async {
-        let cmux_wg::testing::LoopbackPair { client, server, server_socket, .. } =
-            cmux_wg::testing::loopback_pair().await.unwrap();
-        let peer = cmux_wg::WgNet::start(server, server_socket).await.unwrap();
-        let encoder = base64::engine::general_purpose::STANDARD;
-        let contents = format!(
-            "[Interface]\nPrivateKey = {}\nAddress = 10.200.0.1/32\nMTU = 1200\n\n[Peer]\nPublicKey = {}\nAllowedIPs = 10.200.0.0/24, fdcc::/64\nEndpoint = {}\nPersistentKeepalive = 5\n",
-            encoder.encode(client.private_key.as_ref()),
-            encoder.encode(client.peer_public_key),
-            client.endpoint.unwrap(),
-        );
-        (contents, peer)
-    });
+    let (contents, peer) = runtime.block_on(hub_config_and_peer());
     let config = dir.path().join("wg.conf");
     fs::write(&config, contents).unwrap();
     fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
@@ -231,4 +234,84 @@ fn wg_hub_refuses_a_readable_config_and_missing_options() {
     let help = lifecycle_cli(&["wg", "hub", "--help"]);
     assert!(help.status.success());
     assert!(String::from_utf8(help.stdout).unwrap().starts_with("USAGE: cmux wg hub"));
+}
+
+/// A hub with every slot taken hangs up on the next client at once, also when it was started with
+/// the 256 descriptors a Mac program gets. The tunnel's keeper ends a hub that stays silent
+/// (carrier/tunnel.rs `hub_silent`), so a client left in the queue would cost every connection.
+#[test]
+fn a_full_hub_hangs_up_on_the_next_client_instead_of_leaving_it_waiting() {
+    use std::io::ErrorKind;
+    use std::os::unix::process::CommandExt as _;
+
+    // This process holds the other end of every connection.
+    cmux_pty::raise_open_file_limit(cmux_pty::OPEN_FILE_LIMIT_CEILING).unwrap();
+    let dir = TestTempDir::create("wg-hub-full");
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (contents, peer) = runtime.block_on(hub_config_and_peer());
+    let config = dir.path().join("wg.conf");
+    fs::write(&config, contents).unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let socket = dir.path().join("wg.sock");
+    let mut command = Command::new(bin());
+    command.args(["wg", "hub", "--config"]).arg(&config).arg("--socket").arg(&socket);
+    command.env("LC_ALL", "C").stdout(Stdio::piped()).stderr(Stdio::null());
+    // SAFETY: getrlimit and setrlimit are async-signal-safe and only lower the child's own limit.
+    unsafe {
+        command.pre_exec(|| {
+            let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            limit.rlim_cur = 256.min(limit.rlim_max);
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    assert!(line.contains("hub-ready"), "{line}");
+
+    // The keeper's own check: one greeting. `true` when a slot took it, `false` when the hub hung
+    // up. A hub that says neither has left it in the queue.
+    let greet = |taken: usize| -> (bool, UnixStream) {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut answer = [0; 2];
+        let said = stream.write_all(&[5, 1, 0]).and_then(|()| stream.read_exact(&mut answer));
+        match said {
+            Ok(()) => (true, stream),
+            Err(error) => {
+                assert!(
+                    !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+                    "with {taken} connections the hub left the next one waiting"
+                );
+                (false, stream)
+            }
+        }
+    };
+    let mut held = Vec::new();
+    while held.len() < 2000 {
+        let (took, stream) = greet(held.len());
+        if !took {
+            break;
+        }
+        held.push(stream);
+    }
+    assert!((256..2000).contains(&held.len()), "the hub took {} connections", held.len());
+
+    // Still at work: a freed slot serves the next client.
+    held.clear();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !greet(0).0 {
+        assert!(Instant::now() < deadline, "no slot came free");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    runtime.block_on(peer.shutdown());
 }

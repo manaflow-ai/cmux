@@ -66,12 +66,13 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::Lsn;
 use crate::format::{self, RECORD_HEADER_LEN, SEGMENT_HEADER_LEN, SegmentHeader};
-use crate::journal::{Shared, State};
+use crate::journal::{Listener, MARKER_SLOT, PendingChunk, Shared, State, reset_slot_buf};
 use crate::recovery::{LiveSegment, WriterStart, len64, make_segment};
 use crate::storage::{Storage, StorageFile, SyncLevel};
 
@@ -106,8 +107,16 @@ struct Ended(Arc<Shared>);
 impl Drop for Ended {
     fn drop(&mut self) {
         let panicked = std::thread::panicking();
-        self.0.listeners.lock().unwrap_or_else(PoisonError::into_inner).clear();
-        self.0.written_listeners.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        {
+            let mut guard = self.0.listeners.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.clear();
+            self.0.listeners_epoch.fetch_add(1, Ordering::Release);
+        }
+        {
+            let mut guard = self.0.written_listeners.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.clear();
+            self.0.written_listeners_epoch.fetch_add(1, Ordering::Release);
+        }
         self.0.space_listeners.lock().unwrap_or_else(PoisonError::into_inner).clear();
         {
             let mut state = self.0.lock();
@@ -131,12 +140,14 @@ pub(crate) struct Writer {
     active: Option<Active>,
     /// The number the next new segment takes.
     next_seq: u64,
-    /// Every record taken from `pending` and not yet durable, encoded, in LSN order.
+    /// Every record taken from `pending` and not yet durable, encoded, in LSN order, after a
+    /// `MARKER_SLOT`-byte prefix reserved for in-place marker stamping before `append`.
     retained: Vec<u8>,
-    /// The records of the batch `take` took, each its appender's encoding, appended to
-    /// `retained` off the journal's lock ([`Writer::merge_taken`]) before the job. Its emptied
-    /// list is the next `pending`.
-    taken: Vec<Vec<u8>>,
+    /// Contiguous inline records swapped out of `state.pending_buf` under the lock and merged (or
+    /// swapped O(1)) into `retained` off the lock ([`Writer::merge_taken`]).
+    taken_buf: Vec<u8>,
+    /// Non-empty only when the taken batch included large off-lock records.
+    taken_chunks: Vec<PendingChunk>,
     /// The LSN of the last record in `retained` (and `taken`).
     retained_last: Lsn,
     retained_ack: bool,
@@ -165,6 +176,11 @@ pub(crate) struct Writer {
     sync_asked: bool,
     retry_at: Option<Instant>,
     backoff: Duration,
+    /// Writer-thread listener snapshots refreshed only when the corresponding epoch changes.
+    cached_listeners: Vec<Listener>,
+    cached_listeners_epoch: u64,
+    cached_written_listeners: Vec<Listener>,
+    cached_written_listeners_epoch: u64,
 }
 
 impl Writer {
@@ -184,8 +200,9 @@ impl Writer {
             journal_id: start.journal_id,
             next_seq: tail.seq.saturating_add(1),
             active: Some(Active { file: tail.file, size: tail.size }),
-            retained: Vec::new(),
-            taken: Vec::new(),
+            retained: vec![0u8; MARKER_SLOT],
+            taken_buf: vec![0u8; MARKER_SLOT],
+            taken_chunks: Vec::new(),
             retained_last: durable,
             retained_ack: false,
             retained_kept: false,
@@ -202,11 +219,22 @@ impl Writer {
             sync_asked: false,
             retry_at: None,
             backoff,
+            cached_listeners: Vec::new(),
+            cached_listeners_epoch: 0,
+            cached_written_listeners: Vec::new(),
+            cached_written_listeners_epoch: 0,
         }
     }
 
-    pub(crate) fn run(mut self) {
+    pub(crate) fn run(self) {
+        // Declared first so `writer` (including its cached listener clones) drops BEFORE `_ended`
+        // clears `shared`'s listeners and wakes waiters on both normal exit and panic unwind.
         let _ended = Ended(Arc::clone(&self.shared));
+        let mut writer = self;
+        writer.run_loop();
+    }
+
+    fn run_loop(&mut self) {
         loop {
             let job = self.next_job();
             self.merge_taken();
@@ -217,6 +245,18 @@ impl Writer {
                 break;
             }
         }
+    }
+
+    fn retained_bytes(&self) -> usize {
+        self.retained.len().saturating_sub(MARKER_SLOT)
+    }
+
+    fn has_retained(&self) -> bool {
+        self.retained.len() > MARKER_SLOT
+    }
+
+    fn has_taken(&self) -> bool {
+        self.taken_buf.len() > MARKER_SLOT || !self.taken_chunks.is_empty()
     }
 
     /// Waits until something is owed and says what.
@@ -240,7 +280,7 @@ impl Writer {
                 return Job { close: state.closed, last: false };
             }
             let took = self.take(&mut state);
-            let owed = !self.retained.is_empty() || self.durable > self.full_durable;
+            let owed = self.has_retained() || self.durable > self.full_durable;
             let asked = self.take_sync_ask(&mut state);
             if took
                 || asked
@@ -271,10 +311,10 @@ impl Writer {
         }
     }
 
-    /// Moves the pending records into `taken`, joined to `retained` off the lock
-    /// ([`Writer::merge_taken`]): one batch.
+    /// Moves the pending records into `taken_buf`/`taken_chunks`, joined (or swapped O(1)) into
+    /// `retained` off the lock ([`Writer::merge_taken`]): one batch.
     fn take(&mut self, state: &mut State) -> bool {
-        if state.pending.is_empty() {
+        if state.pending_records == 0 {
             return false;
         }
         let bytes = std::mem::take(&mut state.pending_bytes);
@@ -285,16 +325,23 @@ impl Writer {
         stats.max_batch_records = stats.max_batch_records.max(state.pending_records);
         // The batch leaves the queue: its bytes are room for appends again.
         self.shared.give_room(bytes);
-        // Only the list of records moves under the lock. Copied here, every append waited for
-        // the copy, and for the page faults of `retained` growing to its sync (8 MiB and more):
-        // 15 chats streaming into one store reached 0.56 of the rate of the same chats in stores
-        // of their own (`acpmux` `stress::ingest`).
-        if self.taken.is_empty() {
-            // The emptied list goes back as the next pending one.
-            std::mem::swap(&mut self.taken, &mut state.pending);
-        } else {
-            self.taken.append(&mut state.pending);
+        if !state.pending_chunks.is_empty() {
+            let cur = state.pending_buf.len();
+            if cur > state.pending_inline_flushed {
+                state
+                    .pending_chunks
+                    .push(PendingChunk::Inline { start: state.pending_inline_flushed, end: cur });
+            }
         }
+        // Only buffer pointers swap under the lock: no batch copy or page faults on the lock.
+        if !self.has_taken() {
+            std::mem::swap(&mut self.taken_buf, &mut state.pending_buf);
+            std::mem::swap(&mut self.taken_chunks, &mut state.pending_chunks);
+            reset_slot_buf(&mut state.pending_buf);
+        } else {
+            self.append_taken_from(state);
+        }
+        state.pending_inline_flushed = MARKER_SLOT;
         self.retained_last = state.pending_last;
         self.retained_ack |= state.pending_ack;
         self.retained_kept |= state.pending_kept;
@@ -305,14 +352,76 @@ impl Writer {
         true
     }
 
-    /// Appends the records `take` set aside to `retained`, off the journal's lock: before each
-    /// job.
-    fn merge_taken(&mut self) {
-        let bytes = self.taken.iter().map(Vec::len).fold(0usize, usize::saturating_add);
-        self.retained.reserve(bytes);
-        for record in self.taken.drain(..) {
-            self.retained.extend_from_slice(&record);
+    fn append_taken_from(&mut self, state: &mut State) {
+        if self.taken_chunks.is_empty() && state.pending_chunks.is_empty() {
+            self.taken_buf
+                .extend_from_slice(state.pending_buf.get(MARKER_SLOT..).unwrap_or_default());
+        } else {
+            let base = self.taken_buf.len();
+            if self.taken_chunks.is_empty() && base > MARKER_SLOT {
+                self.taken_chunks.push(PendingChunk::Inline { start: MARKER_SLOT, end: base });
+            }
+            let incoming = state.pending_buf.get(MARKER_SLOT..).unwrap_or_default();
+            if state.pending_chunks.is_empty() {
+                if !incoming.is_empty() {
+                    self.taken_buf.extend_from_slice(incoming);
+                    self.taken_chunks
+                        .push(PendingChunk::Inline { start: base, end: self.taken_buf.len() });
+                }
+            } else {
+                self.taken_buf.extend_from_slice(incoming);
+                for chunk in state.pending_chunks.drain(..) {
+                    match chunk {
+                        PendingChunk::Inline { start, end } => {
+                            let s = base.saturating_add(start.saturating_sub(MARKER_SLOT));
+                            let e = base.saturating_add(end.saturating_sub(MARKER_SLOT));
+                            self.taken_chunks.push(PendingChunk::Inline { start: s, end: e });
+                        }
+                        PendingChunk::Large(rec) => {
+                            self.taken_chunks.push(PendingChunk::Large(rec));
+                        }
+                    }
+                }
+            }
         }
+        reset_slot_buf(&mut state.pending_buf);
+    }
+
+    /// Merges the batch `take` set aside into `retained`, off the journal's lock: O(1) swap when
+    /// `retained` is empty and the batch holds only inline records.
+    fn merge_taken(&mut self) {
+        if self.taken_chunks.is_empty() {
+            if self.taken_buf.len() <= MARKER_SLOT {
+                return;
+            }
+            if !self.has_retained() {
+                std::mem::swap(&mut self.retained, &mut self.taken_buf);
+                reset_slot_buf(&mut self.taken_buf);
+                return;
+            }
+            self.retained.extend_from_slice(self.taken_buf.get(MARKER_SLOT..).unwrap_or_default());
+            reset_slot_buf(&mut self.taken_buf);
+            return;
+        }
+        let bytes = self
+            .taken_chunks
+            .iter()
+            .map(|chunk| match chunk {
+                PendingChunk::Inline { start, end } => end.saturating_sub(*start),
+                PendingChunk::Large(rec) => rec.len(),
+            })
+            .fold(0usize, usize::saturating_add);
+        self.retained.reserve(bytes);
+        for chunk in self.taken_chunks.drain(..) {
+            match chunk {
+                PendingChunk::Inline { start, end } => {
+                    self.retained
+                        .extend_from_slice(self.taken_buf.get(start..end).unwrap_or_default());
+                }
+                PendingChunk::Large(rec) => self.retained.extend_from_slice(&rec),
+            }
+        }
+        reset_slot_buf(&mut self.taken_buf);
     }
 
     /// A waiter asked for a sync ([`crate::Journal::wait_durable`]): the records held now are
@@ -322,7 +431,7 @@ impl Writer {
             return false;
         }
         // A batch `take` just took waits in `taken` until the job starts.
-        if self.retained.is_empty() && self.taken.is_empty() {
+        if !self.has_retained() && !self.has_taken() {
             return false;
         }
         self.retained_ack = true;
@@ -332,8 +441,8 @@ impl Writer {
 
     /// Written stream records waited out their delay.
     fn sync_due(&self, now: Instant) -> bool {
-        !self.retained.is_empty()
-            && self.written == self.retained.len()
+        self.has_retained()
+            && self.written == self.retained_bytes()
             && self
                 .unsynced_since
                 .is_some_and(|since| passed(since, self.shared.config.stream_sync_delay, now))
@@ -343,14 +452,14 @@ impl Writer {
     /// last write ([module docs](self)).
     fn kept_due(&self, now: Instant) -> bool {
         self.retained_kept
-            && self.written == self.retained.len()
+            && self.written == self.retained_bytes()
             && self.written_at.is_some_and(|at| passed(at, self.shared.config.kept_sync_quiet, now))
     }
 
     /// Written acked records, and the group window of the last acked sync has ended (or none
     /// ran): they are synced now ([module docs](self)).
     fn ack_due(&self, now: Instant) -> bool {
-        self.retained_ack && self.written == self.retained.len() && self.ack_window_over(now)
+        self.retained_ack && self.written == self.retained_bytes() && self.ack_window_over(now)
     }
 
     /// No acked sync started within the group window, or a waiter asked for the sync: a chain
@@ -370,7 +479,7 @@ impl Writer {
 
     fn deadline(&self) -> Option<Instant> {
         let config = &self.shared.config;
-        let written = !self.retained.is_empty() && self.written == self.retained.len();
+        let written = self.has_retained() && self.written == self.retained_bytes();
         let stream = if written {
             self.unsynced_since.and_then(|since| since.checked_add(config.stream_sync_delay))
         } else {
@@ -393,7 +502,7 @@ impl Writer {
     fn work(&mut self, close: bool) -> Result<(), Failure> {
         // Records to write or sync, or synced records a full sync still owes. A rotation closes a
         // fully synced segment, so it owes nothing and the next segment waits for the next record.
-        let owed = !self.retained.is_empty() || self.durable > self.full_durable;
+        let owed = self.has_retained() || self.durable > self.full_durable;
         if self.active.is_none() {
             if !owed {
                 return Ok(());
@@ -404,21 +513,40 @@ impl Writer {
             self.create_segment().map_err(Failure::Segment)?;
         }
         let now = Instant::now();
-        if self.written < self.retained.len() {
+        let retained_bytes = self.retained_bytes();
+        if self.written < retained_bytes {
             let Some(active) = self.active.as_mut() else {
                 return Err(Failure::Segment(no_segment()));
             };
-            let unwritten = self.retained.get(self.written..).unwrap_or_default();
             // The marker the last sync owes goes first, in the same write and the same dirty
-            // pages as the records after it ([module docs](self)).
+            // pages as the records after it ([module docs](self)). When `written == 0` (always
+            // true right after a sync), stamp it in place into the `MARKER_SLOT` prefix with zero
+            // allocation and zero batch copy.
             let appended = match self.marker {
+                Some(lsn) if self.written == 0 => {
+                    let marker = format::encode_marker_bytes(lsn);
+                    if let Some(slot) = self.retained.get_mut(..MARKER_SLOT) {
+                        slot.copy_from_slice(&marker);
+                    }
+                    active.file.append(&self.retained).map(|()| self.retained.len())
+                }
                 Some(lsn) => {
+                    let unwritten = self
+                        .retained
+                        .get(MARKER_SLOT.saturating_add(self.written)..)
+                        .unwrap_or_default();
                     let mut bytes = Vec::with_capacity(RECORD_HEADER_LEN + unwritten.len());
                     format::encode_marker(&mut bytes, lsn);
                     bytes.extend_from_slice(unwritten);
                     active.file.append(&bytes).map(|()| bytes.len())
                 }
-                None => active.file.append(unwritten).map(|()| unwritten.len()),
+                None => {
+                    let unwritten = self
+                        .retained
+                        .get(MARKER_SLOT.saturating_add(self.written)..)
+                        .unwrap_or_default();
+                    active.file.append(unwritten).map(|()| unwritten.len())
+                }
             };
             let appended = match appended {
                 Ok(appended) => appended,
@@ -428,7 +556,7 @@ impl Writer {
             if self.marker.take().is_some() {
                 self.marker_unsynced = true;
             }
-            self.written = self.retained.len();
+            self.written = retained_bytes;
             self.unmarked = true;
             if self.unsynced_since.is_none() {
                 self.unsynced_since = Some(now);
@@ -436,25 +564,17 @@ impl Writer {
             self.written_at = Some(now);
             let last = self.retained_last;
             self.publish(|stats| stats.written_lsn = last);
-            let listeners = self
-                .shared
-                .written_listeners
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            for listener in listeners {
-                listener(last);
-            }
+            self.notify_written_listeners(last);
         }
         let segment_bytes = self.shared.config.segment_bytes;
         let full_segment = self.active.as_ref().is_some_and(|active| active.size >= segment_bytes);
         // A full sync: at a seal, at a rotation, or when synced records waited out the interval.
         let full = close || full_segment || self.full_due(now);
-        let held = !self.retained.is_empty();
+        let held = self.has_retained();
         let stream_delay = self.shared.config.stream_sync_delay;
         let due = held
             && ((self.retained_ack && self.ack_window_over(now))
-                || self.retained.len() >= MAX_UNSYNCED_BYTES
+                || self.retained_bytes() >= MAX_UNSYNCED_BYTES
                 || self.unsynced_since.is_some_and(|since| passed(since, stream_delay, now))
                 || self.kept_due(now));
         if due || (full && owed) {
@@ -469,7 +589,7 @@ impl Writer {
                 self.sync_marker().map_err(Failure::Segment)?;
             }
         }
-        if full_segment && self.retained.is_empty() {
+        if full_segment && !self.has_retained() {
             // Fully synced: the next record makes the next segment.
             self.active = None;
         }
@@ -484,7 +604,7 @@ impl Writer {
         active.file.sync(level)?;
         self.marker_unsynced = false;
         let now = Instant::now();
-        if !self.retained.is_empty() {
+        if self.has_retained() {
             self.durable = self.retained_last;
         }
         if self.unmarked {
@@ -505,7 +625,7 @@ impl Writer {
         if self.retained_ack {
             self.acked_sync_started = Some(started);
         }
-        self.retained.clear();
+        reset_slot_buf(&mut self.retained);
         self.retained_ack = false;
         self.sync_asked = false;
         self.retained_kept = false;
@@ -517,7 +637,7 @@ impl Writer {
         let advanced = self.publish(|stats| {
             let advanced = durable > stats.durable_lsn;
             stats.durable_lsn = durable;
-            self.shared.durable_lsn.store(durable, std::sync::atomic::Ordering::Release);
+            self.shared.durable_lsn.store(durable, Ordering::Release);
             stats.full_durable_lsn = full_durable;
             match level {
                 SyncLevel::Barrier => stats.barrier_syncs = stats.barrier_syncs.saturating_add(1),
@@ -529,13 +649,38 @@ impl Writer {
         });
         self.shared.durable.notify_all();
         if advanced {
-            let listeners =
-                self.shared.listeners.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            for listener in listeners {
-                listener(durable);
-            }
+            self.notify_durable_listeners(durable);
         }
         Ok(())
+    }
+
+    fn notify_written_listeners(&mut self, lsn: Lsn) {
+        let epoch = self.shared.written_listeners_epoch.load(Ordering::Acquire);
+        if epoch != self.cached_written_listeners_epoch {
+            let guard =
+                self.shared.written_listeners.lock().unwrap_or_else(PoisonError::into_inner);
+            let latest = self.shared.written_listeners_epoch.load(Ordering::Acquire);
+            self.cached_written_listeners.clear();
+            self.cached_written_listeners.extend(guard.iter().cloned());
+            self.cached_written_listeners_epoch = latest;
+        }
+        for listener in &self.cached_written_listeners {
+            listener(lsn);
+        }
+    }
+
+    fn notify_durable_listeners(&mut self, lsn: Lsn) {
+        let epoch = self.shared.listeners_epoch.load(Ordering::Acquire);
+        if epoch != self.cached_listeners_epoch {
+            let guard = self.shared.listeners.lock().unwrap_or_else(PoisonError::into_inner);
+            let latest = self.shared.listeners_epoch.load(Ordering::Acquire);
+            self.cached_listeners.clear();
+            self.cached_listeners.extend(guard.iter().cloned());
+            self.cached_listeners_epoch = latest;
+        }
+        for listener in &self.cached_listeners {
+            listener(lsn);
+        }
     }
 
     /// Appends the marker `active` owes on its own, at a seal or a rotation (otherwise it goes in
@@ -544,8 +689,7 @@ impl Writer {
     fn write_marker(&mut self) -> Result<(), Failure> {
         let Some(lsn) = self.marker else { return Ok(()) };
         let Some(active) = self.active.as_mut() else { return Ok(()) };
-        let mut bytes = Vec::with_capacity(RECORD_HEADER_LEN);
-        format::encode_marker(&mut bytes, lsn);
+        let bytes = format::encode_marker_bytes(lsn);
         if let Err(error) = active.file.append(&bytes) {
             return Err(cut_back(active, error));
         }

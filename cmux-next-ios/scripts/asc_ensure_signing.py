@@ -43,6 +43,8 @@ import os
 import subprocess
 import sys
 import time
+import http.client
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -128,11 +130,51 @@ def api_base() -> str:
     return override.rstrip("/")
 
 
+_STDLIB_URLOPEN = urllib.request.urlopen
+_PROXY_ENV_KEYS = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+
+
+def _can_use_keepalive() -> bool:
+    if urllib.request.urlopen is not _STDLIB_URLOPEN:
+        return False
+    return not any(os.environ.get(k) for k in _PROXY_ENV_KEYS)
+
+
+def _tune_socket(conn: http.client.HTTPConnection) -> None:
+    sock = getattr(conn, "sock", None)
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+    if hasattr(socket, "TCP_QUICKACK"):
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_QUICKACK, 1)
+        except OSError:
+            pass
+
+
 class Api:
     def __init__(self) -> None:
         self.base = api_base()
         self.timeout = int(os.environ.get("ASC_TIMEOUT_SECONDS", "60"))
         self._token: str | None = None
+        self._conn: http.client.HTTPConnection | None = None
+        self._conn_origin: tuple[str, str, int | None] | None = None
+
+    def close(self) -> None:
+        conn = getattr(self, "_conn", None)
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+            self._conn = None
+            self._conn_origin = None
+
+    def __del__(self) -> None:
+        self.close()
 
     def token(self) -> str:
         if self._token is None:
@@ -140,13 +182,72 @@ class Api:
             self._token = test_token or mint_token()
         return self._token
 
+    def _keepalive_request(self, method: str, path: str, data: bytes | None, headers: dict[str, str]) -> tuple[int, bytes]:
+        parts = urllib.parse.urlsplit(self.base + path)
+        scheme = parts.scheme.lower()
+        host = parts.hostname or ""
+        port = parts.port
+        target = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+        origin = (scheme, host, port)
+        for retry in range(2):
+            if self._conn is None or self._conn_origin != origin:
+                self.close()
+                cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+                self._conn = cls(host, port=port, timeout=self.timeout)
+                self._conn_origin = origin
+            conn = self._conn
+            try:
+                if conn.sock is None:
+                    conn.connect()
+                    _tune_socket(conn)
+                conn.request(method, target, body=data, headers=headers)
+                resp = conn.getresponse()
+                if hasattr(socket, "TCP_QUICKACK"):
+                    _tune_socket(conn)
+                raw = resp.read()
+                status = resp.status
+                if resp.will_close:
+                    self.close()
+                return status, raw
+            except (http.client.RemoteDisconnected, http.client.BadStatusLine, ConnectionResetError, BrokenPipeError):
+                self.close()
+                if retry == 0:
+                    continue
+                raise
+            except Exception:
+                self.close()
+                raise
+        raise EnsureError(f"{method} {path.split('?')[0]} did not answer")
+
     def request(self, method: str, path: str, body: Any = None) -> Any:
         data = None if body is None else json.dumps(body).encode()
-        req = urllib.request.Request(self.base + path, data=data, method=method)
-        req.add_header("Authorization", "Bearer " + self.token())
-        req.add_header("Content-Type", "application/json")
+        headers = {
+            "Authorization": "Bearer " + self.token(),
+            "Content-Type": "application/json",
+            "Connection": "keep-alive",
+        }
+        use_ka = _can_use_keepalive()
+        req = None if use_ka else urllib.request.Request(self.base + path, data=data, method=method)
+        if req is not None:
+            req.add_header("Authorization", headers["Authorization"])
+            req.add_header("Content-Type", headers["Content-Type"])
         for attempt in range(4):
             try:
+                if use_ka:
+                    status, raw = self._keepalive_request(method, path, data, headers)
+                    if 200 <= status < 300:
+                        return json.loads(raw) if raw else {}
+                    code = "unknown"
+                    try:
+                        errors = json.loads(raw or b"{}").get("errors") or [{}]
+                        code = str(errors[0].get("code") or "unknown")
+                    except (ValueError, AttributeError, IndexError):
+                        pass
+                    if status >= 500 and attempt < 3:
+                        time.sleep(2**attempt)
+                        continue
+                    hint = " (the key needs the Admin or App Manager role with access to Certificates, Identifiers & Profiles)" if status in (401, 403) else ""
+                    raise EnsureError(f"{method} {path.split('?')[0]} -> HTTP {status} ({code}){hint}") from None
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                     raw = resp.read()
                     return json.loads(raw) if raw else {}
@@ -162,11 +263,12 @@ class Api:
                     continue
                 hint = " (the key needs the Admin or App Manager role with access to Certificates, Identifiers & Profiles)" if error.code in (401, 403) else ""
                 raise EnsureError(f"{method} {path.split('?')[0]} -> HTTP {error.code} ({code}){hint}") from None
-            except urllib.error.URLError as error:
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
                 if attempt < 3:
                     time.sleep(2**attempt)
                     continue
-                raise EnsureError(f"{method} {path.split('?')[0]} -> {error.reason}") from None
+                reason = getattr(error, "reason", error)
+                raise EnsureError(f"{method} {path.split('?')[0]} -> {reason}") from None
         raise EnsureError(f"{method} {path.split('?')[0]} did not answer")
 
     def get_all(self, path: str) -> list[dict]:

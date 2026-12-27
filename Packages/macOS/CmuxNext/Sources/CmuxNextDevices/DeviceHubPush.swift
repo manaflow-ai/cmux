@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// A host's pending request from a viewer (`session.request`).
 public struct SessionRequest: Codable, Sendable, Equatable, Identifiable {
@@ -133,18 +134,17 @@ public enum DeviceHubPush: Sendable, Equatable {
 
     /// Decodes one text frame; nil when it is not a JSON message with a type.
     public init?(text: String) {
-        guard let data = text.data(using: .utf8), let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { return nil }
-        let decoder = JSONDecoder()
+        guard let data = text.data(using: .utf8), let envelope = try? JSONCoders.decode(Envelope.self, from: data) else { return nil }
         switch envelope.type {
         case "devices.changed": self = .devicesChanged
         case "permissions.changed": self = .permissionsChanged(hostID: envelope.hostId)
         case "relays.changed": self = .relaysChanged
         case "settings.changed": self = .settingsChanged
         case "session.request":
-            guard let request = try? decoder.decode(RequestMessage.self, from: data) else { return nil }
+            guard let request = try? JSONCoders.decode(RequestMessage.self, from: data) else { return nil }
             self = .sessionRequest(request.session)
         case "session.ticket":
-            guard let ticket = try? decoder.decode(SessionTicket.self, from: data) else { return nil }
+            guard let ticket = try? JSONCoders.decode(SessionTicket.self, from: data) else { return nil }
             self = .sessionTicket(ticket)
         case "session.denied":
             guard let id = envelope.sessionId else { return nil }

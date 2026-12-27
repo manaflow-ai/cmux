@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextScreenshots
 import CmuxTheme
@@ -19,6 +20,8 @@ public final class RemoteLayerPaneView: NSView {
     /// What the helper's first responder is (does it take text, where is its caret).
     var textState = RemoteLayerMessage.TextState(accepts: false)
     let accessibility = RemoteLayerAccessibilityMirror()
+    /// The helper's own element for its view (``ownElement`` says when assistive apps get it).
+    var helperElement: RemoteLayerRemoteElement? { didSet { followPlace() } }
     /// The helper's cursor over the pane.
     var cursor: NSCursor = .arrow
     var cursorName = RemoteLayerCursorName.arrow.rawValue
@@ -61,6 +64,8 @@ public final class RemoteLayerPaneView: NSView {
     private var lastActive: Bool?
     /// The window whose key look the pane follows (``KeyFamilyFollowing``).
     private weak var followedWindow: NSWindow?
+    /// Reads where the pane is on screen, while the helper has an element in cmux's tree (``followPlace()``).
+    var placePass: MainRunLoopObserver?
     private var tracking: NSTrackingArea?
 
     public override init(frame: NSRect) {
@@ -115,6 +120,7 @@ public final class RemoteLayerPaneView: NSView {
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
+            helperElement = nil
             accessibility.update([], in: self)
             pictureSize = nil
             awaitedFence = nil
@@ -227,11 +233,6 @@ public final class RemoteLayerPaneView: NSView {
                      accent: Self.hex(tokens.accent))
     }
 
-    /// What `helper shot` draws under the helper's picture: the pane's background, opaque. Under a running helper the
-    /// pane's own layers are clear and the content area behind them paints the ground (or, in a see-through window, the
-    /// window's glass or picture shows), which the helper's clear canvas lets show through.
-    var pictureGround: CGColor { themeScope.tokens.contentBackground.withAlpha(1).cgColor }
-
     /// `#rrggbb` (a theme color's description, without its alpha suffix).
     static func hex(_ color: ThemeRGB) -> String { String(color.description.prefix(7)) }
 
@@ -242,6 +243,7 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
+    /// An assistive app reads the helper's own elements with no input: ``followPlace()`` is for that.
     func pauseDrawing(_ hidden: Bool) {
         frameNudge.host(hidden ? nil : remote)
         sizePacer.discard()
@@ -270,6 +272,14 @@ public final class RemoteLayerPaneView: NSView {
                                                            period: screen?.displayUpdateGranularity ?? 0)
         session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, liveResize: inLiveResize,
                               fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+    }
+
+    /// An assistive app is about to read the elements of a pane that is not seen, which gets no geometry as it moves:
+    /// they answer with their places on screen.
+    func placeWhileHidden() {
+        guard session?.surfaceHidden == true, let geometry = currentGeometry(), geometry != lastGeometry else { return }
+        lastGeometry = geometry
+        session?.sendState(.geometry(geometry))
     }
 
     func reportActivation() {
@@ -314,6 +324,7 @@ public final class RemoteLayerPaneView: NSView {
         reportGeometry()
         reportActivation()
         session?.sendHelloIfReady()
+        session?.offerAccessibilityHost()
     }
 
     /// The window moved to a screen of another scale.
@@ -378,16 +389,6 @@ public final class RemoteLayerPaneView: NSView {
     var pixelSize: (width: Int, height: Int) {
         let scale = max(window?.backingScaleFactor ?? 1, 1)
         return (Int((bounds.width * scale).rounded(.up)), Int((bounds.height * scale).rounded(.up)))
-    }
-
-    // MARK: Accessibility
-
-    public override func accessibilityChildren() -> [Any]? {
-        accessibility.children(of: self)
-    }
-
-    public override func accessibilityLabel() -> String? {
-        session?.tabTitle
     }
 
     static let noActions: [String: any CAAction] = [

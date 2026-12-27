@@ -5,10 +5,10 @@ import CmuxNextDaemonService
 import typealias CmuxNextBridge.StripTabID
 import typealias CmuxNextDaemon.SurfaceID
 import CmuxNextIcons
-import CmuxNextPages
+import CmuxNextFilesUI; import CmuxNextPages
 import CmuxNextSettings
 
-typealias FileTreePageProvider = CmuxNextPages.FileTreePageProvider
+typealias FileTreePageProvider = CmuxNextFilesUI.FileTreePageProvider
 
 extension InternalPageID {
     /// The Files tree beside a chat (cx-p4rt).
@@ -129,7 +129,7 @@ final class FileTreePageService: InternalPageProvider {
                                             recentFolders: recentFolders, onFolderChanged: folderChanged, startDrag: startDrag, open: onOpen)
         let native = AppPageNativeProvider(services: services, page: .files)
         guard let page = PageWebView(descriptor: .files, routes: [PageRoute(prefix: "cmux.files.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]) else { return nil }
-        weakPage = page; native.anchor = { [weak page] in page }; page.fileDrop = provider.folderDrop(page: page)
+        weakPage = page; native.anchor = { [weak page] in page }; page.fileDrop = provider.folderDrop { [weak page] in page?.reload() }
         return page
     }
 

@@ -69,6 +69,7 @@ impl RetryReason {
 /// in the same session (`hub/auto_resume/retry_turn.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+// skew: strict schema only: keeps the web param type closed; serde ignores new fields
 #[schemars(deny_unknown_fields)]
 pub struct RetryParams {
     /// The chat's id, name or unique prefix.
@@ -102,6 +103,7 @@ pub enum RetryKind {
 /// Also the page fields of `_acpmux/watch` (`hub::session_pages`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+// skew: strict schema only: keeps the web param type closed; serde ignores new fields
 #[schemars(deny_unknown_fields)]
 pub struct SessionsParams {
     /// Include tool inventories explicitly; default census rows omit them.
@@ -151,6 +153,7 @@ pub struct SessionsParams {
 /// `_acpmux/usage` (capability `session-usage-v1`): what Session Info's Usage reads.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+// skew: strict schema only: keeps the web param type closed; serde ignores new fields
 #[schemars(deny_unknown_fields)]
 pub struct UsageParams {
     /// The `digest` of the last reply the client holds: while the stats read the same, the reply

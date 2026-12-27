@@ -125,12 +125,16 @@ inline bool IsSandboxWeakeningSwitch(std::string_view name) {
 // cmux's grants. The guard keeps the disclaim wherever the browser is not its
 // own responsible process, and page capture moves to the Screen Sharing helper
 // (plans/cmux-next/browser-permissions-shared-helper.md).
-inline bool IsGuardedFeature(std::string_view entry) {
+inline std::string_view FeatureEntryName(std::string_view entry) {
   size_t end = entry.find_first_of("<:");
   if (end != std::string_view::npos) entry = entry.substr(0, end);
   entry = TrimAsciiSpace(entry);
   if (!entry.empty() && entry.front() == '*') entry.remove_prefix(1);
-  entry = TrimAsciiSpace(entry);
+  return TrimAsciiSpace(entry);
+}
+
+inline bool IsGuardedFeature(std::string_view entry) {
+  entry = FeatureEntryName(entry);
   static constexpr std::string_view kFeatures[] = {
       "MacDisclaimGpuTccResponsibility",
       "SitePerProcess",
@@ -166,6 +170,31 @@ inline std::string WithoutGuardedFeatures(std::string_view list, bool* removed =
     if (comma == std::string_view::npos) comma = list.size();
     std::string_view entry = TrimAsciiSpace(list.substr(start, comma - start));
     if (IsGuardedFeature(entry)) {
+      if (removed) *removed = true;
+    } else if (!entry.empty()) {
+      if (!result.empty()) result += ',';
+      result += entry;
+    }
+    start = comma + 1;
+  }
+  return result;
+}
+
+// `list` (a comma-separated feature list such as `disable-features`) with
+// every entry matching `feature` (ignoring trial/param suffixes and leading
+// `*`) removed. Order and formatting of remaining entries are preserved.
+// Sets `*removed` to true if at least one entry was dropped.
+inline std::string WithoutFeature(std::string_view list,
+                                  std::string_view feature,
+                                  bool* removed = nullptr) {
+  if (removed) *removed = false;
+  std::string result;
+  size_t start = 0;
+  while (start <= list.size()) {
+    size_t comma = list.find(',', start);
+    if (comma == std::string_view::npos) comma = list.size();
+    std::string_view entry = TrimAsciiSpace(list.substr(start, comma - start));
+    if (!entry.empty() && FeatureEntryName(entry) == feature) {
       if (removed) *removed = true;
     } else if (!entry.empty()) {
       if (!result.empty()) result += ',';

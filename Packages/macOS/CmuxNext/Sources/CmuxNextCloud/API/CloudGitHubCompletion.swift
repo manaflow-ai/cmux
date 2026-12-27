@@ -338,7 +338,7 @@ extension CloudOwnerAPIClient {
 
     /// ``gitHubCompleteWithReason(_:)`` and, when connected, the GitHub account's name (``connectedAccount(body:)``).
     /// Goes through the Rust app server's `owner.github_complete` (no classic route).
-    public func gitHubCompleteWithAccount(_ completion: CloudGitHubCompletion) async -> (answer: GitHubCompletion, reason: String?, account: String?) {
+    @concurrent public func gitHubCompleteWithAccount(_ completion: CloudGitHubCompletion) async -> (answer: GitHubCompletion, reason: String?, account: String?) {
         let args: [String: any Sendable] = ["params": completion.params, "idempotencyKey": completion.idempotencyKey]
         guard let data = try? await daemon("owner.github_complete", args, timeout: Self.bound(Self.personWait)),
               let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let status = reply["status"] as? Int else { return (.noAnswer, nil, nil) }

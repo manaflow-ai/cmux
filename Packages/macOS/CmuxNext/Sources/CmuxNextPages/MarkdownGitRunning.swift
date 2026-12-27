@@ -27,7 +27,7 @@ public nonisolated struct ProcessMarkdownGitRunner: MarkdownGitRunning {
         self.timeout = timeout
     }
 
-    public func run(_ arguments: [String], in folder: String) async -> MarkdownGitOutput? {
+    @concurrent public func run(_ arguments: [String], in folder: String) async -> MarkdownGitOutput? {
         guard folder.hasPrefix("/"), !folder.contains("\0") else { return nil }
         let environment = ProcessInfo.processInfo.environment.merging(
             ["GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"]) { _, ours in ours }

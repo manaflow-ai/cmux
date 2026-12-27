@@ -57,10 +57,13 @@ if [[ -n "\${FAIL_LINK_TARGET:-}" && "\$out" == *"\$FAIL_LINK_TARGET" ]]; then
 fi
 if (( is_wrapper )); then
   echo "\$out" >> "$log_dir/wrapper-compile.log"
+  printf "%s\n" "\$*" >> "$log_dir/wrapper-args.log"
 elif (( is_compile )); then
   echo "\$out" >> "$log_dir/shim-compile.log"
+  printf "%s\n" "\$*" >> "$log_dir/shim-args.log"
 else
   echo "\$out" >> "$log_dir/link.log"
+  printf "%s\t%s\n" "\$out" "\$*" >> "$log_dir/link-args.log"
 fi
 [[ -n "\$out" ]] && { : > "\$out"; chmod +x "\$out"; }
 exit 0
@@ -103,6 +106,23 @@ out1="$(run_shim)"
 [[ "$(count_lines "$log_dir/shim-compile.log")" == 5 ]] || fail "expected 5 shim compiles, got $(count_lines "$log_dir/shim-compile.log")"
 [[ "$(count_lines "$log_dir/link.log")" == 4 ]] || fail "expected 4 link calls, got $(count_lines "$log_dir/link.log")"
 [[ ! -e "$out1/libcef_dll_wrapper.a" ]] || fail "final shim dir should not duplicate libcef_dll_wrapper.a"
+
+# 1b. Size optimization, NDEBUG, and dead-strip/export flags reach every target.
+for arg_log in "$log_dir/wrapper-args.log" "$log_dir/shim-args.log"; do
+  grep -q -- "-Oz" "$arg_log" || fail "missing -Oz in $arg_log" "$(cat "$arg_log")"
+  grep -q -- "-DNDEBUG" "$arg_log" || fail "missing -DNDEBUG in $arg_log" "$(cat "$arg_log")"
+  if grep -q -- "-O2" "$arg_log"; then
+    fail "unexpected -O2 in $arg_log" "$(cat "$arg_log")"
+  fi
+done
+dylib_line="$(grep "libcmux_cef_shim.dylib" "$log_dir/link-args.log" | head -n 1)"
+[[ "$dylib_line" == *"-Wl,-dead_strip"* ]] || fail "libcmux_cef_shim.dylib missing -Wl,-dead_strip" "$dylib_line"
+[[ "$dylib_line" == *"-Wl,-exported_symbol,_cmux_shim_*"* ]] || fail "libcmux_cef_shim.dylib missing -Wl,-exported_symbol,_cmux_shim_*" "$dylib_line"
+for exe in cmux-cef-helper cmux-rb-host-helper cmux-chromium-host; do
+  exe_line="$(grep "$exe" "$log_dir/link-args.log" | head -n 1)"
+  [[ "$exe_line" == *"-Wl,-dead_strip"* ]] || fail "$exe missing -Wl,-dead_strip" "$exe_line"
+  [[ "$exe_line" == *"-Wl,-no_exported_symbols"* ]] || fail "$exe missing -Wl,-no_exported_symbols" "$exe_line"
+done
 
 # 2. Warm unchanged rerun hits FINAL_DIR with zero compiler/libtool calls.
 out2="$(run_shim)"

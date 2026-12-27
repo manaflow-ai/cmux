@@ -28,7 +28,7 @@ let everyCase: [RemoteLayerMessage] = {
             M.DragItem(type: "public.utf8-plain-text", string: "hello / world \"quoted\"\n"),
             M.DragItem(type: "public.png", base64: "iVBORw0KGgo="),
         ])),
-        .accessibilityAction(M.AccessibilityAction(seq: 18, id: 42, verb: .increment)),
+        .accessibilityAction(M.AccessibilityAction(seq: 18, id: 42, verb: .setValue, value: "new \u{1F600} text")),
         .ping(M.Ping(seq: 19)),
         .quit,
         .ready(M.Ready(version: 3, pid: 4242, name: "Color Picker")),
@@ -40,8 +40,9 @@ let everyCase: [RemoteLayerMessage] = {
         .accessibilityTree(M.AccessibilityTree(nodes: [
             M.AccessibilityNode(id: 0, parent: -1, role: "AXGroup", x: 0, y: 0, width: 400, height: 300),
             M.AccessibilityNode(id: 1, parent: 0, role: "AXButton", subrole: "AXCloseButton", label: "OK", value: "v", help: "h",
-                                x: 10, y: 20, width: 80, height: 24, enabled: false, focused: true, actions: [.press, .focus]),
-        ])),
+                                x: 10, y: 20, width: 80, height: 24, enabled: false, focused: true, actions: [.press, .focus, .setValue],
+                                identifier: "ok"),
+        ], stableIDs: true)),
         .title(M.Title(text: "A title with \u{1F600} and \"quotes\"")),
         .error(M.ErrorReport(message: "something broke", fatal: true)),
         .snapshot(M.SnapshotRequest(id: 7)),
@@ -55,6 +56,9 @@ let everyCase: [RemoteLayerMessage] = {
         .badge(M.Badge(count: 7)),
         .notify(M.Notify(title: "Build finished", body: "3 warnings")),
         .openLink(M.OpenLink(url: "https://cmux.com/docs", background: true)),
+        .accessibilityHost(M.AccessibilityHost(parent: Data([1, 2, 0xFF]), window: Data([3]), windowNumber: 91_006)),
+        .accessibilityElement(M.AccessibilityElement(token: Data([4, 0, 0xFE]))),
+        .accessibilityFocus,
     ]
 }()
 
@@ -81,7 +85,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 34)
+        #expect(types.count == 37)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -97,6 +101,7 @@ struct RemoteLayerFramingTests {
         ("hello", 0), ("geometry", 1), ("mouse", 5), ("text", 9), ("axAction", 12), ("quit", 14),
         ("ready", 15), ("textState", 19), ("dragReply", 20), ("axTree", 21), ("error", 23), ("snapshot", 24), ("picture", 25),
         ("frame", 28), ("access", 29), ("accessRequest", 30), ("badge", 31), ("notify", 32), ("link.open", 33),
+        ("axHost", 34), ("axElement", 35), ("axFocus", 36),
     ])
     func discriminators(expected: String, index: Int) throws {
         let message = everyCase[index]
@@ -110,7 +115,8 @@ struct RemoteLayerFramingTests {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
                         "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased", "frame", "access", "accessRequest",
-                        "badge", "notify", "link.open"]
+                        "badge", "notify", "link.open",
+                        "axHost", "axElement", "axFocus"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)

@@ -92,29 +92,68 @@ struct AgentPaneMenuTimeHeaderScreenTests {
             defer { menu.cancelTrackingWithoutAnimation() }
             let windows = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
             shot.report = "windows: " + windows.map { String(describing: type(of: $0)) }.joined(separator: ",")
-            guard let window = windows.max(by: { $0.frame.height < $1.frame.height }),
-                  let root = window.contentView?.superview ?? window.contentView else { return }
+            // The window that holds the rows: the menu's glass is a window of its own, taller and with no text.
+            let roots = windows.compactMap { $0.contentView?.superview ?? $0.contentView }
+            guard let root = roots.first(where: { root in
+                AgentPaneMenuTimeHeaderScreenTests.fields(root).contains { $0.stringValue == rowTitle }
+            }) else { return }
             root.layoutSubtreeIfNeeded()
-            guard let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { return }
-            root.cacheDisplay(in: root.bounds, to: rep)
-            shot.image = rep.cgImage
-            let fields = AgentPaneMenuTimeHeaderScreenTests.fields(root)
+            let fields = AgentPaneMenuTimeHeaderScreenTests.fields(root).filter { !$0.stringValue.isEmpty }
+            // Each line is drawn by itself, on nothing: the whole window drawn off screen has the menu's glass as solid
+            // white, on which every line reads as bright as any other.
+            var drawings: [(rep: NSBitmapImageRep, rect: NSRect)] = []
+            var looks: [String] = []
             func text(_ title: String) -> Text? {
-                guard let field = fields.first(where: { $0.stringValue == title }) else { return nil }
+                guard let field = fields.first(where: { $0.stringValue == title }),
+                      let rep = field.bitmapImageRepForCachingDisplay(in: field.bounds) else { return nil }
+                field.cacheDisplay(in: field.bounds, to: rep)
                 let pad = field.cell?.titleRect(forBounds: field.bounds).minX ?? 0
                 let rect = field.convert(field.bounds, to: root)
-                return Text(x: rect.minX + pad, brightness: AgentPaneMenuTimeHeaderScreenTests.brightest(in: rect, of: rep, root: root))
+                drawings.append((rep, rect))
+                let alpha = AgentPaneMenuTimeHeaderScreenTests.alpha(of: field, in: root)
+                looks.append("\(title): alpha \(alpha), enabled \(field.isEnabled), color \(field.textColor.map(String.init(describing:)) ?? "none")")
+                return Text(x: rect.minX + pad, brightness: alpha
+                    * AgentPaneMenuTimeHeaderScreenTests.brightest(in: field.bounds, of: rep, root: field))
             }
             if let header = text(AgentPaneMenuTimeHeaderScreenTests.time) { shot.header = header }
             if let row = text(rowTitle) { shot.row = row }
-            let color = fields.first { $0.stringValue == AgentPaneMenuTimeHeaderScreenTests.time }?.textColor
-            shot.report = "header text x \(shot.header.x) brightest \(shot.header.brightness) (field color \(color.map(String.init(describing:)) ?? "none")); "
-                + "\(rowTitle) text x \(shot.row.x) brightest \(shot.row.brightness)"
+            for field in fields where field.stringValue != rowTitle && field.stringValue != AgentPaneMenuTimeHeaderScreenTests.time {
+                _ = text(field.stringValue)
+            }
+            shot.image = AgentPaneMenuTimeHeaderScreenTests.picture(drawings, of: root)
+            shot.report = "header text x \(shot.header.x) brightest \(shot.header.brightness); "
+                + "\(rowTitle) text x \(shot.row.x) brightest \(shot.row.brightness) [" + looks.prefix(2).joined(separator: "; ") + "]"
         }
     }
 
     static func fields(_ view: NSView) -> [NSTextField] {
         ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+    }
+
+    /// How opaque `view` shows in `root`: its own alpha times that of each view around it.
+    static func alpha(of view: NSView, in root: NSView) -> Double {
+        var alpha = 1.0, next: NSView? = view
+        while let shown = next {
+            alpha *= Double(shown.alphaValue)
+            next = shown === root ? nil : shown.superview
+        }
+        return alpha
+    }
+
+    /// The lines at their places in the menu, on nothing: the evidence puts them on a dark ground.
+    static func picture(_ drawings: [(rep: NSBitmapImageRep, rect: NSRect)], of root: NSView) -> CGImage? {
+        guard let first = drawings.first, first.rect.width > 0 else { return nil }
+        let scale = CGFloat(first.rep.pixelsWide) / first.rect.width
+        let context = CGContext(data: nil, width: Int(root.bounds.width * scale), height: Int(root.bounds.height * scale),
+                                bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        for (rep, rect) in drawings {
+            guard let image = rep.cgImage else { continue }
+            let y = root.isFlipped ? root.bounds.height - rect.maxY : rect.minY
+            context?.draw(image, in: CGRect(x: rect.minX * scale, y: y * scale, width: rect.width * scale, height: rect.height * scale))
+        }
+        return context?.makeImage()
     }
 
     /// The brightest pixel inside `rect` (root view points) of the drawing.

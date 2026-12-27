@@ -56,7 +56,7 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # English, no fetch before first paint). The loader is a file too (locales/loader.js).
 # build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
 # rewrite tables the builders beside it read.
-[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
+[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane cloud-env
 # githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
 # never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
 bun scripts/gen-github-refs-wasm.mjs

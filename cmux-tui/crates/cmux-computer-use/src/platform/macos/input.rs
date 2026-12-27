@@ -52,6 +52,7 @@ use super::keymap;
 use super::roles;
 use super::sys::*;
 use crate::desktop::{Button, DResult, DesktopError, Point};
+use crate::gesture::Drag;
 
 const SOURCE_PRIVATE: i32 = -1;
 const HID_TAP: u32 = 0;
@@ -124,6 +125,10 @@ fn source() -> DResult<Cf> {
 }
 
 fn post(route: Route, event: &Cf) {
+    #[cfg(test)]
+    if stop_tests::sink(event) {
+        return;
+    }
     // Ours, so the takeover watch never reads it as the person (idle.rs).
     super::idle::mark_injection();
     // SAFETY: event is a live CGEvent.
@@ -241,6 +246,7 @@ pub fn click(
         if n > 1 && !gap.is_zero() {
             std::thread::sleep(gap);
         }
+        crate::stop::checkpoint(n > 1)?;
         for ty in [down, up] {
             let e = mouse_event(&src, ty, at, button, flags)?;
             // SAFETY: e is a live mouse event.
@@ -269,21 +275,21 @@ pub fn drag(p: &Posting, from: Point, to: Point, button: Button, front: bool) ->
         unsafe { CGEventSetIntegerValueField(e.ptr(), FIELD_CLICK_STATE, 1) };
         Ok(e)
     };
-    post_mouse(route, aim, &press(down, from)?, from);
     // Pacing: AppKit and WebKit coalesce a burst of drag events into one
     // jump, and a slider or a text selection then sees no movement.
     let paced = matches!(route, Route::Pid { .. });
-    if paced {
-        std::thread::sleep(PRESS_GAP);
-    }
-    for p in roles::drag_path(from, to) {
-        post_mouse(route, aim, &press(dragged, p)?, p);
-        if paced {
-            std::thread::sleep(DRAG_STEP);
+    crate::gesture::drag(from, &roles::drag_path(from, to), to, |step, at| {
+        let (ty, gap) = match step {
+            Drag::Press => (down, PRESS_GAP),
+            Drag::Move => (dragged, DRAG_STEP),
+            Drag::Release => (up, std::time::Duration::ZERO),
+        };
+        post_mouse(route, aim, &press(ty, at)?, at);
+        if paced && !gap.is_zero() {
+            std::thread::sleep(gap);
         }
-    }
-    post_mouse(route, aim, &press(up, to)?, to);
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Moves the pointer to `at` and presses nothing (a hover). On a process
@@ -354,7 +360,7 @@ pub fn type_text(p: &Posting, text: &str) -> DResult<()> {
     let route = p.route();
     let src = source()?;
     let mut buf = [0u16; 2];
-    for c in text.chars() {
+    crate::gesture::type_text(text, |c| {
         let (code, shift) = keymap::char_key(c).unwrap_or((0, false));
         let flags = if shift { keymap::FLAG_SHIFT } else { 0 };
         let typed = match c {
@@ -362,8 +368,15 @@ pub fn type_text(p: &Posting, text: &str) -> DResult<()> {
             other => other,
         };
         let units: &[u16] = typed.encode_utf16(&mut buf);
-        post(route, &key_event(&src, code, true, flags, Some(units))?);
-        post(route, &key_event(&src, code, false, flags, Some(units))?);
-    }
-    Ok(())
+        // Both events before either goes out: a press never lacks its release.
+        let down = key_event(&src, code, true, flags, Some(units))?;
+        let up = key_event(&src, code, false, flags, Some(units))?;
+        post(route, &down);
+        post(route, &up);
+        Ok(())
+    })
 }
+
+#[cfg(test)]
+#[path = "input_stop_tests.rs"]
+mod stop_tests;

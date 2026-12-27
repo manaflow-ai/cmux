@@ -1,5 +1,6 @@
 package import Foundation
 import os
+import CmuxNextCompat
 
 /// The ended downloads of the Downloads list, in a small app-local file, so
 /// the list a relaunch shows keeps them, as Chrome's does (cx-d0d.72): each
@@ -52,7 +53,7 @@ package final class BrowserDownloadHistory {
         return await Task.detached(priority: .userInitiated) {
             // concurrency-allow: runs in a detached task, off the main actor
             guard let data = try? storage.read(),
-                  let document = try? JSONDecoder().decode(Document.self, from: data) else { return [Row]() }
+                  let document = try? JSONCoders.decode(Document.self, from: data) else { return [Row]() }
             return document.downloads
         }.value
     }
@@ -66,7 +67,7 @@ package final class BrowserDownloadHistory {
         lastWrite = Task.detached(priority: .utility) {
             await previous?.value
             // concurrency-allow: runs in a detached task, off the main actor
-            let data = try? JSONEncoder().encode(Document(downloads: rows))
+            let data = try? JSONCoders.encode(Document(downloads: rows))
             do {
                 if let data, !rows.isEmpty {
                     try storage.write(data)

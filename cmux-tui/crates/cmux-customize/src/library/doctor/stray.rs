@@ -185,7 +185,11 @@ impl Customize {
                     name == *base
                         || matches!(
                             name.strip_prefix(*base),
-                            Some(".defaults-forgotten.json" | ".defaults-restored.json")
+                            Some(
+                                ".classic-imported.json"
+                                    | ".defaults-forgotten.json"
+                                    | ".defaults-restored.json"
+                            )
                         )
                 })
                 || secret_name(name)

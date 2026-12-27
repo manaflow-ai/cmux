@@ -280,6 +280,6 @@ final class SetupModalPageProvider: PageProvider {
 
     /// Off the main thread: a payload carries the importer's icons and the step's previews as data URIs.
     @concurrent private nonisolated static func encode(_ value: Payload) async throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(value))
+        try JSONCoders.decode(JSONValue.self, from: JSONCoders.encode(value))
     }
 }

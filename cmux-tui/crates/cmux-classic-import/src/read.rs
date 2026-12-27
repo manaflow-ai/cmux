@@ -4,6 +4,8 @@
 //! home folder, and each terminal's scrollback is the text its new shell
 //! prints ([`crate::replay`]).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::decode::{self, Error, STABLE_BUNDLE_ID};
@@ -58,8 +60,16 @@ fn read_first(
                 continue;
             }
         };
+        let dir_cache: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
         let opened = snapshot
-            .opening_missing_folders(&home_text, &|folder| Path::new(folder).is_dir())
+            .opening_missing_folders(&home_text, &|folder| {
+                if let Some(&cached) = dir_cache.borrow().get(folder) {
+                    return cached;
+                }
+                let exists = Path::new(folder).is_dir();
+                dir_cache.borrow_mut().insert(folder.to_string(), exists);
+                exists
+            })
             .replaying_scrollback();
         let Some(source) = finder.source(path, bundle, opened.created_at) else { continue };
         // Only the read channel's files are backed up: another channel's stale save may be huge.
@@ -120,8 +130,16 @@ pub fn resume(finder: &Finder, source: &Source, backups: &Path, home: &Path) -> 
         if !same {
             continue;
         }
+        let dir_cache: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
         let opened = snapshot
-            .opening_missing_folders(&home_text, &|folder| Path::new(folder).is_dir())
+            .opening_missing_folders(&home_text, &|folder| {
+                if let Some(&cached) = dir_cache.borrow().get(folder) {
+                    return cached;
+                }
+                let exists = Path::new(folder).is_dir();
+                dir_cache.borrow_mut().insert(folder.to_string(), exists);
+                exists
+            })
             .replaying_scrollback();
         return Some(Save {
             snapshot: opened,

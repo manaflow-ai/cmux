@@ -285,6 +285,12 @@ jobs:
               --filter=blob:none --stdin origin || echo "::warning::batched blob fetch failed; restore fetches them one at a time"
           git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/cmux-next "${ci_helpers[@]}"
 
+      # As in repair: the base's scripts/ci is cmux's committed copy, the live scripts go over it.
+      - name: Lay ci-stable scripts/ci over the base's autofix scripts (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ${{ runner.temp }}/autofix/scripts/ci
+
       # generated-drift flags only a changed path that is a generated output with none of its inputs changed, so a
       # change with no generated output among its paths cannot fail it. Its own job was a runner and a checkout on
       # every head (about 2,100 runner-min/day on 2026-11-24 10:30-18:00Z) to pass on 97 % of them: 13 of the last 400
@@ -386,6 +392,8 @@ jobs:
         if: always() && steps.areas.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 3
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           context="$RUNNER_TEMP/pr-autofix-context"
@@ -418,7 +426,8 @@ jobs:
           )
           for helper in "${ci_helpers[@]}"; do
             mkdir -p "$context/$(dirname "$helper")"
-            cp "$RUNNER_TEMP/autofix/$helper" "$context/$helper"
+            # The base's own bytes, not the live copy laid over them: repair checks this artifact against the base.
+            git show "$BASE_SHA:$helper" > "$context/$helper"
           done
           : > "$context/generator-inputs-verified"
 
@@ -1351,6 +1360,13 @@ jobs:
               --filter=blob:none --stdin origin || echo "::warning::batched blob fetch failed; restore fetches them one at a time"
           git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/cmux-next scripts/ci
           echo "AUTOFIX=$RUNNER_TEMP/autofix/scripts/cmux-next" >> "$GITHUB_ENV"
+
+      # The base's scripts/ci is cmux's committed copy, which nothing updates: the live scripts go over it, as over the
+      # checkout above. Without this repair ran a cmux-tui-fmt.sh older than its fix and went red on heads that were fine.
+      - name: Lay ci-stable scripts/ci over the base's autofix scripts (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ${{ runner.temp }}/autofix/scripts/ci
 
       - name: Refuse stale generator inputs
         env:

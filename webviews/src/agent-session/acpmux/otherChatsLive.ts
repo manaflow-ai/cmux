@@ -52,12 +52,23 @@ export function onlyOtherChatsTicked(
     if (was === now) continue;
     if (was.sessionId !== now.sessionId || now.sessionId === shown) return false;
     if (inShownTree(now, after, shown) || inShownTree(was, before, shown)) return false;
-    for (const key of new Set([...Object.keys(was), ...Object.keys(now)]))
+    for (const key in was) {
       if (
+        Object.prototype.hasOwnProperty.call(was, key) &&
         !OTHER_CHAT_TICK.has(key) &&
         !sameValue(was[key as keyof AcpmuxSessionEntry], now[key as keyof AcpmuxSessionEntry])
       )
         return false;
+    }
+    for (const key in now) {
+      if (
+        Object.prototype.hasOwnProperty.call(now, key) &&
+        !Object.prototype.hasOwnProperty.call(was, key) &&
+        !OTHER_CHAT_TICK.has(key) &&
+        !sameValue(undefined, now[key as keyof AcpmuxSessionEntry])
+      )
+        return false;
+    }
   }
   return true;
 }

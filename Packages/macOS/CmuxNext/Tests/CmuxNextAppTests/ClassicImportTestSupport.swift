@@ -1,5 +1,8 @@
 @testable import CmuxNextApp
+import CmuxNextAppCore
+import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextSidebar
 import Foundation
 
 /// A scratch home folder as the daemon's `classic_import.*` operations see it (the test daemon
@@ -107,4 +110,20 @@ extension ClassicTestHome {
     static let backendGroup = "11111111-1111-4111-8111-111111111111"
     /// The fixture's pinned workspace's key.
     static let pinnedKey = "AAAAAAAA-0000-4000-8000-000000000003"
+}
+
+extension AppServices {
+    /// Window `id`'s sidebar rows in the order shown (groups in place, the Pinned band left out).
+    func sidebarRows(window id: String) -> [String] {
+        guard let members = windows.registry.value.window(id)?.ownedIDs else { return [] }
+        let top = SidebarTopProjection.make(sidebarLayout, machines: machines, room: ProfileID.defaultProfile.rawValue)
+        return SidebarBridge.sections(machines, doc: sidebarDoc, members: members, profile: .defaultProfile, top: top)
+            .flatMap(\.nodes).flatMap { node -> [String] in
+                switch node {
+                case .workspace(let workspace): [workspace.id.rawValue]
+                case .group(let group): group.workspaces.map(\.id.rawValue)
+                case .item: []
+                }
+            }
+    }
 }

@@ -41,7 +41,7 @@ final class HiddenHistoryStore {
         services.daemon.send("history-hidden-load") { [weak self] connection in
             let projection = try await connection.frontendProjection(subject: Self.subject)
             guard projection.schemaVersion == HiddenHistory.schemaVersion, projection.projection != .null,
-                  let stored = try? JSONDecoder().decode(HiddenHistory.self, from: JSONEncoder().encode(projection.projection)) else { return }
+                  let stored = try? JSONCoders.decode(HiddenHistory.self, from: JSONCoders.encode(projection.projection)) else { return }
             await MainActor.run { self?.loaded(stored) }
         }
     }

@@ -284,8 +284,28 @@ class Tree:
             ).stdout.decode()
             names = [n for n in out.split("\0") if n]
         except (OSError, subprocess.CalledProcessError):
-            names = [str(p.relative_to(self.root)) for pre in prefixes for p in (self.root / pre).rglob("*")
-                     if p.is_file()]
+            names = []
+            for pre in prefixes:
+                base = self.root / pre
+                if not base.is_dir():
+                    continue
+                pre_clean = pre.rstrip("/")
+                init_prefix = "" if not pre_clean or pre_clean == "." else f"{pre_clean}/"
+                stack = [(os.fspath(base), init_prefix)]
+                while stack:
+                    cur, rel_prefix = stack.pop()
+                    try:
+                        with os.scandir(cur) as it:
+                            for entry in it:
+                                try:
+                                    if entry.is_dir(follow_symlinks=False):
+                                        stack.append((entry.path, f"{rel_prefix}{entry.name}/"))
+                                    elif entry.is_file(follow_symlinks=True):
+                                        names.append(f"{rel_prefix}{entry.name}")
+                                except OSError:
+                                    pass
+                    except OSError:
+                        pass
         checked = [n for n in names if is_checked_file(n)]
         root_str = str(self.root)
         missing: list[str] = []

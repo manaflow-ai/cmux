@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextSettings
 
 extension PageCallContext {
     /// SECURITY: this call counts only when the person's own click or key in `page` backs it: a gesture

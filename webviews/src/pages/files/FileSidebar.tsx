@@ -85,7 +85,7 @@ const FileTreeRow = memo(function FileTreeRow({
       onStartDrag(row.path);
     };
     dragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
   };
@@ -375,7 +375,7 @@ const SidebarHeader = memo(function SidebarHeader({
       onStartDrag("");
     };
     rootDragCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
   };
@@ -575,20 +575,43 @@ export const FileSidebar = memo(function FileSidebar({
       resizeCleanupRef.current?.();
       const startX = event.clientX;
       const startWidth = width;
-      const onMove = (moveEvent: PointerEvent) => {
-        const next = Math.min(420, Math.max(185, startWidth + (startX - moveEvent.clientX)));
+      let frame = 0;
+      let pendingWidth: number | null = null;
+      let lastWidth = Math.round(startWidth);
+      const applyWidth = (next: number) => {
+        if (next === lastWidth) return;
+        lastWidth = next;
         onResizeWidth(next);
       };
-      const cleanup = () => {
+      const onMove = (moveEvent: PointerEvent) => {
+        pendingWidth = Math.round(Math.min(420, Math.max(185, startWidth + (startX - moveEvent.clientX))));
+        if (frame) return;
+        frame = window.requestAnimationFrame(() => {
+          frame = 0;
+          if (pendingWidth === null) return;
+          const next = pendingWidth;
+          pendingWidth = null;
+          applyWidth(next);
+        });
+      };
+      const stop = () => {
+        if (frame) window.cancelAnimationFrame(frame);
+        frame = 0;
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", cleanup);
-        window.removeEventListener("pointercancel", cleanup);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", stop);
         resizeCleanupRef.current = null;
       };
-      resizeCleanupRef.current = cleanup;
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", cleanup);
-      window.addEventListener("pointercancel", cleanup);
+      const onUp = (upEvent: PointerEvent) => {
+        const finalWidth = Math.round(Math.min(420, Math.max(185, startWidth + (startX - upEvent.clientX))));
+        pendingWidth = null;
+        stop();
+        applyWidth(finalWidth);
+      };
+      resizeCleanupRef.current = stop;
+      window.addEventListener("pointermove", onMove, { passive: true });
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", stop);
     },
     [width, onResizeWidth],
   );

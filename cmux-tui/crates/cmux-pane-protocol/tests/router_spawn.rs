@@ -1,8 +1,7 @@
 //! The router spawns a provider on an inherited socketpair, admits it, mints
 //! a token, and a page then talks to the provider directly.
-#![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;

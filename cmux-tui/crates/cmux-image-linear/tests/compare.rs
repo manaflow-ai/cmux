@@ -13,8 +13,8 @@ fn srgb_box(src: &[u8], w: u32, h: u32, out_w: u32, out_h: u32) -> Vec<u8> {
     let mut pixels = Vec::with_capacity((out_w * out_h * 3) as usize);
     let flush = |sums: &mut [[u64; 4]], pixels: &mut Vec<u8>| {
         for sum in sums.iter_mut() {
-            let weight = sum[3];
-            pixels.extend(sum[..3].iter().map(|v| v.checked_div(weight).unwrap_or(0) as u8));
+            let [r, g, b, weight] = *sum;
+            pixels.extend([r, g, b].map(|v| v.checked_div(weight).unwrap_or(0) as u8));
             *sum = [0; 4];
         }
     };
@@ -25,13 +25,17 @@ fn srgb_box(src: &[u8], w: u32, h: u32, out_w: u32, out_h: u32) -> Vec<u8> {
             flush(&mut sums, &mut pixels);
             target = ty;
         }
-        let row = &src[(y * w * 3) as usize..((y + 1) * w * 3) as usize];
+        let row = src.get((y * w * 3) as usize..((y + 1) * w * 3) as usize).unwrap_or_default();
         for (x, px) in row.chunks_exact(3).enumerate() {
             let tx = (x as u64 * u64::from(out_w) / u64::from(w)) as usize;
-            for (s, v) in sums[tx].iter_mut().zip(px) {
-                *s += u64::from(*v) * 255;
+            if let Some(sum) = sums.get_mut(tx) {
+                for (s, v) in sum.iter_mut().zip(px) {
+                    *s += u64::from(*v) * 255;
+                }
+                if let Some(a) = sum.get_mut(3) {
+                    *a += 255;
+                }
             }
-            sums[tx][3] += 255;
         }
     }
     flush(&mut sums, &mut pixels);
@@ -56,11 +60,13 @@ fn read_png_rgb(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     let rgb = match info.color_type {
         png::ColorType::Rgb => buf,
         png::ColorType::Rgba => buf
-            .chunks_exact(4)
-            .flat_map(|p| {
-                let a = u32::from(p[3]);
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b, a]| {
+                let a = u32::from(a);
                 let on = |c: u8| ((u32::from(c) * a + 255 * (255 - a)) / 255) as u8;
-                [on(p[0]), on(p[1]), on(p[2])]
+                [on(r), on(g), on(b)]
             })
             .collect(),
         png::ColorType::Grayscale => buf.iter().flat_map(|g| [*g; 3]).collect(),

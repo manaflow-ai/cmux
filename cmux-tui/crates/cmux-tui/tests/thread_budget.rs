@@ -74,6 +74,26 @@ impl Daemon {
         Self { child, socket, state, dir }
     }
 
+    /// Waits until the daemon has started its own workers. It runs terminals before that: a daemon
+    /// still starting has up to 13 threads to go, which the budget below would count as the
+    /// terminals' (2 a terminal, plus 13 / 23). Called once a terminal runs, so the session is
+    /// open and its many disk syncs, however slow the disk, are not in this wait.
+    fn wait_until_started(&self) {
+        let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+        let ready = || {
+            let identity = request(&self.socket, serde_json::json!({"id": 1, "cmd": "identify"}));
+            identity["lifecycle_ready"] == true && last_worker_runs(self.child.id())
+        };
+        while !ready() {
+            assert!(
+                Instant::now() < deadline,
+                "the daemon did not finish starting: {}",
+                thread_names(self.child.id())
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
     fn host_pids(&self) -> Vec<u32> {
         let root = cmux_tui_core::terminal_host_runtime::terminal_host_root(&self.state, "main");
         fs::read_dir(root)
@@ -167,6 +187,20 @@ fn thread_count(pid: u32) -> usize {
 #[cfg(not(target_os = "macos"))]
 fn thread_count(pid: u32) -> usize {
     fs::read_dir(format!("/proc/{pid}/task")).unwrap().count()
+}
+
+/// Whether the last worker `run_headless` (`src/headless.rs`) starts, `owner-lost-paths`, runs.
+/// It starts just after `lifecycle_ready`. Linux cuts a thread's name to 15 bytes.
+#[cfg(target_os = "linux")]
+fn last_worker_runs(pid: u32) -> bool {
+    thread_names(pid).contains("owner-lost-path")
+}
+
+/// Thread names are not readable here; the 11 s window of `settled_thread_count` covers the few
+/// workers started after `lifecycle_ready`.
+#[cfg(not(target_os = "linux"))]
+fn last_worker_runs(_pid: u32) -> bool {
+    true
 }
 
 /// Thread names with digits folded (`surface-N-host`), counted; Linux only.
@@ -303,6 +337,7 @@ fn cmux_next_daemon_threads_do_not_grow_per_terminal() {
     // The app's event subscription.
     let events = open_stream(&daemon.socket, serde_json::json!({"id": 3, "cmd": "subscribe"}));
     let _ = events.wait_for("\"ok\":true", test_timeout(Duration::from_secs(10)));
+    daemon.wait_until_started();
     let baseline = settled_thread_count(pid);
 
     for index in 1..TERMINALS {

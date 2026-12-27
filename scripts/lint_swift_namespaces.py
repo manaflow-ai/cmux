@@ -166,13 +166,30 @@ def rewrite_kind_imports():
         re.compile(KIND_IMPORT.replace("{module}", re.escape(module)).replace("{name}", re.escape(name)))
         for module, name in sorted(converted_enums)
     ]
+    swift_enum_paths = []
     for top in ("Packages", "ios"):
-        for directory, dirnames, filenames in os.walk(top):
-            dirnames[:] = [d for d in dirnames if d not in (".build", "build", "node_modules", ".git")]
-            for filename in filenames:
-                if not filename.endswith(".swift"):
-                    continue
-                path = os.path.join(directory, filename)
+        if not os.path.isdir(top):
+            continue
+        stack = [top]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in (".build", "build", "node_modules", ".git"):
+                                    stack.append(entry.path)
+                            elif name.endswith(".swift"):
+                                swift_enum_paths.append(entry.path)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    for path in swift_enum_paths:
+        if True:
+            if True:
                 source = open(path, encoding="utf-8", errors="replace").read()
                 if "import" not in source:
                     continue
@@ -407,18 +424,36 @@ def _scan_namespace_file(path):
 
 candidate_paths = []
 for root in roots:
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in (".build", "Tests") and not d.endswith(".xcstrings.d")
-        ]
-        for fn in sorted(filenames):
-            if not fn.endswith(".swift") or fn.endswith("Tests.swift"):
-                continue
-            path = os.path.join(dirpath, fn)
-            if requested_files is not None and os.path.normpath(path) not in requested_files:
-                continue
-            candidate_paths.append(path)
+    if not os.path.isdir(root):
+        continue
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        subdirs = []
+        swifts = []
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if name not in (".build", "Tests") and not name.endswith(".xcstrings.d"):
+                                subdirs.append(entry.path)
+                            continue
+                    except OSError:
+                        continue
+                    if name.endswith(".swift") and not name.endswith("Tests.swift"):
+                        swifts.append((name, entry.path))
+        except OSError:
+            continue
+        if swifts:
+            swifts.sort(key=lambda item: item[0])
+            for _, path in swifts:
+                if requested_files is not None and os.path.normpath(path) not in requested_files:
+                    continue
+                candidate_paths.append(path)
+        for d in reversed(subdirs):
+            stack.append(d)
 
 fail = False
 results = None

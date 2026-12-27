@@ -15,6 +15,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import time
 
 import pq
@@ -71,6 +72,11 @@ print(json.dumps([{"id": m.get("id"), "author": m.get("author"), "seq": m.get("s
 def chief_messages(limit=8):
     """The rig Mac Chief conversation's latest messages, read from its own session daemon."""
     tag_app = os.path.expanduser(f"{pq.RBASE}/rig/mac")
+    if pq.can_local_rsh() and sys.platform == "linux":
+        try:
+            return pq.local_chief_messages(tag_app, limit, text_cap=600, include_id=True, include_reply_to=True, timeout=60)
+        except Exception as exc:
+            check(False, f"chief history: {str(exc)[:300]}")
     res = pq.rsh(f"python3 -c {shlex.quote(_CHIEF)} {shlex.quote(tag_app)} {limit}", timeout=60)
     check(res.returncode == 0, f"chief history: {res.stderr.strip()[:300]}")
     return json.loads(res.stdout)

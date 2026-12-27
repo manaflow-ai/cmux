@@ -9,13 +9,18 @@ name: Rivals head-to-head (nightly)
 # rivals/v1/days/<date>.json (the day's full run) and rivals/v1/_stamp.json. Public:
 # https://ci-cache-next.cmux.com/rivals/v1/index.md
 #
-# Nightly without a schedule (as bench-baselines-nightly.yml): a scheduled workflow runs main's copy, and this
-# measures feat-cmux-next. Each push to feat-cmux-next reads the stamp; a run that finds it younger than RECORD_HOURS
-# stops after one HTTP read. workflow_dispatch records now. A run that measures nothing is red and the stamp stays old.
+# Dispatched, not run on every push (a push to this file keeps it registered with GitHub, and only asks whether a
+# record is due): a scheduled workflow runs main's copy, so main's
+# cmux-next-resource-budget-dispatch.yml starts this one on feat-cmux-next twice a day, once to submit the measurement
+# and once to record it. It passes only_if_due, so a start that finds the stamp younger than RECORD_HOURS stops after
+# one HTTP read; a person's dispatch records now. When no live Mac can take the measurement (the controller refuses it
+# at submit) the run says so and ends without a verdict: nothing is recorded and the stamp stays old. Any other run
+# that measures nothing is red. Until 2026-12-26 every push started it: about
+# 1,300 runs failed in a week with no Mac to measure on.
 #
 # The exclusive bench queue waits hours (p90 about 700 min on 2026-11-28), longer than any job should hold the
 # gateway runner. So the job submits detached (`cmux-ci run --detach --report-check`), writes the step id to
-# rivals/v1/_pending.json and ends. Each later push re-attaches to that step for 2 min (cmux-ci wait) instead of
+# rivals/v1/_pending.json and ends. The next start re-attaches to that step for 2 min (cmux-ci wait) instead of
 # queueing another, and the run that finds it done records it and clears the pending file. Detached, not a 30-min
 # wait: the controller's orphan sweep (hq build-fleet/cmd/controller/orphan_drop.go) cancels a queued step whose
 # submitting Actions run has ended, unless a report check is attached. Run 46174737070 re-attached to step
@@ -30,8 +35,13 @@ name: Rivals head-to-head (nightly)
 on:
   push:
     branches: [feat-cmux-next]
+    paths: [.github/workflows/rivals-nightly.yml]
   workflow_dispatch:
     inputs:
+      only_if_due:
+        description: "true: stop when the last record is younger than RECORD_HOURS (the timer's start); false: record now"
+        required: false
+        default: "false"
       apps:
         description: "Comma-separated rivals.py apps"
         required: false
@@ -52,7 +62,7 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-  RECORD_HOURS: "22"
+  RECORD_HOURS: "16" # below the 17.5 h from an afternoon record to the next morning's start
 
 jobs:
   record-rivals-fleet:
@@ -74,7 +84,7 @@ jobs:
       - name: Is a record due
         id: due
         env:
-          EVENT: ${{ github.event_name }}
+          ONLY_IF_DUE: ${{ inputs.only_if_due }}
         run: |
           set -uo pipefail
           # A pending step (submitted by an earlier run, not yet recorded) is always worth a look: re-attach to it.
@@ -85,7 +95,7 @@ jobs:
           except Exception: print("")
           ' "$pending")"
           if [ -n "$step" ]; then echo "pending=$step" | tee -a "$GITHUB_OUTPUT"; echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$EVENT" = workflow_dispatch ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$ONLY_IF_DUE" = false ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           stamp="$(curl -fsS --max-time 10 "$CI_CACHE_R2_PUBLIC_URL/rivals/v1/_stamp.json?t=$(date +%s)" 2>/dev/null)" || stamp=""
           due="$(python3 -I -c '
           import json, sys, time, calendar
@@ -186,19 +196,21 @@ jobs:
             # queued only when no results came back.
             if [[ $status == 0 ]] && grep -q 'detached; check run' "$out/step.log"; then status=75; fi
           fi
-          # The controller refused the step because no registered worker carries its labels: fail here, naming the
-          # refusal as an infra error, so the red reads as the fleet's and not as one against $GITHUB_SHA (before,
-          # this step passed and "Render the page" went red with "returned no results.json").
-          if [[ $status != 0 ]] && refusal="$(grep -m1 -o 'no registered worker can run this job[^"]*' "$out/step.log")"; then
-            echo "::error::cmux-ci infra error: $refusal"
-            exit 1
+          # The controller refused the step because no live Mac carries its labels (422 unregistered, 503 none live):
+          # there is nothing to run it on, so say it and end with no verdict. Nothing is recorded, the stamp stays old,
+          # and the next start asks again. It is no red against $GITHUB_SHA.
+          if [[ $status != 0 && -z "$step" ]] && refusal="$(grep -m1 -o -E 'no (registered worker can run this job|live runner can take this step)[^"]*' "$out/step.log")"; then
+            echo "::warning::rivals not measured: $refusal"
+            echo "Not measured, no verdict: $refusal. The page keeps its last day." >> "$GITHUB_STEP_SUMMARY"
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # Detached (75 above), exit 75 (a queue wait), 2 (wait's timeout) or 3 (controller unreachable): the step
-          # keeps its place; the next push re-attaches.
+          # keeps its place; the next start re-attaches.
           if [[ -n "$step" ]] && { [[ $status == 75 ]] || [[ $status == 2 ]] || [[ $status == 3 ]]; }; then
             put_pending "{\"step\": \"$step\", \"sha\": \"$GITHUB_SHA\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" || exit 1
             echo "queued=true" >> "$GITHUB_OUTPUT"
-            echo "fleet step $step is still queued or running (client exit $status); the next push to feat-cmux-next re-attaches to it" \
+            echo "fleet step $step is still queued or running (client exit $status); the next start re-attaches to it" \
               | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -206,13 +218,13 @@ jobs:
             "$client" artifact "$step" "$out/results.json" || "$client" artifact --failed "$step" "$out/results.json" || true
           fi
           echo "fleet step ${step:-(none)} client exit $status"
-          # The step ended. Without results it is never re-attached again: clear the pending file so the next due push
+          # The step ended. Without results it is never re-attached again: clear the pending file so the next due start
           # submits a fresh one (with results, the upload clears it after recording).
           if [[ -n "$PENDING" ]] && ! [[ -s "$out/results.json" ]]; then put_pending '{}' || true; fi
           # A run that measured some rows is still the day's numbers; nothing measured is red in the next step.
 
       - name: Render the page
-        if: steps.due.outputs.due == 'true' && steps.run.outputs.queued != 'true'
+        if: steps.due.outputs.due == 'true' && steps.run.outputs.queued != 'true' && steps.run.outputs.refused != 'true'
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/rivals"
@@ -226,7 +238,7 @@ jobs:
             --out "$out/page" --sha "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload to R2
-        if: steps.due.outputs.due == 'true' && steps.run.outputs.queued != 'true'
+        if: steps.due.outputs.due == 'true' && steps.run.outputs.queued != 'true' && steps.run.outputs.refused != 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
@@ -252,6 +264,6 @@ jobs:
           printf '{"recorded_at": "%s", "sha": "%s", "date": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_SHA" "$day" \
             > "$out/stamp.json"
           put "$out/stamp.json" rivals/v1/_stamp.json application/json
-          printf '{}\n' > "$out/pending.json"  # the pending step is recorded: the next due push submits a new one
+          printf '{}\n' > "$out/pending.json"  # the pending step is recorded: the next due start submits a new one
           put "$out/pending.json" rivals/v1/_pending.json application/json
           echo "page: $CI_CACHE_R2_PUBLIC_URL/rivals/v1/index.md" | tee -a "$GITHUB_STEP_SUMMARY"

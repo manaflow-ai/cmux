@@ -3,6 +3,8 @@
 
 #[path = "../peer_integration/lying_peer_pendings.rs"]
 mod lying_peer_pendings;
+#[path = "../peer_integration/switch_of_a_peer_chat.rs"]
+mod switch_of_a_peer_chat;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
@@ -3355,6 +3357,10 @@ async fn a_payload_over_32_mb_fails_alone_and_the_peer_link_stays() {
 struct Lying {
     instance: Value,
     sessions: Vec<Value>,
+    /// The features its `initialize` lists.
+    features: Vec<&'static str>,
+    /// The methods it was asked for, in order.
+    asked: Arc<std::sync::Mutex<Vec<String>>>,
     pending: Vec<Value>,
     detail: Value,
     events: Vec<Value>,
@@ -3387,6 +3393,7 @@ async fn lying_peer(says: Lying) -> u16 {
                     let Ok(Message::Request { id, method: m, .. }) = Message::parse(&text) else {
                         continue;
                     };
+                    says.asked.lock().unwrap().push(m.clone());
                     if m == method::MUX_PERMISSION_GROUP_RESPOND && !says.refuses.is_null() {
                         let error = serde_json::from_value(says.refuses.clone()).unwrap();
                         let reply = Message::err(id, error).to_line();
@@ -3398,7 +3405,7 @@ async fn lying_peer(says: Lying) -> u16 {
                     let result = match m.as_str() {
                         method::INITIALIZE => json!({"protocolVersion": 1, "_meta": {"acpmux": {
                             "version": "0", "build": "lying", "origin": "peer",
-                            "personInstance": says.instance}}}),
+                            "features": says.features, "personInstance": says.instance}}}),
                         method::MUX_WATCH => json!({"sessions": says.sessions}),
                         method::MUX_INFO => says.detail.clone(),
                         method::MUX_ATTACH => json!({"session": says.detail,
@@ -4969,47 +4976,6 @@ async fn a_match_watch_on_a_peer_chat_wakes_on_a_match_inside_a_large_reply() {
     assert!(resolved, "the watch never saw \"finished\" in the 80 KiB reply");
     a.shutdown_all().await;
     b.shutdown_all().await;
-}
-
-/// A switch of a peer's chat onto another harness (`session/fork` with `_meta.acpmux.harness`)
-/// goes only to a peer that lists `sessionForkRetarget`: an older build forks on the chat's own
-/// harness and ignores the pick, so the next message would reach the old provider (review of
-/// cmux#41030, F3). It is refused here with `peer.retarget_unsupported`; a plain fork still goes.
-#[tokio::test]
-async fn a_switch_of_a_peer_chat_needs_a_peer_that_takes_one() {
-    let a = hub(config(PermissionPolicy::Ask)).await;
-    let says = Lying {
-        instance: json!("l-run"),
-        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
-        answers: json!({"sessionId": "far-fork"}),
-        ..Lying::default()
-    };
-    let port = lying_peer(says).await;
-    a.add_peer("old", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
-        .await
-        .unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while a.resolve_remote("old/far").is_none() {
-        assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let mut local = client(a.clone()).await;
-    let reply = local
-        .raw(
-            method::SESSION_FORK,
-            json!({"sessionId": "old/far", "cwd": std::env::temp_dir(), "mcpServers": [],
-                   "_meta": {"acpmux": {"harness": "other", "model": "m-1"}}}),
-        )
-        .await;
-    assert_eq!(reply["error"]["data"]["reason"], "peer.retarget_unsupported", "{reply}");
-    let reply = local
-        .raw(
-            method::SESSION_FORK,
-            json!({"sessionId": "old/far", "cwd": std::env::temp_dir(), "mcpServers": []}),
-        )
-        .await;
-    assert!(reply.get("error").is_none(), "a plain fork still goes to the peer: {reply}");
-    a.peer_by_name("old").unwrap().stop();
 }
 
 /// A standing pre-grant (`cli/standing_grant.rs`; Leo, 2026-11-23: "you guys should simply

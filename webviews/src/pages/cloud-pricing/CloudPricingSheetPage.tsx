@@ -7,6 +7,7 @@ import { CloudPricingCards } from "../../agent-session/acpmux/CloudPricingCards"
 import type { CloudPlanId } from "../../agent-session/acpmux/cloudPlans";
 import { focusRoute } from "../../ui/focusRoute";
 import type { PageClient } from "../shared/pageClient";
+import type { Strings } from "../shared/i18n";
 import { createPricingTranslate } from "./strings";
 import { useReleaseFlag } from "../../experiments/releaseFlags";
 
@@ -17,8 +18,8 @@ const CloudPricingOps = {
   close: "cmux.cloudPricing.close",
 } as const;
 
-export function CloudPricingSheetPage({ client }: { client: PageClient | null }) {
-  const t = useMemo(() => createPricingTranslate(), []);
+export function CloudPricingSheetPage({ client, strings }: { client: PageClient | null; strings?: Strings }) {
+  const t = useMemo(() => createPricingTranslate(strings), [strings]);
   const [pendingPlan, setPendingPlan] = useState<CloudPlanId | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const cardRef = useRef<HTMLDivElement>(null);

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextImportSuggestions
 import CmuxNextSettings
+import CmuxNextCompat
 
 /// A card list as the web surfaces read it (Settings' host lists `import_suggestions`,
 /// `import.list`): the Codable cards, each with its source app's icon as a small
@@ -10,7 +11,7 @@ struct ImportCardJSON {
     /// Null for an empty list: the surface draws nothing and keeps no room. A card's `icon` is its app's icon from
     /// `icons` when it is rendered (never rendered here); nil `icons` adds none.
     static func value(_ list: ImportCardList, icons: ImportAppIconCache?, keepEmpty: Bool = false) -> JSONValue {
-        guard keepEmpty || !list.cards.isEmpty, let data = try? JSONEncoder().encode(list),
+        guard keepEmpty || !list.cards.isEmpty, let data = try? JSONCoders.encode(list),
               let object = try? JSONSerialization.jsonObject(with: data), var value = JSONValue(foundation: object) else { return .null }
         if let icons, case .object(var members) = value, case .array(let cards) = members["cards"] {
             members["cards"] = .array(cards.map { card in

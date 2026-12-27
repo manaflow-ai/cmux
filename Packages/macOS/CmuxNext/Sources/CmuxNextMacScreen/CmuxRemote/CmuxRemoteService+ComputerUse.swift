@@ -143,7 +143,7 @@ public struct CmuxRemoteComputerUsePolicy: Equatable, Sendable {
     /// keys it does not know; cmux Remote's worker reads it for the cursor).
     /// Decoded off the main actor.
     @concurrent nonisolated static func config(policy: Data, cursorAnimates: Bool, cursorSpeed: Double) async -> CmuxNextDaemon.JSONValue? {
-        guard let object = try? JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: policy),
+        guard let object = try? JSONCoders.decode(CmuxNextDaemon.JSONValue.self, from: policy),
               case .object(var fields) = object else { return nil }
         fields["cursorMotion"] = .object(["enabled": .bool(cursorAnimates), "speed": .number(cursorSpeed)])
         return .object(fields)
@@ -252,6 +252,13 @@ extension CmuxRemoteService {
         return answer
     }
 
+    /// Stops `session` as one of all: a refusal is logged, and the revocation that follows ends its calls.
+    func stopComputerUseSession(_ session: String, label: String?) async {
+        do { try await computerUseSession(.stop, session: session, label: label) } catch {
+            computerUseLogger.error("cmux Remote Computer Use stop of one session failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     /// ``computerUseSession(_:session:label:)`` for a menu row, which returns at once: a refusal is
     /// logged, not thrown.
     public func sendComputerUseSession(_ action: ComputerUseSessionAction, session: String) {
@@ -288,7 +295,7 @@ extension CmuxRemoteService {
 
     /// A daemon answer as Foundation objects, converted off the main actor.
     @concurrent nonisolated static func object(_ value: CmuxNextDaemon.JSONValue) async -> sending [String: Any]? {
-        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        guard let data = try? JSONCoders.encode(value) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 }

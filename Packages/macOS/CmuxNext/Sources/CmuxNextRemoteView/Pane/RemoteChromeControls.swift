@@ -62,7 +62,7 @@ final class RemoteChromeButton: NSButton {
     private var hoverFill = NSColor.clear
     private var restingFill = NSColor.clear
     private var isHovering = false {
-        didSet { needsDisplay = true }
+        didSet { guard isHovering != oldValue else { return }; needsDisplay = true }
     }
 
     init(title: String, symbol: String? = nil, height: CGFloat = 26) {

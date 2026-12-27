@@ -316,6 +316,7 @@ fn send_unkeyed(
         flow,
     };
     let input_id = params.key.clone();
+    surface.note_input_starts();
     if let Some(id) = input_id.as_deref() {
         let crate::Surface::Pty(pty) = surface.as_ref() else {
             anyhow::bail!("browser surface does not support PTY/VT socket commands");
@@ -620,6 +621,7 @@ pub(super) fn send_key(
         Ok::<(), anyhow::Error>(())
     })??;
     mux.wait_for_creating_input_flush(&surface);
+    surface.note_input_starts();
     surface.write_bytes_replying(&encoded, reply)?;
     mux.note_terminal_input(&surface, client);
     mux.control_clients().last_inputs.note(surface.id, client);

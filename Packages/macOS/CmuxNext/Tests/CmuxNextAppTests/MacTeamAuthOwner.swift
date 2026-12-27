@@ -69,7 +69,8 @@ actor MacTeamAuthOwner: InstallAuthTransport {
             cancelledAtToken = Task.isCancelled
         }
         let team = context.team ?? "team_" + String(repeating: "c", count: 20)
-        let claims: [String: Any] = ["iss": "https://cmux-api/staging", "sub": user, "inst": context.install, "team": team, "grant": "grant_1", "aud": "api"]
+        let claims: [String: Any] = ["iss": "https://cmux-api/staging", "sub": user, "inst": context.install, "team": team, "grant": "grant_1", "aud": "api",
+                                     "jti": nonce] // as the real owner: no two mints are the same token
         let payload = try JSONSerialization.data(withJSONObject: claims, options: [.sortedKeys]).base64URLEncoded
         return try reply(["access_token": "eyJhbGciOiJFUzI1NiJ9.\(payload).c2ln", "user": user, "install": context.install,
                           "team": team, "grant": "grant_1", "expires_at": Date().addingTimeInterval(600).timeIntervalSince1970 * 1000])

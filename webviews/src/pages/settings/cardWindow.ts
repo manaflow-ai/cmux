@@ -11,6 +11,7 @@
 // scroller is shared by every card, so taking it over must not move it. A card's reveal waits for
 // `ready` (the scroller found and the rows near it drawn), so it scrolls the page once, to the card
 // as it settles.
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
   createElement,
@@ -96,10 +97,8 @@ export function useCardWindow(
   useLayoutEffect(measureMargin);
   useLayoutEffect(() => {
     const column = scroller?.querySelector(":scope > .column") ?? scroller?.firstElementChild;
-    if (!column || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureMargin);
-    observer.observe(column);
-    return () => observer.disconnect();
+    if (!column) return;
+    return observeElementResize(column, measureMargin);
   }, [measureMargin, scroller]);
 
   // Built once per list: a key's row, so the focused row is found without a scan.

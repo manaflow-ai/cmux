@@ -12,7 +12,7 @@
   "repository": "https://github.com/manaflow-ai/cmux",
   "license": "GPL-3.0-or-later",
   "icon": "assets/icon.svg",
-  "screenshots": ["screenshots/all-sizes.png", "screenshots/large-mixed.png"],
+  "screenshots": ["screenshots/all-sizes.webp", "screenshots/large-mixed.webp"],
   "categories": ["productivity"],
   "keywords": ["todo", "to-do", "tasks", "reminders", "checklist", "widget"],
   "engines": { "cmux": "^2.0" },

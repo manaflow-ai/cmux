@@ -121,6 +121,10 @@ built slot on any host before a cold one (a cold slot is an FFI and app build: o
 2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off. The keeper starts no build on a host under its Data floor (below),
 and its builds take build slots like any other (below).
 
+When nothing the build reads changed between the slot's last warm build and the new tip (the app, its local packages, the
+FFI's recorded input paths, the scripts that build them), the keeper builds nothing: the last app is stored and installed
+as the tip's, and the slot is at the tip in seconds. A slot whose last test build failed is always built.
+
 ## App cache: one build per commit per host
 
 A plain `up` at a commit (no patch, not a pair) installs the app from `~/ios-live/app-cache/SHA.XCODEBUILD` when an

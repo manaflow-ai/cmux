@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextCompat
 public import Foundation
 
 /// cmux-next.json as this daemon's settings owner writes it (`settings.edit`, cmux-tui
@@ -21,7 +22,7 @@ public nonisolated struct DaemonSettingsFile: Sendable {
     /// checks it on the write itself (`settings.file_mismatch`). Nothing queues.
     @concurrent public func edit(json: String, file: URL) async throws -> [Int]? {
         guard let connection = await self.connection() else { return nil }
-        let edits = try JSONDecoder().decode([JSONValue].self, from: Data(json.utf8))
+        let edits = try JSONCoders.decode([JSONValue].self, from: Data(json.utf8))
         do {
             return try await SettingsFileClient(connection: connection)
                 .edit(edits, file: file.standardizedFileURL.path, idempotencyKey: UUID().uuidString)
@@ -35,7 +36,7 @@ public nonisolated struct DaemonSettingsFile: Sendable {
     @concurrent public func history() async throws -> Data? {
         guard let connection = await self.connection() else { return nil }
         do {
-            return try JSONEncoder().encode(try await SettingsFileClient(connection: connection).history())
+            return try JSONCoders.encode(try await SettingsFileClient(connection: connection).history())
         } catch let error as DaemonError where Self.cannotWrite(error) || Self.missingHistory(error) {
             return nil
         }
@@ -48,13 +49,13 @@ public nonisolated struct DaemonSettingsFile: Sendable {
     @concurrent public func historyWrite(_ operation: String, params: Data, idempotencyKey: String, origin: String = "app") async throws -> Data? {
         guard let write = SettingsFileClient.HistoryWrite(rawValue: operation),
               let connection = await self.connection() else { return nil }
-        let fields = try JSONDecoder().decode([String: JSONValue].self, from: params)
+        let fields = try JSONCoders.decode([String: JSONValue].self, from: params)
         do {
             let reply = try await SettingsFileClient(connection: connection)
                 .historyWrite(write, params: fields, idempotencyKey: idempotencyKey, origin: origin)
             let answer: JSONValue = .object(["keys": .array(reply.keys.map(JSONValue.string)),
                                              "history_revision": reply.revision.map(JSONValue.string) ?? .null])
-            return try JSONEncoder().encode(answer)
+            return try JSONCoders.encode(answer)
         } catch let error as DaemonError where Self.cannotWrite(error) || Self.missingHistory(error) {
             return nil
         }

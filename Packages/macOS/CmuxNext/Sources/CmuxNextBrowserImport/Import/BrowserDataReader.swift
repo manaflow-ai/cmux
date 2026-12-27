@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// Reads another browser's data through the daemon's `browser_import.read` (the
 /// `cmux-browser-import` crate holds every reader). The app's transport is
@@ -235,7 +236,7 @@ public struct BrowserDataReader: Sendable {
     }
 
     private func call<Value: Decodable>(_ request: Request, as type: Value.Type) async throws -> Value? {
-        let reply = try JSONDecoder().decode(Reply<Value>.self, from: try await transport(try JSONEncoder().encode(request)))
+        let reply = try JSONCoders.decode(Reply<Value>.self, from: try await transport(try JSONCoders.encode(request)))
         if let error = reply.error { throw error }
         return reply.ok
     }

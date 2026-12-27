@@ -78,7 +78,7 @@ impl Manifest {
     /// the manifest.
     #[cfg(feature = "seal")]
     pub fn build(key: &PairKey, kind: Kind, data: &[u8], store: &mut dyn Store) -> Result<Self> {
-        let mut chunks = Vec::new();
+        let mut chunks = Vec::with_capacity((data.len() / cdc::AVG).saturating_add(2));
         for piece in cdc::chunks(data) {
             let id = key.chunk_id(piece);
             if !store.has(&id) {
@@ -141,16 +141,34 @@ impl Manifest {
     pub fn root(&self, key: &PairKey) -> ChunkId {
         let mut h = key.id_hasher();
         h.update(b"manifest");
-        h.update(&self.encode());
+        h.update(&[VERSION, self.kind.byte()]);
+        h.update(&self.total.to_be_bytes());
+        h.update(&(self.chunks.len() as u32).to_be_bytes());
+        let mut buf = [0u8; ENTRY * 28];
+        for batch in self.chunks.chunks(28) {
+            let mut pos = 0usize;
+            for c in batch {
+                if let Some(dst) = buf.get_mut(pos..pos + 32) {
+                    dst.copy_from_slice(&c.id);
+                }
+                if let Some(dst) = buf.get_mut(pos + 32..pos + ENTRY) {
+                    dst.copy_from_slice(&c.len.to_be_bytes());
+                }
+                pos += ENTRY;
+            }
+            if let Some(slice) = buf.get(..pos) {
+                h.update(slice);
+            }
+        }
         *h.finalize().as_bytes()
     }
 
     /// The chunks `store` lacks, in manifest order, each once.
     pub fn lacking(&self, store: &dyn Store) -> Vec<ChunkId> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::with_capacity(self.chunks.len());
         self.chunks
             .iter()
-            .filter(|c| !store.has(&c.id) && seen.insert(c.id))
+            .filter(|c| seen.insert(c.id) && !store.has(&c.id))
             .map(|c| c.id)
             .collect()
     }
@@ -161,11 +179,7 @@ impl Manifest {
         let mut out = Vec::with_capacity(usize::try_from(self.total).unwrap_or(0));
         for c in &self.chunks {
             let sealed = store.get(&c.id)?.ok_or(Error::Missing(c.id))?;
-            let content = seal::open(key, &c.id, &sealed)?;
-            if content.len() != c.len as usize {
-                return Err(Error::Seal);
-            }
-            out.extend_from_slice(&content);
+            seal::open_into(key, &c.id, &sealed, c.len as usize, &mut out)?;
         }
         Ok(out)
     }

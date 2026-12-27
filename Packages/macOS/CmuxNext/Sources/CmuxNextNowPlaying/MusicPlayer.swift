@@ -1,11 +1,9 @@
 import AVFoundation
-import CmuxNextBrowser
-public import CmuxNextSidebar
+public import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
 public import Observation
 import UniformTypeIdentifiers
-import CmuxNextCompat
 
 /// cmux's own music player (cx-imt2i, a preview feature): the person's songs, folders and stream
 /// URLs played with AVFoundation, which ships with macOS, so cmux carries no codec. It is a
@@ -38,12 +36,6 @@ public final class MusicPlayer: NowPlayingSource {
     @ObservationIgnored private var itemObservers: [MainActorObservation] = []
     /// Previous restarts the song once it has played this long, as music apps do.
     static let restartAfter: TimeInterval = 3
-
-    /// A player with the browser media controls' titles.
-    public convenience init() {
-        self.init(labels: SidebarNowPlaying.Labels(play: BrowserMediaStrings.play, pause: BrowserMediaStrings.pause,
-                                                   previous: BrowserMediaStrings.previous, next: BrowserMediaStrings.next))
-    }
 
     public init(labels: SidebarNowPlaying.Labels) {
         self.labels = labels

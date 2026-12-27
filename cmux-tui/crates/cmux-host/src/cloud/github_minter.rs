@@ -113,6 +113,8 @@ enum Msg<H: Http> {
     Ask(Ask, UnixStream, Instant),
     /// A start was answered from the last good agent home pull: mint and run a new pull behind it.
     PullHome,
+    /// The machine came back from a pause: [`Minter::woke`].
+    Woke,
 }
 
 /// The role's stop, shared with the minter. Setting it waits for a reply
@@ -176,6 +178,14 @@ impl<H: Http + Send + 'static> Minter<H> {
         }
     }
 
+    /// The machine came back from a pause. A pooled connection from before it is dead and nothing
+    /// says so, so the next ask dials a fresh one instead of answering `machine.unreachable`.
+    pub fn woke(&self) {
+        if let Some(tx) = self.tx.as_ref() {
+            let _ = tx.send(Msg::Woke);
+        }
+    }
+
     /// Hands one asking connection to the minter; it waits its turn. An agent home ask with a
     /// last good pull is answered here instead, never behind another ask's mint, and only the
     /// pull behind it is queued (`agent_home_pull.rs`).
@@ -216,6 +226,11 @@ fn run<H: Http>(
     let mut client: Option<Box<CloudClient<H>>> = None;
     while let Ok(msg) = rx.recv() {
         match msg {
+            Msg::Woke => {
+                if let Some(client) = client.as_deref() {
+                    client.reset_transport();
+                }
+            }
             Msg::PullHome => {
                 if stop.is_set() {
                     continue;

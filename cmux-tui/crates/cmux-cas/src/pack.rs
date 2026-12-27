@@ -89,7 +89,8 @@ pub const GAP: u64 = 256 << 10;
 /// The Range GETs that fetch `want` from `indexes`, coalescing wants closer than `gap`. A chunk
 /// no index holds is returned in the second list.
 pub fn ranges(indexes: &[Index], want: &[Chunk], gap: u64) -> (Vec<Range>, Vec<Id>) {
-    let mut at: HashMap<Id, (Id, Entry)> = HashMap::new();
+    let total_entries: usize = indexes.iter().map(|idx| idx.entries.len()).sum();
+    let mut at: HashMap<Id, (Id, Entry)> = HashMap::with_capacity(total_entries);
     for idx in indexes {
         let Some(pack) = idx.pack else { continue };
         for e in &idx.entries {
@@ -106,9 +107,9 @@ pub fn ranges(indexes: &[Index], want: &[Chunk], gap: u64) -> (Vec<Range>, Vec<I
     }
     let mut out = Vec::new();
     let mut packs: Vec<_> = by_pack.into_iter().collect();
-    packs.sort_by_key(|(p, _)| *p);
+    packs.sort_unstable_by_key(|(p, _)| *p);
     for (pack, mut es) in packs {
-        es.sort_by_key(|e| e.offset);
+        es.sort_unstable_by_key(|e| e.offset);
         es.dedup_by_key(|e| e.offset);
         let mut cur: Option<Range> = None;
         for e in es {

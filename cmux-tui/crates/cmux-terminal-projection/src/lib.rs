@@ -24,6 +24,7 @@
 //! text area reports are answered here in host cells
 //! ([`Projection::take_replies`]).
 
+mod csi;
 #[cfg(test)]
 mod feed_differential_tests;
 /// [`Projection::feed`] as it was, a byte at a time: the oracle of the differential tests and
@@ -276,21 +277,14 @@ impl Projection {
         let mut raw_start: Option<usize> = self.term.is_alternate().then_some(0);
         let mut next = 0;
         while let Some(rest) = bytes.get(next..).filter(|rest| !rest.is_empty()) {
-            // Printable ASCII (most output) a run at a time: it never
-            // switches screens.
-            let run = self.term.print_ascii(rest);
-            if run > 0 {
-                next += run;
-                continue;
-            }
-            let (i, byte) = (next, rest.first().copied().unwrap_or_default());
-            next += 1;
             let was = self.term.is_alternate();
-            self.term.advance(byte);
+            let consumed = self.term.advance_until_alt_switch(rest);
+            next += consumed;
             let now = self.term.is_alternate();
             if was == now {
                 continue;
             }
+            let i = next - 1;
             if now {
                 // Entering: what the primary screen drew so far, then the switch.
                 if let Some(paint) = self.paint() {

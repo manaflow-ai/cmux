@@ -49,6 +49,9 @@ pub(crate) const ASKING_MODES: &[(&str, &[&str])] = &[
     // not modify files or execute commands"
     // (https://docs.anthropic.com/en/docs/claude-code/iam#permission-modes).
     ("claude", &["default", "plan"]),
+    // cmux's Ollama agent (`ollama/agent.rs` `allowed`): "ask" asks before every tool call,
+    // reads and MCP tools too, and it reads no config of its own that could turn that off.
+    ("ollama", &["ask"]),
     // Codex and opencode have no row: `REFUSED_FAMILIES`.
 ];
 
@@ -134,6 +137,8 @@ pub(crate) const NON_ASKING_MODES: &[(&str, &[&str])] = &[
     // repeated call: packages/opencode/src/agent/agent.ts); "plan" (allows
     // bash) is not listed here because Claude's "plan" asks.
     ("opencode", &["build"]),
+    // cmux's Ollama agent (`ollama/review.rs`): a reviewer model, or no check at all.
+    ("ollama", &["auto", "yolo"]),
 ];
 
 /// Fields a Web request may not carry: they could set a mode or a sandbox
@@ -397,7 +402,7 @@ pub(crate) fn family_of(m: &SessionMeta) -> String {
 /// the default Claude row, but runs Claude Code with Claude Code's modes: keyed by that family,
 /// the mode tables knew no mode that asks, and a chat under deny-all or review stayed in `auto`.
 pub(crate) fn mode_family(m: &SessionMeta) -> String {
-    mode_family_by(m.agent_info.as_ref(), m.family.as_deref(), &m.harness)
+    mode_family_by(m.agent_info.as_deref(), m.family.as_deref(), &m.harness)
 }
 
 /// The one rule of every gate that lets a mode through without the person (the Web gates, and the

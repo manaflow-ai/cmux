@@ -140,25 +140,50 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 hits[rel] = found
         return hits
     for base in src_dirs:
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-            for name in sorted(filenames):
-                if not name.endswith(".rs"):
-                    continue
-                if name == "tests.rs" or name.endswith(("_tests.rs", "_test.rs")):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
-                try:
-                    with open(path, "rb") as f:
-                        raw = f.read()
-                except OSError:
-                    continue
-                if not any(word in raw for word in TRIGGERS):
-                    continue
-                found = matching_lines(raw.decode("utf-8", errors="replace"))
-                if found:
-                    hits[rel] = found
+        if not os.path.isdir(base):
+            continue
+        base_rel = os.path.relpath(base, root).replace(os.sep, "/").strip("/")
+        init_prefix = "" if not base_rel or base_rel == "." else f"{base_rel}/"
+        stack = [(base, init_prefix)]
+        while stack:
+            cur, rel_prefix = stack.pop()
+            subdirs = []
+            rs_files = []
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        name = entry.name
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if name not in SKIP_DIRS:
+                                    subdirs.append((name, entry.path, f"{rel_prefix}{name}/"))
+                                continue
+                        except OSError:
+                            continue
+                        if not name.endswith(".rs"):
+                            continue
+                        if name == "tests.rs" or name.endswith(("_tests.rs", "_test.rs")):
+                            continue
+                        rs_files.append((name, entry.path, f"{rel_prefix}{name}"))
+            except OSError:
+                continue
+            if rs_files:
+                rs_files.sort(key=lambda item: item[0])
+                for _, path, rel in rs_files:
+                    try:
+                        with open(path, "rb") as f:
+                            raw = f.read()
+                    except OSError:
+                        continue
+                    if not any(word in raw for word in TRIGGERS):
+                        continue
+                    found = matching_lines(raw.decode("utf-8", errors="replace"))
+                    if found:
+                        hits[rel] = found
+            if subdirs:
+                subdirs.sort(key=lambda item: item[0], reverse=True)
+                for _, dpath, dprefix in subdirs:
+                    stack.append((dpath, dprefix))
     return hits
 
 

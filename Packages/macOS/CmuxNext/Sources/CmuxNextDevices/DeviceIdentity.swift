@@ -197,9 +197,9 @@ extension DeviceIdentity {
 
         static func ask(accounts: [String] = [], deletes: [Delete] = []) throws -> Slots {
             struct Request: Encodable { var accounts: [String], deletes: [Delete] }
-            guard let request = try? JSONEncoder().encode(Request(accounts: accounts, deletes: deletes)),
+            guard let request = try? JSONCoders.encode(Request(accounts: accounts, deletes: deletes)),
                   let reply = AppRules.call("cloud_identity_device_slots", request),
-                  let slots = try? JSONDecoder().decode(Slots.self, from: reply) else { throw Failure.rulesUnanswered }
+                  let slots = try? JSONCoders.decode(Slots.self, from: reply) else { throw Failure.rulesUnanswered }
             return slots
         }
     }

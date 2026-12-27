@@ -1,8 +1,7 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
-import WebKit
 
 /// Restored WebKit pages that start from their saved history (cx-p0im9). The page is made
 /// blank; once this Mac's daemon answers with the tab's saved history (`BrowserTabService`),
@@ -14,7 +13,7 @@ public final class BrowserHistoryStarts {
     public static let budget: Duration = .seconds(1)
 
     private struct Waiting {
-        weak var page: WebKitTab?
+        weak var page: (any BrowserHistoryStartTab)?
         let url: URL
         let timer: Task<Void, Never>
     }
@@ -60,7 +59,7 @@ public final class BrowserHistoryStarts {
     }
 
     /// Holds blank `page` of tab `tabID` until its saved history is read, at most `budget`; it then shows `url`.
-    public func hold(_ page: WebKitTab, url: URL, tabID: String) {
+    public func hold(_ page: any BrowserHistoryStartTab, url: URL, tabID: String) {
         waiting[tabID]?.timer.cancel()
         // A mark left by a Chromium page that could not be made is not this page's.
         engineRestored.remove(tabID)
@@ -81,7 +80,7 @@ public final class BrowserHistoryStarts {
         guard let page = entry.page else { return false }
         // A navigation that started while the page waited (a deferred page's start, an agent's
         // load) wins: the page keeps it.
-        guard page.webView.url == nil, page.state.url == nil else {
+        guard !page.hasNativeURL, page.state.url == nil else {
             outcomes[tabID] = "navigated"
             return false
         }
@@ -135,8 +134,8 @@ public final class BrowserHistoryStarts {
     }
 
     @discardableResult
-    private func restore(_ page: WebKitTab, _ state: BrowserRestoreState, saved: FrontendBrowserHistory?, at url: URL, tabID: String) -> Bool {
-        if page.restore(state), page.webView.backForwardList.currentItem?.url.absoluteString == url.absoluteString {
+    private func restore(_ page: any BrowserHistoryStartTab, _ state: BrowserRestoreState, saved: FrontendBrowserHistory?, at url: URL, tabID: String) -> Bool {
+        if page.restore(state), page.currentHistoryURLString == url.absoluteString {
             // WebKit keeps the scroll position it last recorded for the page, which can be
             // older than the one measured at quit.
             if let saved, let y = saved.entries[saved.index].scrollY { page.scrollOnLoad(to: y) }

@@ -1,4 +1,4 @@
-import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextWakeups
 public import Foundation
 public import WebKit

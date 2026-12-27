@@ -100,9 +100,9 @@
     "assets/"
   ],
   "screenshots": [
-    "assets/screenshots/small-clear-day.png",
-    "assets/screenshots/medium-clear-day.png",
-    "assets/screenshots/medium-rain.png",
-    "assets/screenshots/large-clear-night.png"
+    "assets/screenshots/small-clear-day.webp",
+    "assets/screenshots/medium-clear-day.webp",
+    "assets/screenshots/medium-rain.webp",
+    "assets/screenshots/large-clear-night.webp"
   ]
 }

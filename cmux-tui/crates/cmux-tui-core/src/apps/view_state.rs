@@ -59,7 +59,7 @@ impl Supervisor {
                 return vec![];
             }
         };
-        if serde_json::to_vec(&state).map_or(true, |b| b.len() > MAX_BYTES) {
+        if crate::json_bytes::json_bytes(&state) > MAX_BYTES {
             reply(false, error(format!("state is over {MAX_BYTES} bytes as JSON")));
             return vec![];
         }

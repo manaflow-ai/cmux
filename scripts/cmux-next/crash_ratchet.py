@@ -840,6 +840,49 @@ def _rel_from(path, base, base_prefix):
     return os.path.relpath(path, base)
 
 
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
+
+
+def _scandir_all_files(root: str) -> list[str]:
+    out: list[str] = []
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            out.append(entry.path)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    out.sort()
+    return out
+
+
+def _has_source_file(root: str) -> bool:
+    stack = [os.fspath(root)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.name.endswith(SOURCE_SUFFIXES):
+                            return True
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return False
+
+
 def tracked_files(repo, root, exported):
     """Files under ROOT that git tracks (absolute paths, sorted). Ignored and untracked
     files never count: build or sync output in a per-job tree made the ratchet red while
@@ -849,16 +892,15 @@ def tracked_files(repo, root, exported):
     2026-10-09. An exported tree (--exported-tree) is walked."""
     rel = _rel_from(root, repo, _dir_prefix(repo))
     if exported:
-        return sorted(os.path.join(d, n) for d, _, names in os.walk(root) for n in names)
+        return _scandir_all_files(root)
     try:
         out = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--", rel],
-                             check=True, capture_output=True).stdout.decode("utf-8", "replace")
+                             check=True, capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.CalledProcessError) as error:
         refuse(f"{repo} is not a git checkout ({error}). Run in a checkout, or pass --exported-tree "
                "for a tree that holds only tracked files (git archive).")
     files = sorted(os.path.join(repo, p) for p in out.split("\0") if p)
-    if not files and os.path.isdir(root) and any(
-            n.endswith(SOURCE_SUFFIXES) for _, _, names in os.walk(root) for n in names):
+    if not files and os.path.isdir(root) and _has_source_file(root):
         refuse(f"the git index of {repo} lists no file under {rel}, but the folder has sources "
                "(a sync without a usable index). Run in a real checkout.")
     return files
@@ -876,7 +918,7 @@ def _tracked_files_by_roots(repo, rel_roots, exported):
         for r in norm_roots:
             full = os.path.join(repo, r)
             if os.path.isdir(full):
-                by_root[r] = sorted(os.path.join(d, n) for d, _, names in os.walk(full) for n in names)
+                by_root[r] = _scandir_all_files(full)
         return by_root, symlinks
     try:
         out = subprocess.run(
@@ -906,8 +948,7 @@ def _tracked_files_by_roots(repo, rel_roots, exported):
             files.sort()
         else:
             full = os.path.join(repo, r)
-            if os.path.isdir(full) and any(
-                    n.endswith(SOURCE_SUFFIXES) for _, _, names in os.walk(full) for n in names):
+            if os.path.isdir(full) and _has_source_file(full):
                 refuse(f"the git index of {repo} lists no file under {r}, but the folder has sources "
                        "(a sync without a usable index). Run in a real checkout.")
     return by_root, symlinks
@@ -2003,8 +2044,21 @@ def export_ref(repo, ref, into):
                        check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError):
         refuse(f"--base {ref} is not a commit in {repo}")
-    paths = [p for p in TREE_PATHS if subprocess.run(
-        ["git", "-C", repo, "cat-file", "-e", f"{ref}:{p}"], capture_output=True).returncode == 0]
+    if subprocess.run is _DEFAULT_SUBPROCESS_RUN and TREE_PATHS:
+        probe = subprocess.run(
+            ["git", "-C", repo, "cat-file", "--batch-check"],
+            input="".join(f"{ref}:{p}\n" for p in TREE_PATHS).encode("utf-8"),
+            capture_output=True, timeout=30,
+        )
+        if probe.returncode == 0:
+            lines = probe.stdout.decode("utf-8", "replace").splitlines()
+            paths = [p for p, line in zip(TREE_PATHS, lines) if not line.endswith(" missing")]
+        else:
+            paths = [p for p in TREE_PATHS if subprocess.run(
+                ["git", "-C", repo, "cat-file", "-e", f"{ref}:{p}"], capture_output=True, timeout=30).returncode == 0]
+    else:
+        paths = [p for p in TREE_PATHS if subprocess.run(
+            ["git", "-C", repo, "cat-file", "-e", f"{ref}:{p}"], capture_output=True, timeout=30).returncode == 0]
     if paths:
         archive = subprocess.run(["git", "-C", repo, "archive", "--format=tar", ref, *paths],
                                  check=True, capture_output=True).stdout

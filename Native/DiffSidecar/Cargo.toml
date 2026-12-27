@@ -31,7 +31,6 @@ cmux-git = { path = "../../cmux-tui/crates/cmux-git" }
 # Binary sides of file contents (src/server/file_contents.rs).
 base64 = "0.22.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std"], optional = true }
-fs2 = "0.4.3"
 notify = { version = "8.2.0", optional = true }
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider", "stream"], optional = true }
 rustls = { version = "0.23.41", default-features = false, features = ["ring", "std", "tls12"], optional = true }

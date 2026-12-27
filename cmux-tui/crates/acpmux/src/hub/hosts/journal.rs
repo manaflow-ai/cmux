@@ -656,8 +656,8 @@ impl WorkFold {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
                     work.settle_steer(prompt);
                     if e.kind == "user_message"
-                        && e.msg["steer"] == true
-                        && let Some(owner) = e.msg["turnId"].as_str()
+                        && e.msg.get("steer").and_then(Value::as_bool) == Some(true)
+                        && let Some(owner) = e.msg.get("turnId").and_then(Value::as_str)
                     {
                         work.note_steer_owner(prompt, owner);
                     }

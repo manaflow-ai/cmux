@@ -15,7 +15,7 @@ use cmux_sync::presence::Status;
 use crate::identity::{self, PrincipalKind};
 use crate::model::{Principal, Space, SpaceKind, Team, Thread, ThreadState};
 use crate::permission::{Capability, Grants};
-use crate::picker::{grants_for, has_rights, score};
+use crate::picker::{PreparedQuery, grants_for_with_owner, has_rights, viewer_owner};
 use crate::presence::Participant;
 use crate::refs::{RefKey, RefKind, RefSource};
 
@@ -127,11 +127,16 @@ fn teams_of<'a>(viewer: &Principal, cx: &NavContext<'a>) -> Vec<&'a Team> {
     cx.teams.iter().filter(|t| t.id == viewer.team_id || t.members.contains(&viewer.id)).collect()
 }
 
-fn readable<'a>(viewer: &Principal, team: &Team, cx: &NavContext<'a>) -> Vec<(&'a Space, Grants)> {
+fn readable<'a>(
+    viewer: &Principal,
+    owner: Option<&Principal>,
+    team: &Team,
+    cx: &NavContext<'a>,
+) -> Vec<(&'a Space, Grants)> {
     cx.spaces
         .iter()
         .filter(|s| s.team_id == team.id)
-        .map(|s| (s, grants_for(viewer, team, s, cx.principals)))
+        .map(|s| (s, grants_for_with_owner(viewer, owner, team, s)))
         .filter(|(_, g)| g.has(Capability::Read))
         .collect()
 }
@@ -157,21 +162,39 @@ pub fn navigator(viewer: &Principal, cx: &NavContext<'_>) -> Option<Navigator> {
     }
     let teams = teams_of(viewer, cx);
     let current = teams.iter().find(|t| t.id == cx.current_team_id).copied()?;
+    let owner = viewer_owner(viewer, cx.principals);
     let counts = thread_counts(cx);
     let count = |s: &Space| counts.get(s.id.as_str()).copied().unwrap_or_default();
+
+    // Single pass over `cx.spaces` for all member teams' unread counts and the current team's
+    // readable spaces, avoiding O(teams * spaces * principals).
+    let team_by_id: HashMap<&str, &Team> = teams.iter().map(|&t| (t.id.as_str(), t)).collect();
+    let mut team_unread: HashMap<&str, u32> = HashMap::with_capacity(teams.len());
+    let mut current_readable: Vec<(&Space, Grants)> = Vec::new();
+    for s in cx.spaces {
+        let Some(&t) = team_by_id.get(s.team_id.as_str()) else { continue };
+        let g = grants_for_with_owner(viewer, owner, t, s);
+        if !g.has(Capability::Read) {
+            continue;
+        }
+        *team_unread.entry(t.id.as_str()).or_default() += count(s).0;
+        if t.id == current.id {
+            current_readable.push((s, g));
+        }
+    }
     let team_rows = teams
         .iter()
         .map(|t| TeamRow {
             id: t.id.clone(),
             name: t.name.clone(),
             current: t.id == current.id,
-            unread: readable(viewer, t, cx).iter().map(|(s, _)| count(s).0).sum(),
+            unread: team_unread.get(t.id.as_str()).copied().unwrap_or(0),
         })
         .collect();
 
     let position: HashMap<&str, usize> =
         current.spaces.iter().enumerate().rev().map(|(i, id)| (id.as_str(), i)).collect();
-    let mut spaces: Vec<((usize, String), &Space, Grants)> = readable(viewer, current, cx)
+    let mut spaces: Vec<((usize, String), &Space, Grants)> = current_readable
         .into_iter()
         .map(|(s, g)| {
             let order = position.get(s.id.as_str()).copied().unwrap_or(usize::MAX);
@@ -232,6 +255,9 @@ pub fn navigator(viewer: &Principal, cx: &NavContext<'_>) -> Option<Navigator> {
 /// Keep the first `n` live rows by lowercased name, then id, in that order; each key built once,
 /// and only the kept rows sorted.
 fn first_by_name(rows: &mut Vec<LiveRow>, n: usize) {
+    if rows.len() <= 1 && rows.len() <= n {
+        return;
+    }
     let mut keyed: Vec<(String, LiveRow)> =
         rows.drain(..).map(|r| (r.name.to_lowercase(), r)).collect();
     let by = |(ka, a): &(String, LiveRow), (kb, b): &(String, LiveRow)| {
@@ -248,32 +274,38 @@ fn first_by_name(rows: &mut Vec<LiveRow>, n: usize) {
 /// Search the current team for `query`: people, agents, threads, RFDs, sessions and spaces, each
 /// through the viewer's read permission; best match first, at most [`SEARCH_LIMIT`].
 pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> {
-    if !has_rights(viewer) || query.trim().trim_start_matches('@').is_empty() {
+    let pq = PreparedQuery::new(query);
+    if !has_rights(viewer) || pq.is_empty() {
         return Vec::new();
     }
     let Some(team) = teams_of(viewer, cx).into_iter().find(|t| t.id == cx.current_team_id) else {
         return Vec::new();
     };
-    let spaces = readable(viewer, team, cx);
+    let owner = viewer_owner(viewer, cx.principals);
+    let spaces = readable(viewer, owner, team, cx);
     let by_space: HashMap<&str, &Space> = spaces.iter().map(|(s, _)| (s.id.as_str(), *s)).collect();
     let space_of = |id: &str| by_space.get(id).copied();
-    let by_id: BTreeMap<&str, &Principal> =
-        cx.principals.iter().map(|p| (p.id.as_str(), p)).collect();
+    let mut by_id: Option<HashMap<&str, &Principal>> = None;
     let mut hits: Vec<(u8, Hit)> = Vec::new();
 
     for p in cx.principals {
         if p.team_id != team.id || p.via.is_some() || identity::validate(p).is_err() {
             continue;
         }
-        let Some(sc) = score(query, &[&p.handle, &p.display_name]) else { continue };
+        let Some(sc) = pq.score_fields(&[&p.handle, &p.display_name]) else { continue };
         let (kind, detail) = match p.kind {
             PrincipalKind::Person => (HitKind::Person, None),
-            PrincipalKind::Agent => (
-                HitKind::Agent,
-                p.owner_person_id.as_deref().map(|o| {
-                    by_id.get(o).map_or_else(|| o.to_owned(), |op| op.display_name.clone())
-                }),
-            ),
+            PrincipalKind::Agent => {
+                let map = by_id.get_or_insert_with(|| {
+                    cx.principals.iter().map(|p| (p.id.as_str(), p)).collect()
+                });
+                (
+                    HitKind::Agent,
+                    p.owner_person_id.as_deref().map(|o| {
+                        map.get(o).map_or_else(|| o.to_owned(), |op| op.display_name.clone())
+                    }),
+                )
+            }
         };
         hits.push((
             sc,
@@ -282,7 +314,7 @@ pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> 
     }
     for t in cx.threads {
         let Some(s) = space_of(&t.space_id) else { continue };
-        let Some(sc) = score(query, &[&t.subject]) else { continue };
+        let Some(sc) = pq.score_fields(&[&t.subject]) else { continue };
         let Ok(key) = RefKey::new(RefKind::Thread, RefSource::Cmux, &t.id) else { continue };
         hits.push((
             sc,
@@ -295,9 +327,12 @@ pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> 
             },
         ));
     }
+    let mut rfd_label = String::with_capacity(16);
     for (key, title) in cx.rfds.iter().filter(|(k, _)| k.kind == RefKind::Rfd) {
-        let label = format!("RFD {}", key.id);
-        let Some(sc) = score(query, &[title, &label, &key.id]) else { continue };
+        rfd_label.clear();
+        rfd_label.push_str("RFD ");
+        rfd_label.push_str(&key.id);
+        let Some(sc) = pq.score_fields(&[title, &rfd_label, &key.id]) else { continue };
         hits.push((
             sc,
             Hit {
@@ -305,13 +340,13 @@ pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> 
                 label: title.clone(),
                 id: key.id.clone(),
                 open: Some(key.clone()),
-                detail: Some(label),
+                detail: Some(rfd_label.clone()),
             },
         ));
     }
     for e in cx.sessions {
         let Some(s) = space_of(&e.space_id) else { continue };
-        let Some(sc) = score(query, &[&e.title, &e.id]) else { continue };
+        let Some(sc) = pq.score_fields(&[&e.title, &e.id]) else { continue };
         let Ok(key) = RefKey::new(RefKind::Session, RefSource::Cmux, &e.id) else { continue };
         hits.push((
             sc,
@@ -325,7 +360,7 @@ pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> 
         ));
     }
     for (s, _) in &spaces {
-        let Some(sc) = score(query, &[&s.title]) else { continue };
+        let Some(sc) = pq.score_fields(&[&s.title]) else { continue };
         let Ok(key) = RefKey::new(RefKind::Space, RefSource::Cmux, &s.id) else { continue };
         hits.push((
             sc,
@@ -341,7 +376,13 @@ pub fn search(viewer: &Principal, query: &str, cx: &NavContext<'_>) -> Vec<Hit> 
 
     let mut keyed: Vec<((u8, HitKind, String), Hit)> =
         hits.into_iter().map(|(sc, h)| ((sc, h.kind, h.label.to_lowercase()), h)).collect();
-    keyed.sort_by(|(ka, a), (kb, b)| (ka, &a.id).cmp(&(kb, &b.id)));
-    keyed.truncate(SEARCH_LIMIT);
+    let cmp = |a: &((u8, HitKind, String), Hit), b: &((u8, HitKind, String), Hit)| {
+        (&a.0, &a.1.id).cmp(&(&b.0, &b.1.id))
+    };
+    if keyed.len() > SEARCH_LIMIT {
+        keyed.select_nth_unstable_by(SEARCH_LIMIT, cmp);
+        keyed.truncate(SEARCH_LIMIT);
+    }
+    keyed.sort_by(cmp);
     keyed.into_iter().map(|(_, h)| h).collect()
 }

@@ -9,8 +9,8 @@ publish = false
 [dependencies]
 cmux-sdk = { version = "=1.0.0", path = "../../rust" }
 cmux-sidebar = { version = "1.0.0", path = "../../rust-sidebar" }
-crossterm = "0.29"
-ratatui = "0.30"
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [dev-dependencies]
 base64 = "0.22"

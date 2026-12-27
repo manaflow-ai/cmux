@@ -29,17 +29,20 @@ fn agents(n: usize, gib: u64) -> Vec<Value> {
 
 fn run(fleet: &Script, notes: &mut Vec<String>, wait_max: Duration) -> (Gate, u32) {
     let slept = std::cell::Cell::new(0u32);
-    let gate = futures::executor::block_on(admit(
-        fleet,
-        "a0",
-        None,
-        |n| notes.push(n.to_owned()),
-        |_| {
-            slept.set(slept.get() + 1);
-            async {}
-        },
-        (POLL, wait_max),
-    ));
+    let gate =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            admit(
+                fleet,
+                "a0",
+                None,
+                |n| notes.push(n.to_owned()),
+                |_| {
+                    slept.set(slept.get() + 1);
+                    async {}
+                },
+                (POLL, wait_max),
+            ),
+        );
     (gate, slept.get())
 }
 

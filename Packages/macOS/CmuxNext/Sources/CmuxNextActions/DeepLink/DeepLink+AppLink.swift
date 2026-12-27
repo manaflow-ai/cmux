@@ -139,7 +139,7 @@ extension DeepLink {
             cloudModelConnectionsRoute(family: family, fromSend: fromSend, machine: machine, environment: environment,
                                        recoverySession: recoverySession, machineName: machineName)
         }
-        let path = url.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = url.path.lowercased().trimmingCharacters(in: Self.slashSet)
         switch path {
         case "models", "models/add", "cloud", "cloud/models", "cloud/models/add", "cloud/api-key":
             if focus == "cloud.claude" { return scopedConnection("claude") }
@@ -165,11 +165,15 @@ extension DeepLink {
         }
     }
 
+    private nonisolated static let slashSet = CharacterSet(charactersIn: "/")
+    private nonisolated static let focusAllowedSet = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-"))
+    private nonisolated static let passThroughAllowedSet = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
     /// Settings anchors opened through the app action, CLI, MCP, or older Cloud setup links.
     public static func modelSettingsRoute(focus: String, fromSend: Bool = false) -> String? {
         let focus = focus.trimmingCharacters(in: .whitespacesAndNewlines)
         if focus.hasPrefix("models.add.") || ["models.add", "claude-login", "codex-login", "gemini-login"].contains(focus) {
-            let encoded = focus.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ".-"))) ?? ""
+            let encoded = focus.addingPercentEncoding(withAllowedCharacters: Self.focusAllowedSet) ?? ""
             return "#/settings/models?focus=\(encoded)&open=\(UUID().uuidString)"
         }
         return switch focus {
@@ -196,10 +200,9 @@ extension DeepLink {
         if settingsRoutes[path.lowercased()] != nil { return nil }
         let segments = path.split(separator: "/").map(String.init)
         guard let section = segments.first else { return "#/settings" }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        guard let first = section.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        guard let first = section.addingPercentEncoding(withAllowedCharacters: Self.passThroughAllowedSet) else { return nil }
         guard segments.count > 1 else { return "#/settings/\(first)" }
-        guard let focus = segments.dropFirst().joined(separator: ".").addingPercentEncoding(withAllowedCharacters: allowed)
+        guard let focus = segments.dropFirst().joined(separator: ".").addingPercentEncoding(withAllowedCharacters: Self.passThroughAllowedSet)
         else { return nil }
         return "#/settings/\(first)?focus=\(focus)"
     }

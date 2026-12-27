@@ -160,3 +160,16 @@ fn the_native_owner_link_carries_the_commands_and_their_capability() {
     let mux = Mux::new_for_test("shell-wire", crate::SurfaceOptions::default());
     assert!(identify_capabilities(&mux).contains(&crate::shell_runs::CAPABILITY));
 }
+
+/// A newer app may add a field. An older daemon still reads and stops the run it names; what to run stays strict.
+#[test]
+fn a_newer_apps_field_does_not_stop_a_read_or_a_stop() {
+    use super::{ReadParams, RunParams, StopParams};
+    let run = format!("run_{}", "0".repeat(32));
+    serde_json::from_value::<ReadParams>(json!({"run": run, "after": 4, "future_field": 1}))
+        .unwrap();
+    serde_json::from_value::<StopParams>(json!({"run": run, "future_field": 1})).unwrap();
+    assert!(
+        serde_json::from_value::<RunParams>(json!({"command": "ls", "future_field": 1})).is_err()
+    );
+}

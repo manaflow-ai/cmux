@@ -1,6 +1,6 @@
 package import AppKit
 import CmuxNextCompat
-package import CmuxNextDaemonService
+package import CmuxNextDaemon
 import CmuxNextDesign
 import Observation
 
@@ -19,7 +19,7 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     static let listHeight: CGFloat = 4 * AgentShareInviteRowView.height
 
     package var onClose: (() -> Void)?
-    let model: AgentShareInviteSheetModel
+    let model: any AgentShareInviteSheetModeling
     /// The header's x (the App's `actionClose` icon).
     private let closeImage: NSImage
     let field = ThemedTextField(string: "")
@@ -33,13 +33,13 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
     let linkLabel = ThemedLabel(labelWithString: "")
     let copyButton: CmuxDialogButtonView
     let linkRow = NSStackView()
-    private var shownRows: [AgentShareInviteSheetModel.Row] = []
+    private var shownRows: [AgentShareInviteRow] = []
     private var shownRemoving: Set<String> = []
     /// Bumped each time the card joins or leaves a window: a change callback from an older chain
     /// ends there, so one chain follows the model while the card shows and none after it closes.
     private var generation = 0
 
-    package init(model: AgentShareInviteSheetModel, closeImage: NSImage) {
+    package init(model: any AgentShareInviteSheetModeling, closeImage: NSImage) {
         self.model = model
         self.closeImage = closeImage
         inviteButton = CmuxDialogButtonView(standalone: CmuxDialogButton(id: "invite", title: model.inviteTitle, role: .default),

@@ -106,8 +106,14 @@ impl Folds {
         let len =
             self.len.checked_add(ENTRY_BYTES).ok_or(Error::InvalidInput("fold index overflow"))?;
         self.stopped = true;
-        self.file.write_all(&group.to_le_bytes())?;
-        self.file.write_all(&last.to_le_bytes())?;
+        let mut entry = [0u8; ENTRY_BYTES as usize];
+        if let Some(head) = entry.get_mut(..8) {
+            head.copy_from_slice(&group.to_le_bytes());
+        }
+        if let Some(tail) = entry.get_mut(8..) {
+            tail.copy_from_slice(&last.to_le_bytes());
+        }
+        self.file.write_all(&entry)?;
         self.len = len;
         self.last_group = group;
         self.last_row = last;
@@ -225,11 +231,19 @@ impl Folds {
 }
 
 fn read_entry(file: &mut File) -> Result<(u64, u64), Error> {
-    let mut group = [0; 8];
-    let mut last = [0; 8];
-    file.read_exact(&mut group)?;
-    file.read_exact(&mut last)?;
-    Ok((u64::from_le_bytes(group), u64::from_le_bytes(last)))
+    let mut bytes = [0u8; ENTRY_BYTES as usize];
+    file.read_exact(&mut bytes)?;
+    let group = bytes
+        .get(..8)
+        .and_then(|b| b.try_into().ok())
+        .map(u64::from_le_bytes)
+        .ok_or(Error::Corrupt("short fold group"))?;
+    let last = bytes
+        .get(8..)
+        .and_then(|b| b.try_into().ok())
+        .map(u64::from_le_bytes)
+        .ok_or(Error::Corrupt("short fold end"))?;
+    Ok((group, last))
 }
 
 fn read_entry_at(file: &File, offset: u64) -> Result<(u64, u64), Error> {

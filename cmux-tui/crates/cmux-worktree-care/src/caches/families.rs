@@ -132,10 +132,11 @@ pub fn families(layout: &Layout) -> Vec<Family> {
     });
     use crate::vm_images::{Shape, Vm};
     let image_days = crate::vm_images::days();
+    let [tart, lume] = crate::vm_images::MACHINES;
     for (name, root, vm, shape) in [
-        ("tart-vms", home.join(".tart/vms"), Vm::Tart, Shape::Machines),
+        (tart, home.join(".tart/vms"), Vm::Tart, Shape::Machines),
         ("tart-images", home.join(".tart/cache/OCIs"), Vm::Tart, Shape::OciImages),
-        ("lume-vms", home.join(".lume"), Vm::Lume, Shape::Machines),
+        (lume, home.join(".lume"), Vm::Lume, Shape::Machines),
     ] {
         let program = PathBuf::from(if vm == Vm::Tart { "tart" } else { "lume" });
         list.push(crate::vm_images::family(name, root, vm, shape, program, image_days));
@@ -150,10 +151,10 @@ pub fn families(layout: &Layout) -> Vec<Family> {
         kind: Kind::Regenerable,
         source: Source::ProjectedBuilds { roots: vec![projection] },
     });
-    for (name, root) in [
-        ("claude-transcripts", home.join(".claude/projects")),
-        ("codex-transcripts", home.join(".codex/sessions")),
-    ] {
+    let [claude, codex] = crate::transcripts::FAMILIES;
+    for (name, root) in
+        [(claude, home.join(".claude/projects")), (codex, home.join(".codex/sessions"))]
+    {
         list.push(crate::transcripts::family(name, root, transcript_days));
     }
     list

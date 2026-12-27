@@ -115,3 +115,36 @@ test("findPill.css pins pill width, flexes the field, and locks count formatting
   expect(countRule).toMatch(/font-variant-numeric:\s*tabular-nums/);
   expect(countRule).toMatch(/white-space:\s*nowrap/);
 });
+
+test("Escape closes FindPill from focused buttons without double-closing from the search input", async () => {
+  let closes = 0;
+  const rendered = await renderPill(
+    <FindPill
+      query="foo"
+      onQueryChange={none}
+      status="1 of 2"
+      noMatches={false}
+      canStep
+      onNext={none}
+      onPrevious={none}
+      onClose={() => {
+        closes += 1;
+      }}
+      matchCase={false}
+      onMatchCaseChange={none}
+      labels={{ ...baseLabels, matchCase: "Match Case" }}
+      icon={() => null}
+    />,
+  );
+  const caseBtn = rendered.host.querySelector<HTMLButtonElement>("button[aria-label='Match Case']")!;
+  const input = rendered.host.querySelector<HTMLInputElement>("input.find-pill__field")!;
+  await act(async () => {
+    caseBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(closes).toBe(1);
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(closes).toBe(2);
+  await rendered.cleanup();
+});

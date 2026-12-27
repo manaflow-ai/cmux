@@ -64,52 +64,9 @@ export type CommandRead = {
 
 // ---- Reading words -------------------------------------------------------------------------------
 
-/// A word, or an operator and where the text after it starts.
-type Token = { word: string } | { op: string; end: number };
-
-/// The command as shell words and the operators between them (`&&`, `||`, `|`, `;`, `&`, a newline).
-/// Quotes are removed from a word (`"a b"` is `a b`), `$(...)` and backticks stay inside one, and a
-/// `#` that starts a word comments out the rest of its line.
-function tokens(text: string): Token[] {
-  const out: Token[] = [];
-  let index = 0;
-  const length = text.length;
-  while (index < length) {
-    const char = text[index]!;
-    if (char === " " || char === "\t" || char === "\r" || (char === "\\" && text[index + 1] === "\n")) {
-      index += char === "\\" ? 2 : 1;
-      continue;
-    }
-    if (char === "\n" || char === ";") {
-      out.push({ op: ";", end: index + 1 });
-      index += 1;
-      continue;
-    }
-    if (char === "#") {
-      const end = text.indexOf("\n", index);
-      index = end < 0 ? length : end;
-      continue;
-    }
-    if (char === "&" || char === "|") {
-      const double = text[index + 1] === char;
-      // `&>` and `|&` are redirections and pipes of both streams.
-      if (char === "&" && text[index + 1] === ">") {
-        index = readWord(text, index, out);
-        continue;
-      }
-      index += double ? 2 : char === "|" && text[index + 1] === "&" ? 2 : 1;
-      out.push({ op: double ? char + char : char, end: index });
-      continue;
-    }
-    index = readWord(text, index, out);
-  }
-  return out;
-}
-
 const WS_SEMI_PIPE_RE = /[\s;|]/;
 
-function isWordBreak(char: string): boolean {
-  const code = char.charCodeAt(0);
+function isWordBreakCode(code: number, text: string, index: number): boolean {
   if (code < 128) {
     return (
       code === 32 ||
@@ -122,22 +79,22 @@ function isWordBreak(char: string): boolean {
       code === 124
     );
   }
-  return WS_SEMI_PIPE_RE.test(char);
+  return WS_SEMI_PIPE_RE.test(text[index]!);
 }
 
-/// Reads one word from `start`, pushes it, and returns where it ended.
-function readWord(text: string, start: number, out: Token[]): number {
+/// Reads one word from `start`, pushes it into `words`, and returns where it ended.
+function readWordInto(text: string, start: number, words: string[]): number {
   let word = "";
   let index = start;
   let segStart = start;
   let depth = 0;
   const length = text.length;
   while (index < length) {
-    const char = text[index]!;
-    if (depth === 0 && isWordBreak(char)) break;
+    const code = text.charCodeAt(index);
+    if (depth === 0 && isWordBreakCode(code, text, index)) break;
     // `&` ends a word unless it is part of a redirection (`2>&1`, `&>`).
-    if (depth === 0 && char === "&" && !(index === start || text[index - 1] === ">")) break;
-    if (char === "'") {
+    if (depth === 0 && code === 38 /* & */ && !(index === start || text.charCodeAt(index - 1) === 62 /* > */)) break;
+    if (code === 39 /* ' */) {
       if (index > segStart) word += text.slice(segStart, index);
       const close = text.indexOf("'", index + 1);
       const stop = close < 0 ? length : close;
@@ -146,14 +103,14 @@ function readWord(text: string, start: number, out: Token[]): number {
       segStart = index;
       continue;
     }
-    if (char === '"') {
+    if (code === 34 /* " */) {
       if (index > segStart) word += text.slice(segStart, index);
       index += 1;
       let qStart = index;
       while (index < length) {
-        const qChar = text[index]!;
-        if (qChar === '"') break;
-        if (qChar === "\\" && index + 1 < length) {
+        const qCode = text.charCodeAt(index);
+        if (qCode === 34 /* " */) break;
+        if (qCode === 92 /* \ */ && index + 1 < length) {
           if (index > qStart) word += text.slice(qStart, index);
           word += text[index + 1]!;
           index += 2;
@@ -167,38 +124,73 @@ function readWord(text: string, start: number, out: Token[]): number {
       segStart = index;
       continue;
     }
-    if (char === "\\" && index + 1 < length) {
+    if (code === 92 /* \ */ && index + 1 < length) {
       if (index > segStart) word += text.slice(segStart, index);
       word += text[index + 1]!;
       index += 2;
       segStart = index;
       continue;
     }
-    if (char === "$" && text[index + 1] === "(") {
+    if (code === 36 /* $ */ && text.charCodeAt(index + 1) === 40 /* ( */) {
       depth += 1;
       index += 2;
       continue;
     }
-    if (char === ")" && depth > 0) depth -= 1;
+    if (code === 41 /* ) */ && depth > 0) depth -= 1;
     index += 1;
   }
   if (index > segStart) word = word ? word + text.slice(segStart, index) : text.slice(segStart, index);
-  out.push({ word });
+  words.push(word);
   return Math.max(index, start + 1);
 }
 
-type Step = { words: string[]; joiner?: string; start: number };
+type LazyStep = { words: string[]; joiner?: string; start: number; nextStart: number };
 
-/// The steps of a command, how each is joined to the next, and where each starts in the text.
-function steps(text: string): Step[] {
-  const list: Step[] = [{ words: [], start: 0 }];
-  for (const token of tokens(text)) {
-    if ("op" in token) {
-      list[list.length - 1]!.joiner = token.op;
-      list.push({ words: [], start: token.end });
-    } else list[list.length - 1]!.words.push(token.word);
+/// Reads the next non-empty step starting at `from` without tokenizing later steps or heredoc bodies.
+function readNextStep(text: string, from: number): LazyStep | undefined {
+  const length = text.length;
+  let index = from;
+  let stepStart = from;
+  let words: string[] = [];
+  while (index < length) {
+    const code = text.charCodeAt(index);
+    if (
+      code === 32 ||
+      code === 9 ||
+      code === 13 ||
+      (code === 92 /* \ */ && text.charCodeAt(index + 1) === 10) /* \n */
+    ) {
+      index += code === 92 ? 2 : 1;
+      continue;
+    }
+    if (code === 10 /* \n */ || code === 59 /* ; */) {
+      index += 1;
+      if (words.length > 0) return { words, joiner: ";", start: stepStart, nextStart: index };
+      stepStart = index;
+      continue;
+    }
+    if (code === 35 /* # */) {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? length : end;
+      continue;
+    }
+    if (code === 38 /* & */ || code === 124 /* | */) {
+      const nextCode = text.charCodeAt(index + 1);
+      // `&>` and `|&` are redirections and pipes of both streams.
+      if (code === 38 && nextCode === 62 /* > */) {
+        index = readWordInto(text, index, words);
+        continue;
+      }
+      const double = nextCode === code;
+      const op = double ? (code === 38 ? "&&" : "||") : code === 38 ? "&" : "|";
+      index += double ? 2 : code === 124 && nextCode === 38 ? 2 : 1;
+      if (words.length > 0) return { words, joiner: op, start: stepStart, nextStart: index };
+      stepStart = index;
+      continue;
+    }
+    index = readWordInto(text, index, words);
   }
-  return list.filter((step) => step.words.length > 0);
+  return words.length > 0 ? { words, start: stepStart, nextStart: length } : undefined;
 }
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
@@ -265,41 +257,61 @@ function skipFlags(words: readonly string[], at: number, valued: ReadonlySet<str
 /// The words of the one program a command runs to do its work, its program first (see the top of
 /// this file), or empty when it runs none.
 export function programWords(command: string): string[] {
-  return mainProgram(command).words;
+  return mainProgram(command).words.slice();
 }
+
+const MAIN_PROGRAM_KEPT = 64;
+const mainProgramCache = new Map<string, { words: string[]; setup: string }>();
 
 /// The program's words and the text of the setup steps before it (`SHA=$(git rev-parse HEAD); `),
 /// whose substitutions are work the label still names (`commandRead`).
 function mainProgram(command: string): { words: string[]; setup: string } {
-  const list = steps(command);
-  let step = 0;
-  // A staging step joined by `&&` or `;` sets the stage for the next one.
-  while (
-    step < list.length - 1 &&
-    isStaging(list[step]!.words) &&
-    (list[step]!.joiner === "&&" || list[step]!.joiner === ";")
-  )
-    step += 1;
-  const words = list[step]?.words ?? [];
-  const setup = step > 0 ? command.slice(0, list[step]!.start) : "";
-  // Its redirections, alone or with their target.
-  const kept: string[] = [];
-  for (let index = 0; index < words.length; index += 1) {
-    const match = REDIRECT.exec(words[index]!);
-    if (!match) kept.push(words[index]!);
-    else if (!match[1]) index += 1;
+  const cached = mainProgramCache.get(command);
+  if (cached !== undefined) {
+    mainProgramCache.delete(command);
+    mainProgramCache.set(command, cached);
+    return cached;
   }
+  let cur = readNextStep(command, 0);
+  let stepIndex = 0;
+  // A staging step joined by `&&` or `;` sets the stage for the next one.
+  while (cur && (cur.joiner === "&&" || cur.joiner === ";") && isStaging(cur.words)) {
+    const next = readNextStep(command, cur.nextStart);
+    if (!next) break;
+    cur = next;
+    stepIndex += 1;
+  }
+  const words = cur?.words ?? [];
+  const setup = stepIndex > 0 && cur ? command.slice(0, cur.start) : "";
+  // Its redirections, alone or with their target.
+  let kept: string[] | undefined;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    const match = word.indexOf(">") >= 0 || word.indexOf("<") >= 0 ? REDIRECT.exec(word) : null;
+    if (!match) {
+      if (kept !== undefined) kept.push(word);
+    } else {
+      if (kept === undefined) kept = words.slice(0, index);
+      if (!match[1]) index += 1;
+    }
+  }
+  const cleanWords = kept ?? words;
   let at = 0;
   for (;;) {
-    while (at < kept.length - 1 && ASSIGNMENT.test(kept[at]!)) at += 1;
-    const word = kept[at] ?? "";
+    while (at < cleanWords.length - 1 && cleanWords[at]!.indexOf("=") > 0 && ASSIGNMENT.test(cleanWords[at]!)) at += 1;
+    const word = cleanWords[at] ?? "";
     const wrap = Object.hasOwn(WRAPPERS, word) ? WRAPPERS[word] : undefined;
-    if (!wrap || at >= kept.length - 1) break;
-    const next = wrap(kept, at);
-    if (next <= at || next >= kept.length) break;
+    if (!wrap || at >= cleanWords.length - 1) break;
+    const next = wrap(cleanWords, at);
+    if (next <= at || next >= cleanWords.length) break;
     at = next;
   }
-  return { words: kept.slice(at), setup };
+  const result = { words: at === 0 ? cleanWords : cleanWords.slice(at), setup };
+  mainProgramCache.set(command, result);
+  if (mainProgramCache.size > MAIN_PROGRAM_KEPT) {
+    mainProgramCache.delete(mainProgramCache.keys().next().value as string);
+  }
+  return result;
 }
 
 // ---- Helpers rules share (commandRulePresets.ts reads with them too) ------------------------------
@@ -922,11 +934,22 @@ function matchProgram(
   return (configured.length ? firstRead(indexOf(configured), words) : undefined) ?? firstRead(BUILT_IN, words);
 }
 
+const EMPTY_RULES: readonly CommandRule[] = [];
+const COMMAND_READ_KEPT = 512;
+let commandReadFor:
+  | {
+      t: Translate;
+      rules: readonly CommandRule[];
+      plain: Map<string, CommandRead>;
+      reads: Map<string, CommandRead>;
+    }
+  | undefined;
+
 /// What a rule makes of a command's program, if one knows it: the configured rules (`configured`,
 /// commandLabelSettings.ts) first, then the built-in ones.
 export function ruleOf(
   command: string,
-  configured: readonly CommandRule[] = [],
+  configured: readonly CommandRule[] = EMPTY_RULES,
 ): { rule: CommandRule; read: RuleRead; setup: string } | undefined {
   const { words, setup } = mainProgram(command);
   const match = matchProgram(words, configured);
@@ -958,9 +981,29 @@ export function commandRead(
   t: Translate,
   command: { command: string; description?: string },
   fallbackIcon = "terminal",
-  configured: readonly CommandRule[] = [],
+  configured: readonly CommandRule[] = EMPTY_RULES,
   depth = 0,
 ): CommandRead {
+  const rulesKey = configured.length === 0 ? EMPTY_RULES : configured;
+  const isPlainCache = depth === 0 && fallbackIcon === "terminal" && !command.description;
+  let cacheKey: string | undefined;
+  if (depth === 0) {
+    if (commandReadFor?.t !== t || commandReadFor.rules !== rulesKey) {
+      commandReadFor = { t, rules: rulesKey, plain: new Map(), reads: new Map() };
+    }
+    const map = isPlainCache ? commandReadFor.plain : commandReadFor.reads;
+    cacheKey = isPlainCache
+      ? command.command
+      : `${fallbackIcon}\u0000${command.description ?? ""}\u0000${command.command}`;
+    const kept = map.get(cacheKey);
+    if (kept !== undefined) {
+      if (map.size > COMMAND_READ_KEPT >> 1) {
+        map.delete(cacheKey);
+        map.set(cacheKey, kept);
+      }
+      return kept;
+    }
+  }
   const { words, setup } = mainProgram(command.command);
   const match = matchProgram(words, configured);
   const description = command.description?.trim();
@@ -986,10 +1029,18 @@ export function commandRead(
     fallbackLabel(words);
   const label = description ? describedLabel(description, command.command, reading) : reading || command.command;
   const link = match?.read.link ?? inner?.link;
-  return {
+  const result: CommandRead = {
     label,
     icon: (inner && inner.icon !== fallbackIcon ? inner.icon : match?.rule.icon) ?? fallbackIcon,
     ...(link ? { link } : {}),
     ...(match ? { rule: match.rule.id } : {}),
   };
+  if (cacheKey !== undefined && commandReadFor !== undefined) {
+    const map = isPlainCache ? commandReadFor.plain : commandReadFor.reads;
+    map.set(cacheKey, result);
+    if (map.size > COMMAND_READ_KEPT) {
+      map.delete(map.keys().next().value as string);
+    }
+  }
+  return result;
 }

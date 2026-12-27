@@ -115,7 +115,10 @@ export function blockHeight(block: SidebarChatsBlock): number {
 
 /** A row's spoken name: its title, its harness and its age, as the AppKit row read. */
 export function rowLabel(row: SidebarChatRow): string {
-  return [row.title, row.harness, row.meta].filter((part): part is string => !!part).join(", ");
+  let label = row.title;
+  if (row.harness) label = label ? `${label}, ${row.harness}` : row.harness;
+  if (row.meta) label = label ? `${label}, ${row.meta}` : row.meta;
+  return label;
 }
 
 /** The visible part of the block's page, in CSS px from its top (`SidebarChatsOps.slice`). */

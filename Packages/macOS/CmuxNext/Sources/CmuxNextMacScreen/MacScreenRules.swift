@@ -1,6 +1,7 @@
 import CCmuxLayoutReducerFFI
 import CmuxScreenKit
 import Foundation
+import CmuxNextCompat
 
 /// The screen stream host's rules (CmuxVNCWebRTC's ``ScreenRules``: viewer demand, the viewer's
 /// caps, the cursor shape, follow mode's focus producer) answered by the app's Rust library
@@ -40,7 +41,7 @@ nonisolated extension MacScreenRules {
     static func rdDevices<T: Decodable>(_ operation: String, _ request: Any, as _: T.Type) -> T? {
         guard let data = try? JSONSerialization.data(withJSONObject: request, options: .fragmentsAllowed),
               let answer = call(operation, data) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: answer)
+        return try? JSONCoders.decode(T.self, from: answer)
     }
 }
 

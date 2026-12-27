@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextCompat
 
 /// The page's reply envelope: `{ok: true, value}` or
 /// `{ok: false, error: {code, userMessage, details?, retryable?, origin?}}`.
@@ -102,7 +103,7 @@ public nonisolated enum AgentPaneReply {
     }
 
     private static func encodedObject<Value: Encodable>(_ value: Value) -> [String: Any] {
-        guard let data = try? JSONEncoder().encode(value),
+        guard let data = try? JSONCoders.encode(value),
               let object = try? JSONSerialization.jsonObject(with: data),
               let dictionary = object as? [String: Any] else {
             assertionFailure("Agent pane bridge value must be JSON-compatible")

@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextWakeups
 
 extension CEFEngine {
     /// Clear Browsing Data (cx-d0d.23) in `profile`'s Chromium store:

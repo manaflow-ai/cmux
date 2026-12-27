@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 public import CmuxNextBrowserAutomation
 import Foundation
 

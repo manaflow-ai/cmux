@@ -317,7 +317,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
-mod page_bytes;
+pub(crate) mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -985,12 +985,12 @@ pub struct PromptOptions {
     pub interrupt_turn: Option<String>,
     /// Who sent the prompt, when not the person (`prompt_provenance.rs`).
     pub provenance: Option<Value>,
-    /// Connection proof that a person authored this prompt. A `person_message` kind alone is not
-    /// enough: local clients may supply that shape without the authenticated person handshake.
+    /// Connection proof that a teammate wrote this prompt; a `person_message` kind alone is none.
     pub human_authenticated: bool,
-    /// The owner's own terminal send (`server/requests.rs` `owner_terminal`): recorded as the
-    /// person's prompt, yet no connection proved the person, so it lifts no protected hold
-    /// (`protected_hold.rs`), as #37497 made it.
+    /// The proven person's own prompt, naming no other sender (`server/requests/prompt_sender.rs`).
+    pub persons_own: bool,
+    /// The owner's own terminal send (`owner_terminal`): recorded as the person's prompt, yet no
+    /// connection proved the person, so it lifts no hold (`protected_hold.rs`, `session_hold.rs`).
     pub unproven_owner: bool,
     /// Sender identity carried across a peer link. Provenance is intentionally removed at that
     /// boundary, but the additive message event still needs the sender's stable identity.
@@ -1428,8 +1428,8 @@ pub struct Hub {
     /// The clocks at the last gap check, and how many gaps were seen (`resume.rs`).
     pub(super) resume_watch: Arc<resume::ResumeState>,
     pub(super) resumes: tokio::sync::watch::Sender<u64>,
-    /// When a person last prompted a chat here, Unix ms, 0 for never (`person_prompt_at.rs`).
-    pub(super) person_prompts: tokio::sync::watch::Sender<u64>,
+    /// What the Cloud activity report says of the chats here (`person_prompt_at.rs`).
+    pub(super) cloud_report: person_prompt_at::CloudReport,
     /// Tool calls whose wait is handed to the platform (`parked_wait.rs`).
     pub parked: crate::parked_wait::Parked,
     /// Paused machines' replicas and write journals, when `writeJournal.enabled` (`paused_fs.rs`).

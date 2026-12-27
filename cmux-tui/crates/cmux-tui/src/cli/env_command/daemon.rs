@@ -158,7 +158,14 @@ impl Daemon for Live {
         wipe(&mut request);
         encoded.map_err(|error| Failure::new("env.encode", error.to_string(), 1))?;
         bytes.push(b'\n');
-        reader.get_mut().write_all(&bytes).map_err(unreachable)?;
+        let busy = || Failure::new("session.busy", super::super::resolve::REFUSED, 3);
+        reader.get_mut().write_all(&bytes).map_err(|error| {
+            if super::super::wire::refused_at_connect(&mut reader, &error) {
+                busy()
+            } else {
+                unreachable(error)
+            }
+        })?;
         drop(bytes);
         loop {
             let mut line = String::new();
@@ -170,6 +177,9 @@ impl Daemon for Live {
                 ));
             }
             let Ok(reply) = serde_json::from_str::<Value>(&line) else { continue };
+            if super::super::resolve::is_refusal(&reply) {
+                return Err(busy());
+            }
             if reply.get("id").and_then(Value::as_str) == Some(REQUEST_ID) {
                 return answer(reply);
             }

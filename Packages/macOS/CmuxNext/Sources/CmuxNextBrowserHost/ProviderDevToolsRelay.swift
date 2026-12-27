@@ -1,4 +1,4 @@
-public import CmuxNextBrowser
+public import CmuxNextBrowserCore
 import Foundation
 
 /// The raw DevTools relay of CEF tabs (the app's CEF runtime).

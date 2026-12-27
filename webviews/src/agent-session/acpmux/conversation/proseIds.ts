@@ -12,8 +12,9 @@ import {
   type GithubReference,
   type RunReference,
 } from "../../../githubReferences";
-import { textLinks } from "../chips/paths";
+import { textLinks, type TextLink } from "../chips/paths";
 import { helperReferences, type HelperLinkIndex, type HelperReference } from "./helperLinks";
+import { PROSE_HASH, PROSE_HEX_SHA, PROSE_IDS_MASK, PROSE_RUN_DIGITS, PROSE_SLASH } from "./proseScan";
 
 /** One id in prose: a child helper, a pull request or issue, a commit, or a nightly build or Actions run. */
 export type ProseId =
@@ -35,110 +36,205 @@ export type ProseIdOptions = {
   helpers?: HelperLinkIndex;
 };
 
-type IdKind = {
-  /** The ids of this kind in `text`; `before` holds the kinds listed above it, found first. */
-  find: (text: string, options: ProseIdOptions, before: readonly ProseId[]) => ProseId[];
-  /** Whether an id may stand inside a URL or a path, which then keeps it (`?v=3a7bd3e2`). */
-  inLinks: (id: ProseId) => boolean;
-};
-
 // Bare `#N` with no repository still goes to BareReferenceChip, which links it only when the
 // transcript names its repository.
 const NO_REPOSITORY = "-/-";
+const GITHUB_PREFIX = "https://github.com/";
+const GITHUB_PREFIX_LEN = GITHUB_PREFIX.length;
 
 const EMPTY_PROSE_IDS: ProseId[] = [];
 
-const ID_KINDS: readonly IdKind[] = [
-  {
-    // `owner/repo#N`, `hq#N`, `#N`: a pull request address, so the chip opens the pull request card
-    // (an issue redirects there). Only `owner/repo#N` is whole in a URL's text; `?repo=cmux#3` is not.
-    find: (text, { repository, github }) => {
-      if (github === false) return EMPTY_PROSE_IDS;
-      const refs = githubReferences(text, repository ?? NO_REPOSITORY, "pull", true);
-      return refs.length ? refs.map((ref) => ({ ...ref, kind: "reference" })) : EMPTY_PROSE_IDS;
-    },
-    inLinks: (id) => id.kind === "reference" && !id.bare && id.text.includes("/"),
-  },
-  {
-    // A child helper/subagent id (full UUID or unique >=7-char hex prefix) takes priority over
-    // bare GitHub commit SHA auto-linking so running helpers open inside cmux instead of GitHub.
-    find: (text, { helpers }) => {
-      if (!helpers?.targets.length) return EMPTY_PROSE_IDS;
-      const refs = helperReferences(text, helpers);
-      return refs.length ? refs.map((ref) => ({ ...ref, kind: "helper", href: "" })) : EMPTY_PROSE_IDS;
-    },
-    inLinks: () => false,
-  },
-  {
-    // `abc1234`, `owner/repo@abc1234`: the commit's GitHub page.
-    find: (text, { repository, quietCommits, github }, before) => {
-      if (github === false) return EMPTY_PROSE_IDS;
-      const commits = quietCommits
-        ? quietCommitReferences(
-            text,
-            before.filter((id) => id.kind === "reference"),
-            repository,
-          )
-        : commitReferences(text, repository);
-      return commits.length
-        ? commits.map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) }))
-        : EMPTY_PROSE_IDS;
-    },
-    inLinks: () => false,
-  },
-  {
-    // `build 4270949510401`, `nightly 4270949510401`, `run 42709495104`: the run's page. A run is
-    // the repository's the nearest reference before it names (`cmux#1 failed in run N`), else the
-    // chat's.
-    find: (text, { repository, github }, before) => {
-      if (github === false) return EMPTY_PROSE_IDS;
-      const runs = runReferences(text, (at) => repositoryBefore(at, before) ?? repository);
-      return runs.length ? runs.map((run) => ({ ...run, kind: "run" })) : EMPTY_PROSE_IDS;
-    },
-    inLinks: () => false,
-  },
-];
-
-/** The ids in `text` to link, in reading order, none overlapping another and none inside a URL or
- * a path (unless its kind is whole there). */
-export function proseIds(text: string, options: ProseIdOptions = {}): ProseId[] {
-  let found: ProseId[] | undefined;
-  for (const kind of ID_KINDS) {
-    const items = kind.find(text, options, found ?? EMPTY_PROSE_IDS);
-    if (!items.length) continue;
-    if (!found) found = [...items];
-    else found.push(...items);
-  }
-  if (!found) return EMPTY_PROSE_IDS;
-  const loose = found.filter((id) => !ID_KINDS.some((kind) => kind.inLinks(id)));
-  const spans = loose.length ? textLinks(text) : [];
-  const outside = (id: ProseId) => !spans.some((span) => id.start < span.end && span.start < id.end);
-  return found
-    .filter((id) => {
-      if (ID_KINDS.some((kind) => kind.inLinks(id))) return true;
-      if (id.kind === "reference" && id.bare && options.bare === false) return false;
-      return outside(id);
-    })
-    .sort((a, b) => a.start - b.start)
-    .filter((id, index, all) => index === 0 || id.start >= all[index - 1]!.end);
+function isReferenceInLinks(id: ProseId): boolean {
+  return id.kind === "reference" && !id.bare && id.text.includes("/");
 }
 
-/** The repository the last reference ending before `at` names. */
-function repositoryBefore(at: number, before: readonly ProseId[]): string | undefined {
-  const reference = before.filter((id) => id.kind === "reference" && id.end <= at).at(-1);
-  const repo = reference ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(reference.href)?.[1] : undefined;
+/** Extracts `owner/repo` from `https://github.com/<owner>/<repo>/...` without regex allocation. */
+function repoFromGithubHref(href: string): string | undefined {
+  if (!href.startsWith(GITHUB_PREFIX)) return undefined;
+  const slash1 = href.indexOf("/", GITHUB_PREFIX_LEN);
+  if (slash1 <= GITHUB_PREFIX_LEN) return undefined;
+  const slash2 = href.indexOf("/", slash1 + 1);
+  if (slash2 <= slash1 + 1) return undefined;
+  const repo = href.slice(GITHUB_PREFIX_LEN, slash2);
   return repo === NO_REPOSITORY ? undefined : repo;
+}
+
+/** The repository the last reference ending before `at` names (reverse scan, zero array alloc). */
+function repositoryBefore(at: number, before: readonly ProseId[]): string | undefined {
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    const item = before[i]!;
+    if (item.kind === "reference" && item.end <= at) {
+      return repoFromGithubHref(item.href);
+    }
+  }
+  return undefined;
 }
 
 /// Every commit SHA in `text` (an agent's message): each links to its commit in the repository it
 /// names (`owner/repo@sha`), else that of the nearest reference before it in the same text
 /// (`hq#2563 (db0677c6)` is a cmuxterm-hq commit), else `repository`; with none it is text.
-function quietCommitReferences(text: string, issues: readonly ProseId[], repository?: string): CommitReference[] {
-  return commitReferences(text, undefined, true).map((commit) => {
-    if (commit.href) return commit;
-    const before = issues.filter((issue) => issue.end <= commit.start).at(-1);
-    const repo = before ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(before.href)?.[1] : repository;
-    const text = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
-    return repo ? { ...commit, text, href: `https://github.com/${repo}/commit/${commit.sha}` } : { ...commit, text };
-  });
+function quietCommitReferences(text: string, before: readonly ProseId[], repository?: string): CommitReference[] {
+  const raw = commitReferences(text, undefined, true);
+  if (raw.length === 0) return raw;
+  const hasBefore = before.length > 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const commit = raw[i]!;
+    if (commit.href) continue;
+    let repo: string | undefined;
+    if (hasBefore) {
+      let matchedRef: ProseId | undefined;
+      for (let j = before.length - 1; j >= 0; j -= 1) {
+        const item = before[j]!;
+        if (item.kind === "reference" && item.end <= commit.start) {
+          matchedRef = item;
+          break;
+        }
+      }
+      repo = matchedRef ? repoFromGithubHref(matchedRef.href) : repository;
+    } else {
+      repo = repository;
+    }
+    const displayText = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
+    raw[i] = repo
+      ? { ...commit, text: displayText, href: `https://github.com/${repo}/commit/${commit.sha}` }
+      : { ...commit, text: displayText };
+  }
+  return raw;
+}
+
+function overlapsAnySpan(id: ProseId, spans: readonly TextLink[]): boolean {
+  const start = id.start;
+  const end = id.end;
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]!;
+    if (span.start >= end) break; // textLinks are emitted in ascending start order
+    if (start < span.end) return true;
+  }
+  return false;
+}
+
+/** The ids in `text` to link, in reading order, none overlapping another and none inside a URL or
+ * a path (unless its kind is whole there). */
+export function proseIds(text: string, options: ProseIdOptions = {}, preScannedFlags?: number): ProseId[] {
+  const hasHelpers = Boolean(options.helpers?.targets.length);
+  const githubEnabled = options.github !== false;
+  if (preScannedFlags !== undefined && !hasHelpers && (!githubEnabled || (preScannedFlags & PROSE_IDS_MASK) === 0)) {
+    return EMPTY_PROSE_IDS;
+  }
+
+  let found: ProseId[] | undefined;
+  let hasLoose = false;
+
+  // 1. GitHub PR/issue references (`PROSE_HASH`).
+  if (githubEnabled && (preScannedFlags === undefined || (preScannedFlags & PROSE_HASH) !== 0)) {
+    const refs = githubReferences(text, options.repository ?? NO_REPOSITORY, "pull", true);
+    if (refs.length > 0) {
+      found = [];
+      for (let i = 0; i < refs.length; i += 1) {
+        const ref = refs[i]!;
+        const entry: ProseId = { ...ref, kind: "reference" };
+        found.push(entry);
+        if (!hasLoose && (ref.bare || !ref.text.includes("/"))) hasLoose = true;
+      }
+    }
+  }
+
+  // 2. Child helpers/subagents (priority over bare commit SHAs).
+  if (hasHelpers) {
+    const refs = helperReferences(text, options.helpers!);
+    if (refs.length > 0) {
+      hasLoose = true;
+      if (!found) {
+        found = [];
+        for (let i = 0; i < refs.length; i += 1) {
+          found.push({ ...refs[i]!, kind: "helper", href: "" });
+        }
+      } else {
+        for (let i = 0; i < refs.length; i += 1) {
+          found.push({ ...refs[i]!, kind: "helper", href: "" });
+        }
+      }
+    }
+  }
+
+  // 3. Commit SHAs (`PROSE_HEX_SHA`).
+  if (githubEnabled && (preScannedFlags === undefined || (preScannedFlags & PROSE_HEX_SHA) !== 0)) {
+    const commits = options.quietCommits
+      ? quietCommitReferences(text, found ?? EMPTY_PROSE_IDS, options.repository)
+      : commitReferences(text, options.repository);
+    if (commits.length > 0) {
+      hasLoose = true;
+      const quiet = Boolean(options.quietCommits);
+      if (!found) {
+        found = [];
+        for (let i = 0; i < commits.length; i += 1) {
+          found.push({ ...commits[i]!, kind: "commit", quiet });
+        }
+      } else {
+        for (let i = 0; i < commits.length; i += 1) {
+          found.push({ ...commits[i]!, kind: "commit", quiet });
+        }
+      }
+    }
+  }
+
+  // 4. Nightly builds and Actions runs (`PROSE_RUN_DIGITS`).
+  if (githubEnabled && (preScannedFlags === undefined || (preScannedFlags & PROSE_RUN_DIGITS) !== 0)) {
+    const before = found;
+    const repoArg =
+      before && before.length > 0
+        ? (at: number) => repositoryBefore(at, before) ?? options.repository
+        : options.repository;
+    const runs = runReferences(text, repoArg);
+    if (runs.length > 0) {
+      hasLoose = true;
+      if (!found) {
+        found = [];
+        for (let i = 0; i < runs.length; i += 1) {
+          found.push({ ...runs[i]!, kind: "run" });
+        }
+      } else {
+        for (let i = 0; i < runs.length; i += 1) {
+          found.push({ ...runs[i]!, kind: "run" });
+        }
+      }
+    }
+  }
+
+  if (!found) return EMPTY_PROSE_IDS;
+
+  const spans =
+    hasLoose && (preScannedFlags === undefined || (preScannedFlags & PROSE_SLASH) !== 0) ? textLinks(text) : [];
+  const hasSpans = spans.length > 0;
+  const allowBare = options.bare !== false;
+
+  // Filter out disallowed bare refs and ids inside URLs/paths.
+  let write = 0;
+  for (let i = 0; i < found.length; i += 1) {
+    const id = found[i]!;
+    if (!isReferenceInLinks(id)) {
+      if (!allowBare && id.kind === "reference" && id.bare) continue;
+      if (hasSpans && overlapsAnySpan(id, spans)) continue;
+    }
+    found[write] = id;
+    write += 1;
+  }
+  if (write === 0) return EMPTY_PROSE_IDS;
+  found.length = write;
+
+  if (write === 1) return found;
+
+  // Sort by ascending start (preserving priority order for equal starts via JS stable sort).
+  found.sort((a, b) => a.start - b.start);
+
+  // Drop overlapping matches (exact parity with `index === 0 || id.start >= all[index - 1]!.end`).
+  let keep = 1;
+  for (let i = 1; i < found.length; i += 1) {
+    if (found[i]!.start >= found[i - 1]!.end) {
+      found[keep] = found[i]!;
+      keep += 1;
+    }
+  }
+  found.length = keep;
+  return found;
 }

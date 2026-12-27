@@ -263,7 +263,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          if ! git diff --name-only HEAD^1 HEAD | grep -qE '^\.github/'; then
+          if [ "$(git diff --name-only HEAD^1 HEAD | grep -cE '^\.github/')" = 0 ]; then
             echo "no .github/ file changed: no workflow can have stopped starting"
             exit 0
           fi

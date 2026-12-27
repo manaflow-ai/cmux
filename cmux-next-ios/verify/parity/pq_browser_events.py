@@ -18,6 +18,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import time
 
 import pq
@@ -462,15 +463,20 @@ def stop_site():
     so another run's server on this mini is left alone. The PID is killed only while its command
     line is still that server's (a stale pidfile's PID may have been reused), and the pidfile is
     removed after."""
+    pidfiles = sorted(STARTED_PIDFILES)
+    STARTED_PIDFILES.clear()
+    if not pidfiles:
+        return
+    if pq.can_local_rsh() and sys.platform == "linux":
+        pq.local_stop_pidfiles(SITE, [(pf, SITE_SERVERS[pf]) for pf in pidfiles])
+        return
     stops = []
-    for pidfile in sorted(STARTED_PIDFILES):
+    for pidfile in pidfiles:
         path = f"{SITE}/{pidfile}"  # unquoted, like serve(): SITE may start with ~
         expect = shlex.quote(SITE_SERVERS[pidfile])
         stops.append(f"p=$(cat {path} 2>/dev/null) && ps -o command= -p \"$p\" 2>/dev/null | grep -Fq -- {expect}"
                      f" && kill \"$p\" 2>/dev/null; rm -f {path}")
-    STARTED_PIDFILES.clear()
-    if stops:
-        pq.rsh("; ".join(stops) + "; true")
+    pq.rsh("; ".join(stops) + "; true")
 
 
 if __name__ == "__main__":

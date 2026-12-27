@@ -15,8 +15,8 @@
   "license": "GPL-3.0-or-later",
   "icon": "assets/icon.svg",
   "screenshots": [
-    "screenshots/small-medium-large.png",
-    "screenshots/clear-day.png"
+    "screenshots/small-medium-large.webp",
+    "screenshots/clear-day.webp"
   ],
   "categories": [
     "productivity"

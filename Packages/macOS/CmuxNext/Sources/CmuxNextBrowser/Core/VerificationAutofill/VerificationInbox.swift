@@ -1,4 +1,4 @@
-public import Foundation
+public import Foundation; public import CmuxNextWakeups
 import os
 
 /// A refused offer's reason (a policy case, never mail or codes).

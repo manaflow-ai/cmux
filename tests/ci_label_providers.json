@@ -48,6 +48,7 @@
         "mac-trusted-std",
         "mac-trusted-light",
         "mac-trusted-nightly",
+        "mac-gui-std",
         "mac-ios-sim"
       ],
       "what": "Persistent runner registrations of the glaeda daemon on the owned Macs (cmuxterm-hq build-fleet/mini-fleet.json): pool labels (glaeda-*-xcode-*), the nightly-only and signing labels, capability labels such as glaeda-ios-sim.",

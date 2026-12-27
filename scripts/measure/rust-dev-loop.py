@@ -51,14 +51,35 @@ def pct(xs: list[float], p: float) -> float:
     return xs[lo] + (xs[hi] - xs[lo]) * (k - lo)
 
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_PAGE_KIB = os.sysconf("SC_PAGESIZE") // 1024 if hasattr(os, "sysconf") else 4
+
+
+def _ps_is_system() -> bool:
+    ps_bin = shutil.which("ps")
+    return ps_bin in ("/bin/ps", "/usr/bin/ps")
+
+
 def tree_usage(path: Path) -> dict[str, int]:
     logical = allocated = 0
     if path.is_dir():
-        for p in path.rglob("*"):
-            if p.is_file() and not p.is_symlink():
-                st = p.stat()
-                logical += st.st_size
-                allocated += st.st_blocks * 512
+        stack = [os.fspath(path)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                st = entry.stat(follow_symlinks=False)
+                                logical += st.st_size
+                                allocated += st.st_blocks * 512
+                        except OSError:
+                            continue
+            except OSError:
+                continue
     return {"logical_bytes": logical, "allocated_bytes": allocated}
 
 
@@ -124,9 +145,44 @@ def variants(tools: Path) -> dict[str, dict]:
     return v
 
 
+def _proc_blaze_rss_mb(proc: str = "/proc") -> float:
+    kb = 0
+    try:
+        with os.scandir(proc) as it:
+            for entry in it:
+                name = entry.name
+                if not name.isdigit():
+                    continue
+                try:
+                    cfd = os.open(f"{proc}/{name}/comm", os.O_RDONLY)
+                    try:
+                        comm = os.read(cfd, 256).strip()
+                    finally:
+                        os.close(cfd)
+                except OSError:
+                    continue
+                if not comm.startswith(b"blaze"):
+                    continue
+                try:
+                    mfd = os.open(f"{proc}/{name}/statm", os.O_RDONLY)
+                    try:
+                        parts = os.read(mfd, 256).split()
+                    finally:
+                        os.close(mfd)
+                    if len(parts) >= 2:
+                        kb += int(parts[1]) * _PAGE_KIB
+                except (OSError, ValueError):
+                    continue
+    except OSError:
+        return 0.0
+    return round(kb / 1024, 1)
+
+
 def blaze_rss_mb() -> float:
     """Resident memory of this run's blaze processes (the daemon and any client), in MB."""
-    r = subprocess.run(["ps", "-axo", "rss=,comm="], capture_output=True, text=True)
+    if sys.platform == "linux" and subprocess.run is _ORIG_SUBPROCESS_RUN and _ps_is_system():
+        return _proc_blaze_rss_mb()
+    r = subprocess.run(["ps", "-axo", "rss=,comm="], capture_output=True, text=True, timeout=15)
     kb = sum(int(line.split(None, 1)[0]) for line in r.stdout.splitlines()
              if line.strip() and Path(line.split(None, 1)[-1].strip()).name.startswith("blaze"))
     return round(kb / 1024, 1)
@@ -219,8 +275,12 @@ def blaze_reset(log, env: dict | None = None) -> None:
     for child in home.iterdir() if home.is_dir() else []:
         if child.name in ("toolchains", "native"):
             continue
-        size = subprocess.run(["du", "-sk", str(child)], capture_output=True, text=True).stdout.split()[:1]
-        log(f"DEVLOOP-BLAZE-RESET rm {child.name} {size[0] if size else '?'}KB")
+        try:
+            kb = (tree_usage(child)["allocated_bytes"] // 1024) if child.is_dir() else (child.lstat().st_blocks // 2)
+            size_s = str(kb)
+        except OSError:
+            size_s = "?"
+        log(f"DEVLOOP-BLAZE-RESET rm {child.name} {size_s}KB")
         shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
     blaze_start(log, env)
 

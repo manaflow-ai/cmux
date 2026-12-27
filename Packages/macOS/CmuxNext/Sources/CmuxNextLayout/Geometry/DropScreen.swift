@@ -1,4 +1,5 @@
 import CCmuxLayoutReducerFFI
+import CmuxNextCompat
 import CoreGraphics
 import Foundation
 
@@ -68,7 +69,7 @@ nonisolated final class DropScreen {
                 edgeMaximum: Double(min(key.style.dropEdgeRange.upperBound, .greatestFiniteMagnitude)), hysteresis: Double(key.style.dropZoneHysteresis),
                 dockBand: Double(key.style.dockDropBand), dockTopBand: Double(key.style.dockTopDropBand),
                 panePadding: Double(key.style.panePadding), stripGap: Double(key.style.stripGap)))
-        guard let json = try? JSONEncoder().encode(request),
+        guard let json = try? JSONCoders.encode(request),
               let handle = json.withUnsafeBytes({ cmux_pane_drop_screen_new($0.bindMemory(to: UInt8.self).baseAddress, json.count) })
         else { return nil }
         self.handle = handle

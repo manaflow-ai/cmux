@@ -18,14 +18,15 @@ sources it starts warm from, or an exemption with its reason. This test fails wh
       job's steps and from the repository scripts and composite actions those steps call);
   (d) an entry names a workflow or job that no longer exists.
 
-The usual red is (a): a pull request adds or renames a compile job in a workflow and leaves this
-table alone, and the nightly guards (release-notary's workflow-guard-tests) go red on the base
-branch for every run after it. Each (a) error prints the exact line to add to
-.github/warm-sources.json, with a class guessed from the workflow's other entries or the job's
-runner and compiler; the pull request that changes the workflow carries that line.
+The table is generated: `python3 tests/test_ci_warm_sources.py --write` brings it up to date with
+the workflows (new jobs in, gone jobs out, sources a job stopped wiring out, a job that started to
+wire one moved from "exempt" to "warm") and leaves everything else as it was. Only the sentence
+that says why a job needs no warm state is a person's: --write puts a <...> there, names the job,
+and this test stays red until the sentence is written. The pull request that changes the workflow
+carries the result.
 
-`python3 tests/test_ci_warm_sources.py --suggest` prints the entry each compile job would get
-from its steps (sources found wired, or a stub exemption to fill in), so a new job is one paste.
+`python3 tests/test_ci_warm_sources.py --suggest` prints the entry each missing job would get
+without writing the table.
 """
 
 from __future__ import annotations
@@ -152,7 +153,8 @@ WIRING: dict[str, re.Pattern] = {
     # The per-mini SwiftPM scratch: package .build directories kept outside the cleaned workspace.
     "spm-shared": re.compile(_names("owned_spm_scratch.py") + r"|\bCMUX_OWNED_PACKAGE_STORE\b"),
     # The fleet compiler-CAS node glaeda installs on owned minis.
-    "ssd-cas": re.compile(r"\bfleet-cas\b"),
+    # nightly_golden_slot.py runs nightly-golden-compile.sh, which compiles against that node.
+    "ssd-cas": re.compile(r"\bfleet-cas\b|" + _names("nightly_golden_slot.py")),
     # The DEV CAS seed store.
     "dev-cas": re.compile(r"\bCMUX_NEXT_DEV_CAS_URL\b|" + _names("dev_cas_seed.py")),
     # actions/cache (Blacksmith serves it on its runners) and the actions built on it.
@@ -223,20 +225,77 @@ def uncommented(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
+# A script with subcommands: its top-level `case "$cmd" in` (or "$1"), the arms of that case, and its functions.
+DISPATCH = re.compile(r'^case "\$(?:cmd|1|\{1[^}"]*\})" in$')
+ARM = re.compile(r"^  ([a-z][\w|-]*)\)")
+FUNCTION = re.compile(r"^([A-Za-z_]\w*)\(\) *\{")
+SELF_CALL = re.compile(r'"\$0" ([a-z][\w-]*)')
+
+
+def subcommands(text: str, ref: str) -> frozenset[str]:
+    """The literal subcommands TEXT runs script REF with; empty when any mention of it names none (then all of it counts)."""
+    found = re.findall(re.escape(ref.rsplit("/", 1)[-1]) + r"""["']?(?: +([a-z][\w-]*)(?=[\s"')]|$))?""", text)
+    return frozenset(found) if found and all(found) else frozenset()
+
+
+def part_run(body: str, subs: frozenset[str]) -> str:
+    """The part of a script that its subcommands SUBS run: their case arms (and the arms those call through "$0"),
+    the lines outside the case, and the functions these reach. The whole script when it is not built that way."""
+    lines = body.split("\n")
+    starts = [i for i, line in enumerate(lines) if DISPATCH.match(line)]
+    if not subs or len(starts) != 1 or "esac" not in lines[starts[0]:]:
+        return body
+    end = lines.index("esac", starts[0])
+    arms: dict[str, list[str]] = {}
+    current: list[str] = []
+    for line in lines[starts[0] + 1:end]:
+        if match := ARM.match(line):
+            current = []
+            arms.update(dict.fromkeys(match.group(1).split("|"), current))
+        current.append(line)
+    todo, kept = list(subs), []
+    taken: set[str] = set()
+    while todo:
+        name = todo.pop()
+        if name not in arms:
+            return body
+        if name not in taken:
+            taken.add(name)
+            kept += arms[name]
+            todo += SELF_CALL.findall("\n".join(arms[name]))
+    functions: dict[str, list[str]] = {}
+    inside = None
+    for line in [*lines[:starts[0]], *lines[end + 1:]]:
+        if inside is None and (match := FUNCTION.match(line)):
+            functions[match.group(1)] = [line]
+            inside = None if line.rstrip().endswith("}") else match.group(1)
+        elif inside is not None:
+            functions[inside].append(line)
+            inside = None if line.startswith("}") else inside
+        else:
+            kept.append(line)
+    text = "\n".join(kept)
+    while called := [name for name in functions if re.search(rf"(?<![\w-]){name}(?![\w-])", text)]:
+        text += "\n" + "\n".join("\n".join(functions.pop(name)) for name in called)
+    return text
+
+
 @lru_cache(maxsize=None)
 def expanded_text(root: Path, text: str, depth: int = SCRIPT_DEPTH) -> str:
-    """A job's text plus the repository scripts and composite actions it calls, depth levels down."""
-    seen: set[str] = set()
+    """A job's text plus the repository scripts and composite actions it calls, depth levels down. Of a script called
+    with a literal subcommand only what that subcommand runs counts (part_run)."""
+    seen: set[tuple[str, frozenset[str]]] = set()
     out = [text]
     frontier = [text]
     for _ in range(depth):
         nxt = []
         for chunk in frontier:
             for ref in script_refs(root, chunk):
-                if ref in seen:
+                subs = subcommands(chunk, ref)
+                if (ref, subs) in seen:
                     continue
-                seen.add(ref)
-                body = uncommented(file_text(root, ref))
+                seen.add((ref, subs))
+                body = part_run(uncommented(file_text(root, ref)), subs)
                 if body:
                     out.append(body)
                     nxt.append(body)
@@ -347,6 +406,35 @@ def problems(root: Path, table: dict) -> list[str]:
     return errors
 
 
+def generated(root: Path, table: dict) -> dict:
+    """TABLE brought up to date with ROOT's workflows. What the steps say is written; what a person said (a class, a
+    reason, a source with no marker) is kept. A source the steps wire is not added to a job that already lists others:
+    a shared script can name one the job never reaches."""
+    jobs = workflow_jobs(root)
+    old = table.get("jobs") or {}
+    entries: dict[str, dict] = {}
+    for key, entry in old.items():
+        if key not in jobs:
+            continue
+        wired = wired_sources(root, jobs[key])
+        warm = [source for source in entry.get("warm") or [] if source not in WIRING or source in wired] or wired
+        entry = {**{k: v for k, v in entry.items() if k != "exempt"}, "warm": warm,
+                 **({} if warm else {"exempt": entry.get("exempt") or STUB_REASON})}
+        entries[key] = entry
+    for key, reasons in sorted(compile_jobs(root).items()):
+        if key not in entries:
+            entries[key] = suggestion(root, jobs[key], key, old, reasons)
+    return {**table, "jobs": entries}
+
+
+def table_text(table: dict) -> str:
+    """The table as it is kept: one line per source and per job."""
+    def block(name: str) -> str:
+        rows = ",\n".join(f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in table[name].items())
+        return f'  "{name}": {{\n{rows}\n  }}'
+    return f'{{\n  "schema": {json.dumps(table["schema"])},\n{block("sources")},\n{block("jobs")}\n}}\n'
+
+
 def cold_jobs(table: dict) -> list[str]:
     return sorted(key for key, entry in (table.get("jobs") or {}).items()
                   if isinstance(entry, dict) and str(entry.get("exempt") or "").startswith(COLD))
@@ -386,12 +474,15 @@ def guess_class(key: str, entries: dict, reasons: list[str]) -> str:
     return "linux-build"
 
 
+STUB_REASON = "<why it needs no warm state, or cold: <what compiles cold>>"
+
+
 def suggestion(root: Path, job: dict, key: str = "", entries: dict | None = None, reasons: list[str] | None = None) -> dict:
     cls = guess_class(key, entries or {}, reasons if reasons is not None else compile_reasons(job, key))
     wired = wired_sources(root, job)
     if wired:
         return {"class": cls, "warm": wired}
-    return {"class": cls, "warm": [], "exempt": "<why it needs no warm state, or cold: <what compiles cold>>"}
+    return {"class": cls, "warm": [], "exempt": STUB_REASON}
 
 
 # ---------------------------------------------------------------------------------------------
@@ -488,6 +579,40 @@ class Wiring(unittest.TestCase):
         self.assertEqual(file_text(ROOT, "scripts/../../../../etc/passwd"), "")
 
 
+class Subcommands(unittest.TestCase):
+    SCRIPT = """setup() { true; }
+compile() {
+  bash fleet-cas.sh
+}
+place() { cp a b; }
+setup
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  build) compile "$@" ;;
+  place|put)
+    place
+    ;;
+  both)
+    bash "$0" place
+    bash "$0" build
+    ;;
+esac
+"""
+
+    def test_only_the_called_subcommand_counts(self) -> None:
+        wires = {sub: "fleet-cas" in part_run(self.SCRIPT, frozenset({sub})) for sub in ("build", "place", "put", "both")}
+        self.assertEqual(wires, {"build": True, "place": False, "put": False, "both": True})
+        self.assertIn("setup() {", part_run(self.SCRIPT, frozenset({"place"})))
+
+    def test_any_doubt_counts_the_whole_script(self) -> None:
+        for subs in (frozenset(), frozenset({"other"}), frozenset({"place", "other"})):
+            self.assertEqual(part_run(self.SCRIPT, subs), self.SCRIPT)
+        self.assertEqual(part_run("bash fleet-cas.sh", frozenset({"place"})), "bash fleet-cas.sh")
+        self.assertEqual(subcommands('bash scripts/x.sh place a\nbash "$d/x.sh" build', "scripts/x.sh"), {"place", "build"})
+        for text in ('bash scripts/x.sh place\nbash scripts/x.sh "$cmd"', "[ -f scripts/x.sh ]", "scripts/x.sh --live"):
+            self.assertEqual(subcommands(text, "scripts/x.sh"), frozenset(), text)
+
+
 class Table(unittest.TestCase):
     def fake_root(self, workflows: dict[str, dict]) -> Path:
         import tempfile
@@ -548,6 +673,26 @@ class Table(unittest.TestCase):
         self.assertIn('"class": "mac-build"', mac)
         self.assertIn('"exempt": "<why it needs no warm state', mac)
 
+    def test_write_brings_the_table_up_to_date_and_keeps_what_a_person_wrote(self) -> None:
+        cache = {"runs-on": "ubuntu-24.04", "steps": [{"uses": "actions/cache@v5"}, {"run": "cargo build"}]}
+        root = self.fake_root({"w.yml": {"warmed": cache, "cold": job("cargo build"), "lost": job("cargo build"), "new": cache,
+                                         "unexplained": job("cargo build")}})
+        why = "cold: one small crate, nothing worth a cache"
+        old = self.table({"w.yml:gone": {"class": "linux-rust", "warm": ["actions-cache"]},
+                          "w.yml:cold": {"class": "mine", "warm": [], "exempt": why},
+                          "w.yml:warmed": {"class": "linux-rust", "warm": [], "exempt": why},
+                          "w.yml:lost": {"class": "linux-rust", "warm": ["actions-cache"]}})
+        new = generated(root, old)
+        self.assertEqual(new["jobs"], {
+            "w.yml:cold": {"class": "mine", "warm": [], "exempt": why},
+            "w.yml:warmed": {"class": "linux-rust", "warm": ["actions-cache"]},
+            "w.yml:lost": {"class": "linux-rust", "warm": [], "exempt": STUB_REASON},
+            "w.yml:new": {"class": "linux-rust", "warm": ["actions-cache"]},
+            "w.yml:unexplained": {"class": "linux-rust", "warm": [], "exempt": STUB_REASON}})
+        self.assertEqual(generated(root, new), new)
+        # A missing reason is a person's to write, so it stays red.
+        self.assertEqual([e.split(" lists")[0] for e in problems(root, new)], ["(b) w.yml:lost", "(b) w.yml:unexplained"])
+
     def test_a_pasted_stub_is_not_a_class(self) -> None:
         root = self.fake_root({"w.yml": {"cached": job("cargo build", uses=["Swatinem/rust-cache@v2"])}})
         for stub in ("?", "<class>", " "):
@@ -572,12 +717,18 @@ class ThisTree(unittest.TestCase):
     def test_every_compile_job_names_its_warm_sources(self) -> None:
         table = load_table(TABLE)
         errors = problems(ROOT, table)
-        self.assertEqual(errors, [], "\n.github/warm-sources.json is out of date with .github/workflows; fix each line below:\n"
+        self.assertEqual(errors, [], "\n.github/warm-sources.json is out of date with .github/workflows;"
+                         " run `python3 tests/test_ci_warm_sources.py --write`, then fill in any <...> it names:\n"
                          + "\n".join(errors))
         cold = cold_jobs(table)
         if cold:
             note = f"{len(cold)} compile jobs still start cold (.github/warm-sources.json 'cold:' entries): {', '.join(cold)}"
             print(f"::warning title=Cold compile jobs::{note}" if os.environ.get("GITHUB_ACTIONS") else note, file=sys.stderr)
+
+    def test_the_table_is_as_write_leaves_it(self) -> None:
+        # json.loads keeps the last of two entries for one job, so a job listed twice would pass every rule above.
+        self.assertEqual(TABLE.read_text(encoding="utf-8"), table_text(generated(ROOT, load_table(TABLE))),
+                         "run `python3 tests/test_ci_warm_sources.py --write`")
 
     def test_sources_are_the_shared_set(self) -> None:
         self.assertEqual(set(load_table(TABLE)["sources"]), {
@@ -591,6 +742,12 @@ def main() -> None:
         out = {key: suggestion(ROOT, jobs[key], key, table["jobs"]) for key in sorted(compile_jobs(ROOT)) if key not in table["jobs"]}
         print(json.dumps(out, indent=2))
         return
+    if "--write" in sys.argv:
+        table = generated(ROOT, load_table(TABLE))
+        TABLE.write_text(table_text(table), encoding="utf-8")
+        left = problems(ROOT, table)
+        print("\n".join(left) if left else ".github/warm-sources.json is up to date with the workflows")
+        sys.exit(1 if left else 0)
     unittest.main()
 
 

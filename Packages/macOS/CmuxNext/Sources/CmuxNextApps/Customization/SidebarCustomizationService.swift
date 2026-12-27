@@ -166,10 +166,8 @@ public final class SidebarCustomizationService: SidebarCustomization {
     }
 
     nonisolated private static func compactText(_ value: AppJSON) -> String? {
-        let encoder = JSONEncoder()
         // The order is read: equal documents must give equal text for SidebarRowGlyph's Equatable.
-        encoder.outputFormatting = [.sortedKeys]
-        return (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) }
+        return (try? JSONCoders.encodeSorted(value)).flatMap { String(data: $0, encoding: .utf8) }
     }
 }
 

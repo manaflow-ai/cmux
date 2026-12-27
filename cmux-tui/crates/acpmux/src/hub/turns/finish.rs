@@ -929,6 +929,8 @@ impl Hub {
     /// summary), so `wait` can report a failed turn after it resolves.
     pub(in crate::hub) fn record_last_turn(&self, session: &Session, turn_result: &Value) {
         let last = last_turn_of(turn_result, now_ms());
+        // What a staged rollout reads of this build (`turn_ends.rs`).
+        self.count_turn_end(session, turn_result);
         // Its next gap starts (`residency.rs`).
         self.rhythm_turn_ended(session);
         self.lane_report_record_result(&session.id, turn_result);

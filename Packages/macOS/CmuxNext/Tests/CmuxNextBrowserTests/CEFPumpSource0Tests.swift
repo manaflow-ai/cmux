@@ -137,7 +137,9 @@ import Testing
         #expect(timer.timerDisarmCalls == 0)
     }
 
-    @Test func delayedWorkStillArmsTimerAndDisarmsOnce() {
+    /// The repeating timer moves its own next fire to `parkedInterval` away as it fires, so a delayed pass costs the
+    /// one arm and no disarm (`CEFRunLoopPumpTimer`).
+    @Test func delayedWorkArmsTheTimerOnceAndItParksItself() {
         let timer = CEFRunLoopPumpTimer()
         let ledger = WakeupLedger()
         let gate = CEFPumpCrossThreadGate(ledger: ledger)
@@ -157,7 +159,11 @@ import Testing
             CFRunLoopRunInMode(.defaultMode, 0.01, false)
         }
         #expect(runs == 2)
-        #expect(timer.timerDisarmCalls == 1)
+        #expect(timer.timerArmCalls == 1)
+        #expect(timer.timerDisarmCalls == 0)
+        // Parked: no pass runs until the next request.
+        CFRunLoopRunInMode(.defaultMode, 0.05, false)
+        #expect(runs == 2)
     }
 
     @Test func stopDetachesImmediateSourceAndSuppressesFurtherSignals() {

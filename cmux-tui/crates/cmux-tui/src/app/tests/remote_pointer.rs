@@ -416,20 +416,12 @@ fn latest_promoted_resize_success_supersedes_an_earlier_failure() {
 fn remote_attach_admission_failure_uses_the_selected_locale() {
     const CHILD_ENV: &str = "CMUX_REMOTE_ATTACH_ADMISSION_LOCALE_CHILD";
     if std::env::var_os(CHILD_ENV).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("app::tests::remote_attach_admission_failure_uses_the_selected_locale")
+        cmux_unix_socket::runs_one_test(std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("app::tests::remote_pointer::remote_attach_admission_failure_uses_the_selected_locale")
             .arg("--exact")
             .arg("--nocapture")
             .env(CHILD_ENV, "1")
-            .env("LC_ALL", "ja_JP.UTF-8")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "Japanese remote attach admission child failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .env("LC_ALL", "ja_JP.UTF-8"));
         return;
     }
 

@@ -5,6 +5,7 @@
 import { onboardingPrompt, onboardingPromptText } from "./onboardingPrompt";
 import { MOTION_MS, MOTION_SETTLE } from "../../motion/scale.generated";
 import { SINCE_DIVIDER, type AcpmuxActivity, type AcpmuxRow } from "./model";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { noteUnreadCount, noteUnreadMounted, noteUnreadNews, noteUnreadSide } from "./conversation/unreadState";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 
@@ -412,12 +413,12 @@ export function startOnboardingReplay(
       { sinceKey: apiSinceKey, sinceLands: true },
     );
     let userScrolled = false;
-    let scrollerObserver: ResizeObserver | null = null;
+    let stopScrollerResize: (() => void) | null = null;
     let detachUserListeners: (() => void) | null = null;
 
     const detachScrollLock = () => {
-      scrollerObserver?.disconnect();
-      scrollerObserver = null;
+      stopScrollerResize?.();
+      stopScrollerResize = null;
       detachUserListeners?.();
       detachUserListeners = null;
     };
@@ -451,7 +452,7 @@ export function startOnboardingReplay(
           // Place the "1 new message" divider cleanly near the top of the viewport (with ~28px
           // breathing room so the ribbon and the full finished reply below it stay clearly visible).
           scroller.scrollTop = Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - 28);
-          if (!scrollerObserver && !userScrolled) {
+          if (!stopScrollerResize && !userScrolled) {
             const onUserInput = () => {
               userScrolled = true;
               detachScrollLock();
@@ -462,12 +463,11 @@ export function startOnboardingReplay(
               scroller.removeEventListener("wheel", onUserInput);
               scroller.removeEventListener("pointerdown", onUserInput);
             };
-            scrollerObserver = new ResizeObserver(() => {
+            stopScrollerResize = observeElementResize(scroller, () => {
               if (!cancelled && !userScrolled) {
                 requestAnimationFrame(() => focusNewMessage(false));
               }
             });
-            scrollerObserver.observe(scroller);
             timers.push(setTimeout(detachScrollLock, 2500));
           }
           return true;

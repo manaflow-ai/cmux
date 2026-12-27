@@ -20,6 +20,7 @@ extension RemoteLayerMessage: Codable {
         case "edit": self = .edit(try Edit(from: decoder))
         case "drag": self = .drag(try Drag(from: decoder))
         case "axAction": self = .accessibilityAction(try AccessibilityAction(from: decoder))
+        case "axHost": self = .accessibilityHost(try AccessibilityHost(from: decoder))
         case "ping": self = .ping(try Ping(from: decoder))
         case "snapshot": self = .snapshot(try SnapshotRequest(from: decoder))
         case "quit": self = .quit
@@ -32,6 +33,8 @@ extension RemoteLayerMessage: Codable {
         case "textState": self = .textState(try TextState(from: decoder))
         case "dragReply": self = .dragReply(try DragReply(from: decoder))
         case "axTree": self = .accessibilityTree(try AccessibilityTree(from: decoder))
+        case "axElement": self = .accessibilityElement(try AccessibilityElement(from: decoder))
+        case "axFocus": self = .accessibilityFocus
         case "title": self = .title(try Title(from: decoder))
         case "error": self = .error(try ErrorReport(from: decoder))
         case "picture": self = .picture(try Picture(from: decoder))
@@ -83,6 +86,7 @@ extension RemoteLayerMessage: Codable {
         case .edit(let p): try p.encode(to: encoder)
         case .drag(let p): try p.encode(to: encoder)
         case .accessibilityAction(let p): try p.encode(to: encoder)
+        case .accessibilityHost(let p): try p.encode(to: encoder)
         case .ping(let p): try p.encode(to: encoder)
         case .snapshot(let p): try p.encode(to: encoder)
         case .ready(let p): try p.encode(to: encoder)
@@ -94,6 +98,7 @@ extension RemoteLayerMessage: Codable {
         case .textState(let p): try p.encode(to: encoder)
         case .dragReply(let p): try p.encode(to: encoder)
         case .accessibilityTree(let p): try p.encode(to: encoder)
+        case .accessibilityElement(let p): try p.encode(to: encoder)
         case .title(let p): try p.encode(to: encoder)
         case .error(let p): try p.encode(to: encoder)
         case .picture(let p): try p.encode(to: encoder)
@@ -110,7 +115,7 @@ extension RemoteLayerMessage: Codable {
         case .lifecycle(let p): try p.encode(to: encoder)
         case .tabsCheck(let p): try p.encode(to: encoder)
         case .tabsStatus(let p): try p.encode(to: encoder)
-        case .quit, .frame, .unknown: break
+        case .quit, .frame, .accessibilityFocus, .unknown: break
         }
     }
 }

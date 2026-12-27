@@ -35,7 +35,7 @@ pub(crate) const PAUSING_SEND_BOUND: Duration = Duration::from_secs(1);
 pub(crate) const PAUSING_CLOSE_BOUND: Duration = Duration::from_millis(500);
 
 /// How often the dialer pings a kept circuit with no stream: just under the relay's 10 min
-/// circuit idle close (`relays/cloudflare-do/src/abuse.rs` `CIRCUIT_IDLE_TIMEOUT_MS`), so the
+/// circuit idle close (cmux-platform `workers/cmux-remote-relay/src/abuse.rs` `CIRCUIT_IDLE_TIMEOUT_MS`), so the
 /// circuit stays open. Freestyle resumes a paused VM on any inbound packet; the 30 s ping every
 /// fleet machine's kept circuit sent woke a paused machine every 30 s (hq#38778: one machine
 /// woken and repaused 188 times in 93 min, `person_pause_rewoken` about 31 s apart). A dial on an

@@ -583,7 +583,7 @@ impl Hub {
         stored_only: bool,
         kept: log_deferral::Kept,
         notify: bool,
-    ) -> Result<(EventRecord, bool), (Value, log_deferral::Kept)> {
+    ) -> Result<(Arc<EventRecord>, bool), (Value, log_deferral::Kept)> {
         let parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
         let restore_holds = parked.is_some() && !holds_token(session);
         let mut parked = if restore_holds {
@@ -606,14 +606,14 @@ impl Hub {
         };
 
         let at = at.unwrap_or_else(now_ms);
-        let record = EventRecord {
+        let record = Arc::new(EventRecord {
             seq: 0,
             at,
             dir: dir.into(),
             kind: kind.into(),
             msg: msg.clone(),
             host_seq,
-        };
+        });
         let old = restore_holds && self.at_c4a6();
         // A sender that repeats its record until stored keeps its own copy.
         if again_unstored(stored_only, host_seq) && !old {
@@ -784,7 +784,7 @@ impl Hub {
                 "a restore holds this chat, and the change could not be kept on disk until it ends",
             ));
         }
-        Ok(record)
+        Ok(Arc::unwrap_or_clone(record))
     }
 }
 

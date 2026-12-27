@@ -4,7 +4,7 @@
 //! long-polled inbox, text sends, 64 KB reads, no live attach.
 //!
 //! Nothing here is a second relay or a second handshake. The relay is the Cloud carrier's
-//! (cmux `relays/cloudflare-do`, Worker `cmux-remote-relay-<env>`), reached with cmux-remote's
+//! (the hosted relay in cmux-platform, Worker `cmux-remote-relay-<env>`), reached with cmux-remote's
 //! relay client ([`RelayProvider`] to dial, [`spawn_relay_daemon_registration`] to serve), and
 //! the stream runs cmux-remote's Noise XX handshake ([`initiate_secure_link_pipelined`],
 //! [`accept_secure_link`]) with each machine's node key (`node.wg.key`, whose public half the hub
@@ -637,7 +637,7 @@ impl Default for Timings {
             key_check: Duration::from_secs(30),
             peer_join: Duration::from_secs(6),
             keepalive: Duration::from_secs(30),
-            // The relay drops a circuit idle 10 min (`relays/cloudflare-do/src/abuse.rs`); the
+            // The relay drops a circuit idle 10 min (cmux-platform `workers/cmux-remote-relay/src/abuse.rs`); the
             // keepalive keeps it busy, and this lets go of a machine nobody dialed in an hour. At
             // 10 min every 15-minute NOW weft probe pass and every agent's occasional ssh to a
             // peer paid a whole new circuit (0.6 s p50, 0.86 s p95 measured 2026-11-24 from

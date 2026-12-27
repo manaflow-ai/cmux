@@ -182,6 +182,8 @@ fn timing() -> KeeperTiming {
             retry_floor: Duration::from_millis(5),
             retry_ceiling: Duration::from_millis(10),
             max_failures: 3,
+            check_every: Duration::from_secs(3600),
+            answer_within: Duration::from_secs(10),
         },
     }
 }

@@ -102,6 +102,11 @@ fn codex_error(update: &Value) -> Option<(bool, Value)> {
     Some((will_retry, err.clone()))
 }
 
+fn contains_ascii_icase(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 /// Whether `meta` belongs to an Antigravity ACP session (`agy acp` / `agy_acp_server`).
 pub(super) fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
     meta.family.as_deref() == Some("antigravity")
@@ -111,7 +116,7 @@ pub(super) fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
             .as_ref()
             .and_then(|v| v.get("name"))
             .and_then(Value::as_str)
-            .is_some_and(|name| name.to_ascii_lowercase().contains("antigravity"))
+            .is_some_and(|name| contains_ascii_icase(name, b"antigravity"))
 }
 
 /// Strips Antigravity ACP Server's synthetic error framing (`"\n⚠ <error>\n"` or
@@ -127,7 +132,6 @@ pub(super) fn strip_antigravity_warning(raw: &str) -> Option<&str> {
 /// partial assistant text in the same segment (avoiding false positives on a normal reply
 /// that happens to end with a warning line).
 fn looks_like_antigravity_error(body: &str) -> bool {
-    let lower = body.to_ascii_lowercase();
     let grpc_status = [
         "NOT_FOUND",
         "RESOURCE_EXHAUSTED",
@@ -147,9 +151,9 @@ fn looks_like_antigravity_error(body: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(" (code ") || rest.starts_with(':'))
     });
     grpc_status
-        || lower.contains("agent executor error")
-        || lower.contains("failed to construct executor")
-        || lower.contains("network issue connecting to the server")
+        || contains_ascii_icase(body, b"agent executor error")
+        || contains_ascii_icase(body, b"failed to construct executor")
+        || contains_ascii_icase(body, b"network issue connecting to the server")
         || crate::turn_errors::transient_cause(body).is_some()
         || crate::turn_errors::is_limit_error(body)
         || crate::turn_errors::is_refused_request(body)

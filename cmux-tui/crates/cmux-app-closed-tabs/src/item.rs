@@ -21,6 +21,16 @@ impl Kind {
     /// Every kind (`DaemonClosedHistory.allKinds`).
     pub const ALL: [Kind; 4] = [Kind::Tab, Kind::Screen, Kind::Workspace, Kind::Window];
 
+    #[inline]
+    pub(crate) const fn bit(self) -> u8 {
+        match self {
+            Kind::Tab => 1 << 0,
+            Kind::Screen => 1 << 1,
+            Kind::Workspace => 1 << 2,
+            Kind::Window => 1 << 3,
+        }
+    }
+
     /// The kind cmux-window-rules' closed rules read.
     pub fn rules_kind(self) -> cmux_window_rules::closed::ItemKind {
         use cmux_window_rules::closed::ItemKind;
@@ -192,44 +202,83 @@ impl ClosedItem {
         self.members.iter().map(|member| member.name.as_deref()).collect()
     }
 
+    /// Zero-allocation iterator over every tab the item would recreate, in order.
+    pub(crate) fn tabs_iter(&self) -> TabsIter<'_> {
+        if self.members.is_empty() {
+            TabsIter { members: [].iter(), screens: self.screens.iter(), tabs: [].iter() }
+        } else {
+            TabsIter { members: self.members.iter(), screens: [].iter(), tabs: [].iter() }
+        }
+    }
+
     /// Every tab the item would recreate, in order: every member's (one close gesture of
     /// several tabs is one item), else the item's own screens'. A member list without screens
     /// means no tabs, even when the top level mirrors some (Swift's `tabs`).
     pub fn tabs(&self) -> Vec<&Tab> {
-        if self.members.is_empty() {
-            self.screens.iter().flat_map(|screen| screen.tabs.iter()).collect()
-        } else {
-            self.member_screens()
-                .into_iter()
-                .flatten()
-                .flat_map(|screen| screen.tabs.iter())
-                .collect()
-        }
+        let mut out = Vec::with_capacity(self.tab_count());
+        out.extend(self.tabs_iter());
+        out
     }
 
     /// How many tabs [`ClosedItem::tabs`] holds.
     pub fn tab_count(&self) -> usize {
-        self.tabs().len()
+        if self.members.is_empty() {
+            self.screens.iter().map(|screen| screen.tabs.len()).sum()
+        } else {
+            self.members
+                .iter()
+                .filter_map(|member| member.screens.as_deref())
+                .flat_map(|screens| screens.iter())
+                .map(|screen| screen.tabs.len())
+                .sum()
+        }
     }
 
     /// The facts cmux-window-rules' page-once rule reads (`WindowRules.ClosedFacts(item,
     /// machine:)`): grouped is a group record, a tab is a page tab when it names its page.
     pub fn rules_facts(&self, machine: &str) -> cmux_window_rules::closed::ClosedItem {
         use cmux_window_rules::closed::{ClosedItem as Facts, ClosedTab};
+        let mut tabs = Vec::with_capacity(self.tab_count());
+        for tab in self.tabs_iter() {
+            tabs.push(ClosedTab {
+                kind: tab.kind.clone(),
+                empty: tab.empty,
+                page: tab.page.is_some(),
+                url: tab.url.clone(),
+            });
+        }
         Facts {
             kind: self.kind.rules_kind(),
             grouped: self.group.is_some(),
-            tabs: self
-                .tabs()
-                .into_iter()
-                .map(|tab| ClosedTab {
-                    kind: tab.kind.clone(),
-                    empty: tab.empty,
-                    page: tab.page.is_some(),
-                    url: tab.url.clone(),
-                })
-                .collect(),
+            tabs,
             machine: machine.to_owned(),
+        }
+    }
+}
+
+pub(crate) struct TabsIter<'a> {
+    members: std::slice::Iter<'a, Member>,
+    screens: std::slice::Iter<'a, Screen>,
+    tabs: std::slice::Iter<'a, Tab>,
+}
+
+impl<'a> Iterator for TabsIter<'a> {
+    type Item = &'a Tab;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(tab) = self.tabs.next() {
+                return Some(tab);
+            }
+            if let Some(screen) = self.screens.next() {
+                self.tabs = screen.tabs.iter();
+                continue;
+            }
+            let member = self.members.next()?;
+            if let Some(screens) = member.screens.as_deref() {
+                self.screens = screens.iter();
+            }
         }
     }
 }

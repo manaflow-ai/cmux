@@ -75,7 +75,25 @@ def tracked_swift(root: pathlib.Path) -> list[str]:
         pass
     # Not a git checkout (the lint's own fixture test): every file on disk.
     base = root / SOURCES
-    return [str(p.relative_to(root)) for p in base.rglob("*.swift")] if base.is_dir() else []
+    if not base.is_dir():
+        return []
+    found: list[str] = []
+    stack = [(os.fspath(base), f"{SOURCES}/")]
+    while stack:
+        cur, prefix = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((entry.path, f"{prefix}{entry.name}/"))
+                        elif entry.name.endswith(".swift"):
+                            found.append(f"{prefix}{entry.name}")
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return found
 
 
 def _scan_omnibar_chunk(rels: list[str]) -> list[str]:

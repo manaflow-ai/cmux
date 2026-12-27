@@ -360,7 +360,7 @@ fn thread_of(msg: &Value) -> Option<&str> {
 }
 
 /// The thread a started thread was spawned from, if it is a subagent.
-fn parent_of(msg: &Value) -> Option<&str> {
+pub(crate) fn parent_of(msg: &Value) -> Option<&str> {
     let thread = msg.pointer("/params/thread")?;
     thread.get("parentThreadId").and_then(Value::as_str).or_else(|| {
         thread.pointer("/source/subAgent/thread_spawn/parent_thread_id").and_then(Value::as_str)

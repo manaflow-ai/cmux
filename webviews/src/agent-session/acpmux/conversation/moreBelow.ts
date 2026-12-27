@@ -4,6 +4,7 @@
 // "fade is nice ish too on these tool calls"). Scrolled to the end, the mark goes and the last line
 // shows whole.
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
 
 /// On a fixed-height output box while text lies under its bottom edge.
 export const MORE_BELOW = "data-more-below";
@@ -28,7 +29,7 @@ function flushMoreBelow(boxes: Iterable<HTMLElement>): void {
 }
 
 type DocPool = {
-  resize: ResizeObserver | undefined;
+  resize: SharedResizeObserverHandle;
   targetToBox: Map<Element, HTMLElement>;
   boxChild: Map<HTMLElement, Element | null>;
   pending: Set<HTMLElement>;
@@ -40,20 +41,17 @@ const pools = new WeakMap<Document, DocPool>();
 function getPool(doc: Document): DocPool {
   let pool = pools.get(doc);
   if (pool) return pool;
-  const view = doc.defaultView;
   const targetToBox = new Map<Element, HTMLElement>();
   const boxChild = new Map<HTMLElement, Element | null>();
   const pending = new Set<HTMLElement>();
-  const resize = view?.ResizeObserver
-    ? new view.ResizeObserver((entries) => {
-        const batch = new Set<HTMLElement>();
-        for (const entry of entries) {
-          const box = targetToBox.get(entry.target);
-          if (box) batch.add(box);
-        }
-        if (batch.size > 0) flushMoreBelow(batch);
-      })
-    : undefined;
+  const resize = createSharedResizeBatchObserver((entries) => {
+    const batch = new Set<HTMLElement>();
+    for (const entry of entries) {
+      const box = targetToBox.get(entry.target);
+      if (box) batch.add(box);
+    }
+    if (batch.size > 0) flushMoreBelow(batch);
+  });
   pool = { resize, targetToBox, boxChild, pending, scheduled: false };
   pools.set(doc, pool);
   return pool;
@@ -103,12 +101,28 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
     const box = ref.current;
     if (!box) return;
     const pool = getPool(box.ownerDocument);
-    const onScroll = () => setMoreBelow(box, moreBelow(box));
+    const view = box.ownerDocument.defaultView;
+    let scrollFrame = 0;
+    const onScroll = () => {
+      if (scrollFrame) return;
+      if (view?.requestAnimationFrame) {
+        scrollFrame = view.requestAnimationFrame(() => {
+          scrollFrame = 0;
+          if (box.isConnected) setMoreBelow(box, moreBelow(box));
+        });
+      } else {
+        setMoreBelow(box, moreBelow(box));
+      }
+    };
     box.addEventListener("scroll", onScroll, { passive: true });
     pool.targetToBox.set(box, box);
     pool.resize?.observe(box);
     syncObservedChild(pool, box);
     return () => {
+      if (scrollFrame) {
+        view?.cancelAnimationFrame?.(scrollFrame);
+        scrollFrame = 0;
+      }
       box.removeEventListener("scroll", onScroll);
       pool.pending.delete(box);
       if (pool.targetToBox.get(box) === box) pool.targetToBox.delete(box);

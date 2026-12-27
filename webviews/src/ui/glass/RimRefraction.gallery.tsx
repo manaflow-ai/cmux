@@ -12,12 +12,13 @@
 // the open menu, CPU of every Chromium process per frame, median over 3 arts and the default): the
 // filter before this change 7.1 ms (Great Wave, 3 runs); none 7.7; subtle 10.0; ios 10.1; strong 10.6.
 // No variant dropped a frame. The cost is paid only while something moves under an open glass.
-import { type CSSProperties, useEffect, useRef } from "react";
+import { type CSSProperties, useLayoutEffect, useRef } from "react";
 import hokusai from "../../gallery/fixtures/art/hokusai-great-wave.jpg?inline";
 import sunrise from "../../gallery/fixtures/art/monet-impression-sunrise.jpg?inline";
 import starryNight from "../../gallery/fixtures/art/van-gogh-starry-night.jpg?inline";
 import { componentEntry } from "../../gallery/format";
 import type { RefractionName } from "./rimRefraction";
+import { updateSeeThrough } from "../../pages/shared/desktop";
 import { useSeeThroughBlur } from "./seeThroughBlur";
 
 type Art = "default" | "hokusai" | "sunrise" | "starry-night";
@@ -31,9 +32,12 @@ const ITEMS = ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5", "Effort: medium", "Thinkin
 
 function RimRefractionGallery({ refract, art }: Props) {
   const menu = useRef<HTMLDivElement>(null);
-  // The app's page is see-through: glass.css blurs in place only there.
-  useEffect(() => {
+  // The app's page is see-through: glass.css blurs in place only there. Settle desktop.ts's
+  // initial rAF updateSeeThrough() first so it does not clear data-cmux-see-through on the next
+  // frame over the opaque gallery theme, then set the attribute before useSeeThroughBlur attaches.
+  useLayoutEffect(() => {
     const root = document.documentElement;
+    updateSeeThrough(document);
     root.setAttribute("data-cmux-see-through", "");
     return () => root.removeAttribute("data-cmux-see-through");
   }, []);
