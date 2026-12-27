@@ -333,10 +333,10 @@ impl Peer {
     }
 
     /// Record `_meta.acpmux.capabilities` flags from the peer's `initialize` reply.
-    pub(super) fn note_handshake_capabilities(&self, init: &Value) {
+    pub(super) fn note_handshake_capabilities(&self, init: &serde_json::Value) {
         let has = |cap: &str| {
             init.pointer("/_meta/acpmux/capabilities")
-                .and_then(Value::as_array)
+                .and_then(serde_json::Value::as_array)
                 .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(cap)))
         };
         self.caps
@@ -396,9 +396,9 @@ mod tests {
 /// Capability flags parsed from a peer's `initialize` `_meta.acpmux.capabilities`.
 #[derive(Default)]
 pub(super) struct PeerCapabilities {
-    pub(super) session_messages: AtomicBool,
-    pub(super) agent_channels: AtomicBool,
-    pub(super) peer_account_switch: AtomicBool,
+    pub(super) session_messages: std::sync::atomic::AtomicBool,
+    pub(super) agent_channels: std::sync::atomic::AtomicBool,
+    pub(super) peer_account_switch: std::sync::atomic::AtomicBool,
 }
 
 impl PeerCapabilities {

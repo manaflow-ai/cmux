@@ -111,7 +111,7 @@ impl Peer {
             features: StdMutex::new(Vec::new()),
             mirror: dialer::MirrorLink::default(),
             session_resume_link: AtomicU64::new(0),
-            caps: peer_features::PeerCapabilities::default(),
+            caps: features::PeerCapabilities::default(),
             person_stop: AtomicBool::new(false),
             withheld: AtomicBool::new(false),
             presented: StdMutex::new(None),

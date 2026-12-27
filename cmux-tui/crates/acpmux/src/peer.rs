@@ -529,7 +529,7 @@ pub struct Peer {
     /// (`server/requests/session_open.rs`); 0 when the last handshake did not.
     session_resume_link: AtomicU64,
     /// Capability flags advertised in `initialize` `_meta.acpmux.capabilities` (`peer_features.rs`).
-    caps: peer_features::PeerCapabilities,
+    caps: features::PeerCapabilities,
     /// The peer lists `personStop` (`server/requests/person_stop.rs`).
     pub(crate) person_stop: AtomicBool,
     /// The peer token was held back: the transport is plain `ws://` to a
