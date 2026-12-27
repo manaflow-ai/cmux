@@ -383,6 +383,35 @@ async fn opening_an_open_held_chat_releases_it() {
     assert!(!hub.session_held(&s));
 }
 
+/// The app warms the chats it restores at launch, and an Ollama chat's agent starts Ollama: a
+/// relaunch of the app started a server nobody had asked for (2026-12-24).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warm_starts_no_ollama_chat() {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let profile = |family: &str| json!({"argv": ["python3", fake], "family": family});
+    let cfg = json!({"harnesses": {"ollama": profile("ollama"), "fake": profile("fake")}});
+    let mut cfg: crate::config::Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    for (harness, warms) in [("fake", true), ("ollama", false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let req = NewRequest {
+            cwd: Some(folder.path().to_path_buf()),
+            harness: Some(harness.to_owned()),
+            ..NewRequest::default()
+        };
+        let s = hub.new_session(req).await.unwrap();
+        let ask = std::slice::from_ref(&s.id);
+        assert_eq!(hub.warm_sessions(ask, 4, false, true).await.len(), 1, "{harness} runs");
+        let child = s.child.lock().await.take().expect("its agent runs");
+        child.kill().await;
+        let warmed = hub.warm_sessions(ask, 4, false, true).await;
+        assert_eq!(!warmed.is_empty(), warms, "{harness}");
+        assert_eq!(s.child.lock().await.is_some(), warms, "{harness}");
+    }
+}
+
 /// A warm starts no stopped chat: `_acpmux/warm` reopened one a second after its stop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_warm_starts_no_stopped_chat() {
