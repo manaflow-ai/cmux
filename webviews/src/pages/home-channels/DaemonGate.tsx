@@ -208,7 +208,8 @@ function DaemonGateConnection({
           owner?.close();
           return daemon.close();
         }
-        if (remember) sessionStorage.setItem(storageKey(endpoint), remember);
+        if (remember && sessionStorage.getItem(storageKey(endpoint)) !== remember)
+          sessionStorage.setItem(storageKey(endpoint), remember);
         live.current.attempt = 0;
         live.current.daemon = daemon;
         live.current.owner = owner ?? null;
@@ -222,7 +223,7 @@ function DaemonGateConnection({
           daemon.close();
           owner?.close();
           if (reason === "authentication failed" && source.kind === "url") {
-            sessionStorage.removeItem(storageKey(url));
+            if (sessionStorage.getItem(storageKey(url)) !== null) sessionStorage.removeItem(storageKey(url));
             setPhase({ kind: "form", error: t("connect.authRejected") });
           } else retry();
         };
@@ -241,7 +242,7 @@ function DaemonGateConnection({
         if (!live.current.mounted) return;
         const next = afterConnectFailure(error.code, source.kind);
         if (next === "forget") {
-          sessionStorage.removeItem(storageKey(url));
+          if (sessionStorage.getItem(storageKey(url)) !== null) sessionStorage.removeItem(storageKey(url));
           setPhase({ kind: "form", error: say(error) });
         } else if (next === "retry") retry(say(error));
         else setPhase({ kind: "form", error: say(error) });
@@ -376,7 +377,9 @@ function DaemonGateConnection({
                 connect(url, {
                   pair: {
                     onChallenge: (code) => setPhase({ kind: "pairing", code }),
-                    onCredential: (value) => sessionStorage.setItem(storageKey(url), value),
+                    onCredential: (value) =>
+                      sessionStorage.getItem(storageKey(url)) !== value &&
+                      sessionStorage.setItem(storageKey(url), value),
                   },
                 });
               }}

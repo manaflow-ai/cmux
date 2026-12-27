@@ -5,6 +5,7 @@
 // shows whole.
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { createSharedResizeBatchObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// On a fixed-height output box while text lies under its bottom edge.
 export const MORE_BELOW = "data-more-below";
@@ -100,10 +101,16 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const pool = getPool(box.ownerDocument);
-    const view = box.ownerDocument.defaultView;
+    const doc = box.ownerDocument;
+    const pool = getPool(doc);
+    const view = doc.defaultView;
     let scrollFrame = 0;
+    let pendingScroll = false;
     const onScroll = () => {
+      if (isPageHidden(doc)) {
+        pendingScroll = true;
+        return;
+      }
       if (scrollFrame) return;
       if (view?.requestAnimationFrame) {
         scrollFrame = view.requestAnimationFrame(() => {
@@ -114,11 +121,24 @@ export function useMoreBelowOn(ref: RefObject<HTMLElement | null>, content: unkn
         setMoreBelow(box, moreBelow(box));
       }
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (scrollFrame) {
+          view?.cancelAnimationFrame?.(scrollFrame);
+          scrollFrame = 0;
+          pendingScroll = true;
+        }
+      } else if (pendingScroll) {
+        pendingScroll = false;
+        onScroll();
+      }
+    }, doc);
     box.addEventListener("scroll", onScroll, { passive: true });
     pool.targetToBox.set(box, box);
     pool.resize?.observe(box);
     syncObservedChild(pool, box);
     return () => {
+      stopVisibility();
       if (scrollFrame) {
         view?.cancelAnimationFrame?.(scrollFrame);
         scrollFrame = 0;
