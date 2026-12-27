@@ -1,6 +1,6 @@
 @testable import CmuxNextAccounts
 @testable import CmuxNextAgentPane
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import os
 import Testing

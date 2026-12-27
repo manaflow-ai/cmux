@@ -172,4 +172,15 @@ struct AgentPageDrawnParkingTests {
         #expect(!AgentPageDrawnParking.park(view), "a hidden chat was moved")
         #expect(AgentPageDrawnParking.of(window) == nil)
     }
+
+    /// Removing the keeper from its closing window cancels active keep timers and drops parked entries/covers.
+    @Test func removingKeeperFromWindowClearsParkedEntries() async throws {
+        let (view, _, window, _) = try await chat()
+        defer { view.page?.close(); window.close() }
+        #expect(AgentPageDrawnParking.park(view))
+        let keeper = try #require(AgentPageDrawnParking.of(window))
+        #expect(keeper.drawnCount == 1)
+        keeper.removeFromSuperview()
+        #expect(keeper.drawnCount == 0)
+    }
 }

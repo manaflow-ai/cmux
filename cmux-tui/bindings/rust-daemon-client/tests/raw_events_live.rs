@@ -7,7 +7,6 @@
 //! Runs when `CMUX_SDK_LIVE_TUI_BIN` names a built `cmux-tui` binary;
 //! without it the test reports the skip and passes.
 // The install key reaches the owner only on Unix (cmux-tui local_owner.rs).
-#![cfg(unix)]
 
 use cmux_daemon_client::launcher::Launcher;
 use cmux_daemon_client::{AppConnection, DaemonClient, DaemonConfig, DaemonEvent};

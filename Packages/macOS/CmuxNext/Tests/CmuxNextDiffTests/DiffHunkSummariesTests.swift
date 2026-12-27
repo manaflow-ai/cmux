@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+import CmuxNextAgentGit
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -21,7 +21,7 @@ struct DiffHunkSummariesTests {
     /// What acpmux answers, and the hunks it was asked for.
     final class Sentences: @unchecked Sendable {
         var asked: [String] = []
-        var refusal: AcpmuxRPCError?
+        var refusal: DiffSummaryFailure?
 
         var summarizer: DiffHunkSummarizer {
             DiffHunkSummarizer(summarize: { [self] path, patch in
@@ -82,7 +82,7 @@ struct DiffHunkSummariesTests {
 
     @Test func aRefusalIsTheCheckReason() async throws {
         let sentences = Sentences()
-        sentences.refusal = AcpmuxRPCError(name: "complete.not_installed", message: "claude is not installed")
+        sentences.refusal = DiffSummaryFailure(code: "complete.not_installed")
         let (provider, grant, root) = try provider(sentences)
         defer { grant.remove(); try? FileManager.default.removeItem(at: root) }
         let page = PageCallContext(page: "cmux.diff")

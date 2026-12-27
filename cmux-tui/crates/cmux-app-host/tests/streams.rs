@@ -2,7 +2,7 @@
 //! native QuickJS host. The open goes out as `open`, never as a `call`; each item the VM handled is
 //! answered with `consumed` (the supervisor's credit for one more); the end and a close forget it.
 
-mod common;
+use crate::common;
 
 use common::{Harness, app};
 use serde_json::json;

@@ -257,6 +257,8 @@ public final class AcpmuxHub {
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
+    /// What the Mac's acpmux lists in `initialize` `_meta.acpmux.features` (acpmux `peer_features.rs`).
+    @ObservationIgnored private(set) var features: Set<String> = []
     /// This connection's compact chunks and row patches, read back into whole records and rows
     /// (``AcpmuxDeltas``); a new one per connection, as the Mac keeps its side per connection.
     @ObservationIgnored var deltas = AcpmuxDeltas()
@@ -444,6 +446,7 @@ public final class AcpmuxHub {
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
+            features = Set((initialized["_meta"]?["acpmux"]?["features"]?.arrayValue ?? []).compactMap(\.stringValue))
             reasons = Set((initialized["_meta"]?["acpmux"]?["reasons"]?.arrayValue ?? []).compactMap(\.stringValue))
             var page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             guard !(await connection.isClosed), self.connection === connection else { return }
@@ -988,6 +991,7 @@ public final class AcpmuxHub {
 public final class AcpmuxSessionSource: AgentSessionSource {
     public private(set) var summary: AgentSessionSummary
     let sessionID: String
+    public var boundSessionID: String? { sessionID }
     private weak var hub: AcpmuxHub?
     private let records: AcpmuxRecords
     private var continuations: [UUID: AsyncStream<AgentSessionEvent>.Continuation] = [:]

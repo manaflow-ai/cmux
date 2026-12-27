@@ -1,4 +1,4 @@
-public import CmuxNextActions; public import CmuxNextSettings
+public import CmuxNextActions; public import CmuxNextPageContract
 public import CmuxNextDaemon
 public import CmuxNextDesign
 public import Foundation

@@ -112,6 +112,8 @@ public final class HomeSidebarSource: HomeUnreadConversationsProviding {
     @ObservationIgnored public var debugTeam: [HomeContact] = []
     #endif
 
+    @ObservationIgnored private let inboxKeys: [String]
+
     public init(store: HomePinStore, inboxes: [HomeInboxSource] = [], account: @escaping @MainActor () -> String,
          rows: @escaping @MainActor () -> [InboxRow],
          me: @escaping @MainActor () -> ParticipantID?, contacts: @escaping @MainActor () -> [HomeContact],
@@ -122,6 +124,7 @@ public final class HomeSidebarSource: HomeUnreadConversationsProviding {
          chiefNames: @escaping @MainActor () -> [ConversationID: String] = { [:] }) {
         self.store = store
         self.inboxes = inboxes
+        self.inboxKeys = inboxes.map(HomeSidebarLaunchSnapshot.key)
         self.account = account
         self.rows = rows
         self.me = me
@@ -140,7 +143,7 @@ public final class HomeSidebarSource: HomeUnreadConversationsProviding {
     /// (`HomeSidebarLaunchCache`). `archivedChiefs` is the directory's.
     public func launchSnapshot(archivedChiefs: Set<String>) -> HomeSidebarLaunchSnapshot {
         var replies: [String: HomeInboxRequest.Response] = [:]
-        for inbox in inboxes { if let reply = inbox.reply { replies[HomeSidebarLaunchSnapshot.key(inbox)] = reply } }
+        for (inbox, key) in zip(inboxes, inboxKeys) { if let reply = inbox.reply { replies[key] = reply } }
         return HomeSidebarLaunchSnapshot(account: account(), replies: replies, chiefAvatars: chiefAvatars(),
                                          chiefHarnesses: chiefHarnesses(), archivedChiefs: archivedChiefs, roster: chiefRoster())
     }

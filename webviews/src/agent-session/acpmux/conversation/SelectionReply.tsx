@@ -130,7 +130,7 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     doc.addEventListener("keyup", keyUp);
     doc.addEventListener("selectionchange", changed);
     view?.addEventListener("scroll", scrolled, { capture: true, passive: true });
-    view?.addEventListener("resize", scrolled);
+    view?.addEventListener("resize", scrolled, { passive: true });
     return () => {
       if (scrollFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(scrollFrame);
       doc.removeEventListener("pointerup", ended);

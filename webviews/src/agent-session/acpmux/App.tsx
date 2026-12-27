@@ -909,6 +909,7 @@ import { hatSeenKey, hatQuestionsShown, stackCardKeys } from "./question/hatSeen
 import { defaultRegistry } from "./rows/registry";
 import { chatRowsState } from "./rows/chatSource";
 import { ReadOnlyRecapRow } from "./rows/RecapRow";
+import { filterPermissionRows } from "./conversation/filterPermissionRows";
 import { oneRecap } from "./conversation/oneRecap";
 import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/recapDismissed";
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
@@ -2286,7 +2287,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           await rereadHarnesses(queryClient).catch(() => undefined);
           return health ?? undefined;
         },
+        // Ollama lists its local models signed out too: only its own check shows the sign-in took.
         listed: (id) =>
+          id !== "ollama" &&
           loginCatalog.current.harnesses.some((h) => (h.acpmuxHarness ?? h.id) === id && h.models.length > 0),
         signedIn: recheckAuth,
       }),
@@ -3185,19 +3188,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A recap dismissed with no client to drop its row (a sleeping Cloud chat) leaves the list here.
   const recapsDismissed = useSyncExternalStore(subscribeRecapDismissed, dismissedRecapKeys, dismissedRecapKeys);
   const allSourceRows = useMemo(() => {
-    const groups = snapshot.permissionGroups;
-    const groupedIds = new Set(groups?.groups.flatMap((group) => group.items.map((item) => item.permissionId)));
-    const rows = groups?.supported
-      ? snapshot.rows.filter(
-          (row) =>
-            row.kind !== "permission" ||
-            (!row.permission?.groupId &&
-              !groupedIds.has(row.permission?.permissionId ?? "") &&
-              row.permission?.permissionId !== individualPermission?.permissionId),
-        )
-      : individualPermission
-        ? snapshot.rows.filter((row) => row.permission?.permissionId !== individualPermission.permissionId)
-        : snapshot.rows;
+    const rows = filterPermissionRows(snapshot.rows, snapshot.permissionGroups, individualPermission?.permissionId);
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
@@ -5246,8 +5237,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [snapshot.rows]);
   const cloudPreviewChat = snapshot.summary?.hostKind === "cloud" || cloudMachineID !== undefined;
   // A Cloud chat's agent by name: its first prompt's line names it while it starts (conversation/CloudAgentStartLine.tsx).
-  const hasAssistantReply = snapshot.rows.some((r) => r.kind === "assistant");
-  const cloudAgentStart = cloudPreviewChat && !hasAssistantReply ? (snapshot.switching?.name ?? asker) : undefined;
+  const cloudAgentStart =
+    cloudPreviewChat && !snapshot.rows.some((r) => r.kind === "assistant")
+      ? (snapshot.switching?.name ?? asker)
+      : undefined;
   const cloudPreviewPortList = useCloudPreviewPorts();
   // Only a Cloud pane with a card gets an after-latest footer: an empty one would still take composer room and shorten the transcript.
   const showOpenAppCard = !quick && cloudPreviewChat && cloudPreviewPortList.length > 0;

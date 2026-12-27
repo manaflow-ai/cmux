@@ -253,7 +253,10 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
         }
         // Escape always takes the card away: its Cancel answers it, and a card with none (a failed run's Copy Details
         // and Try Again) closes as a popover does.
-        if event.type == .keyDown, event.keyCode == 53, let card = dialogView, card.spec.cancelButton == nil { return hide() }
+        if event.type == .keyDown, event.keyCode == 53,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true,
+           let card = dialogView, card.spec.cancelButton == nil { return hide() }
         if isMovableByPerson, event.type == .leftMouseDown, startsDrag(at: event.locationInWindow) {
             placedByPerson = true
             return performDrag(with: event)

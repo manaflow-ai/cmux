@@ -237,7 +237,13 @@ pub struct Link {
     heard_us: u64,
     /// [`Link::set_peer_lost`]: how long an established link may hear nothing.
     peer_lost_us: Option<u64>,
+    /// Reusable plaintext/decrypt scratch buffers for jumbo payloads (> STACK_SCRATCH).
+    tx_scratch: Vec<u8>,
+    rx_scratch: Vec<u8>,
 }
+
+/// Stack buffer size covering standard MTU UDP payloads without heap allocation.
+const STACK_SCRATCH: usize = 1536;
 
 impl Link {
     /// A link for `session` (the hub's session id, the Noise prologue). `local`
@@ -275,6 +281,8 @@ impl Link {
             pending_control: VecDeque::new(),
             heard_us: now_us,
             peer_lost_us: None,
+            tx_scratch: Vec::new(),
+            rx_scratch: Vec::new(),
         };
         if role == Role::Initiator {
             link.write_handshake(TAG_HANDSHAKE_1, now_us)?;
@@ -309,12 +317,13 @@ impl Link {
 
     fn write_handshake(&mut self, tag: u8, now_us: u64) -> Result<(), LinkError> {
         let State::Handshake(handshake) = &mut self.state else { return Err(LinkError::NotReady) };
-        let mut buf = vec![0u8; MAX_HANDSHAKE];
+        let mut buf = [0u8; MAX_HANDSHAKE];
         let n = handshake.write_message(&[], &mut buf).map_err(LinkError::Noise)?;
-        let mut packet = Vec::with_capacity(1 + n);
+        let mut packet = Vec::with_capacity(n.saturating_add(1));
         packet.push(tag);
-        buf.truncate(n);
-        packet.extend_from_slice(&buf);
+        if let Some(slice) = buf.get(..n) {
+            packet.extend_from_slice(slice);
+        }
         self.out.push_back(packet.clone());
         self.last_handshake = Some((packet, now_us));
         self.handshake_resends = 0;
@@ -351,7 +360,17 @@ impl Link {
     /// send datagrams to a UDP port.
     pub fn on_packet(&mut self, packet: &[u8], now_us: u64) -> Result<Vec<Event>, LinkError> {
         let mut events = Vec::new();
-        let Some((&tag, body)) = packet.split_first() else { return Ok(events) };
+        self.on_packet_into(packet, now_us, &mut events)?;
+        Ok(events)
+    }
+
+    pub(crate) fn on_packet_into(
+        &mut self,
+        packet: &[u8],
+        now_us: u64,
+        events: &mut Vec<Event>,
+    ) -> Result<(), LinkError> {
+        let Some((&tag, body)) = packet.split_first() else { return Ok(()) };
         match (&mut self.state, tag) {
             // The first message 1; a retried one (this side already answered) is
             // answered again below.
@@ -374,13 +393,13 @@ impl Link {
                         return Err(LinkError::WrongPeer);
                     }
                     self.write_handshake(TAG_HANDSHAKE_3, now_us)?;
-                    self.finish_handshake(&mut events, now_us)?;
+                    self.finish_handshake(events, now_us)?;
                 }
             }
             (State::Handshake(handshake), TAG_HANDSHAKE_3) if self.role == Role::Responder => {
                 let mut scratch = [0u8; MAX_HANDSHAKE];
                 if handshake.read_message(body, &mut scratch).is_ok() {
-                    self.finish_handshake(&mut events, now_us)?;
+                    self.finish_handshake(events, now_us)?;
                 }
             }
             // A retried message 1: this side's message 2 was lost, send it again.
@@ -389,10 +408,10 @@ impl Link {
                     self.out.push_back(packet.clone());
                 }
             }
-            (State::Transport(_), TAG_SEALED) => self.open_sealed(body, &mut events, now_us)?,
+            (State::Transport(_), TAG_SEALED) => self.open_sealed(body, events, now_us)?,
             _ => {}
         }
-        Ok(events)
+        Ok(())
     }
 
     fn open_sealed(
@@ -410,15 +429,43 @@ impl Link {
         if !self.replay.check(nonce) {
             return Ok(());
         }
-        let mut plain = vec![0u8; sealed.len()];
-        let Ok(n) = transport.read_message(nonce, sealed, &mut plain) else { return Ok(()) };
+        let mut stack_plain = [0u8; STACK_SCRATCH];
+        let n = if let Some(dst) = stack_plain.get_mut(..sealed.len()) {
+            let Ok(n) = transport.read_message(nonce, sealed, dst) else { return Ok(()) };
+            self.replay.accept(nonce);
+            self.heard_us = self.heard_us.max(now_us);
+            if self.role == Role::Initiator {
+                self.last_handshake = None;
+            }
+            let plain = stack_plain.get(..n).unwrap_or_default();
+            return self.dispatch_plain(plain, events, now_us);
+        } else {
+            self.rx_scratch.resize(sealed.len(), 0);
+            let Ok(n) = transport.read_message(nonce, sealed, &mut self.rx_scratch) else {
+                return Ok(());
+            };
+            n
+        };
         self.replay.accept(nonce);
         self.heard_us = self.heard_us.max(now_us);
-        plain.truncate(n);
-        // Any sealed packet proves the initiator's message 3 arrived.
         if self.role == Role::Initiator {
             self.last_handshake = None;
         }
+        let mut plain = std::mem::take(&mut self.rx_scratch);
+        let result = self.dispatch_plain(plain.get(..n).unwrap_or_default(), events, now_us);
+        if plain.capacity() <= 65_536 {
+            plain.clear();
+            self.rx_scratch = plain;
+        }
+        result
+    }
+
+    fn dispatch_plain(
+        &mut self,
+        plain: &[u8],
+        events: &mut Vec<Event>,
+        now_us: u64,
+    ) -> Result<(), LinkError> {
         let Some((&kind, payload)) = plain.split_first() else { return Ok(()) };
         match kind {
             inner::DATAGRAM => events.push(Event::Datagram(payload.to_vec())),
@@ -456,21 +503,77 @@ impl Link {
         Ok(())
     }
 
-    fn seal(&mut self, kind: u8, payload: &[u8]) -> Result<Vec<u8>, LinkError> {
+    /// Seals `(kind, prefix, payload)` directly into `out` (cleared first),
+    /// using a stack buffer for MTU-sized payloads so zero temporary heap allocations occur.
+    fn seal_parts_into(
+        &mut self,
+        kind: u8,
+        prefix: &[u8],
+        payload: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), LinkError> {
         let State::Transport(transport) = &self.state else { return Err(LinkError::NotReady) };
         let nonce = self.send_nonce;
-        self.send_nonce += 1;
-        let mut plain = Vec::with_capacity(1 + payload.len());
-        plain.push(kind);
-        plain.extend_from_slice(payload);
-        let mut packet = Vec::with_capacity(1 + 8 + plain.len() + 16);
-        packet.push(TAG_SEALED);
-        packet.extend_from_slice(&nonce.to_le_bytes());
-        packet.resize(1 + 8 + plain.len() + 16, 0);
-        let body = packet.get_mut(9..).unwrap_or_default();
-        let n = transport.write_message(nonce, &plain, body).map_err(LinkError::Noise)?;
-        packet.truncate(9 + n);
+        self.send_nonce = self.send_nonce.wrapping_add(1);
+        let plain_len = 1usize.saturating_add(prefix.len()).saturating_add(payload.len());
+        let total_len = 9usize.saturating_add(plain_len).saturating_add(16);
+        out.clear();
+        out.reserve(total_len);
+        out.push(TAG_SEALED);
+        out.extend_from_slice(&nonce.to_le_bytes());
+        out.resize(total_len, 0);
+        let body = out.get_mut(9..).unwrap_or_default();
+        let n = if plain_len <= STACK_SCRATCH {
+            let mut stack_plain = [0u8; STACK_SCRATCH];
+            if let Some(first) = stack_plain.first_mut() {
+                *first = kind;
+            }
+            let p_end = 1usize.saturating_add(prefix.len());
+            if let Some(dst) = stack_plain.get_mut(1..p_end) {
+                dst.copy_from_slice(prefix);
+            }
+            if let Some(dst) = stack_plain.get_mut(p_end..plain_len) {
+                dst.copy_from_slice(payload);
+            }
+            let plain = stack_plain.get(..plain_len).unwrap_or_default();
+            transport.write_message(nonce, plain, body).map_err(LinkError::Noise)?
+        } else {
+            self.tx_scratch.clear();
+            self.tx_scratch.reserve(plain_len);
+            self.tx_scratch.push(kind);
+            self.tx_scratch.extend_from_slice(prefix);
+            self.tx_scratch.extend_from_slice(payload);
+            let n =
+                transport.write_message(nonce, &self.tx_scratch, body).map_err(LinkError::Noise)?;
+            if self.tx_scratch.capacity() > 65_536 {
+                self.tx_scratch = Vec::new();
+            }
+            n
+        };
+        out.truncate(9usize.saturating_add(n));
+        Ok(())
+    }
+
+    fn seal(&mut self, kind: u8, payload: &[u8]) -> Result<Vec<u8>, LinkError> {
+        let mut packet = Vec::with_capacity(payload.len().saturating_add(SEAL_OVERHEAD));
+        self.seal_parts_into(kind, &[], payload, &mut packet)?;
         Ok(packet)
+    }
+
+    fn seal_control(&mut self, seq: u32, record: &[u8]) -> Result<Vec<u8>, LinkError> {
+        let mut packet = Vec::with_capacity(record.len().saturating_add(SEAL_OVERHEAD + 4));
+        self.seal_parts_into(inner::CONTROL, &seq.to_le_bytes(), record, &mut packet)?;
+        Ok(packet)
+    }
+
+    /// Seals one rd datagram directly into `out` (reusing `out`'s capacity).
+    #[cfg(feature = "net")]
+    pub(crate) fn seal_datagram_into(
+        &mut self,
+        datagram: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), LinkError> {
+        self.seal_parts_into(inner::DATAGRAM, &[], datagram, out)
     }
 
     /// Seals one rd datagram (best effort) and returns the packet to send now.
@@ -492,9 +595,11 @@ impl Link {
             self.pending_control.push_back(record);
             return Ok(());
         }
-        let (seq, payload) =
-            self.control_out.push(record, now_us).ok_or(LinkError::ControlBacklog)?;
-        let packet = self.seal(inner::CONTROL, &control::encode_record(seq, &payload))?;
+        let Some(seq) = self.control_out.peek_next_seq() else {
+            return Err(LinkError::ControlBacklog);
+        };
+        let packet = self.seal_control(seq, &record)?;
+        let _ = self.control_out.push(record, now_us).ok_or(LinkError::ControlBacklog)?;
         self.out.push_back(packet);
         Ok(())
     }
@@ -524,11 +629,14 @@ impl Link {
         {
             self.out.push_back(packet.clone());
         }
-        if self.is_established() {
+        if self.is_established() && self.control_out.has_due(now_us) {
             for (seq, record) in self.control_out.due(now_us) {
-                let packet = self.seal(inner::CONTROL, &control::encode_record(seq, &record))?;
+                let packet = self.seal_control(seq, &record)?;
                 self.out.push_back(packet);
             }
+        }
+        if self.out.is_empty() {
+            return Ok(Vec::new());
         }
         Ok(self.out.drain(..).collect())
     }
