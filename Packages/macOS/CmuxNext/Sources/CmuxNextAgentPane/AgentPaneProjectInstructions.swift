@@ -41,25 +41,29 @@ public nonisolated struct AgentPaneProjectInstructions: Equatable, Sendable {
         // named CLAUDE.md or AGENTS.md: a committed CLAUDE.md that links to a page (x.html) never opens it.
         // A refusal or a tab that can't open takes back the empty file it made, only while it is
         // still that: an empty regular file (`attributesOfItem` reads a link, not its target).
-        let undo = {
-            guard created, let item = try? FileManager.default.attributesOfItem(atPath: file.path),
-                  item[.type] as? FileAttributeType == .typeRegular, (item[.size] as? NSNumber)?.intValue == 0 else { return }
-            try? FileManager.default.removeItem(at: file)
+        let undo: () async -> Void = {
+            guard created else { return }
+            await Task.detached(priority: .utility) {
+                if let item = try? FileManager.default.attributesOfItem(atPath: file.path),
+                   item[.type] as? FileAttributeType == .typeRegular, (item[.size] as? NSNumber)?.intValue == 0 {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }.value
         }
         let url: URL
         switch AgentPaneFileOpen.resolve(file.path, roots: roots) {
         case .success(let resolved): url = resolved
         case .failure(let refusal):
-            undo()
+            await undo()
             return AgentPaneModel.transportFailure(refusal)
         }
         // Either instructions name: a CLAUDE.md that links to the folder's AGENTS.md opens that.
         guard names.contains(url.lastPathComponent) else {
-            undo()
+            await undo()
             return AgentPaneModel.transportFailure(.pathInvalid)
         }
         guard let onOpenFile = model.onOpenFile, await onOpenFile(url, .tab, nil) else {
-            undo()
+            await undo()
             return AgentPaneReply.failure(code: "open_failed", message: AgentPaneModel.openFileFailedMessage)
         }
         return AgentPaneReply.success(["path": url.path, "created": created])
