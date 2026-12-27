@@ -153,5 +153,29 @@ class MainTests(unittest.TestCase):
             self.assertEqual(data["advisories"]["ignore"][0]["id"], "RUSTSEC-2024-0421")
 
 
+
+class DailyWave1Tests(unittest.TestCase):
+    def test_prefilter_and_canonical_id(self):
+        self.assertEqual(nf.canonical_id(["CVE-2025-2", "GHSA-2", "RUSTSEC-2025-2", "RUSTSEC-2025-1"]), "RUSTSEC-2025-1")
+        self.assertEqual(nf.canonical_id(["CVE-2025-2", "CVE-2025-1"]), "CVE-2025-1")
+        self.assertEqual(nf.canonical_id(["Z-1", "A-1"]), "A-1")
+
+        with tempfile.TemporaryDirectory(prefix="sa-w1-daily.") as td:
+            out = Path(td)
+            (out / "cargo-deny").mkdir()
+            (out / "cargo-deny/w.jsonl").write_text("\n".join([
+                json.dumps({"type": "diagnostic", "fields": {"severity": "warning", "code": "yanked"}}),
+                json.dumps({"type": "summary", "fields": {}}),
+                "not valid json \"diagnostic\" \"error\"",
+                json.dumps({"type": "diagnostic", "fields": {
+                    "severity": "error", "code": "unlicensed", "message": "no lic",
+                    "graphs": [{"Krate": {"name": "nolib", "version": "0.1.0"}}],
+                }}),
+            ]) + "\n")
+            findings = nf.collect(out, str(out))
+            self.assertEqual(list(findings.keys()), ["license:nolib:no license"])
+            self.assertIn("#   nolib", nf.deny_toml(out, "2026-12-27"))
+
+
 if __name__ == "__main__":
     unittest.main()
