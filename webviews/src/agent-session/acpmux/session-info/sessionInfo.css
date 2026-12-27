@@ -1042,7 +1042,7 @@ button.acpmux-session-info-port:hover,
 }
 /* The link's own content paints above that overlay, so the glyph's and the check dot's titles and
    the line counts' by-kind tooltip still get the pointer; a click there bubbles to the link. */
-.acpmux-session-info-pr__link > * {
+.acpmux-session-info-pr__link > :where(span, svg, div) {
   position: relative;
 }
 .acpmux-session-info-pr__more {
@@ -1130,7 +1130,7 @@ button.acpmux-session-info-port:hover,
   max-width: 100%;
   overflow: hidden;
 }
-.acpmux-session-info-pr__line .acpmux-diff-counts > * {
+.acpmux-session-info-pr__line .acpmux-diff-counts > :where(span) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

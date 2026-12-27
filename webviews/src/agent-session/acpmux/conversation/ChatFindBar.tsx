@@ -76,6 +76,7 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     const node = bar.current;
     const scroller = node?.closest<HTMLElement>(".acpmux-scroll");
     if (!node || !scroller) return;
+    scroller.setAttribute("data-has-find", "");
     let lastX = "";
     let lastY = "";
     let lastW = "";
@@ -118,6 +119,7 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
       scroller.style.removeProperty("--acpmux-find-x");
       scroller.style.removeProperty("--acpmux-find-y");
       scroller.style.removeProperty("--acpmux-find-width");
+      scroller.removeAttribute("data-has-find");
     };
   }, []);
   useEffect(() => {
