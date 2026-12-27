@@ -180,14 +180,27 @@ pub struct NotHanded<S> {
 pub async fn hold_dialed<S>(
     cli: std::os::unix::net::UnixStream,
     pending: Vec<u8>,
+    dial: Dial,
+    first: S,
+) -> Result<(), NotHanded<S>>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin,
+{
+    hold_dialed_on(&dial_socket_path(&crate::config::home()), cli, pending, dial, first).await
+}
+
+/// [`hold_dialed`] with the dial host on `socket`.
+async fn hold_dialed_on<S>(
+    socket: &Path,
+    cli: std::os::unix::net::UnixStream,
+    pending: Vec<u8>,
     mut dial: Dial,
     first: S,
 ) -> Result<(), NotHanded<S>>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
-    let socket = dial_socket_path(&crate::config::home());
-    let conn = match open(&socket).await.and_then(|conn| conn.into_std().map_err(|e| e.to_string()))
+    let conn = match open(socket).await.and_then(|conn| conn.into_std().map_err(|e| e.to_string()))
     {
         Ok(conn) => conn,
         Err(why) => return Err(NotHanded { cli, pending, first, why }),
