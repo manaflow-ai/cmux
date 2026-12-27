@@ -64,7 +64,8 @@ export function redactUrlText(text: string): string {
 /// `*.localhost`), loopback, 0.0.0.0, RFC 1918, link-local, CGNAT, `.local`/`.internal`/`.lan`,
 /// single-label names, and IPv6 loopback, unique-local, link-local and IPv4-mapped. Such a page is a
 /// dev server or a device, never a site to preview. An address with no host (`mailto:`) is not one.
-const FAST_DOMAIN_URL_RE = /^https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
+const FAST_DOMAIN_URL_RE =
+  /^https?:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
 
 export function isPrivateUrl(href: string): boolean {
   let host: string;

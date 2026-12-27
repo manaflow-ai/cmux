@@ -74,7 +74,7 @@ export function sourcesLine(sources: readonly WebSource[], count: number): { nam
       if (seen.has(host)) continue;
       seen.add(host);
       named.push(host);
-      if (named.length === count) break;
+      if (named.length >= count) break;
     }
   }
   return { named, more: sources.length - named.length };

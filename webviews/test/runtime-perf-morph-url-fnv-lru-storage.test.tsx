@@ -341,3 +341,12 @@ describe("Storage write-skip and parked-tab liveComposer rAF suppression", () =>
     });
   });
 });
+
+describe("invalid Punycode URL fallback parity", () => {
+  test("delegates xn-- labels to WHATWG URL parser", () => {
+    expect(isPrivateUrl("https://xn---.localhost/")).toBe(false);
+    expect(isPrivateUrl("https://xn--a.localhost/")).toBe(false);
+    expect(linkHost("https://xn---.com/")).toBe("https://xn---.com/");
+    expect(linkHost("https://xn--99999999.com/")).toBe("https://xn--99999999.com/");
+  });
+});

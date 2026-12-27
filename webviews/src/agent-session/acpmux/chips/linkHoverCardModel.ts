@@ -1,4 +1,5 @@
-const FAST_DOMAIN_HOST_RE = /^https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
+const FAST_DOMAIN_HOST_RE =
+  /^https?:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
 const SCHEME_RE = /^[a-z][\w+.-]*:\/\//;
 const WWW_RE = /^www\./;
 const TRAILING_SLASH_RE = /\/+$/;
