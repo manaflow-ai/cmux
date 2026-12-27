@@ -320,7 +320,7 @@ fn chats_with_the_same_commands_and_tools_share_one_copy() {
         assert!(commands(&listed[0]).shares(&commands(other)), "{} has its own commands", other.id);
         assert!(listed[0].tools.rows.shares(&other.tools.rows), "{} has its own rows", other.id);
     }
-    let reported: SharedValue = Value::clone(&commands(&listed[0])).into();
+    let reported = CompactJson::intern_value(&commands(&listed[0]).to_value());
     assert!(reported.shares(&commands(&listed[1])), "a live report shares the chats' copy");
 
     let (first, rest) = listed.split_at_mut(1);
@@ -381,7 +381,9 @@ fn a_save_hashes_the_parts_only_when_they_changed() {
 
         // So does an edit of the commands, and dropping them.
         if let Some(commands) = m.available_commands.as_mut() {
-            commands["availableCommands"][0]["name"] = json!("renamed");
+            let mut value = commands.to_value();
+            value["availableCommands"][0]["name"] = json!("renamed");
+            *commands = CompactJson::intern_value(&value);
         }
         store.save(&m.clone()).unwrap_or_else(|e| panic!("{path}: {e:#}"));
         m.available_commands = None;
@@ -443,7 +445,9 @@ fn delete_and_evict_release_pinned_parts_handles_on_local_and_journal_stores() {
     let unique_god = |id: &str| {
         let mut m = god(id);
         if let Some(cmds) = m.available_commands.as_mut() {
-            cmds["uniqueTag"] = json!(id);
+            let mut value = cmds.to_value();
+            value["uniqueTag"] = json!(id);
+            *cmds = CompactJson::intern_value(&value);
         }
         m.tools.rows[0].name = format!("tool-{id}");
         m
