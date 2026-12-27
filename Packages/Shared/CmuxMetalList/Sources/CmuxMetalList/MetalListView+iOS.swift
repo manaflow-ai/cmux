@@ -2,6 +2,7 @@
 // (feat-cmux-next-metal-transcript): a CAMetalLayer under a transparent UIScrollView, so physics are UIKit's.
 #if os(iOS)
 import CmuxMetalListCore
+import CoreText
 import QuartzCore
 import UIKit
 
@@ -134,6 +135,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         addSubview(metalView)
         addSubview(scrollView)
         surface.symbolSource = iosSymbolImage
+        // The emoji and CJK fonts a row's name may fall back to, opened off the main thread now rather than at the
+        // first frame that draws one (`ListFontWarmer`).
+        ListFontWarmer.shared.warmFallbacks(for: UIFont.preferredFont(forTextStyle: .body) as CTFont)
         surface.configure(metalView.metalLayer)
         surface.onFrame = { [weak self] _ in self?.frameDrawn() }
         surface.onFrameDue = { [weak self] in self?.startLink() }
