@@ -5,7 +5,8 @@ import Testing
 /// what agents may do without asking. A terminal's `--confirm` for one needs their own click or key.
 struct SecuritySettingsTests {
     @Test(arguments: ["mobile.autoApprovePhones", "macScreen.shareWithoutAsking", "remote.endSharingOnQuit",
-                      "updates.channel", "agents.defaultPermissionMode", "sessions.allowFullAccess", "computerUse.mode"])
+                      "updates.channel", "agents.defaultPermissionMode", "sessions.allowFullAccess", "computerUse.mode",
+                      "labs.voiceRoom", "labs.voiceRoomURL", "agents.envExclude", "cloud.useMyGitHubLogin", "cloud.githubAuthMode"])
     func aSecuritySettingNeedsThePersonHere(key: String) {
         #expect(SettingsSchema.needsPersonHere(key.split(separator: ".").map(String.init)))
         #expect(!SettingsSchema.agentSettableKeys.contains(key))

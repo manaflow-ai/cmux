@@ -19139,7 +19139,7 @@
         true,
         false
       ],
-      "agent_refusal" : "userOnly",
+      "agent_refusal" : "person",
       "agent_settable" : false,
       "consumers" : [
         "cmux-next"
@@ -19279,7 +19279,7 @@
         "local",
         "none"
       ],
-      "agent_refusal" : "userOnly",
+      "agent_refusal" : "person",
       "agent_settable" : false,
       "choices" : [
         {
@@ -133977,7 +133977,7 @@
         true,
         false
       ],
-      "agent_refusal" : "privacy",
+      "agent_refusal" : "person",
       "agent_settable" : false,
       "consumers" : [
         "cmux-next"
@@ -134112,7 +134112,7 @@
       "accepts" : [
 
       ],
-      "agent_refusal" : "network",
+      "agent_refusal" : "person",
       "agent_settable" : false,
       "consumers" : [
         "cmux-next"
@@ -147122,7 +147122,7 @@
           "2B7F0C3A-workspace"
         ]
       ],
-      "agent_refusal" : "userOnly",
+      "agent_refusal" : "person",
       "agent_settable" : false,
       "consumers" : [
         "cmux-next"

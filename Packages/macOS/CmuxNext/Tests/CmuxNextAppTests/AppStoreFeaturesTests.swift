@@ -24,6 +24,7 @@ import Testing
         try Data(json.utf8).write(to: url)
         let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences(recommended: recommended)), managedWatchFiles: [])
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         await settings.reload()
         return (settings, home)
     }
