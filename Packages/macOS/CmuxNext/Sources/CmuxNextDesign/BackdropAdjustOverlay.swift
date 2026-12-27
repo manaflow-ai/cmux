@@ -135,8 +135,10 @@ public final class BackdropAdjustOverlay: NSView {
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
+            let wasDragging = lastPoint != nil
             stopDragWatch()
             lastPoint = nil
+            if wasDragging { NSCursor.arrow.set() }
             if !finished { end(saving: false) }
         }
     }
