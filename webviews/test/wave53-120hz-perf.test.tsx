@@ -127,9 +127,15 @@ describe("Wave 53 — Shared toolInputCache LRU, zero-parse lostPrompt, and memo
 
       const log = recordSteer([], { sessionId: "s1", act: "steer", at: 100, text: "focus" }, storage);
       expect(log).toHaveLength(1);
+      // Mutating returned record from recordSteer must not corrupt cached entries.
+      log[0]!.text = "mutated-after-record";
       parse.reset();
       for (let i = 0; i < 50; i += 1) {
-        expect(readSteerLog(storage)).toHaveLength(1);
+        const read = readSteerLog(storage);
+        expect(read).toHaveLength(1);
+        expect(read[0]!.text).toBe("focus");
+        // Mutating returned record from readSteerLog must not corrupt cached entries.
+        read[0]!.text = "mutated-after-read";
       }
       expect(parse.calls).toBe(0);
     } finally {
