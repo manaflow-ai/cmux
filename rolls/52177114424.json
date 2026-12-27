@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52177114424",
+  "recorded_at": "2026-12-27T22:06:22Z",
+  "reason": "cmux-tui 23fe7693e0c2 changes the image's cmux-tui (pinned 651be73d2a04)",
+  "dry_run": false,
+  "cmux_tui": "23fe7693e0c20e554f179203987285de8aea28ea",
+  "fixes": [
+    {
+      "sha": "2fd038e915ee65e6e8117f217e490bb70407a1fd",
+      "mergedAt": "2026-12-27T21:23:16Z",
+      "subject": "perf(bundle): zstd-pack cold shell integration, browser-host guide/clipboard, and Linux sandbox embeds (-176 KiB macOS / -255 KiB Linux) (#90208)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T22:06:22Z",
+    "snapshot_id": "sh-37cf3a30e88143c18b95877e636ac81c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52177114424): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "15ff92a8dbd9b70852332cbcee1c1d1037bb77b6",
+    "image": "cloud-native-auto-23fe7693-52177114424-1",
+    "revision": "ci-52177114424-1",
+    "at": "2026-12-27T22:06:22Z"
+  },
+  "rolled_back": false
+}
