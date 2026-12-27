@@ -714,21 +714,18 @@ const SYSTEM_MESSAGE_PREAMBLE_SENTENCE: &str =
 const SYSTEM_MESSAGE_OPEN_TAG: &str = "<SYSTEM_MESSAGE>";
 
 fn parse_fence_marker(line: &str) -> Option<(u8, usize, &str)> {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && i < 3 && bytes[i] == b' ' {
-        i += 1;
-    }
-    let ch = *bytes.get(i)?;
+    let trimmed = line
+        .strip_prefix("   ")
+        .or_else(|| line.strip_prefix("  "))
+        .or_else(|| line.strip_prefix(' '))
+        .unwrap_or(line);
+    let ch = *trimmed.as_bytes().first()?;
     if ch != b'`' && ch != b'~' {
         return None;
     }
-    let mut j = i;
-    while j < bytes.len() && bytes[j] == ch {
-        j += 1;
-    }
-    let len = j - i;
-    (len >= 3).then(|| (ch, len, &line[j..]))
+    let len = trimmed.bytes().take_while(|&b| b == ch).count();
+    let rest = trimmed.get(len..)?;
+    (len >= 3).then_some((ch, len, rest))
 }
 
 fn is_antigravity_message_header(line: &str) -> bool {
@@ -749,17 +746,13 @@ pub(crate) fn strip_leaked_system_message(raw: &str) -> &str {
     }
     let mut lines: Vec<Line<'_>> = Vec::new();
     let mut fence: Option<(u8, usize)> = None;
-    let mut start = 0;
-    let bytes = raw.as_bytes();
-    loop {
-        let nl = bytes[start..].iter().position(|&b| b == b'\n').map(|off| start + off);
-        let raw_end = nl.unwrap_or(raw.len());
-        let content_end =
-            if raw_end > start && bytes[raw_end - 1] == b'\r' { raw_end - 1 } else { raw_end };
-        let line = &raw[start..content_end];
+    let mut offset: usize = 0;
+    for raw_line in raw.split('\n') {
+        let text = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let content_end = offset.saturating_add(text.len());
         let was_in_fence = fence.is_some();
         let mut is_fence_line = false;
-        if let Some((ch, len, rest)) = parse_fence_marker(line) {
+        if let Some((ch, len, rest)) = parse_fence_marker(text) {
             match fence {
                 None if ch == b'~' || !rest.contains('`') => {
                     fence = Some((ch, len));
@@ -774,11 +767,8 @@ pub(crate) fn strip_leaked_system_message(raw: &str) -> &str {
                 _ => {}
             }
         }
-        lines.push(Line { text: line, content_end, in_fence: was_in_fence || is_fence_line });
-        match nl {
-            Some(pos) => start = pos + 1,
-            None => break,
-        }
+        lines.push(Line { text, content_end, in_fence: was_in_fence || is_fence_line });
+        offset = offset.saturating_add(raw_line.len()).saturating_add(1);
     }
 
     for (i, entry) in lines.iter().enumerate() {
@@ -787,22 +777,30 @@ pub(crate) fn strip_leaked_system_message(raw: &str) -> &str {
         }
         let line = entry.text;
         let is_full_preamble = line.starts_with(SYSTEM_MESSAGE_PREAMBLE_SENTENCE);
-        let is_truncated_preamble = i + 1 == lines.len()
+        let is_truncated_preamble = i.saturating_add(1) == lines.len()
             && line.starts_with(SYSTEM_MESSAGE_PREAMBLE_ANCHOR)
             && SYSTEM_MESSAGE_PREAMBLE.starts_with(line);
         let is_bare_envelope = line == SYSTEM_MESSAGE_OPEN_TAG
             && lines
-                .get(i + 1)
+                .get(i.saturating_add(1))
                 .is_some_and(|next| !next.in_fence && is_antigravity_message_header(next.text));
         if is_full_preamble || is_truncated_preamble || is_bare_envelope {
             let mut cut_line = i;
-            if cut_line > 0 && !lines[cut_line - 1].in_fence && lines[cut_line - 1].text == "user" {
-                cut_line -= 1;
+            if let Some(prev) = cut_line.checked_sub(1).and_then(|idx| lines.get(idx))
+                && !prev.in_fence
+                && prev.text == "user"
+            {
+                cut_line = cut_line.saturating_sub(1);
             }
-            while cut_line > 0 && lines[cut_line - 1].text.trim().is_empty() {
-                cut_line -= 1;
+            while let Some(prev) = cut_line.checked_sub(1).and_then(|idx| lines.get(idx))
+                && prev.text.trim().is_empty()
+            {
+                cut_line = cut_line.saturating_sub(1);
             }
-            return if cut_line == 0 { "" } else { &raw[..lines[cut_line - 1].content_end] };
+            return match cut_line.checked_sub(1).and_then(|idx| lines.get(idx)) {
+                None => "",
+                Some(prev) => raw.get(..prev.content_end).unwrap_or(raw),
+            };
         }
     }
     raw
