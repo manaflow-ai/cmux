@@ -125,7 +125,7 @@ fn an_unstarted_turn_counts_as_its_agent_never_running() {
 
 #[test]
 fn gateway_unreachable_429_is_harness_unavailable_not_capacity() {
-    let unreachable = "API Error: Request rejected (429) · sr2 gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)";
+    let unreachable = "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)";
     let turn = json!({"status": "failed", "errorText": unreachable});
     assert_eq!(classify(&turn, unreachable), Some(StuckReason::HarnessUnavailable));
 

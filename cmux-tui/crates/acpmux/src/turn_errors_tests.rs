@@ -415,8 +415,8 @@ fn missing_agent_session_matches_only_acp_session_not_found_errors() {
 #[test]
 fn gateway_unreachable_and_refused_429_are_transport_outages_not_rate_limits() {
     for m in [
-        "API Error: Request rejected (429) · sr2 gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)",
-        "API Error: Request rejected (429) · sr2 gateway unreachable from this machine; retrying (i/o timeout)",
+        "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)",
+        "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (i/o timeout)",
         "API Error: Request rejected (429) · connect: connection refused",
         "HTTP 429 ECONNREFUSED",
     ] {

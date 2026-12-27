@@ -108,7 +108,7 @@ async fn a_gateway_5xx_outlasts_the_configured_attempts_and_completes() {
 
 #[tokio::test]
 async fn a_429_gateway_unreachable_outage_waits_as_transport_without_rate_hold_parking() {
-    const UNREACHABLE_429: &str = "API Error: Request rejected (429) · sr2 gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)";
+    const UNREACHABLE_429: &str = "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)";
     let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
     hub.config.write().await.auto_resume_delays_ms = Some(vec![20, 20]);
     let id = new_session(&mut c, "gateway-unreachable-429").await;
