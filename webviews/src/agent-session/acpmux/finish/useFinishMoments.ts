@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../../ui/visibleInterval";
 // The App's one reader of finish moments (finishMoments.ts): it compares each render's turn state and
 // the header's pull request with the last, and starts a moment and its sound on a transition. It
 // runs per render of the App, which already draws for these values; a streamed token changes none
@@ -47,7 +48,7 @@ export function newestTurnSummary(
   return undefined;
 }
 
-const shown = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+const shown = () => typeof document === "undefined" || !isPageHidden();
 
 export function useFinishMoments({
   session,
