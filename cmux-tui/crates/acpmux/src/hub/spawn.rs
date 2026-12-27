@@ -8,8 +8,7 @@ mod legacy_harness_state;
 
 use crate::config::check_preset_args;
 
-mod profile;
-pub(super) use profile::ReadProfileCache;
+pub(super) mod profile;
 mod requirements;
 pub(super) use requirements::{
     claude_route_unavailable, launch_requires_claude_machine_login, launch_requires_claude_team,
@@ -303,13 +302,7 @@ impl Hub {
             if credential.is_none() && !requires_claude_team && !requires_claude_login {
                 // A start with no delivered login (a restart's sleeping chat lost its memory-only
                 // one): the line the carrier chaos probe reads to tell that start apart.
-                // Read-only profile projections (`read_profile_for` / `launch_env`) are not
-                // agent launches; logging them at INFO flooded daemon.log during subagent polling.
-                if preparing_launch {
-                    tracing::info!(session = %meta.id, "agent launches with no delivered credential: it keeps this machine's route");
-                } else {
-                    tracing::debug!(session = %meta.id, "profile read with no delivered credential: it keeps this machine's route");
-                }
+                profile::log_no_delivered_credential(&meta.id, preparing_launch);
             }
             false
         };
@@ -1009,7 +1002,3 @@ mod codex_signed_out_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "spawn_route_tests.rs"]
 mod route_tests;
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "spawn_profile_cache_tests.rs"]
-mod profile_cache_tests;

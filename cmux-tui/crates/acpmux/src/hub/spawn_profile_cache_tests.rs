@@ -45,7 +45,7 @@ async fn read_profile_for_launch_env_and_antigravity_homes_hit_cache() {
     let defaults = BTreeMap::new();
 
     let first = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
-    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 1);
+    assert_eq!(hub.read_profile_cache.builds(), 1);
 
     // Repeated calls via read_profile_for, launch_env, and antigravity_homes_for all reuse the
     // cached projection instead of re-running spawn_profile_read.
@@ -62,7 +62,7 @@ async fn read_profile_for_launch_env_and_antigravity_homes_hit_cache() {
         assert!(!homes.is_empty());
     }
     assert_eq!(
-        hub.read_profile_builds.load(Ordering::SeqCst),
+        hub.read_profile_cache.builds(),
         1,
         "repeated read_profile_for / launch_env / antigravity_homes_for must build once"
     );
@@ -77,13 +77,13 @@ async fn read_profile_cache_invalidates_on_session_env_route_epoch_and_forget() 
     let defaults = BTreeMap::new();
 
     let p1 = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
-    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 1);
+    assert_eq!(hub.read_profile_cache.builds(), 1);
     assert_eq!(p1.env.get("CUSTOM_KEY"), None);
 
     // 1. Session env change invalidates immediately.
     meta.session_env.insert("CUSTOM_KEY".into(), "alpha".into());
     let p2 = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
-    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 2);
+    assert_eq!(hub.read_profile_cache.builds(), 2);
     assert_eq!(p2.env.get("CUSTOM_KEY").map(String::as_str), Some("alpha"));
 
     // 2. Route binding change invalidates immediately via routes::epoch() / StateStamp.
@@ -96,19 +96,19 @@ async fn read_profile_cache_invalidates_on_session_env_route_epoch_and_forget() 
     routes::add(routes_dir.as_deref(), "ag-route-1", &route, false).unwrap();
     routes::set_binding(&state_dir, &format!("chat:{}", meta.id), Some("ag-route-1")).unwrap();
     let p3 = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
-    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 3);
+    assert_eq!(hub.read_profile_cache.builds(), 3);
     assert_eq!(p3.env.get(crate::routes::NAME_KEY).map(String::as_str), Some("ag-route-1"));
 
     // 3. Explicit Hub epoch bump (catalog reload / settings watch) invalidates immediately.
     hub.bump_read_profile_epoch();
     let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
-    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 4);
+    assert_eq!(hub.read_profile_cache.builds(), 4);
 
     // 4. Forgetting the session drops its cache entry (close / eviction path).
     hub.forget_read_profile(&meta.id);
-    assert_eq!(hub.read_profile_cache.lock().unwrap().len(), 0);
+    assert_eq!(hub.read_profile_cache.len(), 0);
     let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
-    assert_eq!(hub.read_profile_builds.load(Ordering::SeqCst), 5);
+    assert_eq!(hub.read_profile_cache.builds(), 5);
 }
 
 #[tokio::test]
@@ -118,13 +118,13 @@ async fn read_profile_cache_stays_bounded_to_max_entries() {
     let base = make_session(&hub, root.path(), "ag-bound").await.meta();
     let defaults = BTreeMap::new();
 
-    for i in 0..(super::profile::MAX_READ_PROFILE_ENTRIES + 25) {
+    for i in 0..(super::MAX_READ_PROFILE_ENTRIES + 25) {
         let mut meta = base.clone();
         meta.id = format!("bounded-session-{i}");
         let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
     }
-    let len = hub.read_profile_cache.lock().unwrap().len();
-    assert_eq!(len, super::profile::MAX_READ_PROFILE_ENTRIES);
+    let len = hub.read_profile_cache.len();
+    assert_eq!(len, super::MAX_READ_PROFILE_ENTRIES);
 }
 
 #[derive(Clone, Default)]
