@@ -73,52 +73,145 @@ public struct BatchRename: Sendable, Equatable {
     /// The new name of each of `names`, in order (the order sets Index and Counter).
     /// `taken` is every name in the folder; names in `names` count as free.
     public func plan(_ names: [String], taken: Set<String>) -> [Item] {
+        guard !names.isEmpty else { return [] }
         let namer = FileNamer()
-        let leaving = Set(names)
+        let scanner = FilePathFastScanner()
+        var leaving: Set<String>?
         var seen: Set<String> = []
-        return names.enumerated().map { offset, name in
-            let to = newName(for: name, offset: offset)
+        seen.reserveCapacity(names.count)
+        var result: [Item] = []
+        result.reserveCapacity(names.count)
+        let cachedDateMark: String? = if case .format(_, .date, _, _) = rule { dateText() } else { nil }
+        for (offset, name) in names.enumerated() {
+            let to = newName(for: name, offset: offset, scanner: scanner, cachedDateMark: cachedDateMark)
             let problem: Problem?
             if !namer.isValid(to) {
                 problem = .invalid
             } else if seen.contains(to) {
                 problem = .duplicate
-            } else if to != name, taken.contains(to), !leaving.contains(to) {
-                problem = .exists
+            } else if to != name, taken.contains(to) {
+                let leavingSet: Set<String>
+                if let existing = leaving {
+                    leavingSet = existing
+                } else {
+                    let built = Set(names)
+                    leaving = built
+                    leavingSet = built
+                }
+                problem = leavingSet.contains(to) ? nil : .exists
             } else {
                 problem = nil
             }
             seen.insert(to)
-            return Item(from: name, to: to, problem: problem)
+            result.append(Item(from: name, to: to, problem: problem))
         }
+        return result
     }
 
-    private func newName(for name: String, offset: Int) -> String {
-        let ns = name as NSString
-        let ext = ns.pathExtension
-        let stem = ext.isEmpty ? name : ns.deletingPathExtension
+    private func newName(for name: String, offset: Int, scanner: FilePathFastScanner, cachedDateMark: String?) -> String {
+        let (stem, ext) = scanner.splitStemAndExtension(of: name)
         let suffix = ext.isEmpty ? "" : "." + ext
         switch rule {
         case .replace(let find, let with, let caseSensitive):
             guard !find.isEmpty else { return name }
-            let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
-            return stem.replacingOccurrences(of: find, with: with, options: options) + suffix
+            if caseSensitive {
+                if !stem.contains(find) { return ext.isEmpty ? stem : (stem.utf8.contains(0x2F) ? stem + suffix : name) }
+                return stem.replacingOccurrences(of: find, with: with) + suffix
+            }
+            if let replaced = Self.replaceASCIICaseInsensitive(in: stem, find: find, with: with, scanner: scanner) {
+                if replaced == stem { return ext.isEmpty ? stem : (stem.utf8.contains(0x2F) ? stem + suffix : name) }
+                return replaced + suffix
+            }
+            return stem.replacingOccurrences(of: find, with: with, options: [.caseInsensitive]) + suffix
         case .add(let text, let position):
             return (position == .beforeName ? text + stem : stem + text) + suffix
         case .format(let base, let style, let position, let start):
             let mark: String
             switch style {
             case .index: mark = String(start + offset)
-            case .counter: mark = String(format: "%05d", start + offset)
-            case .date: mark = dateText()
+            case .counter: mark = Self.formatCounter(start + offset)
+            case .date: mark = cachedDateMark ?? dateText()
             }
             return (position == .beforeName ? "\(mark) \(base)" : "\(base) \(mark)") + suffix
         }
     }
 
+    private static func formatCounter(_ value: Int) -> String {
+        guard value >= 0 else { return String(format: "%05d", value) }
+        if value >= 100_000 { return String(value) }
+        return String(unsafeUninitializedCapacity: 5) { buf in
+            var n = value
+            for i in stride(from: 4, through: 0, by: -1) {
+                buf[i] = UInt8(48 &+ (n % 10))
+                n /= 10
+            }
+            return 5
+        }
+    }
+
+    private static func replaceASCIICaseInsensitive(in stem: String, find: String, with replacement: String,
+                                                    scanner: FilePathFastScanner) -> String? {
+        guard scanner.isASCII(stem), scanner.isASCII(find) else { return nil }
+        return stem.utf8.withContiguousStorageIfAvailable { hay -> String? in
+            find.utf8.withContiguousStorageIfAvailable { pin -> String? in
+                let n = pin.count
+                let h = hay.count
+                guard n <= h, let hayBase = hay.baseAddress, let pinBase = pin.baseAddress else { return stem }
+                let firstB = pinBase[0]
+                let firstLower = (firstB >= 0x41 && firstB <= 0x5A) ? (firstB | 0x20) : firstB
+                let firstMask: UInt8 = (firstLower >= 0x61 && firstLower <= 0x7A) ? 0x20 : 0x00
+                var out: [UInt8] = []
+                var copiedUpTo = 0
+                var i = 0
+                let limit = h &- n
+                while i <= limit {
+                    if (hayBase[i] | firstMask) == firstLower {
+                        var matched = true
+                        var k = 1
+                        while k < n {
+                            let hb = hayBase[i &+ k]
+                            let pb = pinBase[k]
+                            let hl = (hb >= 0x41 && hb <= 0x5A) ? (hb | 0x20) : hb
+                            let pl = (pb >= 0x41 && pb <= 0x5A) ? (pb | 0x20) : pb
+                            if hl != pl {
+                                matched = false
+                                break
+                            }
+                            k &+= 1
+                        }
+                        if matched {
+                            if out.isEmpty { out.reserveCapacity(h) }
+                            if i > copiedUpTo {
+                                out.append(contentsOf: UnsafeBufferPointer(rebasing: hay[copiedUpTo..<i]))
+                            }
+                            out.append(contentsOf: replacement.utf8)
+                            i &+= n
+                            copiedUpTo = i
+                            continue
+                        }
+                    }
+                    i &+= 1
+                }
+                if copiedUpTo == 0 { return stem }
+                if copiedUpTo < h {
+                    out.append(contentsOf: UnsafeBufferPointer(rebasing: hay[copiedUpTo..<h]))
+                }
+                return String(decoding: out, as: UTF8.self)
+            } ?? nil
+        } ?? nil
+    }
+
     private func dateText() -> String {
         let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
-        let two = { (value: Int?) in String(format: "%02d", value ?? 0) }
+        let two = { (value: Int?) -> String in
+            let v = value ?? 0
+            guard v >= 0 && v < 100 else { return String(format: "%02d", v) }
+            return String(unsafeUninitializedCapacity: 2) { buf in
+                buf[0] = UInt8(48 &+ (v / 10))
+                buf[1] = UInt8(48 &+ (v % 10))
+                return 2
+            }
+        }
         return "\(parts.year ?? 0)-\(two(parts.month))-\(two(parts.day)) at \(two(parts.hour)).\(two(parts.minute)).\(two(parts.second))"
     }
 }
