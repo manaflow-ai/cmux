@@ -230,7 +230,9 @@ pub(crate) fn files_of(cwd: &std::path::Path) -> Files {
     // It is asked before the person has answered for the folder, and a setting of the person can
     // name a program in it.
     let git = |args: &[&str]| {
-        let read = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+        // It writes no index, so it starts no hook that settings name (git 2.54 and later) either.
+        let read =
+            ["--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
         super::wip_ref::git(cwd, None, &[&read[..], args].concat())
     };
     if git(&["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {

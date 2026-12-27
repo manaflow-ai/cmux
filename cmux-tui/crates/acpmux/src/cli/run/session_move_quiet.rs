@@ -86,11 +86,11 @@ pub(super) fn shown(text: &str) -> String {
 
 /// What of the person's settings [`guarded`] has to know.
 const LISTED: [&str; 4] =
-    ["config", "--null", "--get-regexp", r"^filter\..*\.(smudge|process|clean)$"];
+    ["config", "--null", "--get-regexp", r"^(filter\..*\.(smudge|process|clean)|hook\..*\..*)$"];
 
 /// The fixed `script` that makes a checkout of a branch that another machine named, from its
 /// origin. That needs the person's settings (credentials, Git LFS): all but those that can name a
-/// program in the checkout.
+/// program in the checkout, and its hooks.
 pub(super) fn from_origin(script: &str) -> String {
     let listed = Command::new("git")
         .args(LISTED)
@@ -102,10 +102,11 @@ pub(super) fn from_origin(script: &str) -> String {
     guarded(script, &listed)
 }
 
-/// [`from_origin`] for the person's filters `listed`.
+/// [`from_origin`] for the person's filters and hooks `listed`.
 fn guarded(script: &str, listed: &[u8]) -> String {
     let mut settings = NONE.map(|(key, value)| (key.to_owned(), value.to_owned())).to_vec();
     settings.extend(filters_off(listed));
+    settings.extend(hooks_off(listed));
     format!(
         "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_PARAMETERS\n\
          acpmux_n=${{GIT_CONFIG_COUNT:-0}}\n{}{script}",
@@ -139,6 +140,18 @@ fn filters_off(listed: &[u8]) -> Vec<(String, String)> {
         }
     }
     off
+}
+
+/// The settings that turn off each hook that settings name (`hook.<name>.command`, git 2.54 and
+/// later): `core.hooksPath` does not reach those.
+fn hooks_off(listed: &[u8]) -> Vec<(String, String)> {
+    let listed = String::from_utf8_lossy(listed);
+    let names: std::collections::BTreeSet<_> = listed
+        .split('\0')
+        .filter_map(|row| row.split('\n').next()?.strip_prefix("hook.")?.rsplit_once('.'))
+        .map(|(name, _)| name)
+        .collect();
+    names.into_iter().map(|name| (format!("hook.{name}.enabled"), "false".to_owned())).collect()
 }
 
 /// Whether a word of `command` is a path that is read from where the command runs: it has a `/`
