@@ -103,9 +103,10 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// The menu interaction's own gesture recognizers, and those of them that began in this touch (`+MenuTap`).
     public internal(set) var menuRecognizers: [UIGestureRecognizer] = []
     var menuRecognizersBegan: Set<ObjectIdentifier> = []
-    /// The held row's pressed image over it until the press's frame `pressImageSerial` is presented (`+PressImage`).
+    /// The held row's pressed image over it until the next frame drawn, which shows the press (`+PressImage`).
     public internal(set) var pressImageLayer: CALayer?
-    var pressImageSerial = 0
+    /// The row whose pressed image stands in: let go before a frame showed the press, it comes down at the tick.
+    var pressImageRowID: String?
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
@@ -353,8 +354,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         refreshInterval = link.targetTimestamp - link.timestamp
         let dt = lastTick > 0 ? min(0.05, link.targetTimestamp - lastTick) : refreshInterval
         lastTick = link.targetTimestamp
-        pressImageMayGo()
         onTick?(link)
+        if pressImageLayer != nil, engine.pressedID != pressImageRowID { pressImageMayGo() }
         let moving = scrollView.isTracking || scrollView.isDecelerating
         surface.inMotion = moving || onTick != nil || surface.stats.isRecording
         let step = Self.autoscrollSeconds(dt: dt, refreshInterval: refreshInterval)
@@ -417,6 +418,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     }
 
     private func frameDrawn() {
+        pressImageMayGo()
         syncScrollView()
         accessibilityCache = nil
         refreshMenuPreviews()

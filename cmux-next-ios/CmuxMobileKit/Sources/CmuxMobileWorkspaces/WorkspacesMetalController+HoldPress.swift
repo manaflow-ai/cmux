@@ -1,5 +1,6 @@
 #if os(iOS)
 @preconcurrency import CmuxMetalList
+import CmuxMobileDesign
 import UIKit
 
 /// A row's press fill under a held finger, as the UIKit list's row button (`RowPressStyle`) shows it: on from the
@@ -70,9 +71,10 @@ extension WorkspacesMetalController {
               let row = list.engine.row(at: list.convert(point, from: list.scrollView)) else { return }
         menuHold(row.id)
         guard holdPress.rowID == row.id else { return }
-        let before = list.surface.frameSerial
+        // The pressed image goes up in a commit of its own, as a cell's highlight does; the press's frame, which waits
+        // for the GPU in its transaction, takes it down as it shows (`MetalListView.standInPressImage`).
+        list.standInPressImage(row.id, backdrop: CmuxMobileTheme.standard.colors.bg.uiColor)
         list.drawWithCommit(waitsForDrawable: false)
-        if list.surface.frameSerial > before { list.standInPressImage(row.id, frame: list.surface.frameSerial) }
     }
 
     /// The finger has stayed on a row past a tap's length (`WorkspacesMetalHoldPress.prepareDelay`): the row's images,

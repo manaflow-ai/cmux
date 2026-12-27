@@ -369,7 +369,10 @@ import UIKit
     /// the row in the press's commit until the frame with the press is presented: a drawable reaches the screen a
     /// refresh after a Core Animation change when its GPU work runs past the refresh's deadline. Same pixels as the
     /// frame; the stand-in sits under the scroll view, under the host's live views.
-    @Test func thePressedImageStandsInUntilThePressFrameIsPresented() throws {
+    /// The press shows in a commit of its own, as a cell's highlight does: the pressed image goes up over the page's
+    /// backdrop and is flushed, and the press's frame (presented with its transaction, which waits for the GPU) takes
+    /// it down in that same transaction. In p1c the image went up in the frame's own transaction and waited with it.
+    @Test func thePressedImageGoesUpInItsOwnCommitAndDownWithThePressFrame() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
         let list = try shown(controller, actions)
@@ -382,19 +385,38 @@ import UIKit
         let pressed = try #require(list.cachedRowImage(id, pressedKey), "drawn as the finger stayed")
         #expect(list.pressImageLayer == nil, "nothing shows before the press is due")
 
-        // A press frame not yet presented (the next one): the image stands in until it is.
-        list.standInPressImage(id, frame: list.surface.frameSerial + 1)
+        // Up on its own: the list's pressed row over the colour behind the list, where the row is.
+        #expect(list.standInPressImage(id, backdrop: .red))
         let stand = try #require(list.pressImageLayer)
         #expect((stand.contents as! CGImage) === pressed)
+        #expect(stand.backgroundColor == UIColor.red.cgColor)
         #expect(stand.frame == MetalListView.pixelRect(row.frame, scale: list.surface.scale))
         #expect(stand.superlayer === list.layer)
+        // The press's frame takes it down in its own turn: no frame shows both, and none shows neither.
+        let serial = list.surface.frameSerial
         controller.pressDue(at: point)
         #expect(list.engine.pressedID == id)
-        for _ in 0..<50 where list.pressImageLayer != nil { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-        #expect(list.pressImageLayer == nil, "gone once the frame with the press was presented")
+        #expect(list.surface.frameSerial > serial, "the press drew in its turn")
+        #expect(list.pressImageLayer == nil, "down with the frame that shows the press")
         #expect(stand.superlayer == nil)
         #expect(drawnPressed(list, id))
         controller.holdPress.touchesEnded([], with: UIEvent())
+    }
+
+    /// Let go before any frame showed the press: the stand-in comes down at the next tick, as the row's unpressed frame
+    /// is the one shown and is not drawn again.
+    @Test func aPressedImageLetGoBeforeItsFrameComesDownAtTheTick() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("n")
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+        let point = list.scrollView.convert(CGPoint(x: row.frame.midX, y: row.frame.midY), from: list)
+        controller.prepareDue(at: point)
+        #expect(list.standInPressImage(id, backdrop: .red))
+        #expect(list.engine.pressedID != id)
+        for _ in 0..<50 where list.pressImageLayer != nil { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        #expect(list.pressImageLayer == nil, "an unpressed row's stand-in comes down")
     }
 
     @Test func aFingerLetGoBeforeTheLiftLetsThePressGo() throws {
