@@ -1,6 +1,7 @@
 public import CmuxNextControl
 import CmuxNextDesign
 import CmuxNextSettings
+import CmuxNextCompat
 import Foundation
 
 /// `input.clicks` on the app control socket (`cmux app clicks [--limit N]`, every build, Release and Nightly too):
@@ -20,6 +21,6 @@ public struct ClickTraceControl {
     }
 
     private nonisolated static func encode(_ value: ClickTrace.Report) -> CmuxNextSettings.JSONValue {
-        (try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(value))) ?? .null
+        (try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: JSONCoders.encode(value))) ?? .null
     }
 }

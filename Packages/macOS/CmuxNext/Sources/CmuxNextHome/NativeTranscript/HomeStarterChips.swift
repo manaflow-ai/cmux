@@ -4,7 +4,7 @@ import CmuxNextDesign
 /// Quiet, wrapping prompt chips. Alternate arrangements are exercised by the native gallery.
 final class HomeStarterChips: NSView {
     enum Look: String, CaseIterable { case wrapped, stacked, plain }
-    var look: Look = .wrapped { didSet { needsLayout = true; repaint() } }
+    var look: Look = .wrapped { didSet { if look != oldValue { needsLayout = true; repaint() } } }
     private(set) var prompts: [String] = []
     private(set) var buttons: [NSButton] = []
     var onSend: (String) -> Void = { _ in }

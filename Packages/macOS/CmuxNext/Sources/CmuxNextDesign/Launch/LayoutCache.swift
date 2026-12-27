@@ -367,7 +367,7 @@ public nonisolated struct LayoutCacheFFI {
 
     /// The cache at `path`, or nil (missing, too large, another version, garbage).
     public static func read(path: String) -> LayoutCacheDocument? {
-        readJSON(path: path).flatMap { try? decoder().decode(LayoutCacheDocument.self, from: Data($0.utf8)) }
+        readJSON(path: path).flatMap { try? JSONCoders.decodeSnakeCase(LayoutCacheDocument.self, from: Data($0.utf8)) }
     }
 
     /// The cache at `path` as Rust's JSON, or nil (`read`).
