@@ -206,7 +206,7 @@ fn ttl(key: &str) -> u64 {
     let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
     });
-    TTL_MS + hash % TTL_MS
+    TTL_MS.saturating_add(hash % TTL_MS)
 }
 
 fn size_key(root: &Path, parts: &[PathBuf]) -> String {
@@ -239,15 +239,15 @@ pub(crate) fn sizes(
         })
     });
     if let Some(sizes) = reused {
-        count(|c| c.sizes_reused += 1);
+        count(|c| c.sizes_reused = c.sizes_reused.saturating_add(1));
         return sizes;
     }
     let before = stats();
     let sizes = walk();
     let spent = stats().saturating_sub(before);
     count(|c| {
-        c.sizes_walked += 1;
-        c.bytes += sizes.total;
+        c.sizes_walked = c.sizes_walked.saturating_add(1);
+        c.bytes = c.bytes.saturating_add(sizes.total);
     });
     with(|open| {
         let Some(open) = open.as_mut() else { return };
@@ -292,13 +292,13 @@ pub(crate) fn activity(
         Some(entry.newest)
     });
     if let Some(newest) = reused {
-        count(|c| c.activity_reused += 1);
+        count(|c| c.activity_reused = c.activity_reused.saturating_add(1));
         return newest;
     }
     let (newest, spent) = walk();
     count(|c| {
-        c.activity_walked += 1;
-        c.activity_stats += spent;
+        c.activity_walked = c.activity_walked.saturating_add(1);
+        c.activity_stats = c.activity_stats.saturating_add(spent);
     });
     with(|open| {
         let Some(open) = open.as_mut() else { return };
@@ -323,7 +323,7 @@ pub(crate) fn facts(path: &Path, now: u64, sig: impl FnOnce(&Facts) -> Signature
             entry.seen = now;
         }
     });
-    count(|c| c.facts_reused += 1);
+    count(|c| c.facts_reused = c.facts_reused.saturating_add(1));
     Some(cached.facts)
 }
 
@@ -334,7 +334,7 @@ pub(crate) fn is_open() -> bool {
 
 /// Keeps facts just read at `path` under `sig`.
 pub(crate) fn keep_facts(path: &Path, now: u64, sig: Signature, facts: &Facts) {
-    count(|c| c.facts_read += 1);
+    count(|c| c.facts_read = c.facts_read.saturating_add(1));
     with(|open| {
         if let Some(open) = open.as_mut() {
             open.memo.facts.insert(

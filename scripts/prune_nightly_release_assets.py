@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
+from dataclasses import dataclass
+from functools import lru_cache
+import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
-from collections import defaultdict
-from dataclasses import dataclass
-import re
+import threading
 import time
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 
 
@@ -23,14 +27,22 @@ DEFAULT_NAME_PREFIX = "cmux-nightly-macos-"
 # only together with that build's app assets, never on its own and never by
 # age. Channel-independent like the daemon assets: other channels have none.
 SOURCE_ARCHIVE_PATTERN = re.compile(r"^cmux-next-source-(?P<build>\d+)\.tar\.gz$")
+_DEFAULT_URLOPEN = urllib.request.urlopen
+_PROXY_ENV_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+_HTTP_LOCAL = threading.local()
 
 
 def is_source_archive(name: str) -> bool:
+    if not (name.startswith("cmux-next-source-") and name.endswith(".tar.gz")):
+        return False
+    mid = name[17:-7]
+    if mid and mid.isascii() and mid.isdigit():
+        return True
     return SOURCE_ARCHIVE_PATTERN.match(name) is not None
 
 
-def immutable_asset_patterns(name_prefix: str) -> list[re.Pattern[str]]:
-    """Immutable asset names of one channel, e.g. cmux-nightly-macos- or cmux-rc-macos-."""
+@lru_cache(maxsize=16)
+def _immutable_asset_patterns_tuple(name_prefix: str) -> tuple[re.Pattern[str], ...]:
     prefix = re.escape(name_prefix)
     patterns = [
         re.compile(rf"^{prefix}(?P<build>\d+)\.dmg$"),
@@ -51,7 +63,35 @@ def immutable_asset_patterns(name_prefix: str) -> list[re.Pattern[str]]:
     if name_prefix == DEFAULT_NAME_PREFIX:
         # Pre-variant nightly naming that still exists on the nightly release.
         patterns.append(re.compile(r"^cmux-nightly-universal-macos-(?P<build>\d+)\.dmg$"))
-    return patterns
+    return tuple(patterns)
+
+
+def immutable_asset_patterns(name_prefix: str) -> list[re.Pattern[str]]:
+    """Immutable asset names of one channel, e.g. cmux-nightly-macos- or cmux-rc-macos-."""
+    return list(_immutable_asset_patterns_tuple(name_prefix))
+
+
+@lru_cache(maxsize=32)
+def _combined_build_regex(pattern_keys: tuple[tuple[str, int], ...]) -> re.Pattern[str] | None:
+    if not pattern_keys:
+        return None
+    base_flags = pattern_keys[0][1]
+    parts: list[str] = []
+    for pat_str, flags in pattern_keys:
+        if flags != base_flags or "(?P<build>" not in pat_str:
+            return None
+        parts.append(pat_str.replace("(?P<build>", "(", 1))
+    try:
+        return re.compile("|".join(parts), base_flags)
+    except re.error:
+        return None
+
+
+def _resolve_combined_regex(patterns: list[re.Pattern[str]]) -> re.Pattern[str] | None:
+    keys = tuple((p.pattern, p.flags) for p in patterns)
+    if all(p.groups == 1 and "build" in p.groupindex for p in patterns):
+        return _combined_build_regex(keys)
+    return None
 
 
 IMMUTABLE_ASSET_PATTERNS = immutable_asset_patterns(DEFAULT_NAME_PREFIX)
@@ -172,24 +212,118 @@ def github_api_json(method: str, path: str) -> dict:
     return _github_api_json(method, path, token)
 
 
+def _get_keepalive_conn(scheme: str, host: str, port: int | None) -> tuple[http.client.HTTPConnection, bool]:
+    key = (scheme, host, port)
+    cached_key = getattr(_HTTP_LOCAL, "key", None)
+    conn = getattr(_HTTP_LOCAL, "conn", None)
+    if conn is not None and cached_key == key:
+        return conn, True
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+    if scheme == "https":
+        conn = http.client.HTTPSConnection(host, port=port, timeout=30)
+    else:
+        conn = http.client.HTTPConnection(host, port=port, timeout=30)
+    _HTTP_LOCAL.key = key
+    _HTTP_LOCAL.conn = conn
+    return conn, False
+
+
+def _reset_keepalive_conn() -> None:
+    conn = getattr(_HTTP_LOCAL, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except OSError:
+            pass
+    _HTTP_LOCAL.conn = None
+    _HTTP_LOCAL.key = None
+
+
+def _keepalive_request(
+    method: str,
+    url: str,
+    headers: dict[str, str],
+) -> tuple[int, str, str | None] | None:
+    """Issue an HTTP/1.1 keep-alive request; returns (status, body, retry_after) or None to fall back."""
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    req_path = parsed.path or "/"
+    if parsed.query:
+        req_path = f"{req_path}?{parsed.query}"
+    req_headers = {**headers, "Connection": "keep-alive"}
+    for retry_stale in (True, False):
+        conn, reused = _get_keepalive_conn(parsed.scheme, parsed.hostname, parsed.port)
+        try:
+            conn.request(method, req_path, headers=req_headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            status = resp.status
+            retry_after = resp.getheader("Retry-After")
+            if resp.will_close:
+                _reset_keepalive_conn()
+            if status in (301, 302, 303, 307, 308):
+                return None
+            return status, raw.decode("utf-8", errors="replace"), retry_after
+        except (
+            http.client.RemoteDisconnected,
+            http.client.BadStatusLine,
+            http.client.CannotSendRequest,
+            http.client.ResponseNotReady,
+            BrokenPipeError,
+            ConnectionResetError,
+        ):
+            _reset_keepalive_conn()
+            if reused and retry_stale:
+                continue
+            raise
+        except (OSError, http.client.HTTPException):
+            _reset_keepalive_conn()
+            raise
+    return None
+
+
 def _github_api_json(method: str, path: str, token: str | None, *, attempts: int | None = None) -> dict:
     if token:
-        request = urllib.request.Request(
-            github_api_url(path),
-            method=method,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {token}",
-                "User-Agent": "cmux-nightly-prune",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
+        url = github_api_url(path)
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "cmux-nightly-prune",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        use_keepalive = (
+            urllib.request.urlopen is _DEFAULT_URLOPEN
+            and not any(os.environ.get(var) for var in _PROXY_ENV_VARS)
         )
+        request = None if use_keepalive else urllib.request.Request(url, method=method, headers=headers)
         attempts = attempts or max(int(_retry_setting(
             "CMUX_NIGHTLY_GITHUB_API_MAX_ATTEMPTS", 4, integer=True
         )), 1)
         base_delay = _retry_setting("CMUX_NIGHTLY_GITHUB_API_RETRY_DELAY_SECONDS", 2.0)
         for attempt in range(attempts):
             try:
+                if use_keepalive:
+                    ka = _keepalive_request(method, url, headers)
+                    if ka is not None:
+                        status, body, retry_after = ka
+                        if 200 <= status < 300:
+                            if not body:
+                                return {}
+                            return json.loads(body)
+                        if not _retryable_api_error(status, body) or attempt + 1 == attempts:
+                            raise GitHubAPIError(status, body)
+                        try:
+                            delay = max(float(retry_after), 0.0) if retry_after else base_delay * (2 ** attempt)
+                        except ValueError:
+                            delay = base_delay * (2 ** attempt)
+                        time.sleep(min(delay, 30.0))
+                        continue
+                    request = urllib.request.Request(url, method=method, headers=headers)
                 # A stalled connection would otherwise block until the job ceiling.
                 with urllib.request.urlopen(request, timeout=30) as response:
                     body = response.read().decode("utf-8")
@@ -206,7 +340,7 @@ def _github_api_json(method: str, path: str, token: str | None, *, attempts: int
                     delay = max(float(retry_after), 0.0) if retry_after else base_delay * (2 ** attempt)
                 except ValueError:
                     delay = base_delay * (2 ** attempt)
-            except (OSError, urllib.error.URLError) as exc:
+            except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
                 if attempt + 1 == attempts:
                     raise GitHubAPIError(0, str(exc)) from exc
                 delay = base_delay * (2 ** attempt)
@@ -237,6 +371,12 @@ def load_release(repo: str, release_tag: str) -> dict | None:
 
 
 def extract_build(name: str, patterns: list[re.Pattern[str]] = IMMUTABLE_ASSET_PATTERNS) -> int | None:
+    combined = _resolve_combined_regex(patterns)
+    if combined is not None:
+        match = combined.match(name)
+        if match is None:
+            return None
+        return int(match.group(match.lastindex))
     for pattern in patterns:
         match = pattern.match(name)
         if match:
@@ -249,15 +389,34 @@ def collect_immutable_assets(
 ) -> tuple[list[ReleaseAsset], int]:
     immutable_assets: list[ReleaseAsset] = []
     ignored_assets = 0
+    combined = _resolve_combined_regex(patterns)
+    if combined is not None:
+        match_fn = combined.match
+        for asset in release.get("assets", []):
+            name = asset["name"]
+            match = match_fn(name)
+            if match is None:
+                ignored_assets += 1
+                continue
+            immutable_assets.append(
+                ReleaseAsset(
+                    asset_id=asset["id"],
+                    name=name,
+                    build=int(match.group(match.lastindex)),
+                )
+            )
+        return immutable_assets, ignored_assets
+
     for asset in release.get("assets", []):
-        build = extract_build(asset["name"], patterns)
+        name = asset["name"]
+        build = extract_build(name, patterns)
         if build is None:
             ignored_assets += 1
             continue
         immutable_assets.append(
             ReleaseAsset(
                 asset_id=asset["id"],
-                name=asset["name"],
+                name=name,
                 build=build,
             )
         )
@@ -275,19 +434,21 @@ def check_source_archive_retention(
 ) -> None:
     """Refuse a plan that deletes a source archive while an app asset that
     names it (any other asset of its build) stays on the release."""
+    deleted_archives = [asset for asset in to_delete if is_source_archive(asset.name)]
+    if not deleted_archives:
+        return
     deleted = {asset.asset_id for asset in to_delete}
-    for archive in to_delete:
-        if not is_source_archive(archive.name):
-            continue
-        kept = sorted(
-            asset.name
-            for asset in assets
-            if asset.build == archive.build and asset.asset_id not in deleted
-        )
+    archive_builds = {archive.build for archive in deleted_archives}
+    kept_by_build: dict[int, list[str]] = defaultdict(list)
+    for asset in assets:
+        if asset.build in archive_builds and asset.asset_id not in deleted:
+            kept_by_build[asset.build].append(asset.name)
+    for archive in deleted_archives:
+        kept = kept_by_build.get(archive.build)
         if kept:
             raise RuntimeError(
                 f"refusing to delete {archive.name}: build {archive.build} still has "
-                f"{', '.join(kept)}, whose source offer names it"
+                f"{', '.join(sorted(kept))}, whose source offer names it"
             )
 
 
