@@ -106,7 +106,9 @@ private final class TabRecorder { var urls: [URL] = [] }
         #expect(tabs.urls.count == 1 && harness.flow.lastFailure == nil)
         // Sign In again after every window closed: the waiting page cannot show again.
         window = false
-        #expect(await harness.flow.beginSignIn(openingWith: open).value == false)
+        _ = harness.flow.beginSignIn(openingWith: open)
+        for _ in 0..<200 where harness.flow.isSigningIn { await Task.yield() } // bounded: a parked attempt would wait minutes
+        #expect(!harness.flow.isSigningIn, "the sign-in waits for a page nobody sees")
         #expect(harness.flow.lastFailure == .browserSignInFailed("browser_open_failed"))
 
         window = true
