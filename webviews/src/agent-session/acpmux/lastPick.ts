@@ -176,9 +176,16 @@ export function useLastModelLookup(): (harness: string, folder?: string) => stri
   );
 }
 
+const EMPTY_STORED: Stored = {};
+let cachedRead: { raw: string | null; stored: Stored } | undefined;
+
 function write(stored: Stored): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(stored));
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const raw = JSON.stringify(stored);
+    storage.setItem(STORAGE_KEY, raw);
+    cachedRead = { raw, stored };
   } catch {
     // Storage unavailable: the next new chat starts on the harness's own default.
   }
@@ -264,22 +271,36 @@ function withLast(harnesses: Record<string, string>, pick: LastPick | undefined)
 
 function read(): Stored {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
-    if (!parsed || typeof parsed !== "object") return {};
-    const { global, folders, harnesses, picked, seq } = parsed as Stored;
-    return {
-      ...(isPick(global) ? { global } : {}),
-      harnesses: Object.fromEntries(
-        Object.entries(harnesses && typeof harnesses === "object" ? harnesses : {}).filter(
-          (entry) => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
-        ),
-      ),
-      ...(picked === true ? { picked } : {}),
-      ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}),
-      folders: Object.fromEntries(Object.entries(folders ?? {}).filter((entry) => isPick(entry[1]))),
-    };
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedRead && cachedRead.raw === raw) return cachedRead.stored;
+    if (raw === null) {
+      cachedRead = { raw: null, stored: EMPTY_STORED };
+      return EMPTY_STORED;
+    }
+    let stored: Stored = EMPTY_STORED;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const { global, folders, harnesses, picked, seq } = parsed as Stored;
+        stored = {
+          ...(isPick(global) ? { global } : {}),
+          harnesses: Object.fromEntries(
+            Object.entries(harnesses && typeof harnesses === "object" ? harnesses : {}).filter(
+              (entry) => entry[0] !== "" && typeof entry[1] === "string" && entry[1] !== "",
+            ),
+          ),
+          ...(picked === true ? { picked } : {}),
+          ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}),
+          folders: Object.fromEntries(Object.entries(folders ?? {}).filter((entry) => isPick(entry[1]))),
+        };
+      }
+    } catch {
+      stored = EMPTY_STORED;
+    }
+    cachedRead = { raw, stored };
+    return stored;
   } catch {
-    return {};
+    return EMPTY_STORED;
   }
 }
 

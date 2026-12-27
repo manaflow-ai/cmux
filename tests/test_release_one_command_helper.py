@@ -335,6 +335,21 @@ class CmuxReleaseCheckAndPublishTests(unittest.TestCase):
             self.assertIn("--ref", cmd)
             self.assertEqual(cmd[cmd.index("--ref") + 1], "main")
 
+    def test_read_bundle_build_number_mmap_and_tag_module_cache(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(cli._read_bundle_build_number(root), "1")
+            pbx = root / "cmux.xcodeproj/project.pbxproj"
+            pbx.parent.mkdir(parents=True)
+            pbx.write_bytes(b"")
+            self.assertEqual(cli._read_bundle_build_number(root), "1")
+            pbx.write_bytes(b"/* header */\n\tCURRENT_PROJECT_VERSION = 1482;\n")
+            self.assertEqual(cli._read_bundle_build_number(root), "1482")
+
+        self.assertIs(cli._load_tag_module(), cli._load_tag_module())
+
 
 if __name__ == "__main__":
     unittest.main()

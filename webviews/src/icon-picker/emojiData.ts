@@ -114,7 +114,11 @@ export function fold(text: string): string {
   const cacheable = text.length <= MAX_CACHED_FOLD_LENGTH;
   if (cacheable) {
     const hit = foldCache.get(text);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      foldCache.delete(text);
+      foldCache.set(text, hit);
+      return hit;
+    }
   }
   let result: string;
   if (isAscii(text)) {

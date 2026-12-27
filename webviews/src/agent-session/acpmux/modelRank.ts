@@ -234,7 +234,7 @@ function nameMeta(name: string): NameMeta {
     isDefault: isDefaultChoiceName(name),
     parts: undefined,
   };
-  if (metaKept.size >= KEYS_KEPT) metaKept.clear();
+  if (metaKept.size >= KEYS_KEPT) metaKept.delete(metaKept.keys().next().value!);
   metaKept.set(name, meta);
   return meta;
 }

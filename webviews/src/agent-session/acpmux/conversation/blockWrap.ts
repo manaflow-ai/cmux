@@ -115,7 +115,7 @@ export function setBlockWrap(kind: BlockKind, wrap: boolean) {
   const raw = JSON.stringify(stored);
   try {
     if (globalThis.localStorage) {
-      globalThis.localStorage.setItem(KEY, raw);
+      if (globalThis.localStorage.getItem(KEY) !== raw) globalThis.localStorage.setItem(KEY, raw);
       cachedStorage = { raw, choices: fallback };
     }
   } catch {

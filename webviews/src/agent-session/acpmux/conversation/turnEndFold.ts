@@ -23,6 +23,8 @@ import {
   MOTION_EASE_OUT,
 } from "../../../motion/scale.generated";
 import { bezierAt, cssBezier, parseBezier, type CubicBezier } from "../../../ui/cubicBezier";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { currentChatMetrics } from "../chatDisplay";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
 import { cssTimeMs, foldMs } from "./fold";
@@ -789,11 +791,7 @@ export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | un
 /// the renderer freezes, never paused mid-fold over the final reply.
 function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
   const doc = thread.ownerDocument;
-  const onVisibility = () => {
-    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
-  };
-  doc.addEventListener("visibilitychange", onVisibility);
-  return () => doc.removeEventListener("visibilitychange", onVisibility);
+  return subscribePageVisibilityWake(() => isPageHidden(doc) && settleTurnEnd(thread, fold), doc);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,
