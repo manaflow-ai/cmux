@@ -323,7 +323,7 @@ fn holder_environment(
     for (key, value) in cmux_pty::TERMINAL_IDENTITY {
         env.insert(key.into(), value.into());
     }
-    for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
+    for key in crate::shell_integration::keys_to_unset_in_child(&launch.command, &launch.env) {
         env.remove(OsStr::new(key));
     }
     env

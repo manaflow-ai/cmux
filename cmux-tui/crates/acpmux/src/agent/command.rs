@@ -392,6 +392,13 @@ fn build_harness_command(
     for k in crate::config::inherited_caller_scoped_keys() {
         cmd.env_remove(k);
     }
+    // The variables an agent is started without (`cmux_process::agent_env`). The Cloud bridge is
+    // cmux's own program, not an agent.
+    if family_name != crate::config::CLOUD_V2_PROFILE {
+        for name in crate::config::NOT_FOR_AGENTS {
+            cmd.env_remove(name);
+        }
+    }
     // The owner is a per-Chief permission marker, never the shared daemon's.
     cmd.env_remove("CMUX_CHIEF_OWNER_SOCKET").env_remove("CMUX_CHIEF_HOME");
     // Startup files changed since the last read: refresh in the background.

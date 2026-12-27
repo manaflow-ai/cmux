@@ -837,3 +837,33 @@ fn headless_gemini_and_probe_commands_suppress_browser_oauth() {
     let claude_cmd = harness_command("claude", &claude, &cwd, None, Some((id, "chat"))).unwrap();
     assert!(!explicit_env(claude_cmd.as_std()).iter().any(|(k, _)| k == "NO_BROWSER"));
 }
+
+/// These two plans run through acpmux, so an agent whose settings carry the plan's token is
+/// refused, and the refusal does not repeat it.
+#[test]
+fn a_plan_token_is_never_handed_to_an_agent() {
+    for (family, key) in [
+        ("grok", crate::agent_credentials::GROK_PLAN_TOKEN),
+        ("copilot", crate::agent_credentials::COPILOT_TOKEN),
+    ] {
+        let mut profile = crate::config::HarnessProfile {
+            kind: crate::config::HarnessKind::Acp,
+            argv: vec![family.into(), "acp".into()],
+            env: Default::default(),
+            description: None,
+            fallback: None,
+            family: Some(family.into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        };
+        let start = |profile: &crate::config::HarnessProfile| {
+            super::harness_command(family, profile, &std::env::temp_dir(), None, None)
+        };
+        assert!(start(&profile).is_ok(), "{family} does not start without {key}");
+        profile.env.insert(key.into(), "made-up".into());
+        let refused = start(&profile).err().map(|error| error.to_string());
+        assert!(refused.as_ref().is_some_and(|text| !text.contains("made-up")), "{refused:?}");
+    }
+}

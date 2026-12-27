@@ -315,7 +315,7 @@ impl Surface {
             }
         }
         cmd.terminal_identity();
-        for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
+        for key in crate::shell_integration::keys_to_unset_in_child(&argv, &launch.env) {
             cmd.env_remove(key);
         }
         let cwd = opts.cwd.clone().or_else(platform::default_terminal_cwd);

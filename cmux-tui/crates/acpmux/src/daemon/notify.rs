@@ -60,6 +60,10 @@ pub(super) async fn notify_loop(hub: Arc<Hub>) {
         for k in crate::config::inherited_caller_scoped_keys() {
             c.env_remove(k);
         }
+        // Nor cmux's own variables (`cmux_process::agent_env`).
+        for name in crate::config::NOT_FOR_AGENTS {
+            c.env_remove(name);
+        }
         crate::login_env::apply_tokio(&mut c);
         c.arg("-c")
             .arg(&cmd)
