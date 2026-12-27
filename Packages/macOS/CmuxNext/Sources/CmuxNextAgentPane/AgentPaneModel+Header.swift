@@ -49,7 +49,6 @@ public struct AgentPaneMoveTarget: Equatable, Sendable {
         if let reason { value["reason"] = reason }
         return value
     }
-
 }
 
 /// The app side of the chat header (`pane.action`, `pane.tabState`): runs a
