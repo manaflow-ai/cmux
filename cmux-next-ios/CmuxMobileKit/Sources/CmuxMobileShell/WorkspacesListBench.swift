@@ -85,6 +85,8 @@ final class WorkspacesListBench: NSObject {
         Settings(environment: environment).map { WorkspacesListBench(shell: shell, settings: $0) }
     }
 
+    private var probeGaps = false
+
     private init(shell: ShellModel, settings: Settings) {
         self.shell = shell
         self.settings = settings
@@ -103,6 +105,10 @@ final class WorkspacesListBench: NSObject {
         // The old list's counts and step timings from the start: the open's mount frame is counted too.
         if settings.renderer == "old" { OldWorkspacesBenchSurface.install() }
         mark("run start renderer=\(settings.renderer) fixtures=\(settings.fixtures.joined(separator: ",")) phases=\(settings.phases.joined(separator: ","))")
+        if ProcessInfo.processInfo.environment["CMUX_PROBE_BENCHGAP"] == "1" {
+            probeGaps = true
+            ProbeBenchGap.forward { [weak self] line in self?.mark(line) }
+        }
         startFrames()
         for (index, name) in settings.fixtures.enumerated() {
             guard let fixture = ListFixture.named(name) else {
@@ -591,6 +597,10 @@ final class WorkspacesListBench: NSObject {
             current!.intervals.append(interval)
             current!.cpu.append(cpu)
             current!.steps.append(ListApplyProbe.shared.takeFrameSteps())
+            if probeGaps, interval > 25 {
+                let steps = current!.steps.last!.sorted { $0.key < $1.key }.map { "\($0.key)=\(round2($0.value))" }.joined(separator: " ")
+                mark("LISTBENCH-GAP phase=\(current!.record.phase) i=\(current!.intervals.count - 1) interval=\(round2(interval)) cpu=\(round2(cpu)) t=\(link.timestamp) \(steps)")
+            }
             current!.refresh = (link.targetTimestamp - link.timestamp) * 1000
         }
         lastTimestamp = link.timestamp

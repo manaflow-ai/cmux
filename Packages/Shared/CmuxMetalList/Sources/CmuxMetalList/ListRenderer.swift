@@ -162,8 +162,15 @@ final class ListRenderer {
     func draw(_ job: ListRenderJob, layer: CAMetalLayer) -> Bool {
         apply(job.settings)
         if job.scale != atlas.scale { atlas.reset(scale: job.scale) }
+        let probeBuild = CACurrentMediaTime()
+        ListTimelineProbe.spent.removeAll(keepingCapacity: true)
         build(job.frame, scale: Float(job.scale), pictures: job.pictures)
         let built = CACurrentMediaTime()
+        if let log = ListTimelineProbe.log, built - probeBuild > 0.02 {
+            let parts = ListTimelineProbe.spent.sorted { $0.value.ms > $1.value.ms }
+                .map { "\($0.key)=\($0.value.n)/\(Int($0.value.ms.rounded()))ms" }.joined(separator: " ")
+            log("LISTBENCH-SLOWBUILD ms=\(Int(((built - probeBuild) * 1000).rounded())) serial=\(job.serial) quads=\(quads.count) rasterized=\(atlas.rasterized) \(parts) t=\(probeBuild)")
+        }
         inFlight.wait()
         let asked = CACurrentMediaTime()
         let next = layer.nextDrawable()

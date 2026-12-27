@@ -97,6 +97,7 @@ final class ListGlyphAtlas {
     }
 
     func reset(scale newScale: CGFloat? = nil) {
+        ListTimelineProbe.measure("atlas.reset") {}
         if let newScale { scale = newScale }
         entries.removeAll(keepingCapacity: true)
         symbols.removeAll(keepingCapacity: true)
@@ -116,7 +117,9 @@ final class ListGlyphAtlas {
     func entry(font: UInt16, glyph: UInt16, subpixel: Int, lightInk: Bool) -> Entry? {
         let key = Self.key(font: font, glyph: glyph, subpixel: subpixel, lightInk: lightInk)
         if let entry = entries[key] { return entry.width == 0 ? nil : entry }
-        let entry = rasterize(font: fonts.font(font), glyph: glyph, subpixel: subpixel, lightInk: lightInk)
+        let entry = ListTimelineProbe.measure("glyph") {
+            rasterize(font: ListTimelineProbe.measure("font") { fonts.font(font) }, glyph: glyph, subpixel: subpixel, lightInk: lightInk)
+        }
         entries[key] = entry ?? .empty
         return entry
     }
@@ -134,7 +137,7 @@ final class ListGlyphAtlas {
     func symbol(_ symbol: ListSymbol, source: (ListSymbol, CGFloat) -> CGImage?) -> Entry? {
         let key = SymbolKey(symbol: symbol, width: 0, height: 0)
         if let entry = symbols[key] { return entry.width == 0 ? nil : entry }
-        guard let image = source(symbol, scale) else {
+        guard let image = ListTimelineProbe.measure("symbol.\(symbol.name)", { source(symbol, scale) }) else {
             symbols[key] = .empty
             return nil
         }
@@ -177,7 +180,7 @@ final class ListGlyphAtlas {
         if let held = hostImages.value(for: key), let version = versions[key] {
             return ListHostImage(image: held, version: version)
         }
-        guard let image = imageProvider?(key) else { return nil }
+        guard let image = ListTimelineProbe.measure("image.provide", { imageProvider?(key) }) else { return nil }
         hostImages.insert(image, for: key, cost: image.bytesPerRow * image.height)
         let version = takeVersion()
         versions[key] = version
@@ -194,7 +197,7 @@ final class ListGlyphAtlas {
     func image(_ key: String, host: ListHostImage?) -> Entry? {
         guard let host else { return nil }
         if let held = images[key], held.version == host.version { return held.entry.width == 0 ? nil : held.entry }
-        let entry = upload(host.image, premultiply: true, maxSide: 256)
+        let entry = ListTimelineProbe.measure("image.upload") { upload(host.image, premultiply: true, maxSide: 256) }
         images[key] = (entry ?? .empty, host.version)
         return entry
     }

@@ -63,3 +63,19 @@ import os
     }
 }
 #endif
+
+#if os(iOS)
+/// PROBE (scratch, not for merge): the list's slow-build lines into the bench's own log.
+public enum ProbeBenchGap {
+    @MainActor public static func forward(_ sink: @escaping @MainActor (String) -> Void) {
+        ListTimelineProbe.log = { line in
+            guard line.hasPrefix("LISTBENCH-") else { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { sink(line) }
+            } else {
+                DispatchQueue.main.async { sink(line) }
+            }
+        }
+    }
+}
+#endif
