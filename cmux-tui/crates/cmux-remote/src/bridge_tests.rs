@@ -171,7 +171,7 @@ async fn write_coalesced_line_keeps_buffer_bounded_for_oversized_lines() -> Resu
     let mut out = Vec::new();
     let mut coalesce = Vec::new();
     let small = b"{\"event\":\"output\",\"data\":\"a\"}\n";
-    let huge = vec![bx; MUX_DOWNLOAD_COALESCE_BYTES.saturating_add(1024)];
+    let huge = vec![b'x'; MUX_DOWNLOAD_COALESCE_BYTES.saturating_add(1024)];
     write_coalesced_line(small, &mut coalesce, &mut out).await?;
     assert_eq!(coalesce, small);
     assert!(out.is_empty());

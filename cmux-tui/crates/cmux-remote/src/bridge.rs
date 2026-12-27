@@ -405,6 +405,7 @@ async fn write_coalesced_line<W: AsyncWrite + Unpin>(
     coalesce: &mut Vec<u8>,
     writer: &mut W,
 ) -> Result<(), BridgeError> {
+    use tokio::io::AsyncWriteExt;
     if slice.len() > MUX_DOWNLOAD_COALESCE_BYTES {
         if !coalesce.is_empty() {
             writer.write_all(coalesce).await?;
