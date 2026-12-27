@@ -28,9 +28,14 @@ public struct MobileHostSiteData: Encodable, Sendable, CustomStringConvertible {
         public let secure: Bool
         public let httpOnly: Bool
         public let sameSite: String?
+        /// CHIPS: the top-level site whose pages see the cookie (``BrowserCookie/partitionSite``); Rust decides whether
+        /// it goes, and never sends the phone a cookie of another site's partition as an ordinary one.
+        public let partitionSite: String?
+        public let partitionCrossSiteAncestor: Bool
 
         public init(name: String, value: String, domain: String, path: String, expiresMS: Int64?,
-                    secure: Bool, httpOnly: Bool, sameSite: String?) {
+                    secure: Bool, httpOnly: Bool, sameSite: String?,
+                    partitionSite: String? = nil, partitionCrossSiteAncestor: Bool = false) {
             self.name = name
             self.value = value
             self.domain = domain
@@ -39,11 +44,14 @@ public struct MobileHostSiteData: Encodable, Sendable, CustomStringConvertible {
             self.secure = secure
             self.httpOnly = httpOnly
             self.sameSite = sameSite
+            self.partitionSite = partitionSite
+            self.partitionCrossSiteAncestor = partitionCrossSiteAncestor
         }
 
         enum CodingKeys: String, CodingKey {
             case name, value, domain, path, secure
             case expiresMS = "expires_ms", httpOnly = "http_only", sameSite = "same_site"
+            case partitionSite = "partition_site", partitionCrossSiteAncestor = "partition_cross_site_ancestor"
         }
 
         public var description: String { "MobileHostSiteData.Cookie(<redacted>)" }
@@ -66,18 +74,27 @@ public struct MobileHostSiteData: Encodable, Sendable, CustomStringConvertible {
     public let incognito: Bool
     public let cookies: [Cookie]
     public let localStorage: [StorageArea]
+    /// The tab's `sessionStorage` (some sites keep the signed-in account or tenant of a tab there).
+    public let sessionStorage: [StorageArea]
 
-    public init(profileID: String, agentsProfile: Bool, incognito: Bool, cookies: [Cookie], localStorage: [StorageArea]) {
+    public init(profileID: String, agentsProfile: Bool, incognito: Bool, cookies: [Cookie], localStorage: [StorageArea],
+                sessionStorage: [StorageArea] = []) {
         self.profileID = profileID
         self.agentsProfile = agentsProfile
         self.incognito = incognito
         self.cookies = cookies
         self.localStorage = localStorage
+        self.sessionStorage = sessionStorage
     }
 
     enum CodingKeys: String, CodingKey {
         case profileID = "profile_id", agentsProfile = "agents_profile", incognito, cookies
-        case localStorage = "local_storage"
+        case localStorage = "local_storage", sessionStorage = "session_storage"
+    }
+
+    /// The same cookies with no page storage.
+    var cookiesOnly: MobileHostSiteData {
+        .init(profileID: profileID, agentsProfile: agentsProfile, incognito: incognito, cookies: cookies, localStorage: [])
     }
 
     public var description: String { "MobileHostSiteData(<redacted>)" }
@@ -101,8 +118,12 @@ extension MobileHostLaunch {
             let request: UInt64
             let data: MobileHostSiteData
         }
-        guard var line = try? JSONCoders.encode(Reply(request: request, data: data)),
-              line.count <= 2 * 1024 * 1024 else { return nil }
+        guard var line = try? JSONCoders.encode(Reply(request: request, data: data)) else { return nil }
+        if line.count > 2 * 1024 * 1024 {
+            // Page storage over the line's limit never costs the person the sign-in's cookies.
+            guard !data.cookies.isEmpty, !(data.localStorage.isEmpty && data.sessionStorage.isEmpty) else { return nil }
+            return siteDataLine(request: request, data: data.cookiesOnly)
+        }
         line.append(0x0a)
         return line
     }

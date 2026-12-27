@@ -2062,7 +2062,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   then `eof`: `{"v":1, "site", "url", "handed_at_ms",
   "cookies":[{"name", "value", "domain", "path", "expires_ms"?, "secure",
   "http_only", "same_site"?}], "local_storage": [{"origin",
-  "items":[[key, value]]}]}`. The phone checks the page is on the site and
+  "items":[[key, value]]}], "session_storage"?: [the same shape]}`
+  (`session_storage` since 2026-12-27; an older phone does not read it). A
+  partitioned (CHIPS) cookie goes only from the site's own partition, as an
+  ordinary cookie: another partition's has the same name, Domain and Path as
+  the real one. Storage takes what the cookies leave of the 2 MiB, smallest
+  items first; only cookies over it are `too_large`. The cookies come from the
+  profile's jar whatever the page is doing (loading, redirecting, on another
+  address or site); its storage goes only when no other document committed
+  during the read and the page is on the asked site. On Always Allow the phone
+  also opens the channel, once per site and launch, when the page goes to a
+  site this iPhone holds no cookies of (`url`: that address). The phone checks the page is on the site and
   takes the site's cookies and origins only, unexpired, each with its own
   expiry, within the same 2 MiB (`SiteDataHandOff.bounded`), and sets them,
   HttpOnly, Secure and SameSite as sent, in that Mac's own web data store
@@ -2081,7 +2091,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   (the person's switch, on or off, at start and on each change); hostd asks
   `{"type":"need_site_data","request", "surface","site","url"}` and the app
   answers `{"type":"site_data", "request","data":{"profile_id",
-  "agents_profile","incognito","cookies", "local_storage"}}` or
+  "agents_profile","incognito","cookies", "local_storage",
+  "session_storage"}}` (a cookie may carry `partition_site` and
+  `partition_cross_site_ancestor`; hostd decides by them and never sends them) or
   `{"type":"site_data_failed","request","reason"}`.
 - `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
   Mac's cmux app can read, for a paired phone. Since T45 (2026-12-06) no

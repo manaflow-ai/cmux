@@ -91,6 +91,11 @@ public final class NativeBrowserTabs {
     @ObservationIgnored public var macName: @MainActor (_ macID: String) -> String = { _ in String(localized: "the Mac") }
     /// Macs whose switch-off line this launch already said.
     @ObservationIgnored private var saidSwitchOff: Set<String> = []
+    /// The sites each Mac's sign-in was decided for this launch (brought, or not to be): a site is asked
+    /// about once, not on every navigation.
+    @ObservationIgnored private var settledSites: [String: Set<String>] = [:]
+    /// How long a page's later navigation waits for the Mac (hostd's own limit for the app is 5 s).
+    static let laterSignInLimit: Duration = .seconds(3)
     public static let siteDataCapability = "site-data-handoff-v1"
     public static let siteDataSwitchCapability = "site-data-switch-v1"
 
@@ -506,14 +511,43 @@ public final class NativeBrowserTabs {
         guard !Task.isCancelled else { return }
         settleHandOff(key)
         guard allowed, let siteData else { return }
+        settledSites[macID, default: []].insert(Self.host(url))
         guard let data = await siteData(macID, tab, url.absoluteString, trigger), !Task.isCancelled else { return }
         guard let handOff = SiteDataHandOff.decode(data)?.bounded(pageURL: url) else {
             log.info("sign-in from mac \(macID, privacy: .private(mask: .hash)): nothing usable came")
             return
         }
+        settledSites[macID, default: []].insert(handOff.site)
         await handOff.apply(to: model.webView) { !Task.isCancelled }
         log.info("sign-in from mac \(macID, privacy: .private(mask: .hash)): \(handOff.cookies.count, privacy: .public) cookies, \(handOff.localStorage.count, privacy: .public) origins set")
     }
+
+    /// The Mac's sign-in for a site the page goes to after its first load: a link to another signed-in
+    /// site, or a sign-in's hop through its provider. Only for a Mac on Always Allow ("Pages from this Mac
+    /// open signed in, without asking"); Ask and Allow cover the first page alone. A site this iPhone
+    /// already holds cookies of is the phone's own business: nothing of the Mac's replaces them here.
+    private func laterSignIn(_ model: BrowserTabModel, key: String, url: URL) -> (@MainActor () async -> Void)? {
+        guard let macID = Self.macID(ofKey: key), let siteData, Self.handsOver(url), signIns.choice(for: macID) == .always,
+              macHandsSiteData(macID), macHasSiteDataSwitch(macID) else { return nil }
+        let host = Self.host(url)
+        guard settledSites[macID]?.contains(where: { SiteDataHandOff.on(host, site: $0) }) != true else { return nil }
+        let tab = Self.tab(ofKey: key)
+        return { [weak self, weak model] in
+            guard let self, let model else { return }
+            self.settledSites[macID, default: []].insert(host)
+            let stored = await model.webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+            guard !stored.contains(where: { SiteDataHandOff.on(host, site: $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }) else { return }
+            let data = await FirstOf.value(within: Self.laterSignInLimit) { await siteData(macID, tab, url.absoluteString, .allowedOnIPhone) }
+            // The person may have changed the Mac's choice while it answered.
+            guard self.signIns.choice(for: macID) == .always,
+                  let handOff = data.flatMap(SiteDataHandOff.decode)?.bounded(pageURL: url) else { return }
+            self.settledSites[macID, default: []].insert(handOff.site)
+            await handOff.apply(to: model.webView)
+            log.info("later sign-in from mac \(macID, privacy: .private(mask: .hash)): \(handOff.cookies.count, privacy: .public) cookies set")
+        }
+    }
+
+    private static func host(_ url: URL) -> String { url.host(percentEncoded: false)?.lowercased() ?? "" }
 
     /// The page's site as the alert names it: its host without `www.`.
     static func siteLabel(_ url: URL) -> String {
@@ -530,6 +564,7 @@ public final class NativeBrowserTabs {
 
     /// A Mac's choice changed elsewhere: its pages waiting on the alert go on with it.
     private func signInChoiceChanged(macID: String, choice: MacSignInTransfer) {
+        settledSites[macID] = nil
         guard choice != .ask else { return }
         for model in models.values where model.signInPrompt?.macID == macID {
             model.finishSignInPrompt(.decided(choice))
@@ -625,6 +660,7 @@ public final class NativeBrowserTabs {
 
     private func observe(_ model: BrowserTabModel, key: String) {
         model.urlChanged = { [weak self] url in self?.remember(url, for: key) }
+        model.bringSignIn = { [weak self, weak model] url in model.flatMap { self?.laterSignIn($0, key: key, url: url) } }
         model.personNavigated = { [weak self] in self?.noteBrowsed(key) }
         model.loopbackPolicy = { [weak self] url in
             self?.loopbackPolicy(url, key: key) ?? .macOnly(detail: nil)

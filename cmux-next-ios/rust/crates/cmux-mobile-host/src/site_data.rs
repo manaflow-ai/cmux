@@ -129,6 +129,29 @@ pub struct Cookie {
     /// `lax`, `strict` or `none`, as the engine has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_site: Option<String>,
+    /// CHIPS: the top-level site whose pages see the cookie (`https://example.com`), empty when the
+    /// engine hides it. Read from the app only: [`package`] decides by it and the phone never gets it.
+    #[serde(default, skip_serializing)]
+    pub partition_site: Option<String>,
+    /// The partition is for frames below another site's frame, never the page itself.
+    #[serde(default, skip_serializing)]
+    pub partition_cross_site_ancestor: bool,
+}
+
+impl Cookie {
+    /// Whether a page of `site` at the top of a tab sees this cookie: an ordinary one, or one of
+    /// `site`'s own partition. Another partition's cookie has the same name and Domain as the real
+    /// one and would replace it on the phone.
+    fn seen_by_page_of(&self, site: &str) -> bool {
+        match &self.partition_site {
+            None => true,
+            Some(top) => !self.partition_cross_site_ancestor && web_site(top).as_deref() == Some(site),
+        }
+    }
+
+    fn same_place(&self, other: &Self) -> bool {
+        self.name == other.name && self.domain == other.domain && self.path == other.path
+    }
 }
 
 fn root_path() -> String {
@@ -169,6 +192,8 @@ pub struct FromApp {
     pub cookies: Vec<Cookie>,
     #[serde(default)]
     pub local_storage: Vec<StorageArea>,
+    #[serde(default)]
+    pub session_storage: Vec<StorageArea>,
 }
 
 /// A phone's ask, checked.
@@ -188,6 +213,9 @@ pub struct Package {
     pub handed_at_ms: i64,
     pub cookies: Vec<Cookie>,
     pub local_storage: Vec<StorageArea>,
+    /// The tab's own `sessionStorage`. A phone before 2026-12-27 does not read it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub session_storage: Vec<StorageArea>,
 }
 
 /// Checks the channel's args: `{"surface", "url"}`; `surface` is a number, its decimal
@@ -220,76 +248,13 @@ pub fn web_site(url: &str) -> Option<String> {
     (!site.is_empty()).then_some(site)
 }
 
-/// Multi-label public suffixes common enough to matter; any other host has a
-/// one-label suffix. The same stand-in as cmux-browser-host `policy::site_of`
-/// until a Public Suffix List lands there; a miss only makes the scope
-/// narrower or (for an unlisted multi-label suffix) one label wider, never
-/// another site's.
-const MULTI_SUFFIXES: &[&str] = &[
-    "co.uk",
-    "org.uk",
-    "ac.uk",
-    "gov.uk",
-    "me.uk",
-    "ltd.uk",
-    "plc.uk",
-    "net.uk",
-    "co.jp",
-    "ne.jp",
-    "or.jp",
-    "ac.jp",
-    "go.jp",
-    "co.at",
-    "or.at",
-    "com.au",
-    "net.au",
-    "org.au",
-    "edu.au",
-    "gov.au",
-    "co.nz",
-    "org.nz",
-    "govt.nz",
-    "co.in",
-    "net.in",
-    "org.in",
-    "gov.in",
-    "ac.in",
-    "com.br",
-    "net.br",
-    "org.br",
-    "gov.br",
-    "com.cn",
-    "net.cn",
-    "org.cn",
-    "ngrok.io",
-    "ngrok-free.app",
-    "trycloudflare.com",
-    "github.io",
-    "vercel.app",
-    "netlify.app",
-    "pages.dev",
-    "workers.dev",
-    "herokuapp.com",
-    "fly.dev",
-    "onrender.com",
-];
-
-/// The site (registrable domain) of a host; an IP address, a single label
-/// (`localhost`) or a bracketed IPv6 address is its own site.
+/// The site (registrable domain) of a host, by the full Public Suffix List (`cmux-browser-grants`, as the
+/// browser host names sites). A short list of suffixes stood here before: `a.com.tr` read as the site
+/// `com.tr`, whose "subdomains" are every other site there. An IP address, a single label (`localhost`), a
+/// bracketed IPv6 address and a host under no known suffix are their own site.
 pub fn site_of(host: &str) -> String {
     let h = host.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
-    let is_ipv4 = h.split('.').count() == 4
-        && h.split('.').all(|l| !l.is_empty() && l.bytes().all(|c| c.is_ascii_digit()));
-    if h.is_empty() || h.starts_with('[') || h.contains(':') || is_ipv4 || !h.contains('.') {
-        return h;
-    }
-    let labels: Vec<&str> = h.split('.').collect();
-    for i in 1..labels.len() {
-        if MULTI_SUFFIXES.contains(&labels[i..].join(".").as_str()) {
-            return labels[i - 1..].join(".");
-        }
-    }
-    labels[labels.len() - 2..].join(".")
+    if h.starts_with('[') || h.contains(':') { h } else { cmux_browser_grants::site_of(&h) }
 }
 
 /// Whether a cookie Domain (or a host) is `site` or below it.
@@ -336,12 +301,20 @@ pub fn package(ask: &Ask, from_app: FromApp, now_ms: i64) -> Result<Package, Ref
         return Err(Refusal::new("forbidden", "an incognito tab's site data never leaves the Mac"));
     }
     let mut bytes = 0usize;
-    let mut cookies = Vec::new();
+    let mut cookies: Vec<Cookie> = Vec::new();
     for cookie in from_app.cookies {
         if !on_site(&cookie.domain, &ask.site) || cookie.name.is_empty() {
             continue;
         }
-        if cookie.expires_ms.is_some_and(|at| at <= now_ms) {
+        if cookie.expires_ms.is_some_and(|at| at <= now_ms) || !cookie.seen_by_page_of(&ask.site) {
+            continue;
+        }
+        // The page sees both an ordinary cookie and its own partition's of the same name; the phone's
+        // store has one place for them, and the ordinary one is the sign-in's.
+        if let Some(at) = cookies.iter().position(|kept| kept.same_place(&cookie)) {
+            if cookies[at].partition_site.is_some() && cookie.partition_site.is_none() {
+                cookies[at] = cookie;
+            }
             continue;
         }
         bytes += cookie.name.len() + cookie.value.len() + cookie.domain.len() + cookie.path.len();
@@ -350,17 +323,13 @@ pub fn package(ask: &Ask, from_app: FromApp, now_ms: i64) -> Result<Package, Ref
         }
         cookies.push(cookie);
     }
-    let mut local_storage = Vec::new();
-    for area in from_app.local_storage {
-        let Some(site) = web_site(&area.origin) else { continue };
-        if site != ask.site || area.items.is_empty() {
-            continue;
-        }
-        bytes += area.items.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
-        if bytes > MAX_BYTES {
-            return Err(Refusal::new("too_large", "the site's data is larger than a hand-off carries"));
-        }
-        local_storage.push(area);
+    // Storage takes what the cookies leave, the tab's own first: too much of it never costs the cookies.
+    let mut left = MAX_BYTES - bytes;
+    let mut dropped = false;
+    let session_storage = fit(from_app.session_storage, &ask.site, &mut left, &mut dropped);
+    let local_storage = fit(from_app.local_storage, &ask.site, &mut left, &mut dropped);
+    if dropped && cookies.is_empty() && session_storage.is_empty() && local_storage.is_empty() {
+        return Err(Refusal::new("too_large", "the site's data is larger than a hand-off carries"));
     }
     Ok(Package {
         v: 1,
@@ -369,7 +338,37 @@ pub fn package(ask: &Ask, from_app: FromApp, now_ms: i64) -> Result<Package, Ref
         handed_at_ms: now_ms,
         cookies,
         local_storage,
+        session_storage,
     })
+}
+
+/// The areas of `site`'s origins, each area's smallest items first (a sign-in's tokens are small, a
+/// page's caches are not) while they fit in `left` bytes.
+fn fit(areas: Vec<StorageArea>, site: &str, left: &mut usize, dropped: &mut bool) -> Vec<StorageArea> {
+    let mut kept = Vec::new();
+    for mut area in areas {
+        if web_site(&area.origin).as_deref() != Some(site) {
+            continue;
+        }
+        let whole: usize = area.items.iter().map(|(k, v)| k.len() + v.len()).sum();
+        if whole > *left {
+            *dropped = true;
+            area.items.sort_by_key(|(k, v)| k.len() + v.len());
+            let mut room = *left;
+            area.items.retain(|(k, v)| {
+                let fits = k.len() + v.len() <= room;
+                if fits {
+                    room -= k.len() + v.len();
+                }
+                fits
+            });
+        }
+        *left -= area.items.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+        if !area.items.is_empty() {
+            kept.push(area);
+        }
+    }
+    kept
 }
 
 /// Requests to the app waiting for `site_data`.

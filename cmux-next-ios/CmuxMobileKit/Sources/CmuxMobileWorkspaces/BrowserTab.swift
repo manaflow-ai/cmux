@@ -60,6 +60,9 @@ public final class BrowserTabModel: BrowserTabState {
     /// The Mac's last refusal of a forwarded port ("Nothing is listening on port 3000 on this
     /// Mac."), and whether it said nothing listens there (the dev server isn't running).
     @ObservationIgnored var loopbackRefusal: (@MainActor (URL) -> (detail: String, serverDown: Bool)?)?
+    /// The Mac's sign-in for a site this page goes to for the first time (a link, a sign-in's hop through
+    /// its provider): what to wait for before the page loads, nil when nothing comes (`NativeBrowserTabs`).
+    @ObservationIgnored var bringSignIn: (@MainActor (URL) -> (@MainActor () async -> Void)?)?
     /// A page that can't load here: true when the tab goes back to its Mac's page
     /// instead (then no problem shows; `NativeBrowserTabs` moves it after this turn).
     @ObservationIgnored var cantLoadHere: (@MainActor () -> Bool)?
@@ -535,6 +538,14 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
         if !Self.pageSchemes.contains(scheme) {
             decisionHandler(.cancel)
             if action.navigationType == .linkActivated { UIApplication.shared.open(target) }
+            return
+        }
+        if let bring = model?.bringSignIn?(target) {
+            // task-owner: one navigation's decision; WebKit waits for it
+            Task { @MainActor in
+                await bring()
+                decisionHandler(.allow)
+            }
             return
         }
         decisionHandler(.allow)

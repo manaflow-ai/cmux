@@ -138,6 +138,18 @@ struct MobileHostSiteDataTests {
         #expect(MobileHostLaunch.siteDataLine(request: 1, data: data) == nil)
     }
 
+    /// The same page with a sign-in's cookies: they go, without the storage that does not fit.
+    @Test func oversizedStorageNeverCostsTheCookies() throws {
+        let storage = MobileHostSiteData.StorageArea(origin: "https://example.com", items: [["large", String(repeating: "x", count: 2 * 1024 * 1024)]])
+        let cookie = MobileHostSiteData.Cookie(name: "sid", value: "v", domain: "example.com", path: "/", expiresMS: nil, secure: true,
+                                               httpOnly: true, sameSite: nil, partitionSite: "https://example.com")
+        let data = MobileHostSiteData(profileID: "personal", agentsProfile: false, incognito: false, cookies: [cookie], localStorage: [storage])
+        let line = try #require(MobileHostLaunch.siteDataLine(request: 1, data: data))
+        let wire = try #require((JSONSerialization.jsonObject(with: line) as? [String: Any])?["data"] as? [String: Any])
+        #expect((wire["cookies"] as? [[String: Any]])?.first?["partition_site"] as? String == "https://example.com")
+        #expect((wire["local_storage"] as? [Any])?.isEmpty == true)
+    }
+
     @Test func enablingAndRefusalUseTheHostProtocol() throws {
         for enabled in [false, true] {
             let line = MobileHostLaunch.siteDataHandoffLine(enabled: enabled)
