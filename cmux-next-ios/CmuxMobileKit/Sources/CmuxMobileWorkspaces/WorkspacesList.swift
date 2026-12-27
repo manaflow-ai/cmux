@@ -1105,12 +1105,15 @@ public struct WorkspacesList: View {
     private var collectionActions: WorkspacesCollectionActions {
         let host = self
         ProbeHoldRemove.store = store
+        #if os(iOS)
+        ProbeTouchLog.install()
+        #endif
         return WorkspacesCollectionActions(
             row: { model in WorkspaceListRow(model: model, host: host).equatable() },
             content: { _, item in host.content(item) },
             menu: { _, item in
                 let built = ProcessInfo.processInfo.environment["CMUX_PROBE_MENU_NIL"] == "1" ? nil : host.menu(item)
-                probeMenuLog.notice("MENU-BUILT nil=\(built == nil, privacy: .public)")
+                probeMenuLog.notice("MENU-BUILT nil=\(built == nil, privacy: .public) now=\(ProcessInfo.processInfo.systemUptime, privacy: .public)")
                 return built
             },
             swipe: { _, item in host.swipeActions(item) },

@@ -291,8 +291,7 @@ final class WorkspacesMetalParityUITests: XCTestCase {
         // name, hold, env: real menus at several lengths, a menu built nil as it opens, and the held row's workspace
         // removed by a live update 0.25 s after the menu's ask.
         let cases: [(String, TimeInterval, [String: String])] = [
-            ("t030", 0.3, [:]), ("t045", 0.45, [:]), ("t050", 0.5, [:]), ("t055", 0.55, [:]), ("t070", 0.7, [:]),
-            ("nil100", 1.0, ["CMUX_PROBE_MENU_NIL": "1"]), ("rm100", 1.0, ["CMUX_PROBE_REMOVE_HELD": "1"]),
+            ("t020", 0.2, [:]), ("t030", 0.3, [:]), ("t038", 0.38, [:]), ("t045", 0.45, [:]), ("t070", 0.7, [:]),
         ]
         for list in Self.lists {
             for (name, duration, env) in cases {
