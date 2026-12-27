@@ -351,7 +351,7 @@ notes = "The work account"
     };
     for (origin, auth, via) in [
         (Origin::Web, ConnAuth::ListenerToken, None),
-        (Origin::Peer, ConnAuth::CarrierTeam, None),
+        (Origin::Peer, ConnAuth::MeshControl, None),
         (Origin::Peer, ConnAuth::PeerToken, Some("web")),
         (Origin::Peer, ConnAuth::PeerToken, Some("device")),
     ] {

@@ -274,7 +274,7 @@ async fn non_owner_and_agent_callers_are_refused_peer_account_switch_even_with_c
     let mut callers: Vec<(&str, C, Option<&str>)> = vec![
         ("web-guest", authed_client(Origin::Web, ConnAuth::ListenerToken, None).await, None),
         ("read-only-device", authed_client(Origin::Web, ConnAuth::ReadOnlyDevice, None).await, None),
-        ("carrier-team", authed_client(Origin::Peer, ConnAuth::CarrierTeam, None).await, None),
+        ("mesh-control", authed_client(Origin::Peer, ConnAuth::MeshControl, None).await, None),
         ("peer-via-web", authed_client(Origin::Peer, ConnAuth::PeerToken, None).await, Some("web")),
         (
             "peer-via-device",
