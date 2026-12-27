@@ -10,7 +10,7 @@ import AppKit
 ///   fills, another client) takes its place in one step, with no row sliding, opening or closing.
 /// - While the pointer is over the rows, such a change waits: rows never jump under the pointer
 ///   or under a scroll. It shows, still without motion, when the pointer leaves the list, or with
-///   the next reload of any kind.
+///   the next reload of any kind. A restore's rows do not wait (`SidebarFill`).
 /// - Under a held drag it waits too, until the release (`SidebarListView+HeldDragChange`), and there a request
 ///   made before the lift does not count as the user's.
 extension SidebarListView {
@@ -53,7 +53,7 @@ extension SidebarListView {
     var holdsModelChangeNow: Bool {
         guard window != nil, settling == nil, landing == nil, external == nil, !displayed.rows.isEmpty else { return false }
         if let drag { return holdsChange(under: drag) }
-        return pointerIsOverList(self) || pointerIsOnShownHoverCard
+        return (pointerIsOverList(self) || pointerIsOnShownHoverCard) && !heldDrag.fills()
     }
 
     /// The window's pointer is inside the list's visible part, with the list on screen in the active app

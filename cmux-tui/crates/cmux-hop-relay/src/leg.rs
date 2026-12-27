@@ -1,27 +1,29 @@
-//! One hop/1 leg, sans-IO: what the PoP and hop-bench drive per peer.
+//! One hop/1 leg, sans-IO (RFD 0142 R4 and R5).
 //!
-//! Interim implementation of docs/cmux-next/relay-pop-hop.md's sender and
-//! receiver rules (DATA, NACK, PING/PONG; R4 repair and R5 latest-wins) until
-//! `cmux_transport::hop::Leg` lands on lane/relay-pop-repair; then this module
-//! becomes an adapter over it.
+//! Wire format (docs/cmux-next/relay-pop-hop.md):
 //!
-//! PARITY: once the peer reports loss, every `k` DATA (k from the loss: 16 at
-//! up to 1 %, 8 at 3 %, 4 at 10 %, else 2) are followed by their XOR, and a
-//! partial group is closed after a short idle (`max(5 ms, RTT / 8)`). The idle
-//! close is what saves a lone keystroke: a gap is only seen when a later DATA
-//! arrives, which at keystroke cadence is after the sender stopped keeping it
-//! for NACK repair. A group of one is a copy.
+//! - `DATA`   (1): `[0xC1, 1, seq:u32, records...]`
+//!   each record: `[class:u8, flags:u8, (key:u32, key_seq:u32 if flags&1), len:u16, bytes]`
+//! - `NACK`   (2): `[0xC1, 2, base:u32, bitmap:u64, highest:u32, loss_permille:u16]`
+//!   bit `i` of `bitmap` asks for `base + i`.
+//! - `PARITY` (3): `[0xC1, 3, first:u32, count:u8, len_xor:u16, xor_bytes...]`
+//!   XOR of the `count` DATA datagrams starting at `first` (whole wire bytes, zero-padded).
+//! - `PING`   (6): `[0xC1, 6, nonce:u32, sent_ms:u32]`
+//! - `PONG`   (7): `[0xC1, 7, nonce:u32, sent_ms:u32, loss_permille:u16]`
 //!
-//! Egress order, highest first: leg control (NACK, PING, PONG), resends,
+//! Sender priority, highest first: leg control (NACK, PING, PONG), resends,
 //! then records by class: 0 control, 2 input, 1 interactive state, 3 bulk and
 //! 4 media. A class-1 record replaces a queued class-1 record of its key with
 //! a lower key_seq (R5). Queued records pack into one DATA up to the MTU.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use tokio::time::Instant;
 
+use crate::leg_ring::{
+    LatestMap, ParityAcc, RecentRing, SeenWindow, Sent, SentRing, xor_slice_into,
+};
 use crate::wire::MAGIC;
 
 pub const T_DATA: u8 = 1;
@@ -34,10 +36,8 @@ pub const T_PONG: u8 = 7;
 /// the 8-byte UDP and 40-byte IPv6 headers to spare).
 pub const MTU: usize = 1400;
 const KEEP_BYTES: usize = 256 * 1024;
-const DEDUP_WINDOW: u32 = 1024;
+pub(crate) const DEDUP_WINDOW: u32 = 1024;
 const MAX_ASKS: u32 = 3;
-/// Received DATA kept for PARITY recovery.
-const RECENT_SEQS: usize = 256;
 const PING_EVERY: Duration = Duration::from_secs(1);
 /// Per-class queue bounds (mobile-link class_queue.rs): past it a class
 /// drops its oldest record.
@@ -71,7 +71,7 @@ impl Record {
 }
 
 pub fn decode_records(mut body: &[u8]) -> Option<Vec<Record>> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(if body.is_empty() { 0 } else { 4 });
     while !body.is_empty() {
         let ([class, flags], rest) = body.split_first_chunk::<2>()?;
         let (tag, rest) = if flags & 1 == 1 {
@@ -115,14 +115,6 @@ pub struct LegStats {
     pub queued_bytes: usize,
 }
 
-struct Sent {
-    at: Instant,
-    datagram: Vec<u8>,
-    /// The class-1 tags it carried, and whether it carried anything else.
-    tags: Vec<(u32, u32)>,
-    untagged: bool,
-}
-
 struct Missing {
     next_ask: Instant,
     asks: u32,
@@ -134,22 +126,22 @@ pub struct HopLeg {
     next_seq: u32,
     queues: [VecDeque<Record>; 5],
     queue_bytes: [usize; 5],
-    /// Highest key_seq queued or sent per class-1 key.
-    latest: BTreeMap<u32, u32>,
-    sent: BTreeMap<u32, Sent>,
-    sent_bytes: usize,
+    /// Bounded highest key_seq queued or sent per class-1 key.
+    latest: LatestMap,
+    sent: SentRing,
     resend: VecDeque<u32>,
     control: VecDeque<Vec<u8>>,
     next_ping: Instant,
     ping_nonce: u32,
-    /// DATA sent since the last PARITY, and when the newest left.
-    group: Vec<(u32, Vec<u8>)>,
+    /// Running XOR of DATA sent since the last PARITY, and when the newest left.
+    parity: ParityAcc,
     last_data_at: Instant,
     // Receiver.
     highest: Option<u32>,
-    seen: BTreeMap<u32, ()>,
+    seen: SeenWindow,
     missing: BTreeMap<u32, Missing>,
-    recent: BTreeMap<u32, Vec<u8>>,
+    next_missing_ask: Option<Instant>,
+    recent: RecentRing,
     loss_ewma: f64,
     srtt: Option<f64>,
     stats: LegStats,
@@ -181,19 +173,19 @@ impl HopLeg {
             next_seq: u32::from_be_bytes(seed),
             queues: Default::default(),
             queue_bytes: [0; 5],
-            latest: BTreeMap::new(),
-            sent: BTreeMap::new(),
-            sent_bytes: 0,
+            latest: LatestMap::default(),
+            sent: SentRing::default(),
             resend: VecDeque::new(),
             control: VecDeque::new(),
             next_ping: now,
             ping_nonce: 0,
-            group: Vec::new(),
+            parity: ParityAcc::default(),
             last_data_at: now,
             highest: None,
-            seen: BTreeMap::new(),
+            seen: SeenWindow::new(),
             missing: BTreeMap::new(),
-            recent: BTreeMap::new(),
+            next_missing_ask: None,
+            recent: RecentRing::default(),
             loss_ewma: 0.0,
             srtt: None,
             stats: LegStats::default(),
@@ -232,18 +224,36 @@ impl HopLeg {
     }
 
     /// Queues a record for the peer (R5 applies to class 1).
-    pub fn push(&mut self, class: u8, tag: Option<(u32, u32)>, bytes: &[u8], _now: Instant) {
-        let idx = usize::from(class.min(4));
-        let record = Record { class, tag, bytes: bytes.to_vec() };
+    pub fn push(&mut self, class: u8, tag: Option<(u32, u32)>, bytes: &[u8], now: Instant) {
         if class == 1
             && let Some((key, seq)) = tag
+            && self.latest.get(key).is_some_and(|l| seq_lt(seq, l))
         {
-            if self.latest.get(&key).is_some_and(|&l| seq_lt(seq, l)) {
+            self.stats.superseded += 1;
+            return;
+        }
+        self.push_record(Record { class, tag, bytes: bytes.to_vec() }, now);
+    }
+
+    /// Queues an owned [`Record`] without cloning its payload buffer (R5 applies to class 1).
+    pub fn push_record(&mut self, record: Record, now: Instant) {
+        let idx = usize::from(record.class.min(4));
+        if record.class == 1
+            && let Some((key, seq)) = record.tag
+        {
+            let prev = self.latest.get(key);
+            if prev.is_some_and(|l| seq_lt(seq, l)) {
                 self.stats.superseded += 1;
                 return;
             }
-            self.latest.insert(key, seq);
-            if let Some(queue) = self.queues.get_mut(idx) {
+            self.latest.insert(key, seq, now);
+            if self.latest.needs_prune(now) {
+                self.prune_latest(now);
+            }
+            if prev.is_some()
+                && let Some(queue) = self.queues.get_mut(idx)
+                && !queue.is_empty()
+            {
                 let before = queue.len();
                 let mut freed = 0;
                 queue.retain(|r| {
@@ -274,6 +284,19 @@ impl HopLeg {
         }
     }
 
+    fn prune_latest(&mut self, now: Instant) {
+        let mut live = HashSet::new();
+        if let Some(queue) = self.queues.get(1) {
+            for r in queue {
+                if let Some((key, _)) = r.tag {
+                    live.insert(key);
+                }
+            }
+        }
+        self.sent.collect_tag_keys(&mut live);
+        self.latest.prune(now, &live);
+    }
+
     pub fn has_pending(&self) -> bool {
         !self.control.is_empty()
             || !self.resend.is_empty()
@@ -284,7 +307,7 @@ impl HopLeg {
     pub fn handle(&mut self, datagram: &[u8], now: Instant) -> Vec<Record> {
         let [MAGIC, kind, body @ ..] = datagram else { return Vec::new() };
         match *kind {
-            T_DATA => self.on_data(datagram, body, now),
+            T_DATA => self.on_data(datagram, now),
             T_PARITY => self.on_parity(body, now),
             T_NACK => {
                 self.on_nack(body, now);
@@ -292,7 +315,9 @@ impl HopLeg {
             }
             T_PING => {
                 if let Some((head, _)) = body.split_first_chunk::<8>() {
-                    let mut pong = vec![MAGIC, T_PONG];
+                    let mut pong = self.sent.take_buf(12);
+                    pong.push(MAGIC);
+                    pong.push(T_PONG);
                     pong.extend_from_slice(head);
                     pong.extend_from_slice(&self.loss_permille().to_be_bytes());
                     self.control.push_back(pong);
@@ -338,24 +363,17 @@ impl HopLeg {
     }
 
     fn close_group(&mut self) {
-        let group = std::mem::take(&mut self.group);
-        let Some((first, _)) = group.first() else { return };
-        let longest = group.iter().map(|(_, d)| d.len()).max().unwrap_or(0);
-        let mut xor = vec![0_u8; longest];
-        let mut len_xor = 0_u16;
-        for (_, d) in &group {
-            len_xor ^= u16::try_from(d.len()).unwrap_or(u16::MAX);
-            for (x, b) in xor.iter_mut().zip(d) {
-                *x ^= b;
-            }
-        }
-        let mut out = vec![MAGIC, T_PARITY];
-        out.extend_from_slice(&first.to_be_bytes());
-        out.push(u8::try_from(group.len()).unwrap_or(u8::MAX));
-        out.extend_from_slice(&len_xor.to_be_bytes());
-        out.extend_from_slice(&xor);
+        let next_buf = self.sent.take_buf(MTU + 16);
+        let Some(out) = self.parity.finish(next_buf) else { return };
         self.control.push_back(out);
         self.stats.parity_sent += 1;
+    }
+
+    #[inline]
+    fn seen_contains(&self, seq: u32) -> bool {
+        self.highest.is_some_and(|h| {
+            !seq_lt(h, seq) && h.wrapping_sub(seq) <= DEDUP_WINDOW && self.seen.contains(seq)
+        })
     }
 
     fn on_parity(&mut self, body: &[u8], now: Instant) -> Vec<Record> {
@@ -368,12 +386,10 @@ impl HopLeg {
         let mut len = u16::from_be_bytes(*len_xor);
         for i in 0..u32::from(*count) {
             let seq = first.wrapping_add(i);
-            match self.recent.get(&seq) {
+            match self.recent.get(seq) {
                 Some(d) => {
                     len ^= u16::try_from(d.len()).unwrap_or(u16::MAX);
-                    for (x, b) in out.iter_mut().zip(d) {
-                        *x ^= b;
-                    }
+                    xor_slice_into(&mut out, d);
                 }
                 None if lost.is_none() => lost = Some(seq),
                 // Two missing: this PARITY cannot help.
@@ -382,7 +398,7 @@ impl HopLeg {
         }
         let Some(seq) = lost else { return Vec::new() };
         let within_window = self.highest.is_none_or(|h| !seq_lt(seq, h.wrapping_sub(DEDUP_WINDOW)));
-        if self.seen.contains_key(&seq) || !within_window {
+        if self.seen_contains(seq) || !within_window {
             return Vec::new();
         }
         out.truncate(usize::from(len));
@@ -392,8 +408,7 @@ impl HopLeg {
             return Vec::new();
         }
         let gap = self.missing.contains_key(&seq);
-        let body = out.get(2..).unwrap_or_default().to_vec();
-        let records = self.on_data(&out, &body, now);
+        let records = self.on_data(&out, now);
         self.stats.fec_recovered += 1;
         if !gap {
             // A tail loss: never seen as a gap, so on_data did not count it.
@@ -402,45 +417,60 @@ impl HopLeg {
         records
     }
 
-    fn on_data(&mut self, datagram: &[u8], body: &[u8], now: Instant) -> Vec<Record> {
-        let Some((seq, records)) = body.split_first_chunk::<4>() else { return Vec::new() };
-        let seq = u32::from_be_bytes(*seq);
-        let Some(records) = decode_records(records) else { return Vec::new() };
-        let highest = *self.highest.get_or_insert(seq.wrapping_sub(1));
-        if seq_lt(highest, seq) {
-            let guard = self.rtt().div_f64(8.0).max(Duration::from_millis(3));
-            let gap = seq.wrapping_sub(highest).saturating_sub(1).min(DEDUP_WINDOW);
-            for i in 1..=gap {
-                let s = highest.wrapping_add(i);
-                self.missing.insert(s, Missing { next_ask: now + guard, asks: 0 });
-                self.loss_ewma = 0.99 * self.loss_ewma + 0.01;
-            }
-            self.highest = Some(seq);
-        } else if !self.missing.contains_key(&seq)
-            && (self.seen.contains_key(&seq) || seq_lt(seq, highest.wrapping_sub(DEDUP_WINDOW)))
+    fn on_data(&mut self, datagram: &[u8], now: Instant) -> Vec<Record> {
+        let Some(body) = datagram.get(2..) else { return Vec::new() };
+        let Some((seq_bytes, records_bytes)) = body.split_first_chunk::<4>() else {
+            return Vec::new();
+        };
+        let seq = u32::from_be_bytes(*seq_bytes);
+        // Reject duplicates and out-of-window packets in O(1) before decoding records.
+        if let Some(highest) = self.highest
+            && !seq_lt(highest, seq)
+            && !self.missing.contains_key(&seq)
+            && (self.seen.contains(seq) || seq_lt(seq, highest.wrapping_sub(DEDUP_WINDOW)))
         {
-            // A duplicate, or older than the window.
             return Vec::new();
         }
-        if let Some(m) = self.missing.remove(&seq)
-            && m.asks > 0
-        {
-            self.stats.repaired += 1;
+        let Some(records) = decode_records(records_bytes) else { return Vec::new() };
+        match self.highest {
+            None => {
+                self.highest = Some(seq);
+            }
+            Some(highest) if seq_lt(highest, seq) => {
+                let gap = seq.wrapping_sub(highest).saturating_sub(1).min(DEDUP_WINDOW);
+                if gap > 0 {
+                    let ask_at = now + self.rtt().div_f64(8.0).max(Duration::from_millis(3));
+                    for i in 1..=gap {
+                        let s = highest.wrapping_add(i);
+                        self.missing.insert(s, Missing { next_ask: ask_at, asks: 0 });
+                        self.loss_ewma = 0.99 * self.loss_ewma + 0.01;
+                    }
+                    self.next_missing_ask =
+                        Some(self.next_missing_ask.map_or(ask_at, |cur| cur.min(ask_at)));
+                }
+                self.seen.advance(highest, seq);
+                self.highest = Some(seq);
+            }
+            Some(_) => {}
         }
-        self.loss_ewma *= 0.99;
-        self.seen.insert(seq, ());
-        self.recent.insert(seq, datagram.to_vec());
-        while self.recent.len() > RECENT_SEQS {
-            self.recent.pop_first();
-        }
-        let floor = self.highest.unwrap_or(seq).wrapping_sub(DEDUP_WINDOW);
-        while let Some((&s, ())) = self.seen.first_key_value() {
-            if seq_lt(s, floor) {
-                self.seen.remove(&s);
-            } else {
-                break;
+        if let Some(m) = self.missing.remove(&seq) {
+            if m.asks > 0 {
+                self.stats.repaired += 1;
+            }
+            if self.missing.is_empty() {
+                self.next_missing_ask = None;
+            } else if self.next_missing_ask == Some(m.next_ask) {
+                self.next_missing_ask = self.missing.values().map(|entry| entry.next_ask).min();
             }
         }
+        self.loss_ewma *= 0.99;
+        // Keep out-of-window repairs out of `SeenWindow` so their mod-2048 bit cannot alias an
+        // unseen sequence inside `[highest - DEDUP_WINDOW, highest]`. Once removed from `missing`,
+        // duplicates of such sequences are already rejected by the `DEDUP_WINDOW` age check.
+        if self.highest.is_none_or(|h| !seq_lt(seq, h.wrapping_sub(DEDUP_WINDOW))) {
+            self.seen.insert(seq);
+        }
+        self.recent.insert(seq, datagram);
         self.stats.received += 1;
         records
     }
@@ -453,19 +483,18 @@ impl HopLeg {
             self.stats.peer_loss_permille = u16::from_be_bytes(*loss);
         }
         let base = u32::from_be_bytes(*base);
-        let bitmap = u64::from_be_bytes(*bitmap);
+        let mut bits = u64::from_be_bytes(*bitmap);
         self.expire(now);
-        for i in 0..64 {
-            if bitmap & (1 << i) == 0 {
-                continue;
-            }
+        while bits != 0 {
+            let i = bits.trailing_zeros();
+            bits &= bits - 1;
             let seq = base.wrapping_add(i);
-            let Some(sent) = self.sent.get(&seq) else { continue };
+            let Some(sent) = self.sent.get(seq) else { continue };
             let all_superseded = !sent.untagged
                 && sent
                     .tags
                     .iter()
-                    .all(|(k, s)| self.latest.get(k).is_some_and(|&l| seq_lt(*s, l)));
+                    .all(|(k, s)| self.latest.get(*k).is_some_and(|l| seq_lt(*s, l)));
             if all_superseded {
                 self.stats.superseded += 1;
             } else if !self.resend.contains(&seq) {
@@ -476,22 +505,15 @@ impl HopLeg {
 
     fn expire(&mut self, now: Instant) {
         let keep = (self.rtt() * 2).max(Duration::from_millis(50));
-        while let Some((&seq, sent)) = self.sent.first_key_value() {
-            if now.saturating_duration_since(sent.at) > keep || self.sent_bytes > KEEP_BYTES {
-                self.sent_bytes -= sent.datagram.len();
-                self.sent.remove(&seq);
-            } else {
-                break;
-            }
-        }
+        self.sent.expire(now, keep, KEEP_BYTES);
     }
 
     pub fn poll_timeout(&self) -> Option<Instant> {
         let mut wake = self.next_ping;
-        if let Some(m) = self.missing.values().map(|m| m.next_ask).min() {
-            wake = wake.min(m);
+        if let Some(ask) = self.next_missing_ask {
+            wake = wake.min(ask);
         }
-        if !self.group.is_empty() {
+        if !self.parity.is_empty() {
             wake = wake.min(self.last_data_at + self.tail_delay());
         }
         Some(wake)
@@ -499,20 +521,27 @@ impl HopLeg {
 
     pub fn on_timeout(&mut self, now: Instant) {
         if now >= self.next_ping {
-            let mut ping = vec![MAGIC, T_PING];
+            let mut ping = self.sent.take_buf(10);
+            ping.push(MAGIC);
+            ping.push(T_PING);
             self.ping_nonce = self.ping_nonce.wrapping_add(1);
             ping.extend_from_slice(&self.ping_nonce.to_be_bytes());
             ping.extend_from_slice(&self.ms(now).to_be_bytes());
             self.control.push_back(ping);
             self.next_ping = now + PING_EVERY;
         }
-        if !self.group.is_empty() && now >= self.last_data_at + self.tail_delay() {
+        if !self.parity.is_empty() && now >= self.last_data_at + self.tail_delay() {
             self.close_group();
+        }
+        if self.missing.is_empty() || self.next_missing_ask.is_none_or(|at| now < at) {
+            return;
         }
         let reask = self.rtt().mul_f64(1.5);
         let mut due: Vec<u32> = Vec::new();
+        let mut next_ask: Option<Instant> = None;
         self.missing.retain(|&seq, m| {
             if now < m.next_ask {
+                next_ask = Some(next_ask.map_or(m.next_ask, |cur| cur.min(m.next_ask)));
                 return true;
             }
             if m.asks >= MAX_ASKS {
@@ -520,9 +549,14 @@ impl HopLeg {
             }
             m.asks += 1;
             m.next_ask = now + reask;
+            next_ask = Some(next_ask.map_or(m.next_ask, |cur| cur.min(m.next_ask)));
             due.push(seq);
             true
         });
+        self.next_missing_ask = next_ask;
+        if due.is_empty() {
+            return;
+        }
         due.sort_by_key(|&s| s.wrapping_sub(self.highest.unwrap_or(0)));
         let mut i = 0;
         while let Some(&base) = due.get(i) {
@@ -535,7 +569,9 @@ impl HopLeg {
                 bitmap |= 1 << off;
                 i += 1;
             }
-            let mut nack = vec![MAGIC, T_NACK];
+            let mut nack = self.sent.take_buf(20);
+            nack.push(MAGIC);
+            nack.push(T_NACK);
             nack.extend_from_slice(&base.to_be_bytes());
             nack.extend_from_slice(&bitmap.to_be_bytes());
             nack.extend_from_slice(&self.highest.unwrap_or(0).to_be_bytes());
@@ -545,23 +581,14 @@ impl HopLeg {
         }
     }
 
-    /// The next datagram to send, if any.
-    pub fn poll_transmit(&mut self, now: Instant) -> Option<Vec<u8>> {
-        if let Some(c) = self.control.pop_front() {
-            return Some(c);
-        }
-        self.expire(now);
-        while let Some(seq) = self.resend.pop_front() {
-            if let Some(sent) = self.sent.get(&seq) {
-                self.stats.resent += 1;
-                return Some(sent.datagram.clone());
-            }
-        }
+    fn build_next_data(&mut self, now: Instant) -> Option<&[u8]> {
         if self.queue_bytes.iter().all(|&b| b == 0) {
             return None;
         }
         let seq = self.next_seq;
-        let mut out = vec![MAGIC, T_DATA];
+        let mut out = self.sent.take_buf(MTU + 16);
+        out.push(MAGIC);
+        out.push(T_DATA);
         out.extend_from_slice(&seq.to_be_bytes());
         let mut tags = Vec::new();
         let mut untagged = false;
@@ -592,19 +619,57 @@ impl HopLeg {
         self.next_seq = seq.wrapping_add(1);
         self.stats.sent += 1;
         self.stats.coalesced += count.saturating_sub(1);
-        self.sent_bytes += out.len();
-        self.sent.insert(seq, Sent { at: now, datagram: out.clone(), tags, untagged });
         self.last_data_at = now;
         let k = self.parity_k();
         if k == 0 {
-            self.group.clear();
+            self.parity.clear();
         } else {
-            self.group.push((seq, out.clone()));
-            if self.group.len() >= k {
+            self.parity.push(seq, &out);
+            if self.parity.len() >= k {
                 self.close_group();
             }
         }
-        Some(out)
+        self.sent.push(seq, Sent { at: now, datagram: out, tags, untagged });
+        self.sent.back_datagram()
+    }
+
+    /// The next datagram to send, if any.
+    pub fn poll_transmit(&mut self, now: Instant) -> Option<Vec<u8>> {
+        if let Some(c) = self.control.pop_front() {
+            return Some(c);
+        }
+        self.expire(now);
+        while let Some(seq) = self.resend.pop_front() {
+            if let Some(sent) = self.sent.get(seq) {
+                self.stats.resent += 1;
+                return Some(sent.datagram.clone());
+            }
+        }
+        self.build_next_data(now).map(<[u8]>::to_vec)
+    }
+
+    /// Writes the next datagram to send into `dst`, reusing `dst`'s capacity to avoid
+    /// per-datagram heap allocations in the relay loop.
+    pub(crate) fn poll_transmit_into(&mut self, now: Instant, dst: &mut Vec<u8>) -> bool {
+        if let Some(c) = self.control.pop_front() {
+            dst.clear();
+            dst.extend_from_slice(&c);
+            self.sent.recycle_buf(c);
+            return true;
+        }
+        self.expire(now);
+        while let Some(seq) = self.resend.pop_front() {
+            if let Some(sent) = self.sent.get(seq) {
+                self.stats.resent += 1;
+                dst.clear();
+                dst.extend_from_slice(&sent.datagram);
+                return true;
+            }
+        }
+        let Some(wire) = self.build_next_data(now) else { return false };
+        dst.clear();
+        dst.extend_from_slice(wire);
+        true
     }
 
     pub fn stats(&self) -> LegStats {
@@ -614,6 +679,11 @@ impl HopLeg {
             queued_bytes: self.queue_bytes.iter().sum(),
             ..self.stats.clone()
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn latest_len(&self) -> usize {
+        self.latest.len()
     }
 }
 

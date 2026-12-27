@@ -30,6 +30,8 @@ struct SidebarHeldDragChange {
     static let asked = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_HELD_DRAG_CHANGE"] != "0"
     /// Whether this list holds changes under its drags: the environment's word, or a test's for its own list.
     var isOn = SidebarHeldDragChange.asked
+    /// While this says yes (`SidebarFill`), no change waits for the pointer.
+    var fills: @MainActor () -> Bool = { false }
     /// The drag the waiting change waits under; nil when it waits for the pointer alone.
     weak var drag: SidebarListDrag?
     /// The list's running drag, and the user's last request (`SidebarModel.userIntentAt`) as it stood at its lift.
@@ -52,6 +54,15 @@ struct SidebarHeldDragChange {
         self.rows = rows
         patched.removeAll(keepingCapacity: true)
     }
+}
+
+/// A sidebar being filled (the app: Classic's workspaces coming back) shows its rows also under a resting pointer.
+/// The hold keeps rows from jumping under a reader; a restore only fills the list, and held back it left the sidebar at
+/// its first rows, its groups at "0 workspaces", beside a progress bar at 100%.
+@MainActor public struct SidebarFill {
+    public init() {}
+    /// `view`'s changes wait for no pointer while `filling` says yes; a held drag still holds them.
+    public static func shows(in view: SidebarView, while filling: @escaping @MainActor () -> Bool) { view.list.heldDrag.fills = filling }
 }
 
 /// Where a held row drag stood when its release came (`SidebarListView.slotStood`).
