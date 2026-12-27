@@ -124,21 +124,29 @@ cmux_prism__default_store() {
   printf '%s\n' "${real_home:-${HOME:-}}/.local/state/prism-store"
 }
 
-# Materialize a detached git checkout at COMMIT into DEST using prism-bench
-# git-checkout when available and cached, transparently falling back to plain
-# `git worktree add --detach` (or `git clone --no-checkout` + checkout) on miss.
+# Materialize a git worktree at COMMIT into DEST using prism-bench git-checkout
+# when available and cached, transparently falling back to plain
+# `git worktree add` on miss or error.
+#
+# When --branch NAME is given, creates a full registered git worktree via
+# `git worktree add --no-checkout -b NAME DEST COMMIT` and hydrates its working
+# tree + stat-exact index from prism-bench git-checkout (14x+ faster than plain
+# git worktree add on macOS APFS, with clean `git diff-files` & `git status`).
 #
 # Usage:
 #   cmux_prism_git_checkout --repo REPO --commit SHA --dest DEST \
-#     [--store STORE] [--origin URL] [--include PREFIX]... [--no-prism]
+#     [--branch NAME [--no-track]] [--store STORE] [--origin URL] \
+#     [--include PREFIX]... [--no-prism]
 cmux_prism_git_checkout() {
-  local repo="" commit="" dest="" store="" origin_url="" no_prism="0"
+  local repo="" commit="" dest="" branch="" no_track="0" store="" origin_url="" no_prism="0"
   local -a includes=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --repo) repo="${2:?missing --repo}"; shift 2 ;;
       --commit) commit="${2:?missing --commit}"; shift 2 ;;
       --dest) dest="${2:?missing --dest}"; shift 2 ;;
+      --branch) branch="${2:?missing --branch}"; shift 2 ;;
+      --no-track) no_track="1"; shift ;;
       --store) store="${2:?missing --store}"; shift 2 ;;
       --origin) origin_url="${2:?missing --origin}"; shift 2 ;;
       --include) includes+=("${2:?missing --include}"); shift 2 ;;
@@ -165,34 +173,86 @@ cmux_prism_git_checkout() {
       local tree_hash
       tree_hash="$(tr -d '[:space:]' < "$tree_file" 2>/dev/null || true)"
       if [[ -n "$tree_hash" ]]; then
+        local common_git_dir
+        common_git_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s' "$repo")"
         local tmp_pack=""
         tmp_pack="$(mktemp "${TMPDIR:-/tmp}/cmux-prism-pack.XXXXXX")"
-        if (
-          cmux_prism_export_daemon_socket
-          if prism-bench git-pack "$repo" "$commit" "$tmp_pack" >/dev/null 2>&1; then
-            local -a cmd=(prism-bench git-checkout "$store" "$tree_hash" "$tmp_pack" "$commit" "$dest")
-            if [[ -n "$origin_url" ]]; then
-              cmd+=(--origin "$origin_url")
-            fi
-            local inc
-            for inc in "${includes[@]}"; do
-              cmd+=(--include "$inc")
-            done
-            "${cmd[@]}" >/dev/null 2>&1
-          else
-            exit 1
-          fi
-        ); then
+        if [[ -n "$branch" ]]; then
           rm -f "$tmp_pack"
-          return 0
+          mkdir -p "$(dirname "$dest")"
+          local -a wt_add=(git -C "$repo" worktree add --no-checkout)
+          [[ "$no_track" == "1" ]] && wt_add+=(--no-track)
+          wt_add+=(-b "$branch" "$dest" "$commit")
+          if "${wt_add[@]}" >/dev/null 2>&1; then
+            local stage_parent=""
+            stage_parent="$(mktemp -d "$(dirname "$dest")/.cmux-prism-stage.XXXXXX")"
+            local stage_dir="$stage_parent/checkout"
+            if (
+              cmux_prism_export_daemon_socket
+              local -a cmd=(prism-bench materialize "$store" "$tree_hash" "$stage_dir" --clone)
+              local inc
+              for inc in "${includes[@]}"; do
+                cmd+=(--include "$inc")
+              done
+              "${cmd[@]}" >/dev/null 2>&1 || exit 1
+              python3 -I - "$dest" "$stage_dir" <<'PY'
+import os, sys
+from pathlib import Path
+dest = Path(sys.argv[1])
+stage = Path(sys.argv[2])
+for name in os.listdir(stage):
+    if name == ".git":
+        continue
+    os.replace(stage / name, dest / name)
+PY
+              git -C "$dest" read-tree HEAD >/dev/null 2>&1 || exit 1
+              git -C "$dest" update-index --refresh -q >/dev/null 2>&1 || true
+            ); then
+              rm -rf "$stage_parent"
+              git -C "$dest" hook run --ignore-missing post-checkout -- "0000000000000000000000000000000000000000" "$commit" 1 >/dev/null 2>&1 || true
+              return 0
+            fi
+            rm -rf "$stage_parent"
+            git -C "$repo" worktree remove --force --force "$dest" >/dev/null 2>&1 || true
+            rm -rf "$dest"
+            git -C "$repo" worktree prune >/dev/null 2>&1 || true
+            git -C "$repo" branch -D "$branch" >/dev/null 2>&1 || true
+          fi
+        else
+          if (
+            cmux_prism_export_daemon_socket
+            if prism-bench git-pack "$common_git_dir" "$commit" "$tmp_pack" >/dev/null 2>&1; then
+              local -a cmd=(prism-bench git-checkout "$store" "$tree_hash" "$tmp_pack" "$commit" "$dest")
+              if [[ -n "$origin_url" ]]; then
+                cmd+=(--origin "$origin_url")
+              fi
+              local inc
+              for inc in "${includes[@]}"; do
+                cmd+=(--include "$inc")
+              done
+              "${cmd[@]}" >/dev/null 2>&1
+            else
+              exit 1
+            fi
+          ); then
+            rm -f "$tmp_pack"
+            return 0
+          fi
+          rm -f "$tmp_pack"
+          rm -rf "$dest"
         fi
-        rm -f "$tmp_pack"
-        rm -rf "$dest"
       fi
     fi
   fi
 
   # Plain git fallback (zero regressions when prismd/prism-bench/cache is absent).
   mkdir -p "$(dirname "$dest")"
-  git -C "$repo" worktree add --detach "$dest" "$commit" >/dev/null
+  if [[ -n "$branch" ]]; then
+    local -a fb=(git -C "$repo" worktree add)
+    [[ "$no_track" == "1" ]] && fb+=(--no-track)
+    fb+=(-b "$branch" "$dest" "$commit")
+    "${fb[@]}" >/dev/null
+  else
+    git -C "$repo" worktree add --detach "$dest" "$commit" >/dev/null
+  fi
 }
