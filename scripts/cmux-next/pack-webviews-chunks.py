@@ -20,12 +20,18 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
+import struct
 import sys
 import tempfile
 import zlib
 from pathlib import Path
 
 SUFFIX = ".deflate"
+ARCHIVE_NAME = "chunks.pack"
+ARCHIVE_MAGIC = b"CMUXPK01"
+ARCHIVE_HEADER = struct.Struct("<8sI")
+ARCHIVE_ENTRY = struct.Struct("<4I")
+PAGES_SHARED_ARCHIVE_DIR = "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
 # The file types the page handler serves from chunks/ (CEFShim cmux_page_path.h PageMimeType).
 PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm", ".ttf")
 ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs", "agent-session.html")
@@ -221,7 +227,157 @@ def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[t
                 continue
             swift_candidates.append(path)
     done.extend(_pack_candidates(swift_candidates, resources_dir, cache=cache))
+    shared_pages = resources_dir / PAGES_SHARED_ARCHIVE_DIR
+    archived = pack_deflate_archive(shared_pages)
+    if archived is not None:
+        _, before_bytes, after_bytes = archived
+        done.append((f"{PAGES_SHARED_ARCHIVE_DIR}/{ARCHIVE_NAME}", before_bytes, after_bytes))
     return done
+
+
+def _parse_deflate_archive(blob: bytes) -> dict[bytes, bytes] | None:
+    """Parse a CMUXPK01 chunks.pack blob back into {utf8_name: raw_deflate_bytes}, or None if invalid."""
+    if len(blob) < ARCHIVE_HEADER.size:
+        return None
+    magic, count = ARCHIVE_HEADER.unpack_from(blob, 0)
+    if magic != ARCHIVE_MAGIC or count == 0:
+        return None
+    table_end = ARCHIVE_HEADER.size + count * ARCHIVE_ENTRY.size
+    if table_end > len(blob):
+        return None
+    entries: dict[bytes, bytes] = {}
+    prev_name: bytes | None = None
+    for idx in range(count):
+        name_off, name_len, data_off, data_len = ARCHIVE_ENTRY.unpack_from(
+            blob, ARCHIVE_HEADER.size + idx * ARCHIVE_ENTRY.size
+        )
+        if (
+            name_off < table_end
+            or data_off < table_end
+            or name_off + name_len > len(blob)
+            or data_off + data_len > len(blob)
+        ):
+            return None
+        name = blob[name_off : name_off + name_len]
+        if prev_name is not None and name <= prev_name:
+            return None
+        prev_name = name
+        entries[name] = blob[data_off : data_off + data_len]
+    return entries
+
+
+def build_deflate_archive(entries: dict[bytes, bytes]) -> bytes:
+    """Build a sorted CMUXPK01 binary archive for O(log N) lookup by PagePackedFile and page_files."""
+    items = sorted(entries.items(), key=lambda kv: kv[0])
+    if not items:
+        raise ValueError("build_deflate_archive requires at least one entry")
+    table_end = ARCHIVE_HEADER.size + len(items) * ARCHIVE_ENTRY.size
+    names_total = sum(len(name) for name, _ in items)
+    data_total = sum(len(payload) for _, payload in items)
+    total_size = table_end + names_total + data_total
+    if total_size > 0xFFFF_FFFF:
+        raise ValueError(f"deflate archive exceeds 4 GiB limit: {total_size}")
+
+    out = bytearray(total_size)
+    ARCHIVE_HEADER.pack_into(out, 0, ARCHIVE_MAGIC, len(items))
+    name_cursor = table_end
+    data_cursor = table_end + names_total
+    for idx, (name, payload) in enumerate(items):
+        name_len = len(name)
+        data_len = len(payload)
+        ARCHIVE_ENTRY.pack_into(
+            out,
+            ARCHIVE_HEADER.size + idx * ARCHIVE_ENTRY.size,
+            name_cursor,
+            name_len,
+            data_cursor,
+            data_len,
+        )
+        out[name_cursor : name_cursor + name_len] = name
+        out[data_cursor : data_cursor + data_len] = payload
+        name_cursor += name_len
+        data_cursor += data_len
+    return bytes(out)
+
+
+def pack_deflate_archive(directory: Path) -> tuple[int, int, int] | None:
+    """Consolidate sibling `*.deflate` files in `directory` into one indexed `chunks.pack` archive.
+
+    Eliminates per-file 4 KiB APFS block slack (and CodeResources plist entries) for hundreds of
+    small cold chunks while keeping O(log N) random-access raw-DEFLATE serving with zero global
+    state. Idempotent across incremental builds: existing archive entries are merged with any new
+    `*.deflate` files, and any entry whose unpacked raw file now exists on disk is dropped.
+    """
+    if directory.is_symlink() or not directory.is_dir():
+        return None
+    deflate_files: list[Path] = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            if not entry.name.endswith(SUFFIX):
+                continue
+            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                continue
+            deflate_files.append(Path(entry.path))
+    if not deflate_files:
+        return None
+    deflate_files.sort(key=lambda p: p.name)
+
+    archive_path = directory / ARCHIVE_NAME
+    had_existing_archive = False
+    existing_archive_size = 0
+    entries: dict[bytes, bytes] = {}
+    if archive_path.is_file() and not archive_path.is_symlink():
+        existing_blob = archive_path.read_bytes()
+        parsed = _parse_deflate_archive(existing_blob)
+        if parsed is not None:
+            had_existing_archive = True
+            existing_archive_size = len(existing_blob)
+            for name_bytes, payload in parsed.items():
+                try:
+                    name_str = name_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                if not (directory / name_str).exists():
+                    entries[name_bytes] = payload
+
+    consumed: list[Path] = []
+    consumed_bytes = 0
+    consumed_blocks = 0
+    for path in deflate_files:
+        logical_name = path.name[: -len(SUFFIX)]
+        if not logical_name or logical_name == ARCHIVE_NAME or logical_name.endswith(SUFFIX):
+            continue
+        raw_sibling = directory / logical_name
+        if raw_sibling.exists():
+            # Unpacked file is newer/kept; drop any stale packed copy.
+            entries.pop(logical_name.encode("utf-8"), None)
+            path.unlink()
+            continue
+        deflated = path.read_bytes()
+        try:
+            zlib.decompress(deflated, -15)
+        except zlib.error as exc:
+            raise SystemExit(f"pack-webviews-chunks: {path.name} does not inflate: {exc}") from exc
+        entries[logical_name.encode("utf-8")] = deflated
+        consumed.append(path)
+        consumed_bytes += len(deflated)
+        consumed_blocks += blocks(len(deflated))
+
+    if not entries:
+        if had_existing_archive:
+            archive_path.unlink()
+        return None
+
+    blob = build_deflate_archive(entries)
+    if not had_existing_archive and blocks(len(blob)) >= consumed_blocks:
+        return None
+    if _parse_deflate_archive(blob) != entries:
+        raise SystemExit("pack-webviews-chunks: deflate archive failed round-trip verification")
+
+    write_atomic(archive_path, blob)
+    for path in consumed:
+        path.unlink()
+    return (len(entries), existing_archive_size + consumed_bytes, len(blob))
 
 
 def _resolve_cache(args: argparse.Namespace) -> Path | None:

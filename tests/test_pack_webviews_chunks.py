@@ -260,5 +260,72 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertTrue(outside.exists())
         self.assertFalse((root / "link.json.deflate").exists())
 
+    def test_pack_deflate_archive_consolidates_shared_chunks_and_is_idempotent(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-shared"
+        shared = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
+        shared.mkdir(parents=True)
+
+        # Unpacked first-window files stay untouched.
+        (shared / "page-base.css").write_bytes(b".base{margin:0}\n")
+        (shared / "kept.js").write_bytes(b"export const kept = 1;\n")
+
+        # 20 tiny .deflate files (20 * 4 KiB = 80 KiB on APFS -> 1 single 4 KiB block in chunks.pack).
+        expected: dict[bytes, bytes] = {}
+        for i in range(20):
+            name = f"chunk-{i:04d}.js"
+            raw = f"export const c{i} = {i};\n".encode()
+            deflated = self.pack.deflate_raw(raw)
+            (shared / f"{name}.deflate").write_bytes(deflated)
+            expected[name.encode("utf-8")] = raw
+
+        # Symlinked .deflate must be ignored.
+        outside = Path(self.tmp.name) / "outside.js.deflate"
+        outside.write_bytes(self.pack.deflate_raw(b"outside"))
+        (shared / "escape.js.deflate").symlink_to(outside)
+
+        rc = self.pack.main(["--app-resources", str(res), "--no-cache"])
+        self.assertEqual(rc, 0)
+
+        archive_path = shared / self.pack.ARCHIVE_NAME
+        self.assertTrue(archive_path.is_file())
+        self.assertTrue((shared / "page-base.css").is_file())
+        self.assertTrue((shared / "kept.js").is_file())
+        self.assertTrue((shared / "escape.js.deflate").is_symlink())
+        for i in range(20):
+            self.assertFalse((shared / f"chunk-{i:04d}.js.deflate").exists())
+
+        parsed = self.pack._parse_deflate_archive(archive_path.read_bytes())
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(set(parsed.keys()), set(expected.keys()))
+        for name_bytes, raw in expected.items():
+            self.assertEqual(zlib.decompress(parsed[name_bytes], -15), raw)
+
+        # Second run with no new .deflate files is a clean no-op (idempotent).
+        first_blob = archive_path.read_bytes()
+        self.assertIsNone(self.pack.pack_deflate_archive(shared))
+        self.assertEqual(archive_path.read_bytes(), first_blob)
+
+        # Incremental merge: new chunk arrives + an existing archived chunk becomes unpacked raw.
+        new_raw = b"export const incremental = true;\n"
+        (shared / "chunk-new.js.deflate").write_bytes(self.pack.deflate_raw(new_raw))
+        (shared / "chunk-0000.js").write_bytes(b"export const unpacked = true;\n")
+        merged = self.pack.pack_deflate_archive(shared)
+        self.assertIsNotNone(merged)
+        parsed2 = self.pack._parse_deflate_archive(archive_path.read_bytes())
+        assert parsed2 is not None
+        self.assertNotIn(b"chunk-0000.js", parsed2)
+        self.assertEqual(zlib.decompress(parsed2[b"chunk-new.js"], -15), new_raw)
+        self.assertFalse((shared / "chunk-new.js.deflate").exists())
+
+    def test_pack_deflate_archive_skips_when_blocks_not_reduced(self) -> None:
+        d = Path(self.tmp.name) / "single-deflate"
+        d.mkdir()
+        (d / "only.js.deflate").write_bytes(self.pack.deflate_raw(b"export const x = 1;"))
+        self.assertIsNone(self.pack.pack_deflate_archive(d))
+        self.assertTrue((d / "only.js.deflate").is_file())
+        self.assertFalse((d / self.pack.ARCHIVE_NAME).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
