@@ -65,7 +65,8 @@ private final class TabRecorder { var urls: [URL] = [] }
         #expect(!harness.flow.awaitsCallback(callback), "a used state")
 
         _ = harness.flow.beginSignIn(selectAccount: true, openingWith: open)
-        await harness.waitForCondition { tabs.urls.count == 2 }
+        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
+        #expect(tabs.urls.count == 2)
         let second = harness.callbackURL(state: state(of: tabs.urls.last))
         #expect(harness.flow.awaitsCallback(second))
         harness.flow.cancelSignIn()
