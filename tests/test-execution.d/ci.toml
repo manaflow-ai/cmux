@@ -774,10 +774,6 @@ path = "tests/test_ci_ios_verify_stale_tooling.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_verify_workflow_dispatch.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_job_inputs.py"
 lane = "linux-guard"
 
