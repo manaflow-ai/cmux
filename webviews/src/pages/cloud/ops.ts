@@ -69,6 +69,8 @@ export const CloudOps = {
   filePull: "cmux.cloud.file.pull",
   /** Event stream: one file transfer ended (`done`, `failed` or `cancelled`). */
   fileTransferChanged: "cmux.cloud.file.transfer.changed",
+  /** Event stream: a port forward or browser proxy route closed with its link (`state: "down"`). */
+  portChanged: "cmux.cloud.port.changed",
   portList: "cmux.cloud.port.list",
   portForward: "cmux.cloud.port.forward",
   portClose: "cmux.cloud.port.close",
@@ -549,6 +551,20 @@ export interface PortForward {
 
 export interface PortListResult {
   forwards: PortForward[];
+}
+
+/** One event of `cmux.cloud.port.changed`: a forward or browser route closed with its link. */
+export interface PortChanged {
+  machine: string;
+  kind: "forward" | "browser";
+  port?: number;
+  host: "127.0.0.1";
+  localPort: number;
+  scheme?: PortForwardScheme;
+  url?: string;
+  generation: number;
+  state: "down";
+  reason?: string | null;
 }
 
 /** The args of `HostActions.browserTabOpen`. The host derives the store key from `machine`. */

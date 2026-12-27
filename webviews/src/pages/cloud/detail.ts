@@ -20,6 +20,7 @@ import {
   type BrowserRoute,
   type BrowserTabOpenArgs,
   type CloudSnapshot,
+  type PortChanged,
   type PortForward,
   type PortForwardScheme,
   type PortListResult,
@@ -202,10 +203,51 @@ export class DetailReader {
       const latest = this.host.get();
       if (!forward?.localPort || latest?.machine !== machine) return false;
       this.portChanges.set(forward.port, { revision: ++this.portRevision, forward });
-      const others = (latest.ports ?? []).filter((f) => f.port !== forward.port);
-      this.host.set({ ...latest, ports: [...others, forward] });
+      const existing = latest.ports ?? [];
+      const index = existing.findIndex((f) => f.port === forward.port);
+      const ports = index >= 0 ? existing.map((f, i) => (i === index ? forward : f)) : [...existing, forward];
+      this.host.set({ ...latest, ports });
       return true;
     });
+  }
+
+  /**
+   * Applies one `cmux.cloud.port.changed` event for the currently selected machine: a link drop
+   * marks a matching forward down in place and clears a dead browser proxy route. Generation-fenced
+   * so a delayed event from an older link can never downgrade a newer active forward or route.
+   */
+  onPortChanged(event: PortChanged): void {
+    if (!event?.machine || event.state !== "down") return;
+    const current = this.host.get();
+    if (current?.machine !== event.machine) return;
+    if (event.kind === "browser") {
+      if (current.browser?.machine === event.machine && current.browser.generation <= event.generation) {
+        this.host.set({ ...current, browser: undefined, browserRefused: undefined });
+      }
+      return;
+    }
+    if (event.kind !== "forward" || typeof event.port !== "number") return;
+    const existing = current.ports?.find((f) => f.port === event.port);
+    if (existing && existing.generation > event.generation) return;
+    const recorded = this.portChanges.get(event.port)?.forward;
+    if (recorded && recorded.generation > event.generation) return;
+    const scheme: PortForwardScheme = event.scheme ?? existing?.scheme ?? "http";
+    const localPort = event.localPort ?? existing?.localPort ?? 0;
+    const down: PortForward = {
+      machine: event.machine,
+      port: event.port,
+      host: event.host ?? existing?.host ?? "127.0.0.1",
+      localPort,
+      scheme,
+      url: event.url ?? existing?.url ?? `${scheme}://127.0.0.1:${localPort}/`,
+      generation: event.generation,
+      state: "down",
+      reason: event.reason ?? null,
+    };
+    this.portChanges.set(event.port, { revision: ++this.portRevision, forward: down });
+    if (!existing || !current.ports) return;
+    const ports = current.ports.map((f) => (f.port === event.port ? down : f));
+    this.host.set({ ...current, ports });
   }
 
   closePort(machine: string, port: number): Promise<boolean> {
@@ -300,8 +342,14 @@ export class DetailReader {
     const merged = new Map(ports.map((forward) => [forward.port, forward]));
     for (const [port, { revision, forward }] of this.portChanges) {
       if (revision <= readRevision) continue;
-      if (forward) merged.set(port, forward);
-      else merged.delete(port);
+      if (!forward) {
+        merged.delete(port);
+        continue;
+      }
+      const listed = merged.get(port);
+      if (listed && listed.generation > forward.generation) continue;
+      if (forward.state === "down" && !listed) continue;
+      merged.set(port, forward);
     }
     return [...merged.values()];
   }

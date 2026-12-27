@@ -6,7 +6,15 @@
 import { utf8Decoder, utf8Encoder } from "../../ui/utf8";
 import { pageError } from "../shared/pageClient";
 import { sampleFiles, type SampleFile } from "./mockData";
-import { CloudErrors, CloudOps, type BrowserRoute, type FsEntry, type PortForward, type TransferChanged } from "./ops";
+import {
+  CloudErrors,
+  CloudOps,
+  type BrowserRoute,
+  type FsEntry,
+  type PortChanged,
+  type PortForward,
+  type TransferChanged,
+} from "./ops";
 
 type Params = Record<string, unknown>;
 
@@ -206,9 +214,52 @@ export class MockFiles {
 export class MockEdge {
   forwards: PortForward[] = [];
   private nextPort = 49_152;
+  private readonly generations = new Map<string, number>();
+  private readonly browserRoutes = new Map<string, BrowserRoute>();
 
   static serves(op: string): boolean {
     return EDGE_OPS.has(op);
+  }
+
+  private generationOf(machine: string): number {
+    return this.generations.get(machine) ?? 1;
+  }
+
+  /** Simulates a machine link drop: marks live forwards down, clears its browser route, and bumps link generation. */
+  dropLink(machine: string, reason = "the link to the machine went down"): PortChanged[] {
+    const events: PortChanged[] = [];
+    this.forwards = this.forwards.map((forward) => {
+      if (forward.machine !== machine || forward.state !== "up") return forward;
+      const down: PortForward = { ...forward, state: "down", reason };
+      events.push({
+        machine: down.machine,
+        kind: "forward",
+        port: down.port,
+        host: down.host,
+        localPort: down.localPort,
+        scheme: down.scheme,
+        url: down.url,
+        generation: down.generation,
+        state: "down",
+        reason,
+      });
+      return down;
+    });
+    const route = this.browserRoutes.get(machine);
+    if (route) {
+      this.browserRoutes.delete(machine);
+      events.push({
+        machine: route.machine,
+        kind: "browser",
+        host: route.proxy.host,
+        localPort: route.proxy.port,
+        generation: route.generation,
+        state: "down",
+        reason,
+      });
+    }
+    this.generations.set(machine, this.generationOf(machine) + 1);
+    return events;
   }
 
   serve(op: string, p: Params, machineOf: (p: Params) => string): unknown {
@@ -231,7 +282,7 @@ export class MockEdge {
           localPort: this.nextPort++,
           scheme: p.scheme === "https" ? "https" : "http",
           url: `${p.scheme === "https" ? "https" : "http"}://127.0.0.1:${this.nextPort - 1}/`,
-          generation: 1,
+          generation: this.generationOf(machine),
           state: "up",
           reason: null,
         };
@@ -258,8 +309,9 @@ export class MockEdge {
           },
           url: `http://${typeof p.host === "string" ? p.host : "localhost"}:${Number(p.port)}${typeof p.path === "string" ? p.path : "/"}`,
           incarnation: 1,
-          generation: 1,
+          generation: this.generationOf(machineOf(p)),
         };
+        this.browserRoutes.set(route.machine, route);
         return route;
       }
     }

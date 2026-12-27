@@ -47,6 +47,7 @@ import {
   type MachineResult,
   type MigrationStatus,
   type PlanRefusal,
+  type PortChanged,
   type RetentionOverrides,
   type SnapshotListResult,
   type CloudUsage,
@@ -204,6 +205,10 @@ export class CloudStore {
   private readonly listeners = new Set<() => void>();
   private started = false;
   private unwatch?: () => void;
+  /** Port change stream (`cmux.cloud.port.changed`): lives for the signed-in session. */
+  private unwatchPorts?: () => void;
+  /** Session whose port-change subscribe is in flight, if any. */
+  private watchingPorts?: number;
   /** Account stream (`cmux.cloud.auth.watch`): lives from start to stop. */
   private unwatchAuth?: () => void;
   /** Host `cmux.page.connection` stream: first listener to last. */
@@ -1097,6 +1102,9 @@ export class CloudStore {
     this.session += 1;
     this.unwatch?.();
     this.unwatch = undefined;
+    this.unwatchPorts?.();
+    this.unwatchPorts = undefined;
+    this.watchingPorts = undefined;
     // Without the event stream a running row would never end, so the session's transfers go too.
     this.transfers.stop();
     if (this.state.transfers.length) this.set({ transfers: [] });
@@ -1181,6 +1189,7 @@ export class CloudStore {
         error: undefined,
         surge,
       });
+      void this.watchPorts(session);
       void this.readArchives(session);
     } catch (error) {
       if (session !== this.session) return;
@@ -1188,6 +1197,24 @@ export class CloudStore {
       return;
     }
     await this.account.load(session);
+  }
+
+  /** Follows `cmux.cloud.port.changed` so link drops mark forwards down and clear dead browser routes live. */
+  private async watchPorts(session: number): Promise<void> {
+    if (!this.client || this.unwatchPorts || this.watchingPorts === session) return;
+    this.watchingPorts = session;
+    try {
+      const unwatch = await this.client.subscribe<PortChanged>(CloudOps.portChanged, (event) => {
+        if (session !== this.session) return;
+        this.detail.onPortChanged(event);
+      });
+      if (session !== this.session) return unwatch();
+      this.unwatchPorts = unwatch;
+    } catch {
+      // An older host does not serve port change events; the page still reads `cloud.port.list`.
+    } finally {
+      if (this.watchingPorts === session) this.watchingPorts = undefined;
+    }
   }
 
   private onEvent(event: MachineEvent): void {

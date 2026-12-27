@@ -463,3 +463,159 @@ describe("Cloud port action boundaries", () => {
     for (const { op } of actions) expect(f.count(op)).toBe(0);
   });
 });
+
+describe("Cloud live port change events", () => {
+  test("onPortChanged marks a matching forward down in place and clears a dead browser route", async () => {
+    const f = await fixture();
+    await f.reader.openBrowser("a", 3000, "Example");
+    expect(f.get().ports?.[0].state).toBe("up");
+    expect(f.get().browser?.generation).toBe(1);
+
+    f.reader.onPortChanged({
+      machine: "a",
+      kind: "forward",
+      port: 3000,
+      host: "127.0.0.1",
+      localPort: 13000,
+      scheme: "http",
+      url: "http://127.0.0.1:13000/",
+      generation: 1,
+      state: "down",
+      reason: "the link to the machine went down",
+    });
+    expect(f.get().ports).toEqual([
+      {
+        machine: "a",
+        port: 3000,
+        host: "127.0.0.1",
+        localPort: 13000,
+        scheme: "http",
+        url: "http://127.0.0.1:13000/",
+        generation: 1,
+        state: "down",
+        reason: "the link to the machine went down",
+      },
+    ]);
+
+    f.reader.onPortChanged({
+      machine: "a",
+      kind: "browser",
+      host: "127.0.0.1",
+      localPort: 9000,
+      generation: 1,
+      state: "down",
+      reason: "the link to the machine went down",
+    });
+    expect(f.get().browser).toBeUndefined();
+    expect(f.get().browserRefused).toBeUndefined();
+  });
+
+  test("onPortChanged ignores stale older-generation events and events for other machines", async () => {
+    const f = await fixture();
+    const nextForward = f.hold(CloudOps.portForward);
+    const forwarding = f.reader.forwardPort("a", 3000, "https");
+    await nextForward.started;
+    nextForward.resolve({
+      machine: "a",
+      port: 3000,
+      host: "127.0.0.1",
+      localPort: 23000,
+      scheme: "https",
+      url: "https://127.0.0.1:23000/",
+      generation: 2,
+      state: "up",
+    });
+    expect(await forwarding).toBe(true);
+
+    const nextBrowser = f.hold(CloudOps.browserOpen);
+    const opening = f.reader.openBrowser("a", 3000, "Example");
+    await nextBrowser.started;
+    nextBrowser.resolve({
+      ...route("a", 3000),
+      generation: 2,
+    });
+    await opening;
+
+    // Delayed generation-1 events must never downgrade generation-2 state.
+    f.reader.onPortChanged({
+      machine: "a",
+      kind: "forward",
+      port: 3000,
+      host: "127.0.0.1",
+      localPort: 13000,
+      generation: 1,
+      state: "down",
+      reason: "the link to the machine went down",
+    });
+    f.reader.onPortChanged({
+      machine: "a",
+      kind: "browser",
+      host: "127.0.0.1",
+      localPort: 9000,
+      generation: 1,
+      state: "down",
+      reason: "the link to the machine went down",
+    });
+    // Events for another machine must never touch the selected machine.
+    f.reader.onPortChanged({
+      machine: "b",
+      kind: "forward",
+      port: 3000,
+      host: "127.0.0.1",
+      localPort: 13000,
+      generation: 99,
+      state: "down",
+      reason: "other machine dropped",
+    });
+
+    expect(f.get().ports?.[0].state).toBe("up");
+    expect(f.get().ports?.[0].generation).toBe(2);
+    expect(f.get().ports?.[0].scheme).toBe("https");
+    expect(f.get().browser?.generation).toBe(2);
+  });
+
+  test("onPortChanged during an in-flight port.list read is not reverted by the stale up list", async () => {
+    const f = await fixture();
+    const listRead = f.hold(CloudOps.portList);
+    const reloading = f.reader.reload("ports");
+    await listRead.started;
+
+    f.reader.onPortChanged({
+      machine: "a",
+      kind: "forward",
+      port: 3000,
+      host: "127.0.0.1",
+      localPort: 13000,
+      generation: 1,
+      state: "down",
+      reason: "the link to the machine went down",
+    });
+
+    listRead.resolve({ forwards: [forward("a", 3000)] });
+    await reloading;
+    expect(f.get().ports?.[0].state).toBe("down");
+    expect(f.get().ports?.[0].reason).toBe("the link to the machine went down");
+  });
+
+  test("onPortChanged for a closed port absent from a subsequent port.list never invents a ghost row", async () => {
+    const f = await fixture();
+    const listRead = f.hold(CloudOps.portList);
+    const reloading = f.reader.reload("ports");
+    await listRead.started;
+
+    f.reader.onPortChanged({
+      machine: "a",
+      kind: "forward",
+      port: 8080,
+      host: "127.0.0.1",
+      localPort: 18080,
+      generation: 1,
+      state: "down",
+      reason: "the link to the machine went down",
+    });
+
+    listRead.resolve({ forwards: [forward("a", 3000)] });
+    await reloading;
+    expect(f.get().ports?.map((p) => p.port)).toEqual([3000]);
+  });
+});

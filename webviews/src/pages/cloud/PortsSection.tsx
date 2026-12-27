@@ -6,6 +6,7 @@
 import { HostActions } from "./ops";
 import { isUnavailable, PortField, Unavailable, type SectionProps } from "./sectionParts";
 import { format, L } from "./strings";
+import { Button } from "../../ui/Button";
 import { intl } from "../../ui/intl";
 
 function shareExpiry(expiresAt: number | undefined, language: string): string | undefined {
@@ -66,6 +67,17 @@ export function PortsSection({
                   )}
                 </span>
                 <span className="cloud-item-actions">
+                  {forward.state === "down" && (
+                    <Button
+                      bare
+                      className="cloud-link-button cloud-forward-reconnect"
+                      disabled={!!pending}
+                      aria-busy={pending?.action === "forward"}
+                      onClick={() => void store.detail.forwardPort(machine, forward.port, forward.scheme)}
+                    >
+                      {t(L.portsForward)}
+                    </Button>
+                  )}
                   <button
                     type="button"
                     className="cloud-link-button cloud-forward-browser"
