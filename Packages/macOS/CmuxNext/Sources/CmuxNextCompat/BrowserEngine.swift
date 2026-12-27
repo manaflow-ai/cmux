@@ -6,7 +6,11 @@ public nonisolated enum DaemonBrowserEngine: String, Sendable, Hashable, Codable
 }
 
 /// Shared prefix of provisional tab IDs created before the daemon confirms a tab.
-public nonisolated struct ProvisionalTabID: Sendable {
+public nonisolated struct ProvisionalTabID: Sendable, Hashable {
     public static let prefix = "pending_tab_"
-    private init() {}
+    public let rawValue: String
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
 }
