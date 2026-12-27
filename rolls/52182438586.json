@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52182438586",
+  "recorded_at": "2026-12-27T22:51:54Z",
+  "reason": "cmux-tui c3c9a4e7a062 changes the image's cmux-tui (pinned 052647a46912)",
+  "dry_run": false,
+  "cmux_tui": "c3c9a4e7a0624cd42c4319a60b5b43a85f814a98",
+  "fixes": [
+    {
+      "sha": "bd59be86c3b99d3874c8dd3c1b25d61ef2925c29",
+      "mergedAt": "2026-12-27T22:16:14Z",
+      "subject": "perf(cmux-layout-reducer-ffi): direct output serialization and reusable flat string interning table (Wave 36) (#90248)"
+    },
+    {
+      "sha": "0c8711ccd73a9a124c18a987cca683e89e1311e1",
+      "mergedAt": "2026-12-27T22:04:04Z",
+      "subject": "feat(acpmux): add batch seq range and kind/substring filters to chat_history (#90198)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T22:51:54Z",
+    "snapshot_id": "sh-0830308c587746c2ac157fd0b48f27e3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52182438586): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d9d647f5f47158b6f481d02aab2ac595b8285dbe",
+    "image": "cloud-native-auto-c3c9a4e7-52182438586-1",
+    "revision": "ci-52182438586-1",
+    "at": "2026-12-27T22:51:54Z"
+  },
+  "rolled_back": false
+}
