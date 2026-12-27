@@ -173,6 +173,7 @@ function ToolbarQuickOpen({
   }, []);
 
   return (
+    // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
     <div className="ui-glass ui-popup fv-quick-pop" role="region" aria-label="Quick open files">
       <label className="fv-quick-input-wrap">
         <SearchIcon size={14} />
@@ -180,6 +181,7 @@ function ToolbarQuickOpen({
           ref={inputRef}
           type="text"
           className="fv-quick-input"
+          aria-label="Search for files, folders"
           placeholder="Search for files, folders..."
           value={searchQuery}
           onChange={(event) => onSearchChange(event.target.value)}
@@ -323,7 +325,19 @@ export function FilesToolbar({
       if (quickRef.current && !quickRef.current.contains(event.target as Node)) handleCloseQuick();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") handleCloseQuick();
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape"
+      )
+        return;
+      event.preventDefault();
+      handleCloseQuick();
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);

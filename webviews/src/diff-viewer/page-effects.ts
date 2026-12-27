@@ -170,9 +170,9 @@ export function useOptionsDismiss(optionsOpen: boolean, dispatch: React.Dispatch
       dispatch({ type: "set-options-open", open: false });
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        dispatch({ type: "set-options-open", open: false });
-      }
+      if (!isPlainEscape(event)) return;
+      event.preventDefault();
+      dispatch({ type: "set-options-open", open: false });
     };
     document.addEventListener("click", closeOnOutsideClick);
     document.addEventListener("keydown", closeOnEscape);
@@ -187,6 +187,19 @@ export function closeFileSearch(dispatch: React.Dispatch<AppAction>, targetDocum
   dispatch({ type: "set-file-search-open", open: false });
   const trigger = targetDocument.getElementById("jump-search-button") ?? targetDocument.getElementById("jump-select");
   trigger?.focus();
+}
+
+function isPlainEscape(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Escape" &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey
+  );
 }
 
 export function shouldDismissFileSearch(key: string, narrowViewport: boolean): boolean {
@@ -205,7 +218,7 @@ export function useFileSearchDismiss(fileSearchOpen: boolean, dispatch: React.Di
       return;
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (!isPlainEscape(event)) return;
       if (shouldDismissFileSearch(event.key, isNarrowViewport(window))) {
         event.preventDefault();
         closeFileSearch(dispatch);
