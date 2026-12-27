@@ -23,6 +23,8 @@ struct OpenedMacWritesTests {
         let services: AppServices
         let machine: DaemonService
         let wire: RecordingCmux
+        /// The commands that change something on the machine and that the person asked for in this test.
+        var asked: Set<String> = []
 
         init(opened: Bool) async throws {
             _ = NSApplication.shared
@@ -47,17 +49,26 @@ struct OpenedMacWritesTests {
             machine.start(remote: { path }, requiredCapabilities: [])
             try await Self.until { machine.connection != nil && machine.store.isLoaded }
             try #require(machine.connection != nil && machine.store.isLoaded, "the other machine did not connect")
+            machine.store.isResyncing = true // the stand-in's own tree is empty: only `fill` gives one from here on
         }
 
-        func fill(_ daemon: DaemonService, _ tabs: [TabSnapshot]) throws -> [TabModel] {
+        @discardableResult func fill(_ daemon: DaemonService, _ tabs: [TabSnapshot], generation: DaemonGeneration = "boot-1") throws -> [TabModel] {
             let pane = PaneSnapshot(id: 1, tabs: tabs)
-            daemon.store.apply(snapshot: DaemonTree(generation: "boot-1", workspaces: [
+            daemon.store.apply(snapshot: DaemonTree(generation: generation, workspaces: [
                 WorkspaceSnapshot(id: 1, key: WorkspaceKey(rawValue: "w"), name: "w", screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])]),
             ]))
             return try #require(daemon.store.workspaces.first?.screens.first?.panes.first?.tabs)
         }
 
+        /// The link to the machine is back and its new tree is still on the way: the store shows the tree from before.
+        func reconnect() throws {
+            let identity = try #require(machine.store.identity)
+            _ = DaemonConnectionChange.disconnected("test").apply(to: machine.store)
+            _ = DaemonConnectionChange.connected(identity, nil).apply(to: machine.store)
+        }
+
         func close() {
+            if !machine.takesAutomaticChanges { #expect(wire.others(than: asked) == [], "the other Mac got a command nobody asked for") }
             for key in Array(services.cache.browsers.keys) { services.cache.release(key) }
             machine.shutdownConnection()
             wire.stop()
@@ -91,6 +102,7 @@ struct OpenedMacWritesTests {
         try await Self.settle()
         #expect(world.wire.count("browser-runtime-start") == 0, "an automatic check started a browser on the other Mac")
 
+        world.asked = ["browser-runtime-start"]
         page.setContentVisible(false) // no check after the person's start
         let before = world.wire.count("browser-runtime-start")
         #expect(entry.state.noticeText == JoinedMachine.pageWaits("Studio"))
@@ -103,6 +115,7 @@ struct OpenedMacWritesTests {
 
     @Test func openOnTheOtherMacStartsOneBrowser() async throws {
         let world = try await World(opened: true); defer { world.close() }
+        world.asked = ["browser-runtime-start"]
         let tab = try #require(try world.fill(world.machine, [
             TabSnapshot(surface: 1, tabResourceID: "tab_page", kind: .browser, url: "https://example.com/", browserRenderer: "frontend", browserEngine: "webkit"),
         ]).first)
@@ -112,6 +125,51 @@ struct OpenedMacWritesTests {
         try await World.until { world.wire.count("browser-runtime-start") > 0 }
         try await Self.settle()
         #expect(world.wire.count("browser-runtime-start") == 1)
+    }
+
+    /// One click is one start: a start that failed is not tried again while the page shows, and Load Page is there again.
+    @Test func aFailedStartWaitsForTheNextClick() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        world.asked = ["browser-runtime-start"]
+        let record = MachineBrowserRecord(machine: world.machine.machineID, initialURL: URL(string: "https://example.com/"))
+        let tab = try #require(try world.fill(world.machine, [
+            TabSnapshot(surface: 1, tabResourceID: "tab_page", kind: .browser, url: record.url.absoluteString, browserRenderer: "frontend", browserEngine: "webkit"),
+        ]).first)
+        let entry = try #require(world.services.cache.browser(for: tab)), page = try #require(entry.tab as? MachineBrowserPageTab)
+        for click in 1...2 {
+            let load = try #require(entry.state.notice?.action?.run, "the page offers no Load Page")
+            load(); if click == 1 { page.reload() } // Reload during the start is part of it
+            try await World.until { if case .failed = page.phase { true } else { false } }
+            guard case .failed = page.phase else {
+                Issue.record("the stand-in's start did not fail: click \(click), \(String(describing: page.phase)), link \(world.machine.connection != nil), sent \(world.wire.count("browser-runtime-start"))")
+                return
+            }
+            try await Task.sleep(for: .seconds(3)) // the first automatic check comes after 1.3 s at most
+            page.load(record.url)
+            try await Self.settle()
+            #expect(world.wire.count("browser-runtime-start") == click, "a start the person did not ask for")
+            #expect(page.messageText.contains("did not start"), "the page does not say why")
+        }
+        world.services.cache.release(tab.id)
+        _ = world.services.cache.browser(for: tab) // made again
+        try await Self.settle()
+        #expect(world.wire.count("browser-runtime-start") == 2, "a page made again repeats the failed start")
+    }
+
+    /// A machine that started again numbers its tabs anew: the click on the old tab is not one on the new.
+    @Test func aClickDoesNotCountForTheSameNumberAfterARestart() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        func tab(_ id: String, _ url: String) -> TabSnapshot {
+            TabSnapshot(surface: 1, tabResourceID: ResourceID(rawValue: id), kind: .browser, url: url, browserRenderer: "frontend", browserEngine: "webkit")
+        }
+        let tabs = world.services.cache.browserTabs
+        let first = try #require(try world.fill(world.machine, [tab("tab_page", "https://example.com/")]).first)
+        tabs.askedFor(first)
+        #expect(tabs.waitingURL(first) == nil)
+        try world.fill(world.machine, [tab("tab_page", "https://example.com/two")])
+        #expect(tabs.waitingURL(first) == nil, "a change of the same machine forgot the click")
+        let other = try #require(try world.fill(world.machine, [tab("tab_other", "https://example.org/")], generation: "boot-2").first)
+        #expect(tabs.waitingURL(other) != nil, "another page counts as asked for")
     }
 
     @Test func aBrowserTabOnAnyOtherMachineStartsWhenShown() async throws {
@@ -150,15 +208,60 @@ struct OpenedMacWritesTests {
         #expect(world.wire.count("set-terminal-keep") == (opened ? 0 : 1))
         #expect(world.wire.count("close-terminal") == 0)
         guard opened else { return }
+        world.asked = ["close-terminal"]
         terminals.viewClosed(tab) // the person closes it
         try await World.until { world.wire.count("close-terminal") > 0 }
         try await Self.settle()
         #expect(world.wire.count("close-terminal") == 1 && world.wire.count("set-terminal-keep") == 0)
     }
 
+    /// The tree from before a reconnect says nothing of the terminal now: a close ends no program there, also not once
+    /// the tree is here. Any other machine is the same.
+    @Test(arguments: [true, false], [true, false]) func aCloseUnderTheTreeFromBeforeAReconnectEndsNothing(opened: Bool, placed: Bool) async throws {
+        let world = try await World(opened: opened); defer { world.close() }
+        let there = [TabSnapshot(surface: 2, tabResourceID: "tab_shell", terminalID: Self.unlisted.terminalID, terminalResourceID: "term_shell", title: "shell")]
+        try world.fill(world.machine, placed ? there : [])
+        let tab = try #require(try world.fill(world.services.daemon, [
+            TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: Self.unlisted),
+        ]).first)
+        try world.reconnect()
+        world.services.remoteTerminals.viewClosed(tab)
+        try await Self.settle()
+        try world.fill(world.machine, there)
+        try await Self.settle()
+        #expect(world.wire.count("close-terminal") == 0, "a program on the other machine ended")
+        #expect(world.wire.count("set-terminal-keep") == 0)
+    }
+
+    /// Connect waits for that Mac's tree, which may name the terminal.
+    @Test func connectWaitsForTheTreeOfTheOtherMac() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        let terminals = world.services.remoteTerminals
+        try world.fill(world.machine, [])
+        let tab = try #require(try world.fill(world.services.daemon, [
+            TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: Self.unlisted),
+        ]).first)
+        _ = terminals.content(for: tab, home: world.services.daemon)
+        let page = try #require(terminals.existingPlaceholder(tab.id)), connect = try #require(page.onConnect)
+        try world.reconnect()
+        connect()
+        try await Self.settle()
+        #expect(world.wire.count("set-terminal-keep") == 0, "a keep went out under the tree from before")
+        _ = terminals.content(for: tab, home: world.services.daemon)
+        #expect(page.subviews.flatMap { [$0] + $0.subviews }.contains { ($0 as? NSButton)?.isHidden == false } == false, "Connect is offered under the tree from before")
+        try world.fill(world.machine, [])
+        _ = terminals.content(for: tab, home: world.services.daemon)
+        world.asked = ["set-terminal-keep"]
+        let again = try #require(page.onConnect, "no Connect once the tree is here")
+        again()
+        try await World.until { world.wire.count("set-terminal-keep") > 0 }
+        #expect(world.wire.count("set-terminal-keep") == 1)
+    }
+
     /// The saved screen of such a tab says where the terminal is and offers Connect: one click asks once and shows it.
     @Test func connectShowsATerminalTheOtherMacDoesNotName() async throws {
         let world = try await World(opened: true); defer { world.close() }
+        world.asked = ["set-terminal-keep"]
         let terminals = world.services.remoteTerminals
         _ = try world.fill(world.machine, []) // its tree does not name the terminal
         let tab = try #require(try world.fill(world.services.daemon, [
@@ -250,6 +353,12 @@ private nonisolated final class RecordingCmux: @unchecked Sendable { // `seen` o
     /// How many requests of `command` came, counting only those with `field` when it is given.
     func count(_ command: String, with field: String? = nil) -> Int {
         lock.withLock { seen.filter { $0["cmd"] as? String == command && (field == nil || $0[field ?? ""] != nil) }.count }
+    }
+
+    /// The commands that came and that neither read nor belong to `asked`, once each.
+    func others(than asked: Set<String>) -> [String] {
+        let reads: Set<String> = ["identify", "subscribe", "set-client-info", "list-workspaces", "list-agents", "browser-runtime-status"]
+        return lock.withLock { Set(seen.compactMap { $0["cmd"] as? String }) }.subtracting(reads).subtracting(asked).sorted()
     }
 
     func stop() {

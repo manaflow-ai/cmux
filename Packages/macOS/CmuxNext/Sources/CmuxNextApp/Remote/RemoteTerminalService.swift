@@ -46,7 +46,7 @@ final class RemoteTerminalService {
                 var map: [String: String] = [:]
                 for daemon in machines.daemons(for: .connect) {
                     guard let session = daemon.identity?.sessionID else { continue }
-                    map[session] = "\(daemon.connection != nil)#\(daemon.store.isLoaded)#\(daemon.store.generation?.rawValue ?? "")"
+                    map[session] = "\(daemon.connection != nil)#\(daemon.store.hasLiveTree)#\(daemon.store.generation?.rawValue ?? "")"
                 }
                 return map
             }
@@ -71,7 +71,7 @@ final class RemoteTerminalService {
 
     private func isAvailable(_ session: String) -> Bool {
         guard let daemon = services.machines.daemon(session: session) else { return false }
-        return daemon.connection != nil && daemon.store.isLoaded && daemon.store.generation != nil
+        return daemon.connection != nil && daemon.store.hasLiveTree && daemon.store.generation != nil
     }
 
     /// Asks every pane showing a remote-terminal tab that matches to show its selection again.
@@ -135,7 +135,7 @@ final class RemoteTerminalService {
     /// another layout). On another of the person's Macs only when `asked` (Connect on the placeholder).
     private func resolve(_ ref: RemoteTerminalRef, on daemon: DaemonService, asked: Bool = false) {
         let key = Self.key(ref)
-        guard asked || daemon.takesAutomaticChanges, !resolving.contains(key), asked || !unresolvable.contains(key), let connection = daemon.connection else { return }
+        guard daemon.store.hasLiveTree, asked || daemon.takesAutomaticChanges, !resolving.contains(key), asked || !unresolvable.contains(key), let connection = daemon.connection else { return }
         resolving.insert(key)
         // task-owner: one bounded keep request; `resolving` dedupes it and a gone service drops the result
         Task { [weak self] in
@@ -241,12 +241,13 @@ final class RemoteTerminalService {
 
     /// The user closed remote-terminal `tab`. When the terminal has no tab on its own session this was its only view, so
     /// the terminal ends (`close-terminal`; a remote-terminal tab has no Reopen Closed Tab, and a daemon may not reap).
-    /// When it also has a tab there, it only stops being kept. A session that is not connected keeps the terminal until it is closed there.
+    /// When it also has a tab there, it only stops being kept. A session that is not connected, or whose live tree is not here
+    /// (``DaemonStore/hasLiveTree``), keeps the terminal until it is closed there: nothing is sent, now or later.
     func viewClosed(_ tab: TabModel) {
         forget(tabID: tab.id)
         services.cache.discardTerminal(tab.id)
         guard let ref = tab.remote, let daemon = services.machines.daemon(session: ref.sessionID),
-              let connection = daemon.connection else { return }
+              let connection = daemon.connection, daemon.store.hasLiveTree else { return }
         let terminal = ref.terminalID
         let placed = daemon.store.tab(terminal: terminal) != nil
         // task-owner: fire-and-forget end of a terminal whose only view closed
