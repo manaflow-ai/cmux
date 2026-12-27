@@ -146,6 +146,22 @@ struct OpenedMacReconnectTests {
         #expect(world.wire.attached.isEmpty)
     }
 
+    /// A folder trust answer goes to the tab's number too, on a connection of its own: never to the tab that has it in a new run.
+    @Test func aTrustAnswerReachesNoOtherTab() async throws {
+        let world = try await World(opened: true, capabilities: ["agent-session-trust-v1"]); defer { world.close() }
+        let tab = try #require(world.fill([OpenedMacShowTests.chat(0), OpenedMacShowTests.chat(1)]).first)
+        let page = try await world.route(of: tab), trust = ("acp.trust.set", #"{"cwd":"/Users/sam/fun/project","level":"trusted"}"#)
+        world.wire.generation = "boot-2"
+        world.wire.numbers = [1: OpenedMacShowTests.sessions[1], 2: OpenedMacShowTests.session]
+        #expect(try await world.ask(page, [trust]).contains(#""error""#))
+        #expect(world.wire.trusted.isEmpty, "the answer went by a number of the run before")
+        try world.reconnect(restarted: "boot-2")
+        let host = "registry:11111111-2222-3333-4444-555555555555"
+        world.fill([OpenedMacShowTests.chat(0, host: host, number: 2), OpenedMacShowTests.chat(1, host: host, number: 1)], generation: "boot-2")
+        _ = try await world.ask(page, [trust])
+        #expect(world.wire.trusted == [OpenedMacShowTests.session])
+    }
+
     /// The same for a terminal: an older cmux starts the shell, one with `attach-no-start-v1` does not.
     @Test(arguments: [true, false]) func aTerminalIsNotAttachedToARunThatTheTreeIsNotOf(older: Bool) async throws {
         let world = try await World(opened: true, capabilities: older ? [] : ["attach-no-start-v1"]); defer { world.close() }

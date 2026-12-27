@@ -84,14 +84,23 @@ struct OpenedMacShowTests {
         }
 
         func connect(_ route: AgentPaneRemoteRoute, session: String) async throws -> String {
+            try await ask(route, [("_acpmux/attach", #"{"sessionId":"\#(session)"}"#)])
+        }
+
+        /// What one connection of the page gets for `calls`, one after the other: the last answer.
+        func ask(_ route: AgentPaneRemoteRoute, _ calls: [(method: String, params: String)]) async throws -> String {
             let page = route.makeWire()
-            let answers = Mutex<[String]>([])
-            try await page.open(onFrame: { frame in answers.withLock { $0.append(frame) } }, onClose: { _, _ in answers.withLock { $0.append(#"{"id":1,"error":"closed"}"#) } })
-            page.send(#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/attach","params":{"sessionId":"\#(session)"}}"#) { _ in }
-            let answer = { answers.withLock { $0.first { $0.contains(#""id":1"#) } } }
-            try await Self.until { answer() != nil }
-            page.cancel(code: 1000, reason: "")
-            return try #require(answer(), "the page got no answer")
+            defer { page.cancel(code: 1000, reason: "") }
+            let answers = Mutex<[String]>([]), ended = Mutex(false)
+            try await page.open(onFrame: { frame in answers.withLock { $0.append(frame) } }, onClose: { _, _ in ended.withLock { $0 = true } })
+            var last = ""
+            for (index, call) in calls.enumerated() {
+                page.send(#"{"jsonrpc":"2.0","id":\#(index + 1),"method":"\#(call.method)","params":\#(call.params)}"#) { _ in }
+                let answer = { answers.withLock { $0.first { $0.contains(#""id":\#(index + 1)"#) } } ?? (ended.withLock { $0 } ? #"{"error":"closed"}"# : nil) }
+                try await Self.until { answer() != nil }
+                last = try #require(answer(), "the page got no answer to \(call.method)")
+            }
+            return last
         }
 
         func close() {
@@ -176,6 +185,7 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
     private var run = "boot-1"
     private var chats: [UInt64: String] = [:]
     private var shown: [String] = []
+    private var trusts: [String] = []
     /// acpmux's status of the chat.
     var status: String {
         get { lock.withLock { listed } }
@@ -194,6 +204,8 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
     }
     /// The chats that got an attach.
     var attached: [String] { lock.withLock { shown } }
+    /// The chats whose tab got a folder trust call.
+    var trusted: [String] { lock.withLock { trusts } }
 
     init(registry: String, capabilities: [String] = []) throws {
         self.registry = registry
@@ -229,6 +241,11 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
         unlink(path)
     }
 
+    private func chat(of request: [String: Any]) -> String {
+        let number = (request["surface"] as? NSNumber)?.uint64Value ?? 0, listed = OpenedMacShowTests.sessions
+        return numbers[number] ?? (1...listed.count ~= Int(number) ? listed[Int(number) - 1] : "none")
+    }
+
     private func answer(_ command: String, _ request: [String: Any]) -> Any {
         switch command {
         case "identify":
@@ -242,10 +259,14 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
         case "chat.list": return OpenedMacShowTests.sessions.map { ["id": $0, "cwd": "/Users/sam/fun/project", "updated_ms": 5] as [String: Any] }
         case "git.status": return ["root": "/Users/sam/fun/project"]
         case "agent-session-attach":
-            let number = (request["surface"] as? NSNumber)?.uint64Value ?? 0, listed = OpenedMacShowTests.sessions
-            let chat = numbers[number] ?? (1...listed.count ~= Int(number) ? listed[Int(number) - 1] : "none")
+            let chat = chat(of: request)
             lock.withLock { shown.append(chat) }
             return ["session": ["sessionId": chat], "events": [Any](), "hasMore": false, "lastSeq": 0] as [String: Any]
+        case "agent-session-start": return ["session": chat(of: request)]
+        case "agent-session-trust":
+            let chat = chat(of: request)
+            lock.withLock { trusts.append(chat) }
+            return ["level": "trusted"]
         case "attach-surface": return request["start"] as? Bool == false ? ["parked": true, "screen": "$ make\ndone"] : [String: Any]()
         default: return [String: Any]()
         }

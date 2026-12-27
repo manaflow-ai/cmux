@@ -72,6 +72,24 @@ struct OpenedMacWaitsTests {
         #expect(world.wire.count("agent-session-attach") == 1)
     }
 
+    /// The person started this chat here: its first connection opens it, whatever its agent does. The next one is judged.
+    @Test func aChatStartedFromHereOpensOnItsFirstConnection() async throws {
+        let world = try await World(opened: true, capabilities: ["agent-session-start-v1"]); defer { world.close() }
+        var new = OpenedMacShowTests.chat()
+        new.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "registry:11111111-2222-3333-4444-555555555555", hostName: "Studio", session: nil, harness: "claude"))
+        let tab = try world.fill(new), key = AgentTabKey(machine: world.machine.machineID, key: tab.id), store = world.machine.store
+        // This world has no window: a gate for a tab that is on screen.
+        world.services.agentTabs.showGates[key] = AgentSessionShowOnly(tab: { .init(key.key, in: store) }, isShown: { true }, report: { _ in })
+        let host = try #require(world.services.agentTabs.remoteHostScoped(key)), chat = OpenedMacShowTests.session
+        let page = try #require(try await host.handshake(sessionId: nil).connection?.remote)
+        let first = try await world.ask(page, [("session/new", #"{"cwd":"/Users/sam/fun/project","_meta":{"acpmux":{"harness":"claude"}}}"#),
+                                               ("_acpmux/attach", #"{"sessionId":"\#(chat)"}"#)])
+        #expect(world.wire.count("agent-session-start") == 1 && world.wire.attached == [chat], "the new chat did not open: \(first)")
+        let next = try #require(try await host.handshake(sessionId: chat).connection?.remote)
+        #expect(try await world.connect(next, session: chat).contains(#""error""#))
+        #expect(world.wire.attached == [chat], "the next connection was not judged")
+    }
+
     /// A cmux there that can show a chat without an open needs no click.
     @Test func aNewerCmuxThereShowsASleepingChat() async throws {
         let world = try await World(opened: true, capabilities: ["agent-session-visible-v1"]); defer { world.close() }

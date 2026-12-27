@@ -87,12 +87,11 @@ import Testing
                 case "mobile-chat-sessions":
                     listing()
                     let live = current.value.withLock { $0 }
-                    return ["ok": true, "data": ["sessions": request["status"] as? String == live ? [["id": "s", "state": live]] : [], "next_cursor": NSNull()] as [String: Any]]
-                case "chat.list": return ["ok": true, "result": [["id": "other", "cwd": "/"], ["id": "s", "cwd": folder]]]
+                    return ["ok": true, "data": ["sessions": request["status"] as? String == live ? [["id": Page.chat, "title": "plan", "state": live]] : [], "next_cursor": NSNull()] as [String: Any]]
+                case "chat.list": return ["ok": true, "result": [["id": "other", "cwd": "/"], ["id": Page.chat, "title": "plan", "cwd": folder]]]
                 case "git.status": return git()
                 case "agent-session-attach" where attaches.value.withLock({ $0 }) == "refused": return ["ok": false, "error": "refused"]
-                case "agent-session-attach" where attaches.value.withLock({ $0 }) == "another": return ["ok": true, "data": ["session": ["sessionId": "t", "name": "plan"]]]
-                case "agent-session-attach" where attaches.value.withLock({ $0 }) == "named": return ["ok": true, "data": ["session": ["sessionId": "t", "name": "s"]]]
+                case "agent-session-attach" where attaches.value.withLock({ $0 }) != "taken": return ["ok": true, "data": ["session": ["sessionId": attaches.value.withLock { $0 }, "name": "plan"]]]
                 default: return nil
                 }
             }
@@ -103,14 +102,15 @@ import Testing
             init(_ value: String) { self.value = Mutex(value) }
         }
         let box: StatusBox
-        static let tab = Rule.Tab(surface: 7, session: "s", generation: "boot-1")
+        static let chat = "0199aaaa-0000-7000-8000-000000000001", other = "0199bbbb-0000-7000-8000-000000000002"
+        static let tab = Rule.Tab(surface: 7, session: chat, generation: "boot-1")
 
         func count(_ command: String) -> Int { daemon.frames.filter { ($0["cmd"] ?? $0["operation"]) as? String == command }.count }
         func client(_ gate: Rule) -> AgentSessionAttachClient {
             let path = daemon.path
-            return AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: "s")) { DaemonEndpoint(socketPath: path) }
+            return AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: Page.chat)) { DaemonEndpoint(socketPath: path) }
         }
-        func gate() -> Rule { Rule(tab: { Self.tab }) { [self] waits in reported.withLock { $0.append(waits) } } }
+        func gate(recorded: String = Page.chat) -> Rule { Rule(tab: { Rule.Tab(surface: 7, session: recorded, generation: "boot-1") }) { [self] waits in reported.withLock { $0.append(waits) } } }
         var reports: [Rule.Waits?] { reported.withLock { $0 } }
     }
 
@@ -178,7 +178,7 @@ import Testing
         defer { page.daemon.stop() }
         let gate = page.gate()
         gate.open()
-        let gone = AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: "s")) { DaemonEndpoint(socketPath: "/tmp/cn-no-such.sock") }
+        let gone = AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: Page.chat)) { DaemonEndpoint(socketPath: "/tmp/cn-no-such.sock") }
         await #expect(throws: (any Error).self) { try await Self.attach(gone) }
         let next = page.client(gate)
         await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(next) }
@@ -210,8 +210,8 @@ import Testing
         gone.close()
         #expect(await reads.waits("other", from: AgentSessionShowReader(transport: gone, timeout: .seconds(2)), served) == .unknown)
         let own = await AgentSessionShowReader(transport: live, timeout: .seconds(2)).chats()
-        #expect(own.status(of: "s") == "ready" && own.folders["s"] == "/Users/sam/fun")
-        _ = await reads.waits("s", from: AgentSessionShowReader(transport: live, timeout: .seconds(2)), served)
+        #expect(own.status(of: Page.chat) == "ready" && own.folders[Page.chat] == "/Users/sam/fun")
+        _ = await reads.waits(Page.chat, from: AgentSessionShowReader(transport: live, timeout: .seconds(2)), served)
         #expect(page.count("mobile-chat-sessions") == 6 && page.count("git.status") == 0, "no home folder: git is not asked")
         live.close()
     }
@@ -228,17 +228,41 @@ import Testing
         await client.close()
     }
 
-    /// The answer says which chat it is: the one that was judged, by its id or its name, or the connection ends.
-    @Test(arguments: ["another", "named"]) func theAnswerOfAnotherChatIsRefused(answer: String) async throws {
+    /// The answer says which chat it is. Where the tab has the chat's id, one of another id ends the connection.
+    @Test func theAnswerOfAnotherChatIsRefused() async throws {
         let page = try Page(status: "ready", git: Self.noRepository)
         defer { page.daemon.stop() }
-        page.attaches.value.withLock { $0 = answer }
+        page.attaches.value.withLock { $0 = Page.other }
         let client = page.client(page.gate())
-        let taken = (try? await Self.attach(client)) != nil
-        #expect(taken == (answer == "named"))
-        page.attaches.value.withLock { $0 = "taken" }
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        page.attaches.value.withLock { $0 = Page.chat }
         try await Self.attach(client)
-        #expect(page.count("identify") == (answer == "named" ? 1 : 2), "a refused chat keeps its connection")
+        #expect(page.count("identify") == 2, "a refused chat keeps its connection")
+        await client.close()
+    }
+
+    /// acpmux finds a chat by an old name, an alias and the start of its id too. No read of an older cmux says which chat
+    /// that is, not even one with that title, so the click opens it. Later the name can be another chat's: that one is refused.
+    @Test(arguments: ["old-plan", "plan", "0199aaaa", "hub/plan"], [true, false])
+    func aChatThatItsTabNamesOtherwiseShowsAndIsNoOtherLater(recorded: String, newer: Bool) async throws {
+        let page = try Page(status: "ready", capabilities: newer ? ["agent-session-visible-v1"] : [], git: Self.noRepository)
+        defer { page.daemon.stop() }
+        page.attaches.value.withLock { $0 = Page.chat }
+        let gate = page.gate(recorded: recorded), client = page.client(gate)
+        if !newer {
+            await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+            #expect(page.count("agent-session-attach") == 0 && page.reports == [.unknown])
+            gate.open()
+        }
+        try await Self.attach(client)
+
+        page.attaches.value.withLock { $0 = Page.other }
+        gate.open()
+        let refusal = await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(refusal?.code == AgentSessionShow.anotherChat)
+        page.attaches.value.withLock { $0 = Page.chat }
+        gate.open()
+        try await Self.attach(client)
         await client.close()
     }
 
@@ -259,7 +283,7 @@ import Testing
         defer { page.daemon.stop() }
         let live = try LineTransport(path: page.daemon.path), reads = AgentSessionShowReads(), served = AgentSessionAttachServed()
         live.start(onEvent: { _, _, _ in }, onClose: { _ in })
-        for chat in ["s", "other"] { _ = await reads.waits(chat, from: AgentSessionShowReader(transport: live, timeout: .seconds(5)), served) }
+        for chat in [Page.chat, Page.other] { _ = await reads.waits(chat, from: AgentSessionShowReader(transport: live, timeout: .seconds(5)), served) }
         #expect(page.count("chat.list") == 2)
         live.close()
     }
