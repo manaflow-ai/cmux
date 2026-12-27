@@ -266,11 +266,12 @@ fn a_checkout_of_another_machines_bundle_downloads_no_file() {
          commit -qm x && git bundle create -q ../b HEAD --branches && git rev-parse HEAD",
         b"",
     );
-    for (limit, bytes) in [("9999", "pointer\nskip=1\n"), ("", "pointer\nskip=\n")] {
+    for (limit, bytes) in [("9999", "pointer\n"), ("", "pointer\nskip=\n")] {
         let new = base.join(format!("new{limit}"));
         let mut input = format!("{}\none\n{head}\n\n", new.display()).into_bytes();
         input.extend(fs::read(base.join("b")).unwrap());
-        run(&format!("limit={limit} most=99\n{UNBUNDLE_SCRIPT}"), &input);
+        let script = format!("limit={limit} most=99\n{UNBUNDLE_SCRIPT}");
+        run(&if limit.is_empty() { script } else { quiet::alone(&script) }, &input);
         assert_eq!(fs::read_to_string(new.join("a.bin")).unwrap(), bytes, "limit {limit:?}");
     }
 }
@@ -362,4 +363,32 @@ fn a_link_that_only_apfs_reads_into_our_repository_is_found() {
         assert_eq!(found.is_err(), reads, "{to}: {found:?}");
         fs::remove_file(link).unwrap();
     }
+}
+
+/// What a mode, or a rule for a file on a Mac, forbids to remove is removed all the same.
+#[test]
+fn a_folder_that_forbids_it_is_removed() {
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("in");
+    let mine = base.path().join("mine");
+    write(&folder.join("shut/f"), "x");
+    write(&mine, "x");
+    symlink(&mine, folder.join("link")).unwrap();
+    #[cfg(target_os = "macos")]
+    for (rule, on) in [("everyone deny delete", "shut/f"), ("everyone deny delete_child", "shut")] {
+        let set = ["+a", rule, on];
+        let done = StdCommand::new("/bin/chmod").current_dir(&folder).args(set).status();
+        assert!(done.unwrap().success());
+    }
+    fs::set_permissions(folder.join("shut"), fs::Permissions::from_mode(0o500)).unwrap();
+    fs::set_permissions(&mine, fs::Permissions::from_mode(0o400)).unwrap();
+    remove(&folder).unwrap();
+    assert!(!folder.exists());
+    let mode = fs::metadata(&mine).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o400, "a link is not followed");
+    remove(&folder).expect("there is nothing");
+    let said = |left: &[PathBuf]| format!("{}", refused(&anyhow!("why"), left));
+    assert!(said(&[]).starts_with("why. Nothing of it was kept here."));
+    let left = said(&["/a/b".into()]);
+    assert!(left.contains("could not be removed: /a/b.") && !left.contains("Nothing"), "{left}");
 }

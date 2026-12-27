@@ -173,13 +173,48 @@ impl SshRemote<'_> {
                 STDIN_SENT.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        let out = child.wait_with_output().with_context(|| format!("ssh {}", self.0))?;
+        let out = answer(child, MAX_ANSWER).with_context(|| format!("ssh {}", self.0))?;
         Ok(RemoteOut {
             ok: out.status.success(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         })
     }
+}
+
+/// The most a script on another machine may print: it is all kept in memory here. A folder's or a
+/// checkout's 1 GiB in base64.
+const MAX_ANSWER: u64 = 1 << 30 | 1 << 29;
+
+/// Waits for `child`, whose stdout and stderr are pipes, and stops it once either is more than
+/// `most` bytes: what it says of itself comes too late for that.
+fn answer(mut child: Child, most: u64) -> Result<std::process::Output> {
+    use std::io::Read;
+    fn read(pipe: Option<impl Read>, most: u64) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = pipe {
+            pipe.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+        }
+        Ok(bytes)
+    }
+    let over = |bytes: &std::io::Result<Vec<u8>>| {
+        bytes.as_ref().map_or(true, |bytes| bytes.len() as u64 > most)
+    };
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    // Both at once. A pipe that is no longer read ends the program that writes it.
+    let (stdout, stderr) = std::thread::scope(|both| {
+        let stderr = both.spawn(|| read(stderr, most));
+        let stdout = read(stdout, most);
+        if over(&stdout) {
+            let _ = child.kill();
+        }
+        (stdout, stderr.join().unwrap_or_else(|_| Ok(Vec::new())))
+    });
+    let status = child.wait()?;
+    if over(&stdout) || over(&stderr) {
+        return Err(anyhow!("it answered more than {most} bytes, or its answer was not read"));
+    }
+    Ok(std::process::Output { status, stdout: stdout?, stderr: stderr? })
 }
 
 /// Bytes of stdin every [`SshRemote`] exec has handed to ssh so far (for a move's sync progress).

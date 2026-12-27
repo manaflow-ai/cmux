@@ -170,6 +170,13 @@ pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
             continue;
         }
         let kind = entry.header().entry_type();
+        // What a Mac's tar knows of a file that is no part of it: its access rules, which could
+        // forbid that the file is removed, and its attributes. The unpacking would set them.
+        if kind == EntryType::Regular
+            && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("._"))
+        {
+            continue;
+        }
         // A file with holes, as a Mac's tar packs it: its bytes start with a map this reads not.
         let holes = entry
             .pax_extensions()?

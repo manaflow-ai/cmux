@@ -72,10 +72,14 @@ mod link;
 mod look;
 #[path = "session_move_pack.rs"]
 mod pack;
+#[path = "session_move_patch.rs"]
+mod patch;
 #[path = "session_move_peer.rs"]
 mod peer;
 #[path = "session_move_private.rs"]
 mod private;
+#[path = "session_move_quiet.rs"]
+mod quiet;
 
 #[path = "session_move_interrupts.rs"]
 mod interrupts;
@@ -1024,11 +1028,17 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
 
 /// Applies `carry` in the chat's new folder `there` on the ssh host `host` (this machine when
 /// empty), through [`carry::APPLY_SCRIPT`].
-/// `theirs`: another machine made them, and their Git LFS files stay pointers.
+/// `theirs`: another machine made them, so they are measured first and git runs [`quiet::alone`].
 fn apply_carry(host: &str, there: &str, carry: &Carry, theirs: bool) -> Result<()> {
     let input = carry::apply_input(there, carry)?;
-    let skip = if theirs { "export GIT_LFS_SKIP_SMUDGE=1\n" } else { "" };
-    let script = &format!("{skip}{}", carry::APPLY_SCRIPT);
+    let mut script = carry::APPLY_SCRIPT.to_owned();
+    if theirs {
+        for made in [&carry.staged_patch, &carry.patch] {
+            patch::check(made, pack::MAX_UNPACKED)?;
+        }
+        script = quiet::alone(&script);
+    }
+    let script = &script;
     let out = if host.is_empty() {
         run_here(script, &input)?
     } else {
@@ -1058,8 +1068,7 @@ echo"#;
 /// commit it is at and the chat's subfolder on four lines of stdin, then the bundle's bytes. A
 /// fresh repository of its own, no remote: into the folder when it is missing or empty, else a
 /// new one beside it (never into anything already there). Prints the chat's folder.
-pub(crate) const UNBUNDLE_SCRIPT: &str = r#"[ -z "$limit" ] || export GIT_LFS_SKIP_SMUDGE=1
-read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
+pub(crate) const UNBUNDLE_SCRIPT: &str = r#"read -r d || exit 2; read -r branch || exit 2; read -r at || exit 2; read -r sub
 case "$d" in /*) ;; *) exit 2;; esac
 case "$branch" in -*) exit 2;; esac
 if [ -e "$d" ] && [ -n "$(ls -A -- "$d" 2>/dev/null)" ]; then
@@ -1133,7 +1142,8 @@ fn parse_bundle(out: &crate::hosts::RemoteOut) -> Result<(String, Vec<u8>)> {
 
 /// Makes the bundled checkout `top` on `branch` at `commit` on the ssh host `host` (this machine
 /// when empty) through [`UNBUNDLE_SCRIPT`]; returns the chat's folder there (`subdir` inside).
-/// `theirs`: another machine made the bundle, so its checkout is measured first.
+/// `theirs`: another machine made the bundle, so its checkout is measured first and git runs
+/// [`quiet::alone`].
 fn unbundle_folder(
     host: &str,
     top: &str,
@@ -1146,7 +1156,11 @@ fn unbundle_folder(
     let mut input = format!("{top}\n{branch}\n{commit}\n{subdir}\n").into_bytes();
     input.extend_from_slice(bundle);
     let limit = if theirs { pack::MAX_UNPACKED.to_string() } else { String::new() };
-    let script = &format!("limit={limit} most={}\n{UNBUNDLE_SCRIPT}", pack::MAX_ENTRIES);
+    let mut script = format!("limit={limit} most={}\n{UNBUNDLE_SCRIPT}", pack::MAX_ENTRIES);
+    if theirs {
+        script = quiet::alone(&script);
+    }
+    let script = &script;
     let out = if host.is_empty() {
         run_here(script, &input)?
     } else {
@@ -1376,6 +1390,16 @@ case "$at/" in "$top"/*) printf '%s\n' "$at";; *) echo "the chat's subfolder lea
 /// Makes `folder` on the ssh host `host` (this machine when empty) and returns its path there.
 /// `at`: a snapshot's ref and commit, checked out detached instead of the branch.
 fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Result<String> {
+    prepare_folder_with(host, folder, at, str::to_owned)
+}
+
+/// [`prepare_folder`], its script as `guard` gives it.
+fn prepare_folder_with(
+    host: &str,
+    folder: &Folder,
+    at: Option<(&str, &str)>,
+    guard: fn(&str) -> String,
+) -> Result<String> {
     let (script, input) = match folder {
         Folder::Plain { cwd } => (PLAIN_SCRIPT, format!("{cwd}\n")),
         Folder::Worktree { repo, url, branch, subdir, .. } => {
@@ -1385,6 +1409,7 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
         // Its bundle comes with it: `unbundle_folder` makes it.
         Folder::Bundle { top, .. } => bail!("{top} is made from its bundle, which was not read"),
     };
+    let script = &guard(script);
     let out = if host.is_empty() {
         run_here(script, input.as_bytes())?
     } else {
@@ -1405,9 +1430,9 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
 }
 
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
-/// over ssh makes it there, and returns its path.
+/// over ssh makes it there, and returns its path. Another machine named its branch.
 pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
-    let there = prepare_folder("", folder, None)?;
+    let there = prepare_folder_with("", folder, None, quiet::from_origin)?;
     if matches!(folder, Folder::Worktree { .. }) {
         look::still_there("", &there)?;
     }

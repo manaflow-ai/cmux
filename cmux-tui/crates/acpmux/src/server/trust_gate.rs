@@ -168,10 +168,11 @@ fn running(session: &crate::hub::Session) -> bool {
 /// A chat whose agent already runs is never held up by an open trust question (a lane a
 /// coordinator started over the unix socket, in a folder nobody answered for, on 2026-10-21):
 /// its agent works in the folder whatever the answer. Only Don't trust refuses its prompts. A
-/// Web client still waits: its folder needs a person's decision.
+/// Web client still waits: its folder needs a person's decision. So does everybody when the record
+/// cannot be read: it can hold Don't trust.
 fn pending_passes(answered: Result<(), RpcError>) -> Result<(), RpcError> {
     match answered {
-        Err(e) if is_pending(&e) => Ok(()),
+        Err(e) if is_pending(&e) && !is_unread(&e) => Ok(()),
         answered => answered,
     }
 }
@@ -181,6 +182,11 @@ fn pending_passes(answered: Result<(), RpcError>) -> Result<(), RpcError> {
 /// the person's own No.
 pub(crate) fn is_pending(e: &RpcError) -> bool {
     e.data.as_ref().and_then(|d| d.get("reason")) == Some(&json!("trust.pending"))
+}
+
+/// Whether there is no answer only because the record cannot be read.
+fn is_unread(e: &RpcError) -> bool {
+    e.data.as_ref().is_some_and(|d| d.get("unread").is_some())
 }
 
 /// `web`: the prompt came from a Web client or a peer forwarding for one.
@@ -361,8 +367,17 @@ async fn folder_answered(
     })
     .await
     .map_err(|e| RpcError::internal(e.to_string()))?;
-    // A record that cannot be read is no answer: the prompt waits for one.
-    let (cwd, level) = read.unwrap_or((asked, Level::Unknown));
+    let (cwd, level) = match read {
+        Ok(read) => read,
+        // No answer, and none can be kept: the person must see the file.
+        Err(crate::trust::Failure::Record(why)) => {
+            return Err(RpcError::invalid_params(format!(
+                "trust.pending: {why}: no answer can be read or kept until that file is correct ({asked})"
+            ))
+            .with_data(json!({"reason": "trust.pending", "cwd": asked, "unread": why})));
+        }
+        Err(crate::trust::Failure::Invalid(_)) => (asked, Level::Unknown),
+    };
     let (reason, why) = match level {
         Level::Trusted => return Ok(()),
         Level::Unknown => ("trust.pending", "answer the trust question for the folder first"),

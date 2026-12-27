@@ -404,7 +404,7 @@ pub(super) async fn move_steps(
     let making = async {
         let Some(from) = theirs else { return prepare(&of, o, ahead.as_ref()).await };
         let client = dst_end.client();
-        let private = private::Private::make(client).await?;
+        let mut private = private::Private::make(client).await?;
         let put = async {
             let tree = private.tree();
             let of = folder::FolderOf { private: Some(&tree), ..of };
@@ -419,8 +419,8 @@ pub(super) async fn move_steps(
             Ok((record, false))
         }
         .await;
-        private.forget(client).await;
-        put.map_err(|e| private::refused(&e))
+        let left = private.discard(client).await;
+        put.map_err(|e| private::refused(&e, &left))
     };
     let prepared = waiting(&name, "making its folder on the target", making).await;
     o.stages.add("folder", stage);

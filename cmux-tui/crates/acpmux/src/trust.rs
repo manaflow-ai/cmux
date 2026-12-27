@@ -354,6 +354,24 @@ fn decision(
     })
 }
 
+/// The folder that holds what moves put here (`trust_auto::MOVED`), when `cwd` is below it.
+fn moved_top(cwd: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let top = std::fs::canonicalize(home?.join(crate::trust_auto::MOVED)).ok()?;
+    (Path::new(cwd) != top && Path::new(cwd).starts_with(&top)).then_some(top)
+}
+
+/// The decision for `cwd`, a folder below `top` that another machine's files are in: the nearest
+/// answer for it or a folder above it there, else Don't trust. An agent's own level is none: it
+/// can come from a folder above, which the person trusted before these files came.
+fn moved_decision(record: &BTreeMap<String, String>, cwd: &str, top: &Path) -> (String, Level) {
+    Path::new(cwd)
+        .ancestors()
+        .take_while(|at| *at != top)
+        .filter_map(Path::to_str)
+        .find_map(|at| Some((at.to_owned(), Level::parse(record.get(at)?)?)))
+        .unwrap_or_else(|| (cwd.to_owned(), Level::Untrusted))
+}
+
 /// `acp.trust.get {cwd}` → `{cwd, level, harnesses: {claude, codex}, decided, via?, repo?}`.
 pub fn get(paths: &Paths, cwd: &str) -> Result<Value, Failure> {
     let home = dirs::home_dir().and_then(|home| std::fs::canonicalize(home).ok());
@@ -368,7 +386,10 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
         codex_level(&std::fs::read_to_string(&paths.codex_config).unwrap_or_default(), &cwd);
     let repo = repository(Path::new(&cwd));
     let record = canonical_record(read_record(&paths.record)?);
-    let found = decision(&record, &cwd, repo.as_ref(), home);
+    let found = match moved_top(&cwd, home) {
+        Some(top) => Some(moved_decision(&record, &cwd, &top)),
+        None => decision(&record, &cwd, repo.as_ref(), home),
+    };
     let decided = found.as_ref().map(|(_, level)| *level);
     // The folder the decision was made for, when it is not this one: Undo forgets it there.
     let via = found.map(|(folder, _)| folder).filter(|folder| *folder != cwd);
@@ -438,15 +459,20 @@ pub fn untrusted(paths: &Paths, cwd: &str) -> bool {
 
 /// Records Don't trust for the new folder `cwd`, and for the checkout that holds it, when its
 /// content came with another machine's chat and no answer covers it yet: neither the person's (for
-/// it or its repository) nor a rule's.
+/// it or its repository), nor a rule's, nor that of all agents. One record, for the whole
+/// checkout, so that one answer changes it.
 pub fn hold_new(paths: &Paths, cwd: &str) -> Result<(), Failure> {
     let trust = get(paths, cwd)?;
-    if trust.get("decided").and_then(Value::as_bool) == Some(true) {
+    if trust.get("decided").and_then(Value::as_bool) == Some(true)
+        || trust.get("level").and_then(Value::as_str) == Some(Level::Trusted.as_str())
+    {
         return Ok(());
     }
     let top = repository(Path::new(cwd)).map(|repo| repo.worktree.unwrap_or(repo.root));
     for folder in top.as_deref().and_then(Path::to_str).into_iter().chain([cwd]) {
-        set(paths, folder, Level::Untrusted.as_str())?;
+        if !untrusted(paths, cwd) {
+            set(paths, folder, Level::Untrusted.as_str())?;
+        }
     }
     Ok(())
 }

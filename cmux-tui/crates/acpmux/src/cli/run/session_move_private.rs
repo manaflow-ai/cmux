@@ -5,21 +5,27 @@
 //! runs. So nothing is judged by its parts, and nothing is written into the result later:
 //!
 //! 1. [`Private::make`]: a new folder that only this user reads and HOST has no name for, held as
-//!    not trusted before the first byte.
+//!    not trusted before the first byte. git runs in it as [`quiet::alone`] says.
 //! 2. Every part goes into its [`Private::tree`].
 //! 3. [`Private::publish`] looks at the complete tree on the disk ([`look`]), records its final
 //!    place as not trusted, and puts it there with one rename.
 //!
-//! A refusal, or any other end before the rename, removes the folder.
+//! A refusal removes the folder ([`Private::discard`]). A move that was killed leaves it, and the
+//! next one removes it: only a running move holds its folder's lock.
 
 use super::*;
+use crate::machine_record::HeldLock;
 use std::fs;
 
 /// The folder in acpmux's home that holds the private folders.
 const INCOMING: &str = "incoming";
+/// The files in one of them.
+const TREE: &str = "tree";
+/// Held in each of them while its move runs.
+const LOCK: &str = "lock";
 /// Ends each refusal: what the person can do.
-const ELSE: &str = "Nothing of it was kept here. Correct this on the other machine, or make a \
-     folder here yourself and pass --cwd: the chat then comes without files.";
+const ELSE: &str = "Correct this on the other machine, or make a folder here yourself and pass \
+     --cwd: the chat then comes without files.";
 /// Files and folders that make agents, shells and editors start programs.
 const STARTERS: [&str; 13] = [
     ".mcp.json",
@@ -50,9 +56,12 @@ const WRITTEN: [&str; 9] = [
     "COMMIT_EDITMSG",
 ];
 
-/// A folder in the making. Dropped before [`Self::publish`] ends, it is removed.
+/// A folder in the making.
 pub(super) struct Private {
     root: tempfile::TempDir,
+    /// The final place, until the files are there and held.
+    placed: Option<PathBuf>,
+    _lock: HeldLock,
 }
 
 /// The chat's folder in its final place.
@@ -68,43 +77,73 @@ pub(super) struct Published {
 impl Private {
     /// Makes one on this machine, held as not trusted at its daemon `client`.
     pub(super) async fn make(client: &Client) -> Result<Self> {
-        let made = tokio::task::spawn_blocking(|| {
+        let (made, old) = tokio::task::spawn_blocking(|| {
             let base = crate::config::home().join(INCOMING);
             crate::home_fs::create_dirs(&base)?;
             let base = base.canonicalize()?;
+            // One move at a time looks for old ones and makes its own.
+            let turn = fs::File::create(base.with_extension(LOCK))?;
+            turn.lock()?;
+            let old = sweep(&base)?;
             // Its name is random, and only this user can open it.
             let root = tempfile::Builder::new().prefix("").rand_bytes(24).tempdir_in(base)?;
+            let lock = fs::File::create(root.path().join(LOCK))?;
+            let lock = HeldLock::take(lock, "another move has it")?;
+            let made = Self { root, placed: None, _lock: lock };
             // What `git init` makes here, before anything of the other machine is.
-            let blank = root.path().join("blank");
+            let blank = made.root.path().join("blank");
             let out = run_here(
-                "read -r d || exit 2; git init -q -- \"$d\"",
+                &quiet::alone("read -r d || exit 2; git init -q -- \"$d\""),
                 format!("{}\n", blank.display()).as_bytes(),
             )?;
             if !out.ok {
                 bail!("git made no repository here: {}", out.stderr.trim());
             }
-            Ok::<_, anyhow::Error>(Self { root })
+            Ok::<_, anyhow::Error>((made, old))
         })
         .await?
         .context("no private folder was made for the other machine's files")?;
+        for folder in old {
+            if there(&folder) {
+                eprintln!("move: an earlier move left {}: remove it", folder.display());
+            } else {
+                let _ = answer(client, &folder.join(TREE), "unknown").await;
+            }
+        }
         untrusted(client, &made.tree()).await?;
         Ok(made)
     }
 
     /// Where the chat's files go. It is made with them.
     pub(super) fn tree(&self) -> PathBuf {
-        self.root.path().join("tree")
+        self.root.path().join(TREE)
     }
 
-    /// Takes back the answers about the folder, which is gone when this one is dropped.
-    pub(super) async fn forget(&self, client: &Client) {
-        let _ = answer(client, &self.tree(), "unknown").await;
+    /// Removes what is here of the files, but for those in their final place, and takes back the
+    /// answers about it. Returns what could not be removed: it stays not trusted.
+    pub(super) async fn discard(self, client: &Client) -> Vec<PathBuf> {
+        let mut left = Vec::new();
+        for (folder, held) in [(self.root.path().to_path_buf(), self.tree())]
+            .into_iter()
+            .chain(self.placed.clone().map(|top| (top.clone(), top)))
+        {
+            let gone = tokio::task::spawn_blocking({
+                let folder = folder.clone();
+                move || remove(&folder)
+            });
+            if matches!(gone.await, Ok(Ok(()))) {
+                let _ = answer(client, &held, "unknown").await;
+            } else {
+                left.push(folder);
+            }
+        }
+        left
     }
 
     /// Looks at the complete tree and puts it in a new folder of `~/Projects/moved`, named after
     /// `theirs`. `there`: the chat's folder in the tree.
     pub(super) async fn publish(
-        &self,
+        &mut self,
         client: &Client,
         there: &Path,
         theirs: &Path,
@@ -125,37 +164,77 @@ impl Private {
         })
         .await??;
         let there = top.join(&sub);
-        // Before it is there: no program finds it with no answer.
+        self.placed = Some(top.clone());
+        // Before it is there: no program finds it with no answer. Each folder in it has this one.
         untrusted(client, &top).await?;
-        untrusted(client, &there).await?;
-        let moved = tokio::task::spawn_blocking({
+        tokio::task::spawn_blocking({
             let (from, to) = (tree.clone(), top.clone());
             move || fs::rename(from, to)
         })
-        .await?;
-        let held = match moved {
-            Ok(()) => held(client, &there).await,
-            Err(e) => Err(anyhow!(e).context(format!(
-                "the other machine's files were not put in {} (it must be on the same disk as \
-                 {})",
+        .await?
+        .with_context(|| {
+            format!(
+                "the other machine's files were not put in {} (it must be on the same disk as {})",
                 top.display(),
                 crate::config::home().display()
-            ))),
-        };
-        if let Err(e) = held {
-            for folder in [&there, &top] {
-                let _ = answer(client, folder, "unknown").await;
-            }
-            let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(top)).await;
-            return Err(e);
-        }
+            )
+        })?;
+        held(client, &there).await?;
+        self.placed = None;
         Ok(Published { top, there, starts })
     }
 }
 
-/// The refusal `e` of the other machine's files, with what the person can do.
-pub(super) fn refused(e: &anyhow::Error) -> anyhow::Error {
-    anyhow!("{e:#}. {ELSE}")
+/// The refusal `e` of the other machine's files, of which `left` is still here, with what the
+/// person can do.
+pub(super) fn refused(e: &anyhow::Error, left: &[PathBuf]) -> anyhow::Error {
+    if left.is_empty() {
+        return anyhow!("{e:#}. Nothing of it was kept here. {ELSE}");
+    }
+    let left: Vec<_> = left.iter().map(|p| p.display().to_string()).collect();
+    anyhow!(
+        "{e:#}. Files of it are still here, not trusted, and could not be removed: {}. Remove \
+         them yourself. {ELSE}",
+        pack::some(left.iter())
+    )
+}
+
+/// Removes the folders in `base` whose move no longer runs. Returns them, removed or not.
+fn sweep(base: &Path) -> Result<Vec<PathBuf>> {
+    let mut old = Vec::new();
+    for entry in fs::read_dir(base)? {
+        let folder = entry?.path();
+        // A running move made its lock before this one could look.
+        let lock = fs::File::open(folder.join(LOCK));
+        if lock.is_ok_and(|lock| HeldLock::take(lock, "it runs").is_err()) {
+            continue;
+        }
+        let _ = remove(&folder);
+        old.push(folder);
+    }
+    Ok(old)
+}
+
+/// Removes `folder` with all in it, also what an access rule or a mode in it forbids to remove.
+pub(super) fn remove(folder: &Path) -> std::io::Result<()> {
+    let once = || match fs::remove_dir_all(folder) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        done => done,
+    };
+    if once().is_ok() {
+        return Ok(());
+    }
+    // None of these follows a link.
+    #[cfg(target_os = "macos")]
+    let open = [&["/bin/chmod", "-RN"][..], &["/usr/bin/chflags", "-R", "0"]];
+    #[cfg(not(target_os = "macos"))]
+    let open: [&[&str]; 0] = [];
+    for command in open.into_iter().chain([&["chmod", "-R", "u+rwx"][..]]) {
+        if let Some((program, args)) = command.split_first() {
+            let _ = StdCommand::new(program).args(args).arg(folder).output();
+        }
+    }
+    once()
 }
 
 async fn answer(client: &Client, folder: &Path, level: &str) -> Result<()> {
@@ -208,12 +287,15 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
         if name.is_empty() { ".".to_owned() } else { name.escape_debug().to_string() }
     };
     let (mut starts, mut count, mut bytes) = (Vec::new(), 0usize, 0u64);
-    let mut folders = vec![tree.clone()];
-    while let Some(folder) = folders.pop() {
-        if repository(&folder) || (folder != *tree && there(&folder.join(".git"))) {
-            bail!("the other machine's files hold a git repository in {}", told(&folder));
+    // What git keeps of them is counted too, and not looked at again.
+    let mut folders = vec![(tree.clone(), false)];
+    while let Some((folder, gits)) = folders.pop() {
+        if !gits {
+            if repository(&folder) || (folder != *tree && there(&folder.join(".git"))) {
+                bail!("the other machine's files hold a git repository in {}", told(&folder));
+            }
+            starts.extend(STARTERS.iter().map(|n| folder.join(n)).filter(|p| there(p)));
         }
-        starts.extend(STARTERS.iter().map(|n| folder.join(n)).filter(|p| there(p)));
         let entries =
             fs::read_dir(&folder).with_context(|| format!("{} was not read", told(&folder)))?;
         for entry in entries {
@@ -229,13 +311,14 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
             if bytes > pack::MAX_UNPACKED {
                 bail!("the other machine's files are more than {} GiB", pack::MAX_UNPACKED >> 30);
             }
-            if kind.is_symlink() {
+            if kind.is_dir() {
+                let gits = gits || (ours && path == own);
+                folders.push((path, gits));
+            } else if gits {
+                // As git wrote it.
+            } else if kind.is_symlink() {
                 if !stays(tree, &folder, &fs::read_link(&path)?) {
                     bail!("a link in the other machine's files leaves them: {}", told(&path));
-                }
-            } else if kind.is_dir() {
-                if !(ours && path == own) {
-                    folders.push(path);
                 }
             } else if !kind.is_file() {
                 bail!("{} is no file, folder or link", told(&path));
@@ -254,27 +337,39 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
 /// Refuses `there`, a folder in the looked-at `tree`, as the chat's: it is a real folder, not in
 /// the repository made here, and git finds that repository in it, or none of the tree's.
 fn chats_folder(tree: &Path, there: &Path) -> Result<()> {
-    use std::os::unix::fs::MetadataExt as _;
     if there.canonicalize()? != there {
         bail!("the chat's subfolder is a link in the other machine's files");
     }
-    // By what the folder is, not by its name: the disk may read `.GIT` as `.git`.
-    let id = |path: &Path| path.symlink_metadata().map(|m| (m.dev(), m.ino())).ok();
-    let own = id(&tree.join(".git"));
-    if own.is_some() && there.ancestors().take_while(|at| *at != tree).any(|at| id(at) == own) {
+    if in_our_repository(tree, there) {
         bail!("the chat's subfolder is in git's own folder");
     }
-    let found = git(there, &["-c", "safe.bareRepository=explicit", "rev-parse", "--show-toplevel"])
-        .map(PathBuf::from);
+    let own = self::there(&tree.join(".git"));
+    let found = run_here(
+        &quiet::alone(
+            "read -r d || exit 2\n\
+             git -c safe.bareRepository=explicit -C \"$d\" rev-parse --show-toplevel",
+        ),
+        format!("{}\n", there.display()).as_bytes(),
+    )?;
+    let found = found.ok.then(|| PathBuf::from(found.stdout.trim_end_matches('\n')));
     let right = match &found {
-        Some(top) if own.is_some() => top == tree,
+        Some(top) if own => top == tree,
         Some(top) => !top.starts_with(tree),
-        None => own.is_none(),
+        None => !own,
     };
     if !right {
         bail!("git takes the chat's subfolder for a repository of its own");
     }
     Ok(())
+}
+
+/// Whether `at` is the repository made in `tree`, or in it: by what each folder is, not by its
+/// name, since the disk may read `.GIT` as `.git`.
+fn in_our_repository(tree: &Path, at: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let id = |path: &Path| path.symlink_metadata().map(|m| (m.dev(), m.ino())).ok();
+    let own = id(&tree.join(".git"));
+    own.is_some() && at.ancestors().take_while(|at| *at != tree).any(|at| id(at) == own)
 }
 
 fn there(path: &Path) -> bool {
@@ -313,12 +408,12 @@ fn stays(tree: &Path, folder: &Path, to: &Path) -> bool {
             }
             Component::RootDir | Component::Prefix(_) => return false,
         }
-        if !at.starts_with(tree) {
+        // The repository made here is not theirs to point into.
+        if !at.starts_with(tree) || in_our_repository(tree, &at) {
             return false;
         }
     }
-    // The repository made here is not theirs to point into.
-    !at.starts_with(tree.join(".git"))
+    true
 }
 
 /// Refuses `made` unless it holds what `blank` does, byte for byte, but for the names in `but`.

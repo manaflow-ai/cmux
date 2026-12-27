@@ -166,6 +166,6 @@ fn a_macs_rules_for_a_file_stay_out() {
         ("./in/._l", Link("f")),
         ("./in/._d/f", File("x")),
     ]);
-    assert_eq!(names, ["in/f", "in/._d/f"]);
+    assert_eq!(names, ["in/f", "in/._l", "in/._d/f"]);
     assert_eq!(left, LeftOut::default(), "they are no files of the person");
 }
