@@ -42,6 +42,7 @@ import concurrent.futures as cf
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -51,6 +52,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import zipfile
 from pathlib import Path
 
@@ -94,6 +96,18 @@ SUITE = "ios-flows"
 SIM_SCRIPT = "scripts/ci/cmux-next-ios-sim.sh"
 ARTIFACT = "artifacts/ios-sim/evidence.zip"
 DEFAULT_SHARDS = 2
+DEFAULT_MAX_UI_PER_SHARD = getattr(select_flows, "MAX_UI_PER_SHARD", 6)
+DEFAULT_MAX_KIT_PER_SHARD = getattr(select_flows, "MAX_KIT_PER_SHARD", 25)
+PR_PIPELINE_IOS_CHECK = "pr pipeline / ios"
+
+
+def _env_nonneg_int(name: str, default: int, environ=os.environ) -> int:
+    raw = (environ.get(name) or "").strip()
+    return int(raw) if raw.isdigit() else default
+
+
+def skip_kit_if_green_default(environ=os.environ) -> bool:
+    return (environ.get("CMUX_IOS_VERIFY_SKIP_KIT_IF_GREEN") or "1").strip() not in ("0", "false", "no", "off")
 # Host names are read from the fleet registry at run time (scripts/ci/fleet_config.py), never written here: every
 # machine name is scrubbed from public proof text, and Leo's own Macs (owner "leo") take no builds.
 LEGACY_WORKERS = tuple(sorted(fleet_config.names()))
@@ -231,12 +245,51 @@ def step_label(words: list[str]) -> str:
     return ", ".join(parts) if parts else "test"
 
 
-def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim: bool = False) -> list[dict]:
+def pr_pipeline_ios_green(repo: str, head: str) -> bool:
+    """True when `pr pipeline / ios` already completed with `success` on HEAD (judging the newest non-skipped run).
+    Fails closed (False) when unread, pending, skipped-only, or red, so kit tests still run."""
+    try:
+        q = urllib.parse.quote(PR_PIPELINE_IOS_CHECK, safe="")
+        data = gh_json("api", f"repos/{repo}/commits/{head}/check-runs?check_name={q}&per_page=100")
+    except (SystemExit, ValueError, TypeError):
+        return False
+    runs = [r for r in ((data or {}).get("check_runs") or [])
+            if isinstance(r, dict) and r.get("name") == PR_PIPELINE_IOS_CHECK
+            and r.get("status") == "completed" and r.get("conclusion") != "skipped"]
+    if not runs:
+        return False
+    latest = max(runs, key=lambda r: (str(r.get("completed_at") or ""), int(r.get("id") or 0)))
+    return latest.get("conclusion") == "success"
+
+
+def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim: bool = False, *,
+         shards: int | None = None,
+         max_ui_per_shard: int | None = DEFAULT_MAX_UI_PER_SHARD,
+         max_kit_per_shard: int | None = DEFAULT_MAX_KIT_PER_SHARD,
+         skip_kit: bool = False) -> list[dict]:
     """Plan automatic fleet shards, or one shard per explicit worker, plus pair-e2e when it applies. SLIM (the head's
-    simulator script takes `slim`) asks the test steps for an artifact without the app zip and the full video."""
+    simulator script takes `slim`) asks the test steps for an artifact without the app zip and the full video.
+    When many UI or kit suites are selected, shards scale up to keep each shard within max_ui_per_shard /
+    max_kit_per_shard so no shard hits the step timeout. With skip_kit=True, `only=` is omitted so
+    cmux-next-ios-sim.sh runs only the UI suites."""
     steps = []
-    placements = workers or [None] * DEFAULT_SHARDS
-    lines = select_flows.sim_args(selection, len(placements)) if selection["ios"] else []
+    min_shards = max(1, shards) if shards is not None else (len(workers) if workers else DEFAULT_SHARDS)
+    effective = {**selection, "kit": []} if skip_kit else selection
+    target_shards = min_shards
+    if max_ui_per_shard and max_ui_per_shard > 0 and effective.get("ui"):
+        target_shards = max(target_shards, math.ceil(len(effective["ui"]) / max_ui_per_shard))
+    if max_kit_per_shard and max_kit_per_shard > 0 and effective.get("kit"):
+        target_shards = max(target_shards, math.ceil(len(effective["kit"]) / max_kit_per_shard))
+    placements = workers or [None] * target_shards
+    if effective["ios"]:
+        try:
+            lines = select_flows.sim_args(effective, target_shards,
+                                          max_ui_per_shard=max_ui_per_shard,
+                                          max_kit_per_shard=max_kit_per_shard)
+        except TypeError:
+            lines = select_flows.sim_args(effective, target_shards)
+    else:
+        lines = []
     for i, line in enumerate(lines):
         words = line.split()
         if words[0] == "test":
@@ -256,9 +309,13 @@ def plan(selection: dict, flows: list[dict], workers: list[str], pair: str, slim
     return steps
 
 
-def delegated(selection: dict) -> list[dict]:
-    return [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped", "mode": "delegated",
+def delegated(selection: dict, kit_note: str | None = None) -> list[dict]:
+    rows = [{"name": f"swift {s['package']} {s['filter']}", "result": "skipped", "mode": "delegated",
              "note": "delegated: pr pipeline / mac runs it on this head"} for s in selection.get("swift", [])]
+    if kit_note and selection.get("kit"):
+        rows.append({"name": f"kit ({len(selection['kit'])} suites)", "result": "skipped", "mode": "delegated",
+                     "note": kit_note})
+    return rows
 
 
 
@@ -1684,7 +1741,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pr")
     ap.add_argument("--repo")
     ap.add_argument("--workers", default=os.environ.get("CMUX_IOS_VERIFY_WORKERS", ""),
-                    help="comma-separated worker hints; by default the fleet places two shards")
+                    help="comma-separated worker hints; by default the fleet places at least two shards")
+    ap.add_argument("--shards", type=int, default=None,
+                    help=f"minimum simulator shard count (default: {DEFAULT_SHARDS}, or len(--workers)); "
+                         "scales higher when suites exceed --max-ui-per-shard / --max-kit-per-shard")
+    ap.add_argument("--max-ui-per-shard", type=int,
+                    default=_env_nonneg_int("CMUX_IOS_VERIFY_MAX_UI_PER_SHARD", DEFAULT_MAX_UI_PER_SHARD),
+                    help="cap UI test suites per simulator shard (0 disables; default "
+                         f"{DEFAULT_MAX_UI_PER_SHARD})")
+    ap.add_argument("--max-kit-per-shard", type=int,
+                    default=_env_nonneg_int("CMUX_IOS_VERIFY_MAX_KIT_PER_SHARD", DEFAULT_MAX_KIT_PER_SHARD),
+                    help="cap kit test suites per simulator shard (0 disables; default "
+                         f"{DEFAULT_MAX_KIT_PER_SHARD})")
+    ap.add_argument("--skip-kit-if-green", action=argparse.BooleanOptionalAction,
+                    default=skip_kit_if_green_default(),
+                    help="skip CmuxMobileKit simulator re-runs when `pr pipeline / ios` already succeeded on this "
+                         "exact head (default: on; --no-skip-kit-if-green forces kit re-runs)")
+    ap.add_argument("--ui-only", action="store_true",
+                    help="skip CmuxMobileKit tests and run only UI suites (fast Visual-diff run)")
     ap.add_argument("--pair-e2e", choices=("auto", "always", "never"), default="auto",
                     help="run pair-e2e when selected (auto), always, or omit it (never; e.g. for Visual-diff on a "
                     "host without agent account credentials)")
@@ -1740,10 +1814,21 @@ def main(argv: list[str] | None = None) -> int:
     manifest = select_flows.load_manifest()
     changed = select_flows.changed_from_git(base_sha, head)
     selection = select_flows.select(manifest, changed, edited=select_flows.edited_flows(manifest, base_sha, head))
-    steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head))
+    kit_note: str | None = None
+    if selection["ios"] and selection["kit"]:
+        if a.ui_only:
+            kit_note = "skipped: --ui-only"
+        elif a.skip_kit_if_green and pr_pipeline_ios_green(repo, head):
+            kit_note = f"delegated: {PR_PIPELINE_IOS_CHECK} already passed on this head"
+            print(f"ios verify: {PR_PIPELINE_IOS_CHECK} already passed on {head[:10]}; "
+                  f"skipping {len(selection['kit'])} redundant CmuxMobileKit suites", file=sys.stderr, flush=True)
+    steps = plan(selection, manifest["flows"], workers, a.pair_e2e, slim=head_takes_slim(head),
+                 shards=a.shards, max_ui_per_shard=a.max_ui_per_shard,
+                 max_kit_per_shard=a.max_kit_per_shard, skip_kit=bool(kit_note))
     if a.plan:
         print(json.dumps({"head": head, "ios": selection["ios"], "flows": selection["flows"],
-                          "steps": steps, "scripts": selection["scripts"], "delegated": delegated(selection)}, indent=1))
+                          "steps": steps, "scripts": selection["scripts"],
+                          "delegated": delegated(selection, kit_note=kit_note)}, indent=1))
         if not selection["ios"]:
             print("not iOS-affecting: the proof is a no-flows pass (no simulator run)", file=sys.stderr)
         return 0
@@ -1812,7 +1897,7 @@ def main(argv: list[str] | None = None) -> int:
                 if a.queued_out:
                     Path(a.queued_out).write_text(".".join(sorted({str(r["step"]) for r in queued if r.get("step")})))
                 return QUEUED_EXIT
-            runs += delegated(selection)
+            runs += delegated(selection, kit_note=kit_note)
             detached = [r["name"] for r in runs if r.get("result") == "detached"]
             if detached:
                 print(f"ios verify: {', '.join(detached)} detached in the fleet queue; each step's check run "
