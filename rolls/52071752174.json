@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52071752174",
+  "recorded_at": "2026-12-27T07:11:31Z",
+  "reason": "cmux-tui 00689ddd6077 changes the image's cmux-tui (pinned 7441c2785c30)",
+  "dry_run": false,
+  "cmux_tui": "00689ddd6077b08ec6a31da6cc51a23d050eadb6",
+  "fixes": [
+    {
+      "sha": "00689ddd6077b08ec6a31da6cc51a23d050eadb6",
+      "mergedAt": "2026-12-27T06:38:46Z",
+      "subject": "perf(cmux-rd-link): coalesced/batched pipe2 Wake syscalls, zero-alloc datagram/TURN/poll paths, O(gap/64) ReplayWindow, and lowered panic-ratchet (Wave 75) (#89937)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T07:11:31Z",
+    "snapshot_id": "sh-8e7c78883591400b9b1614069aa3d387",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52071752174): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0e6a1c4e12dac53d16265d57b369908be2c51874",
+    "image": "cloud-native-auto-00689ddd-52071752174-1",
+    "revision": "ci-52071752174-1",
+    "at": "2026-12-27T07:11:31Z"
+  },
+  "rolled_back": false
+}
