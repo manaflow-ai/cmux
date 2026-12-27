@@ -70,10 +70,54 @@ struct LineTransportRouteScanner {
                     i = j + 1
                     return start..<j
                 }
-                if c == backslash || c < 0x20 { return nil }
+                if c == backslash || c < 0x20 || c >= 0x80 { return nil }
                 j += 1
             }
             return nil
+        }
+
+        func isContinuation(_ byte: UInt8) -> Bool {
+            byte >= 0x80 && byte <= 0xBF
+        }
+
+        func skipUTF8Sequence(_ lead: UInt8) -> Bool {
+            if lead >= 0xC2 && lead <= 0xDF {
+                guard i + 2 <= n, isContinuation(b.at(i + 1)) else { return false }
+                i += 2
+                return true
+            }
+            if lead >= 0xE0 && lead <= 0xEF {
+                guard i + 3 <= n else { return false }
+                let b1 = b.at(i + 1)
+                let b2 = b.at(i + 2)
+                guard isContinuation(b2) else { return false }
+                if lead == 0xE0 {
+                    guard b1 >= 0xA0 && b1 <= 0xBF else { return false }
+                } else if lead == 0xED {
+                    guard b1 >= 0x80 && b1 <= 0x9F else { return false }
+                } else {
+                    guard isContinuation(b1) else { return false }
+                }
+                i += 3
+                return true
+            }
+            if lead >= 0xF0 && lead <= 0xF4 {
+                guard i + 4 <= n else { return false }
+                let b1 = b.at(i + 1)
+                let b2 = b.at(i + 2)
+                let b3 = b.at(i + 3)
+                guard isContinuation(b2), isContinuation(b3) else { return false }
+                if lead == 0xF0 {
+                    guard b1 >= 0x90 && b1 <= 0xBF else { return false }
+                } else if lead == 0xF4 {
+                    guard b1 >= 0x80 && b1 <= 0x8F else { return false }
+                } else {
+                    guard isContinuation(b1) else { return false }
+                }
+                i += 4
+                return true
+            }
+            return false
         }
 
         func skipAnyString() -> Bool {
@@ -86,11 +130,21 @@ struct LineTransportRouteScanner {
                     return true
                 }
                 if c == backslash {
+                    guard i + 2 <= n else { return false }
+                    let esc = b.at(i + 1)
+                    // RFC 8259 simple escapes only; `\uXXXX` (including surrogate pairs) falls back to JSONDecoder.
+                    guard esc == quote || esc == backslash || esc == UInt8(ascii: "/")
+                            || esc == UInt8(ascii: "b") || esc == UInt8(ascii: "f")
+                            || esc == UInt8(ascii: "n") || esc == UInt8(ascii: "r")
+                            || esc == UInt8(ascii: "t") else { return false }
                     i += 2
-                    guard i <= n else { return false }
                     continue
                 }
                 if c < 0x20 { return false }
+                if c >= 0x80 {
+                    guard skipUTF8Sequence(c) else { return false }
+                    continue
+                }
                 i += 1
             }
             return false

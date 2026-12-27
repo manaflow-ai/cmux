@@ -4,13 +4,16 @@ import Testing
 
 @MainActor
 @Suite struct MenuBarIconCacheTests {
-    @Test func cachesAppIconLookupsAndNegativeMissesAcrossMenuOpens() {
+    @Test func cachesResolvedAppIconsAndRetriesPreviouslyMissingApps() {
         var urlLookups = 0
         var iconLoads = 0
+        var installedLate = false
         let cache = MenuBarIconCache(
             resolveAppURL: { bundleID in
                 urlLookups += 1
-                return bundleID == "com.apple.Safari" ? URL(fileURLWithPath: "/Applications/Safari.app") : nil
+                if bundleID == "com.apple.Safari" { return URL(fileURLWithPath: "/Applications/Safari.app") }
+                if bundleID == "com.example.Late", installedLate { return URL(fileURLWithPath: "/Applications/Late.app") }
+                return nil
             },
             loadIcon: { _ in
                 iconLoads += 1
@@ -25,11 +28,13 @@ import Testing
         #expect(urlLookups == 1)
         #expect(iconLoads == 1)
 
-        // Missing bundle IDs are cached as nil so repeated menu opens do not re-query LaunchServices.
-        #expect(cache.appIcon(bundleID: "com.example.Missing", side: 16) == nil)
-        #expect(cache.appIcon(bundleID: "com.example.Missing", side: 16) == nil)
-        #expect(urlLookups == 2)
-        #expect(iconLoads == 1)
+        // Missing bundle IDs are not permanently cached, so an app installed later resolves cleanly.
+        #expect(cache.appIcon(bundleID: "com.example.Late", side: 16) == nil)
+        installedLate = true
+        let late = cache.appIcon(bundleID: "com.example.Late", side: 16)
+        #expect(late != nil)
+        #expect(urlLookups == 3)
+        #expect(iconLoads == 2)
     }
 
     @Test func cachesSymbolImagesByNameLabelAndPointSize() {

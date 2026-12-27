@@ -27,6 +27,22 @@ import Testing
         #expect(LineTransportRouteScanner.scan(Data(#"{"event":"x","n":01}"#.utf8)) == nil)
         #expect(LineTransportRouteScanner.scan(Data(#"{"event":"x"} trailing"#.utf8)) == nil)
         #expect(LineTransportRouteScanner.scan(Data(#"{}"#.utf8)) == nil)
+        // Invalid JSON escapes and `\u` escapes fall back cleanly to JSONDecoder.
+        #expect(LineTransportRouteScanner.scan(Data(#"{"event":"x","a":"\q"}"#.utf8)) == nil)
+        #expect(LineTransportRouteScanner.scan(Data(#"{"event":"x","a":"\u12"}"#.utf8)) == nil)
+        #expect(LineTransportRouteScanner.scan(Data(#"{"event":"x","a":"\uZZZZ"}"#.utf8)) == nil)
+        #expect(LineTransportRouteScanner.scan(Data(#"{"event":"x","a":"\uD800"}"#.utf8)) == nil)
+        // Valid non-ASCII UTF-8 (CJK + emoji) stays on the fast path; invalid UTF-8 falls back.
+        #expect(LineTransportRouteScanner.scan(Data(#"{"event":"tab-updated","title":"日本語 🚀"}"#.utf8)) == .event("tab-updated"))
+        let invalidUTF8: [[UInt8]] = [
+            Array(#"{"event":"x","a":""#.utf8) + [0xFF] + Array(#""}"#.utf8),
+            Array(#"{"event":"x","a":""#.utf8) + [0xC0, 0xAF] + Array(#""}"#.utf8),
+            Array(#"{"event":"x","a":""#.utf8) + [0xED, 0xA0, 0x80] + Array(#""}"#.utf8),
+            Array(#"{"event":"x","a":""#.utf8) + [0xE2, 0x82] + Array(#""}"#.utf8),
+        ]
+        for bytes in invalidUTF8 {
+            #expect(LineTransportRouteScanner.scan(Data(bytes)) == nil)
+        }
     }
 
     @Test func hexEncodingMatchesFoundationLowercaseFormatAcrossEdgeCases() {

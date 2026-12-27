@@ -15,7 +15,7 @@ public import AppKit
     }
 
     private static let maxEntries = 64
-    private var appIcons: [AppKey: NSImage?] = [:]
+    private var appIcons: [AppKey: NSImage] = [:]
     private var symbols: [SymbolKey: NSImage?] = [:]
     private let resolveAppURL: (String) -> URL?
     private let loadIcon: (String) -> NSImage
@@ -31,17 +31,12 @@ public import AppKit
     public func appIcon(bundleID: String, side: CGFloat) -> NSImage? {
         let key = AppKey(bundleID: bundleID, side: side)
         if let cached = appIcons[key] { return cached }
-        let resolved: NSImage?
-        if let url = resolveAppURL(bundleID) {
-            let icon = loadIcon(url.path)
-            icon.size = NSSize(width: side, height: side)
-            resolved = icon
-        } else {
-            resolved = nil
-        }
+        guard let url = resolveAppURL(bundleID) else { return nil }
+        let icon = loadIcon(url.path)
+        icon.size = NSSize(width: side, height: side)
         if appIcons.count >= Self.maxEntries { appIcons.removeAll(keepingCapacity: true) }
-        appIcons[key] = resolved
-        return resolved
+        appIcons[key] = icon
+        return icon
     }
 
     public func symbol(name: String, label: String, pointSize: CGFloat) -> NSImage? {
