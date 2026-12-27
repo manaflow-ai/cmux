@@ -306,3 +306,11 @@ extension CloudClassicAppWiring {
 
     public func keeps(_ action: ActionID) -> Bool { isClassicEntitled && Self.actionIDs.contains(action) }
 }
+
+extension ClassicCloudController {
+    /// The press ``Host/perform`` makes. The pane asked before a close; every other action asks for itself.
+    public static func invocation(of action: ActionID, on target: ActionTargetRef, name: String?, machine: String) -> ActionInvocation {
+        let press = ActionInvocation(target: target, arguments: name.map { ["name": .string($0)] } ?? [:]).onMachine(machine)
+        return action == "closeWorkspace" || action == "closeTab" ? press.confirmed() : press
+    }
+}

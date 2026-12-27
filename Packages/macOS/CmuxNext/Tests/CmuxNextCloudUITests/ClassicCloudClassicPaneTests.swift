@@ -63,6 +63,12 @@ import Testing
         #expect(own.close(tab.id, on: "a") && store["p1"].isEmpty && released == [tab.id])
     }
 
+    /// Clicking the pane makes its dock the window's content; a page still opens in the workspace beside it.
+    @Test func aPageOpensBesideTheDockThatWasClicked() {
+        #expect(ClassicCloudWindowTabs.stage("work", of: ["dock", "work"], shown: "dock") { $0 } == "work")
+        #expect(ClassicCloudWindowTabs.stage(nil, of: ["work", "old"], shown: "work") { $0 } == "work")
+    }
+
     /// A link that takes a while never replaces what the person copied meanwhile.
     @Test func aLateLinkLeavesANewerCopyAlone() async throws {
         var copies = 0, copied: [String] = []

@@ -23,6 +23,12 @@ public struct ClassicCloudWindowTabs {
         (self.reveal, self.closeMounted, self.release) = (reveal, closeMounted, release)
     }
 
+    /// The workspace the pane's pages open in: the one beside the docks (`id`; nil: the window has none), never the pane's own
+    /// dock, which is what the window shows once the pane was clicked.
+    public static func stage<Content>(_ id: String?, of mounted: [Content], shown: Content?, id key: (Content) -> String) -> Content? {
+        mounted.first { key($0) == id } ?? shown
+    }
+
     /// The window's own tabs of the pane keyed `key`, by the names its strip shows; empty: none yet.
     public func listed(in key: String) -> [ClassicCloudController.WindowTab] {
         tabs[key].map { tab in
