@@ -345,6 +345,92 @@ class TargetedSuiteBuildTests(unittest.TestCase):
             self.assertNotIn("TargetBTests", calls)
             self.assertIn("BEGIN_ARTIFACT:", completed.stdout)
 
+    def test_targeted_multi_target_preserves_frameworks_deleted_by_subsequent_target_build(self) -> None:
+        if os.uname().sysname == "Linux":
+            self.skipTest("macOS SwiftBuild targeted mode only runs on Darwin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = pathlib.Path(temp_dir)
+            bin_products = temp / "Multi/.build/out/Products/Debug"
+            swift_fw_sim = (
+                'if [ "$1" = build ]; then\n'
+                '  case " $* " in\n'
+                '    *" --target TargetATests "*)\n'
+                f'      mkdir -p "{bin_products}/Sparkle.framework/Versions/B"\n'
+                f'      echo sparkle > "{bin_products}/Sparkle.framework/Versions/B/Sparkle"\n'
+                f'      ln -sfn B "{bin_products}/Sparkle.framework/Versions/Current"\n'
+                f'      ln -sfn Versions/Current/Sparkle "{bin_products}/Sparkle.framework/Sparkle"\n'
+                '      ;;\n'
+                '    *" --target TargetBTests "*)\n'
+                f'      rm -rf "{bin_products}/Sparkle.framework"\n'
+                '      ;;\n'
+                '  esac\n'
+                'fi\n'
+            )
+            pkg, env, _ = self._setup_multi_target(temp, swift_extra=swift_fw_sim)
+            xc_helper = temp / "Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-xctest-helper"
+            orig_xc = xc_helper.read_text(encoding="utf-8")
+            xc_helper.write_text(
+                '#!/bin/bash\n'
+                'bundle="$1"\n'
+                'if [ "$(basename "$bundle")" = TargetATests.xctest ]; then\n'
+                '  fw="$(dirname "$bundle")/Sparkle.framework/Versions/B/Sparkle"\n'
+                '  if [ ! -f "$fw" ]; then\n'
+                '    echo "error: Library not loaded: @rpath/Sparkle.framework/Versions/B/Sparkle" >&2\n'
+                '    exit 1\n'
+                '  fi\n'
+                'fi\n'
+                + orig_xc.split("\n", 1)[1],
+                encoding="utf-8",
+            )
+            xc_helper.chmod(0o755)
+            env["CMUX_SWIFT_TEST_SUITES"] = "ASuite,BSuite"
+            completed = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stdout)
+            self.assertTrue((bin_products / "Sparkle.framework/Versions/B/Sparkle").is_file())
+            self.assertTrue((bin_products / "Sparkle.framework/Sparkle").is_symlink())
+            self.assertIn("Swift test suites: 2 passed, 0 failed", completed.stdout)
+
+    def test_direct_zero_still_uses_targeted_build_and_test_product(self) -> None:
+        if os.uname().sysname == "Linux":
+            self.skipTest("macOS SwiftBuild targeted mode only runs on Darwin")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp = pathlib.Path(temp_dir)
+            swift_run_test = (
+                'if [ "$1" = test ] && [ "${2:-}" != list ]; then\n'
+                '  echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."\n'
+                '  exit 0\n'
+                'fi\n'
+            )
+            pkg, env, log = self._setup_multi_target(temp, swift_extra=swift_run_test)
+            env["CMUX_SWIFT_TEST_SUITES"] = "ASuite"
+            env["CMUX_SWIFT_TEST_DIRECT"] = "0"
+            completed = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir, env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls = log.read_text(encoding="utf-8") if log.exists() else ""
+            self.assertEqual(completed.returncode, 0, completed.stdout)
+            self.assertIn("swift build --target TargetATests ", calls)
+            self.assertNotIn("TargetBTests", calls)
+            self.assertNotIn("swift test list", calls)
+            self.assertIn("--test-product TargetATests", calls)
+            self.assertIn("Swift test suites: 1 passed, 0 failed", completed.stdout)
+
+            # Even when targeted builds are opted out, CMUX_SWIFT_TEST_DIRECT=0 passes --test-product.
+            log.write_text("", encoding="utf-8")
+            completed2 = subprocess.run(
+                [str(RUNNER), str(pkg)], cwd=temp_dir,
+                env={**env, "CMUX_SWIFT_SUITE_TARGETED_BUILD": "0"}, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=DEADLINE_SECONDS,
+            )
+            calls2 = log.read_text(encoding="utf-8")
+            self.assertEqual(completed2.returncode, 0, completed2.stdout)
+            self.assertIn("swift test list ", calls2)
+            self.assertIn("--test-product TargetATests", calls2)
+
 
 if __name__ == "__main__":
     unittest.main()

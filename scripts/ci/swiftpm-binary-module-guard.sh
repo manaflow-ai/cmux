@@ -452,3 +452,58 @@ for target, mods in missing.items():
 sys.exit(1)
 DEP_PY
 }
+
+# swiftpm_copy_tree SRC DST: copy a framework bundle preserving symlinks and
+# metadata. Uses APFS clonefile (`cp -c -a`) on macOS when possible so snapshots
+# cost ~0 extra blocks and milliseconds, falling back to `cp -a`.
+swiftpm_copy_tree() {
+  local src="$1" dst="$2"
+  rm -rf -- "$dst"
+  cp -c -a "$src" "$dst" 2>/dev/null || cp -a "$src" "$dst"
+}
+
+# swiftpm_snapshot_frameworks BIN_PATH SNAPSHOT_DIR / swiftpm_restore_frameworks:
+# On Xcode 27+ SwiftBuild, running a second `swift build --target <Other>` runs
+# stale-file removal over out/Products/<Config>/ and deletes processed dynamic
+# `.xcframework` bundles (such as Sparkle.framework) that the second target does
+# not depend on, breaking dlopen() of earlier test bundles (fleet 2026-12-27:
+# b74c5f33, c24909eb, e123c0c8, 5f7dbe89, 77e72456). Snapshot built `.framework`
+# bundles after each target build and restore any deleted ones once all targets
+# finish building.
+swiftpm_snapshot_frameworks() {
+  local bin_path="$1" snapshot_dir="$2" fw name
+  [ -d "$bin_path" ] || return 0
+  mkdir -p "$snapshot_dir"
+  for fw in "$bin_path"/*.framework; do
+    [ -d "$fw" ] || continue
+    name="${fw##*/}"
+    swiftpm_copy_tree "$fw" "$snapshot_dir/$name"
+  done
+  if [ -d "$bin_path/PackageFrameworks" ]; then
+    mkdir -p "$snapshot_dir/PackageFrameworks"
+    for fw in "$bin_path/PackageFrameworks"/*.framework; do
+      [ -d "$fw" ] || continue
+      name="${fw##*/}"
+      swiftpm_copy_tree "$fw" "$snapshot_dir/PackageFrameworks/$name"
+    done
+  fi
+}
+
+swiftpm_restore_frameworks() {
+  local bin_path="$1" snapshot_dir="$2" fw name
+  [ -d "$bin_path" ] && [ -d "$snapshot_dir" ] || return 0
+  for fw in "$snapshot_dir"/*.framework; do
+    [ -d "$fw" ] || continue
+    name="${fw##*/}"
+    [ -e "$bin_path/$name" ] || swiftpm_copy_tree "$fw" "$bin_path/$name"
+  done
+  if [ -d "$snapshot_dir/PackageFrameworks" ]; then
+    mkdir -p "$bin_path/PackageFrameworks"
+    for fw in "$snapshot_dir/PackageFrameworks"/*.framework; do
+      [ -d "$fw" ] || continue
+      name="${fw##*/}"
+      [ -e "$bin_path/PackageFrameworks/$name" ] \
+        || swiftpm_copy_tree "$fw" "$bin_path/PackageFrameworks/$name"
+    done
+  fi
+}

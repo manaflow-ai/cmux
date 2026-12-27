@@ -149,6 +149,9 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             log = scratch / "calls.log"
             bin_dir = scratch / "bin"
             bin_dir.mkdir()
+            real_git = shutil.which("git") or "/usr/bin/git"
+            (bin_dir / "git").write_text(f"#!/bin/bash\nunset DEVELOPER_DIR\nexec \"{real_git}\" \"$@\"\n")
+            (bin_dir / "git").chmod(0o755)
             (tc_bin / "swift-test").write_text("#!/bin/bash\nexit 0\n")
             (tc_bin / "xctest").write_text(
                 "#!/bin/bash\n"
@@ -312,6 +315,171 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
                 ],
             )
 
+    def test_xcframework_macos_slice_added_to_dyld_framework_path(self):
+        import plistlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools = root / "tools"
+            platform = tools / "MacOSX.platform"
+            sdk = platform / "Developer/SDKs/MacOSX.sdk"
+            (platform / "Developer/Library/Frameworks").mkdir(parents=True)
+            sdk.mkdir(parents=True)
+            scratch = root / "Pkg/.build"
+            bin_dir = scratch / "out/Products/Debug"
+            bundle = bin_dir / "AppTests.xctest"
+            (bundle / "Contents/MacOS").mkdir(parents=True)
+            (bundle / "Contents/MacOS/AppTests").write_text("")
+            xcf = scratch / "artifacts/sparkle/Sparkle/Sparkle.xcframework"
+            mac_slice = xcf / "macos-arm64_x86_64"
+            ios_slice = xcf / "ios-arm64"
+            cat_slice = xcf / "ios-arm64_x86_64-maccatalyst"
+            (mac_slice / "Sparkle.framework").mkdir(parents=True)
+            (ios_slice / "Sparkle.framework").mkdir(parents=True)
+            (cat_slice / "Sparkle.framework").mkdir(parents=True)
+            (xcf / "Info.plist").write_bytes(plistlib.dumps({
+                "AvailableLibraries": [
+                    {"LibraryIdentifier": "macos-arm64_x86_64", "LibraryPath": "Sparkle.framework",
+                     "SupportedPlatform": "macos"},
+                    {"LibraryIdentifier": "ios-arm64", "LibraryPath": "Sparkle.framework",
+                     "SupportedPlatform": "ios"},
+                    {"LibraryIdentifier": "ios-arm64_x86_64-maccatalyst", "LibraryPath": "Sparkle.framework",
+                     "SupportedPlatform": "ios", "SupportedPlatformVariant": "maccatalyst"},
+                ]
+            }))
+            dyld_out = root / "dyld.txt"
+            xc_helper = tools / "swiftpm-xctest-helper"
+            st_helper = tools / "swiftpm-testing-helper"
+            xc_helper.write_text(
+                f"#!{sys.executable}\n"
+                "import os, pathlib, sys\n"
+                f"pathlib.Path({str(dyld_out)!r}).write_text(os.environ.get('DYLD_FRAMEWORK_PATH', ''), encoding='utf-8')\n"
+                'pathlib.Path(sys.argv[2]).write_text(\'{"name":"All","tests":[]}\', encoding="utf-8")\n'
+            )
+            st_helper.write_text("#!/bin/bash\necho 'AppTests.S/t()'\n")
+            xc_helper.chmod(0o755)
+            st_helper.chmod(0o755)
+            r = subprocess.run(
+                [
+                    sys.executable, str(ROOT / "scripts/ci/run_swift_test_bundle.py"), "--list",
+                    "--bundle", str(bundle),
+                    "--xctest-helper", str(xc_helper), "--helper", str(st_helper),
+                    "--platform", str(platform), "--sdk", str(sdk),
+                    "--out", str(root / "all.txt"), "--xctest-out", str(root / "xc.txt"),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            parts = dyld_out.read_text(encoding="utf-8").strip().split(":")
+            self.assertIn(str(bin_dir), parts)
+            self.assertIn(str(mac_slice), parts)
+            self.assertLess(parts.index(str(bin_dir)), parts.index(str(mac_slice)))
+            self.assertNotIn(str(ios_slice), parts)
+            self.assertNotIn(str(cat_slice), parts)
+
+    def test_package_test_lane_multi_target_preserves_removed_frameworks(self):
+        import shutil
+        with tempfile.TemporaryDirectory(prefix="lane-fw-preserve-") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci")
+            pkg = repo / "Packages/macOS/Multi"
+            for rel in ("Tests/TargetATests", "Tests/TargetBTests", "Tests/TargetCTests"):
+                (pkg / rel).mkdir(parents=True)
+            (pkg / "Package.swift").write_text(
+                '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Multi", targets: [\n'
+                '  .testTarget(name: "TargetATests"),\n  .testTarget(name: "TargetBTests"),\n  .testTarget(name: "TargetCTests"),\n])\n'
+            )
+            (pkg / "Tests/TargetATests/A.swift").write_text("import Testing\n@Suite struct ASuite { @Test func ok() {} }\n")
+            (pkg / "Tests/TargetBTests/B.swift").write_text("import Testing\n@Suite struct BSuite { @Test func ok() {} }\n")
+            (pkg / "Tests/TargetCTests/C.swift").write_text("import Testing\n@Suite struct CSuite { @Test func ok() {} }\n")
+            for cmd in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "init")):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *cmd], check=True)
+            dev = root / "Xcode.app/Contents/Developer"
+            tc_bin = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
+            tc_libexec = dev / "Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm"
+            platform = dev / "Platforms/MacOSX.platform"
+            sdk = platform / "Developer/SDKs/MacOSX.sdk"
+            bin_dir = root / "bin"
+            for d in (tc_bin, tc_libexec, platform / "Developer/Library/Frameworks", sdk, bin_dir):
+                d.mkdir(parents=True, exist_ok=True)
+            bin_products = pkg / ".build/out/Products/Debug"
+            real_git = shutil.which("git") or "/usr/bin/git"
+            (bin_dir / "git").write_text(f'#!/bin/bash\nunset DEVELOPER_DIR\nexec "{real_git}" "$@"\n')
+            (bin_dir / "git").chmod(0o755)
+            (tc_bin / "swift-test").write_text("#!/bin/bash\nexit 0\n")
+            (tc_bin / "xctest").write_text("#!/bin/bash\nexit 0\n")
+            (tc_libexec / "swiftpm-xctest-helper").write_text(
+                '#!/bin/bash\n'
+                'bundle="$1"\n'
+                'if [ "$(basename "$bundle")" = TargetATests.xctest ]; then\n'
+                '  [ -f "$(dirname "$bundle")/Sparkle.framework/Versions/B/Sparkle" ] || { echo "missing Sparkle.framework" >&2; exit 1; }\n'
+                'fi\n'
+                'printf \'{"name":"All","tests":[]}\\n\' > "$2"\n'
+            )
+            (tc_libexec / "swiftpm-testing-helper").write_text(
+                '#!/bin/bash\n'
+                'for a in "$@"; do\n'
+                '  if [ "$a" = --list-tests ]; then\n'
+                '    name=$(basename "$2")\n'
+                '    if [ "$name" = TargetATests ]; then echo "TargetATests.ASuite/ok()"; exit 0; fi\n'
+                '    if [ "$name" = TargetBTests ]; then echo "TargetBTests.BSuite/ok()"; exit 0; fi\n'
+                '    exit 69\n'
+                '  fi\n'
+                'done\n'
+                'echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."\n'
+            )
+            (bin_dir / "xcrun").write_text(
+                '#!/bin/bash\n'
+                'case "$*" in\n'
+                f'  *"--find swift-test"*) echo "{tc_bin / "swift-test"}" ;;\n'
+                f'  *"--find xctest"*) echo "{tc_bin / "xctest"}" ;;\n'
+                f'  *"--show-sdk-platform-path"*) echo "{platform}" ;;\n'
+                f'  *"--show-sdk-path"*) echo "{sdk}" ;;\n'
+                '  *) exit 1 ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "swift").write_text(
+                '#!/bin/bash\n'
+                'case "$1 ${2:-}" in "package resolve"|"--version "*) echo "Swift version 6.4.2"; exit 0 ;; esac\n'
+                'for a in "$@"; do\n'
+                f'  if [ "$a" = --show-bin-path ]; then echo "{bin_products}"; exit 0; fi\n'
+                'done\n'
+                'target=""; prev=""\n'
+                'for a in "$@"; do\n'
+                '  if [ "$prev" = --target ]; then target="$a"; fi\n'
+                '  prev="$a"\n'
+                'done\n'
+                'if [ -n "$target" ]; then\n'
+                f'  mkdir -p "{bin_products}/$target.xctest/Contents/MacOS"\n'
+                f'  : > "{bin_products}/$target.xctest/Contents/MacOS/$target"\n'
+                '  if [ "$target" = TargetATests ]; then\n'
+                f'    mkdir -p "{bin_products}/Sparkle.framework/Versions/B"\n'
+                f'    echo sparkle > "{bin_products}/Sparkle.framework/Versions/B/Sparkle"\n'
+                '  elif [ "$target" = TargetBTests ]; then\n'
+                f'    rm -rf "{bin_products}/Sparkle.framework"\n'
+                '  fi\n'
+                'fi\n'
+                'echo "Build complete!"\n'
+            )
+            for t in (tc_bin / "swift-test", tc_bin / "xctest", tc_libexec / "swiftpm-xctest-helper",
+                      tc_libexec / "swiftpm-testing-helper", bin_dir / "xcrun", bin_dir / "swift"):
+                t.chmod(0o755)
+            (root / "runner-tmp").mkdir()
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                   "DEVELOPER_DIR": str(dev), "RUNNER_TEMP": str(root / "runner-tmp"),
+                   "CMUX_PACKAGE_LANE_TEST_OS": "Darwin"}
+            for name in ("GITHUB_OUTPUT", "GITHUB_ACTIONS", "EVENT_NAME", "FULL_SUITE", "CMUX_SWIFT_TEST_DEBUG_INFO",
+                         "CMUX_SWIFT_SANITIZE", "CMUX_SWIFT_SUITE_CONFIGURATION", "CMUX_CI_CPU_BUDGET",
+                         "CMUX_SWIFT_SUITE_TARGETED_BUILD"):
+                env.pop(name, None)
+            r = subprocess.run(
+                ["bash", "scripts/ci/package-test-lane.sh", "suite", "Packages/macOS/Multi", "ASuite,BSuite"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((bin_products / "Sparkle.framework/Versions/B/Sparkle").is_file())
 
 if __name__ == "__main__":
     unittest.main()

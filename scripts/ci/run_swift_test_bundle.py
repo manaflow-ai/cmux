@@ -43,6 +43,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import plistlib
 import re
 import signal
 import subprocess
@@ -68,6 +69,73 @@ def main_thread_checker(platform: str) -> Path | None:
     return dylib if dylib.is_file() else None
 
 
+def _scratch_roots_for_bundles(bundles: list[Path]) -> list[Path]:
+    """Locate SwiftPM scratch dirs (containing `artifacts/`) above built `.xctest` bundles."""
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for bundle in bundles:
+        for parent in bundle.parents:
+            if (parent / "artifacts").is_dir():
+                if parent not in seen:
+                    seen.add(parent)
+                    roots.append(parent)
+                break
+            if parent.name == ".build":
+                break
+    return roots
+
+
+def _xcframework_macos_framework_dirs(bundles: list[Path]) -> list[str]:
+    """Return macOS `.framework` slice parent dirs from `<scratch>/artifacts/**/*.xcframework`."""
+    dirs: list[str] = []
+    seen: set[str] = set()
+    for scratch in _scratch_roots_for_bundles(bundles):
+        artifacts = scratch / "artifacts"
+        for info_plist in sorted(artifacts.rglob("*.xcframework/Info.plist")):
+            try:
+                data = plistlib.loads(info_plist.read_bytes())
+            except (OSError, plistlib.InvalidFileException, ValueError):
+                continue
+            libs = data.get("AvailableLibraries")
+            if not isinstance(libs, list):
+                continue
+            xcf_dir = info_plist.parent
+            for lib in libs:
+                if not isinstance(lib, dict):
+                    continue
+                if lib.get("SupportedPlatform") != "macos":
+                    continue
+                if lib.get("SupportedPlatformVariant"):
+                    continue
+                lib_id = lib.get("LibraryIdentifier")
+                lib_path = lib.get("LibraryPath")
+                if not isinstance(lib_id, str) or not isinstance(lib_path, str):
+                    continue
+                if not lib_path.endswith(".framework"):
+                    continue
+                slice_dir = xcf_dir / lib_id
+                if (slice_dir / lib_path).is_dir():
+                    s = str(slice_dir)
+                    if s not in seen:
+                        seen.add(s)
+                        dirs.append(s)
+    return dirs
+
+
+def _bundle_framework_dirs(bundles: list[Path]) -> list[str]:
+    """Return built product directories (`bin_path` and `PackageFrameworks`) for `--bundle`s."""
+    dirs: list[str] = []
+    seen: set[str] = set()
+    for bundle in bundles:
+        for candidate in (bundle.parent, bundle.parent / "PackageFrameworks"):
+            if candidate.is_dir():
+                s = str(candidate)
+                if s not in seen:
+                    seen.add(s)
+                    dirs.append(s)
+    return dirs
+
+
 def phase_environment(args: argparse.Namespace, xctest: bool, include_checker: bool = True) -> dict[str, str]:
     env = os.environ.copy()
     mode = env.get("CMUX_MAIN_THREAD_CHECKER") or "crash"
@@ -79,8 +147,15 @@ def phase_environment(args: argparse.Namespace, xctest: bool, include_checker: b
         if mode == "crash":
             env["MTC_CRASH_ON_REPORT"] = "1"
     developer = Path(args.platform) / "Developer"
+    bundle_paths = [Path(p) for p in (getattr(args, "bundle", None) or ())]
+    fw_parts = [
+        *_bundle_framework_dirs(bundle_paths),
+        f"{developer}/Library/Frameworks",
+        f"{developer}/Library/PrivateFrameworks",
+        *_xcframework_macos_framework_dirs(bundle_paths),
+    ]
     env["DYLD_FRAMEWORK_PATH"] = prepend(
-        f"{developer}/Library/Frameworks:{developer}/Library/PrivateFrameworks",
+        ":".join(fw_parts),
         env.get("DYLD_FRAMEWORK_PATH"),
     )
     env["DYLD_LIBRARY_PATH"] = prepend(f"{developer}/usr/lib", env.get("DYLD_LIBRARY_PATH"))

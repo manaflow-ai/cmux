@@ -86,10 +86,19 @@ if [[ "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:-}" == "export-settings" ]]; then
     fi
   fi
   if [ "$export_targeted" -eq 1 ]; then
+    export_fw_snapshot=""
+    if [ "${#export_targets[@]}" -gt 1 ]; then
+      export_fw_snapshot="$(mktemp -d)"
+    fi
     for target_name in "${export_targets[@]}"; do
       echo "Building target $target_name ($package_path) for settings export" >&2
       swift build --target "$target_name" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" >&2
+      [ -z "$export_fw_snapshot" ] || swiftpm_snapshot_frameworks "$bin_path" "$export_fw_snapshot"
     done
+    if [ -n "$export_fw_snapshot" ]; then
+      swiftpm_restore_frameworks "$bin_path" "$export_fw_snapshot"
+      rm -rf "$export_fw_snapshot"
+    fi
     for target_name in "${export_targets[@]}"; do
       if [ -d "$bin_path/$target_name.xctest" ]; then
         export_bundle_args+=(--bundle "$bin_path/$target_name.xctest")
@@ -291,7 +300,7 @@ case "$(cd "$package_path" && pwd -P)" in
     # process. Resolve and fetch once for the run, in the background while
     # the suites are listed; the tests read CMUX_NEXT_TUI_TREE_PATH and
     # never fetch again. They never wait for an unpublished tree.
-    if [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ]; then
+    if [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ] && [ "${CMUX_NEXT_SKIP_TUI_TREE:-0}" != 1 ]; then
       (
         cd "$script_dir/../.." || exit 0
         export CMUX_TUI_TREE_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-0}"
@@ -343,7 +352,7 @@ targeted_testing_helper=""
 targeted_platform_path=""
 targeted_sdk_path=""
 bin_path=""
-if [ "$direct" -eq 1 ] && [ "${#only_suites[@]}" -gt 0 ] \
+if [ "${#only_suites[@]}" -gt 0 ] \
   && [ "$(uname -s)" != Linux ] \
   && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ] \
   && [ -f "$package_path/Package.swift" ] \
@@ -374,12 +383,20 @@ build_log="$evidence_dir/build.log"
 if [ "$targeted_build" -eq 1 ]; then
   build_targeted_targets() {
     local t s=0
+    local fw_snapshot="$evidence_dir/preserved-frameworks"
+    rm -rf "$fw_snapshot"
     : > "$build_log"
     for t in "${targeted_targets[@]}"; do
       echo "Building target $t ($package_path)"
       swift build --target "$t" ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" < /dev/null 2>&1 \
         | tee -a "$build_log" || { s=$?; return "$s"; }
+      if [ "${#targeted_targets[@]}" -gt 1 ]; then
+        swiftpm_snapshot_frameworks "$bin_path" "$fw_snapshot"
+      fi
     done
+    if [ "${#targeted_targets[@]}" -gt 1 ]; then
+      swiftpm_restore_frameworks "$bin_path" "$fw_snapshot"
+    fi
     return 0
   }
   echo "Targeted Swift test build (${#targeted_targets[@]} target(s): ${targeted_targets[*]}) for ${#only_suites[@]} suite(s)."
@@ -484,13 +501,17 @@ if [ "$targeted_build" -eq 1 ]; then
     tree_key="$(cat "$evidence_dir/tui-tree-key" 2>/dev/null || true)"
     [ -z "$tree_key" ] || export CMUX_TUI_TREE_KEY="$tree_key"
   fi
-  bundle_args=("${targeted_bundle_args[@]}")
-  xctest_tool="$targeted_xctest_tool"
-  testing_helper="$targeted_testing_helper"
-  platform_path="$targeted_platform_path"
-  sdk_path="$targeted_sdk_path"
-  package_dir="$(cd "$package_path" && pwd -P)"
-  echo "Running suites directly from $((${#bundle_args[@]} / 2)) test bundle(s) in $bin_path (CMUX_SWIFT_TEST_DIRECT=1, targeted)."
+  if [ "$direct" -eq 1 ]; then
+    bundle_args=("${targeted_bundle_args[@]}")
+    xctest_tool="$targeted_xctest_tool"
+    testing_helper="$targeted_testing_helper"
+    platform_path="$targeted_platform_path"
+    sdk_path="$targeted_sdk_path"
+    package_dir="$(cd "$package_path" && pwd -P)"
+    echo "Running suites directly from $((${#bundle_args[@]} / 2)) test bundle(s) in $bin_path (CMUX_SWIFT_TEST_DIRECT=1, targeted)."
+  else
+    echo "Running suites via swift test --skip-build --test-product from ${#targeted_targets[@]} targeted test bundle(s) in $bin_path (CMUX_SWIFT_TEST_DIRECT=0, targeted)."
+  fi
 else
   phase filters
   python3 "$script_dir/require_swift_test_execution.py" \
@@ -507,6 +528,13 @@ else
     swift test list ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --skip-build --disable-swift-testing \
       > "$evidence_dir/xctest-tests.txt" < /dev/null &
     xctest_list_job=$!
+  elif [ "$(uname -s)" != Linux ]; then
+    # Resolve bin_path once so compile-string-catalogs.sh and per-suite
+    # `--test-product` lookup reuse it without spawning swift build per suite.
+    candidate_bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path 2>/dev/null || true)"
+    if [[ "$candidate_bin_path" == /* ]] && [ -d "$candidate_bin_path" ]; then
+      bin_path="$candidate_bin_path"
+    fi
   fi
   # swift build copies String Catalogs into the resource bundles uncompiled; without
   # the compiled <lang>.lproj tables, localization suites fail (cmux-next.yml and
@@ -629,8 +657,23 @@ attempt_suite() {
       --tests "$evidence_dir/discovered-tests.txt" --xctest-tests "$evidence_dir/xctest-tests.txt"
       --filter "$suite")
   else
+    # On Xcode 27+ SwiftBuild (one `.xctest` per test target), pass
+    # `--test-product <Target>` so `swift test --skip-build` starts only this
+    # suite's bundle instead of all 96 test bundles (151-216 s overhead/suite)
+    # and works cleanly after targeted `swift build --target` builds.
+    local product_args=() product_name="" plain_suite candidate_target
+    plain_suite="${suite#^}"
+    plain_suite="${plain_suite//\\/}"
+    candidate_target="${plain_suite%%.*}"
+    if [ "$candidate_target" != "$plain_suite" ] && [[ "$candidate_target" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] \
+      && [ -n "${bin_path:-}" ] && [ -d "$bin_path/$candidate_target.xctest" ]; then
+      product_name="$candidate_target"
+    elif [ -f "$script_dir/swift_test_product.py" ]; then
+      product_name="$(python3 "$script_dir/swift_test_product.py" "$package_path" "$suite" 2>/dev/null || true)"
+    fi
+    [ -z "$product_name" ] || product_args=(--test-product "$product_name")
     command=(swift test ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --skip-build
-      ${lock_args[@]+"${lock_args[@]}"} --filter "$suite")
+      ${product_args[@]+"${product_args[@]}"} ${lock_args[@]+"${lock_args[@]}"} --filter "$suite")
   fi
   python3 "$script_dir/hung_test_watchdog.py" \
     --timeout-seconds "$suite_timeout_seconds" --stall-seconds "$stall_seconds" \

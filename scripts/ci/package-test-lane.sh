@@ -1132,14 +1132,24 @@ run_suite() {
     fi
   fi
   if [ "$targeted_build" = 1 ]; then
+    local targeted_fw_snapshot=""
+    if [ "${#targeted_targets[@]}" -gt 1 ]; then
+      targeted_fw_snapshot="$(mktemp -d -t swift-suite-fw.XXXXXX)"
+    fi
     build_suite_targets() {
       local t s=0
+      if [ -n "$targeted_fw_snapshot" ]; then
+        rm -rf "$targeted_fw_snapshot"
+        mkdir -p "$targeted_fw_snapshot"
+      fi
       : > "$build_log"
       for t in "${targeted_targets[@]}"; do
         echo "Building target $t ($suite_package)"
         swift build --target "$t" "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 \
           | tee -a "$build_log" || { s=$?; return "$s"; }
+        [ -z "$targeted_fw_snapshot" ] || swiftpm_snapshot_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
       done
+      [ -z "$targeted_fw_snapshot" ] || swiftpm_restore_frameworks "$targeted_bin_path" "$targeted_fw_snapshot"
       return 0
     }
     echo "::group::swift build --target (${targeted_targets[*]}) ${configuration[*]} $suite_package"
@@ -1164,9 +1174,11 @@ run_suite() {
       build_suite_targets || build_status=$?
     fi
     if [ "$build_status" -ne 0 ]; then
+      [ -z "$targeted_fw_snapshot" ] || rm -rf "$targeted_fw_snapshot"
       record_suite_outcome compile "$build_status" "$build_log"
       exit "$build_status"
     fi
+    [ -z "$targeted_fw_snapshot" ] || rm -rf "$targeted_fw_snapshot"
     rm -f "$build_log"
     for target_name in "${targeted_targets[@]}"; do
       if [ -d "$targeted_bin_path/$target_name.xctest" ]; then
