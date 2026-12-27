@@ -5,6 +5,9 @@ pub const UNSUPPORTED_AGENT: &str = "unsupported_agent";
 /// Grok's `api_key`).
 pub const UNSUPPORTED: &str = "unsupported";
 pub const SHARED_MACHINE: &str = "shared_machine";
+/// A Cloud machine whose record (`/etc/cmux/vm-kind`) has not come yet: it can be a team's
+/// ([`Machine::shared`](super::Machine::shared)), so it is refused until the record says whose it is.
+pub const OWNER_UNKNOWN: &str = "owner_unknown";
 pub const BUSY: &str = "busy";
 pub const CLI_MISSING: &str = "cli_missing";
 pub const UPDATE_CLAUDE: &str = "update_claude";

@@ -574,6 +574,13 @@ impl Machine {
 
     pub(crate) fn refuse_shared(&self) -> Result<(), LoginError> {
         if self.shared() {
+            let kind = std::fs::symlink_metadata(self.root.join("etc/cmux/vm-kind"));
+            if kind.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return Err(LoginError::new(
+                    reason::OWNER_UNKNOWN,
+                    "cmux does not know yet who owns this machine: try again in a few minutes",
+                ));
+            }
             return Err(LoginError::new(
                 reason::SHARED_MACHINE,
                 "this is a team machine: every member runs as the same user, so an own sign-in here would be everyone's",

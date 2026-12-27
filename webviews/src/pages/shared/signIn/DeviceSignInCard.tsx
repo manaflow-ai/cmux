@@ -101,9 +101,11 @@ function statusLine(strings: Strings, family: SignInFamily, view: SignInView): s
           ? "signIn.failed.cancelled"
           : view.reason === "shared_machine"
             ? "signIn.failed.sharedMachine"
-            : view.reason === "already_added"
-              ? "signIn.failed.alreadyAdded"
-              : "signIn.failed.other",
+            : view.reason === "owner_unknown"
+              ? "signIn.failed.ownerUnknown"
+              : view.reason === "already_added"
+                ? "signIn.failed.alreadyAdded"
+                : "signIn.failed.other",
       );
   }
 }

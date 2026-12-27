@@ -84,6 +84,7 @@ export type LoginFailure =
   | "bad_code"
   | "expired"
   | "shared_machine"
+  | "owner_unknown"
   | "cli_missing"
   | "busy"
   | "remote_refused"
@@ -161,6 +162,7 @@ export function loginFailure(error: unknown): LoginFailure {
     case "bad_code":
     case "expired":
     case "shared_machine":
+    case "owner_unknown":
     case "cli_missing":
     case "busy":
     case "remote_refused":

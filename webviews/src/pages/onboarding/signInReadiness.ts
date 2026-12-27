@@ -21,6 +21,7 @@ function failureReason(strings: Strings, view: SignInView): string {
   if (view.state === "expired") return strings.t("signIn.expired");
   if (view.state === "failed" && view.reason === "cancelled") return strings.t("signIn.failed.cancelled");
   if (view.state === "failed" && view.reason === "shared_machine") return strings.t("signIn.failed.sharedMachine");
+  if (view.state === "failed" && view.reason === "owner_unknown") return strings.t("signIn.failed.ownerUnknown");
   return strings.t("signIn.failed.other");
 }
 

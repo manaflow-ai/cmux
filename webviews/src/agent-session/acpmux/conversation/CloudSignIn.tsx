@@ -83,6 +83,7 @@ const FAILURE_COPY: Record<LoginFailure, StringKey> = {
   bad_code: "turn.signIn.error.badCode",
   expired: "turn.signIn.error.expired",
   shared_machine: "turn.signIn.error.sharedMachine",
+  owner_unknown: "turn.signIn.error.ownerUnknown",
   cli_missing: "turn.signIn.error.cliMissing",
   busy: "turn.signIn.error.busy",
   remote_refused: "turn.signIn.error.remoteRefused",

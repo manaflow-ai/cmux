@@ -11,6 +11,8 @@ function loginMessage(error: string) {
       return t("settingsWindow.models.claude.machineStartFailed");
     case "shared_machine":
       return t("settingsWindow.models.claude.shared");
+    case "owner_unknown":
+      return t("settingsWindow.models.claude.ownerUnknown");
     case "update_claude":
       return t("settingsWindow.models.claude.update");
     case "unsupported":
