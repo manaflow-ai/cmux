@@ -4,6 +4,10 @@ use serde_json::json;
 
 use super::*;
 
+fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    crate::ui::handle_value(handle_raw(name, RawArgs::Value(raw)))
+}
+
 fn call(op: &str, args: Value) -> Value {
     handle(op, &args).expect("known op").expect("ok")
 }

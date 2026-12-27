@@ -46,4 +46,38 @@ public final class ThemedPopUpButton: NSPopUpButton {
         cell?.ink = look.title.nsColor
         needsDisplay = true
     }
+
+    private struct ChevronKey: Equatable {
+        let pullsDown: Bool
+        let pointSize: CGFloat
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+    }
+
+    private var cachedChevron: (key: ChevronKey, image: NSImage)?
+
+    func chevronImage(pullsDown: Bool, ink: NSColor, pointSize: CGFloat) -> NSImage? {
+        let key: ChevronKey? = ink.usingColorSpace(.sRGB).map { srgb in
+            ChevronKey(
+                pullsDown: pullsDown,
+                pointSize: pointSize,
+                red: srgb.redComponent,
+                green: srgb.greenComponent,
+                blue: srgb.blueComponent,
+                alpha: srgb.alphaComponent
+            )
+        }
+        if let key, let cached = cachedChevron, cached.key == key {
+            return cached.image
+        }
+        guard let chevron = ThemedPopUpButtonCell.renderChevron(pullsDown: pullsDown, ink: ink, pointSize: pointSize) else {
+            return nil
+        }
+        if let key {
+            cachedChevron = (key, chevron)
+        }
+        return chevron
+    }
 }

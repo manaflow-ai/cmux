@@ -313,9 +313,18 @@ export class ShareSocket {
         return this.snapshot(frame);
       case "records": {
         if (!this.synced) return;
-        const fresh = recordsOf(frame.records).filter((record) => record.seq > this.watermark);
+        const all = recordsOf(frame.records);
+        const fresh: typeof all = [];
+        let maxSeq = this.watermark;
+        for (let i = 0; i < all.length; i += 1) {
+          const record = all[i]!;
+          if (record.seq > this.watermark) {
+            fresh.push(record);
+            if (record.seq > maxSeq) maxSeq = record.seq;
+          }
+        }
         if (!fresh.length) return;
-        this.watermark = Math.max(this.watermark, ...fresh.map((record) => record.seq));
+        this.watermark = maxSeq;
         return this.listener.records(fresh);
       }
       case "page":

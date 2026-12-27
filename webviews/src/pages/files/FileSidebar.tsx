@@ -76,6 +76,7 @@ const FileTreeRow = memo(function FileTreeRow({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
       dragCleanupRef.current = null;
     };
     const onMove = (moveEvent: PointerEvent) => {
@@ -88,6 +89,7 @@ const FileTreeRow = memo(function FileTreeRow({
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
   };
 
   const activate = () => {
@@ -100,6 +102,7 @@ const FileTreeRow = memo(function FileTreeRow({
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events
     <div
       role="treeitem"
       tabIndex={-1}
@@ -164,7 +167,7 @@ const FileTreeRow = memo(function FileTreeRow({
   );
 });
 
-function InlineCreatorRow({
+export function InlineCreatorRow({
   kind,
   depth,
   onCommit,
@@ -200,16 +203,28 @@ function InlineCreatorRow({
         ref={inputRef}
         type="text"
         className="fv-tree-input"
+        aria-label={kind === "folder" ? "New folder name" : "New file name"}
         value={value}
         placeholder={kind === "folder" ? "folder-name" : "new-file.txt"}
         onChange={(event) => setValue(event.target.value)}
         onBlur={() => finish(false)}
         onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           if (event.key === "Enter") {
             event.preventDefault();
+            event.stopPropagation();
             finish(false);
           } else if (event.key === "Escape") {
             event.preventDefault();
+            event.stopPropagation();
             finish(true);
           }
         }}
@@ -338,7 +353,19 @@ const SidebarHeader = memo(function SidebarHeader({
       if (!headRef.current?.contains(event.target as Node)) setFolderMenuOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFolderMenuOpen(false);
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape"
+      )
+        return;
+      event.preventDefault();
+      setFolderMenuOpen(false);
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -365,6 +392,7 @@ const SidebarHeader = memo(function SidebarHeader({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
       rootDragCleanupRef.current = null;
     };
     const onMove = (moveEvent: PointerEvent) => {
@@ -378,6 +406,7 @@ const SidebarHeader = memo(function SidebarHeader({
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", cleanup);
     window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
   };
 
   return (
@@ -431,6 +460,7 @@ const SidebarHeader = memo(function SidebarHeader({
       </div>
 
       {folderMenuOpen && !root.remote ? (
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
         <div className="ui-glass ui-popup fv-menu fv-folder-menu" role="region" aria-label="Switch folder">
           <Button
             bare
@@ -600,6 +630,7 @@ export const FileSidebar = memo(function FileSidebar({
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", stop);
+        window.removeEventListener("blur", stop);
         resizeCleanupRef.current = null;
       };
       const onUp = (upEvent: PointerEvent) => {
@@ -612,6 +643,7 @@ export const FileSidebar = memo(function FileSidebar({
       window.addEventListener("pointermove", onMove, { passive: true });
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", stop);
+      window.addEventListener("blur", stop);
     },
     [width, onResizeWidth],
   );

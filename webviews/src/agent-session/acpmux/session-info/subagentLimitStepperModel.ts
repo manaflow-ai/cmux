@@ -39,6 +39,29 @@ export function useSubagentLimitController({
   const [refused, setRefused] = useState<{ chat?: string; at: number }>();
   const [inFlightCount, setInFlightCount] = useState(0);
   const inFlight = useRef(0);
+  const mounted = useRef(true);
+  const chatGeneration = useRef(0);
+  const requestSeq = useRef(0);
+  const latestSuccessSeq = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      chatGeneration.current += 1;
+      inFlight.current = 0;
+      askedRef.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    chatGeneration.current += 1;
+    inFlight.current = 0;
+    requestSeq.current = 0;
+    latestSuccessSeq.current = 0;
+    askedRef.current = undefined;
+    setAsked(undefined);
+    setInFlightCount(0);
+    setRefused(undefined);
+  }, [chatId]);
   useEffect(() => {
     if (!refused) return;
     const timer = setTimeout(() => setRefused(undefined), REFUSAL_MS);
@@ -54,6 +77,8 @@ export function useSubagentLimitController({
   const set = (value: number | null, from?: number) => {
     if (!onSet || !limits) return;
     const chat = chatId;
+    const gen = chatGeneration.current;
+    const seq = ++requestSeq.current;
     setRefused(undefined);
     if (value !== null) {
       const next = nextSubagentLimitAsk(askedRef.current, chat, current, value);
@@ -62,20 +87,26 @@ export function useSubagentLimitController({
     }
     inFlight.current += 1;
     setInFlightCount(inFlight.current);
-    const answered = () => {
+    const answered = (ok: boolean) => {
+      if (!mounted.current || chatGeneration.current !== gen) return;
       inFlight.current = Math.max(0, inFlight.current - 1);
       setInFlightCount(inFlight.current);
       if (inFlight.current === 0) {
         askedRef.current = undefined;
         setAsked(undefined);
       }
+      if (ok) {
+        if (seq > latestSuccessSeq.current) latestSuccessSeq.current = seq;
+      } else if (seq > latestSuccessSeq.current && seq === requestSeq.current) {
+        setRefused({ chat, at: Date.now() });
+      }
     };
     Promise.resolve()
       .then(() => onSet(value, from))
-      .then(answered, () => {
-        answered();
-        setRefused({ chat, at: Date.now() });
-      });
+      .then(
+        () => answered(true),
+        () => answered(false),
+      );
   };
   return {
     max,
@@ -89,6 +120,7 @@ export function useSubagentLimitController({
     step: (by) => {
       const from = latestMax.current;
       const value = clampRunning(from + by);
+      if (value === from) return;
       latestMax.current = value;
       set(value, from);
     },

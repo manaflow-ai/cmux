@@ -48,6 +48,11 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
         return CloudMoveCore().call("targets", chat, as: Reply.self)?.targets ?? []
     }
 
+    /// The single move target matching `id`, if the chat can move there now.
+    public func target(id: String, for chat: Chat) -> Target? {
+        targets(chat).first { $0.id == id }
+    }
+
     /// Decodes the daemon-owned target rows away from the UI actor.
     public func paletteReply(_ data: Data) async -> PaletteReply? {
         await Task.detached(priority: .high) {
@@ -132,21 +137,13 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
     }
 
     /// Resolves the authoritative Cloud machine id to pass to `cloud.machine.connect` for a paused
-    /// Cloud V3 peer. Uses only explicit `cloudRegistryID`, an exact `id` match in `listedMachines`,
-    /// or `target` itself when it carries a Cloud VM id prefix (`vm_` or `vm-`). Never guesses by
-    /// display name (fails closed instead).
-    public static func resolveCloudMachineID(target: String, cloudRegistryID: String?,
-                                             listedMachines: [(id: String, name: String)]) -> String? {
-        if let explicit = cloudRegistryID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-            return explicit
+    /// Cloud V3 peer. Uses only the peer's explicit `cloudRegistryID` and fails closed when absent
+    /// (never guesses from display names or id-shaped prefixes).
+    public static func resolveCloudMachineID(cloudRegistryID: String?) -> String? {
+        guard let explicit = cloudRegistryID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty else {
+            return nil
         }
-        let wanted = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty else { return nil }
-        let lowered = wanted.lowercased()
-        let byID = listedMachines.filter { $0.id.lowercased() == lowered }
-        if byID.count == 1 { return byID[0].id }
-        if lowered.hasPrefix("vm_") || lowered.hasPrefix("vm-") { return wanted }
-        return nil
+        return explicit
     }
 
     /// Options that resolve one of the move preflight refusals. The UI asks the person once and

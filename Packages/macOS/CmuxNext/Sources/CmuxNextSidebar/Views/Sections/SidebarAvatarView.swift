@@ -16,6 +16,8 @@ final class SidebarAvatarView: NSView {
         }
     }
     private var decodedPicture: NSImage?
+    private var cachedInitialInk: (initial: String, font: NSFont, midX: CGFloat)?
+    var measureInitialInkMidX: @MainActor (String, NSFont) -> CGFloat = SidebarAvatarView.defaultMeasureInitialInkMidX
     /// Full strength under the pointer or keyboard focus, secondary at rest
     /// (the same rule as the sidebar's other icon items).
     var isStrong = false { didSet { if isStrong != oldValue { needsDisplay = true } } }
@@ -35,9 +37,19 @@ final class SidebarAvatarView: NSView {
         avatar?.imageData.flatMap(NSImage.init(data:)).flatMap { $0.isValid ? $0 : nil }
     }
 
+    private func cachedInitialInkMidX(_ initial: String, font: NSFont) -> CGFloat {
+        if let cached = cachedInitialInk, cached.initial == initial, cached.font == font { return cached.midX }
+        let measured = measureInitialInkMidX(initial, font)
+        cachedInitialInk = (initial, font, measured)
+        return measured
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let avatar else { return }
-        performWithTheme { Self.draw(avatar, picture: decodedPicture, in: circleFrame, strong: isStrong) }
+        performWithTheme {
+            Self.draw(avatar, picture: decodedPicture, in: circleFrame, strong: isStrong,
+                      measureInkMidX: cachedInitialInkMidX)
+        }
     }
 
     /// The picture clipped round, else the initial on the profile's color or the theme accent,
@@ -47,7 +59,8 @@ final class SidebarAvatarView: NSView {
         draw(avatar, picture: picture(avatar), in: circle, strong: strong)
     }
 
-    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool) {
+    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool,
+                             measureInkMidX: @MainActor (String, NSFont) -> CGFloat = defaultMeasureInitialInkMidX) {
         if let picture {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: circle).addClip()
@@ -68,7 +81,8 @@ final class SidebarAvatarView: NSView {
         let font = NSFont.systemFont(ofSize: circle.height * scale, weight: TypeScale.strong)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: text]
         avatar.initial.draw(at: initialOrigin(avatar.initial, font: font, in: circle,
-                                              flipped: NSGraphicsContext.current?.isFlipped ?? true),
+                                              flipped: NSGraphicsContext.current?.isFlipped ?? true,
+                                              measureInkMidX: measureInkMidX),
                             withAttributes: attributes)
     }
 
@@ -98,10 +112,14 @@ final class SidebarAvatarView: NSView {
     /// Where `initial` draws so its ink sits in the middle of `circle` (Leo 2026-10-20: the "L"
     /// sat off center): the glyphs' ink box across, the capital letters' height down, not the
     /// line box with its leading, descender and side bearings.
-    static func initialOrigin(_ initial: String, font: NSFont, in circle: NSRect, flipped: Bool) -> NSPoint {
-        let ink = (initial as NSString).boundingRect(with: .zero, options: [.usesLineFragmentOrigin, .usesDeviceMetrics],
-                                                     attributes: [.font: font])
-        let x = circle.midX - ink.midX
+    private static func defaultMeasureInitialInkMidX(_ initial: String, font: NSFont) -> CGFloat {
+        (initial as NSString).boundingRect(with: .zero, options: [.usesLineFragmentOrigin, .usesDeviceMetrics],
+                                           attributes: [.font: font]).midX
+    }
+
+    static func initialOrigin(_ initial: String, font: NSFont, in circle: NSRect, flipped: Bool,
+                              measureInkMidX: @MainActor (String, NSFont) -> CGFloat = defaultMeasureInitialInkMidX) -> NSPoint {
+        let x = circle.midX - measureInkMidX(initial, font)
         // draw(at:) puts the line box's top (flipped) or bottom at y; the baseline sits
         // `ascender` below the top, or `-descender` above the bottom.
         let baseline = flipped ? circle.midY + font.capHeight / 2 : circle.midY - font.capHeight / 2

@@ -170,11 +170,13 @@ export function decisionIds(text: string): string[] {
 /// A reply's words without the quote it opens with, whatever that quote is: a typed answer that
 /// quotes another asking of the same question (the agent reworded it, or asked it again in a later
 /// turn) is still an answer.
+const QUOTE_PREFIX_RE = /^\s{0,3}>/;
+
 function unquoted(reply: string): string {
-  if (!/^\s{0,3}>/.test(reply)) return reply;
+  if (!QUOTE_PREFIX_RE.test(reply)) return reply;
   const lines = reply.split("\n");
   let end = 0;
-  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
+  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) end += 1;
   return lines.slice(end).join("\n").trim();
 }
 
@@ -203,7 +205,9 @@ export function pickedAnswer(ask: NextStepAsk, reply: string): string | undefine
 export function chosenAnswer(ask: NextStepAsk, reply: string): string {
   const picked = pickedAnswer(ask, reply);
   if (picked) return picked;
-  const first = replyTo(ask.question, reply).trim().split("\n")[0]!.trim();
+  const trimmed = replyTo(ask.question, reply).trim();
+  const nl = trimmed.indexOf("\n");
+  const first = (nl === -1 ? trimmed : trimmed.slice(0, nl)).trim();
   return first.length > 120 ? `${first.slice(0, 119)}…` : first;
 }
 
@@ -226,10 +230,10 @@ export function answerPrompt(question: string, answer: string, asker?: string): 
 /// A prompt's reply without its quote of `question` (`answerPrompt`): the words the person gave,
 /// whoever the quote names as asking. A prompt that quotes nothing, or something else, is itself.
 export function answerOf(question: string, reply: string): string {
-  if (!question || !/^\s{0,3}>/.test(reply)) return reply;
+  if (!question || !QUOTE_PREFIX_RE.test(reply)) return reply;
   const lines = reply.split("\n");
   let end = 0;
-  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
+  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) end += 1;
   const quoted = lines
     .slice(0, end)
     .map((line) => line.replace(/^\s{0,3}> ?/, ""))
@@ -248,10 +252,10 @@ export function answerOf(question: string, reply: string): string {
 /// that does not open with a quote, or quotes with no answer under it: that previews as itself.
 /// The full bubble keeps the whole text (it renders the quote as a blockquote, PromptText.tsx).
 export function answerPreview(text: string): { answer: string; question: string } | undefined {
-  if (!/^\s{0,3}>/.test(text)) return undefined;
+  if (!QUOTE_PREFIX_RE.test(text)) return undefined;
   const lines = text.split("\n");
   let end = 0;
-  while (end < lines.length && /^\s{0,3}>/.test(lines[end]!)) end += 1;
+  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) end += 1;
   const answer = lines.slice(end).join("\n").trim();
   const question = lines
     .slice(0, end)

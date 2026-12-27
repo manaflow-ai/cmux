@@ -83,11 +83,19 @@ export function browserPickRows(
   };
 }
 
+const FAST_PICK_HOST_RE =
+  /^https?:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
+
 function hostOf(page: string | undefined): string | undefined {
   if (!page) return undefined;
+  const fast = FAST_PICK_HOST_RE.exec(page);
+  if (fast) return fast[1]!.toLowerCase();
   try {
     const url = new URL(page);
-    if (url.protocol === "file:") return decodeURIComponent(url.pathname.split("/").pop() ?? "") || undefined;
+    if (url.protocol === "file:") {
+      const slash = url.pathname.lastIndexOf("/");
+      return decodeURIComponent(slash < 0 ? url.pathname : url.pathname.slice(slash + 1)) || undefined;
+    }
     return url.host || undefined;
   } catch {
     return undefined;

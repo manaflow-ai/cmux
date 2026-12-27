@@ -31,15 +31,12 @@ import Testing
         #expect(!reply.targets[0].isPausedCloudTarget)
     }
 
-    @Test func resolveCloudMachineIDUsesAuthoritativeIdentityOnlyAndFailsClosedOnDisplayNames() {
-        let listed = [(id: "vm_one", name: "dev-box"), (id: "vm_dup1", name: "shared"), (id: "vm_dup2", name: "shared")]
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "shared", cloudRegistryID: "vm_explicit", listedMachines: listed) == "vm_explicit")
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "vm_one", cloudRegistryID: nil, listedMachines: listed) == "vm_one")
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "vm_direct99", cloudRegistryID: nil, listedMachines: []) == "vm_direct99")
-        // Display-name guessing is forbidden: fails closed when cloudRegistryID is absent.
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "DEV-BOX", cloudRegistryID: nil, listedMachines: listed) == nil)
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "shared", cloudRegistryID: nil, listedMachines: listed) == nil)
-        #expect(CloudMoveTargetRules.resolveCloudMachineID(target: "unknown-host", cloudRegistryID: nil, listedMachines: listed) == nil)
+    @Test func resolveCloudMachineIDRequiresExplicitRegistryIDAndFailsClosedOtherwise() {
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(cloudRegistryID: "vm_explicit") == "vm_explicit")
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(cloudRegistryID: "  vm_trimmed  ") == "vm_trimmed")
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(cloudRegistryID: nil) == nil)
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(cloudRegistryID: "") == nil)
+        #expect(CloudMoveTargetRules.resolveCloudMachineID(cloudRegistryID: "   ") == nil)
     }
 
     @Test func batchMoveWakesPausedTargetOnceDeduplicatesSkipsUnstartedAndReportsPartialResults() async {
@@ -198,7 +195,12 @@ import Testing
             }
         }
         let fake = FakeOps()
-        let wake = SSHChatMoveWake(maxChecks: 3, waitStep: {})
+        actor ReconnectTracker {
+            var waitedPeers: [String] = []
+            func record(_ name: String) { waitedPeers.append(name) }
+        }
+        let reconnects = ReconnectTracker()
+        let wake = SSHChatMoveWake(waitForReconnect: { peer in await reconnects.record(peer) })
         let result = await wake.attach(
             target: "cloud-dev",
             cloudRegistryID: "vm_dev123",
@@ -217,8 +219,22 @@ import Testing
         let calls = await fake.calls
         #expect(calls.count == 1)
         #expect(calls[0].op == "cloud.machine.connect" && calls[0].machine == "vm_dev123" && calls[0].origin == .user)
+        #expect(await reconnects.waitedPeers == ["cloud-dev"])
 
-        // Fails closed when peer never reports connected after connect.
+        // Fails closed without calling connect when authoritative cloudRegistryID is absent.
+        let missingID = await wake.attach(
+            target: "vm_dev123",
+            cloudRegistryID: nil,
+            appOps: { _, _, _, _ in Issue.record("must not call connect without registry id"); return .object([:]) },
+            readPeers: { [] }
+        )
+        if case .failure(let refusal) = missingID {
+            #expect(refusal.message == "wake_failed")
+        } else {
+            Issue.record("expected wake attach to fail closed without cloudRegistryID")
+        }
+
+        // Fails closed when peer never reports connected after connect + daemon reconnect wait.
         let neverConnected = await wake.attach(
             target: "cloud-dev",
             cloudRegistryID: "vm_dev123",

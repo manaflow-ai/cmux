@@ -62,13 +62,14 @@ type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 /// its line, never a bare label). The count goes on across stages: it never drops back to 0s when the next
 /// stage shows (cmux#66059).
 function useStageSince(stage: Pick<QuietStage, "id" | "since"> | undefined, now: number): number | undefined {
-  const seen = useRef<number | undefined>(undefined);
+  const [seen, setSeen] = useState<number | undefined>(undefined);
   if (!stage) {
-    seen.current = undefined;
+    if (seen !== undefined) setSeen(undefined);
     return undefined;
   }
-  seen.current ??= now;
-  return stage.since ?? seen.current;
+  const effective = seen ?? now;
+  if (seen === undefined) setSeen(now);
+  return stage.since ?? effective;
 }
 
 /// The quiet view's one line while a start is on its way: the stage's words in the live line's look

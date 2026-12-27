@@ -24,13 +24,16 @@ public struct SSHChatMoveFlow: Sendable {
     private let window: @MainActor () -> NSWindow?
     private let appOps: CloudAppOp
     private let readPeers: SSHChatMoveWake.ReadPeers
+    private let waitForReconnect: SSHChatMoveWake.WaitForReconnect?
 
     public init(
         window: @escaping @MainActor () -> NSWindow?,
         appOps: @escaping CloudAppOp,
-        readPeers: @escaping SSHChatMoveWake.ReadPeers
+        readPeers: @escaping SSHChatMoveWake.ReadPeers,
+        waitForReconnect: SSHChatMoveWake.WaitForReconnect? = nil
     ) {
-        (self.window, self.appOps, self.readPeers) = (window, appOps, readPeers)
+        (self.window, self.appOps, self.readPeers, self.waitForReconnect) =
+            (window, appOps, readPeers, waitForReconnect)
     }
 
     public func showToast(
@@ -113,7 +116,7 @@ public struct SSHChatMoveFlow: Sendable {
             if interactive {
                 showToast(id: toastID, message: SSHChatMoveStrings.waking(target), working: true)
             }
-            switch await SSHChatMoveWake().attach(
+            switch await SSHChatMoveWake(waitForReconnect: waitForReconnect).attach(
                 target: target, cloudRegistryID: pausedInfo.cloudRegistryID,
                 appOps: appOps, readPeers: readPeers
             ) {
@@ -191,7 +194,7 @@ public struct SSHChatMoveFlow: Sendable {
                     let message = await SSHChatMoveStrings.waking(target)
                     await flow.showToast(id: toastID, message: message, working: true)
                 }
-                switch await SSHChatMoveWake().attach(
+                switch await SSHChatMoveWake(waitForReconnect: waitForReconnect).attach(
                     target: target, cloudRegistryID: cloudRegistryID,
                     appOps: appOps, readPeers: readPeers
                 ) {

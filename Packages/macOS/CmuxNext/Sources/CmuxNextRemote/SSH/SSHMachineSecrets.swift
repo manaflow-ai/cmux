@@ -33,9 +33,9 @@ public struct SSHMachineSecrets {
     /// The ssh destination of an acpmux peer's URL (`ssh://[user@]host[:port]`, the port being the
     /// peer daemon's, never ssh's); nil for any other transport or a URL ssh could misread.
     public static func destination(peerURL: String) -> SSHDestination? {
-        guard peerURL.lowercased().hasPrefix("ssh://"), let parsed = try? SSHDestination(parsing: peerURL) else { return nil }
-        let host = parsed.host.contains(":") ? "[\(parsed.host)]" : parsed.host
-        return try? SSHDestination(parsing: parsed.user.map { "\($0)@\(host)" } ?? host)
+        guard RemoteUTF8Scanner.shared.hasASCIICaseInsensitivePrefix(peerURL, "ssh://"),
+              let parsed = try? SSHDestination(parsing: peerURL) else { return nil }
+        return SSHDestination(validatedUser: parsed.user, host: parsed.host, port: nil)
     }
 
     /// The script `sh -s` runs on the machine: the receiver and the ticket, each from a quoted here-document
@@ -101,15 +101,11 @@ public struct SSHMachineSecrets {
     /// `argv` as one remote command line: the first word plain, the rest in double quotes, so the
     /// login shell (sh, bash, zsh, fish) expands `$HOME` and nothing else. Only the fixed paths above pass.
     static func remoteCommand(_ argv: [String]) -> String? {
-        let plain = argv.allSatisfy { word in
-            !word.isEmpty && word.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "$/._-".unicodeScalars.contains($0)) }
-        }
-        guard plain, let first = argv.first else { return nil }
-        return ([first] + argv.dropFirst().map { "\"\($0)\"" }).joined(separator: " ")
+        RemoteFormattingScanner.shared.formatRemoteCommand(argv)
     }
 
     static func lastLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "ssh failed"
+        RemoteUTF8Scanner.shared.lastLineTrimmed(text, fallback: "ssh failed")
     }
 
     /// The one pty run of a delivery, set by `start`.

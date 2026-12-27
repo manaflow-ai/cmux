@@ -167,13 +167,13 @@
 .acpmux-md-standin[hidden] {
   display: none;
 }
-.acpmux-md > * {
+.acpmux-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl) {
   margin: 0;
 }
 /* `:not(:first-child)`, not `* + *`: a sibling rule whose subject is any element restyles the whole
    thread on every row a send inserts (test/css-invalidation-scope.test.ts). In `:where()`, so it keeps
    `* + *`'s weight and `.acpmux-md p` below still wins. */
-.acpmux-md > :where(:not(:first-child)) {
+.acpmux-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):where(:not(:first-child)) {
   margin-top: 6px;
 }
 .acpmux-md strong {
@@ -436,7 +436,7 @@
   /* A click in the room is the text's: it puts the caret beside the chip, as one there did before. */
   pointer-events: none;
 }
-.acpmux-md-inline > * {
+.acpmux-md-inline > :where(span, div, button, a, svg, kbd) {
   pointer-events: auto;
 }
 /* The caret on a line with a chip is the text's height (#40941): WebKit draws the native caret over

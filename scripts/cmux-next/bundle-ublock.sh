@@ -22,6 +22,8 @@ key_file="${TARGET_TEMP_DIR:-$TARGET_BUILD_DIR}/bundle-ublock.input-key"
 # locale-pruning/python3/output-sig forks with one python3 -I invocation.
 ublock_cache_eval() {
   python3 -I - "$@" <<'PY'
+from __future__ import annotations
+
 import hashlib
 import json
 import os

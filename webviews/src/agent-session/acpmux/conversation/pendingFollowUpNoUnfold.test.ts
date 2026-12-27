@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import type { AcpmuxRow } from "../model";
 import { LIVE_THINKING, WORKED, turnView } from "./turns";
+import { endsTurn } from "./turnEndFold";
 
 function row(id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow {
   return { id, kind, version: 1, at, ...extra };
@@ -245,4 +246,62 @@ test("running turn with mid-turn commentary and queued pending follow-up stays l
   const trailingView = turnView(withTrailingWork, new Set(), { working: true, turnStartedAtMs: 1_000 });
   expect(trailingView.some((entry) => entry.id === `${WORKED}-p1` && entry.turnPhase === "running")).toBe(true);
   expect(trailingView.some((entry) => entry.id === `${WORKED}-q1`)).toBe(false);
+});
+
+test("pending follow-up after completed Antigravity turn keeps live line and never triggers endsTurn even if delivery.queued is set", () => {
+  const base = completedTurnWithTools();
+  const sentAt = 60_000;
+  const pendingWithQueued = [
+    ...base,
+    row("local-p2", "user", sentAt, {
+      text: "Next question",
+      pending: true,
+      delivery: { state: "sending", promptId: "p2", sessionId: "s1", sentAt, queued: true },
+    }),
+  ];
+  // Commit 1: optimistic send while still idle
+  const optimistic = turnView(pendingWithQueued, new Set(), { working: false, agentFamily: "antigravity" });
+  expect(optimistic.some((entry) => entry.id === `${WORKED}-local-p2`)).toBe(true);
+  expect(optimistic.at(-1)?.id).toBe(LIVE_THINKING);
+
+  // Commit 2: session summary reports working=true before user_message echoes
+  const workingBeforeEcho = turnView(pendingWithQueued, new Set(), {
+    working: true,
+    turnStartedAtMs: sentAt,
+    agentFamily: "antigravity",
+  });
+  expect(workingBeforeEcho.some((entry) => entry.id === `${WORKED}-local-p2`)).toBe(true);
+  expect(workingBeforeEcho.at(-1)?.id).toBe(LIVE_THINKING);
+  expect(workingBeforeEcho.at(-1)?.verbKey).toBe("local-p2");
+  expect(endsTurn(optimistic, workingBeforeEcho)).toBe(false);
+});
+
+test("pending steer into an active self-started stretch after an earlier completed turnSummary stays live", () => {
+  const base = completedTurnWithTools();
+  const withSelfStarted: AcpmuxRow[] = [
+    ...base,
+    row("a2", "activity", 20_000, {
+      items: [
+        {
+          kind: "tool",
+          text: "",
+          tool: { id: "t3", title: "Background work", kind: "execute", status: "completed" },
+          startedAt: 20_000,
+          endedAt: 22_000,
+        },
+      ],
+    }),
+    row("local-s2", "user", 25_000, {
+      text: "Redirect self-started work",
+      pending: true,
+      delivery: { state: "sending", promptId: "s2", sessionId: "s1", sentAt: 25_000, queued: true },
+    }),
+  ];
+  const view = turnView(withSelfStarted, new Set(), {
+    working: true,
+    turnStartedAtMs: 20_000,
+    agentFamily: "antigravity",
+  });
+  // Must NOT treat local-s2 as an idle follow-up with its own worked-local-s2 header while a2 is live.
+  expect(view.some((entry) => entry.id === `${WORKED}-local-s2`)).toBe(false);
 });

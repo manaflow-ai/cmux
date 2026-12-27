@@ -18,14 +18,28 @@ export const FOLD_EASE_VAR = "--cv-fold-ease";
 export const FOLD_FALLBACK_MS = MOTION_SETTLE_MS;
 
 /// A CSS time ("190ms", ".19s") in ms; undefined if not one.
+const CSS_MIN_RE = /^\s*min\((.*)\)\s*$/;
+const CSS_TIME_RE = /^\s*(-?[\d.]+)(ms|s)\s*$/;
+
 export function cssTimeMs(value: string): number | undefined {
   // A token capped with `min()` (composerStates.css SEND-SLIM): the least time.
-  const capped = /^\s*min\((.*)\)\s*$/.exec(value);
+  const capped = CSS_MIN_RE.exec(value);
   if (capped) {
-    const times = capped[1]!.split(",").map(cssTimeMs);
-    return times.some((time) => time === undefined) ? undefined : Math.min(...(times as number[]));
+    const inner = capped[1]!;
+    let least = Infinity;
+    let start = 0;
+    while (start <= inner.length) {
+      const comma = inner.indexOf(",", start);
+      const part = comma === -1 ? inner.slice(start) : inner.slice(start, comma);
+      const time = cssTimeMs(part);
+      if (time === undefined) return undefined;
+      if (time < least) least = time;
+      if (comma === -1) break;
+      start = comma + 1;
+    }
+    return least;
   }
-  const match = /^\s*(-?[\d.]+)(ms|s)\s*$/.exec(value);
+  const match = CSS_TIME_RE.exec(value);
   if (!match) return undefined;
   const amount = Number(match[1]);
   if (!Number.isFinite(amount)) return undefined;
