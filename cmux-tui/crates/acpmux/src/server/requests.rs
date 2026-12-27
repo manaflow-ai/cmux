@@ -1786,10 +1786,10 @@ async fn dispatch_method(
                 )
                 .with_data(json!({"reason": "stale_generation", "retryable": false})));
             }
+            prompt_sender::settle_pane(hub, conn, &s, &params).await?;
             // Ordered by the chat's prompt admission from here (`hub/prompt_admission.rs`), bounded.
             let admission = crate::hub::prompt_admission::admit(&s, &hub.scope, received).await;
             let answer_due = admission.answer_due();
-            prompt_sender::settle_pane(hub, conn, &s, &params).await?;
             attach(hub, conn, &s.id);
             if person_asks(conn) {
                 super::lane_parent::person_wrote(hub, &s);
@@ -1820,6 +1820,9 @@ async fn dispatch_method(
             let mut owned = if web {
                 crate::attach::OwnedUploads(Vec::new())
             } else {
+                if !crate::prompt_uploads::owned_refs(&blocks).is_empty() {
+                    admission.enter("rpc_uploads_owned");
+                }
                 prompt_preparation(
                     answer_due,
                     "prompt_uploads::owned",
@@ -2068,6 +2071,7 @@ async fn dispatch_method(
             // the owner only: a person's prompt neither replaces nor is replaced.
             let supersede = crate::hub::supersede_key(&params)?.filter(|_| !person_message);
             let supersede_set = supersede.is_some();
+            admission.enter("config");
             let inbox_on =
                 match prompt_preparation(answer_due, "hub.config.read", hub.config.read()).await {
                     Ok(config) => config.agent_inbox(),
@@ -2081,6 +2085,7 @@ async fn dispatch_method(
             // to `prompt_with`, which answers with its first run even once its uploads are gone
             // (`turns.rs` reads any left at dispatch, so none reaches an agent without its bytes).
             if crate::prompt_uploads::any(&blocks) {
+                admission.enter("rpc_uploads");
                 let (hub, s, id) = (hub.clone(), s.clone(), prompt_id.clone());
                 let resend = flag("resend") == Some(true);
                 let resolved = tokio::task::spawn_blocking(move || {
@@ -2108,6 +2113,7 @@ async fn dispatch_method(
             // place (`attach.rs`).
             let mut saved = None;
             if crate::attach::any(&blocks) {
+                admission.enter("attach");
                 crate::attach::check_wire(&params)?;
                 let id = s.id.clone();
                 let received = tokio::task::spawn_blocking(move || {
@@ -2151,6 +2157,7 @@ async fn dispatch_method(
                 on_accepted = Some(reader.watch(on_accepted));
             }
             let on_accepted = super::felt::time_ack(felt_started, on_accepted);
+            admission.enter("setup");
             let mut opts = crate::hub::PromptOptions {
                 race_guard: None,
                 admission: Some(admission),
