@@ -629,7 +629,7 @@ fn duress_first_seal_after_a_nightly_update() {
 
 #[test]
 fn pack_store_and_seal_do_not_materialize_lazy_fork() {
-    use crate::store::{ForkView, HistoryRef, Store};
+    use crate::store::{ForkView, HistoryRef};
 
     let root = tempfile::tempdir().unwrap();
     let sessions = root.path().join("sessions");

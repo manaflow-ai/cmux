@@ -108,7 +108,9 @@ pub(crate) fn unread_lines(lines: Vec<Line>, read: &BTreeSet<String>) -> (Vec<Li
 
 #[path = "surge_triage_state.rs"]
 mod state;
-pub(crate) use state::{Journal, MAX_RETRY_BACKOFF, RETRIES, RETRY_AFTER, retry_backoff};
+#[cfg(all(test, acpmux_tests_hub))]
+pub(crate) use state::MAX_RETRY_BACKOFF;
+pub(crate) use state::{Journal, RETRIES, retry_backoff};
 use state::{backoff_clear, backoff_get, backoff_set};
 
 /// A restored inbox holds held messages: triage them with no new arrival (module doc). Outside
@@ -739,18 +741,10 @@ impl Hub {
         }
     }
 
-    /// The decisions of `batch`, through `harness` (None: the default harness). With harness
-    /// magic `consensus` on, [`CONSENSUS_VOTES`] calls run at once and only what most of them
-    /// agree on is decided ([`triage::majority`]); the rest stays held for a later pass.
-    pub(crate) async fn surge_triage_batch(
-        self: &Arc<Self>,
-        harness: Option<&str>,
-        batch: &Batch,
-        owners: &Owners,
-    ) -> Vec<Option<Decision>> {
-        self.surge_triage_batch_checked(harness, batch, owners).await.0
-    }
-
+    /// The decisions of `batch`, through `harness` (None: the default harness), plus whether at
+    /// least one model call answered. With harness magic `consensus` on, [`CONSENSUS_VOTES`] calls
+    /// run at once and only what most of them agree on is decided ([`triage::majority`]); the rest
+    /// stays held for a later pass.
     async fn surge_triage_batch_checked(
         self: &Arc<Self>,
         harness: Option<&str>,
@@ -764,7 +758,8 @@ impl Hub {
         self.surge_triage_voted_checked(harness, batch, owners, votes).await
     }
 
-    /// [`Self::surge_triage_batch`] with `votes` calls: one is the plain single call.
+    /// [`Self::surge_triage_batch_checked`] with `votes` calls: one is the plain single call.
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) async fn surge_triage_voted(
         self: &Arc<Self>,
         harness: Option<&str>,
