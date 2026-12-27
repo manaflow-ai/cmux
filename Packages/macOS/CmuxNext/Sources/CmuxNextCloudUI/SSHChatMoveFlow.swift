@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextCloud
-import CmuxNextDesign
+public import CmuxNextDesign
 import Foundation
 
 /// Single-chat and batch move UI orchestration: auto-waking paused Cloud V3 machines on strictly

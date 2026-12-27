@@ -12,13 +12,13 @@ public struct SSHChatMoveStrings {
         case "unknown_peer": String(localized: "cloud.sshMove.unknownPeer", defaultValue: "This Mac's agents don't reach that machine. Add it again in Settings > Devices.",
                                     table: "Cloud", bundle: .localizedModule)
         case "not_started": String(localized: "cloud.sshMove.notStarted", defaultValue: "That chat hasn't started yet.", table: "Cloud", bundle: .localizedModule)
-        case "conflicting_options": String(localized: "cloud.sshMove.conflictingOptions", defaultValue: "Those move options conflict. Try again.", table: "Cloud", bundle: .localizedModule)
+        case "conflicting_options": String(localized: "cloud.sshMove.conflictingOptions", defaultValue: "Those move options conflict.", table: "Cloud", bundle: .localizedModule)
         case "transfer.signed_out", "transfer.auth":
             String(localized: "cloud.sshMove.signedOut", defaultValue: "Sign in on that machine first, then move this chat again.", table: "Cloud", bundle: .localizedModule)
         case "transfer.carried_login":
             String(localized: "cloud.sshMove.carriedLogin", defaultValue: "Sign in on that machine first. Moved chats use its own sign-in.", table: "Cloud", bundle: .localizedModule)
         case "wake_failed":
-            String(localized: "cloud.sshMove.wakeFailedGeneric", defaultValue: "Could not wake that Cloud machine. Try again.", table: "Cloud", bundle: .localizedModule)
+            String(localized: "cloud.sshMove.wakeFailedGeneric", defaultValue: "Could not wake that Cloud machine.", table: "Cloud", bundle: .localizedModule)
         default: failed
         }
     }
@@ -168,7 +168,7 @@ public struct SSHChatMoveStrings {
         let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if trimmed.isEmpty {
             return String(format: String(localized: "cloud.sshMove.wakeFailed",
-                                         defaultValue: "Could not wake %@. Try again.",
+                                         defaultValue: "Could not wake %@.",
                                          table: "Cloud", bundle: .localizedModule), target)
         }
         return String(format: String(localized: "cloud.sshMove.wakeFailedDetail",

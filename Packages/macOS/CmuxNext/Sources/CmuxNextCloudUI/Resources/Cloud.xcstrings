@@ -17346,127 +17346,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Those move options conflict. Try again."
+            "value": "Those move options conflict."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "خيارات النقل هذه متعارضة. حاول مرة أخرى."
+            "value": "خيارات النقل هذه متعارضة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ove opcije premještanja su u sukobu. Pokušajte ponovo."
+            "value": "Ove opcije premještanja su u sukobu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disse flytteindstillinger er i konflikt. Prøv igen."
+            "value": "Disse flytteindstillinger er i konflikt."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Diese Verschiebeoptionen stehen im Konflikt. Erneut versuchen."
+            "value": "Diese Verschiebeoptionen stehen im Konflikt."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esas opciones de traslado entran en conflicto. Inténtalo de nuevo."
+            "value": "Esas opciones de traslado entran en conflicto."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ces options de déplacement sont incompatibles. Réessayez."
+            "value": "Ces options de déplacement sont incompatibles."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Queste opzioni di spostamento sono in conflitto. Riprova."
+            "value": "Queste opzioni di spostamento sono in conflitto."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "移動オプションが競合しています。もう一度お試しください。"
+            "value": "移動オプションが競合しています。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ជម្រើសផ្លាស់ទីទាំងនេះប៉ះទង្គិចគ្នា។ សាកល្បងម្តងទៀត។"
+            "value": "ជម្រើសផ្លាស់ទីទាំងនេះប៉ះទង្គិចគ្នា។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이동 옵션이 충돌합니다. 다시 시도하세요."
+            "value": "이동 옵션이 충돌합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disse flyttevalgene er i konflikt. Prøv igjen."
+            "value": "Disse flyttevalgene er i konflikt."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Te opcje przenoszenia są ze sobą sprzeczne. Spróbuj ponownie."
+            "value": "Te opcje przenoszenia są ze sobą sprzeczne."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Essas opções de movimentação estão em conflito. Tente novamente."
+            "value": "Essas opções de movimentação estão em conflito."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Эти параметры перемещения конфликтуют. Попробуйте ещё раз."
+            "value": "Эти параметры перемещения конфликтуют."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ตัวเลือกการย้ายขัดแย้งกัน ลองอีกครั้ง"
+            "value": "ตัวเลือกการย้ายขัดแย้งกัน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu taşıma seçenekleri çakışıyor. Tekrar deneyin."
+            "value": "Bu taşıma seçenekleri çakışıyor."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ці параметри переміщення конфліктують. Спробуйте ще раз."
+            "value": "Ці параметри переміщення конфліктують."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Các tùy chọn di chuyển xung đột. Thử lại."
+            "value": "Các tùy chọn di chuyển xung đột."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这些移动选项相互冲突，请重试。"
+            "value": "这些移动选项相互冲突。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "這些移動選項相互衝突，請重試。"
+            "value": "這些移動選項相互衝突。"
           }
         }
       }
@@ -17739,127 +17739,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not wake that Cloud machine. Try again."
+            "value": "Could not wake that Cloud machine."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذر إيقاظ جهاز السحابة. حاول مرة أخرى."
+            "value": "تعذر إيقاظ جهاز السحابة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće probuditi taj Cloud računar. Pokušajte ponovo."
+            "value": "Nije moguće probuditi taj Cloud računar."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke vække Cloud-maskinen. Prøv igen."
+            "value": "Kunne ikke vække Cloud-maskinen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud-Rechner konnte nicht geweckt werden. Erneut versuchen."
+            "value": "Cloud-Rechner konnte nicht geweckt werden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo activar esa máquina en la nube. Inténtalo de nuevo."
+            "value": "No se pudo activar esa máquina en la nube."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de réveiller cette machine Cloud. Réessayez."
+            "value": "Impossible de réveiller cette machine Cloud."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile riattivare la macchina Cloud. Riprova."
+            "value": "Impossibile riattivare la macchina Cloud."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud マシンを起動できませんでした。もう一度お試しください。"
+            "value": "Cloud マシンを起動できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចដាស់ម៉ាស៊ីន Cloud នោះបានទេ។ សាកល្បងម្តងទៀត។"
+            "value": "មិនអាចដាស់ម៉ាស៊ីន Cloud នោះបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud 머신을 깨울 수 없습니다. 다시 시도하세요."
+            "value": "Cloud 머신을 깨울 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke vekke Cloud-maskinen. Prøv igjen."
+            "value": "Kunne ikke vekke Cloud-maskinen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się wybudzić maszyny Cloud. Spróbuj ponownie."
+            "value": "Nie udało się wybudzić maszyny Cloud."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível ativar essa máquina Cloud. Tente novamente."
+            "value": "Não foi possível ativar essa máquina Cloud."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось разбудить облачную машину. Попробуйте ещё раз."
+            "value": "Не удалось разбудить облачную машину."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่สามารถปลุกเครื่อง Cloud ได้ ลองอีกครั้ง"
+            "value": "ไม่สามารถปลุกเครื่อง Cloud ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu Cloud makinesi uyandırılamadı. Tekrar deneyin."
+            "value": "Bu Cloud makinesi uyandırılamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося розбудити хмарну машину. Спробуйте ще раз."
+            "value": "Не вдалося розбудити хмарну машину."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể đánh thức máy Cloud đó. Thử lại."
+            "value": "Không thể đánh thức máy Cloud đó."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法唤醒该云机器，请重试。"
+            "value": "无法唤醒该云机器。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法喚醒該雲端機器，請重試。"
+            "value": "無法喚醒該雲端機器。"
           }
         }
       }
@@ -18525,127 +18525,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not wake %@. Try again."
+            "value": "Could not wake %@."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تعذر إيقاظ %@. حاول مرة أخرى."
+            "value": "تعذر إيقاظ %@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nije moguće probuditi %@. Pokušajte ponovo."
+            "value": "Nije moguće probuditi %@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke vække %@. Prøv igen."
+            "value": "Kunne ikke vække %@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ konnte nicht geweckt werden. Erneut versuchen."
+            "value": "%@ konnte nicht geweckt werden."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudo activar %@. Inténtalo de nuevo."
+            "value": "No se pudo activar %@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossible de réveiller %@. Réessayez."
+            "value": "Impossible de réveiller %@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Impossibile riattivare %@. Riprova."
+            "value": "Impossibile riattivare %@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ を起動できませんでした。もう一度お試しください。"
+            "value": "%@ を起動できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនអាចដាស់ %@ បានទេ។ សាកល្បងម្តងទៀត។"
+            "value": "មិនអាចដាស់ %@ បានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@을(를) 깨울 수 없습니다. 다시 시도하세요."
+            "value": "%@을(를) 깨울 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kunne ikke vekke %@. Prøv igjen."
+            "value": "Kunne ikke vekke %@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się wybudzić %@. Spróbuj ponownie."
+            "value": "Nie udało się wybudzić %@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível ativar %@. Tente novamente."
+            "value": "Não foi possível ativar %@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось разбудить %@. Попробуйте ещё раз."
+            "value": "Не удалось разбудить %@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่สามารถปลุก %@ ได้ ลองอีกครั้ง"
+            "value": "ไม่สามารถปลุก %@ ได้"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ uyandırılamadı. Tekrar deneyin."
+            "value": "%@ uyandırılamadı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не вдалося розбудити %@. Спробуйте ще раз."
+            "value": "Не вдалося розбудити %@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không thể đánh thức %@. Thử lại."
+            "value": "Không thể đánh thức %@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法唤醒 %@，请重试。"
+            "value": "无法唤醒 %@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "無法喚醒 %@，請重試。"
+            "value": "無法喚醒 %@。"
           }
         }
       }
