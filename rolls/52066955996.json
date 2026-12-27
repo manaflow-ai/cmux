@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52066955996",
+  "recorded_at": "2026-12-27T06:19:12Z",
+  "reason": "cmux-tui d6863eddcfe8 changes the image's cmux-tui (pinned 660c949319b7)",
+  "dry_run": false,
+  "cmux_tui": "d6863eddcfe8dbbde358b4f1240789daa6a8aa74",
+  "fixes": [
+    {
+      "sha": "d6863eddcfe8dbbde358b4f1240789daa6a8aa74",
+      "mergedAt": "2026-12-27T05:53:31Z",
+      "subject": "perf(cmux-api-compat): fuse RenameValue chains, O(N*U) slow commutation, coalesced streaming copy, fast broadcast/version pin, and 32->0 panic-ratchet (#89799)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T06:19:12Z",
+    "snapshot_id": "sh-de44514a05754566a8010262c6dd7234",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52066955996): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b8b18d08286bea740b1b59bff076c32e323f9967",
+    "image": "cloud-native-auto-d6863edd-52066955996-1",
+    "revision": "ci-52066955996-1",
+    "at": "2026-12-27T06:19:12Z"
+  },
+  "rolled_back": false
+}
