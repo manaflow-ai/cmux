@@ -365,6 +365,38 @@ import UIKit
         #expect(!WorkspacesMetalHoldPress.stillPressing(from: .zero, to: CGPoint(x: 6, y: 8.1)))
     }
 
+    /// The row's images start drawing once the finger has stayed past a tap's length, and the pressed one stands over
+    /// the row in the press's commit until the frame with the press is presented: a drawable reaches the screen a
+    /// refresh after a Core Animation change when its GPU work runs past the refresh's deadline. Same pixels as the
+    /// frame; the stand-in sits under the scroll view, under the host's live views.
+    @Test func thePressedImageStandsInUntilThePressFrameIsPresented() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("n")
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+        let point = list.scrollView.convert(CGPoint(x: row.frame.midX, y: row.frame.midY), from: list)
+
+        controller.prepareDue(at: point)
+        let pressedKey = try #require(list.engine.display(id, with: .pressed)).key
+        let pressed = try #require(list.cachedRowImage(id, pressedKey), "drawn as the finger stayed")
+        #expect(list.pressImageLayer == nil, "nothing shows before the press is due")
+
+        // A press frame not yet presented (the next one): the image stands in until it is.
+        list.standInPressImage(id, frame: list.surface.frameSerial + 1)
+        let stand = try #require(list.pressImageLayer)
+        #expect((stand.contents as! CGImage) === pressed)
+        #expect(stand.frame == MetalListView.pixelRect(row.frame, scale: list.surface.scale))
+        #expect(stand.superlayer === list.layer)
+        controller.pressDue(at: point)
+        #expect(list.engine.pressedID == id)
+        for _ in 0..<50 where list.pressImageLayer != nil { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        #expect(list.pressImageLayer == nil, "gone once the frame with the press was presented")
+        #expect(stand.superlayer == nil)
+        #expect(drawnPressed(list, id))
+        controller.holdPress.touchesEnded([], with: UIEvent())
+    }
+
     @Test func aFingerLetGoBeforeTheLiftLetsThePressGo() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }

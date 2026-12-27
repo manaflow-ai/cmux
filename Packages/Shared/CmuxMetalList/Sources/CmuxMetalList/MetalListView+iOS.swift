@@ -103,6 +103,9 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// The menu interaction's own gesture recognizers, and those of them that began in this touch (`+MenuTap`).
     public internal(set) var menuRecognizers: [UIGestureRecognizer] = []
     var menuRecognizersBegan: Set<ObjectIdentifier> = []
+    /// The held row's pressed image over it until the press's frame `pressImageSerial` is presented (`+PressImage`).
+    public internal(set) var pressImageLayer: CALayer?
+    var pressImageSerial = 0
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
@@ -350,6 +353,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         refreshInterval = link.targetTimestamp - link.timestamp
         let dt = lastTick > 0 ? min(0.05, link.targetTimestamp - lastTick) : refreshInterval
         lastTick = link.targetTimestamp
+        pressImageMayGo()
         onTick?(link)
         let moving = scrollView.isTracking || scrollView.isDecelerating
         surface.inMotion = moving || onTick != nil || surface.stats.isRecording
@@ -359,7 +363,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             idleTicks = 0
         } else {
             idleTicks += 1
-            if idleTicks > 4, onTick == nil {
+            if idleTicks > 4, onTick == nil, pressImageLayer == nil {
                 link.isPaused = true
                 lastTick = 0
             }
