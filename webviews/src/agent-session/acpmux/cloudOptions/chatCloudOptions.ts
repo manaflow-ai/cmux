@@ -135,7 +135,7 @@ export function saveProjectCloudOptions(project: string | undefined, value: Clou
     const storage = globalThis.localStorage;
     if (storage) {
       const raw = JSON.stringify(all);
-      storage.setItem(STORAGE_KEY, raw);
+      if (storage.getItem(STORAGE_KEY) !== raw) storage.setItem(STORAGE_KEY, raw);
       cachedAll = { raw, value: all };
     }
   } catch {

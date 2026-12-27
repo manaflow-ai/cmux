@@ -14,6 +14,8 @@
 //   - First-commit target projection + `data-pending-scroll` prevent top->bottom flashes and avoid
 //     mounting stale top rows on open or chat switch
 
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -2757,15 +2759,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!el) return;
     const doc = el.ownerDocument;
     const onVisibility = () => {
-      if (
-        (!boxMeasuredRef.current || pendingScrollRef.current) &&
-        (doc.visibilityState !== "hidden" || el.clientHeight > 0)
-      ) {
+      const shown = !isPageHidden(doc);
+      if ((!boxMeasuredRef.current || pendingScrollRef.current) && (shown || el.clientHeight > 0)) {
         setLayoutReadyTick((n) => n + 1);
         return;
       }
       if (
-        doc.visibilityState !== "hidden" &&
+        shown &&
         !releasedRef.current &&
         !pendingScrollRef.current &&
         !activeGlideRef.current &&
@@ -2782,7 +2782,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         }
       }
     };
-    doc.addEventListener("visibilitychange", onVisibility);
+    const stopVisibility = subscribePageVisibilityWake(onVisibility, doc);
     const onResize = () => {
       if ((!boxMeasuredRef.current || pendingScrollRef.current) && el.clientHeight > 0) {
         setLayoutReadyTick((n) => n + 1);
@@ -2837,7 +2837,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const spacer = el.querySelector<HTMLElement>(":scope > .acpmux-spacer");
     const stopResize = observeElementsResize([el, spacer], onResize);
     return () => {
-      doc.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       stopResize();
     };
   }, [canLoadNewer, virtualApi, writeProgrammaticScrollTop, restoreReadingAnchor]);

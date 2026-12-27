@@ -6,6 +6,8 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import {
   ACTION_RUN,
   CloudOps,
@@ -48,7 +50,20 @@ type CloudSnapshotCache = {
   snapshots: CloudSnapshot[];
 };
 
+const EMPTY_LIST: never[] = [];
 let cachedCloudRaw: { raw: string; snapshot: CloudSnapshotCache } | undefined;
+
+function subscribeVisibleReturn(callback: () => void): () => void {
+  const onVisible = () => {
+    if (!isPageHidden(document)) callback();
+  };
+  window.addEventListener("focus", onVisible);
+  const stopVisibility = subscribePageVisibilityWake(onVisible);
+  return () => {
+    window.removeEventListener("focus", onVisible);
+    stopVisibility();
+  };
+}
 function canUseCloudCache(): boolean {
   if (typeof window === "undefined" || window.location?.hostname === "localhost") return false;
   try {
@@ -262,17 +277,7 @@ export function CloudSectionCards({ focus, reveal }: { focus: string | null; rev
   const signIn = useSettingsSignIn();
 
   // Refresh accounts on focus so sign-in or GitHub App changes reflect cleanly.
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void store.runAccounts({ action: "focus" });
-    };
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [store]);
+  useEffect(() => subscribeVisibleReturn(() => void store.runAccounts({ action: "focus" })), [store]);
 
   const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
   const targetingModel = Boolean(focus && (focus.startsWith("cloudModels") || focus === "card.cloudModels"));
@@ -509,22 +514,17 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
   // Refresh billing & fleet when returning from Stripe checkout or billing portal.
   const refetchBilling = billingQuery.refetch;
   const refetchPlan = planQuery.refetch;
-  useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      void refetchBilling();
-      void refetchPlan();
-    };
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [refetchBilling, refetchPlan]);
+  useEffect(
+    () =>
+      subscribeVisibleReturn(() => {
+        void refetchBilling();
+        void refetchPlan();
+      }),
+    [refetchBilling, refetchPlan],
+  );
 
-  const machines = liveMachines ?? machinesQuery.data ?? [];
-  const snapshots = snapshotsQuery.data ?? [];
+  const machines = liveMachines ?? machinesQuery.data ?? EMPTY_LIST;
+  const snapshots = snapshotsQuery.data ?? EMPTY_LIST;
   const archives = useMemo(() => snapshots.filter((snap) => Boolean(snap.archive_of)), [snapshots]);
   const machineSnapshots = useMemo(() => snapshots.filter((snap) => !snap.archive_of), [snapshots]);
   const refreshAll = useCallback(() => {

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { intl } from "../../ui/intl";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import type { Strings } from "../shared/i18n";
@@ -131,7 +132,8 @@ export function ChiefWorkPanel({
                   {finishedTasks.length > 0 && (
                     <details className="hc-chief-work__finished">
                       <summary>
-                        {t("work.finished")} <span>{finishedTasks.length.toLocaleString(strings.language)}</span>
+                        {t("work.finished")}{" "}
+                        <span>{intl.NumberFormat(strings.language).format(finishedTasks.length)}</span>
                       </summary>
                       <ul>
                         {finishedTasks.map((task) => (
@@ -185,8 +187,8 @@ function PlansSection({
 }
 
 function progress(plan: HomeChiefPlan, strings: Strings): string {
-  const n = (value: number) => value.toLocaleString(strings.language);
-  return `${n(Math.min(plan.done, plan.total))}/${n(plan.total)}`;
+  const fmt = intl.NumberFormat(strings.language);
+  return `${fmt.format(Math.min(plan.done, plan.total))}/${fmt.format(plan.total)}`;
 }
 
 /** One chat's plan: `inline` is the count and the step in progress on one line; `steps` adds a
