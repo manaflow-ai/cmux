@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "build": "5206692619701",
+  "notes": "notes/5206692619701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89803,
+      "title": "build(rust): consolidate cmux-remote-browser-host, cmux-rd-link, cmux-rd-host, and cmux-terminal-projection test binaries from 24 to 8 (wave 56)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89803/hv-7e98726fb08a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89796,
+      "title": "perf(webviews): wave 42 shared ResizeObserver consolidation, GlassLens batched probes/walk, DepthLayer rAF coalescing, and bounded LRU caches",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89796/hv-b23ceb58c103-flow-after.mp4",
+      "source": "manual",
+      "note": "7 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89904,
+      "title": "Test Cloud terminal recovery with two shells in one chat",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    }
+  ]
+}
