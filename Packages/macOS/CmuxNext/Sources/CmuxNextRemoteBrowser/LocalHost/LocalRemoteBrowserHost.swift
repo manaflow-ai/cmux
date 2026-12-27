@@ -173,7 +173,8 @@ private final class StartDeadline {
 }
 
 /// Off-main process spawn and stdout listening-line reader for ``LocalRemoteBrowserHost``.
-package nonisolated enum LocalRemoteBrowserHostLauncher {
+package nonisolated struct LocalRemoteBrowserHostLauncher {
+    package nonisolated init() {}
     struct StartedHost: Sendable {
         let process: Process
         let inputWrite: FileHandle
