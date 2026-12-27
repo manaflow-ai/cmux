@@ -11,7 +11,7 @@ export type DictationUpdate = {
   level: number;
   /// The session was cancelled (Esc): drop its text.
   cancelled: boolean;
-  permission?: "microphone" | "speechRecognition";
+  permission?: "microphone" | "speechRecognition" | "accessibility";
   message?: string;
   settingsLabel?: string;
   /// The session's recording, on the update that ends a session the host recorded because the

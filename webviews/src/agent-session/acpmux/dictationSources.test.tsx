@@ -99,7 +99,35 @@ test("a hand-off the shortcut asked for and the host refused shows the same noti
   setComposerSettings({ dictationSource: "chatgpt" });
   const dictation = await mount(async () => undefined);
   await act(async () => deliverHandoffFailure({ code: "dictation.accessibility" }));
+  expect(dictation.current!.notice?.state).toBe("denied");
+  expect(dictation.current!.notice?.permission).toBe("accessibility");
   expect(dictation.current!.notice?.message).toBe(handoffFailure("dictation.accessibility", "chatgpt", translate));
+});
+
+test("choosing a dictation source from the mic menu immediately starts dictation with it", async () => {
+  const calls: string[] = [];
+  const dictation = await mount(async (method) => {
+    calls.push(method);
+    return undefined;
+  });
+  await act(async () => dictation.current!.startWithSource!("chatgpt"));
+  expect(calls.filter((method) => method.startsWith("dictation.") && method !== "dictation.audio")).toEqual([
+    "dictation.handoff",
+  ]);
+  await act(async () => dictation.current!.startWithSource!("cmux"));
+  expect(calls).toContain("dictation.toggle");
+});
+
+test("a disabled app shortcut surfaces a clear not-configured notice naming the app", async () => {
+  setComposerSettings({ dictationSource: "claude" });
+  const dictation = await mount(async (method) => {
+    if (method === "dictation.handoff") throw new NativeError({ code: "dictation.not_configured" });
+    return undefined;
+  });
+  await act(async () => dictation.current!.toggle());
+  expect(dictation.current!.notice?.state).toBe("failed");
+  expect(dictation.current!.notice?.message).toBe(handoffFailure("dictation.not_configured", "claude", translate));
+  expect(dictation.current!.notice?.message).toContain("Claude");
 });
 
 // Audit 2026-11-12: a refused start printed the host's error message ("Request failed", a Swift

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "dictation.handoff.notConfigured": {
+      "comment": "Agent pane: the dictation mic's notice when the chosen app has its dictation shortcut turned off; {name} is the app's name",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{name}'s dictation shortcut is turned off. Enable one in {name}, or set Dictation App Shortcut in cmux Settings."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تم إيقاف اختصار الإملاء في {name}. فعّل اختصارًا في {name} أو عيّن اختصار تطبيق الإملاء في إعدادات cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Prečica za diktiranje u aplikaciji {name} je isključena. Uključi je u aplikaciji {name} ili postavi Prečicu aplikacije za diktiranje u postavkama cmux-a."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dikteringsgenvejen i {name} er slået fra. Aktivér en i {name}, eller angiv genvej til dikteringsapp i cmux-indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Das Diktier-Tastenkürzel in {name} ist deaktiviert. Aktiviere eines in {name} oder lege das Tastenkürzel der Diktier-App in den cmux-Einstellungen fest."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El atajo de dictado de {name} está desactivado. Activa uno en {name} o configura el atajo de la app de dictado en Ajustes de cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le raccourci de dictée de {name} est désactivé. Activez-en un dans {name} ou définissez le raccourci de l’app de dictée dans les réglages de cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La scorciatoia di dettatura di {name} è disattivata. Abilitane una in {name} oppure imposta la scorciatoia dell'app di dettatura nelle impostazioni di cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{name} の音声入力ショートカットがオフになっています。{name} で有効にするか、cmux の設定で音声入力アプリのショートカットを指定してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្លូវកាត់និយាយតាមសំឡេងរបស់ {name} ត្រូវបានបិទ។ សូមបើកវានៅក្នុង {name} ឬកំណត់ផ្លូវកាត់កម្មវិធីនិយាយតាមសំឡេងក្នុងការកំណត់ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{name}의 받아쓰기 단축키가 꺼져 있습니다. {name}에서 단축키를 켜거나 cmux 설정에서 받아쓰기 앱 단축키를 지정하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dikteringssnarveien i {name} er slått av. Aktiver en i {name}, eller angi snarvei for dikteringsapp i cmux-innstillinger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Skrót dyktowania w aplikacji {name} jest wyłączony. Włącz go w {name} albo ustaw skrót aplikacji do dyktowania w ustawieniach cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O atalho de ditado do {name} está desativado. Ative um no {name} ou defina o atalho do app de ditado nos Ajustes do cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Сочетание клавиш диктовки в {name} отключено. Включите его в {name} или задайте сочетание для приложения диктовки в настройках cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทางลัดการป้อนด้วยเสียงของ {name} ปิดอยู่ เปิดใช้งานใน {name} หรือกำหนดทางลัดแอปป้อนด้วยเสียงในการตั้งค่า cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{name} dikte kısayolu kapalı. {name} içinde bir kısayol etkinleştirin veya cmux Ayarları'nda Dikte Uygulaması Kısayolu'nu ayarlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Комбінацію клавіш диктування у {name} вимкнено. Увімкніть її в {name} або задайте комбінацію застосунку диктування в параметрах cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phím tắt đọc chính tả của {name} đang tắt. Hãy bật trong {name} hoặc đặt Phím tắt ứng dụng đọc chính tả trong Cài đặt cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{name} 的听写快捷键已关闭。请在 {name} 中启用，或在 cmux 设置中配置听写应用快捷键。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{name} 的聽寫快速鍵已關閉。請在 {name} 中啟用，或在 cmux 設定中設定聽寫 App 快速鍵。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
