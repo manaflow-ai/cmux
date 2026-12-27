@@ -173,7 +173,7 @@ export function machineMenuRows({
     cancel,
     // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
     toCloud: !moving && !retry && !onCloud && canMoveToCloud,
-    devices: !moving && onCloud && hasDevice,
+    devices: !moving && hasDevice,
     nowhere: !moving && onCloud && !hasDevice,
     failed,
     retry,

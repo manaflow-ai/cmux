@@ -39,7 +39,9 @@ import { WithFacts } from "../chips/FactsHoverCard";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
 import { useMachineRefresh } from "../environmentPickerModel";
+import { useHeaderState } from "../header/headerState";
 import { MachineRowMenu } from "../machine/MachineRowMenu";
+import { offloadsOf } from "../machine/sessionMachineMoves";
 import type { MachineChooserLook } from "../machine/MachineChip";
 import {
   MachinePlace,
@@ -212,9 +214,16 @@ export function EnvironmentSection({
   // The machine row picks the chat's place (Local, AutoCloud, Cloud) when the app offers AutoCloud's
   // choices; its name stays, and the choice stands where the kind word was.
   const machinePlace = machineMoves && cloud?.modes?.length ? cloud : undefined;
-  // A started chat's machine row opens the composer machine chip's own menu (MachineRowMenu.tsx): the moves, the
-  // devices by name, a move's Cancel or Retry, and the place choices at its foot. The other looks are gallery-only.
-  const rowMenuSession = machineMoves && machinePlaceLook === "menu" ? summary?.sessionId : undefined;
+  // A started chat's machine row opens the composer machine chip's own menu (MachineRowMenu.tsx) whenever there
+  // is at least one move, target device, place choice, or active move; chats with nothing to move keep the plain row.
+  const header = useHeaderState();
+  const hasRowMoves =
+    machine.kind === "cloud" ||
+    Boolean(machinePlace) ||
+    offloadsOf(header.moves).length > 0 ||
+    header.moveTargets.length > 0 ||
+    Boolean(header.place?.move && (!header.place.move.session || header.place.move.session === summary?.sessionId));
+  const rowMenuSession = machineMoves && machinePlaceLook === "menu" && hasRowMoves ? summary?.sessionId : undefined;
   const placeInline = machinePlace && machinePlaceLook !== "stacked" && !rowMenuSession;
   // A Cloud chat's machine card under its row: the composer's machine chip's own card and data (useMachineCard: size,
   // Awake or Asleep, its last readings, Wake machine). Leo, 2026-12-01: "i feel like the session info could still use
