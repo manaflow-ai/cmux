@@ -28,6 +28,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -86,22 +87,27 @@ APPLIER = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
 
 def find_lib() -> str:
-    candidates = [os.environ.get("CMUX_INDEXSTORE_LIB", "")]
+    env_lib = os.environ.get("CMUX_INDEXSTORE_LIB", "")
+    if env_lib and os.path.exists(env_lib):
+        return env_lib
     try:
         dev = subprocess.run(["xcode-select", "-p"], capture_output=True, text=True, timeout=30).stdout.strip()
-        candidates.append(f"{dev}/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib")
+        if dev:
+            cand = f"{dev}/Toolchains/XcodeDefault.xctoolchain/usr/lib/libIndexStore.dylib"
+            if os.path.exists(cand):
+                return cand
     except (OSError, subprocess.SubprocessError):
         pass
     try:
         swift = subprocess.run(["xcrun", "--find", "swift"], capture_output=True, text=True, timeout=30).stdout.strip()
         if swift:
-            candidates.append(str(Path(swift).resolve().parent.parent / "lib" / "libIndexStore.dylib"))
+            cand = str(Path(swift).resolve().parent.parent / "lib" / "libIndexStore.dylib")
+            if os.path.exists(cand):
+                return cand
     except (OSError, subprocess.SubprocessError):
         pass
-    candidates.append("/usr/lib/libIndexStore.so")
-    for c in candidates:
-        if c and Path(c).exists():
-            return c
+    if os.path.exists("/usr/lib/libIndexStore.so"):
+        return "/usr/lib/libIndexStore.so"
     raise SystemExit("swift_scip: no libIndexStore found (CMUX_INDEXSTORE_LIB=PATH names one)")
 
 
@@ -148,8 +154,24 @@ class IndexStore:
 
     def unit_names(self) -> list[str]:
         names = []
-        for units in sorted(self.path.glob("v*/units")):
-            names += sorted(p.name for p in units.iterdir() if not p.name.startswith("."))
+        vdirs = []
+        try:
+            with os.scandir(self.path) as it:
+                for entry in it:
+                    if entry.name.startswith("v") and entry.is_dir():
+                        vdirs.append(entry.name)
+        except OSError:
+            return names
+        vdirs.sort()
+        for vd in vdirs:
+            units_dir = os.path.join(self.path, vd, "units")
+            try:
+                with os.scandir(units_dir) as uit:
+                    u_names = [e.name for e in uit if not e.name.startswith(".")]
+            except OSError:
+                continue
+            u_names.sort()
+            names.extend(u_names)
         return names
 
     def unit(self, name: str):
@@ -182,32 +204,50 @@ class IndexStore:
             return None
         out, usr_of = [], {}
         line, col = ctypes.c_uint(), ctypes.c_uint()
+        line_ref, col_ref = ctypes.byref(line), ctypes.byref(col)
+        get_usr = L.indexstore_symbol_get_usr
+        get_name = L.indexstore_symbol_get_name
+        get_kind = L.indexstore_symbol_get_kind
+        get_lang = L.indexstore_symbol_get_language
+        occ_roles = L.indexstore_occurrence_get_roles
+        occ_sym = L.indexstore_occurrence_get_symbol
+        occ_lc = L.indexstore_occurrence_get_line_col
+        occ_rels_apply = L.indexstore_occurrence_relations_apply_f
+        rel_roles = L.indexstore_symbol_relation_get_roles
+        rel_sym = L.indexstore_symbol_relation_get_symbol
 
         def usr(sym) -> str:
             u = usr_of.get(sym)
             if u is None:
-                u = usr_of[sym] = L.indexstore_symbol_get_usr(sym).text()
+                u = usr_of[sym] = get_usr(sym).text()
                 if u and u not in symbols:
-                    symbols[u] = (L.indexstore_symbol_get_name(sym).text(), L.indexstore_symbol_get_kind(sym),
-                                  L.indexstore_symbol_get_language(sym))
+                    symbols[u] = (get_name(sym).text(), get_kind(sym), get_lang(sym))
             return u
 
+        cur_rels: list = []
+
+        def rel(_c, r):
+            cur_rels.append((rel_roles(r), usr(rel_sym(r))))
+            return True
+
+        # Hoist libffi trampoline creation once per record instead of once per occurrence.
+        rel_cb = APPLIER(rel)
+
         def each(_ctx, occ):
-            roles = L.indexstore_occurrence_get_roles(occ)
+            nonlocal cur_rels
+            roles = occ_roles(occ)
             if roles & IMPLICIT:
                 return True
-            u = usr(L.indexstore_occurrence_get_symbol(occ))
+            u = usr(occ_sym(occ))
             if not u:
                 return True
-            L.indexstore_occurrence_get_line_col(occ, ctypes.byref(line), ctypes.byref(col))
-            rels = []
-
-            def rel(_c, r):
-                rels.append((L.indexstore_symbol_relation_get_roles(r), usr(L.indexstore_symbol_relation_get_symbol(r))))
-                return True
-
+            occ_lc(occ, line_ref, col_ref)
             if roles & ~0xFF:  # any relation bit
-                L.indexstore_occurrence_relations_apply_f(occ, None, APPLIER(rel))
+                cur_rels = []
+                occ_rels_apply(occ, None, rel_cb)
+                rels = cur_rels
+            else:
+                rels = []
             out.append((line.value, col.value, u, roles, rels))
             return True
 
@@ -220,7 +260,7 @@ class IndexStore:
 
 # --- SCIP (scip.proto) writer -------------------------------------------------------------------------------------
 
-def _varint(n: int) -> bytes:
+def _encode_varint_slow(n: int) -> bytes:
     n &= (1 << 64) - 1
     out = bytearray()
     while True:
@@ -233,8 +273,24 @@ def _varint(n: int) -> bytes:
             return bytes(out)
 
 
+_VARINT_CACHE: tuple[bytes, ...] = tuple(_encode_varint_slow(i) for i in range(16384))
+_TAG_LD: tuple[bytes, ...] = tuple(_VARINT_CACHE[f << 3 | 2] for f in range(16))
+_TAG_INT: tuple[bytes, ...] = tuple(_VARINT_CACHE[f << 3] for f in range(16))
+_ROLE_BYTES: tuple[bytes, ...] = tuple(b"" if r == 0 else _TAG_INT[3] + _VARINT_CACHE[r] for r in range(16))
+_SIMPLE_IDENT_RE = re.compile(r"^[A-Za-z0-9_+$-]+\Z")
+
+
+def _varint(n: int) -> bytes:
+    if 0 <= n < 16384:
+        return _VARINT_CACHE[n]
+    return _encode_varint_slow(n)
+
+
 def _ld(field: int, payload: bytes) -> bytes:
-    return _varint(field << 3 | 2) + _varint(len(payload)) + payload
+    tag = _TAG_LD[field] if field < 16 else _varint(field << 3 | 2)
+    plen = len(payload)
+    lbytes = _VARINT_CACHE[plen] if plen < 16384 else _encode_varint_slow(plen)
+    return tag + lbytes + payload
 
 
 def _str(field: int, s: str) -> bytes:
@@ -242,15 +298,20 @@ def _str(field: int, s: str) -> bytes:
 
 
 def _int(field: int, n: int) -> bytes:
-    return _varint(field << 3) + _varint(n) if n else b""
+    if not n:
+        return b""
+    tag = _TAG_INT[field] if field < 16 else _varint(field << 3)
+    vbytes = _VARINT_CACHE[n] if 0 <= n < 16384 else _encode_varint_slow(n)
+    return tag + vbytes
 
 
 def _packed(field: int, values) -> bytes:
-    return _ld(field, b"".join(_varint(v) for v in values))
+    vc = _VARINT_CACHE
+    return _ld(field, b"".join(vc[v] if 0 <= v < 16384 else _encode_varint_slow(v) for v in values))
 
 
 def _ident(name: str) -> str:
-    if name and all(c.isalnum() or c in "_+-$" for c in name) and name.isascii():
+    if name and _SIMPLE_IDENT_RE.match(name) is not None:
         return name
     return "`" + name.replace("`", "``") + "`"
 
@@ -266,10 +327,13 @@ def labels(name: str) -> str:
 
 def convert(store: IndexStore, root: Path, log=print) -> tuple[bytes, dict]:
     started = time.monotonic()
-    root_s = str(root.resolve()) + "/"
+    root_resolved = str(root.resolve())
+    root_s = root_resolved + "/"
+    root_s_len = len(root_s)
     symbols: dict[str, tuple[str, int, int]] = {}
-    files: dict[str, dict] = {}   # relpath -> {"module": str, "occ": set}
+    files: dict[str, dict] = {}   # relpath -> {"module": str, "occ": dict}
     seen_records = set()
+    realpath_cache: dict[str, str] = {}
     units = store.unit_names()
     for name in units:
         unit = store.unit(name)
@@ -281,14 +345,16 @@ def convert(store: IndexStore, root: Path, log=print) -> tuple[bytes, dict]:
         for record, path in records:
             if record in seen_records or not path:
                 continue
-            real = os.path.realpath(path)
+            real = realpath_cache.get(path)
+            if real is None:
+                real = realpath_cache[path] = os.path.realpath(path)
             if not real.startswith(root_s) or any(d in real for d in SKIP_DIRS):
                 continue
             seen_records.add(record)
             occ = store.occurrences(record, symbols)
             if occ is None:
                 continue
-            rel = real[len(root_s):]
+            rel = real[root_s_len:]
             entry = files.setdefault(rel, {"module": module, "occ": {}})
             for o in occ:
                 if o[3] & IMPLICIT:
@@ -372,6 +438,14 @@ def convert(store: IndexStore, root: Path, log=print) -> tuple[bytes, dict]:
     docs = []
     n_occ = n_def = 0
     defined_symbols = set()
+    sym_field_cache: dict[str, bytes] = {}
+    width_cache: dict[str, int] = {}
+    vc = _VARINT_CACHE
+    role_bytes = _ROLE_BYTES
+    def_decl_mask = DEFINITION | DECLARATION
+    tag_occ = _TAG_LD[2]
+    tag_rng = _TAG_LD[1]
+    tag_encl = _TAG_LD[7]
     for rel in sorted(files):
         entry = files[rel]
         occs, infos = [], {}
@@ -381,25 +455,45 @@ def convert(store: IndexStore, root: Path, log=print) -> tuple[bytes, dict]:
                 continue  # an SDK or package symbol: no definition in this checkout
             if kind == 9:
                 continue  # `extension T`: the reference to T it carries is the occurrence
-            sym = descriptor(usr)
-            scip_roles = 0
-            is_def = bool(roles & (DEFINITION | DECLARATION))
+            sym = names.get(usr)
+            if sym is None:
+                sym = descriptor(usr)
+            sym_b = sym_field_cache.get(sym)
+            if sym_b is None:
+                sym_b = sym_field_cache[sym] = _str(2, sym)
+            is_def = bool(roles & def_decl_mask)
+            scip_roles = (1 if is_def else 0) | (4 if roles & WRITE else 0) | (8 if roles & READ else 0)
+            l0 = line - 1 if line > 0 else 0
+            c0 = col - 1 if col > 0 else 0
+            width = width_cache.get(name)
+            if width is None:
+                width = width_cache[name] = len(base_name(name).encode()) or 1
+            c1 = c0 + width
+            r_pay = (
+                (vc[l0] if l0 < 16384 else _encode_varint_slow(l0))
+                + (vc[c0] if c0 < 16384 else _encode_varint_slow(c0))
+                + (vc[c1] if c1 < 16384 else _encode_varint_slow(c1))
+            )
+            body = tag_rng + vc[len(r_pay)] + r_pay + sym_b + role_bytes[scip_roles]
             if is_def:
-                scip_roles |= 1
-            if roles & WRITE:
-                scip_roles |= 4
-            if roles & READ:
-                scip_roles |= 8
-            l0, c0 = max(line - 1, 0), max(col - 1, 0)
-            width = len(base_name(name).encode()) or 1
-            body = _packed(1, [l0, c0, c0 + width]) + _str(2, sym) + _int(3, scip_roles)
-            if is_def and (rel, usr) in contained:
-                el, ec = contained[(rel, usr)]
-                if (el - 1, ec - 1) > (l0, c0):
-                    body += _packed(7, [l0, c0, el - 1, max(ec - 1, 0)])
-            occs.append(_ld(2, body))
+                c_end = contained.get((rel, usr))
+                if c_end is not None:
+                    el, ec = c_end
+                    el0 = el - 1
+                    ec0 = ec - 1
+                    if (el0, ec0) > (l0, c0):
+                        ec0_clamp = ec0 if ec0 > 0 else 0
+                        e_pay = (
+                            (vc[l0] if l0 < 16384 else _encode_varint_slow(l0))
+                            + (vc[c0] if c0 < 16384 else _encode_varint_slow(c0))
+                            + (vc[el0] if 0 <= el0 < 16384 else _encode_varint_slow(el0))
+                            + (vc[ec0_clamp] if ec0_clamp < 16384 else _encode_varint_slow(ec0_clamp))
+                        )
+                        body += tag_encl + vc[len(e_pay)] + e_pay
+            blen = len(body)
+            occs.append(tag_occ + (vc[blen] if blen < 16384 else _encode_varint_slow(blen)) + body)
             n_occ += 1
-            if is_def and usr in defined_in and sym not in infos and kind != 9:
+            if is_def and usr in defined_in and sym not in infos:
                 n_def += 1
                 defined_symbols.add(usr)
                 info = _str(1, sym) + _str(3, f"usr: {usr}")
@@ -415,7 +509,7 @@ def convert(store: IndexStore, root: Path, log=print) -> tuple[bytes, dict]:
         docs.append(_ld(2, _str(4, language) + _str(1, rel) + b"".join(occs) + b"".join(infos.values()) + _int(6, 1)))
 
     tool = _str(1, "cmux-swift-scip") + _str(2, "1")
-    metadata = _ld(1, _int(1, 0) + _ld(2, tool) + _str(3, "file://" + str(root.resolve()) + "/") + _int(4, 1))
+    metadata = _ld(1, _int(1, 0) + _ld(2, tool) + _str(3, "file://" + root_resolved + "/") + _int(4, 1))
     index = metadata + b"".join(docs)
     stats = {
         "units": len(units), "records": len(seen_records), "documents": len(files),
@@ -428,7 +522,12 @@ def convert(store: IndexStore, root: Path, log=print) -> tuple[bytes, dict]:
 
 
 def _read_varint(buf: bytes, i: int) -> tuple[int, int]:
-    shift = result = 0
+    b = buf[i]
+    if b < 0x80:
+        return b, i + 1
+    result = b & 0x7F
+    i += 1
+    shift = 7
     while True:
         b = buf[i]
         i += 1
@@ -441,22 +540,44 @@ def _read_varint(buf: bytes, i: int) -> tuple[int, int]:
 def _read_fields(buf: bytes, start: int, end: int):
     i = start
     while i < end:
-        key, i = _read_varint(buf, i)
-        if key & 7 == 0:
-            value, i = _read_varint(buf, i)
-        elif key & 7 == 2:
-            size, i = _read_varint(buf, i)
+        b = buf[i]
+        if b < 0x80:
+            key = b
+            i += 1
+        else:
+            key, i = _read_varint(buf, i)
+        wt = key & 7
+        if wt == 0:
+            b = buf[i]
+            if b < 0x80:
+                value = b
+                i += 1
+            else:
+                value, i = _read_varint(buf, i)
+        elif wt == 2:
+            b = buf[i]
+            if b < 0x80:
+                size = b
+                i += 1
+            else:
+                size, i = _read_varint(buf, i)
             value, i = (i, i + size), i + size
         else:
-            raise ValueError(f"wire type {key & 7} at {i}")
+            raise ValueError(f"wire type {wt} at {i}")
         yield key >> 3, value
 
 
 def _ints(buf: bytes, span) -> list[int]:
-    out, i = [], span[0]
-    while i < span[1]:
-        v, i = _read_varint(buf, i)
-        out.append(v)
+    out: list[int] = []
+    i, end = span
+    while i < end:
+        b = buf[i]
+        if b < 0x80:
+            out.append(b)
+            i += 1
+        else:
+            v, i = _read_varint(buf, i)
+            out.append(v)
     return out
 
 
@@ -465,46 +586,136 @@ def check(path: Path) -> dict:
     definitions' enclosing ranges (what a SCIP reader does). Raises when the index is empty or unparseable."""
     buf = gzip.decompress(path.read_bytes())
     docs = defs = refs = with_caller = infos = impls = 0
-    sample = []
+    sample: list[str] = []
     for n, span in _read_fields(buf, 0, len(buf)):
         if n != 2:
             continue
         docs += 1
-        rel, occ, encl = "", [], []
+        rel_span: tuple[int, int] | None = None
+        doc_refs: list[tuple[int, int, tuple[int, int] | None]] = []
+        encl: list[tuple[int, int, int, int, int, tuple[int, int] | None]] = []
+        refs_sorted = True
+        prev_l = -1
+        prev_c = -1
         for dn, dv in _read_fields(buf, *span):
             if dn == 1:
-                rel = buf[dv[0]:dv[1]].decode()
+                rel_span = dv
             elif dn == 2:
-                rng, sym, roles, er = [], "", 0, None
+                r0 = r1 = 0
+                sym_span: tuple[int, int] | None = None
+                roles = 0
+                er_span: tuple[int, int] | None = None
                 for on, ov in _read_fields(buf, *dv):
                     if on == 1:
-                        rng = _ints(buf, ov)
+                        # Only line and start col are needed from occurrence range.
+                        i, end_o = ov
+                        b = buf[i]
+                        if b < 0x80:
+                            r0, i = b, i + 1
+                        else:
+                            r0, i = _read_varint(buf, i)
+                        if i < end_o:
+                            b = buf[i]
+                            if b < 0x80:
+                                r1 = b
+                            else:
+                                r1, _ = _read_varint(buf, i)
                     elif on == 2:
-                        sym = buf[ov[0]:ov[1]].decode()
+                        sym_span = ov
                     elif on == 3:
                         roles = ov
                     elif on == 7:
-                        er = _ints(buf, ov)
-                occ.append((rng, sym, roles))
-                if er:
-                    encl.append((er, sym))
+                        er_span = ov
+                if er_span is not None:
+                    er = _ints(buf, er_span)
+                    if er:
+                        encl.append((er[0], er[1], er[2], er[3], len(encl), sym_span))
+                if roles & 1:
+                    defs += 1
+                else:
+                    refs += 1
+                    if refs_sorted and (r0 < prev_l or (r0 == prev_l and r1 < prev_c)):
+                        refs_sorted = False
+                    prev_l, prev_c = r0, r1
+                    doc_refs.append((r0, r1, sym_span))
             elif dn == 3:
                 infos += 1
-                for sn, sv in _read_fields(buf, *dv):
+                for sn, _sv in _read_fields(buf, *dv):
                     if sn == 4:
                         impls += 1
-        for rng, sym, roles in occ:
-            if roles & 1:
-                defs += 1
-                continue
-            refs += 1
-            at = (rng[0], rng[1])
-            inside = [(e, s) for e, s in encl if (e[0], e[1]) <= at <= (e[2], e[3])]
-            if inside:
-                with_caller += 1
-                caller = max(inside, key=lambda x: (x[0][0], x[0][1]))[1]
-                if len(sample) < 5:
-                    sample.append(f"{rel}:{rng[0] + 1} {caller} -> {sym}")
+        if not encl or not doc_refs:
+            continue
+        # Sweep-line caller lookup: O((refs + encl) log encl) instead of O(refs * encl).
+        encl.sort(key=lambda x: (x[0], x[1], x[4]))
+        n_encl = len(encl)
+        need_sample = len(sample) < 5
+        rel = buf[rel_span[0]:rel_span[1]].decode() if (need_sample and rel_span is not None) else ""
+        if refs_sorted:
+            ei = 0
+            active: list[tuple[int, int, int, int, int, tuple[int, int] | None]] = []
+            for r0, r1, sym_span in doc_refs:
+                while ei < n_encl:
+                    e = encl[ei]
+                    if e[0] > r0 or (e[0] == r0 and e[1] > r1):
+                        break
+                    if e[2] > r0 or (e[2] == r0 and e[3] >= r1):
+                        active.append(e)
+                    ei += 1
+                if active:
+                    if len(active) == 1:
+                        e0 = active[0]
+                        if e0[2] < r0 or (e0[2] == r0 and e0[3] < r1):
+                            active.clear()
+                    else:
+                        active = [e for e in active if e[2] > r0 or (e[2] == r0 and e[3] >= r1)]
+                if active:
+                    with_caller += 1
+                    if need_sample:
+                        best = active[0]
+                        if len(active) > 1:
+                            for e in active[1:]:
+                                if e[0] > best[0] or (e[0] == best[0] and (e[1] > best[1] or (e[1] == best[1] and e[4] < best[4]))):
+                                    best = e
+                        c_span = best[5]
+                        caller = buf[c_span[0]:c_span[1]].decode() if c_span is not None else ""
+                        sym = buf[sym_span[0]:sym_span[1]].decode() if sym_span is not None else ""
+                        sample.append(f"{rel}:{r0 + 1} {caller} -> {sym}")
+                        if len(sample) >= 5:
+                            need_sample = False
+        else:
+            indexed_refs = sorted(
+                ((r0, r1, idx, sym_span) for idx, (r0, r1, sym_span) in enumerate(doc_refs)),
+                key=lambda x: (x[0], x[1], x[2]),
+            )
+            ei = 0
+            active = []
+            pending_samples: list[tuple[int, str]] = []
+            for r0, r1, orig_idx, sym_span in indexed_refs:
+                while ei < n_encl:
+                    e = encl[ei]
+                    if e[0] > r0 or (e[0] == r0 and e[1] > r1):
+                        break
+                    if e[2] > r0 or (e[2] == r0 and e[3] >= r1):
+                        active.append(e)
+                    ei += 1
+                if active:
+                    active = [e for e in active if e[2] > r0 or (e[2] == r0 and e[3] >= r1)]
+                if active:
+                    with_caller += 1
+                    if need_sample:
+                        best = active[0]
+                        if len(active) > 1:
+                            for e in active[1:]:
+                                if e[0] > best[0] or (e[0] == best[0] and (e[1] > best[1] or (e[1] == best[1] and e[4] < best[4]))):
+                                    best = e
+                        c_span = best[5]
+                        caller = buf[c_span[0]:c_span[1]].decode() if c_span is not None else ""
+                        sym = buf[sym_span[0]:sym_span[1]].decode() if sym_span is not None else ""
+                        pending_samples.append((orig_idx, f"{rel}:{r0 + 1} {caller} -> {sym}"))
+            if pending_samples:
+                pending_samples.sort(key=lambda x: x[0])
+                for _, entry in pending_samples[: 5 - len(sample)]:
+                    sample.append(entry)
     if not docs or not defs:
         raise SystemExit(f"swift_scip check: {path}: {docs} documents, {defs} definitions")
     return {"documents": docs, "definitions": defs, "references": refs, "references_with_caller": with_caller,

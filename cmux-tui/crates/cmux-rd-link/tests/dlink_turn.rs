@@ -3,16 +3,8 @@
 //! relayed address to the host as a `relay` candidate, the link's last path
 //! before the stream. That the relay then carries a session is tests/turn.rs.
 
-// The in-process TURN server (support/fake_turn.rs) waits with poll(2).
-#![cfg(unix)]
-
-#[path = "support/fake_turn.rs"]
-mod fake_turn;
-#[path = "support/stun.rs"]
-mod stun;
-
+use crate::fake_turn::{FakeTurn, Options};
 use cmux_rd_link::dlink::{DatagramLink, LinkOut, TurnName, ViewerOffer};
-use fake_turn::{FakeTurn, Options};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
