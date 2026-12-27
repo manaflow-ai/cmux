@@ -1014,18 +1014,23 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
     Ok(head)
 }
 
-/// Applies `carry` in the chat's new folder `there` on the ssh host `host` (this machine when
-/// empty), through [`carry::APPLY_SCRIPT`].
+/// Applies `carry` in `there` on the ssh host `host` (this machine when empty), through the full
+/// rollback [`carry::APPLY_SCRIPT`].
+#[cfg(test)]
 fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
+    apply_carry_with(host, there, carry, false)
+}
+
+/// Applies `carry` in `there` on the ssh host `host` (this machine when empty). `fresh`: the
+/// target checkout was just created by this move (no pre-existing user files), so the 1-pass
+/// [`carry::APPLY_FRESH_SCRIPT`] runs instead of [`carry::APPLY_SCRIPT`].
+fn apply_carry_with(host: &str, there: &str, carry: &Carry, fresh: bool) -> Result<()> {
+    let script = if fresh { carry::APPLY_FRESH_SCRIPT } else { carry::APPLY_SCRIPT };
     let input = carry::apply_input(there, carry)?;
     let out = if host.is_empty() {
-        run_here(carry::APPLY_SCRIPT, &input)?
+        run_here(script, &input)?
     } else {
-        crate::hosts::Remote::exec(
-            &crate::hosts::SshRemote(host),
-            carry::APPLY_SCRIPT,
-            Some(&input),
-        )?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input))?
     };
     if !out.ok {
         let host = if host.is_empty() { "this machine" } else { host };

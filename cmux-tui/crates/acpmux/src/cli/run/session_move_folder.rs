@@ -430,9 +430,10 @@ async fn make(
     if let Some(carry) = carry.filter(|c| {
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
+        let fresh = args.cwd.is_none();
         tokio::task::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
-            move || apply_carry(&host, &there, &carry)
+            move || apply_carry_with(&host, &there, &carry, fresh)
         })
         .await??;
         if let Some(o) = outcome.as_mut() {
