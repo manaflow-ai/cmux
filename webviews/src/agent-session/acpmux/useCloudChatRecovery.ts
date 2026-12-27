@@ -85,6 +85,8 @@ export function useCloudChatRecovery({
   const [slow, setSlow] = useState(false);
   const resumeAttempt = useRef(0);
   const resumeInFlight = useRef(false);
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
   const identity = cloud ? cloudIdentityKey(cloud) : undefined;
   useEffect(() => {
     resumeAttempt.current += 1;
@@ -157,7 +159,7 @@ export function useCloudChatRecovery({
           return;
         }
         const reply = replyResult.value;
-        const next = cloudChatState(JSON.parse(identity) as CloudChatIdentity, reply);
+        const next = cloudChatState(cloudRef.current!, reply);
         if (next !== undefined || !resuming) setState(next);
         if (resuming && next !== "deleted" && next !== undefined) {
           const rechecked = await beforeDeadline(recheck(), deadline, left.signal);
