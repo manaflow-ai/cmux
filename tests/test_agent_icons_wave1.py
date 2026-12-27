@@ -45,6 +45,8 @@ class AgentIconsWave1Tests(unittest.TestCase):
         d = "M0 0L1 0.05L2 0.0L3 0.05L4 0L5 10L10 0Z"
         out = imp.simplify(d, 0.2)
         self.assertEqual(out, "M0 0L4 0L5 10L10 0Z")
+        # Preserve the original operation order at an IEEE-754 tolerance boundary.
+        self.assertEqual(imp.simplify("M1 1L1.5 0.65L2 1", 0.35), "M1 1L1.5 0.65L2 1")
 
     def test_import_attr_and_shape_path(self) -> None:
         self.assertEqual(imp.attr("<path fill-rule=\"evenodd\" d=\"M0 0Z\"/>", "fill-rule"), "evenodd")
