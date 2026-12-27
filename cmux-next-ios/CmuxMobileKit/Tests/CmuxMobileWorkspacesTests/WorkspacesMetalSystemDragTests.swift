@@ -343,6 +343,7 @@ import UIKit
         #expect(landing.target.center == CGPoint(x: into.midX, y: into.midY), "the preview flies into the new slot")
         let landed = FakeDragAnimator()
         list.dropInteraction(dropping, item: item, willAnimateDropWith: landed)
+        landed.animate()
         #expect(drawn()?.opacity == 0, "clear under the flying preview")
         // UIKit ends the drag session as the preview starts to fly; the row stays clear until the preview lands (the
         // within-group parity clip at 5811d8fd: the row stood in its slot under the translucent card two frames on).
@@ -428,6 +429,9 @@ import UIKit
             #expect(list.holdsFrameForDrop, "asked for its preview, the drop has not flown yet")
             let landed = FakeDragAnimator()
             list.dropInteraction(dropping, item: item, willAnimateDropWith: landed)
+            #expect(list.holdsFrameForDrop, "held until the preview's flight starts, in the animator's own block")
+            #expect(shownTop(below) == before)
+            landed.animate()
             #expect(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil }?.opacity == 0)
             list.dragInteraction(drag, session: session, didEndWith: .move)
             landed.finish(at: .end)
@@ -609,7 +613,10 @@ import UIKit
 /// The lift's animator: its completions run when the test says where it ended.
 @MainActor private final class FakeDragAnimator: NSObject, UIDragAnimating {
     private var completions: [(UIViewAnimatingPosition) -> Void] = []
-    func addAnimations(_ animations: @escaping () -> Void) {}
+    private var animations: [() -> Void] = []
+    func addAnimations(_ animations: @escaping () -> Void) { self.animations.append(animations) }
+    /// The animations start, as UIKit runs them in the transaction the drop's preview starts to fly in.
+    func animate() { animations.forEach { $0() } }
     func addCompletion(_ completion: @escaping (UIViewAnimatingPosition) -> Void) { completions.append(completion) }
     func finish(at position: UIViewAnimatingPosition) { completions.forEach { $0(position) } }
 }

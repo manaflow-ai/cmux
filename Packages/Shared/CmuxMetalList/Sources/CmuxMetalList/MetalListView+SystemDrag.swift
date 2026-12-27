@@ -265,8 +265,14 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
 
     public func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem,
                                 willAnimateDropWith animator: any UIDragAnimating) {
-        endDropFrameHold()
-        animator.addCompletion { [weak self] _ in self?.droppedRowLanded() }
+        // The moved rows draw in the transaction the preview's flight starts in, not this one: drawn here, they showed
+        // a capture before the preview did, with the lifted card already gone (the within-group clip at bc5623db,
+        // 6.7 ms with neither card nor preview over the dropped row's clear slot). Nothing of the list animates there.
+        animator.addAnimations { [weak self] in UIView.performWithoutAnimation { self?.endDropFrameHold() } }
+        animator.addCompletion { [weak self] _ in
+            self?.endDropFrameHold()
+            self?.droppedRowLanded()
+        }
     }
 
     /// The drop's animation is over (UIKit's last word on a drop, after any preview landed): the row shows if no
