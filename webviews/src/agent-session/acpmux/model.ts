@@ -586,6 +586,8 @@ export type AcpmuxRow = {
   /// each phrase draws a mark (conversation/ClaimMark.tsx).
   claims?: ClaimCheck[];
   streaming?: boolean;
+  /// Assistant reply text was authoritatively trimmed (leaked `<SYSTEM_MESSAGE>` trailer or hidden error chunk), allowing stream reveal to shrink.
+  trimmed?: boolean;
   pending?: boolean;
   failed?: boolean;
   /// A prompt this pane sent: its delivery state (PromptDelivery).
