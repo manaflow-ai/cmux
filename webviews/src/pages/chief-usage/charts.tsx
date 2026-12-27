@@ -2,6 +2,7 @@
 // recessive grid, tabular numbers, one accent per series from the page's chart tokens
 // (styles.css), and a hover tooltip per bucket. Every design under designs/ draws from these.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
 import type { Strings } from "../shared/i18n";
 import {
   axisLabelIndexes,
@@ -37,14 +38,11 @@ function useWidth(fallback = 640) {
   const [width, setWidth] = useState(fallback);
   useLayoutEffect(() => {
     const node = ref.current;
-    const Observer = node?.ownerDocument.defaultView?.ResizeObserver;
-    if (!node || !Observer) return;
-    const observer = new Observer(([entry]) => {
+    if (!node) return;
+    return observeElementResize(node, (entry) => {
       const next = Math.round(entry?.contentRect.width ?? 0);
-      if (next > 0) setWidth(next);
+      if (next > 0) return () => setWidth(next);
     });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, []);
   return { ref, width };
 }

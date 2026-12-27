@@ -381,9 +381,12 @@ function PersonName({ person }: { person: Participant }) {
   );
 }
 
-/// Messages with an open reply, and reply drafts, by the same key.
+/// Messages with an open reply and reply drafts (LRU-bounded).
+const MAX_REPLY_ENTRIES = 128;
 const replying = new Set<string>();
 const replyDrafts = new Map<string, string>();
+const cap = <T extends Set<string> | Map<string, string>>(c: T) =>
+  c.size > MAX_REPLY_ENTRIES && c.delete(c.keys().next().value!);
 
 export function IncomingMessageLine({
   id,
@@ -402,14 +405,10 @@ export function IncomingMessageLine({
 }: {
   /// Where the message was sent from (SentFromLine.tsx), first under the opened message; the shut line stays one row of the shared metric (rowMetric.ts).
   provenance?: ReactNode;
-  /// The row's id, which keeps the line open across remounts.
   id: string;
   message: IncomingMessage;
-  /// The containing transcript row's epoch timestamp, to date bare UTC times.
   messageAt?: number;
-  /// A person's message (QueuedMessageCard.tsx): their face and name ("<name> (guest)" for a link guest) replace an agent's.
   person?: Participant;
-  /// Drawn whole and open, text as sent (no cut, Minimal Mode fold, signature or reference rewriting): a guest's held message, approved as is.
   whole?: boolean;
   /// Files the message sent (`inlineParts`), drawn as a sent prompt's.
   files?: readonly FileAttachmentInfo[];
@@ -522,8 +521,8 @@ export function IncomingMessageLine({
     replying.has(key) ? "open" : "closed",
   );
   const setReply = (next: typeof reply) => {
-    if (next === "open" || next === "failed") replying.add(key);
-    else replying.delete(key);
+    replying.delete(key);
+    if (next === "open" || next === "failed") cap(replying.add(key));
     setReplyState(next);
   };
   const replyButton = useRef<HTMLButtonElement>(null);
@@ -635,8 +634,8 @@ export function IncomingMessageLine({
             // oxlint-disable-next-line jsx-a11y/no-autofocus
             autoFocus={focusEditor}
             onChange={(text) => {
-              if (text) replyDrafts.set(key, text);
-              else replyDrafts.delete(key);
+              replyDrafts.delete(key);
+              if (text) cap(replyDrafts.set(key, text));
             }}
             // Cancel drops the draft; closing the message keeps it.
             onCancel={() => {
