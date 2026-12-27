@@ -6,6 +6,9 @@
 //! mutate process-global state, declare helper submodules, or are invoked
 //! directly by `--test <name>`.
 
+#[path = "../common/mod.rs"]
+mod common;
+
 #[path = "../acl.rs"]
 mod acl;
 #[path = "../binary_identity.rs"]
@@ -20,12 +23,20 @@ mod pairing;
 mod pairing_cli;
 #[path = "../pairing_invite.rs"]
 mod pairing_invite;
+#[path = "../pairing_native.rs"]
+mod pairing_native;
 #[path = "../pairing_unpair.rs"]
 mod pairing_unpair;
+#[path = "../pg_integration.rs"]
+mod pg_integration;
 #[path = "../remove_unit.rs"]
 mod remove_unit;
 #[path = "../seeded_secret.rs"]
 mod seeded_secret;
+#[path = "../service_ownership.rs"]
+mod service_ownership;
+#[path = "../session_service.rs"]
+mod session_service;
 
 #[test]
 fn every_test_file_in_tests_is_registered() {
