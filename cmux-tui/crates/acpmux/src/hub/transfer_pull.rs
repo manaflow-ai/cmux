@@ -320,19 +320,22 @@ impl Hub {
             .then(|| json!({"sessionId": session.id, "cwd": session.read_meta(|m| m.cwd.clone())}))
     }
 
-    /// The guard of a hub move landing here: this daemon's `webRoots`, and the home folder too
-    /// when this machine takes a caller's VM boundary (`vm_boundary.rs`: Linux, `vmHost` not
-    /// turned off; never a Mac). Op `move` comes only from the person's own daemons and only
-    /// where `meshRelay.controlFrom` lists it, so on a dedicated agent VM the person's own chat
-    /// may land in that VM's home, as a fleet placer moving idle chats off a full host needs:
-    /// a chat that ran in `~` or under `~/.local/state` there. Refused when it names neither.
+    /// The guard of a hub move landing here: this daemon's `webRoots`, and the home folder too on
+    /// a VM that cmux made for one person (`vm_host.rs` `cmux_vm_at`), while it takes a caller's VM
+    /// boundary (`vm_boundary.rs`: Linux, `vmHost` not turned off; never a Mac). Linux alone is no
+    /// sign of such a VM: a workstation or a server with several people names its `webRoots`. Op
+    /// `move` comes only from the person's own daemons and only where `meshRelay.controlFrom` lists
+    /// it, so on that VM the person's own chat may land in its home, as a fleet placer moving idle
+    /// chats off a full host needs: a chat that ran in `~` or under `~/.local/state` there.
+    /// Refused when it names neither.
     pub(super) async fn hub_move_guard(&self) -> Result<Guard, RpcError> {
         let roots = self.config.read().await.web_roots.clone();
-        let home = self.takes_vm_boundary().await;
+        let home =
+            self.takes_vm_boundary().await && super::vm_host::cmux_vm_at(&self.vm_marker_root());
         if roots.is_empty() && !home {
             return Err(pull_error(
                 "no_roots",
-                "this machine names no webRoots and is not a VM host, so no moved chat may work here",
+                "this machine names no webRoots and is not a VM that cmux made for one person, so no moved chat may work here",
             ));
         }
         Guard::hub_move(&roots, home).await
