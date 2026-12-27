@@ -33,6 +33,12 @@ private nonisolated final class BuildProbeGate: Sendable {
     }
 }
 
+private final class ProbeCounter: Sendable {
+    private let count = Mutex(0)
+    func increment() { count.withLock { $0 += 1 } }
+    var value: Int { count.withLock { $0 } }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 nonisolated struct AcpmuxBundledBuildCacheAndGitRepoTests {
     private static func makeTempDir(_ prefix: String) throws -> URL {
@@ -78,14 +84,14 @@ nonisolated struct AcpmuxBundledBuildCacheAndGitRepoTests {
         try Data("v1".utf8).write(to: binary)
 
         let cache = AcpmuxBundledBuildCache()
-        let probes = Mutex(0)
+        let probes = ProbeCounter()
         let entered = BuildProbeGate()
         let release = BuildProbeGate()
 
         let tasks = (0..<4).map { _ in
             Task {
                 await cache.resolve(binary) {
-                    probes.withLock { $0 += 1 }
+                    probes.increment()
                     entered.open()
                     await release.wait()
                     return "build001"
@@ -97,16 +103,16 @@ nonisolated struct AcpmuxBundledBuildCacheAndGitRepoTests {
         for task in tasks {
             #expect(await task.value == "build001")
         }
-        #expect(probes.withLock { $0 } == 1)
+        #expect(probes.value == 1)
 
         // Replacing the binary atomically creates a new inode/size and invalidates the cache.
         try Data("v2-longer-payload".utf8).write(to: binary, options: .atomic)
         let updated = await cache.resolve(binary) {
-            probes.withLock { $0 += 1 }
+            probes.increment()
             return "build002"
         }
         #expect(updated == "build002")
-        #expect(probes.withLock { $0 } == 2)
+        #expect(probes.value == 2)
     }
 
     @Test func bundledBuildCacheNeverCachesTransientNilFailure() async throws {
