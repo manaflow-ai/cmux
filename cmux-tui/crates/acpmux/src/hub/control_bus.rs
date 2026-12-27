@@ -6,14 +6,23 @@ use crate::hub::HubEvent;
 use std::collections::{HashMap, HashSet};
 use tokio::sync::broadcast;
 
-/// Control-plane broadcast channel carrying every non-streaming-chunk [`HubEvent`]
-/// ([`is_control_event`]), isolating internal lifecycle/state watchers from high-frequency
-/// streaming token firehoses so they never lag during multi-subagent token storms.
+/// Upper bound on the [`ControlBus`] broadcast ring buffer.
+///
+/// The raw event channel uses 8,192 slots to absorb multi-subagent streaming token bursts, whereas
+/// [`ControlBus`] filters out streaming chunks and heavy inbound tool payloads. Matching the raw
+/// 8,192-slot ring causes `tokio::sync::broadcast` to retain 8,192 multi-KB non-streaming
+/// `EventRecord`s (tens of MB of unpacked `serde_json::Value` trees) in memory for hours until
+/// overwritten; all control-plane subscribers are fast in-process tasks that also handle lag.
+pub(crate) const CONTROL_BUS_CAPACITY: usize = 1024;
+
+/// Control-plane broadcast channel carrying lifecycle/state [`HubEvent`]s
+/// ([`is_control_event`]), isolating internal watchers from high-frequency streaming token
+/// firehoses and heavy inbound tool-call payloads so they neither lag nor pin large event trees.
 pub(crate) struct ControlBus(broadcast::Sender<HubEvent>);
 
 impl ControlBus {
     pub(super) fn new(capacity: usize) -> Self {
-        Self(broadcast::channel(capacity).0)
+        Self(broadcast::channel(capacity.clamp(1, CONTROL_BUS_CAPACITY)).0)
     }
 
     pub(super) fn publish(&self, event: &HubEvent) {
@@ -29,10 +38,12 @@ impl ControlBus {
 
 /// Whether `ev` belongs on the control-plane broadcast channel ([`ControlBus`]).
 ///
-/// Everything except high-frequency local streaming delta chunks (`agent_message_chunk`,
-/// `agent_thought_chunk`, `user_message_chunk`, their `.replay` variants,
-/// `claude.system.thinking_tokens`, and `claude.stream_event`) is delivered to control-plane
-/// subscribers.
+/// Excludes high-frequency local streaming delta chunks (`agent_message_chunk`,
+/// `agent_thought_chunk`, `user_message_chunk`, `claude.system.thinking_tokens`,
+/// `claude.stream_event`) and heavy inbound tool/protocol payloads that no control-plane
+/// subscriber consumes (`tool_call`, `tool_call_update`, `available_commands_update`,
+/// `claude.control_response`, `session/request_permission` — permission state is observed via
+/// `mux` `permission_request` / `permission_decision` records), plus their `.replay` variants.
 pub(crate) fn is_control_event(ev: &HubEvent) -> bool {
     if ev.remote.is_some() || ev.record.dir != "in" {
         return true;
@@ -46,6 +57,11 @@ pub(crate) fn is_control_event(ev: &HubEvent) -> bool {
             | "user_message_chunk"
             | "claude.system.thinking_tokens"
             | "claude.stream_event"
+            | "tool_call"
+            | "tool_call_update"
+            | "available_commands_update"
+            | "claude.control_response"
+            | "session/request_permission"
     )
 }
 

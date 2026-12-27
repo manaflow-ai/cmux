@@ -153,6 +153,11 @@ extension TabStripView {
 
     public override func mouseDown(with event: NSEvent) {
         hoverCards.dismiss(.action)
+        // Control-click is a right click: AppKit opens the strip/tab context menu (`menu(for:)`).
+        if event.modifierFlags.contains(.control) {
+            super.mouseDown(with: event)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         // A press before the strip's model sync (right after a close) catches up first.
         if model.orderedTabs.map(\.id) != lastModelOrder { sync(fromModel: true) }

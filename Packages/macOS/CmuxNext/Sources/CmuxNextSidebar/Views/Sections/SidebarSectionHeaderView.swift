@@ -98,6 +98,10 @@ final class SidebarSectionHeaderView: NSView {
 
     /// A click toggles on release; a drag moves the section (R77).
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
         pressLocation = event.locationInWindow
         didDrag = false
     }
@@ -110,7 +114,11 @@ final class SidebarSectionHeaderView: NSView {
     override func mouseUp(with event: NSEvent) {
         defer { pressLocation = nil; didDrag = false }
         guard pressLocation != nil else { return }
-        if didDrag { onDragEnded?(event.locationInWindow) } else { onPress?() }
+        if didDrag {
+            onDragEnded?(event.locationInWindow)
+        } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            onPress?()
+        }
     }
 
     override func rightMouseDown(with event: NSEvent) {

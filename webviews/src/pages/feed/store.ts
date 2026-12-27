@@ -7,6 +7,7 @@
 // `useSyncExternalStore`; tests drive it directly.
 import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
 import { createNoticeQueue, type NoticeQueue } from "../../ui/NoticeStack";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
@@ -217,10 +218,7 @@ export class FeedStore {
       if (alive()) void this.reload();
     });
     this.readRetry = retry;
-    if (typeof document === "undefined") return;
-    const wake = () => retry.wake();
-    document.addEventListener("visibilitychange", wake);
-    this.unwake = () => document.removeEventListener("visibilitychange", wake);
+    this.unwake = subscribePageVisibilityWake(() => retry.wake());
   }
 
   /** Subscribes to the view's changes unless that is live or under way; a failed one (the daemon

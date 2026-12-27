@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+import CmuxNextAgentGit
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -28,8 +28,7 @@ struct DiffNoBriefTests {
         let config: JSONValue = ["payload": ["repoRoot": .string(Self.repository)], "ops": []]
         let provider = DiffPageProvider(ready: Task { DiffTabReady(grant: grant, config: config) }, sidecar: nil, languages: nil, git: Git())
         // The chat that opened the tab runs on this Mac: the case that used to advertise a brief.
-        let chat = DiffTabChat.of(session: "chat-1", hostSends: false, isLocal: true, replies: AcpmuxReplySender(),
-                                  environment: nil)
+        let chat = DiffTabChat.of(session: "chat-1", hostSends: false, isLocal: true, send: { _, _, _ in false })
         #expect(chat != nil)
         provider.chat = { chat }
         let page = PageCallContext(page: "cmux.diff")

@@ -102,21 +102,54 @@ const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const MAX_RECENTS = 8;
 const MAX_DRAFTS = 20;
 const MAX_HISTORY = 50;
+export const MAX_CACHED_RECENT_FOLDERS = 64;
+const storedRecentsCache = new Map<string, { raw: string | null; list: readonly string[] }>();
+
+function cacheStoredRecents(folder: string, raw: string | null, list: readonly string[]): void {
+  storedRecentsCache.delete(folder);
+  storedRecentsCache.set(folder, { raw, list });
+  while (storedRecentsCache.size > MAX_CACHED_RECENT_FOLDERS) {
+    const oldest = storedRecentsCache.keys().next().value;
+    if (oldest === undefined) break;
+    storedRecentsCache.delete(oldest);
+  }
+}
 
 function readStoredRecents(folder: string): string[] {
   try {
     const raw = localStorage.getItem(`cmux.files.recents:${folder}`);
-    if (!raw) return [];
+    const cached = storedRecentsCache.get(folder);
+    if (cached && cached.raw === raw) {
+      storedRecentsCache.delete(folder);
+      storedRecentsCache.set(folder, cached);
+      return cached.list.slice();
+    }
+    if (!raw) {
+      cacheStoredRecents(folder, raw, []);
+      return [];
+    }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_RECENTS) : [];
+    const list = Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string").slice(0, MAX_RECENTS)
+      : [];
+    cacheStoredRecents(folder, raw, list);
+    return list.slice();
   } catch {
     return [];
   }
 }
 
 function writeStoredRecents(folder: string, items: readonly string[]): void {
+  const capped = items.slice(0, MAX_RECENTS);
+  const serialized = JSON.stringify(capped);
+  const key = `cmux.files.recents:${folder}`;
   try {
-    localStorage.setItem(`cmux.files.recents:${folder}`, JSON.stringify(items.slice(0, MAX_RECENTS)));
+    if (localStorage.getItem(key) === serialized) {
+      cacheStoredRecents(folder, serialized, capped);
+      return;
+    }
+    localStorage.setItem(key, serialized);
+    cacheStoredRecents(folder, serialized, capped);
   } catch {
     // Storage unavailable in isolated origin; keep recents in memory.
   }

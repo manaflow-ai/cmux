@@ -30,8 +30,6 @@
 //! it, it is in the probe's base and leaves the limited holder one more
 //! free slot than the test sets, so each step passes where it must fail.
 
-#![cfg(unix)]
-
 use std::collections::BTreeSet;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -51,7 +49,7 @@ fn holder_binary() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cmux-holder"))
 }
 
-mod support;
+use crate::support;
 
 fn temp_dir() -> PathBuf {
     support::unique_dir("cmhf")
