@@ -17,6 +17,7 @@ import { AUTO_RETRY_FIRST_MS, AUTO_RETRY_MAX_MS, type AutoRetryOptions, useAutoR
 import { useT } from "./i18n";
 import { paneFailureLine } from "./paneFailureLine";
 import { LASTING_MS } from "../../ui/lasting";
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import { clearSnapshot } from "./snapshotCache";
 
 type Props = {
@@ -53,8 +54,7 @@ function readReloads(): Reloads | undefined {
 
 function writeReloads(reloads: Reloads | undefined): void {
   try {
-    if (reloads) window.sessionStorage?.setItem(RELOADS_KEY, JSON.stringify(reloads));
-    else window.sessionStorage?.removeItem(RELOADS_KEY);
+    writeStorageIfChanged(window.sessionStorage, RELOADS_KEY, reloads ? JSON.stringify(reloads) : null);
   } catch {
     // No storage (a private page): each load starts the backoff at its first wait.
   }

@@ -134,7 +134,10 @@ function partVersion(id: string, items: readonly AcpmuxActivity[], row: AcpmuxRo
   const same =
     was !== undefined && was.items.length === items.length && was.items.every((item, at) => item === items[at]);
   const epoch = same ? was.epoch : (nextEpoch = (nextEpoch + 1) % 100_000_000);
-  if (!same) {
+  if (same) {
+    partVersions.delete(id);
+    partVersions.set(id, was);
+  } else {
     partVersions.delete(id);
     partVersions.set(id, { items, epoch });
     if (partVersions.size > PART_VERSIONS_KEPT) partVersions.delete(partVersions.keys().next().value!);

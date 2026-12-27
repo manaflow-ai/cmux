@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -20,7 +21,7 @@ public struct DeviceRequestSigner: Sendable {
     /// The string a device signs. The body line is the lowercase hex SHA-256
     /// of the body bytes, or empty when there is no body (or it is empty).
     public static func canonical(method: String, pathAndQuery: String, timestamp: Int, body: Data?) -> String {
-        let bodyHash = body.flatMap { $0.isEmpty ? nil : SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? ""
+        let bodyHash = body.flatMap { $0.isEmpty ? nil : HexEncoding.lowercase(SHA256.hash(data: $0)) } ?? ""
         return "\(method.uppercased())\n\(pathAndQuery)\n\(timestamp)\n\(bodyHash)"
     }
 

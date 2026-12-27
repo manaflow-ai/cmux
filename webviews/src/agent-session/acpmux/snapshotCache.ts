@@ -83,7 +83,7 @@ function writeOne(key: string, next: AcpmuxSnapshot): void {
         if (count === 0) break;
         continue;
       }
-      sessionStorage.setItem(key, value);
+      if (sessionStorage.getItem(key) !== value) sessionStorage.setItem(key, value);
       return;
     } catch {
       // Storage full: try a smaller tail.

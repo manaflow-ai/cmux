@@ -2,7 +2,7 @@
 //! rules), on the same `cmux_rd_view_call` as the rest of `view/`. Their ops
 //! carry the prefixes in `PREFIXES`; `view::call` hands those here first.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::session::{
@@ -204,4 +204,288 @@ pub fn run(request: Request) -> Value {
             json!({"tabs": live.iter().map(tabs::row).collect::<Vec<_>>()})
         }
     }
+}
+
+macro_rules! session_flat_args {
+    ($name:ident { $($field:tt)* }) => {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct $name {
+            #[serde(rename = "op")]
+            _op: serde::de::IgnoredAny,
+            $($field)*
+        }
+    };
+}
+
+#[derive(Deserialize)]
+struct OpOnly {
+    #[serde(rename = "op")]
+    _op: serde::de::IgnoredAny,
+}
+session_flat_args!(VncEndpointArgs {
+    host: String,
+    port: u16,
+    #[serde(default = "mock_host")]
+    demo_host: String,
+});
+session_flat_args!(HostArgs { host: String });
+session_flat_args!(VncEndForArgs {
+    #[serde(default)]
+    error: Option<RfbError>,
+    #[serde(default)]
+    had_credentials: bool,
+});
+session_flat_args!(VncRetryWaitArgs { tries: u32 });
+session_flat_args!(VncNewArgs {
+    #[serde(default)]
+    cloud: bool,
+    #[serde(default)]
+    demo: bool,
+});
+session_flat_args!(VncReduceArgs { state: VncSession, event: VncEvent });
+session_flat_args!(VncScrollArgs {
+    #[serde(default)]
+    state: WheelScroll,
+    dx: i32,
+    dy: i32,
+    #[serde(default)]
+    precise: bool,
+});
+session_flat_args!(VncButtonArgs { button: PaneButton });
+session_flat_args!(VncCredentialKeyArgs { endpoint: Endpoint });
+session_flat_args!(ModeArgs { mode: u32 });
+session_flat_args!(SourceStateArgs { state: SourceFence });
+session_flat_args!(SourceAcceptsArgs { state: SourceFence, generation: u64 });
+session_flat_args!(PageMakeArgs {
+    record: TabRecord,
+    #[serde(default)]
+    context: MakeContext,
+    #[serde(default)]
+    display_name: Option<String>,
+});
+session_flat_args!(RecordArgs { record: TabRecord });
+session_flat_args!(PageReduceArgs { state: PageSession, event: PageEvent });
+session_flat_args!(PageSelectModeArgs { state: PageSession, control: bool });
+session_flat_args!(PageStateArgs { state: PageSession });
+session_flat_args!(DecisionArgs { decision: TabDecision });
+session_flat_args!(GateTargetArgs {
+    record: TabRecord,
+    #[serde(default)]
+    display_name: Option<String>,
+});
+session_flat_args!(TabsPlanArgs {
+    tabs: Vec<LiveTab>,
+    #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
+    tab: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    cloud_only: bool,
+});
+session_flat_args!(TabsRowsArgs { tabs: Vec<LiveTab> });
+
+#[inline]
+fn write_json<T: Serialize>(out: &mut Vec<u8>, value: &T) -> Result<(), serde_json::Error> {
+    out.clear();
+    serde_json::to_writer(out, value)
+}
+
+/// Single-pass zero-DOM handler for session/tabs ops already identified by `peek_op`.
+pub(crate) fn call_op_into(
+    op: &str,
+    request: &[u8],
+    out: &mut Vec<u8>,
+) -> Option<Result<(), serde_json::Error>> {
+    Some(match op {
+        "vnc.endpoint" => serde_json::from_slice::<VncEndpointArgs>(request).and_then(|a| {
+            #[derive(Serialize)]
+            struct Out<'a> {
+                endpoint: &'a Endpoint,
+                demo: bool,
+                label: String,
+            }
+            let (endpoint, demo) = session::vnc_endpoint(&a.host, a.port, &a.demo_host);
+            let label = endpoint.label();
+            write_json(out, &Out { endpoint: &endpoint, demo, label })
+        }),
+        "vnc.cloudEndpoint" => serde_json::from_slice::<HostArgs>(request).and_then(|a| {
+            #[derive(Serialize)]
+            struct Out<'a> {
+                endpoint: &'a Endpoint,
+                label: String,
+            }
+            let endpoint = session::cloud_endpoint(&a.host);
+            let label = endpoint.label();
+            write_json(out, &Out { endpoint: &endpoint, label })
+        }),
+        "vnc.endFor" => serde_json::from_slice::<VncEndForArgs>(request)
+            .and_then(|a| write_json(out, &session::end_for(a.error, a.had_credentials))),
+        "vnc.retryWait" => serde_json::from_slice::<VncRetryWaitArgs>(request)
+            .and_then(|a| write_json(out, &session::retry_wait_seconds(a.tries))),
+        "vnc.new" => serde_json::from_slice::<VncNewArgs>(request)
+            .and_then(|a| write_json(out, &VncSession::new(a.cloud, a.demo))),
+        "vnc.reduce" => serde_json::from_slice::<VncReduceArgs>(request).and_then(|mut a| {
+            #[derive(Serialize)]
+            struct Out<'a> {
+                state: &'a VncSession,
+                effects: Vec<session::VncEffect>,
+            }
+            let effects = a.state.reduce(a.event);
+            write_json(out, &Out { state: &a.state, effects })
+        }),
+        "vnc.scroll" => serde_json::from_slice::<VncScrollArgs>(request).and_then(|mut a| {
+            #[derive(Serialize)]
+            struct Out<'a> {
+                state: &'a WheelScroll,
+                x: i64,
+                y: i64,
+            }
+            let (x, y) = a.state.add(a.dx, a.dy, a.precise);
+            write_json(out, &Out { state: &a.state, x, y })
+        }),
+        "vnc.button" => serde_json::from_slice::<VncButtonArgs>(request)
+            .and_then(|a| write_json(out, &session::rfb_button(a.button))),
+        "vnc.credentialKey" => {
+            serde_json::from_slice::<VncCredentialKeyArgs>(request).and_then(|a| {
+                #[derive(Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Out {
+                    service: &'static str,
+                    account: String,
+                    debug_env: &'static str,
+                }
+                write_json(
+                    out,
+                    &Out {
+                        service: session::CREDENTIAL_SERVICE,
+                        account: session::credential_account(&a.endpoint),
+                        debug_env: session::DEBUG_CREDENTIALS_ENV,
+                    },
+                )
+            })
+        }
+        "vnc.debugCredentialsReadable" => serde_json::from_slice::<ModeArgs>(request)
+            .and_then(|a| write_json(out, &session::debug_file_readable(a.mode))),
+        "vnc.signInIds" => serde_json::from_slice::<OpOnly>(request).and_then(|_| {
+            #[derive(Serialize)]
+            struct Out {
+                user: &'static str,
+                password: &'static str,
+                connect: &'static str,
+                identifier: &'static str,
+            }
+            write_json(
+                out,
+                &Out {
+                    user: session::SIGN_IN_USER_FIELD,
+                    password: session::SIGN_IN_PASSWORD_FIELD,
+                    connect: session::SIGN_IN_CONNECT_BUTTON,
+                    identifier: session::SIGN_IN_IDENTIFIER,
+                },
+            )
+        }),
+        "vncSource.connect" => {
+            serde_json::from_slice::<SourceStateArgs>(request).and_then(|mut a| {
+                #[derive(Serialize)]
+                struct Out<'a> {
+                    state: &'a SourceFence,
+                    generation: u64,
+                }
+                let generation = a.state.connect();
+                write_json(out, &Out { state: &a.state, generation })
+            })
+        }
+        "vncSource.stop" => serde_json::from_slice::<SourceStateArgs>(request).and_then(|mut a| {
+            #[derive(Serialize)]
+            struct Out<'a> {
+                state: &'a SourceFence,
+                generation: Option<u64>,
+            }
+            let generation = a.state.stop();
+            write_json(out, &Out { state: &a.state, generation })
+        }),
+        "vncSource.accepts" => serde_json::from_slice::<SourceAcceptsArgs>(request)
+            .and_then(|a| write_json(out, &a.state.accepts(a.generation))),
+        "page.make" => serde_json::from_slice::<PageMakeArgs>(request).and_then(|a| {
+            write_json(out, &session::make(&a.record, a.context, a.display_name.as_deref()))
+        }),
+        "page.startsInControl" => serde_json::from_slice::<RecordArgs>(request)
+            .and_then(|a| write_json(out, &session::starts_in_control(&a.record))),
+        "page.reduce" => serde_json::from_slice::<PageReduceArgs>(request).and_then(|mut a| {
+            #[derive(Serialize)]
+            struct Out<'a> {
+                state: &'a PageSession,
+                effects: Vec<session::PageEffect>,
+            }
+            let effects = a.state.reduce(a.event);
+            write_json(out, &Out { state: &a.state, effects })
+        }),
+        "page.selectMode" => {
+            serde_json::from_slice::<PageSelectModeArgs>(request).and_then(|mut a| {
+                #[derive(Serialize)]
+                struct Out<'a> {
+                    state: &'a PageSession,
+                    changed: bool,
+                    effects: Vec<session::PageEffect>,
+                }
+                let effects = a.state.select_mode(a.control);
+                write_json(
+                    out,
+                    &Out {
+                        state: &a.state,
+                        changed: effects.is_some(),
+                        effects: effects.unwrap_or_default(),
+                    },
+                )
+            })
+        }
+        "page.view" => serde_json::from_slice::<PageStateArgs>(request).and_then(|a| {
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Out {
+                source: &'static str,
+                mode_control: super::pane::ModeControl,
+                control: bool,
+            }
+            write_json(
+                out,
+                &Out {
+                    source: a.state.kind.name(),
+                    mode_control: a.state.mode_control(),
+                    control: a.state.rd_control,
+                },
+            )
+        }),
+        "pageTab.content" => serde_json::from_slice::<DecisionArgs>(request)
+            .and_then(|a| write_json(out, &tabs::content(a.decision))),
+        "pageTab.gateTarget" => serde_json::from_slice::<GateTargetArgs>(request).and_then(|a| {
+            write_json(out, &tabs::gate_target_name(&a.record, a.display_name.as_deref()))
+        }),
+        "tabs.releaseMethods" => serde_json::from_slice::<OpOnly>(request)
+            .and_then(|_| write_json(out, &tabs::RELEASE_METHODS)),
+        "tabs.plan" => serde_json::from_slice::<TabsPlanArgs>(request).and_then(|a| {
+            write_json(
+                out,
+                &tabs::plan(
+                    &a.tabs,
+                    a.action.as_deref(),
+                    a.tab.as_deref(),
+                    a.mode.as_deref(),
+                    a.cloud_only,
+                ),
+            )
+        }),
+        "tabs.rows" => serde_json::from_slice::<TabsRowsArgs>(request).and_then(|a| {
+            #[derive(Serialize)]
+            struct Out<T: Serialize> {
+                tabs: Vec<T>,
+            }
+            let rows: Vec<_> = a.tabs.iter().map(tabs::row).collect();
+            write_json(out, &Out { tabs: rows })
+        }),
+        _ => return None,
+    })
 }

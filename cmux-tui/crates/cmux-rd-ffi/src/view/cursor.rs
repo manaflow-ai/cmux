@@ -9,9 +9,7 @@
 
 use std::collections::VecDeque;
 
-use cmux_rd_proto::{
-    CURSOR_POS_LEN, DatagramKind, MAX_CURSOR_SIDE, base64_decode, cursor_seq_newer,
-};
+use cmux_rd_proto::{CURSOR_POS_LEN, DatagramKind, MAX_CURSOR_SIDE, cursor_seq_newer};
 use serde::{Deserialize, Serialize};
 
 /// `DatagramKind::CursorPos`.
@@ -40,6 +38,70 @@ pub struct CursorImage {
 /// `RemoteRdControl.cursorShape` then `RemoteCursorShape.init?`: none when
 /// the pixels are not base64, do not match the size, or a side is outside
 /// `1...MAX_CURSOR_SIDE`.
+/// 256-entry lookup table: 0 for valid standard base64 alphabet byte, 1 otherwise.
+#[allow(clippy::indexing_slicing, reason = "const LUT initialization indexed by u8 in 0..256")]
+const B64_INVALID_LUT: [u8; 256] = {
+    let mut lut = [1u8; 256];
+    let mut b = b'A';
+    while b <= b'Z' {
+        lut[b as usize] = 0;
+        b += 1;
+    }
+    let mut b = b'a';
+    while b <= b'z' {
+        lut[b as usize] = 0;
+        b += 1;
+    }
+    let mut b = b'0';
+    while b <= b'9' {
+        lut[b as usize] = 0;
+        b += 1;
+    }
+    lut[b'+' as usize] = 0;
+    lut[b'/' as usize] = 0;
+    lut
+};
+
+/// Validates standard padded base64 (exact parity with `cmux_rd_proto::base64_decode`)
+/// and verifies its decoded byte length equals `expected_bytes` with zero allocation.
+#[inline]
+fn base64_matches_len(text: &str, expected_bytes: usize) -> bool {
+    let bytes = text.as_bytes();
+    if expected_bytes == 0 {
+        return bytes.is_empty();
+    }
+    let expected_b64_len = expected_bytes.div_ceil(3) * 4;
+    if bytes.len() != expected_b64_len {
+        return false;
+    }
+    let expected_pad = (3 - (expected_bytes % 3)) % 3;
+    let body_len = bytes.len() - 4;
+    let Some(last) = bytes.get(body_len..) else {
+        return false;
+    };
+    let [_, _, c2, c3] = *last else {
+        return false;
+    };
+    let actual_pad = if c3 == b'=' { if c2 == b'=' { 2 } else { 1 } } else { 0 };
+    if actual_pad != expected_pad {
+        return false;
+    }
+    let valid_end = bytes.len() - expected_pad;
+    let Some(alpha) = bytes.get(..valid_end) else {
+        return false;
+    };
+    let lut = |b: u8| B64_INVALID_LUT.get(usize::from(b)).copied().unwrap_or(1);
+    let mut bad = 0u8;
+    let (chunks, rem) = alpha.as_chunks::<8>();
+    for &[b0, b1, b2, b3, b4, b5, b6, b7] in chunks {
+        bad |= lut(b0) | lut(b1) | lut(b2) | lut(b3) | lut(b4) | lut(b5) | lut(b6) | lut(b7);
+    }
+    for &b in rem {
+        bad |= lut(b);
+    }
+    bad == 0
+}
+
 pub fn image(
     id: u32,
     width: u32,
@@ -52,8 +114,8 @@ pub fn image(
     if !side.contains(&width) || !side.contains(&height) {
         return None;
     }
-    let pixels = base64_decode(rgba)?;
-    if pixels.len() != width as usize * height as usize * 4 {
+    let expected_bytes = width as usize * height as usize * 4;
+    if !base64_matches_len(rgba, expected_bytes) {
         return None;
     }
     Some(CursorImage {
@@ -137,23 +199,31 @@ impl CursorFeed {
 
     /// One datagram from the host.
     pub fn receive_datagram(&mut self, bytes: &[u8]) -> DatagramResult {
-        if bytes.len() < 2 || bytes[1] != DATAGRAM_KIND {
+        let (Some(&b0), Some(&b1)) = (bytes.first(), bytes.get(1)) else {
+            return DatagramResult::NotCursor;
+        };
+        if b1 != DATAGRAM_KIND {
             return DatagramResult::NotCursor;
         }
-        if bytes.len() != HEADER_LEN + PAYLOAD_LEN || bytes[0] >> 4 != 1 {
+        if bytes.len() != HEADER_LEN + PAYLOAD_LEN || b0 >> 4 != 1 {
             return DatagramResult::Dropped;
         }
-        let frame = u32_at(bytes, 4);
+        let Some(frame) = u32_at(bytes, 4) else {
+            return DatagramResult::Dropped;
+        };
         if let Some(seq) = self.seq
             && !cursor_seq_newer(frame, seq)
         {
             return DatagramResult::Dropped;
         }
         let p = HEADER_LEN;
-        let id = u32_at(bytes, p);
-        let x = u32_at(bytes, p + 4) as i32;
-        let y = u32_at(bytes, p + 8) as i32;
-        let flags = bytes[p + 12];
+        let (Some(id), Some(x_u32), Some(y_u32), Some(&flags)) =
+            (u32_at(bytes, p), u32_at(bytes, p + 4), u32_at(bytes, p + 8), bytes.get(p + 12))
+        else {
+            return DatagramResult::Dropped;
+        };
+        let x = x_u32 as i32;
+        let y = y_u32 as i32;
         if flags & !1 != 0 {
             return DatagramResult::Dropped;
         }
@@ -172,6 +242,9 @@ impl CursorFeed {
     }
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+#[inline]
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let slice = bytes.get(at..at + 4)?;
+    let arr: [u8; 4] = slice.try_into().ok()?;
+    Some(u32::from_le_bytes(arr))
 }
