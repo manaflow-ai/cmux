@@ -5,23 +5,20 @@ import CmuxNextDaemon
 import CmuxNextTerminal
 import Observation
 
-/// Remote-terminal tabs (plans/cmux-next/data-model.md 1.2b, 1.4, 1.5): a
-/// tab in one session's layout whose terminal runs on another session.
+/// Remote-terminal tabs (plans/cmux-next/data-model.md 1.2b, 1.4, 1.5): a tab in one session's layout whose terminal runs on another session.
 ///
-/// - Mounting: the tab's surface attaches over the terminal's own session
-///   by its public id (`TabContentCache.remoteTerminal`), with no tab there.
-/// - Unavailable: while that session is not connected (or never was on this
-///   Mac) the pane shows `RemoteTerminalPlaceholderView` with the last
-///   screen the home session saved; the reference is never dropped.
-/// - Snapshot: when the session goes away, the last screen is read from the
-///   local Ghostty mirror and saved on the tab's own session (bounded to
-///   64 KiB); also before quit. Event driven, never polled.
+/// - Mounting: the tab's surface attaches over the terminal's own session by its public id
+///   (`TabContentCache.remoteTerminal`), with no tab there.
+/// - Unavailable: while that session is not connected (or never was on this Mac) the pane shows
+///   `RemoteTerminalPlaceholderView` with the last screen the home session saved; the reference is never dropped.
+/// - Snapshot: when the session goes away, the last screen is read from the local Ghostty mirror and saved on the tab's
+///   own session (bounded to 64 KiB); also before quit. Event driven, never polled.
 /// - Title: the live terminal's title is saved on the tab when it changes.
+/// - Another of the person's Macs gets none of these writes (``DaemonService/takesAutomaticChanges``).
 @MainActor
 final class RemoteTerminalService {
     unowned let services: AppServices
-    /// `term_` ids of terminals by `<session>#<terminal>`, learned from a
-    /// move, a new terminal, or `set-terminal-keep`.
+    /// `term_` ids of terminals by `<session>#<terminal>`, learned from a move, a new terminal, or `set-terminal-keep`.
     private var resources: [String: ResourceID] = [:]
     private var resolving: Set<String> = []
     /// Terminals whose session could not name them (older cmux-tui).
@@ -41,8 +38,7 @@ final class RemoteTerminalService {
 
     // MARK: Availability
 
-    /// Re-shows remote-terminal tabs whenever a session connects, drops or
-    /// restarts (one Observation of every daemon's connection and generation).
+    /// Re-shows remote-terminal tabs whenever a session connects, drops or restarts (one Observation of every daemon's connection and generation).
     func start() {
         let machines = services.machines
         observation = Task { [weak self] in
@@ -115,8 +111,7 @@ final class RemoteTerminalService {
     /// The placeholder tab `key` shows now, if any.
     func existingPlaceholder(_ key: String) -> RemoteTerminalPlaceholderView? { placeholders[key] }
 
-    /// The machine name on a remote-terminal tab (the subtle machine badge), and the name its
-    /// color comes from (`MachineRegistry.tabColorName`: the machine's sidebar name).
+    /// The machine name on a remote-terminal tab (the machine badge), and the name its color comes from (`MachineRegistry.tabColorName`).
     func badge(for tab: TabModel) -> (text: String?, colorName: String?) {
         guard let ref = tab.remote else { return (nil, nil) }
         let text = machineName(ref)
@@ -136,11 +131,11 @@ final class RemoteTerminalService {
         return daemon.store.tab(terminal: ref.terminalID)?.terminalResourceID
     }
 
-    /// Learns a terminal's public id from its session (`set-terminal-keep`,
-    /// which also keeps it: its only view is in another layout).
+    /// Learns a terminal's public id from its session (`set-terminal-keep`, which also keeps it: its only view is in
+    /// another layout). Never on another of the person's Macs: only its tree names a terminal, else the placeholder stays.
     private func resolve(_ ref: RemoteTerminalRef, on daemon: DaemonService) {
         let key = Self.key(ref)
-        guard !resolving.contains(key), !unresolvable.contains(key), let connection = daemon.connection else { return }
+        guard daemon.takesAutomaticChanges, !resolving.contains(key), !unresolvable.contains(key), let connection = daemon.connection else { return }
         resolving.insert(key)
         // task-owner: one bounded keep request; `resolving` dedupes it and a gone service drops the result
         Task { [weak self] in
@@ -210,16 +205,15 @@ final class RemoteTerminalService {
         guard let (_, home) = live[tabID], let entry = services.cache.existingTerminal(tabID),
               let text = entry.session.surfaceView.viewportText(), !text.isEmpty,
               let tab = home.store.tab(id: tabID), let connection = home.connection else { return nil }
-        let surface = tab.surface
-        let title = entry.session.model.title
+        let surface = tab.surface, title = entry.session.model.title
         placeholders[tabID]?.setSnapshot(text)
+        guard home.takesAutomaticChanges else { return nil } // another Mac's record of the tab stays as that Mac has it
         return Task {
             _ = try? await connection.updateRemoteTerminalTab(surface, title: title.isEmpty ? nil : title, snapshot: text)
         }
     }
 
-    /// Before quit: every live remote terminal's screen, so the placeholder
-    /// after relaunch shows it while the machine reconnects.
+    /// Before quit: every live remote terminal's screen, so the placeholder after relaunch shows it while the machine reconnects.
     func saveSnapshots() async {
         let tasks = live.keys.compactMap { saveSnapshot(tabID: $0) }
         for task in tasks { await task.value }
@@ -227,9 +221,8 @@ final class RemoteTerminalService {
 
     /// Saves the live terminal's title on the tab while it is attached.
     private func followTitle(of entry: TerminalEntry, tab: TabModel, home: DaemonService) {
-        guard titleTasks[tab.id] == nil else { return }
-        let model = entry.session.model
-        let tabID = tab.id
+        guard home.takesAutomaticChanges, titleTasks[tab.id] == nil else { return }
+        let model = entry.session.model, tabID = tab.id
         titleTasks[tab.id] = Task { [weak self, weak home] in
             var last = ""
             for await title in ObservationStream({ model.title }) {
@@ -242,12 +235,9 @@ final class RemoteTerminalService {
         }
     }
 
-    /// The user closed remote-terminal `tab`. When the terminal has no tab
-    /// on its own session this was its only view, so the terminal ends
-    /// (`close-terminal`; a remote-terminal tab has no Reopen Closed Tab,
-    /// and a daemon may not reap). When it also has a tab there, it only
-    /// stops being kept. A session that is not connected keeps the terminal
-    /// until it is closed there.
+    /// The user closed remote-terminal `tab`. When the terminal has no tab on its own session this was its only view, so
+    /// the terminal ends (`close-terminal`; a remote-terminal tab has no Reopen Closed Tab, and a daemon may not reap).
+    /// When it also has a tab there, it only stops being kept. A session that is not connected keeps the terminal until it is closed there.
     func viewClosed(_ tab: TabModel) {
         forget(tabID: tab.id)
         services.cache.discardTerminal(tab.id)
@@ -265,16 +255,13 @@ final class RemoteTerminalService {
         }
     }
 
-    /// A workspace is closing: each remote-terminal tab in it was its
-    /// terminal's only view.
+    /// A workspace is closing: each remote-terminal tab in it was its terminal's only view.
     func workspaceClosing(_ workspace: WorkspaceModel) {
         for tab in workspace.screens.flatMap(\.panes).flatMap(\.tabs) where tab.kind == .remoteTerminal { viewClosed(tab) }
     }
 
-    /// Workspaces went into a stash (Save and Close): their remote-terminal
-    /// tabs `tabIDs` stop being followed and drop their surfaces, as a close
-    /// does, but their terminals stay kept on their own sessions, because
-    /// Restore reopens each tab on the same terminal from the stash's record.
+    /// Workspaces went into a stash (Save and Close): their remote-terminal tabs `tabIDs` stop being followed and drop their
+    /// surfaces, as a close does, but their terminals stay kept: Restore reopens each tab on the same terminal from the stash's record.
     func stashed(_ tabIDs: [String]) {
         for tabID in tabIDs {
             forget(tabID: tabID)
