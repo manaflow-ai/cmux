@@ -79,7 +79,6 @@ final class TipUpdateCheck {
     }
     private var pendingDownload: PendingDownload?
     private var downloadAfterRefresh = false
-    private var skipNextDownloadRefresh = false
     let timer: DemandTimer
     let downloadTimer: DemandTimer
     /// A DEV update-harness copy takes a NIGHTLY's fast check (``UpdaterService/debugReleasePush(_:)``),
@@ -159,10 +158,6 @@ final class TipUpdateCheck {
     /// (`availableIsDelta?() == false`), re-read the feed (bounded to ``downloadClickProbeDeadline``)
     /// so post-publish deltas or a newer build replace the stale prompt on this single click.
     func beforeDownload(updater: UpdaterService, download: @escaping @MainActor () -> Void) {
-        if skipNextDownloadRefresh {
-            skipNextDownloadRefresh = false
-            return download()
-        }
         guard availableIsDelta?() == false, updater.disabledReason == nil,
               let waiting = updater.availableBuild(), !waiting.isEmpty else {
             return download()
@@ -194,6 +189,7 @@ final class TipUpdateCheck {
                     updater.log.append("download click: refreshing \(pending.waiting) for "
                         + (isNewer ? "newer build \(item.version)" : "deltas"))
                     updater.dismissAvailable()
+                    updater.send(.checkRequested)
                     if let startCheck = self.startCheck { startCheck() } else { updater.controller?.checkForUpdates() }
                     return
                 }
@@ -213,12 +209,15 @@ final class TipUpdateCheck {
         switch phase {
         case .available:
             downloadAfterRefresh = false
-            skipNextDownloadRefresh = true
             updater.send(.downloadRequested)
         case .downloading:
             downloadAfterRefresh = false
             if updater.preferences.oneClickInstall { updater.send(.installRequested) }
-        case .ready, .installing, .note:
+        case .note:
+            downloadAfterRefresh = false
+            updater.log.append("download click: the refreshed check failed")
+            updater.presentUpdateUI?()
+        case .ready, .installing:
             downloadAfterRefresh = false
         case .hidden where previous == .checking:
             downloadAfterRefresh = false

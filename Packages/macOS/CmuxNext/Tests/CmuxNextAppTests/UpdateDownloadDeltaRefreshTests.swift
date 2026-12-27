@@ -96,6 +96,55 @@ import Testing
         h2.feed.release()
     }
 
+    @Test func downloadRefreshCarriesUserAskedAndSurfacesFailureWithoutInstallRequest() async throws {
+        let h = Base.make(Base.nightly, downloadAutomatically: false, xml: Base.nightlyFeed(minutesAgo: 2, deltas: true))
+        var presented = 0
+        h.updater.availableBuild = { "500" }
+        h.updater.tipCheck.availableIsDelta = { false }
+        h.updater.presentUpdateUI = { presented += 1 }
+        h.updater.debugIndicatorPhase = .available(version: "2.0.0-nightly.500")
+
+        h.updater.downloadClicked()
+        try #require(await eventually { h.checks.count == 1 })
+
+        h.updater.debugIndicatorPhase = .hidden
+        h.updater.debugIndicatorPhase = .checking
+        #expect(h.updater.flow.userAsked, "replacement check lost userAsked")
+        #expect(!h.updater.flow.installRequested, "download-only click became an install request")
+        h.updater.debugIndicatorPhase = .note(.init(text: "Network error", isError: true))
+        #expect(presented == 1, "failed replacement check ended silently without presenting error UI")
+        #expect(h.updater.card != nil, "failed replacement check hid its error card")
+    }
+
+    @Test func subsequentDownloadClickAfterRefreshStillProbesFeed() async throws {
+        let h = Base.make(Base.nightly, downloadAutomatically: false, xml: Base.nightlyFeed(minutesAgo: 2, deltas: true))
+        var accepted = 0
+        var waiting = "500"
+        h.updater.availableBuild = { waiting }
+        h.updater.tipCheck.availableIsDelta = { false }
+        h.updater.acceptAvailable = { _ in accepted += 1; return false }
+        h.updater.debugIndicatorPhase = .available(version: "2.0.0-nightly.500")
+
+        h.updater.downloadClicked()
+        try #require(await eventually { h.checks.count == 1 })
+        h.updater.debugIndicatorPhase = .hidden
+        h.updater.debugIndicatorPhase = .checking
+        h.updater.debugIndicatorPhase = .available(version: "2.0.0-nightly.500")
+        try #require(await eventually { accepted == 1 })
+
+        waiting = "600"
+        h.feed.xml = """
+        <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>cmux NEXT</title>
+        <item><title>nightly</title><sparkle:version>600</sparkle:version><pubDate>\(TipUpdateCheckTests.Base.pubDate(minutesAgo: 1))</pubDate>
+        <sparkle:deltas><enclosure url="https://files-next.cmux.com/d600.delta" sparkle:version="600" sparkle:deltaFrom="500"/></sparkle:deltas></item>
+        </channel></rss>
+        """
+        h.updater.debugIndicatorPhase = .hidden
+        h.updater.debugIndicatorPhase = .available(version: "2.0.0-nightly.600")
+        h.updater.downloadClicked()
+        try #require(await eventually { h.checks.count == 2 }, "subsequent Download click skipped feed probe")
+    }
+
     @Test func downloadClickedOnDeltaStartsSynchronouslyWithoutProbing() {
         let h = Base.make(Base.nightly, downloadAutomatically: false, xml: Base.nightlyFeed(minutesAgo: 2, deltas: true))
         var accepted = 0
