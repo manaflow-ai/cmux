@@ -12,6 +12,10 @@
 // first wheel, key or touch, and only while the page is shown; a page at rest wakes nothing for it (`watchFirstLoad`).
 // No chat text goes out: counts, times and short words.
 import { classifyFrames, type FrameRecord, type FrameRow } from "./firstLoadFrames";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+
+const docHidden = (doc: Document): boolean =>
+  doc.visibilityState !== "visible" || Boolean(doc.documentElement?.hasAttribute?.(PAGE_HIDDEN_ATTRIBUTE));
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 
 /// The performance mark App.tsx sets when it first tells the host the page shows the chat
@@ -141,7 +145,7 @@ const signature = (frame: FrameRecord) =>
 /// (bench/chat-switch.bench.ts `idle_wakeups`, 4 to 5 without it). `frames` counts the frames read.
 export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) => void): void {
   const doc = win.document;
-  if (doc.visibilityState !== "visible") return;
+  if (docHidden(doc)) return;
   const frames: FrameRecord[] = [];
   let last = "";
   let changedAt = 0;
@@ -164,7 +168,7 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   const read = () => {
     pending = undefined;
     const now = win.performance.now();
-    if (doc.visibilityState !== "visible") return finish();
+    if (docHidden(doc)) return finish();
     const frame = readFrame(doc, now);
     const next = signature(frame);
     const changed = next !== last;
@@ -181,7 +185,7 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   };
   const wake = () => {
     if (done) return;
-    if (over(win.performance.now())) return finish();
+    if (docHidden(doc) || over(win.performance.now())) return finish();
     pending ??= win.requestAnimationFrame(read);
   };
   const listen = (
@@ -209,7 +213,7 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
       // The other triggers still read every change.
     }
   listen(doc, "visibilitychange", () => {
-    if (doc.visibilityState !== "visible") finish();
+    if (docHidden(doc)) finish();
   });
   listen(win, "pagehide", finish);
   // The reader's own wheel, key or touch ends the load: what moves after is theirs, and each watched

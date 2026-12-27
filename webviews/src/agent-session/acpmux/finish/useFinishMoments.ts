@@ -1,3 +1,4 @@
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { isPageHidden } from "../../../ui/visibleInterval";
 // The App's one reader of finish moments (finishMoments.ts): it compares each render's turn state and
 // the header's pull request with the last, and starts a moment and its sound on a transition. It
@@ -114,13 +115,13 @@ export function useFinishMoments({
   }, [session, working, turnStartedAtMs, clockOffsetMs, stopping]);
   // A page hidden while the sound waits gives the turn to the Agent Finished notification, which
   // sounds for it; showing the page again before the summary comes does not bring the sound back.
-  useEffect(() => {
-    const dropWhenHidden = () => {
-      if (!shown()) pendingSound.current = undefined;
-    };
-    document.addEventListener("visibilitychange", dropWhenHidden);
-    return () => document.removeEventListener("visibilitychange", dropWhenHidden);
-  }, []);
+  useEffect(
+    () =>
+      subscribePageVisibilityWake(() => {
+        if (!shown()) pendingSound.current = undefined;
+      }),
+    [],
+  );
   // The ended turn's summary row may come a render after its end.
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- resolveSound reads refs and this render's session
   useEffect(() => resolveSound(turnSummary), [turnSummary?.id, turnSummary?.status]);

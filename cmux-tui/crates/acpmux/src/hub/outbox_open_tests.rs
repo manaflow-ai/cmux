@@ -95,7 +95,7 @@ fn a_proven_delivery_is_not_closed_by_a_duplicate_answer() {
     d.accepted = Some(json!({"stopReason": "end_turn", "_meta": {"acpmux": {
         "duplicate": true, "promptId": "p", "turnId": "t", "status": "completed"}}}));
     d.proof = Some(Proof {
-        records: vec![json!({"seq": 1, "kind": "queued"})],
+        records: vec![json!({"seq": 1, "kind": "queued"})].into(),
         link: (1, 0),
         incarnation: String::new(),
         since: 0,
@@ -114,7 +114,8 @@ fn proofs_for_one_peer_clone_only_that_peers_open_deliveries() {
         let mut d = delivery(id, 0, "delivered", true);
         d.pin = Some(Pin { peer: peer.into(), session: "s".into(), generation: 7, link: (1, 0) });
         d.proof = Some(Proof {
-            records: vec![json!({"seq": 5, "kind": "queued"}), json!({"seq": 6, "kind": "ended"})],
+            records: vec![json!({"seq": 5, "kind": "queued"}), json!({"seq": 6, "kind": "ended"})]
+                .into(),
             link: (1, 0),
             incarnation: String::new(),
             since: 0,
