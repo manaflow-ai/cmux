@@ -112,3 +112,78 @@ fn write_frame_and_control_handle_small_and_large_payloads_with_cursor_compactio
     assert_eq!(reader.next_ref()?, None);
     Ok(())
 }
+
+#[test]
+fn frame_reader_compaction_preserves_split_header_and_payload_across_threshold() -> io::Result<()> {
+    struct StepReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        limit: usize,
+    }
+
+    impl Read for StepReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.pos >= self.limit {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "paused"));
+            }
+            let n = (self.limit - self.pos).min(buf.len());
+            if let (Some(dst), Some(src)) =
+                (buf.get_mut(..n), self.data.get(self.pos..self.pos + n))
+            {
+                dst.copy_from_slice(src);
+                self.pos += n;
+                Ok(n)
+            } else {
+                Ok(0)
+            }
+        }
+    }
+
+    // Build 40 frames of 1024 bytes each (> 40 KiB, crossing COMPACT_THRESHOLD = 32 KiB).
+    let mut wire = Vec::new();
+    let mut expected = Vec::new();
+    for i in 0..40_u8 {
+        let payload = vec![i.wrapping_mul(7).wrapping_add(3); 1024];
+        wire.push(FRAME_DATAGRAM);
+        wire.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        wire.extend_from_slice(&payload);
+        expected.push(payload);
+    }
+
+    let mut reader = FrameReader::default();
+    let mut decoded = Vec::new();
+    let mut src = StepReader { data: &wire, pos: 0, limit: 0 };
+
+    // 1. Feed 35 complete frames + 3 bytes of frame 36's header (> COMPACT_THRESHOLD with
+    //    unread partial-header suffix), draining the first 35 frames so head > COMPACT_THRESHOLD.
+    src.limit = 35 * (5 + 1024) + 3;
+    reader.fill(&mut src)?;
+    for _ in 0..35 {
+        let Some((ty, payload)) = reader.next_ref()? else {
+            return Err(io::Error::other("missing frame in first batch"));
+        };
+        assert_eq!(ty, FRAME_DATAGRAM);
+        decoded.push(payload.to_vec());
+    }
+    // Partial header forces compaction on next_ref() with 3 unread suffix bytes preserved.
+    assert_eq!(reader.next_ref()?, None);
+    assert_eq!(reader.head, 0);
+    assert_eq!(reader.buf.len(), 3);
+
+    // 2. Feed remaining 2 bytes of frame 36's header + 200 bytes of its payload (mid-payload stop).
+    src.limit += 2 + 200;
+    reader.fill(&mut src)?;
+    assert_eq!(reader.next_ref()?, None);
+
+    // 3. Feed the rest of the wire stream and drain the remaining 5 frames.
+    src.limit = wire.len();
+    reader.fill(&mut src)?;
+    while let Some((ty, payload)) = reader.next_ref()? {
+        assert_eq!(ty, FRAME_DATAGRAM);
+        decoded.push(payload.to_vec());
+    }
+    assert_eq!(decoded, expected);
+    assert_eq!(reader.head, 0);
+    assert!(reader.buf.is_empty());
+    Ok(())
+}

@@ -218,8 +218,16 @@ fn wait_writable(fd: std::os::fd::RawFd, deadline: &mut Option<Instant>) -> io::
 
 /// Writes all bytes to a non-blocking stream, waiting for writability when the kernel
 /// buffer is full (flow control keeps this rare: at most one frame is in flight).
-fn write_all_nb<S: Write + AsRawFd>(s: &mut S, mut bytes: &[u8]) -> io::Result<()> {
+fn write_all_nb<S: Write + AsRawFd>(s: &mut S, bytes: &[u8]) -> io::Result<()> {
     let mut deadline: Option<Instant> = None;
+    write_all_nb_with_deadline(s, bytes, &mut deadline)
+}
+
+fn write_all_nb_with_deadline<S: Write + AsRawFd>(
+    s: &mut S,
+    mut bytes: &[u8],
+    deadline: &mut Option<Instant>,
+) -> io::Result<()> {
     while !bytes.is_empty() {
         match s.write(bytes) {
             Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "closed")),
@@ -237,7 +245,7 @@ fn write_all_nb<S: Write + AsRawFd>(s: &mut S, mut bytes: &[u8]) -> io::Result<(
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                wait_writable(s.as_raw_fd(), &mut deadline)?;
+                wait_writable(s.as_raw_fd(), deadline)?;
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
@@ -247,7 +255,7 @@ fn write_all_nb<S: Write + AsRawFd>(s: &mut S, mut bytes: &[u8]) -> io::Result<(
 }
 
 /// Writes a header slice followed by a payload slice via `write_vectored` with zero heap
-/// allocations, falling back cleanly across partial writes.
+/// allocations, falling back cleanly across partial writes under one shared deadline.
 fn write_pair_nb<S: Write + AsRawFd>(
     s: &mut S,
     mut first: &[u8],
@@ -287,7 +295,7 @@ fn write_pair_nb<S: Write + AsRawFd>(
     if second.is_empty() {
         return Ok(());
     }
-    write_all_nb(s, second)
+    write_all_nb_with_deadline(s, second, &mut deadline)
 }
 
 /// Where media datagrams go.
