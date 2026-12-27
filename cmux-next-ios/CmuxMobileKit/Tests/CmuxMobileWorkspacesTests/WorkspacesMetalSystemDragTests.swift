@@ -396,6 +396,7 @@ import UIKit
             list.engine.lastFrame.rows.first { $0.id == row && $0.index != nil && !$0.isLifted }?.frame.minY
         }
         var version = 1
+        var before: CGFloat = 0
         func drop(_ finish: (UIDragItem, UITargetedDragPreview, FakeDragSession) throws -> Void) throws {
             version += 1
             controller.update(model: WorkspacesApplyPerFrameTests.model(6, version: version), actions: actions,
@@ -410,7 +411,7 @@ import UIKit
             _ = list.engine.moveDrag(to: CGPoint(x: row.frame.midX, y: target.frame.maxY - 4))
             turn()
             _ = list.drawWithCommit()
-            let before = try #require(shownTop(below))
+            before = try #require(shownTop(below))
             let slotBefore = try #require(list.engine.index(of: below).flatMap { list.engine.slotFrame($0) }).minY
             list.dropInteraction(dropping, performDrop: FakeDropSession(drag: session))
             #expect(list.holdsFrameForDrop)
