@@ -451,6 +451,7 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("verify_local_mod", VERIFY_LOCAL_PY)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
 
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
@@ -661,6 +662,7 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("run_ci_guards_mod", RUN_CI_GUARDS_PY)
         assert spec and spec.loader
         mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
 
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
