@@ -64,10 +64,18 @@ function safeStorage(): Storage | undefined {
   }
 }
 
-function readLater(storage: Pick<Storage, "getItem"> | undefined): string[] {
+const laterCache = new WeakMap<object, { raw: string | null; list: readonly string[] }>();
+
+function readLater(storage: Pick<Storage, "getItem"> | undefined): readonly string[] {
+  if (!storage) return [];
   try {
-    const list: unknown = JSON.parse(storage?.getItem(MIGRATION_LATER_KEY) ?? "[]");
-    return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+    const raw = storage.getItem(MIGRATION_LATER_KEY);
+    const cached = laterCache.get(storage);
+    if (cached && cached.raw === raw) return cached.list;
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    laterCache.set(storage, { raw, list });
+    return list;
   } catch {
     return [];
   }
@@ -87,8 +95,11 @@ export function keepMigrationLater(
   storage: Pick<Storage, "getItem" | "setItem"> | undefined = safeStorage(),
 ): void {
   const list = [...readLater(storage).filter((item) => item !== account), account].slice(-MIGRATION_LATER_MAX);
+  if (!storage) return;
   try {
-    writeStorageIfChanged(storage, MIGRATION_LATER_KEY, JSON.stringify(list));
+    const raw = JSON.stringify(list);
+    writeStorageIfChanged(storage, MIGRATION_LATER_KEY, raw);
+    laterCache.set(storage, { raw, list });
   } catch {
     // A private window or a full store: the banner shows again next time, nothing else changes.
   }

@@ -47,7 +47,7 @@ fn main() {
     println!("cargo:rerun-if-changed=js/guide.md");
     let _ = writeln!(
         out,
-        "pub static GUIDE: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/js/guide.md\"));"
+        "pub static GUIDE: PackedStr = packed_str!(include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/js/guide.md\")));"
     );
     let target = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("js_bundle.rs");
     if std::fs::read(&target).ok().as_deref() != Some(out.as_bytes()) {

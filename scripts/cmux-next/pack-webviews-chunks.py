@@ -46,6 +46,11 @@ APP_RESOURCE_FOLDERS = (
 # Cold SwiftPM resource-bundle text files whose Swift readers inflate `<name>.deflate` on demand
 # (NSData.decompressed(using: .zlib)) while falling back to the raw file in `swift test` and dev trees.
 SWIFT_BUNDLE_ASSETS = (
+    ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources", ("springs.json",)),
+    (
+        "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources",
+        ("Fixtures/pending-with-html-preview.request.json",),
+    ),
     ("CmuxNext_CmuxNextIcons.bundle/Contents/Resources", ("cmux-icons.json", "icon-catalog.json", "cmux-icons-custom.json")),
     ("CmuxNext_CmuxNextAgentActivity.bundle/Contents/Resources", ("agent-activity/index.html",)),
     (
@@ -54,6 +59,7 @@ SWIFT_BUNDLE_ASSETS = (
     ),
     ("CmuxNext_CmuxNextBrowserImport.bundle/Contents/Resources", ("browser-sources.json",)),
     ("CmuxNext_CmuxNextServer.bundle/Contents/Resources", ("pairing-words.txt",)),
+    ("CmuxNext_CmuxNextUpdater.bundle/Contents/Resources", ("web-update-keys.json",)),
 )
 BLOCK = 4096
 

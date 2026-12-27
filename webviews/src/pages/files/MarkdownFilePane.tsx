@@ -84,7 +84,19 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(null);
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape"
+      )
+        return;
+      event.preventDefault();
+      setOpen(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -325,7 +337,16 @@ export function MarkdownFilePane({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.shiftKey ||
+        event.metaKey === event.ctrlKey
+      )
+        return;
+      if (event.key.toLowerCase() === "s") {
         event.preventDefault();
         callbacksRef.current.onSave();
       }

@@ -22,71 +22,10 @@ use sha2::{Digest, Sha256};
 
 mod cli_path;
 mod ghostty_files;
+mod scripts;
 
 use ghostty_files::Mode;
-
-struct Script {
-    path: &'static str,
-    contents: &'static str,
-}
-
-const SCRIPTS: &[Script] = &[
-    Script {
-        path: "zsh/.zshenv",
-        contents: include_str!("../../../../ghostty-next/src/shell-integration/zsh/.zshenv"),
-    },
-    // The cmux-tui additions run after the user's startup files: zsh's
-    // integration body runs from `.zshenv` and registers a precmd hook, and
-    // the bash script sources the startup files before its own setup.
-    Script {
-        path: "zsh/ghostty-integration",
-        contents: concat!(
-            include_str!("../../../../ghostty-next/src/shell-integration/zsh/ghostty-integration"),
-            include_str!("../../../../Resources/cmux-cli-path/zsh/agent-shims.zsh"),
-            include_str!("shell_integration/shell-state.zsh"),
-            include_str!("shell_integration/incognito-history.zsh"),
-            include_str!("../../../../Resources/cmux-cli-path/zsh/omz-update.zsh"),
-        ),
-    },
-    Script {
-        path: "bash/ghostty.bash",
-        contents: concat!(
-            include_str!("../../../../ghostty-next/src/shell-integration/bash/ghostty.bash"),
-            include_str!("../../../../Resources/cmux-cli-path/bash/agent-shims.bash"),
-            include_str!("shell_integration/shell-state.bash"),
-            include_str!("shell_integration/incognito-history.bash"),
-        ),
-    },
-    Script {
-        path: "bash/bash-preexec.sh",
-        contents: include_str!(
-            "../../../../ghostty-next/src/shell-integration/bash/bash-preexec.sh"
-        ),
-    },
-    Script {
-        path: "fish/vendor_conf.d/ghostty-shell-integration.fish",
-        contents: include_str!(
-            "../../../../ghostty-next/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish"
-        ),
-    },
-    // Ghostty's fish script ends with `exit`, so the cmux-tui addition is its
-    // own vendor file; fish reads every `vendor_conf.d` file at startup.
-    Script {
-        path: "fish/vendor_conf.d/cmux-tui-agent-shims.fish",
-        contents: include_str!("../../../../Resources/cmux-cli-path/fish/agent-shims.fish"),
-    },
-    Script {
-        path: "fish/vendor_conf.d/cmux-tui-incognito-history.fish",
-        contents: include_str!("shell_integration/cmux-tui-incognito-history.fish"),
-    },
-    // Neovim's half of OSC 7577 (docs/program-resume.md, "Neovim"): every
-    // `nvim` started from an integrated shell loads it from
-    // `XDG_DATA_DIRS/nvim/site/plugin` ([`NVIM_DATA_DIR`]).
-    Script {
-        path: "share/nvim/site/plugin/cmux-program-resume.lua",
-        contents: include_str!("program_resume/nvim-program-resume.lua"),
-    },
-];
+use scripts::{APP_FISH, APP_ZSHENV, SCRIPTS};
 
 /// The directory under the scripts root that integrated shells add to
 /// `XDG_DATA_DIRS`, for Neovim's program resume plugin. Its own entry, after
@@ -292,15 +231,9 @@ fn is_incognito(lookup: &dyn Fn(&str) -> Option<String>) -> bool {
     lookup(INCOGNITO_ENV).is_some_and(|value| !value.is_empty())
 }
 
-/// The app's cmux-cli-path startup files that run the incognito history
-/// hook, as the app bundle ships them (`BundledCLIEnvironment`).
-const APP_ZSHENV: &str = include_str!("../../../../Resources/cmux-cli-path/zsh/.zshenv");
-const APP_FISH: &str =
-    include_str!("../../../../Resources/cmux-cli-path/fish/vendor_conf.d/cmux-cli-path.fish");
-
 /// The daemon's own script at `path` under its scripts root.
-fn script(path: &str) -> Option<&'static str> {
-    SCRIPTS.iter().find(|script| script.path == path).map(|script| script.contents)
+fn script(path: &str) -> Option<String> {
+    SCRIPTS.iter().find(|script| script.path == path).map(|script| script.inflate())
 }
 
 /// Whether the bare interactive `shell` under `lookup` already runs the
@@ -310,14 +243,14 @@ fn script(path: &str) -> Option<&'static str> {
 /// caller may set or write any). A bare bash never reads `ENV` (only
 /// `--posix` does), so it never has one.
 fn runs_incognito_hook(shell: Shell, lookup: &dyn Fn(&str) -> Option<String>) -> bool {
-    let is = |path: &Path, expected: Option<&str>| {
+    let is = |path: &Path, expected: Option<String>| {
         expected.is_some_and(|expected| fs::read_to_string(path).is_ok_and(|text| text == expected))
     };
     match shell {
         Shell::Zsh => lookup("ZDOTDIR").is_some_and(|dir| {
             let dir = Path::new(&dir);
             let zshenv = dir.join(".zshenv");
-            is(&zshenv, Some(APP_ZSHENV))
+            is(&zshenv, Some(APP_ZSHENV.inflate()))
                 || (is(&zshenv, script("zsh/.zshenv"))
                     && is(&dir.join("ghostty-integration"), script("zsh/ghostty-integration")))
         }),
@@ -325,7 +258,7 @@ fn runs_incognito_hook(shell: Shell, lookup: &dyn Fn(&str) -> Option<String>) ->
         Shell::Fish => lookup("XDG_DATA_DIRS").is_some_and(|dirs| {
             dirs.split(':').filter(|dir| !dir.is_empty()).any(|dir| {
                 let vendor = Path::new(dir).join("fish").join("vendor_conf.d");
-                is(&vendor.join("cmux-cli-path.fish"), Some(APP_FISH))
+                is(&vendor.join("cmux-cli-path.fish"), Some(APP_FISH.inflate()))
                     || is(
                         &vendor.join("cmux-tui-incognito-history.fish"),
                         script("fish/vendor_conf.d/cmux-tui-incognito-history.fish"),
@@ -592,9 +525,10 @@ fn scripts_root() -> Option<PathBuf> {
 fn content_digest() -> String {
     let mut hasher = Sha256::new();
     for script in SCRIPTS {
+        let contents = script.inflate();
         hasher.update(script.path.as_bytes());
         hasher.update([0]);
-        hasher.update(script.contents.as_bytes());
+        hasher.update(contents.as_bytes());
         hasher.update([0]);
     }
     let digest = hasher.finalize();
@@ -636,8 +570,9 @@ fn materialize(root: &Path) -> io::Result<PathBuf> {
         for dir in missing.into_iter().rev() {
             ensure_private_dir(dir)?;
         }
+        let contents = script.inflate();
         if check_owned(&path, false).is_ok()
-            && fs::read(&path).is_ok_and(|existing| existing == script.contents.as_bytes())
+            && fs::read(&path).is_ok_and(|existing| existing == contents.as_bytes())
         {
             continue;
         }
@@ -650,7 +585,7 @@ fn materialize(root: &Path) -> io::Result<PathBuf> {
         ));
         let written = (|| {
             let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
-            file.write_all(script.contents.as_bytes())?;
+            file.write_all(contents.as_bytes())?;
             file.sync_all()?;
             crate::platform::restrict_file(&temp)?;
             fs::rename(&temp, &path)

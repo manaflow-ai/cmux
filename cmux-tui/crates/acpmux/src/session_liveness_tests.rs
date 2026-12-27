@@ -122,3 +122,20 @@ fn an_unstarted_turn_counts_as_its_agent_never_running() {
     untyped.observe(&json!({"status":"failed", "errorText":"remote chain refused: x"}), 1, 1);
     assert!(!untyped.agent_never_ran(1), "a failure that does not say its agent never started");
 }
+
+#[test]
+fn gateway_unreachable_429_is_harness_unavailable_not_capacity() {
+    let unreachable = "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)";
+    let turn = json!({"status": "failed", "errorText": unreachable});
+    assert_eq!(classify(&turn, unreachable), Some(StuckReason::HarnessUnavailable));
+
+    let own_limit =
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit";
+    let limit_turn = json!({"status": "failed", "errorText": own_limit});
+    assert_eq!(classify(&limit_turn, own_limit), Some(StuckReason::Capacity));
+
+    let pool_limit =
+        "API Error: Request rejected (429) · no non-exhausted claude accounts available";
+    let pool_turn = json!({"status": "failed", "errorText": pool_limit});
+    assert_eq!(classify(&pool_turn, pool_limit), Some(StuckReason::Capacity));
+}

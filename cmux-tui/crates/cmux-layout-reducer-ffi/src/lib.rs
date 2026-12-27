@@ -23,7 +23,12 @@ use cmux_layout_reducer::{sidebar_drag, sidebar_drop, sidebar_edits, sidebar_lay
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-// Every module's `mod` line and the op modules' dispatch (`respond_op_module`), from the files
+#[path = "json_out.rs"]
+mod json_out;
+
+use json_out::{OutputSlice, write_json, write_obj};
+
+// Every module's `mod` line and the op modules' dispatch (`respond_op_module_into`), from the files
 // in src/: see build.rs.
 include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
 
@@ -53,15 +58,15 @@ unsafe fn input<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 unsafe fn write_output(
     bytes: &[u8],
     output: *mut u8,
-    capacity: usize,
+    output_capacity: usize,
     output_len: *mut usize,
 ) -> i32 {
     if output_len.is_null() {
         return ERR_NULL;
     }
-    // SAFETY: checked non-null and writable by the C caller.
+    // SAFETY: guaranteed by the C caller.
     unsafe { *output_len = bytes.len() };
-    if bytes.len() > capacity {
+    if bytes.len() > output_capacity {
         return ERR_BUFFER;
     }
     if bytes.is_empty() {
@@ -70,9 +75,22 @@ unsafe fn write_output(
     if output.is_null() {
         return ERR_NULL;
     }
-    // SAFETY: the caller provided at least `capacity` writable bytes.
+    // SAFETY: `output` has at least `bytes.len()` writable bytes and does not alias `bytes`.
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()) };
     OK
+}
+
+#[cfg(test)]
+fn respond_op_module(operation: &[u8], request: &[u8]) -> Option<Result<Vec<u8>, i32>> {
+    let mut probe = OutputSlice::new(&mut []);
+    match respond_op_module_into(operation, request, &mut probe)? {
+        Ok(()) => {
+            let mut buf = vec![0_u8; probe.written()];
+            let mut out = OutputSlice::new(&mut buf);
+            Some(respond_op_module_into(operation, request, &mut out)?.map(|()| buf))
+        }
+        Err(code) => Some(Err(code)),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -86,8 +104,9 @@ pub extern "C" fn cmux_layout_reducer_ffi_abi_version() -> u32 {
 ///
 /// `request` points to `request_len` readable bytes (or is null with length
 /// 0), `operation` is a NUL-terminated C string, `output` points to
-/// `output_capacity` writable bytes (or is null with capacity 0) and
-/// `output_len` is writable.
+/// `output_capacity` writable bytes (or is null with capacity 0) that do not
+/// overlap `request`, `operation`, or `output_len`, and `output_len` is
+/// writable and disjoint from the other buffers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_layout_reducer_json(
     request: *const u8,
@@ -103,9 +122,16 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
     }
     // SAFETY: operation is a NUL-terminated C string owned by the caller.
     let operation = unsafe { std::ffi::CStr::from_ptr(operation) }.to_bytes();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let response = match operation {
-            b"imessage" => imessage::respond(request)?,
+    let out_buf: &mut [u8] = if output.is_null() || output_capacity == 0 {
+        &mut []
+    } else {
+        // SAFETY: the caller provided at least `output_capacity` writable bytes.
+        unsafe { std::slice::from_raw_parts_mut(output, output_capacity) }
+    };
+    let mut out = OutputSlice::new(out_buf);
+    let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), i32> {
+        match operation {
+            b"imessage" => out.write_bytes(&imessage::respond(request)?),
             b"base_y" => {
                 #[derive(serde::Deserialize)]
                 struct BaseY {
@@ -114,35 +140,30 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     gap_height: f64,
                 }
                 let request: BaseY = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drop::base_y(
-                    request.display_y,
-                    request.gap_y,
-                    request.gap_height,
-                ))
-                .map_err(|_| ERR_INVALID)?
+                write_json(
+                    &mut out,
+                    &sidebar_drop::base_y(request.display_y, request.gap_y, request.gap_height),
+                )?;
             }
             b"resolve" => {
                 let request: sidebar_drop::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drop::resolve(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_drop::resolve(&request))?;
             }
             b"resolve_drag" => {
                 let request: sidebar_drag::DragRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drag::resolve_drag(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_drag::resolve_drag(&request))?;
             }
             b"tab_drop" => {
                 let request: sidebar_drop::TabRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drop::resolve_tab_drop(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_drop::resolve_tab_drop(&request))?;
             }
             b"tab_refusal" => {
                 let request: sidebar_drop::TabRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drop::tab_drop_refusal(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_drop::tab_drop_refusal(&request))?;
             }
             b"sidebar_change_failure" => {
                 // A refused or failed sidebar document change: its code (a reducer
@@ -156,274 +177,252 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let text = cmux_layout_reducer::sidebar_doc::change_failure_text(&request.code);
                 let refusal =
                     cmux_layout_reducer::sidebar_doc::Refusal::from_code(&request.code).is_some();
-                serde_json::to_vec(&serde_json::json!({ "text": text, "refusal": refusal }))
-                    .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "refusal" => refusal, "text" => text })?;
             }
             b"sidebar_layout_reduce" => {
                 let request: sidebar_layout::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_layout::respond(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_layout::respond(&request))?;
             }
             b"sidebar_layout_reduce_all" => {
                 let request: sidebar_layout::BatchRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_layout::respond_all(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_layout::respond_all(&request))?;
             }
             b"sidebar_layout_plan" => {
                 let request: cmux_layout_reducer::sidebar_layout_plan::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_layout_reducer::sidebar_layout_plan::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_layout_reducer::sidebar_layout_plan::respond(&request))?;
             }
             b"auto_archive_plan" => {
                 use cmux_layout_reducer::auto_archive;
                 let request: auto_archive::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&auto_archive::plan(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &auto_archive::plan(&request))?;
             }
             b"sidebar_settle_plan" => {
                 use cmux_layout_reducer::settle;
                 let request: settle::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&settle::plan(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &settle::plan(&request))?;
             }
             b"keep_awake_plan" => {
                 use cmux_layout_reducer::keep_awake;
                 let request: keep_awake::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&keep_awake::plan(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &keep_awake::plan(&request))?;
             }
             b"sidebar_edits" => {
                 let request: sidebar_edits::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                sidebar_edits::respond(&request).map_err(|_| ERR_INVALID)?
+                out.write_bytes(&sidebar_edits::respond(&request).map_err(|_| ERR_INVALID)?);
             }
             b"sidebar_item_info" => {
                 use cmux_layout_reducer::sidebar_item_info;
                 let request: sidebar_item_info::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_item_info::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_item_info::respond(&request))?;
             }
             b"sidebar_bridge" => {
                 let request: cmux_layout_reducer::sidebar_bridge::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                cmux_layout_reducer::sidebar_bridge::respond(&request).map_err(|_| ERR_INVALID)?
+                out.write_bytes(
+                    &cmux_layout_reducer::sidebar_bridge::respond(&request)
+                        .map_err(|_| ERR_INVALID)?,
+                );
             }
             b"sidebar_launch_order" => {
                 use cmux_layout_reducer::sidebar_launch_order;
                 let request: sidebar_launch_order::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_launch_order::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_launch_order::respond(&request))?;
             }
             b"sidebar_feeds" => {
                 use cmux_layout_reducer::sidebar_feeds;
                 let request: sidebar_feeds::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_feeds::respond(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_feeds::respond(&request))?;
             }
             b"sidebar_list_rules" => {
                 use cmux_layout_reducer::sidebar_list_rules;
                 let request: sidebar_list_rules::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_list_rules::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_list_rules::respond(&request))?;
             }
             b"sidebar_model" => {
                 use cmux_layout_reducer::sidebar_model;
                 let request: sidebar_model::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_model::respond(request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_model::respond(request))?;
             }
             b"sidebar_row_layout" => {
                 use cmux_layout_reducer::sidebar_row_layout;
                 let request: sidebar_row_layout::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_row_layout::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_row_layout::respond(&request))?;
             }
             b"sidebar_row_rules" => {
                 use cmux_layout_reducer::sidebar_row_rules;
                 let request: sidebar_row_rules::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_row_rules::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_row_rules::respond(&request))?;
             }
             b"sidebar_drag_geometry" => {
                 use cmux_layout_reducer::sidebar_drag_geometry;
                 let request: sidebar_drag_geometry::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drag_geometry::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_drag_geometry::respond(&request))?;
             }
             b"sidebar_region_layout" => {
                 use cmux_layout_reducer::sidebar_region_layout;
                 let request: sidebar_region_layout::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_region_layout::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_region_layout::respond(&request))?;
             }
             b"sidebar_region_drop" => {
                 use cmux_layout_reducer::sidebar_region_layout;
                 let request: sidebar_region_layout::DropRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_region_layout::respond_drop(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_region_layout::respond_drop(&request))?;
             }
             b"sidebar_region_sections" => {
                 use cmux_layout_reducer::sidebar_region_sections;
                 let request: sidebar_region_sections::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_region_sections::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_region_sections::respond(&request))?;
             }
             b"sidebar_band_heights" => {
                 use cmux_layout_reducer::sidebar_region_layout;
                 let request: sidebar_region_layout::BandHeights =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_region_layout::band_heights(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_region_layout::band_heights(&request))?;
             }
             b"sidebar_nav" => {
                 use cmux_layout_reducer::sidebar_nav;
                 let request: sidebar_nav::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_nav::respond(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_nav::respond(&request))?;
             }
             b"sidebar_layout_engine" => {
                 use cmux_layout_reducer::sidebar_layout_engine;
                 let request: sidebar_layout_engine::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_layout_engine::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_layout_engine::respond(&request))?;
             }
             b"sidebar_layout_fold" => {
                 use cmux_layout_reducer::sidebar_layout_fold;
                 let request: sidebar_layout_fold::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_layout_fold::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_layout_fold::respond(&request))?;
             }
             b"sidebar_drag_look" => {
                 use cmux_layout_reducer::sidebar_drag_look;
                 let request: sidebar_drag_look::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_drag_look::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_drag_look::respond(&request))?;
             }
             b"sidebar_rail_layout" => {
                 use cmux_layout_reducer::sidebar_rail_layout;
                 let request: sidebar_rail_layout::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_rail_layout::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_rail_layout::respond(&request))?;
             }
             b"sidebar_section_customization" => {
                 let request: cmux_layout_reducer::sidebar_section_customization::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_layout_reducer::sidebar_section_customization::respond(
-                    &request,
-                ))
-                .map_err(|_| ERR_INVALID)?
+                write_json(
+                    &mut out,
+                    &cmux_layout_reducer::sidebar_section_customization::respond(&request),
+                )?;
             }
             b"sidebar_archive_marks" => {
                 use cmux_layout_reducer::sidebar_archive_marks;
                 let request: sidebar_archive_marks::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_archive_marks::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_archive_marks::respond(request))?;
             }
             b"sidebar_chat_history" => {
                 use cmux_layout_reducer::sidebar_chat_history;
                 let request: sidebar_chat_history::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_chat_history::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_chat_history::respond(request))?;
             }
             b"sidebar_doc_target" => {
                 use cmux_layout_reducer::sidebar_doc_target;
                 let request: sidebar_doc_target::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_doc_target::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_doc_target::respond(request))?;
             }
             b"sidebar_layout_ops" => {
                 use cmux_layout_reducer::sidebar_layout_ops;
                 let request: sidebar_layout_ops::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_layout_ops::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_layout_ops::respond(request))?;
             }
             b"sidebar_pending_records" => {
                 use cmux_layout_reducer::sidebar_pending_records;
                 let request: sidebar_pending_records::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_pending_records::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_pending_records::respond(request))?;
             }
             b"sidebar_sections" => {
                 use cmux_layout_reducer::sidebar_sections;
                 let request: sidebar_sections::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_sections::respond(request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_sections::respond(request))?;
             }
             b"sidebar_session_tree" => {
                 use cmux_layout_reducer::sidebar_session_tree;
                 let request: sidebar_session_tree::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&sidebar_session_tree::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &sidebar_session_tree::respond(request))?;
             }
             b"group_hover_summary" => {
                 let request: cmux_layout_reducer::group_hover_summary::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_layout_reducer::group_hover_summary::summarize(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(
+                    &mut out,
+                    &cmux_layout_reducer::group_hover_summary::summarize(&request),
+                )?;
             }
             b"workspace_port_links" => {
                 use cmux_layout_reducer::workspace_port_links;
                 let request: workspace_port_links::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&workspace_port_links::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &workspace_port_links::respond(&request))?;
             }
             b"new_placement" => {
                 use cmux_layout_reducer::new_placement;
                 let request: new_placement::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&new_placement::plan(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &new_placement::plan(&request))?;
             }
             b"optimistic" => {
                 let request = cmux_layout_reducer::optimistic::parse_request(request)
                     .map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_layout_reducer::optimistic::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_layout_reducer::optimistic::respond(&request))?;
             }
             b"tasks_preview" => {
                 let request: cmux_tasks_core::preview::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_tasks_core::preview::respond(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_tasks_core::preview::respond(&request))?;
             }
             b"bookmarks_apply" => {
                 let request: cmux_bookmarks_core::preview::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_bookmarks_core::preview::respond(request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_bookmarks_core::preview::respond(request))?;
             }
             b"cloud_capability_header" => {
                 use cmux_cloud_start_core::capability;
                 let request: capability::HeaderRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&capability::header(&request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &capability::header(&request))?;
             }
             b"cloud_capability_answer" => {
                 use cmux_cloud_start_core::capability;
                 let request: capability::AnswerRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&capability::answer(request)).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &capability::answer(request))?;
             }
             // A held create's approval: the next session call to make, or the outcome (cmux-cloud-start-core approval_answer;
             // a team whose backend refused the one call skips it for a while).
@@ -431,12 +430,11 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 use cmux_cloud_start_core::approval_answer;
                 let request: approval_answer::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&approval_answer::next_remembered(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &approval_answer::next_remembered(&request))?;
             }
             b"cloud_capability_drop" => {
                 cmux_cloud_start_core::capability::forget();
-                b"{}".to_vec()
+                out.write_bytes(b"{}");
             }
             b"cloud_start_refusal" => {
                 #[derive(serde::Deserialize)]
@@ -460,8 +458,7 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                         request.active_team.as_deref(),
                     )
                 });
-                serde_json::to_vec(&serde_json::json!({ "refusal": refusal }))
-                    .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "refusal" => refusal })?;
             }
             b"cloud_start_account_text" => {
                 #[derive(serde::Deserialize)]
@@ -470,7 +467,7 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 }
                 let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 let text = cmux_cloud_start_core::start::account_text(&request.account);
-                serde_json::to_vec(&serde_json::json!({ "text": text })).map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "text" => text })?;
             }
             b"cloud_start_check_account" => {
                 #[derive(serde::Deserialize)]
@@ -486,14 +483,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     &request.now,
                     request.list_current,
                 );
-                serde_json::to_vec(&serde_json::json!({ "check": check }))
-                    .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "check" => check })?;
             }
             b"cloud_start_pane_recovery" => {
                 let failure: cmux_cloud_start_core::recover::PaneFailure =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_cloud_start_core::recover::pane_step(&failure))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_cloud_start_core::recover::pane_step(&failure))?;
             }
             b"cloud_start_list_wait" => {
                 #[derive(serde::Deserialize)]
@@ -512,14 +507,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     request.loaded,
                     request.signed_in,
                 );
-                serde_json::to_vec(&next).map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &next)?;
             }
             b"cloud_start_uploads" => {
                 let request: cmux_cloud_start_core::start::Folder =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 let uploads = cmux_cloud_start_core::start::uploads(&request);
-                serde_json::to_vec(&serde_json::json!({ "uploads": uploads }))
-                    .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "uploads" => uploads })?;
             }
             // The start's check of the machine's model route: the command to run there, and,
             // given what it printed, the verdict.
@@ -532,10 +526,7 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 use cmux_cloud_start_core::machine_route;
                 let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 let verdict = request.stdout.as_deref().map(machine_route::verdict);
-                serde_json::to_vec(&serde_json::json!({
-                    "command": machine_route::GUEST, "verdict": verdict,
-                }))
-                .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "command" => machine_route::GUEST, "verdict" => verdict })?;
             }
             // A spare machine's warm-home command, with the person's recent shapes read off this
             // Mac's acpmux home (`acpmuxHome`), so the spare warms the harnesses and models they
@@ -588,10 +579,11 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     &setup,
                     request.claude_auth.as_deref(),
                 );
-                serde_json::to_vec(&serde_json::json!({
-                    "command": command, "shapes": shapes, "setupFiles": setup_files,
-                }))
-                .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, {
+                    "command" => command,
+                    "setupFiles" => setup_files,
+                    "shapes" => shapes,
+                })?;
             }
             b"cloud_folder_too_broad" => {
                 #[derive(serde::Deserialize)]
@@ -602,8 +594,7 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 let too_broad =
                     cmux_cloud_start_core::start::too_broad(&request.root, &request.home);
-                serde_json::to_vec(&serde_json::json!({ "tooBroad": too_broad }))
-                    .map_err(|_| ERR_INVALID)?
+                write_obj!(&mut out, { "tooBroad" => too_broad })?;
             }
             b"cloud_vm_kind" => {
                 #[derive(serde::Deserialize)]
@@ -613,70 +604,70 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     vm_kind: Option<String>,
                 }
                 let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_cloud_start_core::vm_kind::read(
-                    request.vm_kind.as_deref(),
-                ))
-                .map_err(|_| ERR_INVALID)?
+                write_json(
+                    &mut out,
+                    &cmux_cloud_start_core::vm_kind::read(request.vm_kind.as_deref()),
+                )?;
             }
             b"focus_type_ahead" => {
                 let request: cmux_focus_core::wire::TypeAheadRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::type_ahead(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::type_ahead(&request))?;
             }
             b"focus_child_window_key" => {
                 let request: cmux_focus_core::wire::ChildWindowKeyRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::child_window_key(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::child_window_key(&request))?;
             }
             b"focus_escape_exit" => {
                 let request: cmux_focus_core::wire::EscapeExitRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::escape_exit(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::escape_exit(&request))?;
             }
             b"focus_work_context" => {
                 let request: cmux_focus_core::wire::WorkContextRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::work_context(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::work_context(&request))?;
             }
             b"focus_input_world" => {
                 let request: cmux_focus_core::invariants::Observation =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::input_world(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::input_world(&request))?;
             }
             b"focus_input_step" => {
                 let request: cmux_focus_core::wire::InputStepRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::input_step(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::input_step(&request))?;
             }
             b"focus_debug_window" => {
                 let request: cmux_focus_core::wire::DebugWindowRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::debug_window(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::debug_window(&request))?;
             }
             b"agent_cursor_visibility" => {
                 let request: cmux_focus_core::wire::AgentCursorVisibilityRequest =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&cmux_focus_core::wire::agent_cursor_visibility(&request))
-                    .map_err(|_| ERR_INVALID)?
+                write_json(&mut out, &cmux_focus_core::wire::agent_cursor_visibility(&request))?;
             }
-            b"mobile_host" => cmux_mobile_host_core::respond(request).map_err(|_| ERR_INVALID)?,
+            b"mobile_host" => {
+                out.write_bytes(&cmux_mobile_host_core::respond(request).map_err(|_| ERR_INVALID)?);
+            }
             // Every other op is an op module's (build.rs): adding a module adds no line here.
-            operation => match respond_op_module(operation, request) {
+            operation => match respond_op_module_into(operation, request, &mut out) {
                 Some(answer) => answer?,
                 None => return Err(ERR_INVALID),
             },
-        };
-        Ok(response)
+        }
+        Ok(())
     }));
     match result {
-        Ok(Ok(response)) => unsafe { write_output(&response, output, output_capacity, output_len) },
+        Ok(Ok(())) => {
+            if output_len.is_null() {
+                return ERR_NULL;
+            }
+            // SAFETY: `output_len` is checked non-null and guaranteed writable by the C caller.
+            out.finish(output_capacity, output.is_null(), unsafe { &mut *output_len })
+        }
         Ok(Err(code)) => code,
         Err(_) => ERR_PANIC,
     }

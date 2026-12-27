@@ -13,3 +13,5 @@ API Error: 429 rate_limit_error	false	true	-
 Too Many Requests; retry-after 90	false	true	90
 waited 2503s for the build	false	false	-
 API Error: 400 invalid_request_error	false	false	-
+API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)	false	false	-
+API Error: Request rejected (429) · no non-exhausted claude accounts available	true	false	-

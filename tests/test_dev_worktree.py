@@ -840,7 +840,89 @@ class GcTests(unittest.TestCase):
             self.assertNotIn(str(wts["landed"]), listing)
 
 
-_FORK_CLASSES.update({"AddTests": AddTests, "GitCowTests": GitCowTests, "MountHolderTests": MountHolderTests, "DedupeTests": DedupeTests, "StatMatchTests": StatMatchTests, "SparseCheckoutCloneTests": SparseCheckoutCloneTests, "GcTests": GcTests})
+class PrismMaterializeTests(unittest.TestCase):
+    def _make_fake_prism_bench(self, root: Path, repo: Path, log_path: Path, *, fail: bool = False) -> Path:
+        bin_dir = root / "prism-bin"
+        bin_dir.mkdir(exist_ok=True)
+        bench = bin_dir / "prism-bench"
+        bench.write_text(
+            "#!/bin/sh\n"
+            "set -eu\n"
+            f'printf "%s\\n" "$*" >> "{log_path}"\n'
+            'if [ "$1" = "materialize" ]; then\n'
+            + ("  echo 'simulated materialize error' >&2; exit 1\n" if fail else "")
+            + '  dest="$4"\n'
+            f'  git clone -q --no-hardlinks "{repo}" "$dest"\n'
+            '  rm -rf "$dest/.git"\n'
+            "  exit 0\n"
+            "fi\n"
+            "exit 2\n",
+            encoding="utf-8",
+        )
+        os.chmod(bench, 0o755)
+        return bin_dir
+
+    def test_add_hydrates_from_prism_cas_when_commit_cached_and_seed_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fixture(Path(tmp).resolve())
+            store = f.tmp / "prism-store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / f.c).write_text("a" * 64 + "\n", encoding="utf-8")
+            log_path = f.tmp / "prism.log"
+            bin_dir = self._make_fake_prism_bench(f.tmp, f.repo, log_path)
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "PRISM_STORE": str(store),
+            }
+            dest = f.tmp / "wt-prism"
+            res = tool(f.repo, f.seed, "add", "--json", "-b", "feat/prism-cas", str(dest), f.c, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            report = json.loads(res.stdout)
+            self.assertEqual(report["method"], "prism", report)
+            self.assertEqual(report["commit"], f.c)
+            self.assertEqual(git(dest, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/prism-cas")
+            self.assertEqual(git(dest, "status", "--porcelain").stdout, "")
+            self.assertEqual(git(dest, "diff-files", "--name-only").stdout, "")
+            self.assertIn("materialize ", log_path.read_text(encoding="utf-8"))
+
+            # CMUX_PRISM_WORKTREE=0 disables Prism hydration and uses normal seed/checkout path
+            dest_off = f.tmp / "wt-prism-off"
+            res_off = tool(
+                f.repo,
+                f.seed,
+                "add",
+                "--json",
+                "-b",
+                "feat/prism-off",
+                str(dest_off),
+                f.c,
+                env={**env, "CMUX_PRISM_WORKTREE": "0"},
+            )
+            self.assertEqual(res_off.returncode, 0, res_off.stderr)
+            self.assertNotEqual(json.loads(res_off.stdout)["method"], "prism")
+
+    def test_prism_materialize_failure_falls_back_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fixture(Path(tmp).resolve())
+            store = f.tmp / "prism-store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / f.c).write_text("b" * 64 + "\n", encoding="utf-8")
+            log_path = f.tmp / "prism-fail.log"
+            bin_dir = self._make_fake_prism_bench(f.tmp, f.repo, log_path, fail=True)
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "PRISM_STORE": str(store),
+            }
+            dest = f.tmp / "wt-prism-fb"
+            res = tool(f.repo, f.seed, "add", "--json", "-b", "feat/prism-fb", str(dest), f.c, env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            report = json.loads(res.stdout)
+            self.assertIn(report["method"], ("clone", "checkout"), report)
+            self.assertEqual(git(dest, "status", "--porcelain").stdout, "")
+            self.assertEqual(git(dest, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/prism-fb")
+
+
+_FORK_CLASSES.update({"AddTests": AddTests, "GitCowTests": GitCowTests, "MountHolderTests": MountHolderTests, "DedupeTests": DedupeTests, "StatMatchTests": StatMatchTests, "SparseCheckoutCloneTests": SparseCheckoutCloneTests, "GcTests": GcTests, "PrismMaterializeTests": PrismMaterializeTests})
 
 
 if __name__ == "__main__":
