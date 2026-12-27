@@ -33,7 +33,7 @@ export function previewsOf(processes: readonly SessionInfoProcess[]): {
 
 const TRAILING_SLASH_RE = /\/$/;
 const FAST_PREVIEW_URL_RE =
-  /^https?:\/\/((?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*)(?::([1-9]\d{0,4}))?)(\/[A-Za-z0-9\-_~/:]*)?(?:[?#].*)?$/;
+  /^https?:\/\/((?:localhost|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::([1-9]\d{0,4}))?)(\/[A-Za-z0-9\-_~/:]*)?(?:[?#].*)?$/;
 
 /// What the chip reads: `localhost:5173`, with the path when it is not the root (`localhost:3000/admin`).
 export function previewAddress(url: string): string {

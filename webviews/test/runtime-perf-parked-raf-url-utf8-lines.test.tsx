@@ -288,3 +288,13 @@ describe("Parked-tab rAF suppression and visibility catch-up", () => {
     });
   });
 });
+
+describe("invalid Punycode URL fallback parity", () => {
+  test("delegates xn-- labels to WHATWG URL parser in remoteImageHost and previewAddress", () => {
+    expect(remoteImageHost("https://xn---.com/a.png")).toBeUndefined();
+    expect(remoteImageHost("https://xn--99999999.com/a.png")).toBeUndefined();
+    expect(remoteImageHost("https://XN---.COM/a.png")).toBeUndefined();
+    expect(previewAddress("http://xn---.com/app")).toBe("http://xn---.com/app");
+    expect(previewAddress("http://xn--99999999.com:5173/app")).toBe("http://xn--99999999.com:5173/app");
+  });
+});

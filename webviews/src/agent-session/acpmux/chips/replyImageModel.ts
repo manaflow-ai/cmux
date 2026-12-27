@@ -12,7 +12,8 @@ export function localImageSource(src: string): string | undefined {
   return src.split(/[?#]/)[0] || undefined;
 }
 
-const FAST_HTTPS_HOST_RE = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
+const FAST_HTTPS_HOST_RE =
+  /^https:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
 
 /// The https image's site, or undefined for anything else.
 export function remoteImageHost(src: string): string | undefined {
