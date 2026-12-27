@@ -1,5 +1,6 @@
 import { isEffortOption } from "./heldOptions";
 import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
+import { stripLeakedSystemMessage } from "./conversation/leakedSystemMessage";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
 import { noteWireFrame } from "./hiddenRebuild";
@@ -2025,6 +2026,7 @@ export class AcpmuxDirectClient {
   /// Chunks appended to each reply row (seq + text), so `turn_result.errorChunkSeqs` can hide
   /// echoed harness error chunks without dropping earlier legitimate reply text.
   private replyChunks = new Map<string, Array<{ seq: number; text: string }>>();
+  private rawReplyText = new Map<string, string>();
   private chunkSeqRow = new Map<number, string>();
   private suppressedErrorChunkSeqs = new Set<number>();
   private streamingActivity?: string;
@@ -3442,6 +3444,7 @@ export class AcpmuxDirectClient {
     this.lastNamedReply = undefined;
     this.replyChunkSeq.clear();
     this.replyChunks.clear();
+    this.rawReplyText.clear();
     this.chunkSeqRow.clear();
     this.suppressedErrorChunkSeqs.clear();
     this.streamingActivity = undefined;
@@ -8654,6 +8657,7 @@ export class AcpmuxDirectClient {
         this.replyChunkSeq.delete(rowId);
         for (const chunk of this.replyChunks.get(rowId) ?? []) this.chunkSeqRow.delete(chunk.seq);
         this.replyChunks.delete(rowId);
+        this.rawReplyText.delete(rowId);
         this.supersededRowIds.delete(rowId);
         this.runChangeRows.delete(rowId);
         this.compactionHeardAt.delete(rowId);
@@ -9811,6 +9815,7 @@ export class AcpmuxDirectClient {
     if (frozenBefore === undefined) {
       this.replyChunkSeq.clear();
       this.replyChunks.clear();
+      this.rawReplyText.clear();
       this.chunkSeqRow.clear();
       this.suppressedErrorChunkSeqs.clear();
     } else {
@@ -9818,8 +9823,13 @@ export class AcpmuxDirectClient {
       for (const [row, chunks] of this.replyChunks) {
         const kept = chunks.filter((chunk) => chunk.seq < frozenBefore);
         for (const chunk of chunks) if (chunk.seq >= frozenBefore) this.chunkSeqRow.delete(chunk.seq);
-        if (kept.length === 0) this.replyChunks.delete(row);
-        else if (kept.length !== chunks.length) this.replyChunks.set(row, kept);
+        if (kept.length === 0) {
+          this.replyChunks.delete(row);
+          this.rawReplyText.delete(row);
+        } else if (kept.length !== chunks.length) {
+          this.replyChunks.set(row, kept);
+          this.rawReplyText.set(row, kept.map((chunk) => chunk.text).join(""));
+        }
       }
       for (const seq of this.suppressedErrorChunkSeqs)
         if (seq >= frozenBefore) this.suppressedErrorChunkSeqs.delete(seq);
@@ -11888,6 +11898,8 @@ export class AcpmuxDirectClient {
       const messageTurnStartedAtMs = existing?.turnStartedAtMs ?? this.turnStartedAtMs;
       // Text after tool calls is a new segment; the next tool call opens a new fold.
       this.streamingActivity = undefined;
+      const rawText = `${this.rawReplyText.get(id) ?? existing?.text ?? ""}${text}`;
+      this.rawReplyText.set(id, rawText);
       this.rows.set(id, {
         id,
         version: (existing?.version ?? 0) + 1,
@@ -11895,7 +11907,7 @@ export class AcpmuxDirectClient {
         kind: "assistant",
         ...(messageTurnStartedAtMs !== undefined && { turnStartedAtMs: messageTurnStartedAtMs }),
         ...(existing?.modelCalls && { modelCalls: existing.modelCalls }),
-        text: `${existing?.text ?? ""}${text}`,
+        text: stripLeakedSystemMessage(rawText),
         ...((assistantPhase ?? existing?.assistantPhase) && {
           assistantPhase: assistantPhase ?? existing?.assistantPhase,
         }),
@@ -19597,6 +19609,9 @@ export class AcpmuxDirectClient {
       const page = this.rows.get(from);
       const kept = this.rows.get(into);
       if (held.has(from) || !held.has(into) || page?.kind !== "assistant" || kept?.kind !== "assistant") continue;
+      const joinedRaw = `${this.rawReplyText.get(from) ?? page.text ?? ""}${this.rawReplyText.get(into) ?? kept.text ?? ""}`;
+      this.rawReplyText.set(into, joinedRaw);
+      this.rawReplyText.delete(from);
       this.rows.set(into, {
         ...kept,
         version: kept.version + 1,
@@ -19604,7 +19619,7 @@ export class AcpmuxDirectClient {
         ...((page.turnStartedAtMs ?? kept.turnStartedAtMs) !== undefined && {
           turnStartedAtMs: page.turnStartedAtMs ?? kept.turnStartedAtMs,
         }),
-        text: `${page.text ?? ""}${kept.text ?? ""}`,
+        text: stripLeakedSystemMessage(joinedRaw),
       });
       this.rows.mergeChanges(from, into, this.rows.orderOf(from));
       this.rows.delete(from);
@@ -19647,6 +19662,7 @@ export class AcpmuxDirectClient {
         this.rows.delete(rowId);
         this.replyChunkSeq.delete(rowId);
         this.replyChunks.delete(rowId);
+        this.rawReplyText.delete(rowId);
         if (this.lastReplyRow === rowId) this.lastReplyRow = undefined;
         if (this.streamingAssistant === rowId) {
           this.streamingAssistant = undefined;
@@ -19663,12 +19679,14 @@ export class AcpmuxDirectClient {
         }
       } else {
         this.replyChunks.set(rowId, remaining);
+        const rawText = remaining.map((chunk) => chunk.text).join("");
+        this.rawReplyText.set(rowId, rawText);
         const existing = this.rows.get(rowId);
         if (existing?.kind === "assistant") {
           this.rows.set(rowId, {
             ...existing,
             version: existing.version + 1,
-            text: remaining.map((chunk) => chunk.text).join(""),
+            text: stripLeakedSystemMessage(rawText),
             streaming: false,
           });
         }

@@ -226,6 +226,7 @@ impl TranscriptTail {
                 let content = line
                     .get("content")
                     .and_then(Value::as_str)
+                    .map(strip_leaked_system_message)
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
 
@@ -385,8 +386,11 @@ pub fn replay(lines: &[Value], from: usize) -> Vec<Vec<Value>> {
                         "content": {"type": "text", "text": thinking}
                     }));
                 }
-                if let Some(content) =
-                    line.get("content").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+                if let Some(content) = line
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(strip_leaked_system_message)
+                    .filter(|s| !s.trim().is_empty())
                 {
                     updates.push(json!({
                         "sessionUpdate": "agent_message_chunk",
@@ -701,6 +705,107 @@ fn describe_tool_call(name: &str, args: Option<&Value>) -> Option<String> {
 
 fn basename(path: &str) -> Option<String> {
     std::path::Path::new(path).file_name().and_then(|n| n.to_str()).map(str::to_owned)
+}
+
+const SYSTEM_MESSAGE_PREAMBLE: &str = "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.";
+const SYSTEM_MESSAGE_PREAMBLE_ANCHOR: &str = "The following is a <SYSTEM_MESSAGE>";
+const SYSTEM_MESSAGE_PREAMBLE_SENTENCE: &str =
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+const SYSTEM_MESSAGE_OPEN_TAG: &str = "<SYSTEM_MESSAGE>";
+
+fn parse_fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && i < 3 && bytes[i] == b' ' {
+        i += 1;
+    }
+    let ch = *bytes.get(i)?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let mut j = i;
+    while j < bytes.len() && bytes[j] == ch {
+        j += 1;
+    }
+    let len = j - i;
+    (len >= 3).then(|| (ch, len, &line[j..]))
+}
+
+fn is_antigravity_message_header(line: &str) -> bool {
+    line.starts_with("[Message] ")
+        && (line.contains("sender=") || line.contains("timestamp=") || line.contains("content="))
+}
+
+/// Strips a hallucinated Antigravity `user\nThe following is a <SYSTEM_MESSAGE>...` continuation
+/// from a `PLANNER_RESPONSE` assistant text while preserving inline prose and fenced code blocks.
+pub(crate) fn strip_leaked_system_message(raw: &str) -> &str {
+    if !raw.contains(SYSTEM_MESSAGE_OPEN_TAG) {
+        return raw;
+    }
+    struct Line<'a> {
+        text: &'a str,
+        content_end: usize,
+        in_fence: bool,
+    }
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    let mut fence: Option<(u8, usize)> = None;
+    let mut start = 0;
+    let bytes = raw.as_bytes();
+    loop {
+        let nl = bytes[start..].iter().position(|&b| b == b'\n').map(|off| start + off);
+        let raw_end = nl.unwrap_or(raw.len());
+        let content_end =
+            if raw_end > start && bytes[raw_end - 1] == b'\r' { raw_end - 1 } else { raw_end };
+        let line = &raw[start..content_end];
+        let was_in_fence = fence.is_some();
+        let mut is_fence_line = false;
+        if let Some((ch, len, rest)) = parse_fence_marker(line) {
+            match fence {
+                None if ch == b'~' || !rest.contains('`') => {
+                    fence = Some((ch, len));
+                    is_fence_line = true;
+                }
+                Some((open_ch, open_len))
+                    if ch == open_ch && len >= open_len && rest.trim().is_empty() =>
+                {
+                    fence = None;
+                    is_fence_line = true;
+                }
+                _ => {}
+            }
+        }
+        lines.push(Line { text: line, content_end, in_fence: was_in_fence || is_fence_line });
+        match nl {
+            Some(pos) => start = pos + 1,
+            None => break,
+        }
+    }
+
+    for (i, entry) in lines.iter().enumerate() {
+        if entry.in_fence {
+            continue;
+        }
+        let line = entry.text;
+        let is_full_preamble = line.starts_with(SYSTEM_MESSAGE_PREAMBLE_SENTENCE);
+        let is_truncated_preamble = i + 1 == lines.len()
+            && line.starts_with(SYSTEM_MESSAGE_PREAMBLE_ANCHOR)
+            && SYSTEM_MESSAGE_PREAMBLE.starts_with(line);
+        let is_bare_envelope = line == SYSTEM_MESSAGE_OPEN_TAG
+            && lines
+                .get(i + 1)
+                .is_some_and(|next| !next.in_fence && is_antigravity_message_header(next.text));
+        if is_full_preamble || is_truncated_preamble || is_bare_envelope {
+            let mut cut_line = i;
+            if cut_line > 0 && !lines[cut_line - 1].in_fence && lines[cut_line - 1].text == "user" {
+                cut_line -= 1;
+            }
+            while cut_line > 0 && lines[cut_line - 1].text.trim().is_empty() {
+                cut_line -= 1;
+            }
+            return if cut_line == 0 { "" } else { &raw[..lines[cut_line - 1].content_end] };
+        }
+    }
+    raw
 }
 
 /// Extracts `sender=<id>` from an Antigravity inter-agent `[Message]` system envelope.
