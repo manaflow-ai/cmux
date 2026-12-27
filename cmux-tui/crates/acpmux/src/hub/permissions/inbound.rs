@@ -612,7 +612,7 @@ impl Hub {
                 super::taint::absorb(update, &mut m, at);
                 super::lineage::note_tool_call(session, update);
             }
-            "usage_update" => m.usage = Some(update.clone()),
+            "usage_update" => m.usage = Some(crate::store::CompactJson::from_value(update)),
             // History a load replays says nothing about what Claude Code holds now.
             super::native_messaging::HOLD_UPDATE if !replayed => {
                 self.note_peer_message_hold(session, update);
@@ -682,8 +682,10 @@ impl Hub {
                 }
                 // The account's plan usage limits, merged by window (`claude_stdio`).
                 if let Some(limits) = update.pointer("/_meta/acpmux/usageLimits") {
-                    let merged =
-                        crate::claude_stdio::merge_usage_limits(m.usage_limits.as_ref(), limits);
+                    let existing = m.usage_limits.as_ref().map(crate::store::CompactJson::to_value);
+                    let merged = crate::store::CompactJson::intern_meta_value(
+                        &crate::claude_stdio::merge_usage_limits(existing.as_ref(), limits),
+                    );
                     limits_changed |= m.usage_limits.as_ref() != Some(&merged);
                     m.usage_limits = Some(merged);
                 }
@@ -694,7 +696,8 @@ impl Hub {
                     .pointer("/_meta/codexAppServer/rateLimits")
                     .filter(|s| crate::codex_app_server::is_plan_snapshot(s))
                 {
-                    let limits = crate::codex_app_server::usage_limits(snapshot);
+                    let limits = crate::codex_app_server::usage_limits(snapshot)
+                        .map(|v| crate::store::CompactJson::intern_meta_value(&v));
                     limits_changed |= m.usage_limits != limits;
                     m.usage_limits = limits;
                 }
@@ -706,7 +709,8 @@ impl Hub {
             }
             _ => {}
         }
-        let limits = limits_changed.then(|| m.usage_limits.clone().unwrap_or(Value::Null));
+        let limits =
+            limits_changed.then(|| crate::store::CompactJson::opt(m.usage_limits.as_ref()));
         drop(m);
         // Goal state must survive a daemon restart even when the turn has not settled yet. So
         // must a title the harness gave: the chat shows it now, and before it waited for the

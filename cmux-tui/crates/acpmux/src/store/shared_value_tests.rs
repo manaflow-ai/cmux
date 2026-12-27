@@ -163,7 +163,7 @@ fn compact_json_round_trips_and_canonicalizes_across_serde_paths() {
     let wire = serde_json::to_string(&from_val).unwrap();
     assert_eq!(wire, from_val.as_str());
     let cloned = from_val.clone();
-    assert!(Arc::ptr_eq(&from_val.0, &cloned.0));
+    assert!(from_val.shares(&cloned));
 }
 
 #[test]
@@ -285,4 +285,140 @@ fn available_commands_use_interned_compact_json_without_evicting_shared_catalogs
         shared_before.shares(&shared_after),
         "COMPACT_CATALOGS must stay isolated from CATALOGS"
     );
+}
+
+#[test]
+fn session_meta_compact_json_fields_intern_isolate_and_round_trip() {
+    let usage =
+        json!({"used": 49_389, "size": 200_000, "_meta": {"acpmux": {"cacheExpiresAt": 99_000}}});
+    let usage_limits = json!({
+        "plan": "max",
+        "windows": [
+            {"id": "five_hour", "usedPercent": 42.5, "resetsAt": 1_735_300_000},
+            {"id": "seven_day", "usedPercent": 15.0, "resetsAt": 1_735_800_000}
+        ]
+    });
+    let permission_rules = json!({"autoApprove": ["read", "grep"], "default": "ask"});
+    let moved_to = json!({"host": "peer-a", "sessionId": "s-remote"});
+    let last_turn = json!({
+        "turnId": "turn-1",
+        "status": "failed",
+        "errorCode": "claude_cloud_token_rejected",
+        "endedAt": 123_456,
+        "turnCount": 7
+    });
+    let make_meta = |id: &str| {
+        json!({
+            "schema": super::super::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "claude",
+            "cwd": "/repo",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "usage": usage,
+            "usageLimits": usage_limits,
+            "permissionRules": permission_rules,
+            "movedTo": moved_to,
+            "lastTurn": last_turn,
+        })
+    };
+
+    let a: super::super::SessionMeta = serde_json::from_value(make_meta("cm-a")).unwrap();
+    let b: super::super::SessionMeta = serde_json::from_value(make_meta("cm-b")).unwrap();
+
+    // Shared metadata fields must deduplicate across sessions.
+    assert!(a.usage_limits.as_ref().unwrap().shares(b.usage_limits.as_ref().unwrap()));
+    assert!(a.permission_rules.as_ref().unwrap().shares(b.permission_rules.as_ref().unwrap()));
+    assert_eq!(a.usage.as_ref().unwrap().to_value(), usage);
+    assert_eq!(a.usage_limits.as_ref().unwrap().to_value(), usage_limits);
+    assert_eq!(a.permission_rules.as_ref().unwrap().to_value(), permission_rules);
+    assert_eq!(a.moved_to.as_ref().unwrap().to_value(), moved_to);
+    assert_eq!(a.last_turn.as_ref().unwrap().to_value(), last_turn);
+
+    // Pretty-printed legacy JSON canonicalizes and still shares interned fields.
+    let pretty_str = serde_json::to_string_pretty(&make_meta("cm-pretty")).unwrap();
+    let pretty: super::super::SessionMeta = serde_json::from_str(&pretty_str).unwrap();
+    assert!(pretty.usage_limits.as_ref().unwrap().shares(a.usage_limits.as_ref().unwrap()));
+    assert!(pretty.permission_rules.as_ref().unwrap().shares(a.permission_rules.as_ref().unwrap()));
+    assert_eq!(pretty.usage, a.usage);
+    assert_eq!(pretty.last_turn, a.last_turn);
+    assert_eq!(pretty.moved_to, a.moved_to);
+
+    // Inline whitespace outside strings (e.g. `{"status": "ok"}`) canonicalizes too.
+    let spaced_str = r#"{"schema":"acpmux.session.v1","id":"cm-s","name":"cm-s","harness":"claude","cwd":"/repo","status":"idle","createdAt":1,"updatedAt":1,"lastTurn":{"status": "ok", "endedAt": 9}}"#;
+    let spaced: super::super::SessionMeta = serde_json::from_str(spaced_str).unwrap();
+    assert_eq!(spaced.last_turn, Some(CompactJson::from(json!({"endedAt": 9, "status": "ok"}))));
+
+    // Explicit nulls deserialize to None and wire serialization preserves `"usage":null`.
+    let mut null_meta = make_meta("cm-null");
+    for k in ["usage", "usageLimits", "permissionRules", "movedTo", "lastTurn"] {
+        null_meta[k] = Value::Null;
+    }
+    let parsed_null: super::super::SessionMeta = serde_json::from_value(null_meta).unwrap();
+    assert!(parsed_null.usage.is_none());
+    assert!(parsed_null.usage_limits.is_none());
+    assert!(parsed_null.permission_rules.is_none());
+    assert!(parsed_null.moved_to.is_none());
+    assert!(parsed_null.last_turn.is_none());
+    let reencoded = serde_json::to_value(&parsed_null).unwrap();
+    assert!(reencoded.get("usage") == Some(&Value::Null));
+    assert!(reencoded.get("usageLimits").is_none());
+
+    // Flooding COMPACT_META past INTERN_SLOTS must never evict COMPACT_CATALOGS or CATALOGS.
+    let cmd_catalog = CompactJson::intern_value(&json!({"cmd": "keep-catalog-isolated"}));
+    let shared_catalog: SharedValue =
+        serde_json::from_value(json!([{"id": "keep-shared-isolated"}])).unwrap();
+    let _flood: Vec<CompactJson> = (0..(CompactJson::intern_slots() + 64))
+        .map(|i| CompactJson::intern_meta_value(&json!({"window": i})))
+        .collect();
+    assert!(
+        cmd_catalog.shares(&CompactJson::intern_value(&json!({"cmd": "keep-catalog-isolated"}))),
+        "COMPACT_META must stay isolated from COMPACT_CATALOGS"
+    );
+    assert!(
+        shared_catalog.shares(
+            &serde_json::from_value::<SharedValue>(json!([{"id": "keep-shared-isolated"}]))
+                .unwrap()
+        ),
+        "COMPACT_META must stay isolated from CATALOGS"
+    );
+}
+
+#[test]
+fn compact_json_scalar_field_readers_handle_types_escapes_and_edge_cases() {
+    let payload = CompactJson::from(json!({
+        "used": 42_000,
+        "size": 200_000,
+        "status": "failed",
+        "quoted": "hello \"world\" with spaces",
+        "neg": -5,
+        "nullField": null,
+        "nested": {"status": "completed", "used": 1}
+    }));
+    assert_eq!(payload.get_u64("used"), Some(42_000));
+    assert_eq!(payload.get_u64("size"), Some(200_000));
+    assert_eq!(payload.get_u64("neg"), None);
+    assert_eq!(payload.get_u64("status"), None);
+    assert_eq!(payload.get_u64("nullField"), None);
+    assert_eq!(payload.get_u64("missing"), None);
+
+    assert!(payload.get_str_eq("status", "failed"));
+    assert!(!payload.get_str_eq("status", "completed"));
+    assert!(payload.get_str_eq("quoted", "hello \"world\" with spaces"));
+    assert!(!payload.get_str_eq("used", "42000"));
+    assert!(!payload.get_str_eq("nullField", "null"));
+    assert!(!payload.get_str_eq("missing", ""));
+
+    assert_eq!(payload.get_str("status").as_deref(), Some("failed"));
+    assert_eq!(payload.get_str("quoted").as_deref(), Some("hello \"world\" with spaces"));
+    assert_eq!(payload.get_str("used"), None);
+    assert_eq!(payload.get_str("nullField"), None);
+    assert_eq!(payload.get_str("missing"), None);
+
+    let non_obj = CompactJson::from(json!([1, 2, 3]));
+    assert_eq!(non_obj.get_u64("used"), None);
+    assert!(!non_obj.get_str_eq("status", "failed"));
+    assert_eq!(non_obj.get_str("status"), None);
 }

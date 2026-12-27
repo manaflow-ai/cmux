@@ -641,7 +641,7 @@ impl Hub {
         // A stopped chat moves (its bundle is its whole history); one that moved away never
         // does again.
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(moved_error(&to));
+            return Err(moved_error(&to.to_value()));
         }
         // Taken before the freeze, so nothing is refused while the turn finishes: its
         // permission answers, steering and new prompts go in as usual.
@@ -677,7 +677,7 @@ impl Hub {
         };
         // The wait may have outlasted the chat's stay here (another move took it meanwhile).
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(moved_error(&to));
+            return Err(moved_error(&to.to_value()));
         }
         self.refuse_while_history_awaited(session)?;
         let transfer_id = uuid::Uuid::now_v7().to_string();
@@ -1119,7 +1119,7 @@ impl Hub {
         // Committed already (by the source's own watch, or a retried commit — including after an
         // acpmux restart, which restores `session.moving` as `MOVED_AWAY` rather than
         // `transfer_id`). Only the exact transfer that committed this chat answers idempotently.
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.read_meta(|m| m.moved_to.is_some()) {
             if session.moving().as_deref() == Some(transfer_id)
                 || self.committed_as(&session.id, transfer_id)
             {
@@ -1147,7 +1147,7 @@ impl Hub {
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             meta.composer_draft = None;
             meta.bookmarks.clear();
-            meta.moved_to = Some(if to.is_object() { to.clone() } else { json!({}) });
+            meta.moved_to = Some(if to.is_object() { (&to).into() } else { json!({}).into() });
         }
         self.forget_draft_attachments(session);
         // Saved now: a stopped chat is closed already, so `kill` below saves nothing, and the
@@ -1202,7 +1202,7 @@ impl Hub {
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
         Self::moving_as(session, transfer_id)?;
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.read_meta(|m| m.moved_to.is_some()) {
             return Err(transfer_error(
                 "closed",
                 "the move committed; the chat lives on the target",
