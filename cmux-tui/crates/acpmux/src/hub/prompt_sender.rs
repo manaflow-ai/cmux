@@ -10,6 +10,18 @@
 use crate::claude_stdio::prompt_suggestions::PERSON_TURN;
 use serde_json::{Map, Value, json};
 
+/// Carry the accepted ID across a Cloud bridge restart. A steer has its own
+/// identity and must never borrow the running prompt's.
+pub(super) fn identify_cloud_prompt(session: &super::Session, turn_id: &str, params: &mut Value) {
+    use crate::config::CLOUD_V2_PROFILE;
+    if session.read_meta(|m| {
+        m.harness == CLOUD_V2_PROFILE || m.family.as_deref() == Some(CLOUD_V2_PROFILE)
+    }) && let Some(turn) = session.turn().filter(|t| t.turn_id == turn_id)
+    {
+        super::merge_mux_meta(params, json!({"promptId": turn.prompt_id}));
+    }
+}
+
 /// [`add_sender`] for a steer's class and provenance.
 pub(super) fn add_steer_sender(
     params: &mut Value,
