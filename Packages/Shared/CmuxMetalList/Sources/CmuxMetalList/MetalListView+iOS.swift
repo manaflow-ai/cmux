@@ -381,7 +381,17 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
             idleTicks = 0
             return
         }
-        if surface.drawIfNeeded(layer: metalView.metalLayer, now: link.targetTimestamp) || moving {
+        let serialBefore = surface.frameSerial, deferredBefore = surface.framesDeferred
+        let drew = surface.drawIfNeeded(layer: metalView.metalLayer, now: link.targetTimestamp)
+        if engine.isDragging, let log = ListTimelineProbe.log {
+            log("MTICK t=\(link.timestamp) now=\(CACurrentMediaTime()) dt=\(String(format: "%.4f", dt)) "
+                + "scrolled=\(scrolled) off=\(String(format: "%.1f", engine.offset)) "
+                + "sv=\(String(format: "%.1f", scrollView.contentOffset.y)) "
+                + "drawn=\(String(format: "%.1f", engine.lastFrame.offset)) serial=\(surface.frameSerial) "
+                + "made=\(surface.frameSerial > serialBefore) deferred=\(surface.framesDeferred > deferredBefore) "
+                + "lost=\(surface.framesLost) due=\(drew)")
+        }
+        if drew || moving {
             idleTicks = 0
         } else {
             idleTicks += 1

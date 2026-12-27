@@ -87,10 +87,30 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     }
 
     /// A row held at the screen's bottom edge: the list scrolls under it (autoscroll), then the row drops there.
-    /// PROBE (scratch, not for merge): the autoscroll clip five times in each list, the app logging its timeline.
+    /// PROBE (scratch, not for merge): a group folded and unfolded twice in each list, so a second unfold shows what
+    /// the first one's wait was (the UIKit list's first unfold compiled SwiftUI's shaders, 300 to 677 ms, in f2 and f3).
+    @MainActor func testProbeFoldTwice() {
+        for list in Self.lists {
+            let app = launch(list, env: ["CMUX_PROBE_TIMELINE": "1"])
+            defer { app.terminate() }
+            let web = row(app, "ws-web")
+            XCTAssertTrue(web.waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
+            pause(1.5)
+            for rep in 0..<2 {
+                mark("collapse\(rep)", list, "fold")
+                element(app, Self.ship).tap()
+                pause(1.5)
+                mark("collapse\(rep)", list, "unfold")
+                element(app, Self.ship).tap()
+                pause(1.5)
+            }
+        }
+    }
+
+    /// PROBE (scratch, not for merge): the autoscroll clip ten times in each list, the app logging its timeline.
     @MainActor func testProbeAutoscrollRepeats() throws {
         var landed: [String: String] = [:]
-        for rep in 0..<5 {
+        for rep in 0..<10 {
             for list in Self.lists {
                 let app = launch(list, env: ["CMUX_LIST_BENCH": "open", "CMUX_LIST_BENCH_FIXTURES": "n50",
                                              "CMUX_LIST_BENCH_STILL": "top", "CMUX_LIST_BENCH_RENDERER": list, "CMUX_PROBE_TIMELINE": "1"])

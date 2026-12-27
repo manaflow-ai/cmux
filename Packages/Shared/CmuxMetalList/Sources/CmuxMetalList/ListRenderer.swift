@@ -190,8 +190,9 @@ final class ListRenderer {
         #if targetEnvironment(simulator)
         let recordsPresent = active
         #endif
+        let committedAt = CACurrentMediaTime()
         commands.addCompletedHandler { buffer in
-            ListTimelineProbe.log?("METAL-GPU serial=\(serial) end=\(buffer.gpuEndTime) now=\(CACurrentMediaTime())")
+            ListTimelineProbe.log?("METAL-GPU serial=\(serial) committed=\(committedAt) start=\(buffer.gpuStartTime) end=\(buffer.gpuEndTime) now=\(CACurrentMediaTime())")
             stats.recordGPU((buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
             presents.gpu(ms: (buffer.gpuEndTime - buffer.gpuStartTime) * 1000)
             #if targetEnvironment(simulator)
