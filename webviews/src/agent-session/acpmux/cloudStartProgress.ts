@@ -361,24 +361,13 @@ function stepTimes(current: CloudStartProgress, next: CloudStartProgress, now: n
 }
 
 /// What shows a start moves: step, each step's state and phase, the clone's counts. Not times, words or repeats.
+const markField = (v: string | number | boolean | undefined): string =>
+  v === undefined ? "-" : typeof v === "string" ? `s${v.length}:${v}` : String(v);
+
 function cloudStartMark(start: CloudStartProgress): string {
-  const clone = start.clone;
-  const setup = start.setup;
-  return JSON.stringify([
-    start.step,
-    start.initialized,
-    Boolean(start.signingIn),
-    start.machineFinishedAt,
-    start.harnessStartedAt,
-    clone?.state,
-    clone?.phase,
-    clone?.progress?.filesDone,
-    clone?.progress?.receivedBytes,
-    clone?.progress?.objects,
-    setup?.state,
-    setup?.status,
-    setup?.logTail?.length,
-  ]);
+  const { clone, setup } = start;
+  const p = clone?.progress;
+  return `${markField(start.step)}|${start.initialized ? 1 : 0}|${start.signingIn ? 1 : 0}|${markField(start.machineFinishedAt)}|${markField(start.harnessStartedAt)}|${markField(clone?.state)}|${markField(clone?.phase)}|${markField(p?.filesDone)}|${markField(p?.receivedBytes)}|${markField(p?.objects)}|${markField(setup?.state)}|${markField(setup?.status)}|${markField(setup?.logTail?.length)}`;
 }
 
 function pushedFields(current: CloudStartProgress | undefined, push: unknown): CloudStartProgress | undefined {
