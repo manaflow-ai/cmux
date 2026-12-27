@@ -3,6 +3,8 @@
 // inside cmux, plus clean per-agent commands with copy confirmation for running agents outside cmux.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
 import { useCardMemory, useStore } from "../context";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
@@ -43,17 +45,17 @@ export function AgentToolsCard() {
   // Re-check when returning from an external terminal after running a manual command.
   useEffect(() => {
     const onReturn = () => {
-      if (document.visibilityState === "visible" && read.current) {
+      if (!isPageHidden(document) && read.current) {
         void store.runAgentTools({ action: "refresh" }).then((next) => {
           if (next) setState(next);
         });
       }
     };
     window.addEventListener("focus", onReturn);
-    document.addEventListener("visibilitychange", onReturn);
+    const stopVisibility = subscribePageVisibilityWake(onReturn);
     return () => {
       window.removeEventListener("focus", onReturn);
-      document.removeEventListener("visibilitychange", onReturn);
+      stopVisibility();
       if (copyTimer.current) clearTimeout(copyTimer.current);
     };
   }, [store]);
