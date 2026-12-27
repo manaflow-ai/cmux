@@ -77,6 +77,13 @@ public struct SSHHost: Hashable, Sendable {
         return session == RemoteSessionName.defaultName ? destination.displayName : "\(destination.displayName)/\(session)"
     }
 
+    /// Whether it attaches to the session of a cmux app on that machine (`cmux-app`, or `cmux-app-<tag>` of a
+    /// tagged build), which this app then treats as another of the person's Macs (``MachineUse``).
+    public var attachesToAnApp: Bool { session == Self.appSession || session.hasPrefix(Self.appSession + "-") }
+
+    /// The session name every cmux app starts with (`DaemonLauncher.sessionName(tag:)`).
+    private static let appSession = "cmux-app"
+
     /// The registry `transport` object.
     public var transportFields: [String: String] {
         var fields = ["kind": Self.transportKind, "destination": destination.description, "session": session,

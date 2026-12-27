@@ -46,7 +46,7 @@ enum ActionRouting {
         case .window:
             return windowMachine(target.id)
         case .workspace:
-            return daemons.first { $0.store.workspace(id: target.id) != nil }
+            return daemons.first { $0.store.workspace(id: target.id) != nil && ($0.isLocal || $0.store.isConnected) } ?? daemons.first { $0.store.workspace(id: target.id) != nil } // one Mac may be here twice
         case .workspaceGroup:
             return daemons.first { $0.store.group(WorkspaceGroupID(rawValue: target.id)) != nil }
         case .pane:

@@ -28,7 +28,7 @@ enum DaemonClosedHistory {
     /// The machines a reopen picks from in a window that shows `workspace`: with it, the other Mac that holds it.
     static func reopenMachines(_ machines: MachineRegistry, shown workspace: String?) -> [DaemonService] {
         let shown = workspace.flatMap(machines.daemon(forWorkspace:))
-        return machines.daemons + (shown.map { MachineUse.act.reaches(machineID: $0.machineID) ? [] : [$0] } ?? [])
+        return machines.daemons + (shown.map { $0.takesAutomaticChanges ? [] : [$0] } ?? [])
     }
 
     static func historyID(_ id: String) -> String { ClosedHistoryRules.historyID(id) }

@@ -4,9 +4,11 @@ import CmuxNextBridge
 import CmuxNextBrowserTabs
 @testable import CmuxNextDaemon
 @testable import CmuxNextDaemonService
+import CmuxNextHibernation
 @testable import CmuxNextLayout
 import CmuxNextRemote
 import CmuxNextServer
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -97,7 +99,7 @@ struct MachineUseTests {
     }
 
     /// Three panes side by side; the last one's shell ends on the machine that runs it.
-    private static func columns(_ count: UInt64) -> DaemonTree {
+    static func columns(_ count: UInt64) -> DaemonTree {
         let panes = (1...count).map { PaneSnapshot(id: .init(rawValue: $0), tabs: [TabSnapshot(surface: .init(rawValue: $0), title: "shell")]) }
         let last: LayoutNode = count == 2 ? .leaf(2) : .split(id: 2, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(2), b: .leaf(3))
         let layout: LayoutNode = .split(id: 1, resourceID: nil, direction: .right, ratio: 0.3, a: .leaf(1), b: last)
@@ -105,7 +107,7 @@ struct MachineUseTests {
     }
 
     /// The automatic size intents a pane's end makes here, and how many of them went to `daemon`.
-    private func sizesAfterAPaneEnds(on daemon: DaemonService, in services: AppServices) async throws -> (made: Int, sent: Int) {
+    static func sizesAfterAPaneEnds(on daemon: DaemonService, in services: AppServices) async throws -> (made: Int, sent: Int) {
         daemon.store.apply(snapshot: Self.columns(3))
         let workspace = try #require(daemon.store.workspaces.first)
         let state = WindowState(record: try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8)))
@@ -136,10 +138,40 @@ struct MachineUseTests {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let mac = DaemonService(machineID: Self.joinedID), box = DaemonService(machineID: "ssh-1")
-        let there = try await sizesAfterAPaneEnds(on: mac, in: services)
+        let there = try await Self.sizesAfterAPaneEnds(on: mac, in: services)
         #expect(there.made > 0 && there.sent == 0, "made \(there.made), sent \(there.sent) to the other Mac")
-        let other = try await sizesAfterAPaneEnds(on: box, in: services)
+        let other = try await Self.sizesAfterAPaneEnds(on: box, in: services)
         #expect(other.made > 0 && other.sent == other.made, "an SSH machine's panes are still sized from here")
+    }
+
+    /// The app's own host and timer: a pass sends Keep Awake again for a daemon that missed it, and on the other Mac the
+    /// person may have turned it off. No daemon here answers, so each pass finds the flag still off.
+    @Test func aPassSendsNoKeepAwakeToAnotherMacAndThePersonsSwitchSendsOne() throws {
+        _ = NSApplication.shared
+        let h = Harness(); defer { h.stop() }
+        let mac = try open(h), app = try SSHAppMachineTests.machine("cmux-app"), own = try SSHAppMachineTests.machine("main")
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.machines.add(mac)
+        services.machines.add(app)
+        services.machines.add(own)
+        defer {
+            for ssh in [app, own] { _ = services.machines.removeSSH(ssh.machineID); ssh.close() }
+            _ = services.machines.removeServer(mac.machineID)
+        }
+        let defaults = try #require(UserDefaults(testSuiteName: "MachineUseTests.\(UUID().uuidString)"))
+        let hibernation = WorkspaceHibernation(host: services, keepAwake: WorkspaceKeepAwakeStore(defaults: defaults), deadline: WorkspaceHibernationTests.Deadline())
+        for (daemon, another) in [(mac.daemon, true), (app.daemon, true), (own.daemon, false)] {
+            daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.workspaceKeepAwake.rawValue], generation: "g"))
+            fill(daemon, ["w-\(daemon.machineID)"])
+            let id = try #require(daemon.store.workspaces.first?.id)
+            var writes = 0
+            daemon.workTracker = { _ in writes += 1 }
+            hibernation.toggleKeepAwake(id)
+            #expect(writes == 1, "the person's switch reaches \(daemon.machineID) once")
+            hibernation.pass()
+            hibernation.pass()
+            #expect(writes == (another ? 1 : 3), "two passes sent \(writes - 1) to \(daemon.machineID)")
+        }
     }
 
     /// A look reads nothing there and starts nothing there; a click is the person's.
@@ -167,7 +199,6 @@ struct MachineUseTests {
         "ActionRouting.swift": "find 1",
         "AgentPaneGitReads.swift": "find 1",
         "AgentTabs+Wiring.swift": "find 1",
-        "AppActions+Workspaces.swift": "find 1",
         "AppServices+BrowserTabMachines.swift": "find 1",
         "AppServices+Incognito.swift": "find 2",
         "AppServices+NotificationSoundHost.swift": "find 1",
@@ -184,7 +215,6 @@ struct MachineUseTests {
         "Handlers/NotificationSettingsHandlers.swift": "find 1",
         "Handlers/PaneHandlers+Verbs.swift": "find 1",
         "Handlers/TabHandlers.swift": "find 2",
-        "Handlers/WorkspaceSelectionClose.swift": "find 1",
         "Handlers/WorkspaceStructureHandlers.swift": "find 1",
         "Home/HomeLinkPreviewProvider.swift": "find 3",
         "MacScreen/MacScreenPageService.swift": "find 1",

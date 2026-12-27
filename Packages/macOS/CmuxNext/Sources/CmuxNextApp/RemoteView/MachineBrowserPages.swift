@@ -153,7 +153,7 @@ struct MachineBrowserPages {
 
 /// Another of the person's Macs' browser tabs: they load here on a click, and nothing goes back into that Mac's tab.
 extension BrowserTabService {
-    func writesBack(_ tab: TabModel) -> Bool { MachineUse.act.reaches(machineID: daemonForTab(tab).machineID) }
+    func writesBack(_ tab: TabModel) -> Bool { daemonForTab(tab).takesAutomaticChanges }
 
     /// The address that waits for the person's click (``askedFor(_:)``); nil for every other tab.
     func waitingURL(_ tab: TabModel) -> URL? {

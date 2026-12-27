@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -67,7 +68,7 @@ final class MachineRegistry {
     var allWorkspaces: [(WorkspaceModel, DaemonService)] { allWorkspaces(for: .act) }
 
     func daemons(for use: MachineUse) -> [DaemonService] { [local] + remoteDaemons(for: use) }
-    func remoteDaemons(for use: MachineUse) -> [DaemonService] { ssh.map(\.daemon) + servers(for: use).map(\.daemon) }
+    func remoteDaemons(for use: MachineUse) -> [DaemonService] { ssh.map(\.daemon).filter { use.reachesJoinedMac || !$0.isAnotherMac } + servers(for: use).map(\.daemon) }
     func servers(for use: MachineUse) -> [ServerMachineSession] { serverList.filter { use.reaches(machineID: $0.machineID) } }
     /// Every workspace, local first; another machine's private ones stay that machine's.
     func allWorkspaces(for use: MachineUse) -> [(WorkspaceModel, DaemonService)] {
@@ -78,9 +79,10 @@ final class MachineRegistry {
         ssh[key: machineID]
     }
 
-    func server(_ machineID: String) -> ServerMachineSession? {
-        serverList[key: machineID]
-    }
+    func server(_ machineID: String) -> ServerMachineSession? { serverList[key: machineID] }
+
+    /// Another Mac's own sidebar arrangement, nil for a machine this app arranges.
+    func arrangement(_ machineID: String) -> SidebarDocMirror? { sshSession(machineID)?.arrangement ?? server(machineID)?.arrangement }
 
     /// The machine's daemon even while its feature is turned off (its
     /// endpoint refuses); for routing that must not fall back to this Mac.
@@ -162,6 +164,7 @@ final class MachineRegistry {
         return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
     }
 
+    func workspaceOwner(byPerson: Bool) -> (String) -> (WorkspaceModel, DaemonService)? { { id in self.workspace(id: id).flatMap { byPerson || $0.1.takesAutomaticChanges ? $0 : nil } } } // for a write: none on another Mac unless the person asked
     /// ``workspace(id:)`` for an observer of one workspace: a listed one comes from the indexes (no store's list is read).
     func workspace(observingID id: String) -> (WorkspaceModel, DaemonService)? {
         (local.store.workspace(indexedID: id) != nil ? local : firstRemote { $0.store.workspace(indexedID: id) != nil }).flatMap { d in d.store.workspace(indexedID: id).map { ($0, d) } } ?? workspace(id: id)
@@ -173,9 +176,9 @@ final class MachineRegistry {
     /// The daemon holding `tab` by its indexed store identity; an unindexed or removed tab takes the identity fallback.
     func daemon(forTab tab: TabModel) -> DaemonService { tab.storeOwnerID.flatMap { owner in ObjectIdentifier(local.store) == owner ? local : firstRemote { ObjectIdentifier($0.store) == owner } } ?? (local.store.tab(surface: tab.surface) === tab ? local : firstRemote { $0.store.tab(surface: tab.surface) === tab } ?? local) }
 
-    /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts; it builds no array.
+    /// The first remote daemon, in `remoteDaemons` order, that `holds` accepts, a connected one first: one Mac may be here by ssh and by the account, with the same workspaces. It builds no array.
     func firstRemote(where holds: (DaemonService) -> Bool) -> DaemonService? {
-        ssh.lazy.map(\.daemon).first(where: holds) ?? serverList.lazy.map(\.daemon).first(where: holds)
+        ssh.lazy.map(\.daemon).first { holds($0) && $0.store.isConnected } ?? serverList.lazy.map(\.daemon).first { holds($0) && $0.store.isConnected } ?? ssh.lazy.map(\.daemon).first(where: holds) ?? serverList.lazy.map(\.daemon).first(where: holds)
     }
 
     /// The daemon of agent tab `tab`, whose record names a host other than this Mac (its chat
@@ -227,14 +230,7 @@ final class MachineRegistry {
 
 extension DaemonService {
     /// Whether this app may change something there that nobody asked for now (``MachineUse/act``).
-    var takesAutomaticChanges: Bool { MachineUse.act.reaches(machineID: machineID) }
-}
-
-/// An agent tab whose record names a machine other than the daemon whose tree lists it: its chat
-/// is not run, read or shown through that daemon (``MachineRegistry/agentDaemon(forTab:)``).
-nonisolated struct MachineRoutingRefusal: Error, Equatable {
-    /// The tab record's host.
-    let host: String
-    /// The machine whose tree lists the tab.
-    let machineID: String
+    var takesAutomaticChanges: Bool { !isAnotherMac }
+    /// Whether it is another of the person's Macs: joined to the account, or an SSH machine whose session its cmux app owns.
+    var isAnotherMac: Bool { servesAnotherApp || ServerReach.isJoinedMac(machineID: machineID) }
 }

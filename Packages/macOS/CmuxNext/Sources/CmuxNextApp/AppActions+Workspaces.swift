@@ -238,9 +238,8 @@ extension AppActions {
            case let ids = sidebar.closeTargets(for: SidebarWorkspaceID(workspace.id)), ids.count > 1 { sidebar.send(.close(ids)); return .done }
         // The workspace's own machine, for the question and the close alike. `offline`: a person's close on a machine that is
         // not connected (a paused Cloud VM): its row leaves as any other, and the close waits for the machine outside the
-        // window's lane (later creates and closes never wait for it) until it connects or leaves the app (the row then lists
-        // again); a row that cannot hide says why. CLI and socket closes still fail at once.
-        let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon, offline = !daemon.isLive && invocation.origin == .user
+        // window's lane (later creates and closes never wait for it) until it connects or leaves the app (the row then lists again; at once for another of the person's Macs, which may hold other work there by then); a row that cannot hide says why. CLI and socket closes still fail at once.
+        let daemon = invocation.targetMachineID.flatMap(services.machines.daemon(machine:)) ?? services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon, offline = !daemon.isLive && invocation.origin == .user
         let id = workspace.id, owner = services.windows.actingWindow(for: id) // the window the person closes it in
         let controller = owner.flatMap(services.windows.controller(for:)), shownAtPress = controller?.state.workspaceID == id
         // The unpinned group this close may empty (cx-rcby), read before the workspace leaves; `deleteIfEmpty` rechecks.
@@ -279,7 +278,7 @@ extension AppActions {
                 let terminals = WorkspaceClose.closing(workspace, on: daemon)
                 if !offline || hidden { undo?.offer() } // toasts v2: the close goes ahead, so its Undo shows
                 let close: @MainActor () async -> ActionWorkFailure? = {
-                    let failure = await daemon.failureOnceConnected("close-workspace", waits: offline, while: { services.machines.daemons(for: .find).contains { $0 === daemon } }) { connection in
+                    let failure = await daemon.failureOnceConnected("close-workspace", waits: offline, while: { services.machines.daemons.contains { $0 === daemon } }) { connection in
                         try await ClosingWorkspaces.shared.refusal()
                         try await WorkspaceClose.close(key, terminals: terminals, on: connection, awaitingReplyOn: daemon)
                     }
