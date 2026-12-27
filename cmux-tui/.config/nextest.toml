@@ -282,7 +282,7 @@ success-output = "final"
 # first-loss-byte rows of the forced-IDR and acknowledged-LTR profiles; a step shows them only when
 # a passing test's output is kept.
 [[profile.ci.overrides]]
-filter = 'binary_id(cmux-encode::encode) & test(videotoolbox_loss_recovery_bench_idr_vs_ltr)'
+filter = 'binary_id(cmux-encode::it) & test(videotoolbox_loss_recovery_bench_idr_vs_ltr)'
 success-output = "final"
 
 # The live automation journey (tests/automation_live_journey.rs) runs a real runner on the real
