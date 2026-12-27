@@ -1,6 +1,6 @@
 public import Foundation
 import CmuxNextBrowserCore
-import CmuxNextDaemon
+import CmuxNextCompat
 
 /// Which live browser tab of a pane a page-requested tab reuses instead of opening a duplicate
 /// (#17444): the first, in strip order, that shows the same page (``samePage(_:_:)``) in the
@@ -36,7 +36,7 @@ public nonisolated struct BrowserTabMatch: Equatable, Sendable {
     /// The first of `candidates` (a pane's live browser tabs in strip order) that shows this page.
     public func first(in candidates: some Sequence<Candidate>) -> Candidate? {
         candidates.first { tab in
-            tab.profile == profile && (tab.engine ?? CmuxNextDaemon.BrowserEngine.webkit.rawValue) == engine
+            tab.profile == profile && (tab.engine ?? DaemonBrowserEngine.webkit.rawValue) == engine
                 && tab.shown.map { Self.samePage($0, url) } == true
         }
     }

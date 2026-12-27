@@ -111,7 +111,9 @@
         "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
-      "packages": []
+      "packages": [
+        "CmuxTheme"
+      ]
     },
     "CmuxNextActionsTests": {
       "kind": "test",
@@ -192,7 +194,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentIntegrations",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDaemon",
+        "CmuxNextProcessEnvironment",
         "CmuxNextSettings"
       ],
       "packages": []
@@ -734,7 +736,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextActions",
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
@@ -954,9 +955,7 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextBrowserCore",
-        "CmuxNextCompat",
-        "CmuxNextDaemon",
-        "CmuxNextSettings"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -1391,6 +1390,7 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextCompat",
+        "CmuxNextProcessEnvironment",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -2116,9 +2116,9 @@
         "CmuxNextActions",
         "CmuxNextBrowserImport",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextImportSuggestions",
+        "CmuxNextProcessEnvironment",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -2259,7 +2259,6 @@
         "CCmuxAppFFI",
         "CmuxNextActions",
         "CmuxNextAgentActivity",
-        "CmuxNextBrowserCore",
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextComputerUse",
@@ -2425,7 +2424,7 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextAgentIntegrations",
-        "CmuxNextBrowser",
+        "CmuxNextBrowserCore",
         "CmuxNextBrowserImport",
         "CmuxNextCompat",
         "CmuxNextDaemon",
@@ -2486,8 +2485,8 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextPagesTestSupport",
       "targets": [
+        "CmuxNextCompat",
         "CmuxNextPages",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -2873,7 +2872,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextPages",
-        "CmuxNextPalette",
         "CmuxNextRemote",
         "CmuxNextSettings",
         "CmuxNextWakeups"

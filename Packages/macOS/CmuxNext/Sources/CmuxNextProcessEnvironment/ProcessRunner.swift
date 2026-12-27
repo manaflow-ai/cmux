@@ -3,12 +3,6 @@ import CmuxNextCompat
 import Darwin
 import Dispatch
 
-public struct ProcessResult: Sendable {
-    public var status: Int32
-    public var stdout: Data
-    public var stderr: Data
-}
-
 /// Runs a child process off the main actor (`@concurrent`: a main-actor caller's
 /// launch, stdin and waits never run on the main thread) with a deadline on an injected
 /// clock. Output goes through pipes drained on their own threads (``PipeOutput``): a chatty child cannot fill a
@@ -22,7 +16,7 @@ public struct ProcessResult: Sendable {
 /// timeout shorter than the work. `timeout` stays the hard cap when supplied; nil selects an
 /// idle-only deadline when `progressIdle` is set. With neither, wait for the child's exit or
 /// caller cancellation, including while a live child is starved of CPU.
-public struct ProcessRunner {
+public struct ChildProcessRunner {
     public init() {}
     @concurrent public static func run(
         executable: URL,
@@ -46,7 +40,7 @@ public struct ProcessRunner {
         stdoutLine: (@Sendable (String) -> Void)? = nil,
         clock: any Clock<Duration>
     ) async throws -> ProcessResult {
-        if let outputTailBytes, outputTailBytes <= 0 { throw DaemonError.launchFailed("output tail must be positive") }
+        if let outputTailBytes, outputTailBytes <= 0 { throw ProcessRunnerError.launchFailed("output tail must be positive") }
         // A caller cancelled before the child starts gets no child (its `onCancel` runs at once,
         // before anything launched).
         try Task.checkCancellation()
@@ -95,7 +89,7 @@ public struct ProcessRunner {
             try await withThrowingTaskGroup(of: Int32?.self) { group in
                 group.addTask {
                     await withCheckedContinuation { (continuation: CheckedContinuation<Int32?, Never>) in
-                        box.process.terminationHandler = { process in
+                        box.setTerminationHandler { process in
                             stdoutPipe.exited()
                             stderrPipe.exited()
                             continuation.resume(returning: process.terminationStatus)
@@ -103,7 +97,7 @@ public struct ProcessRunner {
                         do {
                             // Launch and cancel exclude each other: a cancel that lands first means no child.
                             guard try box.launch() else {
-                                box.process.terminationHandler = nil
+                                box.setTerminationHandler(nil)
                                 continuation.resume(returning: nil)
                                 return
                             }
@@ -119,7 +113,7 @@ public struct ProcessRunner {
                             }
                             if Task.isCancelled { box.kill() }
                         } catch {
-                            box.process.terminationHandler = nil
+                            box.setTerminationHandler(nil)
                             continuation.resume(returning: nil)
                         }
                     }
@@ -135,13 +129,13 @@ public struct ProcessRunner {
                 guard let first = try await group.next() else { return Int32.min }
                 guard let status = first else {
                     try Task.checkCancellation()
-                    throw DaemonError.launchFailed("could not start \(executable.path)")
+                    throw ProcessRunnerError.launchFailed("could not start \(executable.path)")
                 }
                 if status == Int32.min {
                     // Interactive shells ignore SIGTERM, so kill outright; the
                     // waiter task resumes once the child is reaped.
                     box.kill()
-                    throw DaemonError.timedOut("\(executable.lastPathComponent) \(arguments.joined(separator: " "))")
+                    throw ProcessRunnerError.timedOut("\(executable.lastPathComponent) \(arguments.joined(separator: " "))")
                 }
                 return status
             }
@@ -154,10 +148,10 @@ public struct ProcessRunner {
 
     /// The production watchdog, shared with deterministic clock/progress regressions. Returning
     /// means the caller must stop/reap its child; cancellation removes the pending clock sleep.
-    static func waitForDeadline(timeout: Duration?, progressIdle: Duration?, clock: any Clock<Duration>,
+    package static func waitForDeadline(timeout: Duration?, progressIdle: Duration?, clock: any Clock<Duration>,
                                 progress: (@Sendable () -> Int)?) async throws {
         guard let progressIdle, let progress else {
-            guard let timeout else { throw DaemonError.launchFailed("process requires an elapsed or idle deadline") }
+            guard let timeout else { throw ProcessRunnerError.launchFailed("process requires an elapsed or idle deadline") }
             // wakeup-allow: one-shot deadline, cancelled when the child exits or its caller cancels.
             try await clock.sleep(for: timeout)
             return
@@ -177,47 +171,61 @@ public struct ProcessRunner {
 
 }
 
-/// `Process` is not Sendable; it is only touched from the group tasks above.
-final class ProcessBox: @unchecked Sendable {
-    let process: Process
+/// `Process` is not Sendable; all accesses are synchronized through `Mutex`.
+package final class ProcessBox: Sendable {
+    private struct State {
+        let process: Process
+        var cancelled = false
+    }
+
+    private let state: Mutex<State>
     /// Sends a signal (tests record it instead).
     private let signal: @Sendable (pid_t, Int32) -> Void
 
-    init(_ process: Process, signal: @escaping @Sendable (pid_t, Int32) -> Void = { _ = Darwin.kill($0, $1) }) {
-        self.process = process
+    package init(_ process: sending Process, signal: @escaping @Sendable (pid_t, Int32) -> Void = { _ = Darwin.kill($0, $1) }) {
+        self.state = Mutex(State(process: process))
         self.signal = signal
     }
 
-    /// Set under the lock by `cancel()`; `launch()` reads it under the same lock.
-    private let cancelled = Mutex<Bool>(false)
+    func setTerminationHandler(_ handler: (@Sendable (Process) -> Void)?) {
+        state.withLock { $0.process.terminationHandler = handler }
+    }
 
     /// Starts the child unless `cancel()` already ran; false when it did (the child never starts).
-    func launch() throws -> Bool {
-        try cancelled.withLock { cancelled in
-            if cancelled { return false }
-            OpenDescriptors.noteBudgetSoon(launching: process)  // every child launch: a leak shows in the log as it passes the bound
-            try process.run()
+    package func launch() throws -> Bool {
+        try state.withLock { state in
+            if state.cancelled { return false }
+            OpenDescriptors.noteBudgetSoon(launching: state.process)  // every child launch: a leak shows in the log as it passes the bound
+            try state.process.run()
             return true
         }
     }
 
     /// A cancelled caller: no child starts after this, and one that already started is killed.
-    func cancel() {
-        cancelled.withLock { cancelled in
-            cancelled = true
-            kill()
+    package func cancel() {
+        let pid: pid_t? = state.withLock { state in
+            state.cancelled = true
+            return Self.runningPID(of: state.process)
         }
+        if let pid { signal(pid, SIGKILL) }
     }
 
     /// SIGKILL to this child only, and only while it runs: never before launch
     /// (`processIdentifier` of a process that has not launched raises, and a pid of 0
     /// would be our own process group) and never after exit (the pid may belong to
     /// another process by then).
-    func kill() {
-        guard process.isRunning else { return }
+    package func kill() {
+        let pid: pid_t? = state.withLock { Self.runningPID(of: $0.process) }
+        if let pid { signal(pid, SIGKILL) }
+    }
+
+    package var isRunning: Bool { state.withLock { $0.process.isRunning } }
+    package var processIdentifier: pid_t { state.withLock { $0.process.processIdentifier } }
+
+    private static func runningPID(of process: Process) -> pid_t? {
+        guard process.isRunning else { return nil }
         let pid = process.processIdentifier
-        guard pid > 0 else { return }
-        signal(pid, SIGKILL)
+        return pid > 0 ? pid : nil
     }
 }
 

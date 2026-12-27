@@ -1,3 +1,4 @@
+import { getMediaQuery, prefersReducedMotion, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
 import { useLayoutEffect, useRef, useState } from "react";
 import { StreamReveal, wordEdge } from "../streamReveal";
 import { pageAway } from "../../shared/pageReveal";
@@ -25,8 +26,7 @@ export const revealFrames = {
 /// long, and a held last word shows too. When frames come they do the work, and the timer finds none.
 export const REVEAL_BACKSTOP_MS = 250;
 
-const reducedMotion = () =>
-  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const reducedMotion = () => typeof window !== "undefined" && prefersReducedMotion(window);
 
 /// Text revealed `count` characters at a time; each step fades in for FRESH_FADE_STEPS of the
 /// host's `--agent-motion-in` from `born`.
@@ -269,7 +269,7 @@ export function useStreamReveal(
   // Turned on, the whole reply shows now and no step is left fading; later text shows as it arrives
   // with no fade. Turned off, later text fades in again.
   useLayoutEffect(() => {
-    const query = typeof window === "undefined" ? undefined : window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const query = typeof window === "undefined" ? undefined : getMediaQuery(REDUCED_MOTION_QUERY, window);
     if (!query) return;
     const changed = () => {
       const on = query.matches;

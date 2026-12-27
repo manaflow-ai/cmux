@@ -81,7 +81,7 @@ export function skip(id: string, version: string): boolean {
     if (globalThis.localStorage) {
       const next = Object.freeze({ ...skipped(), [id]: version });
       const raw = JSON.stringify(next);
-      globalThis.localStorage.setItem(SKIPPED, raw);
+      if (globalThis.localStorage.getItem(SKIPPED) !== raw) globalThis.localStorage.setItem(SKIPPED, raw);
       cachedSkipped = { raw, parsed: next };
       stored = true;
     }

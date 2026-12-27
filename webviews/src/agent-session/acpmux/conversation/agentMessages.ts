@@ -205,14 +205,13 @@ const FEEDS = new Set(["echo", "printf", "cat"]);
 /// also builds, pushes or tests (`git push && tell-coordinator "pushed"`) stays a command row,
 /// so its output stays reachable.
 export function commandMessage(command: string): AgentMessage | undefined {
-  // Read for every shell row on every reshape of the running turn: the same command line is split
-  // and tokenized once. A copy goes out, so no caller shares the kept one.
   let kept = commandMessages.get(command);
-  if (kept === undefined) {
-    if (commandMessages.size >= 2000) commandMessages.clear();
+  if (kept !== undefined) commandMessages.delete(command);
+  else {
+    if (commandMessages.size >= 2000) commandMessages.delete(commandMessages.keys().next().value!);
     kept = readCommandMessage(command) ?? null;
-    commandMessages.set(command, kept);
   }
+  commandMessages.set(command, kept);
   return kept ? { ...kept } : undefined;
 }
 
@@ -420,11 +419,12 @@ function hasNonAscii(value: string): boolean {
 
 function toStripRegex(target: string): RegExp {
   let re = TO_STRIP_CACHE.get(target);
-  if (!re) {
+  if (re) TO_STRIP_CACHE.delete(target);
+  else {
     re = new RegExp(`\\bto\\s+${target.replace(ESCAPE_RE, "\\$&")}(?![\\w-])`, "gi");
     if (TO_STRIP_CACHE.size >= 64) TO_STRIP_CACHE.delete(TO_STRIP_CACHE.keys().next().value!);
-    TO_STRIP_CACHE.set(target, re);
   }
+  TO_STRIP_CACHE.set(target, re);
   return re;
 }
 

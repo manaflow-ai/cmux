@@ -3,7 +3,7 @@ import type { SqlDb } from "./sql.ts";
 
 export type NamedMessage = Extract<ToMachine, { mid?: string }>;
 /** One message and its thread's machine. `on`: the link it last went out on; null where there was none, or in an earlier life of the plane. */
-export type UnheardMessage<Link> = { threadId: string; machineId: string; on: Link | null; at: number; msg: NamedMessage; sends: number };
+export type UnheardMessage<Link> = { threadId: string; machineId: string; on: Link | null; at: number; msg: NamedMessage; sends: number; dispatchEpoch?: string | null };
 
 /**
  * What is older when a plane starts is dropped. Rows can lie here for days: a plane from before this table leaves them,
