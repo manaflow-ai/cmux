@@ -116,7 +116,6 @@ fn plain_links_stay_and_odd_files_and_modes_do_not() {
             ("link", Link("run")),
             ("pipe", Odd(EntryType::Fifo)),
             ("whole", Odd(EntryType::Continuous)),
-            ("holes", Odd(EntryType::GNUSparse)),
             ("disk", Odd(EntryType::Block)),
             ("new", Odd(EntryType::new(b'Z'))),
         ]),
@@ -124,7 +123,7 @@ fn plain_links_stay_and_odd_files_and_modes_do_not() {
     )
     .unwrap();
     assert_eq!(names(&pack), ["run", "link"]);
-    assert_eq!(left.other, ["again", "out", "pipe", "whole", "holes", "disk", "new"]);
+    assert_eq!(left.other, ["again", "out", "pipe", "whole", "disk", "new"]);
     let mut archive = tar::Archive::new(GzDecoder::new(&pack[..]));
     let first = archive.entries().unwrap().next().unwrap().unwrap();
     assert_eq!(first.header().mode().unwrap(), 0o755, "no set-uid bit");
@@ -183,4 +182,26 @@ fn the_links_of_a_pack_come_after_all_files() {
     let (names, _) =
         kept(&[("a", Link("b")), ("b/one", File("x")), ("b/c", Link("one")), ("b/two", File("x"))]);
     assert_eq!(names, ["b/one", "b/two", "a", "b/c"]);
+}
+
+/// The names of a pack are kept while it is read: a few MiB of it could stand for all the memory.
+#[test]
+fn a_pack_of_endless_names_is_refused() {
+    let pack = |paths: &mut dyn Iterator<Item = String>| {
+        let mut out = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        for path in paths {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(0);
+            header.set_mode(0o644);
+            out.append_data(&mut header, path, std::io::empty()).unwrap();
+        }
+        out.into_inner().unwrap().finish().unwrap()
+    };
+    let why = |pack: &[u8]| format!("{:#}", clean(pack, 1 << 30).unwrap_err());
+    let long = why(&pack(&mut std::iter::once("a/".repeat(2048) + "f")));
+    assert!(long.contains("more than 4096 bytes"), "{long}");
+    let deep = "refs/".repeat(800);
+    let many = why(&pack(&mut (0..100).map(|n| format!("{deep}{n}"))));
+    assert!(many.contains("too deep"), "{many}");
+    assert!(clean(&pack(&mut (0..100).map(|n| format!("a/b/c/{n}"))), 1 << 30).is_ok());
 }

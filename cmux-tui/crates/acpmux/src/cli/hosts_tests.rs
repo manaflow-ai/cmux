@@ -788,8 +788,8 @@ fn an_answer_past_the_limit_is_stopped() {
         sh.args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         answer(sh.spawn().unwrap(), 100_000)
     };
-    let out = run("head -c 100000 /dev/zero; echo why >&2; exit 3").unwrap();
-    assert_eq!((out.stdout.len(), out.stderr.as_slice()), (100_000, &b"why\n"[..]));
+    let out = run("head -c 99996 /dev/zero; echo why >&2; exit 3").unwrap();
+    assert_eq!((out.stdout.len(), out.stderr.as_slice()), (99_996, &b"why\n"[..]));
     assert_eq!(out.status.code(), Some(3));
     // The two count together.
     let both = "head -c 60000 /dev/zero; head -c 60000 /dev/zero >&2";

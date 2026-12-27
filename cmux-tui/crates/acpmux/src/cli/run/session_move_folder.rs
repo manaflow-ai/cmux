@@ -208,7 +208,7 @@ async fn make(
                         }
                         // The named folder is the chat's folder there as it is: a move that named it
                         // never needed these files, so a folder too big to carry is only said.
-                        files::Packed::TooBig(n) if named => eprintln!(
+                        files::Packed::TooBig(n) if named => tell!(
                             "move: {} is {n} bytes packed, over the {} a move carries: its files stay here",
                             cwd.display(),
                             files::MAX_BYTES
@@ -401,7 +401,7 @@ async fn make(
                         match updated {
                             Ok(there) => return Ok(there),
                             // The folder made ahead stays as it is; the chat gets a fresh one.
-                            Err(e) => eprintln!("move: {e:#}; making its folder again"),
+                            Err(e) => tell!("move: {e:#}; making its folder again"),
                         }
                     }
                     match (&folder, bundle) {

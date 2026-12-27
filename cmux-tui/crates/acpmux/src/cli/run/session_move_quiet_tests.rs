@@ -89,3 +89,13 @@ fn a_filter_named_by_a_path_in_the_checkout_is_off() {
         ["filter.a.b.smudge", "filter.a.b.process", "filter.a.b.clean", "filter.a.b.required"]
     );
 }
+
+/// Another machine's words do not move the cursor, change a title or turn a line around.
+#[test]
+fn another_machines_words_are_shown_and_not_obeyed() {
+    assert_eq!(shown("a\tb\nc \u{e9}"), "a\tb\nc \u{e9}");
+    assert_eq!(
+        shown("a\u{1b}]0;x\u{7}b\r\u{9b}2J\u{202e}c"),
+        "a\\u{1b}]0;x\\u{7}b\\r\\u{9b}2J\\u{202e}c"
+    );
+}

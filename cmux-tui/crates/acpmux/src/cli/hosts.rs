@@ -186,33 +186,47 @@ impl SshRemote<'_> {
 /// checkout's 1 GiB in base64.
 const MAX_ANSWER: u64 = 1 << 30 | 1 << 29;
 
-/// Waits for `child`, whose stdout and stderr are pipes, and stops it once either is more than
-/// `most` bytes: what it says of itself comes too late for that.
+/// Waits for `child`, whose stdout and stderr are pipes, and stops it once both together are more
+/// than `most` bytes: what it says of itself comes too late for that.
 fn answer(mut child: Child, most: u64) -> Result<std::process::Output> {
     use std::io::Read;
-    fn read(pipe: Option<impl Read>, most: u64) -> std::io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        if let Some(pipe) = pipe {
-            pipe.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let read = |pipe: Option<&mut dyn Read>, both: &AtomicU64| -> std::io::Result<Vec<u8>> {
+        let (mut bytes, mut chunk) = (Vec::new(), vec![0; 64 << 10]);
+        let Some(pipe) = pipe else { return Ok(bytes) };
+        loop {
+            let got = match pipe.read(&mut chunk) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                got => got?,
+            };
+            let all = both.fetch_add(got as u64, Ordering::Relaxed).saturating_add(got as u64);
+            if got == 0 || all > most {
+                return Ok(bytes);
+            }
+            bytes.extend(chunk.iter().take(got));
         }
-        Ok(bytes)
-    }
-    let over = |bytes: &std::io::Result<Vec<u8>>| {
-        bytes.as_ref().map_or(true, |bytes| bytes.len() as u64 > most)
     };
-    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (mut stdout, mut stderr) = (child.stdout.take(), child.stderr.take());
+    let both = AtomicU64::new(0);
+    let over = || both.load(Ordering::Relaxed) > most;
     // Both at once. A pipe that is no longer read ends the program that writes it.
-    let (stdout, stderr) = std::thread::scope(|both| {
-        let stderr = both.spawn(|| read(stderr, most));
-        let stdout = read(stdout, most);
-        if over(&stdout) {
+    let (stdout, stderr) = std::thread::scope(|scope| {
+        let err = scope.spawn(|| {
+            let mut pipe = stderr.take();
+            read(pipe.as_mut().map(|p| p as &mut dyn Read), &both)
+        });
+        let mut pipe = stdout.take();
+        let out = read(pipe.as_mut().map(|p| p as &mut dyn Read), &both);
+        // Before the wait: a program that still writes it holds the other one open.
+        drop(pipe);
+        if over() || out.is_err() {
             let _ = child.kill();
         }
-        (stdout, stderr.join().unwrap_or_else(|_| Ok(Vec::new())))
+        (out, err.join().unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into())))
     });
     let status = child.wait()?;
-    if over(&stdout) || over(&stderr) {
-        return Err(anyhow!("it answered more than {most} bytes, or its answer was not read"));
+    if over() {
+        return Err(anyhow!("it answered more than {most} bytes"));
     }
     Ok(std::process::Output { status, stdout: stdout?, stderr: stderr? })
 }

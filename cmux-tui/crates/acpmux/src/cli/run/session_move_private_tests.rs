@@ -14,7 +14,7 @@ fn seen(names: &[&str]) -> Result<Vec<String>> {
     for name in names {
         write(&base.path().join("tree").join(name), "x");
     }
-    look(&base.path().join("tree"), &base.path().join("blank"))
+    look(&base.path().join("tree"), &base.path().join("blank")).map(|found| found.starts)
 }
 
 /// One part is only a file. Two, or a `HEAD`, need no more than one later write to be one.
@@ -78,11 +78,14 @@ fn no_link_leaves_the_files() {
     for good in ["f", "../r/f", "not/there", "up/q", "../../down/f", "."] {
         with(Path::new(good)).unwrap();
     }
+    symlink("none/yet", tree.join("later")).unwrap();
+    with(Path::new("../../../later")).unwrap();
     // The last three stay inside only as they are written.
     for bad in [
         "../../../../mine",
         "/etc/passwd",
         "../../../..",
+        "link",
         "up/../../mine",
         "up/../../no",
         "up/../..",
@@ -297,7 +300,8 @@ fn the_person_is_told_what_can_start_programs_and_what_did_not_come() {
     let starts =
         seen(&[".envrc", "in/.mcp.json", "in/a\nb/.claude/settings.json", "notes"]).unwrap();
     assert_eq!(starts, [".envrc", "in/.mcp.json", "in/a\nb/.claude"]);
-    let came = Published { top: "/here/new".into(), there: "/here/new/in".into(), starts };
+    let came =
+        Published { top: "/here/new".into(), there: "/here/new/in".into(), starts, encoded: false };
     let said = came.notice("studio", Path::new("/there/work"), true);
     for part in [
         "/here/new came from studio and is not trusted yet",
@@ -441,10 +445,20 @@ fn the_removal_changes_nothing_that_a_link_names() {
         let done = StdCommand::new("/bin/chmod").current_dir(&folder).args(set).status();
         assert!(done.unwrap().success());
     }
-    fs::set_permissions(folder.join("shut"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(folder.join("shut"), fs::Permissions::from_mode(0o0)).unwrap();
     remove(&folder).unwrap();
     assert!(!folder.exists());
     assert_eq!(rules(&base.join("mine")), was);
+    // Nor on the folder that holds it, which is the person's too, also when that one lets
+    // nothing go.
+    let held = base.join("held");
+    write(&held.join("in/f"), "x");
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).unwrap();
+    // Root removes it all the same.
+    assert_eq!(remove(&held.join("in")).is_err(), held.join("in").exists());
+    let mode = fs::metadata(&held).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o500);
+    fs::set_permissions(&held, fs::Permissions::from_mode(0o700)).unwrap();
     // A link in the folder's own place goes, and nothing else.
     symlink(base.join("mine"), &folder).unwrap();
     remove(&folder).unwrap();
@@ -459,15 +473,21 @@ fn a_very_deep_folder_is_removed() {
     let base = tempfile::tempdir().unwrap();
     let top = base.path().join("in");
     fs::create_dir(&top).unwrap();
-    let made = StdCommand::new("/bin/sh")
-        .args([
-            "-c",
-            "n=0; while [ $n -lt 3000 ]; do mkdir dddddddddd && cd -P dddddddddd || exit 1; \
-             n=$((n + 1)); done; echo x >f",
-        ])
-        .current_dir(&top)
-        .status();
-    assert!(made.unwrap().success());
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    let mut at: OwnedFd = fs::File::open(&top).unwrap().into();
+    // Past the longest path and the usual count of open files; a Mac makes deeper ones slowly.
+    for _ in 0..600 {
+        let name = c"dddddddddd".as_ptr();
+        // SAFETY: an open descriptor, a name that ends with a zero byte, and a new descriptor
+        // that is owned at once.
+        at = unsafe {
+            assert_eq!(libc::mkdirat(at.as_raw_fd(), name, 0o700), 0);
+            let next = libc::openat(at.as_raw_fd(), name, libc::O_RDONLY | libc::O_CLOEXEC);
+            assert!(next >= 0);
+            OwnedFd::from_raw_fd(next)
+        };
+    }
+    drop(at);
     remove(&top).unwrap();
     assert!(!top.exists());
 }
@@ -578,6 +598,9 @@ fn git_writes_another_machines_files_as_it_keeps_them() {
     let there = unbundle_folder("", &tree, "one", "", &head, &bundle, true).unwrap();
     let size = |name: &str| fs::metadata(Path::new(&there).join(name)).unwrap().len();
     assert_eq!(size("a.txt"), 5000);
+    // Its history stays packed too: an object of it can stand for more than the pack.
+    let packs = fs::read_dir(Path::new(&there).join(".git/objects/pack")).unwrap();
+    assert!(packs.count() > 0);
     let new = format!(
         "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n\
          +++ b/b.txt\n@@ -0,0 +1,1000 @@\n{}",
@@ -610,7 +633,7 @@ fn another_machines_list_of_names_is_not_followed() {
     // One that nobody can read stops a script that copies it.
     let shut = base.join("shut");
     write(&shut.join("f"), "x");
-    fs::set_permissions(shut.join("f"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(shut.join("f"), fs::Permissions::from_mode(0o0)).unwrap();
     let names = b"../shut/f\0".to_vec();
     let new = "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex 0000000..1111111\n\
                --- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+x\n";
@@ -630,6 +653,77 @@ fn another_machines_list_of_names_is_not_followed() {
     let status = StdCommand::new("git").args(["-C", &there, "status", "--porcelain"]).output();
     let status = String::from_utf8(status.unwrap().stdout).unwrap();
     assert!(status.contains(" A b.txt"), "{status}");
+}
+
+/// After the look git reads the files as it would in any checkout, and finds no change in them.
+#[test]
+fn a_moved_checkout_gets_gits_usual_attributes_back() {
+    for encoding in ["", " working-tree-encoding=UTF-16LE"] {
+        let base = tempfile::tempdir().unwrap();
+        let base = base.path().canonicalize().unwrap();
+        let work = base.join("work");
+        fs::create_dir(&work).unwrap();
+        let git = |at: &Path, args: &[&str]| {
+            let out = StdCommand::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&work, &["init", "-q", "-b", "one"]);
+        write(&work.join("in/a.bat"), "$Id$\nx\n");
+        write(&work.join("in/b.bin"), "pointer\n");
+        git(&work, &["add", "in"]);
+        let rules = format!("*.bat text eol=crlf ident{encoding}\n*.bin filter=lfs\n");
+        write(&work.join("in/.gitattributes"), &rules);
+        git(&work, &["add", "in/.gitattributes"]);
+        git(&work, &["commit", "-qm", "x"]);
+        git(&work, &["bundle", "create", "-q", "../b", "HEAD", "--branches"]);
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        let tree = base.join("tree").to_string_lossy().into_owned();
+        let bundle = fs::read(base.join("b")).unwrap();
+        unbundle_folder("", &tree, "one", "in", &head, &bundle, true).unwrap();
+        let tree = base.join("tree");
+        let blank = base.join("blank").to_string_lossy().into_owned();
+        let made = quiet::alone("git init -q -- \"$0\" && acpmux_as_kept \"$0\"");
+        let made = StdCommand::new("/bin/sh").args(["-c", &made, &blank]).status().unwrap();
+        assert!(made.success());
+
+        let found = look(&tree, Path::new(&blank)).unwrap();
+        assert_eq!(found.encoded, !encoding.is_empty());
+        usual(&tree, found.encoded).unwrap();
+        // Read again, not taken from what git remembers of the files.
+        for name in ["in/a.bat", "in/b.bin"] {
+            let text = fs::read(tree.join(name)).unwrap();
+            fs::remove_file(tree.join(name)).unwrap();
+            fs::write(tree.join(name), text).unwrap();
+        }
+        assert_eq!(git(&tree, &["status", "--porcelain"]), "", "{encoding:?}");
+        // The next checkout writes them as this repository wants them.
+        fs::remove_file(tree.join("in/a.bat")).unwrap();
+        git(&tree, &["-c", "filter.lfs.smudge=cat", "checkout", "-q", "--", "in/a.bat"]);
+        let id = format!("$Id: {} $\r\nx\r\n", git(&tree, &["rev-parse", "HEAD:in/a.bat"]));
+        assert_eq!(fs::read_to_string(tree.join("in/a.bat")).unwrap(), id);
+    }
+}
+
+/// The folder of the private folders is the person's own, not one that a link names.
+#[test]
+fn a_link_in_the_place_of_the_private_folders_is_refused() {
+    let base = tempfile::tempdir().unwrap();
+    let home = base.path().join("home");
+    fs::create_dir_all(base.path().join("mine")).unwrap();
+    fs::create_dir(&home).unwrap();
+    let made = incoming(&home).unwrap();
+    assert_eq!(made, home.canonicalize().unwrap().join(INCOMING));
+    fs::remove_dir(&made).unwrap();
+    symlink(base.path().join("mine"), &made).unwrap();
+    let why = incoming(&home).unwrap_err().to_string();
+    assert!(why.contains("is no folder of yours"), "{why}");
 }
 
 /// Only what a move made: a folder with a name of ours, whose lock can be read and is free.

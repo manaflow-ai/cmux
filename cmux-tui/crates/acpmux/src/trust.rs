@@ -458,18 +458,18 @@ pub fn untrusted(paths: &Paths, cwd: &str) -> bool {
 }
 
 /// Records Don't trust for the new folder `cwd`, and for the checkout that holds it, when its
-/// content came with another machine's chat and no answer covers it yet: neither the person's (for
-/// it or its repository), nor a rule's, nor that of all agents. One record, for the whole
-/// checkout, so that one answer changes it.
+/// content came with another machine's chat and no answer for it or its repository is recorded
+/// yet. What an agent trusts, and a rule, were made before that machine chose the content, so they
+/// are no answer. One record, for the whole checkout, so that one answer changes it.
 pub fn hold_new(paths: &Paths, cwd: &str) -> Result<(), Failure> {
-    let trust = get(paths, cwd)?;
-    if trust.get("decided").and_then(Value::as_bool) == Some(true)
-        || trust.get("level").and_then(Value::as_str) == Some(Level::Trusted.as_str())
-    {
+    let cwd = &normalize_cwd(cwd).map_err(Failure::Invalid)?;
+    let home = dirs::home_dir().and_then(|home| std::fs::canonicalize(home).ok());
+    let record = canonical_record(read_record(&paths.record)?);
+    if decision(&record, cwd, repository(Path::new(cwd)).as_ref(), home.as_deref()).is_some() {
         return Ok(());
     }
     let top = repository(Path::new(cwd)).map(|repo| repo.worktree.unwrap_or(repo.root));
-    for folder in top.as_deref().and_then(Path::to_str).into_iter().chain([cwd]) {
+    for folder in top.as_deref().and_then(Path::to_str).into_iter().chain([cwd.as_str()]) {
         if !untrusted(paths, cwd) {
             set(paths, folder, Level::Untrusted.as_str())?;
         }

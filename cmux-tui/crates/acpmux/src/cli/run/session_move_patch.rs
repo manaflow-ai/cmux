@@ -4,6 +4,30 @@
 use anyhow::{Context as _, Result, bail};
 use std::io::Read as _;
 
+/// Applies them in a checkout that nobody uses yet: it is removed whole when this fails, so this
+/// restores nothing and asks for no lock. Of what the other machine sent (`carry::apply_input`)
+/// only the two patches and the names of the files that git shall add with no content are used.
+/// git itself refuses a name outside the checkout, in its own folder or behind a link.
+pub(super) const APPLY: &str = r#"read -r d || exit 2; read -r base || exit 2
+s=$(mktemp -d) || exit 2
+trap 'rm -rf -- "$s"' EXIT
+tar -xf - -C "$s" staged patch intent || exit 2
+cd -- "$d" && top=$(git rev-parse --show-toplevel) && cd -- "$top" || exit 2
+head=$(git rev-parse HEAD) || exit 2
+if [ "$head" != "$base" ]; then echo "the new checkout is at $head, not $base" >&2; exit 4; fi
+if [ -s "$s/patch" ]; then
+  git -c core.symlinks=true apply --binary --whitespace=nowarn "$s/patch" || exit 5
+fi
+if [ -s "$s/staged" ]; then
+  git apply --cached --binary --whitespace=nowarn "$s/staged" || exit 5
+fi
+if [ -s "$s/intent" ]; then
+  export GIT_LITERAL_PATHSPECS=1
+  xargs -0 sh -c 'for p do
+    git add -N -f -- "$p" 2>/dev/null || echo "not marked as new: $p" >&2
+  done' sh <"$s/intent" || exit 5
+fi"#;
+
 /// Refuses `patch` (`git diff --binary`) when its files are more than `max` bytes together, or
 /// when it copies or renames one: a move's own patches never do, and each copy is a whole file.
 pub(super) fn check(patch: &[u8], max: u64) -> Result<()> {

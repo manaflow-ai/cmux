@@ -5,14 +5,36 @@
 
 use std::process::Command;
 
-/// Starts no program for `core.hooksPath` and `core.fsmonitor`, and none later on its own.
-const NONE: [(&str, &str); 5] = [
+/// Starts no program for `core.hooksPath` and `core.fsmonitor`, and none later on its own. A
+/// submodule is never fetched or written along.
+const NONE: [(&str, &str); 7] = [
     ("core.hooksPath", "/dev/null"),
     ("core.fsmonitor", "false"),
     ("core.attributesFile", "/dev/null"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
+    ("submodule.recurse", "false"),
+    ("fetch.recurseSubmodules", "false"),
 ];
+
+/// The attributes of a repository's files that make git write one otherwise than it keeps it: a
+/// few bytes of it can stand for many (`ident`, `working-tree-encoding`), or name a filter. This
+/// file is read before each `.gitattributes`.
+pub(super) const ATTRIBUTES: &str = ".git/info/attributes";
+const AS_KEPT: &str = "* -text -ident !filter !working-tree-encoding";
+/// What stays of it in a repository that names `working-tree-encoding`: its files are here as git
+/// keeps them, and are read so too.
+pub(super) const UTF8: &str = "* !working-tree-encoding\n";
+
+/// The most that one file may be here (`ulimit -f`, in blocks of 512 or 1024 bytes).
+const BLOCKS: u64 = super::pack::MAX_UNPACKED / 512;
+
+/// git as the script waits for it: a signal to the script (`watch::stop`, Ctrl-C) ends the git
+/// that runs too, and not only the script once that git is done.
+const ENDS: &str = r#"acpmux_runs=
+git() { command git "$@" & acpmux_runs=$!; wait "$acpmux_runs"; }
+trap 'kill "$acpmux_runs" 2>/dev/null; exit 143' INT TERM HUP
+"#;
 
 /// Adds one setting for each git that the script starts, over every settings file.
 const ADD: &str = r#"acpmux_git() {
@@ -31,13 +53,37 @@ pub(super) fn alone(script: &str) -> String {
          export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
          GIT_TEMPLATE_DIR=\nacpmux_n=0\n",
     );
-    said.push_str(&with(&NONE.map(|(key, value)| (key.to_owned(), value.to_owned()))));
+    // Kept as the pack that it is: written one by one, its objects would take what they stand for.
+    let packed = [("fetch.unpackLimit", "1"), ("transfer.unpackLimit", "1")];
+    let settings = NONE.iter().chain(&packed);
+    said.push_str(&with(
+        &settings.map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect::<Vec<_>>(),
+    ));
     said.push_str(
         "[ \"$(git config core.hooksPath)\" = /dev/null ] || \
          { echo \"git is too old here for another machine's files\" >&2; exit 7; }\n",
     );
+    said.push_str(&format!(
+        "ulimit -f {BLOCKS} 2>/dev/null || :\nacpmux_as_kept() {{\n  \
+         mkdir -p -- \"$1/.git/info\" && printf '%s\\n' '{AS_KEPT}' >\"$1/{ATTRIBUTES}\"\n}}\n",
+    ));
+    said.push_str(ENDS);
     said.push_str(script);
     said
+}
+
+/// `text` of another machine as a terminal shows it: no character of it is an instruction.
+pub(super) fn shown(text: &str) -> String {
+    let odd = |c: char| {
+        (c.is_control() && !matches!(c, '\n' | '\t'))
+            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    if !text.contains(odd) {
+        return text.to_owned();
+    }
+    text.chars()
+        .map(|c| if odd(c) { c.escape_default().to_string() } else { c.to_string() })
+        .collect()
 }
 
 /// The fixed `script` that makes a checkout of a branch that another machine named, from its

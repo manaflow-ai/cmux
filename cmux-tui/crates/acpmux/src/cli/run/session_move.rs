@@ -49,6 +49,11 @@
 //!    moved chat never runs here again (`hub/lifecycle.rs`), so there is one writer. `resolve`
 //!    and agent links follow it (`hub/locate.rs`).
 
+/// `eprintln!` for words that another machine may have written.
+macro_rules! tell {
+    ($($words:tt)*) => { eprintln!("{}", $crate::cli::run::session_move::quiet::shown(&format!($($words)*))) };
+}
+
 use super::move_end::{MoveEnd, Reach};
 use super::*;
 use crate::cli::session_move_carry::{self as carry, Carry};
@@ -80,6 +85,10 @@ mod peer;
 mod private;
 #[path = "session_move_quiet.rs"]
 mod quiet;
+#[path = "session_move_remove.rs"]
+mod remove;
+#[path = "session_move_watch.rs"]
+mod watch;
 
 #[path = "session_move_interrupts.rs"]
 mod interrupts;
@@ -132,7 +141,7 @@ const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// sat 12 minutes with no output).
 async fn waiting<T>(chat: &str, step: &str, fut: impl std::future::Future<Output = T>) -> T {
     progress_every(PROGRESS_EVERY, fut, |secs| {
-        eprintln!("{}{}", progress_line(chat, step, secs), progress::suffix());
+        tell!("{}{}", progress_line(chat, step, secs), progress::suffix());
     })
     .await
 }
@@ -358,7 +367,7 @@ async fn settle_arrivals(observer: &Client, outcomes: &mut [Outcome]) {
         let why = late.iter().find(|(id, _)| o.there.as_deref() == Some(id.as_str()));
         o.reachable = Some(why.is_none());
         if let Some((_, why)) = why {
-            eprintln!(
+            tell!(
                 "move: {}: moved to {}, but this machine does not list it reachable there \
                  ({why}); it runs there, and `acpmux ls` shows it once the link is up",
                 o.name,
@@ -591,7 +600,7 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
             let host = outcome.host.as_deref().unwrap_or_default();
             if let Some(line) = target_ask::lacking_text(&outcome.name, host, &outcome.env_lacking)
             {
-                eprintln!("{line}");
+                tell!("{line}");
             }
             print_outcome(&outcome, args.dry_run);
         }
@@ -669,11 +678,17 @@ fn print_outcome(o: &Outcome, dry_run: bool) {
     let cwd = o.cwd.as_deref().unwrap_or("?");
     match &o.error {
         Some(e) if o.moved => {
-            eprintln!("{} ({}): moved to {host} in {cwd}; {e}", o.name, o.session)
+            tell!("{} ({}): moved to {host} in {cwd}; {e}", o.name, o.session)
         }
-        Some(e) => eprintln!("{} ({}): not moved: {e}", o.name, o.session),
-        None if dry_run => println!("{} ({}): would move to {host} in {cwd}", o.name, o.session),
-        None => println!("{} ({}): moved to {host} in {cwd}{}", o.name, o.session, carried_text(o)),
+        Some(e) => tell!("{} ({}): not moved: {e}", o.name, o.session),
+        None => {
+            let name = quiet::shown(&o.name);
+            if dry_run {
+                println!("{name} ({}): would move to {host} in {cwd}", o.session);
+            } else {
+                println!("{name} ({}): moved to {host} in {cwd}{}", o.session, carried_text(o));
+            }
+        }
     }
 }
 
@@ -750,7 +765,7 @@ pub(super) async fn end_stale(
             Err(e) => {
                 failed += 1;
                 if !json_out {
-                    eprintln!("{key}: not ended: {e:#}");
+                    tell!("{key}: not ended: {e:#}");
                 }
                 rows.push(json!({"sessionId": key, "error": format!("{e:#}")}));
             }
@@ -861,7 +876,7 @@ async fn move_one_from(
     if !args.dry_run {
         let row = receipt::record(&o, source, started, &started_at);
         if let Err(e) = receipt::append(&row) {
-            eprintln!("move: could not save move receipt: {e:#}");
+            tell!("move: could not save move receipt: {e:#}");
         }
         tracing::info!(receipt = %row, "session move receipt");
         o.receipt = Some(row);
@@ -1031,15 +1046,13 @@ fn push_branch_on(ssh: &str, top: &Path, dest: &str, lane: Option<&str>) -> Resu
 /// `theirs`: another machine made them, so they are measured first and git runs [`quiet::alone`].
 fn apply_carry(host: &str, there: &str, carry: &Carry, theirs: bool) -> Result<()> {
     let input = carry::apply_input(there, carry)?;
-    let mut script = carry::APPLY_SCRIPT.to_owned();
-    if theirs {
+    let script = carry::APPLY_SCRIPT;
+    let out = if theirs {
         for made in [&carry.staged_patch, &carry.patch] {
             patch::check(made, pack::MAX_UNPACKED)?;
         }
-        script = quiet::alone(&script);
-    }
-    let script = &script;
-    let out = if host.is_empty() {
+        watch::run(&quiet::alone(patch::APPLY), &input, Path::new(there))?
+    } else if host.is_empty() {
         run_here(script, &input)?
     } else {
         crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input))?
@@ -1080,6 +1093,8 @@ b=$(mktemp) || exit 1
 trap 'rm -f -- "$b"' EXIT
 cat >"$b" || exit 1
 git init -q -- "$d" >/dev/null || exit 1
+# Another machine's: git writes each file as it keeps it (`session_move_quiet.rs`).
+if [ -n "$limit" ]; then acpmux_as_kept "$d" || exit 1; fi
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
 if [ -z "$branch" ]; then git -C "$d" fetch -q "$b" HEAD || exit 1; fi
 # Another machine's: what its checkout would write, counted before any of it is written. A tree
@@ -1097,6 +1112,15 @@ if [ "$head" != "$at" ]; then echo "the new repository is at $head, not $at" >&2
 # The subfolder may go through a link in the bundle: look where the part that is there leads,
 # before anything is made.
 top=$(cd -- "$d" && pwd -P) || exit 1
+if [ -n "$limit" ]; then
+  # Another machine's link is not even asked where it leads.
+  rest=$sub p=$d
+  while [ -n "$rest" ]; do
+    p=$p/${rest%%/*}
+    case "$rest" in */*) rest=${rest#*/};; *) rest=;; esac
+    if [ -L "$p" ] || [ "${p##*/}" = .. ]; then echo "the chat's subfolder leaves its new folder: pass --cwd" >&2; exit 5; fi
+  done
+fi
 p=$d/$sub
 while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=$(dirname -- "$p"); done
 at=$(cd -- "$p" 2>/dev/null && pwd -P)
@@ -1161,7 +1185,9 @@ fn unbundle_folder(
         script = quiet::alone(&script);
     }
     let script = &script;
-    let out = if host.is_empty() {
+    let out = if theirs {
+        watch::run(script, &input, Path::new(top))?
+    } else if host.is_empty() {
         run_here(script, &input)?
     } else {
         progress::begin("the checkout's bundle", input.len() as u64);
@@ -1420,7 +1446,7 @@ fn prepare_folder_with(
         return Err(folder_failure(host, &out));
     }
     for note in out.stderr.lines().filter_map(|l| l.strip_prefix(FOLDER_NOTE)) {
-        eprintln!("move: {host}: {}", note.trim());
+        tell!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
     if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
@@ -1623,7 +1649,7 @@ impl Targets {
                     auto_refusal(n, self.target(n).is_some(), registry.as_ref())
                 });
                 for line in outdated_lines(&hosts, &order) {
-                    eprintln!("{line}");
+                    tell!("{line}");
                 }
                 let tries: Vec<Target> = order.iter().filter_map(|n| self.target(n)).collect();
                 let floors: HashMap<String, u64> = tries
@@ -1659,10 +1685,10 @@ impl Targets {
                     self.unreachable.insert(name.clone(), why.clone());
                 }
                 for (name, why) in &skipped {
-                    eprintln!("auto: passed over {name}: {why}");
+                    tell!("auto: passed over {name}: {why}");
                 }
                 if let Some(warning) = &walked.warning {
-                    eprintln!("auto: {warning}");
+                    tell!("auto: {warning}");
                 }
                 walked.pick.ok_or_else(|| {
                     anyhow!(

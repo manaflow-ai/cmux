@@ -13,6 +13,7 @@
 //! A refusal removes the folder ([`Private::discard`]). A move that was killed leaves it, and the
 //! next one removes it: only a running move holds its folder's lock.
 
+use super::remove::remove;
 use super::*;
 use crate::machine_record::HeldLock;
 use std::fs;
@@ -23,6 +24,8 @@ const INCOMING: &str = "incoming";
 const TREE: &str = "tree";
 /// Held in each of them while its move runs.
 const LOCK: &str = "lock";
+/// The letters and digits in the name of one of them.
+const NAME: usize = 24;
 /// Ends each refusal: what the person can do.
 const ELSE: &str = "Correct this on the other machine, or make a folder here yourself and pass \
      --cwd: the chat then comes without files.";
@@ -72,28 +75,39 @@ pub(super) struct Published {
     pub(super) there: PathBuf,
     /// Names in it that make programs start.
     pub(super) starts: Vec<String>,
+    /// Whether it has files that its repository wants in another text encoding ([`usual`]).
+    pub(super) encoded: bool,
+}
+
+/// What [`look`] found in files that may stay.
+#[derive(Debug)]
+pub(super) struct Looked {
+    /// Names in them that make programs start.
+    pub(super) starts: Vec<String>,
+    /// Whether a `.gitattributes` in them names `working-tree-encoding`.
+    pub(super) encoded: bool,
 }
 
 impl Private {
     /// Makes one on this machine, held as not trusted at its daemon `client`.
     pub(super) async fn make(client: &Client) -> Result<Self> {
         let (made, old) = tokio::task::spawn_blocking(|| {
-            let base = crate::config::home().join(INCOMING);
-            crate::home_fs::create_dirs(&base)?;
-            let base = base.canonicalize()?;
+            let base = incoming(&crate::config::home())?;
             // One move at a time looks for old ones and makes its own.
             let turn = fs::File::create(base.with_extension(LOCK))?;
             turn.lock()?;
             let old = sweep(&base)?;
             // Its name is random, and only this user can open it.
-            let root = tempfile::Builder::new().prefix("").rand_bytes(24).tempdir_in(base)?;
+            let root = tempfile::Builder::new().prefix("").rand_bytes(NAME).tempdir_in(base)?;
             let lock = fs::File::create(root.path().join(LOCK))?;
             let lock = HeldLock::take(lock, "another move has it")?;
             let made = Self { root, placed: None, _lock: lock };
             // What `git init` makes here, before anything of the other machine is.
             let blank = made.root.path().join("blank");
             let out = run_here(
-                &quiet::alone("read -r d || exit 2; git init -q -- \"$d\""),
+                &quiet::alone(
+                    "read -r d || exit 2; git init -q -- \"$d\" && acpmux_as_kept \"$d\"",
+                ),
                 format!("{}\n", blank.display()).as_bytes(),
             )?;
             if !out.ok {
@@ -105,7 +119,7 @@ impl Private {
         .context("no private folder was made for the other machine's files")?;
         for folder in old {
             if there(&folder) {
-                eprintln!("move: an earlier move left {}: remove it", folder.display());
+                tell!("move: an earlier move left {}: remove it", folder.display());
             } else {
                 let _ = answer(client, &folder.join(TREE), "unknown").await;
             }
@@ -152,14 +166,15 @@ impl Private {
         let sub = there.strip_prefix(&tree).context("the chat's folder is not in its files")?;
         let (sub, name) = (sub.to_path_buf(), files::fresh_name(theirs));
         let blank = self.root.path().join("blank");
-        let (starts, top) = tokio::task::spawn_blocking({
+        let (starts, encoded, top) = tokio::task::spawn_blocking({
             let (tree, sub) = (tree.clone(), sub.clone());
             move || {
-                let starts = look(&tree, &blank)?;
+                let Looked { starts, encoded } = look(&tree, &blank)?;
                 chats_folder(&tree, &tree.join(&sub))?;
+                usual(&tree, encoded)?;
                 use std::os::unix::fs::PermissionsExt as _;
                 fs::set_permissions(&tree, fs::Permissions::from_mode(0o700))?;
-                Ok::<_, anyhow::Error>((starts, free_place(&name)?))
+                Ok::<_, anyhow::Error>((starts, encoded, free_place(&name)?))
             }
         })
         .await??;
@@ -181,7 +196,7 @@ impl Private {
         })?;
         held(client, &there).await?;
         self.placed = None;
-        Ok(Published { top, there, starts })
+        Ok(Published { top, there, starts, encoded })
     }
 }
 
@@ -199,42 +214,53 @@ pub(super) fn refused(e: &anyhow::Error, left: &[PathBuf]) -> anyhow::Error {
     )
 }
 
-/// Removes the folders in `base` whose move no longer runs. Returns them, removed or not.
+/// The folder in `home` that holds the private folders: one of this user, and no link.
+fn incoming(home: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+    let base = home.join(INCOMING);
+    crate::home_fs::create_dirs(&base)?;
+    let meta = base.symlink_metadata()?;
+    // SAFETY: it reads this process's own user and cannot fail.
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
+        bail!("{} is no folder of yours: remove it", base.display());
+    }
+    Ok(home.canonicalize()?.join(INCOMING))
+}
+
+/// Removes the folders in `base` whose move no longer runs. Returns them, removed or not. Only a
+/// folder with a name that a move gives, whose lock this can take.
 fn sweep(base: &Path) -> Result<Vec<PathBuf>> {
+    use std::os::unix::fs::OpenOptionsExt as _;
     let mut old = Vec::new();
     for entry in fs::read_dir(base)? {
-        let folder = entry?.path();
-        // A running move made its lock before this one could look.
-        let lock = fs::File::open(folder.join(LOCK));
-        if lock.is_ok_and(|lock| HeldLock::take(lock, "it runs").is_err()) {
+        let entry = entry?;
+        let name = entry.file_name();
+        let ours =
+            name.len() == NAME && name.as_encoded_bytes().iter().all(u8::is_ascii_alphanumeric);
+        if !ours || !entry.file_type()?.is_dir() {
             continue;
         }
-        let _ = remove(&folder);
+        let folder = entry.path();
+        // A running move made its lock before this one could look. One with no lock was cut before
+        // anything came into it, so it goes only when it is empty.
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(folder.join(LOCK));
+        match lock {
+            Ok(lock) => {
+                if HeldLock::take(lock, "it runs").is_err() {
+                    continue;
+                }
+                let _ = remove(&folder);
+            }
+            Err(_) => {
+                let _ = fs::remove_dir(&folder);
+            }
+        }
         old.push(folder);
     }
     Ok(old)
-}
-
-/// Removes `folder` with all in it, also what an access rule or a mode in it forbids to remove.
-pub(super) fn remove(folder: &Path) -> std::io::Result<()> {
-    let once = || match fs::remove_dir_all(folder) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        done => done,
-    };
-    if once().is_ok() {
-        return Ok(());
-    }
-    // None of these follows a link.
-    #[cfg(target_os = "macos")]
-    let open = [&["/bin/chmod", "-RN"][..], &["/usr/bin/chflags", "-R", "0"]];
-    #[cfg(not(target_os = "macos"))]
-    let open: [&[&str]; 0] = [];
-    for command in open.into_iter().chain([&["chmod", "-R", "u+rwx"][..]]) {
-        if let Some((program, args)) = command.split_first() {
-            let _ = StdCommand::new(program).args(args).arg(folder).output();
-        }
-    }
-    once()
 }
 
 async fn answer(client: &Client, folder: &Path, level: &str) -> Result<()> {
@@ -274,7 +300,7 @@ fn free_place(name: &str) -> Result<PathBuf> {
 /// Looks at the complete `tree` on this disk, which decides which names are the same: the only
 /// repository in it is the one made here (like `blank`), no link leaves it, and all else is files
 /// and folders. Returns the names in it that make programs start.
-pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
+pub(super) fn look(tree: &Path, blank: &Path) -> Result<Looked> {
     let tree = &tree.canonicalize()?;
     let own = tree.join(".git");
     let ours = own.symlink_metadata().is_ok();
@@ -286,7 +312,7 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
         let name = path.strip_prefix(tree).unwrap_or(path).to_string_lossy();
         if name.is_empty() { ".".to_owned() } else { name.escape_debug().to_string() }
     };
-    let (mut starts, mut count, mut bytes) = (Vec::new(), 0usize, 0u64);
+    let (mut starts, mut encoded, mut count, mut bytes) = (Vec::new(), false, 0usize, 0u64);
     // What git keeps of them is counted too, and not looked at again.
     let mut folders = vec![(tree.clone(), false)];
     while let Some((folder, gits)) = folders.pop() {
@@ -294,6 +320,7 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
             if repository(&folder) || (folder != *tree && there(&folder.join(".git"))) {
                 bail!("the other machine's files hold a git repository in {}", told(&folder));
             }
+            encoded = encoded || names_encoding(&folder.join(".gitattributes"));
             starts.extend(STARTERS.iter().map(|n| folder.join(n)).filter(|p| there(p)));
         }
         let entries =
@@ -331,7 +358,34 @@ pub(super) fn look(tree: &Path, blank: &Path) -> Result<Vec<String>> {
         .map(|p| p.strip_prefix(tree).unwrap_or(p).to_string_lossy().into_owned())
         .collect();
     starts.sort();
-    Ok(starts)
+    Ok(Looked { starts, encoded })
+}
+
+/// Whether the `.gitattributes` at `path` may name `working-tree-encoding`. One that is no plain
+/// file, or that is large, may.
+fn names_encoding(path: &Path) -> bool {
+    const LARGE: u64 = 1 << 20;
+    match path.symlink_metadata() {
+        Err(_) => false,
+        Ok(meta) if !meta.is_file() || meta.len() > LARGE => true,
+        Ok(_) => fs::read(path).map_or(true, |text| {
+            let name = b"working-tree-encoding";
+            text.windows(name.len()).any(|at| at == name)
+        }),
+    }
+}
+
+/// Gives the looked-at `tree` git's usual attributes back. Its files are as git keeps them, which
+/// git takes for unchanged, but for those of another text encoding: these stay as they are kept.
+fn usual(tree: &Path, encoded: bool) -> Result<()> {
+    let attributes = tree.join(quiet::ATTRIBUTES);
+    if !there(&attributes) {
+        return Ok(());
+    }
+    if encoded {
+        return Ok(fs::write(attributes, quiet::UTF8)?);
+    }
+    Ok(fs::remove_file(attributes)?)
 }
 
 /// Refuses `there`, a folder in the looked-at `tree`, as the chat's: it is a real folder, not in
@@ -387,30 +441,46 @@ fn repository(folder: &Path) -> bool {
     is("HEAD", false) || others.iter().filter(|(name, dir)| is(name, *dir)).count() >= 2
 }
 
-/// Whether the link `to`, read in `folder`, stays in `tree`, with every link on its way. A name
-/// that is not there yet is taken as it is written.
+/// Whether the link `to`, read in `folder`, stays in `tree`, with every link on its way. Each step
+/// is known to be in `tree` before the disk is asked about it: asking can already mean something
+/// outside (a network folder is mounted when it is named). A name that is not there yet is taken
+/// as it is written.
 fn stays(tree: &Path, folder: &Path, to: &Path) -> bool {
     use std::path::Component;
-    let mut at = folder.to_path_buf();
-    for part in to.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
+    /// The parts of `to`, the next one last; none for a whole path.
+    fn parts(to: &Path) -> Option<Vec<Option<std::ffi::OsString>>> {
+        let mut parts = Vec::new();
+        for part in to.components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => parts.push(None),
+                Component::Normal(name) => parts.push(Some(name.to_owned())),
+                Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+        parts.reverse();
+        Some(parts)
+    }
+    let Some(mut left) = parts(to) else { return false };
+    let (mut at, mut links) = (folder.to_path_buf(), 0);
+    while let Some(part) = left.pop() {
+        match &part {
+            None => {
                 at.pop();
             }
-            Component::Normal(name) => {
-                at.push(name);
-                if at.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
-                    // A link to nothing can become a link to anything.
-                    let Ok(real) = at.canonicalize() else { return false };
-                    at = real;
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => return false,
+            Some(name) => at.push(name),
         }
         // The repository made here is not theirs to point into.
         if !at.starts_with(tree) || in_our_repository(tree, &at) {
             return false;
+        }
+        if part.is_some() && at.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+            links += 1;
+            // As many as a disk follows.
+            let next = fs::read_link(&at).ok().filter(|_| links <= 40);
+            let Some(next) = next.and_then(|to| parts(&to)) else { return false };
+            at.pop();
+            left.extend(next);
         }
     }
     true
@@ -463,6 +533,13 @@ impl Published {
         if !self.starts.is_empty() {
             let names = pack::some(self.starts.iter());
             said.push_str(&format!(" These files in it can start programs: {names}."));
+        }
+        if self.encoded {
+            said.push_str(
+                " Its repository wants some files in another text encoding (working-tree-encoding): \
+                 here they are UTF-8. To have them as there, remove .git/info/attributes and check \
+                 them out again.",
+            );
         }
         said.push_str(&format!(" The original stays on {name} in {}.", theirs.display()));
         if checkout {

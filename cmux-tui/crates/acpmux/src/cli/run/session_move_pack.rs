@@ -16,6 +16,10 @@ use tar::EntryType;
 /// The most a pack may hold unpacked, and the most entries it may have.
 pub(super) const MAX_UNPACKED: u64 = 2 << 30;
 pub(super) const MAX_ENTRIES: usize = 500_000;
+/// The longest path an entry may have, and the most names that are kept of all their paths: a
+/// small pack can hold names that fill the memory.
+const MAX_PATH: usize = 4096;
+const MAX_NAMES: usize = 10_000_000;
 
 /// What stayed out of a [`clean`]ed pack: repositories (their folders), and what is no plain file.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -71,6 +75,9 @@ fn folded(name: &str) -> String {
 /// An entry's path inside the folder, and the same [`folded`], part by part. `None`: the folder
 /// itself.
 fn inside(path: &Path) -> Result<Option<(PathBuf, Vec<String>)>> {
+    if path.as_os_str().len() > MAX_PATH {
+        bail!("the folder's files hold a path of more than {MAX_PATH} bytes");
+    }
     let (mut plain, mut key) = (PathBuf::new(), Vec::new());
     for part in path.components() {
         match part {
@@ -94,10 +101,13 @@ struct Seen {
     /// The folders that hold another part of a repository than its `HEAD`, and those that hold one.
     parts: HashSet<Vec<String>>,
     heads: HashSet<Vec<String>>,
+    /// How many names all of these hold.
+    names: usize,
 }
 
 impl Seen {
     fn add(&mut self, key: &[String], link: bool) -> Result<()> {
+        self.names = self.names.saturating_add(key.len());
         let again = !self.entries.insert(key.to_vec());
         if link {
             self.links.insert(key.to_vec());
@@ -106,12 +116,16 @@ impl Seen {
             bail!("the folder's files hold {} twice, once as a link", key.join("/"));
         }
         for (at, name) in key.iter().enumerate() {
-            let folder = key.get(..at).map(<[String]>::to_vec);
-            match name.as_str() {
-                "config" | "objects" | "refs" | "commondir" => self.parts.extend(folder),
-                "head" => self.heads.extend(folder),
-                _ => {}
-            }
+            let held = match name.as_str() {
+                "config" | "objects" | "refs" | "commondir" => &mut self.parts,
+                "head" => &mut self.heads,
+                _ => continue,
+            };
+            held.extend(key.get(..at).map(<[String]>::to_vec));
+            self.names = self.names.saturating_add(at);
+        }
+        if self.names > MAX_NAMES {
+            bail!("the folder's files are too deep in one another");
         }
         Ok(())
     }
@@ -133,7 +147,8 @@ impl Seen {
 }
 
 /// `pack` (a `tar.gz`) made again with only files, folders and links in it, each inside the
-/// folder and none in a repository. Refused whole when an entry leaves the folder, goes through
+/// folder and none in a repository. All that a `tar` could read as something else is left out,
+/// and the links come last: no file is unpacked through one, whatever names the disk joins. Refused whole when an entry leaves the folder, goes through
 /// a link of the pack, or when it unpacks to more than `max` bytes.
 pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
     let open = || tar::Archive::new(flate2::read::GzDecoder::new(pack).take(max.saturating_add(1)));
@@ -151,7 +166,7 @@ pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
         }
     }
     let mut left = LeftOut::default();
-    let mut kept: HashSet<PathBuf> = HashSet::new();
+    let mut links = Vec::new();
     let mut out =
         tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
     for entry in open().entries()? {
@@ -172,9 +187,7 @@ pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
         let kind = entry.header().entry_type();
         // What a Mac's tar knows of a file that is no part of it: its access rules, which could
         // forbid that the file is removed, and its attributes. The unpacking would set them.
-        if kind == EntryType::Regular
-            && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("._"))
-        {
+        if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("._")) {
             continue;
         }
         // A file with holes, as a Mac's tar packs it: its bytes start with a map this reads not.
@@ -183,46 +196,33 @@ pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
             .into_iter()
             .flatten()
             .any(|e| e.is_ok_and(|e| e.key_bytes().starts_with(b"GNU.sparse.")));
-        let link = entry.link_name()?.map(|l| l.into_owned());
         let mut header = tar::Header::new_gnu();
         header.set_entry_type(kind);
         header.set_mode(entry.header().mode().unwrap_or(0o644) & 0o777);
         header.set_mtime(entry.header().mtime().unwrap_or(0));
-        match (kind, link) {
-            (EntryType::Regular | EntryType::Continuous, _) if !holes => {
-                header.set_entry_type(EntryType::Regular);
+        match kind {
+            EntryType::Regular if !holes => {
                 header.set_size(entry.size());
                 out.append_data(&mut header, &path, &mut entry)?;
             }
-            (EntryType::Directory, _) => {
+            EntryType::Directory => {
                 // One that its owner cannot read would hide what is in it (`look`).
                 header.set_mode(entry.header().mode().unwrap_or(0) & 0o777 | 0o700);
                 header.set_size(0);
                 out.append_data(&mut header, &path, std::io::empty())?;
             }
-            (EntryType::Symlink, Some(to)) => {
+            EntryType::Symlink => {
                 header.set_size(0);
-                out.append_link(&mut header, &path, to)?;
-            }
-            // Only to a file that came: a hard link names a path as the pack does.
-            (EntryType::Link, Some(to)) => match inside(&to)? {
-                Some((to, _)) if kept.contains(&to) => {
-                    header.set_size(0);
-                    out.append_link(&mut header, &path, to)?;
+                match entry.link_name()? {
+                    Some(to) => links.push((header, path, to.into_owned())),
+                    None => left.other.push(path.display().to_string()),
                 }
-                _ => {
-                    left.other.push(path.display().to_string());
-                    continue;
-                }
-            },
-            _ => {
-                left.other.push(path.display().to_string());
-                continue;
             }
+            _ => left.other.push(path.display().to_string()),
         }
-        if kind != EntryType::Directory && kind != EntryType::Symlink {
-            kept.insert(path);
-        }
+    }
+    for (mut header, path, to) in links {
+        out.append_link(&mut header, &path, to)?;
     }
     Ok((out.into_inner()?.finish()?, left))
 }

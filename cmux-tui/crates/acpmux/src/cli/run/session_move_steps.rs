@@ -25,7 +25,7 @@ pub(super) async fn move_steps(
             None
         });
         for line in interrupts::text(&o.name, o.interrupts.as_ref(), args.dry_run) {
-            eprintln!("{line}");
+            tell!("{line}");
         }
     }
     if info.get("peer").is_some_and(|p| !p.is_null()) {
@@ -130,7 +130,7 @@ pub(super) async fn move_steps(
             );
         }
         if secs > link::WARN_COPY.as_secs_f64() {
-            eprintln!("move: {text}");
+            tell!("move: {text}");
         }
     }
     o.stages.add("target", stage);
@@ -172,12 +172,12 @@ pub(super) async fn move_steps(
         Ok(answer) => {
             if let target_ask::Answer::Takes { lacking } = &answer {
                 if let Some(line) = target_ask::lacking_text(&o.name, &target.name, lacking) {
-                    eprintln!("{line}");
+                    tell!("{line}");
                 }
                 o.env_lacking = lacking.clone();
                 let env = |k: &str| std::env::var(k).ok();
                 let (sent, refused) = secret_offer::offered(&args.send_env, Some(lacking), env);
-                refused.iter().for_each(|r| eprintln!("{}: {r}", o.name));
+                refused.iter().for_each(|r| tell!("{}: {r}", o.name));
                 offer = sent;
             }
             answer
@@ -278,7 +278,7 @@ pub(super) async fn move_steps(
     // No ssh name proves a machine is the person's own Mac, so its chat's file is only its word.
     let from_peer = matches!(source, Source::Peer { .. });
     if let (Source::Peer { name, .. }, Some(there)) = (source, &args.cwd) {
-        eprintln!(
+        tell!(
             "move: the chat uses {there} as it is. No files come from {name}; they stay there. \
              This folder is not checked and keeps the trust answer that it has."
         );
@@ -411,7 +411,7 @@ pub(super) async fn move_steps(
             let (mut record, _) = prepare(&of, o, None).await?;
             let there = record.get("cwd").and_then(Value::as_str).context("it has no folder")?;
             let published = private.publish(client, Path::new(there), &cwd).await?;
-            eprintln!("move: {}", published.notice(from, &cwd, checkout.is_some()));
+            tell!("move: {}", published.notice(from, &cwd, checkout.is_some()));
             let there = published.there.display().to_string();
             record.set("cwd", json!(there));
             o.cwd = Some(there);

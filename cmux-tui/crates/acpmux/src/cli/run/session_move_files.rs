@@ -121,7 +121,7 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
         bail!("packing {} failed: {last}", dir.display());
     }
     for note in out.stderr.lines().filter_map(|l| l.strip_prefix(FOLDER_NOTE)) {
-        eprintln!("move: {note}");
+        tell!("move: {note}");
     }
     let mut lines = out.stdout.lines();
     let first = lines.next().unwrap_or_default().trim();
@@ -135,7 +135,7 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
         bail!("packing {} answered {first:?}", dir.display());
     }
     let bytes = answered(lines.next().unwrap_or_default().trim())?;
-    eprintln!(
+    tell!(
         "move: the folder's files are packed: {}",
         super::progress::megabytes(bytes.len() as u64)
     );
@@ -146,7 +146,7 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     let (bytes, left) = super::pack::clean(&bytes, super::pack::MAX_UNPACKED)
         .with_context(|| format!("the files of {} were not taken", dir.display()))?;
     let Some(notice) = left.notice(dir) else { return Ok(Packed::Files(bytes)) };
-    eprintln!("move: {notice}");
+    tell!("move: {notice}");
     Ok(Packed::Part(bytes))
 }
 
@@ -198,7 +198,7 @@ fn unpack_with(script: &str, host: &str, cwd: &str, pack: &[u8]) -> Result<Strin
         return Err(folder_failure(host, &out));
     }
     for note in out.stderr.lines().filter_map(|l| l.strip_prefix(FOLDER_NOTE)) {
-        eprintln!("move: {host}: {}", note.trim());
+        tell!("move: {host}: {}", note.trim());
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
     if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
