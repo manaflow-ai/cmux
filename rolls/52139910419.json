@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52139910419",
+  "recorded_at": "2026-12-27T17:00:49Z",
+  "reason": "cmux-tui 282aaa2943f9 changes the image's cmux-tui (pinned b94546a5d00e)",
+  "dry_run": false,
+  "cmux_tui": "282aaa2943f99791ef8d7873130b0868519d2d68",
+  "fixes": [
+    {
+      "sha": "282aaa2943f99791ef8d7873130b0868519d2d68",
+      "mergedAt": "2026-12-27T08:29:51-08:00",
+      "subject": "fix(acpmux,webviews): strip leaked Antigravity <SYSTEM_MESSAGE> continuations from assistant text (#89940)"
+    },
+    {
+      "sha": "fbaf4ec5778d962b05092c1bc2a6db6e8e1ed411",
+      "mergedAt": "2026-12-27T08:27:51-08:00",
+      "subject": "perf(acpmux): release row/store caches on eviction, unblock trapped sessions, and evict startup-stale chats (#89973)"
+    },
+    {
+      "sha": "1fdfd3b239a1a67959b0904ef45f85a583c4b05d",
+      "mergedAt": "2026-12-27T16:26:59Z",
+      "subject": "perf(cmux-acpmux-remote-wire): zero-DOM SWAR JSON scanner, fast wire dispatch, streaming Event serde, and direct FFI JSON (Wave 25B) (#90092)"
+    },
+    {
+      "sha": "b1cb55dd700c472cb4a9e997a5b8f4b926a2ee63",
+      "mergedAt": "2026-12-27T08:26:38-08:00",
+      "subject": "feat(acpmux,webviews): owner-forwarded peer and Cloud V3 account switching (#89990)"
+    },
+    {
+      "sha": "8434433db415a625d38c7d664a8e2119a6345ef2",
+      "mergedAt": "2026-12-27T08:07:11-08:00",
+      "subject": "perf(acpmux): store outbox Proof records as zstd-compressed JSON bytes (#90065)"
+    },
+    {
+      "sha": "b2462c156cc5c3a4511ac67340ac5adc69b3d66e",
+      "mergedAt": "2026-12-27T15:58:31Z",
+      "subject": "build(rust): consolidate optchat-chief, cmux-app-ffi, and cmux-tui test binaries from 62 to 42 (wave 58) (#90055)"
+    },
+    {
+      "sha": "ce781d8e79cfcebfc4076bd320570740fd81443b",
+      "mergedAt": "2026-12-27T15:57:10Z",
+      "subject": "perf(cmux-cloud-disk): zero-alloc health/chat/eviction parsing, stack widths & NumBuf formatting, and 17->0 panic-ratchet (#90059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T17:00:49Z",
+    "snapshot_id": "sh-45e1ba400bcd43149f183a54f5345051",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52139910419): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2f0541e772ba2edc8b663453b12e9dd6164ed2a0",
+    "image": "cloud-native-auto-282aaa29-52139910419-1",
+    "revision": "ci-52139910419-1",
+    "at": "2026-12-27T17:00:49Z"
+  },
+  "rolled_back": false
+}
