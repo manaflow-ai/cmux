@@ -69,6 +69,35 @@ struct ChatMachineSignInBindingTests {
         #expect(relaunched.storePlan(for: tab, url: callback) == .blank)
     }
 
+    @Test func callbackBindingEnforcesExactHostPortAndPathForCodexAndGoogle() throws {
+        let defaults = Self.defaults()
+        let machines = MachineRegistry(local: DaemonService())
+        let machine = try TabMachineColorTests.sshMachine(machines)
+        machine.daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.loopbackForward.rawValue],
+                                                         generation: "callback-multi-test"))
+        let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
+
+        // Codex: 127.0.0.1:<port>/auth/callback only.
+        let codexPage = NSObject()
+        let codexTab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 11), kind: .browser))
+        service.expectCallbackPage(codexPage, machine: machine.machineID, port: 1455, host: "127.0.0.1",
+                                   path: "/auth/callback", owner: "codex-approval", current: { true })
+        service.adoptPage(codexPage, key: codexTab.id)
+        #expect(service.storePlan(for: codexTab, url: try #require(URL(string: "http://127.0.0.1:1455/auth/callback?code=ok"))) == .derived)
+        #expect(service.storePlan(for: codexTab, url: try #require(URL(string: "http://localhost:1455/auth/callback?code=no"))) == .blank)
+        #expect(service.storePlan(for: codexTab, url: try #require(URL(string: "http://127.0.0.1:1455/callback?code=no"))) == .blank)
+
+        // Google/Antigravity: localhost:<port>/oauth2callback only.
+        let googlePage = NSObject()
+        let googleTab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 12), kind: .browser))
+        service.expectCallbackPage(googlePage, machine: machine.machineID, port: 43210, host: "localhost",
+                                   path: "/oauth2callback", owner: "google-approval", current: { true })
+        service.adoptPage(googlePage, key: googleTab.id)
+        #expect(service.storePlan(for: googleTab, url: try #require(URL(string: "http://localhost:43210/oauth2callback?code=ok"))) == .derived)
+        #expect(service.storePlan(for: googleTab, url: try #require(URL(string: "http://localhost:43210/callback?code=no"))) == .blank)
+        #expect(service.storePlan(for: googleTab, url: try #require(URL(string: "http://127.0.0.1:43210/oauth2callback?code=no"))) == .blank)
+    }
+
     @Test func aChatApprovalExpiresWhenItsOwnTabCloses() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))

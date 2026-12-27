@@ -2327,6 +2327,9 @@ function Columns({
         backLabel={addReturnTo === "models" ? "Models" : "Accounts"}
         {...(accountSignIn ? { signIn: accountSignIn } : {})}
         {...(accountLogIn ? { logIn: () => accountLogIn(addFamily) } : {})}
+        {...((account?.accounts.addSubscriptionOnly ?? appAccounts?.addSubscriptionOnly)
+          ? { kinds: ["direct-subscription"] as const, allowToken: false }
+          : {})}
         existing={accounts.list?.ids ?? []}
         onPendingChange={setAddPending}
         onClose={closeAdd}

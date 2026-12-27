@@ -121,6 +121,9 @@ fn reply_text(preview: &str) -> Option<String> {
     Some(format!("…{}", crate::secret_scan::mask(rest)))
 }
 
+#[path = "subsessions_reparent.rs"]
+mod reparent;
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "subsession_results_tests.rs"]
 mod tests;
