@@ -92,16 +92,24 @@ export function resolvedTarget(reply: unknown): SessionRefTarget | null {
 type Resolver = (query: string) => Promise<unknown>;
 
 /// How many answers are kept; the oldest go first.
-const MAX_KNOWN = 500;
+const MAX_KNOWN = 2_000;
 const known = new Map<string, SessionRefTarget | null>();
-/// When each "no session" answer came. A miss is asked again once it is older than `MISS_KEPT_MS`:
-/// a peer's list not mirrored yet, or a machine not connected yet, answers later (Leo, 2026-11-07,
-/// on a sender chip: "it just never ever loaded the thing in the first place").
+/// When each "no session" answer came. A miss is asked again once it is older than its backoff
+/// window (`MISS_KEPT_MS` on first miss, doubling up to `MISS_MAX_KEPT_MS`): a peer's list not
+/// mirrored yet, or a machine not connected yet, answers later (Leo, 2026-11-07, on a sender chip:
+/// "it just never ever loaded the thing in the first place") without re-probing permanent non-session
+/// code spans (`org/repo`, `dir/subdir`) every few seconds.
 const missedAt = new Map<string, number>();
-export const MISS_KEPT_MS = 15_000;
+const missCounts = new Map<string, number>();
+export const MISS_KEPT_MS = 60_000;
+export const MISS_MAX_KEPT_MS = 10 * 60_000;
 const pending = new Map<string, Promise<SessionRefTarget | null>>();
 const listeners = new Set<() => void>();
 let resolver: Resolver | undefined;
+/// Lowercased machine/peer names the connected daemon knows (`local`, this Mac, peers, session
+/// hosts). Undefined until published so unit tests and environments without host metadata keep
+/// speculative `HOST/NAME` resolution enabled.
+let knownHosts: ReadonlySet<string> | undefined;
 
 /// The label acpmux puts after a sender that named itself (`hub/inbox.rs` `display_sender`): who sent
 /// it is unverified, but the chat it names is still the one to look up.
@@ -124,6 +132,67 @@ export function sessionRefsResolve(): boolean {
   return resolver !== undefined;
 }
 
+/// Records the machine and peer names this daemon can resolve `HOST/NAME` refs against. When new
+/// hosts appear (e.g. a peer connects), cached misses for those hosts are cleared and subscribers
+/// notified so visible chips resolve at once.
+export function setKnownSessionRefHosts(hosts: Iterable<string> | undefined): void {
+  if (hosts === undefined) {
+    if (knownHosts === undefined) return;
+    knownHosts = undefined;
+    for (const listener of listeners) listener();
+    return;
+  }
+  const next = new Set<string>();
+  for (const host of hosts) {
+    const trimmed = host.trim().toLowerCase();
+    if (trimmed) next.add(trimmed);
+  }
+  if (knownHosts !== undefined && knownHosts.size === next.size) {
+    let same = true;
+    for (const host of next) {
+      if (!knownHosts.has(host)) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return;
+  }
+  const added = new Set<string>();
+  if (knownHosts !== undefined) {
+    for (const host of next) {
+      if (!knownHosts.has(host)) added.add(host);
+    }
+  }
+  knownHosts = next;
+  if (added.size > 0) {
+    for (const [query, value] of known) {
+      if (value !== null) continue;
+      const slash = query.indexOf("/");
+      if (slash > 0 && added.has(query.slice(0, slash).toLowerCase())) {
+        known.delete(query);
+        missedAt.delete(query);
+        missCounts.delete(query);
+      }
+    }
+  }
+  for (const listener of listeners) listener();
+}
+
+/// Whether speculative idle resolution of a `HOST/NAME` inline code span is worthwhile: skips
+/// non-host prefixes (`org/repo`, `dir/subdir`, `origin/branch`) once the daemon's host set is known.
+export function canSpeculateNameRef(query: string): boolean {
+  if (knownHosts === undefined) return true;
+  const slash = query.indexOf("/");
+  if (slash <= 0) return false;
+  return knownHosts.has(query.slice(0, slash).toLowerCase());
+}
+
+function missKeptMs(query: string): number {
+  const count = missCounts.get(query) ?? 1;
+  const shift = Math.min(Math.max(0, count - 1), 10);
+  return Math.min(MISS_KEPT_MS * (1 << shift), MISS_MAX_KEPT_MS);
+}
+
 /// What `query` resolved to: its session, null for none, undefined before it was asked.
 export function knownSessionRef(query: string): SessionRefTarget | null | undefined {
   forgetStaleMiss(query);
@@ -132,13 +201,13 @@ export function knownSessionRef(query: string): SessionRefTarget | null | undefi
 
 function forgetStaleMiss(query: string): void {
   const at = missedAt.get(query);
-  if (at === undefined || Date.now() - at < MISS_KEPT_MS) return;
+  if (at === undefined || Date.now() - at < missKeptMs(query)) return;
   missedAt.delete(query);
   known.delete(query);
 }
 
 /// Resolves `query` once; later calls share the answer. A failed ask (not found, refused, no
-/// daemon) is an answer: no session, for `MISS_KEPT_MS`.
+/// daemon) is an answer: no session, for `MISS_KEPT_MS` (backing off on repeat misses).
 export function resolveSessionRef(query: string): Promise<SessionRefTarget | null> {
   forgetStaleMiss(query);
   if (known.has(query)) return Promise.resolve(known.get(query)!);
@@ -153,10 +222,16 @@ export function resolveSessionRef(query: string): Promise<SessionRefTarget | nul
         const oldest = known.keys().next().value!;
         known.delete(oldest);
         missedAt.delete(oldest);
+        missCounts.delete(oldest);
       }
       known.set(query, target);
-      if (target) missedAt.delete(query);
-      else missedAt.set(query, Date.now());
+      if (target) {
+        missedAt.delete(query);
+        missCounts.delete(query);
+      } else {
+        missedAt.set(query, Date.now());
+        missCounts.set(query, (missCounts.get(query) ?? 0) + 1);
+      }
       for (const listener of listeners) listener();
       return target;
     });
@@ -173,7 +248,9 @@ export function subscribeSessionRefs(listener: () => void): () => void {
 export function resetSessionRefs(): void {
   known.clear();
   missedAt.clear();
+  missCounts.clear();
   pending.clear();
+  knownHosts = undefined;
 }
 
 /// How long a name waits for an idle moment before it is resolved anyway.

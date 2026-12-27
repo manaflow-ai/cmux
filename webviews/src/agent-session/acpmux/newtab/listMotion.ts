@@ -101,7 +101,8 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
   const shownKeys = useRef<readonly string[]>([]);
   const keysRef = useRef(keys);
   keysRef.current = keys;
-  const signature = JSON.stringify(keys);
+  let signature = `${keys.length}:`;
+  for (let i = 0; i < keys.length; i += 1) signature += `${keys[i]!.length}:${keys[i]!}|`;
   const observed = useRef<{ root: HTMLElement; stop: () => void; settle: () => void } | null>(null);
   // The list resized since its places were read: they are read again when the size settles.
   const stale = useRef(false);

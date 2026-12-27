@@ -25,7 +25,7 @@ public final class PipeOutput: Sendable {
     /// How long a pipe whose child exited may stay silent before the drain stops.
     public static let exitGrace: Duration = .seconds(1)
     /// Longest line handed to `onLine`; a longer one is cut there (progress lines are short).
-    static let maxLine = 64 * 1024
+    package static let maxLine = 64 * 1024
 
     /// The child's end (`Process.standardOutput` / `standardError`); ours is closed at ``launched()``.
     public let writer: FileHandle
@@ -39,7 +39,7 @@ public final class PipeOutput: Sendable {
     public init(tailBytes: Int? = nil, label: String = "cmux.process.output",
                 onLine: (@Sendable (String) -> Void)? = nil, onWrite: (@Sendable () -> Void)? = nil) throws {
         var fds: [Int32] = [-1, -1]
-        guard pipe(&fds) == 0 else { throw DaemonError.launchFailed("pipe: \(String(cString: strerror(errno)))") }
+        guard pipe(&fds) == 0 else { throw ProcessRunnerError.launchFailed("pipe: \(String(cString: strerror(errno)))") }
         // Close-on-exec on both ends: no other child this app starts inherits a copy (Process dup2s the write end into
         // this child, which clears the flag there only); another holder would only delay the end of file.
         for fd in fds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }

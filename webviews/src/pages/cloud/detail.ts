@@ -294,7 +294,7 @@ export class DetailReader {
     run: () => Promise<boolean>,
   ): Promise<boolean> {
     const current = this.host.get();
-    const key = JSON.stringify([machine, port]);
+    const key = `${machine.length}:${machine}|${port}`;
     if (!this.client || !this.host.canChange() || current?.machine !== machine || this.portActions.has(key))
       return false;
     const generation = this.generation;

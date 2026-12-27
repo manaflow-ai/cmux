@@ -1,6 +1,6 @@
 public import Foundation
 import CmuxNextBrowserCore
-import CmuxNextDaemon
+import CmuxNextCompat
 
 /// Where a new browser tab of a pane's machine goes (cx-2cob): the machine's daemon when it serves
 /// browser tabs; a refusal with the machine's name when another machine is not connected; else
@@ -23,7 +23,7 @@ public nonisolated enum BrowserTabRoute: Equatable, Sendable {
     /// tabs. Never for a Chromium request or a Chromium internal page: those are refused rather
     /// than shown by the wrong engine.
     public static func allowsSessionLocalTab(url: URL?, requested: String?) -> Bool {
-        if CmuxNextDaemon.BrowserEngine(requested: requested) == .cef { return false }
+        if DaemonBrowserEngine(requested: requested) == .cef { return false }
         return !(url.map(ChromiumInternalURL.needsChromium) ?? false)
     }
 }
