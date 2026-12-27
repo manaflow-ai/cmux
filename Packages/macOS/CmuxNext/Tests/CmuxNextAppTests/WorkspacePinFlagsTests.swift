@@ -1,5 +1,5 @@
-@testable import CmuxNextDaemonService
 import CmuxNextBridge
+@testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import Foundation
 import Testing

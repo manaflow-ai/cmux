@@ -1,5 +1,6 @@
 import CmuxNextAppCore
 import CmuxNextActions
+@testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextLayout
 import Foundation

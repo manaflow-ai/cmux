@@ -48,7 +48,7 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/GroupHeaderHoverRevealTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/GroupHeaderTrailingTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/HibernatedTabAgentWakeTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/IconPickerMotionTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextBrowserImportTests/ImportHistorySyncTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ImportHistorySyncTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MenuKeyRoutingTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabPrewarmStallTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NowPlayingCardTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
@@ -186,7 +186,7 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OnboardingAutomaticDetectionTests
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/OutOfSightFramesTests.swift	assert-on-duration	compares animation/media duration constants, not wall time (gate false positive); test added in #29429
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/OutOfSightFramesTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #29429
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PeerStatePushTests.swift	yield-count-poll	yield-count poll needs a Mac run to convert to a deadline poll (follow-up); test added in #26786
-Packages/macOS/CmuxNext/Tests/CmuxNextPaneIntegrationTests/RemoteSessionGoneLinkTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #30721
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/RemoteSessionGoneLinkTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #30721
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SSHMachineSecretsTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in #26771
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarRowsMoveOnRenderServerTests.swift	assert-on-duration	compares animation/media duration constants, not wall time (gate false positive); test added in #24187
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarStraySwitchTests.swift	sleep-then-assert	fixed sleep before assert; needs a Mac/webview run to determinize safely (follow-up); test added in PR unknown

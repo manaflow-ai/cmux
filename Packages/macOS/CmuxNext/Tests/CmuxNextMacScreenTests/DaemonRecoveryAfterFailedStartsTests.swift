@@ -86,7 +86,7 @@ struct DaemonRecoveryAfterFailedStartsTests {
             configuration: .init(binary: binary, session: "cn-diskfull-\(UUID().uuidString.prefix(8).lowercased())",
                                  stateDirectory: root.appendingPathComponent("state"), binaryIsBundled: true),
             environment: { ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"] })
-        let service = DaemonService()
+        let service = DaemonService(mainWork: MainWorkScheduler(budget: MainFrameBudget()))
         // Only the person's Restart here: the automatic restart is DaemonAutoRestartTests'.
         service.recovery.restartsUnresponsiveOwner = { false }
         service.recovery.attach(launcher, wake: service.retryWake)
