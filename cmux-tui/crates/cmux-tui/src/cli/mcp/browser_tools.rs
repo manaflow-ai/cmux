@@ -14,8 +14,10 @@ use serde_json::{Map, Value, json};
 use super::schema::Generator;
 use super::v2_tools::invalid;
 
-const CATALOG_JSON: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/browser-host-operations.json"));
+static CATALOG_JSON: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../spec/browser-host-operations.json"
+)));
 
 /// `browser_repl_eval` runs at most this long: the server answers one call
 /// at a time. The host's own default (120 s) is longer.
@@ -26,7 +28,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) fn catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
-    CATALOG.get_or_init(|| serde_json::from_str(CATALOG_JSON).expect("the checked-in catalog"))
+    CATALOG.get_or_init(|| {
+        serde_json::from_str(&CATALOG_JSON.inflate()).unwrap_or_else(|error| {
+            eprintln!("cmux-tui: embedded browser-host-operations.json failed to parse: {error}");
+            Value::Null
+        })
+    })
 }
 
 pub(super) struct BrowserTool {

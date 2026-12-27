@@ -24,10 +24,16 @@ use std::sync::OnceLock;
 
 /// `packed_str!(include_str!("path"))`: the file, zstd-compressed at compile
 /// time, as a [`PackedStr`]. The path is resolved as `include_str!` resolves
-/// it (relative to the calling file, or
+/// it (relative to the calling file, `concat!("a", "b")`, or
 /// `concat!(env!("CARGO_MANIFEST_DIR"), "/path")`), the file is a rebuild
 /// dependency, and the build proves the bytes inflate back to the file.
 pub use cmux_embed_macros::packed_str;
+
+/// `minified_json_str!(include_str!("path"))`: validates the file as RFC 8259
+/// JSON at compile time, strips insignificant whitespace, and expands to a
+/// plain `&'static str`. Keeps clean-page sharing across processes with zero
+/// runtime inflation.
+pub use cmux_embed_macros::minified_json_str;
 
 /// A text compiled in zstd-compressed by [`packed_str!`].
 pub struct PackedStr {

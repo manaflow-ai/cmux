@@ -72,6 +72,13 @@ public final class AgentPageDrawnParking: NSView {
     override public var acceptsFirstResponder: Bool { false }
     override public func accessibilityChildren() -> [Any]? { [] }
 
+    override public func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil else { return }
+        for entry in entries { entry.timer.cancel(); entry.cover = nil }
+        entries.removeAll()
+    }
+
     /// `window`'s keeper; nil before its first park.
     public static func of(_ window: NSWindow?) -> AgentPageDrawnParking? {
         window?.contentView?.subviews.lazy.compactMap { $0 as? AgentPageDrawnParking }.first

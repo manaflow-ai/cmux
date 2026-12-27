@@ -7,6 +7,7 @@
 // motion) turns each movement into a crossfade.
 import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MOTION_MS } from "../../motion/scale.generated";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { sceneMotionEnv, sceneTransitionKind, sceneTransitionLeaveMs, type SceneMotionEnv } from "./motionProps";
 import type { SceneNode, SceneStore } from "./store";
 
@@ -16,7 +17,7 @@ export const SCENE_LEAVE_MS = MOTION_MS.quick;
 /** The leave's length now: `--cmux-motion-quick` as the page computes it (ui.animationSpeed scales it). */
 function leaveMs(): number {
   try {
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--cmux-motion-quick").trim();
+    const value = motionToken(document.documentElement, "--cmux-motion-quick", document);
     const number = Number.parseFloat(value);
     if (!Number.isFinite(number) || number < 0) return SCENE_LEAVE_MS;
     return value.endsWith("ms") ? number : value.endsWith("s") ? number * 1000 : number;

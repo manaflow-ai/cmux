@@ -30,7 +30,7 @@ export function environmentCardFits(paneWidth: number, column: number, fullWidth
 
 const subscribeWidth = (listener: () => void) => {
   if (typeof window === "undefined") return () => undefined;
-  window.addEventListener("resize", listener);
+  window.addEventListener("resize", listener, { passive: true });
   return () => window.removeEventListener("resize", listener);
 };
 const paneWidth = () => (typeof window === "undefined" ? 0 : window.innerWidth);
