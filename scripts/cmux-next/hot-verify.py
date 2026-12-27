@@ -1292,11 +1292,12 @@ class Side:
             if partial is not None:
                 partial.unlink(missing_ok=True)
 
-    def stop(self, keep_dev_server_of: Path | None = None) -> list[str]:
+    def stop(self, keep_dev_server_of: Path | None = None, force: bool = False) -> list[str]:
         """Stops the copy and what the look started for it (its dev server, the head's checkout, the recorder);
         the errors, if any. KEEP_DEV_SERVER_OF (a run reusing its copy for the same checkout): the dev server a
         last run started for that checkout and that still answers stays up, so the next apply points the copy at
-        it again instead of starting a cold one (apply_web)."""
+        it again instead of starting a cold one (apply_web).
+        FORCE (a look, which has no person at it): also while macOS asks to sign in for the copy."""
         errors = []
         if not self.exists():
             return errors
@@ -1320,7 +1321,7 @@ class Side:
             with contextlib.suppress(OSError):
                 os.kill(recorder, 15)
         try:
-            self.run("stop", "--force", timeout=120)
+            self.run("stop", *(["--force"] if force else []), timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
             # The copy may still be running. Keep its checkout and cleanup record for a retry.
             return [str(error)]
@@ -3856,7 +3857,7 @@ def command_look(args) -> int:
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
         if not args.watch:
             with phases("stop"):
-                receipt["errors"] += side.stop()
+                receipt["errors"] += side.stop(force=True)
         return finish(out, receipt, phases, began, EXIT_FAILED)
 
 
@@ -4868,7 +4869,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         if reused is not None:
             return reused
         if side.exists():
-            errors = side.stop()
+            errors = side.stop(force=True)
             if errors:
                 raise LookError("; ".join(errors))
         if prepared is not None:
@@ -5276,7 +5277,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                      and not planned.get("ffi_baseline") and "rust" not in (planned.get("layers") or []))
         if not args.watch and not keep_warm:
             with phases("stop"):
-                receipt["errors"] += side.stop()
+                receipt["errors"] += side.stop(force=True)
             if prepared is not None:
                 prepared.finish()
             shutil.rmtree(scratch, ignore_errors=True)
@@ -5321,7 +5322,7 @@ def command_stop(args) -> int:
     errors = side.stop()
     if not errors and getattr(args, "remove", False) and side.exists():
         try:
-            side.run("remove", "--force", timeout=300)
+            side.run("remove", timeout=300)
         except (LookError, subprocess.SubprocessError) as error:
             errors.append(str(error))
     for error in errors:
@@ -6009,7 +6010,7 @@ def command_run(args) -> int:
                 result["remade_because"] = remake
                 if side.exists():
                     side_mutation_started = True
-                    side.run("remove", "--keep-sign-in", "--force", timeout=300)
+                    side.run("remove", "--keep-sign-in", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
                     side_mutation_started = True

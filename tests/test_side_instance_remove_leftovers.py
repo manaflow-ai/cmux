@@ -253,6 +253,17 @@ class SideInstanceRemoveLeftoversTests(remake.SideInstanceRemakeTests):
                 self.assertIn("that question can stay on the screen", done.stderr)
                 self.assertFalse(app.runs())
 
+    def test_a_rollback_goes_on_while_macos_asks(self):
+        self.make(self.app("nightly2", "com.cmuxterm.app.nightly", "cmux-next"))
+        app = self.start_app("open")
+        self.tool("open", "#!/bin/sh\nexit 1\n")  # the relaunch is not under test
+        before = os.stat(self.ident["app"]).st_ino
+        done = self.side("rollback", "pr-1")
+        self.assertIn("that question can stay on the screen", done.stderr)
+        self.assertNotIn("run this again", done.stderr)
+        self.assertFalse(app.runs())
+        self.assertNotEqual(os.stat(self.ident["app"]).st_ino, before, "the build before is in place")
+
     def test_what_the_spare_leaves_counts(self):
         done = self.side("spare", "pr-1")
         spare = self.tmp / "side/pr-1-f1/.side-instance"

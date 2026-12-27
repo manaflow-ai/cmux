@@ -1653,7 +1653,7 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     [[ -d "$entry/app" && -f "$entry/side-instance" ]] || die "$entry is not a whole history entry"
     t0="$(now_s)"
     was="" placement="$(cat "$dir/placement" 2>/dev/null || echo parked)"
-    if running || [[ -n "$(copy_pids)" ]]; then was=1; "$0" stop "$name" >/dev/null; fi
+    if running || [[ -n "$(copy_pids)" ]]; then was=1; "$0" stop "$name" --force >/dev/null; fi # loops call it, with nobody to answer a question
     t_stop="$(now_s)"
     cur="$(sed -n 's/^app=//p' "$marker")" prev_bundle="$(sed -n 's/^bundle=//p' "$marker")"
     target="$(sed -n 's/^app=//p' "$entry/side-instance")"
