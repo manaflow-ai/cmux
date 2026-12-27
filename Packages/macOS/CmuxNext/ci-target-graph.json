@@ -1708,7 +1708,8 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextFiles"
+        "CmuxNextFiles",
+        "CmuxNextSettings"
       ],
       "packages": [
         "CmuxVisibleRows"
@@ -2773,6 +2774,7 @@
         "CmuxNextIcons",
         "CmuxNextRemoteBrowser",
         "CmuxNextRemoteView",
+        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": [

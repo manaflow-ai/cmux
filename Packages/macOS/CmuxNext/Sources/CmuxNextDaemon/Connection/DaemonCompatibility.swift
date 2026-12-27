@@ -1,4 +1,4 @@
-import Foundation; public import CmuxNextCompat
+import Foundation
 
 /// What one cmux-tui daemon can do for this app, from its `identify` (or
 /// from the handshake that refused it). Every machine reports its own:

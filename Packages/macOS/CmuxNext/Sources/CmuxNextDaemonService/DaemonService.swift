@@ -1,6 +1,6 @@
 import AppKit
 public import CmuxNextActions
-public import CmuxNextCompat
+import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
 public import CmuxNextWakeups

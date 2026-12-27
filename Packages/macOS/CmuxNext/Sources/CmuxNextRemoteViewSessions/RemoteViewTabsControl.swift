@@ -1,4 +1,4 @@
-public import CmuxNextCompat
+public import CmuxNextSettings
 import CmuxNextRemoteView
 import Foundation
 

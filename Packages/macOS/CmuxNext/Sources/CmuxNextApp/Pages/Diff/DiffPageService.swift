@@ -5,7 +5,7 @@ import CmuxNextBridge
 import CmuxNextCompat
 import struct CmuxNextControl.LaunchIdentity
 import CmuxNextDesign
-import typealias CmuxNextDaemon.DaemonError
+import enum CmuxNextDaemon.DaemonError
 import typealias CmuxNextDaemon.SurfaceID
 import class CmuxNextDaemon.TabModel
 import CmuxNextDaemonService

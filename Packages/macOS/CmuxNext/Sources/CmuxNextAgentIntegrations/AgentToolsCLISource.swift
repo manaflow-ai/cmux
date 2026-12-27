@@ -67,7 +67,7 @@ public final class AgentToolsCLISource: AgentToolsSource {
     @concurrent nonisolated static func setupMCP(_ cli: URL, _ arguments: [String]) async -> Data? {
         var environment = ProcessInfo.processInfo.environment
         if let path = LoginEnvironment.shared.rememberedPath() { environment["PATH"] = path }
-        let result = try? await ProcessRunner.run(executable: cli, arguments: ["--json", "setup", "mcp"] + arguments,
+        let result = try? await ChildProcessRunner.run(executable: cli, arguments: ["--json", "setup", "mcp"] + arguments,
                                                   environment: environment, timeout: .seconds(90), clock: ContinuousClock())
         return result?.stdout
     }

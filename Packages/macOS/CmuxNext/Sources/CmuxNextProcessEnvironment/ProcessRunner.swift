@@ -16,7 +16,7 @@ import Dispatch
 /// timeout shorter than the work. `timeout` stays the hard cap when supplied; nil selects an
 /// idle-only deadline when `progressIdle` is set. With neither, wait for the child's exit or
 /// caller cancellation, including while a live child is starved of CPU.
-public struct ProcessRunner {
+public struct ChildProcessRunner {
     public init() {}
     @concurrent public static func run(
         executable: URL,
@@ -40,7 +40,7 @@ public struct ProcessRunner {
         stdoutLine: (@Sendable (String) -> Void)? = nil,
         clock: any Clock<Duration>
     ) async throws -> ProcessResult {
-        if let outputTailBytes, outputTailBytes <= 0 { throw DaemonError.launchFailed("output tail must be positive") }
+        if let outputTailBytes, outputTailBytes <= 0 { throw ProcessRunnerError.launchFailed("output tail must be positive") }
         // A caller cancelled before the child starts gets no child (its `onCancel` runs at once,
         // before anything launched).
         try Task.checkCancellation()
@@ -129,13 +129,13 @@ public struct ProcessRunner {
                 guard let first = try await group.next() else { return Int32.min }
                 guard let status = first else {
                     try Task.checkCancellation()
-                    throw DaemonError.launchFailed("could not start \(executable.path)")
+                    throw ProcessRunnerError.launchFailed("could not start \(executable.path)")
                 }
                 if status == Int32.min {
                     // Interactive shells ignore SIGTERM, so kill outright; the
                     // waiter task resumes once the child is reaped.
                     box.kill()
-                    throw DaemonError.timedOut("\(executable.lastPathComponent) \(arguments.joined(separator: " "))")
+                    throw ProcessRunnerError.timedOut("\(executable.lastPathComponent) \(arguments.joined(separator: " "))")
                 }
                 return status
             }
@@ -151,7 +151,7 @@ public struct ProcessRunner {
     package static func waitForDeadline(timeout: Duration?, progressIdle: Duration?, clock: any Clock<Duration>,
                                 progress: (@Sendable () -> Int)?) async throws {
         guard let progressIdle, let progress else {
-            guard let timeout else { throw DaemonError.launchFailed("process requires an elapsed or idle deadline") }
+            guard let timeout else { throw ProcessRunnerError.launchFailed("process requires an elapsed or idle deadline") }
             // wakeup-allow: one-shot deadline, cancelled when the child exits or its caller cancels.
             try await clock.sleep(for: timeout)
             return

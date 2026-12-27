@@ -1,4 +1,3 @@
-public import CmuxNextCompat
 extension DaemonError {
     /// The daemon has neither a runtime nor a tab for the surface a command named (`surface.not_found`):
     /// the terminal was closed. Asking again gets the same answer, so callers stop instead of retrying.

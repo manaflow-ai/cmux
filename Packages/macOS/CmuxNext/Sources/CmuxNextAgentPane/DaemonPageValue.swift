@@ -2,7 +2,7 @@ public import CmuxNextDaemon
 public import CmuxNextPages
 public import CmuxNextSettings
 import Foundation
-public import CmuxNextCompat
+import CmuxNextCompat
 
 /// A value between a page and the session host (react-pages.md 1.1): params from the page's JSON
 /// to the session host's, a result back, and a session host refusal as the page's error, its

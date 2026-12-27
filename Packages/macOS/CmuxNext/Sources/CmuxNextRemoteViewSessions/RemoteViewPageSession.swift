@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextCompat
 public import CmuxNextRemoteView
+public import CmuxNextSettings
 public import CmuxVNC
 
 /// The live part of a `remote_view` tab: the pane and its stream source.

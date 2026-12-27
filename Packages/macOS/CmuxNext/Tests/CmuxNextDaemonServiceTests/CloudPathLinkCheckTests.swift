@@ -1,4 +1,4 @@
-import typealias CmuxNextDaemon.DaemonError
+import enum CmuxNextDaemon.DaemonError
 import struct CmuxNextDaemon.FileSystemReadRequest
 import struct CmuxNextDaemon.FileSystemReplaceRequest
 import struct CmuxNextDaemon.FileSystemStatRequest
