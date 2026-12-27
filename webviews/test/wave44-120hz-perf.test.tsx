@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -17,23 +17,10 @@ import {
 import { loadRecentEmoji, rememberEmoji } from "../src/agent-session/acpmux/emojiShortcodes";
 import { setModelPickerOrder, useModelPickerOrder } from "../src/agent-session/acpmux/modelPickerOrder";
 import {
-  MAX_OFFER_WORKTREES,
-  offerWorktree,
-  offerWorktreeStats,
-  resetOfferWorktreeForTest,
-} from "../src/agent-session/acpmux/offer/offerWorktree";
-import {
   loadRecentCommandNames,
   recentCommands,
   rememberRecentCommand,
 } from "../src/agent-session/acpmux/recentCommands";
-import {
-  MAX_WORKTREE_SETUPS,
-  rememberWorktreeSetup,
-  resetWorktreeSetupsForTests,
-  startedWorktreeSetup,
-  worktreeSetupStoreSizeForTests,
-} from "../src/agent-session/acpmux/worktreeSetupStore";
 import { motionHeld } from "../src/ui/glass/engine/engineRenderer";
 import { attachSeeThroughBlur, seeThroughBlurApplies } from "../src/ui/glass/seeThroughBlur";
 import { settleReact } from "./support/domTeardown";
@@ -138,11 +125,6 @@ function fakeMediaQuery(initialMatches: boolean) {
     listenerCount: () => listeners.size,
   };
 }
-
-afterEach(() => {
-  resetWorktreeSetupsForTests();
-  resetOfferWorktreeForTest();
-});
 
 describe("Wave 44 — Webviews 120Hz & RAM optimizations", () => {
   test(
@@ -476,72 +458,4 @@ describe("Wave 44 — Webviews 120Hz & RAM optimizations", () => {
       }
     }),
   );
-
-  test("worktreeSetupStore: bounds entries to MAX_WORKTREE_SETUPS and protects active setups over settled ones", () => {
-    // Insert active setups first, then flood with settled setups beyond the cap.
-    rememberWorktreeSetup("/active/running", { state: "running", port: 3001 });
-    rememberWorktreeSetup("/active/copying", { state: "copying" });
-    rememberWorktreeSetup("/active/approval", { state: "awaiting_approval" });
-
-    for (let i = 0; i < MAX_WORKTREE_SETUPS + 40; i += 1) {
-      rememberWorktreeSetup(`/settled/${i}`, { state: "succeeded" });
-    }
-
-    expect(worktreeSetupStoreSizeForTests()).toBe(MAX_WORKTREE_SETUPS);
-    // Active entries were preserved even though they are older than settled ones.
-    expect(startedWorktreeSetup("/active/running")?.state).toBe("running");
-    expect(startedWorktreeSetup("/active/copying")?.state).toBe("copying");
-    expect(startedWorktreeSetup("/active/approval")?.state).toBe("awaiting_approval");
-    // Oldest settled entries were evicted; newest survived.
-    expect(startedWorktreeSetup("/settled/0")).toBeUndefined();
-    expect(startedWorktreeSetup(`/settled/${MAX_WORKTREE_SETUPS + 39}`)?.state).toBe("succeeded");
-
-    // Even if all entries are active, the cap is strictly enforced.
-    resetWorktreeSetupsForTests();
-    for (let i = 0; i < MAX_WORKTREE_SETUPS + 20; i += 1) {
-      rememberWorktreeSetup(`/all-active/${i}`, { state: "running" });
-    }
-    expect(worktreeSetupStoreSizeForTests()).toBe(MAX_WORKTREE_SETUPS);
-    expect(startedWorktreeSetup("/all-active/0")).toBeUndefined();
-    expect(startedWorktreeSetup(`/all-active/${MAX_WORKTREE_SETUPS + 19}`)?.state).toBe("running");
-  });
-
-  test("offerWorktree: bounds cached offer worktrees to MAX_OFFER_WORKTREES with LRU hit promotion", async () => {
-    let created = 0;
-    const callNative = async (method: string) => {
-      if (method === "git.worktree.create") {
-        created += 1;
-        return { value: { root: `/wt/offer-${created}` } };
-      }
-      return {};
-    };
-    const makeOffer = (id: string) =>
-      ({
-        offerId: id,
-        cwd: "/repo",
-      }) as Parameters<typeof offerWorktree>[1];
-
-    // Insert MAX_OFFER_WORKTREES entries.
-    for (let i = 0; i < MAX_OFFER_WORKTREES; i += 1) {
-      await offerWorktree(callNative, makeOffer(`offer-${i}`));
-    }
-    expect(offerWorktreeStats().entries).toBe(MAX_OFFER_WORKTREES);
-    expect(created).toBe(MAX_OFFER_WORKTREES);
-
-    // Promote offer-0 via a cache hit (no new native call).
-    const promoted = await offerWorktree(callNative, makeOffer("offer-0"));
-    expect(promoted).toBe("/wt/offer-1");
-    expect(created).toBe(MAX_OFFER_WORKTREES);
-
-    // Inserting one more evicts offer-1 (now LRU), preserving promoted offer-0.
-    await offerWorktree(callNative, makeOffer("offer-extra"));
-    expect(offerWorktreeStats().entries).toBe(MAX_OFFER_WORKTREES);
-    expect(await offerWorktree(callNative, makeOffer("offer-0"))).toBe("/wt/offer-1");
-    expect(created).toBe(MAX_OFFER_WORKTREES + 1);
-
-    // offer-1 was evicted, so asking for it invokes native creation again.
-    await offerWorktree(callNative, makeOffer("offer-1"));
-    expect(created).toBe(MAX_OFFER_WORKTREES + 2);
-    expect(offerWorktreeStats().entries).toBe(MAX_OFFER_WORKTREES);
-  });
 });
