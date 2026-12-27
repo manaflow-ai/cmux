@@ -22,6 +22,19 @@ public struct ParkedTerminal: Error, Sendable, Equatable {
     }
 }
 
+extension ParkedTerminal {
+    /// The rows a card shows of terminal `tab` of `store`, read over `connection`, which starts nothing: its screen, or the
+    /// saved one while its shell waits to start (`read-screen` starts it). Nil: not known now.
+    @MainActor public static func screenText(of tab: TabModel, in store: DaemonStore, over connection: DaemonConnection?,
+                                             at endpoint: () async throws -> DaemonEndpoint) async -> String? {
+        guard store.hasLiveTree, let connection else { return nil }
+        guard tab.isParked else { return try? await connection.request(ReadScreenRequest(surface: tab.surface), timeout: .seconds(2)).text }
+        let target = TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: store.generation)
+        guard store.identity?.supports(DaemonCapability.attachNoStart.rawValue) == true, let endpoint = try? await endpoint() else { return nil }
+        return await savedScreen(of: target, at: endpoint)
+    }
+}
+
 extension TerminalAttachment {
     /// Whether an attach leaves a tab whose shell waits to start as it is (`attach-no-start-v1`).
     public enum StartsNothing: Sendable {
@@ -57,9 +70,23 @@ extension TabModel {
 }
 
 extension ParkedTerminal {
-    /// Refuses an attach of a machine's `viewer` to a parked `terminal` of `store`: an older cmux there starts its shell.
-    @MainActor public static func refuse(_ terminal: ResourceID?, in store: DaemonStore, viewer: Bool) throws {
-        if viewer, let terminal, store.tab(terminalResource: terminal)?.isParked == true { throw ParkedTerminal(screen: nil) }
+    /// What a view attaches to.
+    public enum Sought: Sendable {
+        /// The terminal of the tab with this durable id.
+        case tab(String)
+        /// A terminal by its own id: it may have no tab on its machine, and then none there can wait to start.
+        case terminal(ResourceID)
+    }
+
+    /// Refuses an attach of a machine's `viewer` unless `store` shows that the terminal runs: an older cmux there starts the
+    /// shell of a parked one. The tree from before a reconnect shows nothing, nor does one without the tab.
+    @MainActor public static func refuse(_ sought: Sought, in store: DaemonStore, viewer: Bool) throws {
+        guard viewer else { return }
+        let starts = switch sought {
+        case .tab(let id): store.tab(idOrResource: id)?.isParked ?? true
+        case .terminal(let id): store.tab(terminalResource: id)?.isParked ?? false
+        }
+        if starts || !store.hasLiveTree { throw ParkedTerminal(screen: nil) }
     }
 
     /// Returns when tab `key` of `store` is not parked, or not there, or the caller's task ends.

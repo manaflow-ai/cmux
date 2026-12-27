@@ -208,17 +208,17 @@ public actor AgentSessionAttachClient {
         // the remote wire asks two at once (the page's session list and its attach, sent together
         // since #27755). The later one waits and is then a page of the live attachment.
         let previous = attachTail
-        let command = mode.command
         // task-owner: this attach; the next attach waits on it, and the caller's cancel cancels it
         let task = Task {
             await previous?.value
-            // A caller that cancelled while this attach waited gets nothing sent and keeps no
-            // handler: the earlier attach's pushes still go to its own.
+            // Cancelled while it waited: nothing is sent, and the earlier attach's pushes still go to its own handler.
             try Task.checkCancellation()
             self.handler.set(events)
-            let (transport, served) = try await self.liveConnection()
-            let page = try await AgentSessionShow.judged(self.page(afterSeq, beforeSeq, limit, kinds, maxBytes: served.pageBytes ? maxBytes : nil), by: self.showOnly, on: transport, served, timeout: self.requestTimeout)
-            return try await self.call(command, page, on: transport)
+            do {
+                let (transport, served) = try await self.liveConnection()
+                let page = try await AgentSessionShow.judged(self.page(afterSeq, beforeSeq, limit, kinds, maxBytes: served.pageBytes ? maxBytes : nil), by: self.showOnly, on: transport, served, timeout: self.requestTimeout)
+                return try await self.call(self.mode.command, page, on: transport)
+            } catch { self.showOnly?.failed(); throw error }
         }
         attachTail = Task { _ = await task.result }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -1092,7 +1092,7 @@ public actor AgentSessionAttachClient {
                 transport.close()
                 throw AgentSessionAttachError(code: "agent_session.unsupported", message: mode.unsupportedMessage)
             }
-            served = Served(supports: { identity.supports($0) }, isAttach: mode == .attach, files: identity.launchSnapshotPath)
+            served = Served(supports: { identity.supports($0) }, isAttach: mode == .attach, files: identity.launchSnapshotPath, generation: identity.generation)
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).

@@ -148,26 +148,26 @@ extension AgentTabContent {
     static func showGate(for key: AgentTabKey, of machine: String, in services: AppServices) -> AgentSessionShowOnly? {
         guard ServerReach.isJoinedMac(machineID: machine) else { return nil }
         if let gate = services.agentTabs.showGates[key] { return gate }
-        let gate = AgentSessionShowOnly { [weak services] waits in if let services, let waits { chatWaits(key, waits, in: services) } }
-        services.agentTabs.showGates[key] = gate
-        return gate
+        let gate = AgentSessionShowOnly(reads: services.agentTabs.showGates.first { $0.key.machine == machine }?.value.reads ?? AgentSessionShowReads(), isShown: { [weak services] in
+            services?.locateTab(key.key, onMachine: machine).flatMap { services?.paneController(for: $0.1) }.map { $0.currentTabKey == key.key && $0.presence == .visible } ?? false
+        }) { [weak services] waits in if let services { chatWaits(key, waits, in: services) } }
+        services.agentTabs.showGates[key] = gate; return gate
     }
 
-    /// Chat `key` would start something on its Mac: its page goes, and Show Chat is the way in.
-    private static func chatWaits(_ key: AgentTabKey, _ waits: AgentSessionShowOnly.Waits, in services: AppServices) {
-        guard let page = services.agentTabs.views.removeValue(forKey: key) else { return }
+    /// Chat `key` would start something on its Mac: Show Chat is the way in; its page (with the text typed) stays under it. Nil: the chat opens.
+    private static func chatWaits(_ key: AgentTabKey, _ waits: AgentSessionShowOnly.Waits?, in services: AppServices) {
+        let old = services.agentTabs.notices[key]; guard let waits else { return old == nil ? () : showAgain(key, notice: nil, in: services) }
+        guard old == nil, services.agentTabs.views[key] != nil else { return }
         let why = waits == .asleep ? JoinedMachine.chatAsleep : waits == .protectedFolder ? JoinedMachine.chatFolderProtected : JoinedMachine.chatStateUnknown
         showAgain(key, notice: MachineWaitsView(message: JoinedMachine.chatWaits(services.machines.machineName(key.machine) ?? key.machine), detail: why, button: JoinedMachine.showChat) { [weak services] in
-            services?.agentTabs.showGates[key]?.open()
-            if let services { showAgain(key, notice: nil, in: services) }
+            if let services { services.agentTabs.showGates[key]?.open(); showAgain(key, notice: nil, in: services) }
         }, in: services)
-        services.agentTabs.machineLink.forget(page)
-        services.agentTabs.retirer.retire(page)
     }
 
-    /// A chat that waited and comes back on screen reads its state again: its agent may run now.
+    /// A chat back on screen: the click's permission ended when it left, and one that waited reads its state again.
     private func judgeAnew(_ key: AgentTabKey) {
-        guard let notice = pane.services.agentTabs.notices[key] as? MachineWaitsView, notice.wasShown, notice.window == nil, pane.currentTabKey != key.key else { return }
+        guard pane.currentTabKey != key.key else { return }; pane.services.agentTabs.showGates[key]?.close()
+        guard let notice = pane.services.agentTabs.notices[key] as? MachineWaitsView, notice.wasShown, notice.window == nil else { return }
         pane.services.agentTabs.notices[key] = nil
     }
 

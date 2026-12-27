@@ -372,8 +372,8 @@ extension AgentTabStore {
             host.servesLogin = daemon.supports(DaemonCapability.agentSessionLogin.rawValue)
             if started {
                 // The tab may still be provisional here: each handshake reads its store surface.
-                host.existing = { [weak tabs] in
-                    guard let tabs else { throw CancellationError() }
+                host.existing = { [weak tabs, weak daemon, looks = host.showOnly != nil] in
+                    guard let tabs else { throw CancellationError() }; if looks, await daemon?.store.hasLiveTree != true { throw DaemonError.notConnected } // the surface below is the tree's
                     return try await tabs.existingRemoteChat(key.key, machine: key.machine)
                 }
             }

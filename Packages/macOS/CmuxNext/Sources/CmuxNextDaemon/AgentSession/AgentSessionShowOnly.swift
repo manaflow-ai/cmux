@@ -84,13 +84,40 @@ public nonisolated final class AgentSessionShowOnly: Sendable {
 
     // MARK: One tab's
 
-    private let asked = Mutex(false)
+    /// The person's click: it waits for the next attach, then holds for that attach's connection.
+    private struct Permission {
+        var asked = false
+        weak var connection: LineTransport?
+    }
+
+    private let permission = Mutex(Permission())
+    /// The state of that Mac's chats, shared by the gates of its tabs.
+    public let reads: AgentSessionShowReads
+    /// Whether the chat's tab is on screen.
+    private let isShown: @MainActor @Sendable () -> Bool
     /// Told at each attach why the chat waits, or nil: it opens.
     let report: @MainActor @Sendable (Waits?) -> Void
 
-    public init(report: @escaping @MainActor @Sendable (Waits?) -> Void) { self.report = report }
+    public init(reads: AgentSessionShowReads = AgentSessionShowReads(), isShown: @escaping @MainActor @Sendable () -> Bool = { true },
+                report: @escaping @MainActor @Sendable (Waits?) -> Void) {
+        (self.reads, self.isShown, self.report) = (reads, isShown, report)
+    }
 
-    /// The person asked for the chat: the next connection opens it.
-    public func open() { asked.withLock { $0 = true } }
-    func takeOpen() -> Bool { asked.withLock { asked in defer { asked = false }; return asked } }
+    /// The person asked for the chat: the next attach opens it.
+    public func open() { permission.withLock { $0.asked = true } }
+
+    /// The permission ends: the attach failed, or the tab went off screen.
+    public func close() { permission.withLock { $0 = Permission() } }
+
+    /// Whether the person's click opens the chat on `connection`.
+    func opens(on connection: LineTransport) async -> Bool {
+        guard await isShown() else {
+            close()
+            return false
+        }
+        return permission.withLock { permission in
+            if permission.asked { permission = Permission(connection: connection) }
+            return permission.connection === connection
+        }
+    }
 }

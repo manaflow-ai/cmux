@@ -529,7 +529,7 @@ final class AgentTabStore {
     /// pane then shows the "runs on" notice).
     func view(for key: String, machine: String? = nil, known: (record: AgentSessionRef, store: DaemonStore)? = nil, leaving: PaneController? = nil) -> AgentPaneView? { // known: a tab no store lists (a reserved Cmd-N page); leaving: the pane that shows the tab now, and leaves another tab for it (`idlePage`)
         let tabKey = tabKey(key, machine: machine)
-        if let view = views[tabKey] { return view }; if showGates[tabKey] != nil, notices[tabKey] != nil { return nil }
+        if showGates[tabKey] != nil, notices[tabKey] != nil { return nil }; if let view = views[tabKey] { return view }
         pageStampBook.mark("view_requested", "\(tabKey)", page: nil); defer { views[tabKey].map { pageStampBook.made("\(tabKey)", page: $0.model) } }
         let key = tabKey.key
         guard let (record, store) = known ?? record(for: tabKey) else { return nil }

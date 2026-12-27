@@ -178,6 +178,36 @@ import Testing
         await next.close()
     }
 
+    /// Off screen, or hidden and shown again before the page attached: the click is over.
+    @Test(arguments: [true, false]) func theClickIsOverWhenTheTabLeavesTheScreen(shownAgain: Bool) async throws {
+        let page = try Page(status: "idle", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let gate = Rule(isShown: { shownAgain }) { _ in }, client = page.client(gate)
+        gate.open()
+        if shownAgain { gate.close() }
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 0)
+        await client.close()
+    }
+
+    /// A shared read ends with the connection it ran on: another chat then asks on its own.
+    @Test func aChatAsksOnItsOwnWhenTheSharedReadFailed() async throws {
+        let dead = try Page(status: "ready", git: Self.noRepository), page = try Page(status: "ready", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let reads = AgentSessionShowReads(), served = AgentSessionAttachServed()
+        let gone = try LineTransport(path: dead.daemon.path), live = try LineTransport(path: page.daemon.path)
+        gone.start(onEvent: { _, _, _ in }, onClose: { _ in })
+        live.start(onEvent: { _, _, _ in }, onClose: { _ in })
+        dead.daemon.stop()
+        gone.close()
+        #expect(await reads.waits("other", from: AgentSessionShowReader(transport: gone, timeout: .seconds(2)), served) == .unknown)
+        let own = await AgentSessionShowReader(transport: live, timeout: .seconds(2)).chats()
+        #expect(own.status(of: "s") == "ready" && own.folders["s"] == "/Users/sam/fun")
+        _ = await reads.waits("s", from: AgentSessionShowReader(transport: live, timeout: .seconds(2)), served)
+        #expect(page.count("mobile-chat-sessions") == 6 && page.count("git.status") == 0, "no home folder: git is not asked")
+        live.close()
+    }
+
     @Test func aRunningChatOpensAtOnceAndIsReadAnewEachTime() async throws {
         let page = try Page(status: "running", git: Self.noRepository)
         defer { page.daemon.stop() }
@@ -224,6 +254,34 @@ import Testing
     }
 
     // MARK: Parked terminals
+
+    /// Only the tree of this connection, with the terminal running in it, lets a view attach on another of the person's Macs.
+    @Test @MainActor func aViewAttachesOnlyUnderALiveTreeThatShowsTheTerminal() throws {
+        let store = DaemonStore()
+        func fill(parked: Bool) {
+            var tab = TabSnapshot(surface: 1, tabResourceID: "tab_a", terminalResourceID: "term_a", title: "a")
+            if parked { (tab.dead, tab.relaunch) = (true, TabRelaunch(cwd: "/tmp", onShow: true)) }
+            store.apply(snapshot: DaemonTree(generation: "boot-1", workspaces: [WorkspaceSnapshot(id: 1, key: WorkspaceKey(rawValue: "w"), name: "w", screens: [
+                ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [tab])])])]))
+        }
+        func refused(_ sought: ParkedTerminal.Sought, viewer: Bool = true) -> Bool {
+            do { try ParkedTerminal.refuse(sought, in: store, viewer: viewer); return false } catch { return true }
+        }
+        let identity = DaemonIdentity(generation: "boot-1")
+        fill(parked: false)
+        #expect(!store.hasLiveTree && refused(.tab("tab_a")), "the tree saved at the last quit")
+        _ = DaemonConnectionChange.connected(identity, nil).apply(to: store)
+        #expect(!store.hasLiveTree && refused(.tab("tab_a")) && refused(.terminal("term_a")))
+        #expect(!refused(.tab("tab_a"), viewer: false))
+        fill(parked: false)
+        #expect(store.hasLiveTree && !refused(.tab("tab_a")) && !refused(.terminal("term_a")))
+        #expect(refused(.tab("tab_b")), "the tree has no such tab")
+        #expect(!refused(.terminal("term_b")), "a terminal with no tab there: nothing waits to start")
+        fill(parked: true)
+        #expect(refused(.tab("tab_a")) && refused(.terminal("term_a")))
+        _ = DaemonConnectionChange.disconnected("test").apply(to: store)
+        #expect(!store.hasLiveTree)
+    }
 
     @Test func aSavedScreenIsReadWithoutAStart() async throws {
         let daemon = try PresenceDaemon(capabilities: ["attach-no-start-v1"], answers: ["attach-surface": ["parked": true, "screen": "$ make\ndone"]])
