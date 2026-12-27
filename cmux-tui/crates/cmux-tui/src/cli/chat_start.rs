@@ -1255,14 +1255,12 @@ fn read_catalog(global: &GlobalArgs) -> Result<Value, Value> {
                "message": super::wire::resolve_failure_message(&error),
                "details": {}, "retryable": true})
     })?;
-    let unreachable = |error: cmux::Error| {
-        json!({"code": "daemon.unreachable", "message": error.to_string(), "details": {},
-               "retryable": true})
-    };
-    let client =
-        cmux::Client::connect(cmux::Config::from_socket_path(socket).with_timeout(CATALOG_TIMEOUT))
-            .map_err(unreachable)?;
-    client.call("machine.list", CallKind::Read, json!({"catalog": true})).map_err(unreachable)
+    let unreachable = |error: &dyn std::fmt::Display| json!({"code": "daemon.unreachable", "message": error.to_string(), "details": {}, "retryable": true});
+    cmux_unix_socket::selected_machine::check(&socket).map_err(|e| unreachable(&e))?;
+    let config = cmux::Config::from_socket_path(socket).with_timeout(CATALOG_TIMEOUT);
+    let client = cmux::Client::connect(config).map_err(|e| unreachable(&e))?;
+    let args = json!({"catalog": true});
+    client.call("machine.list", CallKind::Read, args).map_err(|e| unreachable(&e))
 }
 
 /// The global options `global` holds, as words: the chat here runs with them wherever they were

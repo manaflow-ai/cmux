@@ -71,6 +71,7 @@ impl Link {
         if derived {
             cmux_tui_core::server::verify_session_socket_directory(socket)?;
         }
+        cmux_unix_socket::selected_machine::check(socket)?;
         let config = cmux::Config::from_socket_path(socket)
             .with_timeout(REQUEST_TIMEOUT)
             .with_response_limit(LINE_LIMIT);
@@ -262,6 +263,8 @@ fn command(raw: &mut RawClient, cmd: &str, params: Value, given: bool) -> Result
 }
 
 fn connect_raw(socket: &Path, given: bool) -> Result<RawClient, LinkError> {
+    cmux_unix_socket::selected_machine::check(socket)
+        .map_err(|error| LinkError::Transport(error.to_string()))?;
     let config = RawConfig::from_socket_path(socket)
         .with_timeout(REQUEST_TIMEOUT)
         .with_max_frame_bytes(LINE_LIMIT);

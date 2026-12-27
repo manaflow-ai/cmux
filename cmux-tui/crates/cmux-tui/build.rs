@@ -3,6 +3,15 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // tests/hub_machine_route_journey.rs implements acpmux's SessionGate, which asks an admitted
+    // circuit's gate again (`still_admits`) in newer trees only. Once every branch has the
+    // method, this cfg goes.
+    println!("cargo:rustc-check-cfg=cfg(session_gate_asks_again)");
+    let carrier = "../acpmux/src/hub_carrier.rs";
+    println!("cargo:rerun-if-changed={carrier}");
+    if std::fs::read_to_string(carrier).is_ok_and(|source| source.contains("fn still_admits")) {
+        println!("cargo:rustc-cfg=session_gate_asks_again");
+    }
     // The macOS terminal host (src/bin/cmux-tui-host.rs) links the crates of
     // the terminal-host runtime, whose dependency graph names frameworks
     // (CoreFoundation, Security, CFNetwork, ...) that the host never calls.

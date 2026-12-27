@@ -288,6 +288,8 @@ pub(super) fn execute(global: &GlobalArgs, request: &AppOp) -> Result<Outcome, i
                 .replace("{path}", &socket.display().to_string())
                 .replace("{error}", &error)
         };
+        cmux_unix_socket::selected_machine::check(&socket)
+            .map_err(|error| connect_failed(error.to_string()))?;
         let stream = tokio::net::UnixStream::connect(&socket)
             .await
             .map_err(|error| connect_failed(error.to_string()))?;

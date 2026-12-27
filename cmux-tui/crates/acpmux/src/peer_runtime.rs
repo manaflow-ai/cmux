@@ -953,7 +953,7 @@ impl Peer {
         let (health, health_at) = self.health_summary();
         let (paths, link_stats) = (self.paths_view(), self.link_stats_view());
         json!({
-            "name": self.name,
+            "name": self.name, "hubId": self.hub_machine_id(),
             "url": self.url,
             "connected": self.connected.load(Ordering::SeqCst),
             "handshaking": self.handshaking(),

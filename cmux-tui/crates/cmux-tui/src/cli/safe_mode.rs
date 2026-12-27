@@ -12,7 +12,6 @@
 //! itself; with cmux quit, `cmux safe-mode off` removes the flag file.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -138,7 +137,7 @@ pub(super) fn ask(global: &GlobalArgs, frame: Value) -> Answer {
         Ok((socket, _)) => socket,
         Err(error) => return Answer::NoDaemon(error.to_string()),
     };
-    let stream = match UnixStream::connect(&socket) {
+    let stream = match cmux_unix_socket::selected_machine::connect(&socket) {
         Ok(stream) => stream,
         Err(error) => return Answer::NoDaemon(format!("{}: {error}", socket.display())),
     };

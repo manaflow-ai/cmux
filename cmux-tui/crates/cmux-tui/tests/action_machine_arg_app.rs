@@ -1,8 +1,8 @@
 //! `cmux workspace new-on-machine --machine <id>` run against a fake app
 //! socket: the action's own `--machine` reaches the app as its `machine`
 //! argument (the global option swallowed it, so the app answered "requires
-//! --machine"), a `--machine` before the action's words stays the global
-//! option, and the reply carries the workspace the app made (its id, name and
+//! --machine"; before the action's words the flag is the global one, which no
+//! app action follows: tests/machine_flag_walk.rs), and the reply carries the workspace the app made (its id, name and
 //! machine), which the CLI prints as the app answered it.
 #![cfg(unix)]
 
@@ -132,13 +132,6 @@ mod own_machine_flag {
             assert_eq!(params["cli"], true, "{args:?}: {params}");
             assert_eq!(params["args"], json!({ "machine": "machine:vm-1" }), "{args:?}: {params}");
         }
-    }
-
-    #[test]
-    fn a_machine_flag_before_the_action_stays_global() {
-        let (_, params) = run(&["--json", "--machine", "vm-1", "workspace", "new-on-machine"]);
-        assert_eq!(params["action"], "workspace new-on-machine", "{params}");
-        assert!(params.get("args").is_none(), "the global --machine became an argument: {params}");
     }
 
     #[test]

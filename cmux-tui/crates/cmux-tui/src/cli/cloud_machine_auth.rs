@@ -69,7 +69,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 pub(super) fn verb_args(args: &[String]) -> Option<(GlobalArgs, Vec<String>)> {
     let (global, command_args) = super::parse_action_globals(args).ok()?;
     let [cloud, verb, rest @ ..] = command_args.as_slice() else { return None };
-    if cloud != "cloud" || verb != "machine-auth" {
+    if !matches!(cloud.as_str(), "cloud" | "vm") || verb != "machine-auth" {
         return None;
     }
     let mut rest = rest.to_vec();

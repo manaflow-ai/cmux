@@ -319,6 +319,9 @@ path = "tests/chief_work_daemons.rs"
 name = "inventory_refresh_journey"
 path = "tests/inventory_refresh_journey.rs"
 [[test]]
+name = "hub_machine_route_journey"
+path = "tests/hub_machine_route_journey.rs"
+[[test]]
 name = "native_workflow"
 path = "tests/native_workflow.rs"
 # The process environment (std::env::set_var), one test per binary:

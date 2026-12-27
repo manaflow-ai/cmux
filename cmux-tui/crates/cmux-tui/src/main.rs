@@ -64,6 +64,7 @@ mod headless;
 mod heap_profile;
 #[cfg(unix)]
 mod host_orphan_policy;
+mod hub_rows;
 mod local_actor;
 #[cfg(unix)]
 mod machine_identity;
@@ -2056,9 +2057,8 @@ fn run_main() {
         client_log::exit(code);
     }
     startup_env::take_cloud_template_env();
-    // The pane's `claude` shim lands here. Dispatch before the signal
-    // handlers and argv decoding: the wrapper execs Claude with arguments
-    // that need not be UTF-8 or valid cmux-tui flags.
+    // The pane's `claude` shim lands here, before the signal handlers and argv decoding: the
+    // wrapper execs Claude with arguments that need not be UTF-8 or valid cmux-tui flags.
     #[cfg(unix)]
     {
         let args = std::env::args_os().skip(1).collect::<Vec<_>>();
@@ -2080,14 +2080,14 @@ fn run_main() {
         client_log::exit(code);
     }
     cli::normalize_args(&mut raw_args);
-    // Private process mode used by the daemon when it launches one durable
-    // terminal host per PTY. Keep this out of public help and dispatch it
-    // before installing the interactive daemon's signal handlers: the host
-    // owns its own lifecycle and must not inherit "request mux shutdown"
-    // semantics.
+    // Before every scope below: a new one cannot run a command meant for another machine here.
+    if let Some(code) = cli::machine_gate::run_first(&raw_args) {
+        client_log::exit(code);
+    }
+    // The daemon's private mode for one durable terminal host per PTY: before the signal handlers,
+    // because the host owns its own lifecycle and must not inherit "request mux shutdown".
     // The one process that holds every PTY of this install (cmux-holder,
-    // terminal-host-model-DESIGN.md). Same rule as the host: before any
-    // daemon signal handler.
+    // terminal-host-model-DESIGN.md): same rule.
     #[cfg(unix)]
     if raw_args.first().map(String::as_str) == Some("__holder") {
         if let Err(error) = cmux_holder::serve(raw_args.get(1..).unwrap_or_default()) {

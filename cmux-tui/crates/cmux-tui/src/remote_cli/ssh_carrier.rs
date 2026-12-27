@@ -83,23 +83,23 @@ fn is_machine_name(host: &str) -> bool {
 
 /// Why the carrier did not take this `cmux ssh`: acpmux's `{reason, error}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Refusal {
+pub(crate) struct Refusal {
     pub reason: String,
     pub error: String,
 }
 
 impl Refusal {
-    fn new(reason: &str, error: impl Into<String>) -> Self {
+    pub(crate) fn new(reason: &str, error: impl Into<String>) -> Self {
         Self { reason: reason.to_owned(), error: error.into() }
     }
 
     /// The carrier does not apply here (no acpmux, or a name the book does not list): ssh takes
     /// it as it always did, with nothing printed.
-    pub(super) fn is_quiet(&self) -> bool {
+    pub(crate) fn is_quiet(&self) -> bool {
         matches!(self.reason.as_str(), "machine.unlisted" | "acpmux.off")
     }
 
-    fn of(value: &Value) -> Option<Self> {
+    pub(crate) fn of(value: &Value) -> Option<Self> {
         let reason = value.get("reason").and_then(Value::as_str)?;
         let error = value.get("error").and_then(Value::as_str).unwrap_or(reason);
         Some(Self::new(reason, error))
@@ -198,30 +198,35 @@ pub(super) fn reach(
 
 /// Attach to `host`'s cmux-tui session over its route socket.
 fn open(host: &str) -> Result<Arc<RemoteSession>, Refusal> {
-    let acpmux = crate::acp::daemon_socket_path()
-        .filter(|socket| socket.exists())
-        .ok_or_else(|| Refusal::new("acpmux.off", "no acpmux runs on this machine"))?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| Refusal::new("acpmux.off", format!("could not start Tokio: {e}")))?;
-    let routes = |runtime: &tokio::runtime::Runtime| runtime.block_on(read_routes(&acpmux));
-    let route = pick(&routes(&runtime)?, host)?;
+    let routes = || acpmux_call(ROUTES_METHOD, json!({}));
+    let route = pick(&routes()?, host)?;
     RemoteSession::connect(&route.socket).map_err(|error| {
         // The route records the far end's refusal before it lets the connection go.
-        routes(&runtime)
+        routes()
             .ok()
             .and_then(|answer| recorded_refusal(&answer, &route.daemon_id))
             .unwrap_or_else(|| Refusal::new("machine.unreachable", format!("{error:#}")))
     })
 }
 
-async fn read_routes(socket: &std::path::Path) -> Result<Value, Refusal> {
+/// One request to this machine's acpmux: its answer, or the refusal it names.
+pub(crate) fn acpmux_call(method: &str, params: Value) -> Result<Value, Refusal> {
+    let socket = crate::acp::daemon_socket_path()
+        .filter(|socket| socket.exists())
+        .ok_or_else(|| Refusal::new("acpmux.off", "no acpmux runs on this machine"))?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| Refusal::new("acpmux.off", format!("could not start Tokio: {e}")))?;
+    runtime.block_on(request(&socket, method, params))
+}
+
+async fn request(socket: &std::path::Path, method: &str, params: Value) -> Result<Value, Refusal> {
     let read = async {
         let client = acpmux::client::Client::connect_without_caller(socket)
             .await
             .map_err(|e| Refusal::new("acpmux.off", format!("{e:#}")))?;
-        client.request(ROUTES_METHOD, json!({})).await.map_err(|e| {
+        client.request(method, params).await.map_err(|e| {
             match e.downcast_ref::<acpmux::client::DaemonError>() {
                 // An acpmux from before the routes: the carrier does not apply.
                 Some(owner) if owner.0.code == -32601 => {
@@ -240,7 +245,7 @@ async fn read_routes(socket: &std::path::Path) -> Result<Value, Refusal> {
     tokio::time::timeout(ROUTES_BUDGET, read).await.unwrap_or_else(|_| {
         Err(Refusal::new(
             "acpmux.slow",
-            format!("acpmux gave no routes in {}s", ROUTES_BUDGET.as_secs()),
+            format!("acpmux gave no answer in {}s", ROUTES_BUDGET.as_secs()),
         ))
     })
 }

@@ -74,6 +74,7 @@ use enroll::*;
 use exec_cp::{ExitWith, run_cp, run_exec};
 use remote_link_mux::{mux_owner_args, socket_for};
 use self_install::*;
+pub(crate) use ssh_carrier::{Refusal, acpmux_call};
 
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const WIREGUARD_HUB_START_TIMEOUT: Duration = Duration::from_secs(10);

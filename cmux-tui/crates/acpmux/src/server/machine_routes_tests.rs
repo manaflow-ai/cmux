@@ -49,3 +49,17 @@ fn the_reply_has_each_round_trip_and_nearest_rank_percentiles() {
     );
     assert_eq!(one["p99Ms"], 7.0);
 }
+
+/// `cmux --machine NAME` for a Mac an old ssh peer hides from the app's list: it is found by id
+/// and by host, and by the ssh peer's own name only once that peer proved to be it.
+#[test]
+fn an_asked_machine_is_named_by_id_by_host_or_by_a_peer_that_proved_to_be_it() {
+    let hosts = |asked: &str, saved: &[(String, String)]| -> Vec<String> {
+        super::named(&listed(), saved, asked).into_iter().map(|(key, _)| key).collect()
+    };
+    assert_eq!(hosts("k1", &[]), ["k1"]);
+    assert_eq!(hosts("LANE-B", &[]), ["k2"]);
+    assert_eq!(hosts("twin", &[]), ["k3", "k4"], "both, so the caller refuses the name");
+    assert!(hosts("old-lane", &[]).is_empty());
+    assert_eq!(hosts("old-lane", &[("old-lane".into(), "k2".into())]), ["k2"]);
+}

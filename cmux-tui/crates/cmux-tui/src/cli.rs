@@ -31,6 +31,8 @@ mod agents;
 #[cfg(unix)]
 mod agents_doctor;
 #[cfg(unix)]
+mod aliases;
+#[cfg(unix)]
 mod api_tokens;
 #[cfg(unix)]
 mod app;
@@ -326,6 +328,7 @@ mod idempotency;
 use idempotency::{apply_idempotency_key, idempotency_key};
 #[cfg(unix)]
 mod machine_doctor;
+pub(crate) mod machine_gate;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
@@ -966,19 +969,18 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = completion::run_if_requested(args) {
         return code;
     }
-    // An agent chat on a cmux Cloud machine: only what cmux-host's `cloud/agent_scope.rs` lists.
-    // Cloud machines are Linux: Windows has no scope to apply.
+    // An agent chat on a cmux Cloud machine (Linux): only what `cloud/agent_scope.rs` lists.
     #[cfg(unix)]
     if let Some(code) = cloud_scope::run_if_refused(args) {
         return code;
     }
-    // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
-    // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
-    if let Some(code) = agent_card_cmd::run_if_requested(args) {
-        return code;
-    }
+    // `cmux capabilities` and `cmux machine info`: the card a new chat gets (acpmux agent_card.rs).
     // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
-    if let Some(code) = welcome::run_if_requested(args) {
+    // Before both, `--machine NAME`: there, or refused, and never here (machine_gate.rs).
+    if let Some(code) = machine_gate::run_if_selected(args, surface)
+        .or_else(|| agent_card_cmd::run_if_requested(args))
+        .or_else(|| welcome::run_if_requested(args))
+    {
         return code;
     }
     #[cfg(unix)]
@@ -1010,114 +1012,26 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = vm_short::run_if_requested(args) {
         return code;
     }
-    // `device revoke|rotate|doctor|vault` and `device SELECTOR show --catalog|session|doctor` are
-    // `machine …` (`machine` is `device`'s old name); a VM verb under `device` is `cmux vm`'s.
-    // A plain `device SELECTOR show` ran in devices/mod.rs (the device list, then this route).
+    // The other spellings of a command (`device doctor`, `vm add`, `login`): aliases.rs.
     #[cfg(unix)]
-    let device_alias_args;
-    #[cfg(unix)]
-    let args = match vm::device_alias(args) {
-        Some(vm::DeviceRoute::Machine(rewritten)) => {
-            device_alias_args = rewritten;
-            device_alias_args.as_slice()
-        }
-        Some(vm::DeviceRoute::Vm(verb)) => {
-            let output = parse_globals(args).map(|(global, _)| global.output).unwrap_or_default();
-            let message = format!("cmux: {}", vm::device_vm_refusal(&verb));
-            return app::failure("usage.invalid", &message, output, 2);
-        }
-        None => args,
+    let spelled = match aliases::of_devices(args) {
+        Ok(spelled) => spelled,
+        Err(code) => return code,
     };
-    // `apps install-link URL`: cmux.com's "Open in cmux" link (`cmux://apps/install?repo=…&commit=…`),
-    // which the Mac app hands here, is `apps install REF`: a theme or snippet through the community
-    // install, an extension through the App Store's consent card.
     #[cfg(unix)]
-    let link_args;
-    #[cfg(unix)]
-    let args = match community::install_link(args) {
-        Some(Ok(rewritten)) => {
-            link_args = rewritten;
-            link_args.as_slice()
-        }
-        Some(Err(why)) => {
-            let output = parse_globals(args).map(|(global, _)| global.output).unwrap_or_default();
-            return app::failure("community.link", &format!("cmux: {why}"), output, 2);
-        }
-        None => args,
-    };
-    // `vm add|revoke|rotate|doctor` is `machine …` (`vm` was `machine`'s old name).
-    #[cfg(unix)]
-    let alias_args;
-    #[cfg(unix)]
-    let args = match vm::machine_alias(args) {
-        Some(rewritten) => {
-            alias_args = rewritten;
-            alias_args.as_slice()
-        }
-        None => args,
-    };
+    let args = spelled.as_slice();
     // `login` with no cmux app to answer (or `--device`): sign in by link, print a CMUX_TOKEN.
     #[cfg(unix)]
     if let Some(code) = device_login::run_if_requested(args) {
         return code;
     }
-    // `login` and `logout` are `vm sign-in` and `vm sign-out`, which the Cloud alias below runs.
     #[cfg(unix)]
-    let account_args;
-    #[cfg(unix)]
-    let args = match auth_token::account_alias(args) {
-        Some(rewritten) => {
-            // `cmux login --help`: name the spelling asked for before `vm sign-in`'s help.
-            if let Some(note) = auth_token::account_alias_help_note(args) {
-                print!("{note}");
-                let _ = io::stdout().flush();
-            }
-            account_args = rewritten;
-            account_args.as_slice()
-        }
-        None => args,
-    };
-    // `vm VERB` is `cloud VERB` for every Cloud verb (`cmux cloud` is now `cmux vm`).
-    #[cfg(unix)]
-    let cloud_args;
-    #[cfg(unix)]
-    let args = match vm::cloud_alias(args) {
-        Some(rewritten) => {
-            cloud_args = rewritten;
-            cloud_args.as_slice()
-        }
-        None => {
-            vm::cloud_rename_note(args);
-            match vm::cloud_yes(args) {
-                Some(rewritten) => {
-                    cloud_args = rewritten;
-                    cloud_args.as_slice()
-                }
-                None => args,
-            }
-        }
+    let spelled = match aliases::of_cloud(args) {
+        Ok(spelled) => spelled,
+        Err(code) => return code,
     };
     #[cfg(unix)]
-    let cloud_open_args;
-    #[cfg(unix)]
-    let args = match vm::cloud_open_alias(args) {
-        Some(rewritten) => {
-            cloud_open_args = rewritten;
-            cloud_open_args.as_slice()
-        }
-        None => args,
-    };
-    // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
-    #[cfg(unix)]
-    let list_args;
-    #[cfg(unix)]
-    let args = match machine_join::take_list_auth(args) {
-        Some(rest) => {
-            list_args = rest;
-            list_args.as_slice()
-        }
-        None => args,
-    };
+    let args = spelled.as_slice();
     // `chat send SESSION` and `chat --resume SESSION`: the next prompt to a running agent chat,
     // wherever it runs (chat_send.rs); `chat send --to` stays the message below.
     #[cfg(unix)]
@@ -1364,7 +1278,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
 /// `events`). `None` when `args` names a mux scope.
 #[cfg(unix)]
 fn run_app_scope(args: &[String]) -> Option<i32> {
-    let (global, command_args) = parse_globals(args).ok()?;
+    let (global, command_args) = machine_gate::app_words(args)?;
     if has_help_option(&command_args) || command_args.first().is_some_and(|word| word == "help") {
         return extra_help::print(&command_args);
     }

@@ -467,6 +467,12 @@ async fn an_ssh_peers_machine_keeps_its_carrier_route_but_is_listed_once() {
     assert_eq!(routes, [("d-b".to_owned(), "machine-b".to_owned())]);
     let all = hub.all_session_summaries();
     assert!(all.iter().all(|s| s["name"] != "ssh-box/linked"), "{all:?}");
+    // The hub still says that machine is up, though the ssh peer's name hides its row.
+    let rows = hub.mesh_book_machine_rows();
+    assert!(
+        rows.contains(&json!({"daemonId": "d-s", "host": "ssh-box", "where": "device"})),
+        "{rows:?}"
+    );
 }
 
 /// A chat's given handle (`acpmux rename ... --handle`) reaches another machine through the hub:

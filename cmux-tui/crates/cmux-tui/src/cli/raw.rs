@@ -107,6 +107,11 @@ pub(super) fn run(global: GlobalArgs, plan: RawCommandPlan) -> i32 {
                 if plan.stream && crate::shutdown_requested() {
                     return 0;
                 }
+                if plan.stream
+                    && let Some(why) = super::machine_gate::why_it_ended()
+                {
+                    return super::wire::print_local_error(&why, global.output, 3);
+                }
                 return transport_failure(
                     "transport.closed",
                     "transport closed before response",

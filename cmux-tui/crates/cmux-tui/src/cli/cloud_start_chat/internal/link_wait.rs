@@ -137,8 +137,8 @@ impl Link {
 }
 
 fn connect(socket: &Path, deadline: Instant) -> Result<Vm<Unidentified, Link>, Failure> {
-    let stream =
-        UnixStream::connect(socket).map_err(|error| Failure::Link(format!("connect: {error}")))?;
+    let stream = cmux_unix_socket::selected_machine::connect(socket)
+        .map_err(|error| Failure::Link(format!("connect: {error}")))?;
     let writer = stream.try_clone().map_err(|error| Failure::Link(error.to_string()))?;
     Ok(Vm::connected(Link { writer, lines: BufReader::new(stream), early: Vec::new(), deadline }))
 }
@@ -235,7 +235,7 @@ pub(crate) fn send(
     // takes over, so it waits at most [`BEFORE_PROMPT_WAIT`], never the prompt's whole wait (cmux#73990: an
     // attach the machine's daemon never answered held two Cloud starts' sends 10 s before the exec route).
     let before_prompt = began + wait.min(BEFORE_PROMPT_WAIT);
-    let stream = UnixStream::connect(socket)
+    let stream = cmux_unix_socket::selected_machine::connect(socket)
         .map_err(|error| SendFailure::NotSent(format!("connect: {error}")))?;
     let mut writer = stream.try_clone().map_err(|error| SendFailure::NotSent(error.to_string()))?;
     let mut lines = BufReader::new(stream);

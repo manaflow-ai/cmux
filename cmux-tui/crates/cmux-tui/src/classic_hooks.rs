@@ -85,6 +85,10 @@ fn parse(arguments: &[&str]) -> Option<ClassicHook> {
             _ => break,
         }
     }
+    // No hook names a machine: `cmux hooks … --machine NAME` is refused (cli/machine_gate.rs).
+    if words.iter().any(|word| *word == "--machine" || word.starts_with("--machine=")) {
+        return None;
+    }
     let (agent, subcommand) = match words {
         ["hooks", "feed", rest @ ..] => {
             let value = |name: &str| {

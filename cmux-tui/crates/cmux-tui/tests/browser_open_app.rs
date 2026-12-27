@@ -203,15 +203,6 @@ fn without_an_app_the_daemon_creates_the_tab() {
 }
 
 #[test]
-fn another_machines_browser_tab_stays_with_its_daemon() {
-    let run =
-        Run::new(true).cli(&["--json", "--machine", "m_remote", "browser", "open", URL], None);
-    assert!(run.output.status.success(), "{}", run.stderr());
-    assert_eq!(run.daemon_operations(), vec!["tab.create_browser".to_string()]);
-    assert!(run.app.is_empty(), "{:?}", run.app);
-}
-
-#[test]
 fn browser_open_from_a_terminal_in_the_shown_workspace_opens_in_that_pane() {
     // A cmux terminal pane of the workspace the window shows runs the
     // command: the tab goes to that pane, with no fallback and no reveal.

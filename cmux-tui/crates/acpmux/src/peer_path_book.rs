@@ -16,6 +16,17 @@ impl Peer {
         self.with_paths(|paths| paths.stats_view(crate::store::now_ms()))
     }
 
+    /// Which machine of the hub this peer is, by hub `daemonId`: only the key the person's own
+    /// config names for it, which the hub's tunnel makes the machine prove. What the machine says
+    /// of itself (`host_health`) is a claim: any host of an ssh entry could name another
+    /// machine's id. Without the key: None, and the peer stays a row of its own.
+    pub(crate) fn hub_machine_id(&self) -> Option<String> {
+        #[cfg(feature = "hub-carrier")]
+        return self.hub_carrier.get().and_then(|(_, daemon)| daemon.clone());
+        #[cfg(not(feature = "hub-carrier"))]
+        None
+    }
+
     /// Remember the path the link is ready on, for the next run.
     pub(in crate::peer) fn note_ready_path(&self) {
         let (Some(via), Some(book)) = (self.serving(), self.last_good.get()) else { return };
@@ -28,5 +39,30 @@ impl Peer {
             crate::peer_last_good::Entry::of(paths, via, endpoints, crate::store::now_ms())
         });
         book.record(&self.name, entry);
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest, feature = "hub-carrier"))]
+mod tests {
+    use serde_json::json;
+
+    const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+    /// The host behind an ssh entry said in its health answer that it is another Mac (`hubId`):
+    /// that Mac's row then took the entry's name. Only the key in the person's config counts.
+    #[tokio::test]
+    async fn a_host_cannot_name_itself_another_machine_of_the_hub() {
+        let peer = |daemon: Option<&str>| {
+            let (tx, notices) = tokio::sync::mpsc::channel(4);
+            let peer = crate::peer::Peer::new("mini", "ssh://mini", None, None, tx);
+            peer.set_hub_carrier(Default::default(), daemon.map(str::to_owned));
+            (peer, notices)
+        };
+        let (claims, _notices) = peer(None);
+        let said = json!({"node": {"wgPublicKey": KEY}, "wgPublicKey": KEY, "hubId": KEY});
+        *claims.health.lock().unwrap() = Some((1, said));
+        assert!(claims.summary()["hubId"].is_null(), "a claim is no proof");
+        let (named, _notices) = peer(Some(KEY));
+        assert_eq!(named.summary()["hubId"], KEY);
     }
 }

@@ -1629,7 +1629,7 @@ pub(super) fn socket_gone(error: &std::io::Error) -> bool {
 /// Uid-checks the peer before writing: a shared-dir socket can't pose
 /// as the app.
 pub(super) fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
-    let stream = UnixStream::connect(socket)?;
+    let stream = cmux_unix_socket::selected_machine::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
     Ok(stream)
 }
@@ -1852,7 +1852,7 @@ fn app_answers_ping(stream: &UnixStream, window: Duration) -> bool {
     else {
         return false;
     };
-    let Ok(mut probe) = UnixStream::connect(path) else { return false };
+    let Ok(mut probe) = cmux_unix_socket::selected_machine::connect(path) else { return false };
     if probe.set_read_timeout(Some(window)).is_err() || probe.write_all(b"ping\n").is_err() {
         return false;
     }

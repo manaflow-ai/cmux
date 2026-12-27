@@ -106,21 +106,29 @@ pub fn refusal_of(text: &str) -> Value {
 
 impl Routes {
     /// Keep one route per machine of `machines` (`(daemonId, host)`), sockets beside
-    /// `daemon_socket`, and drop the rest. A route that cannot bind is listed with its error.
+    /// `daemon_socket`, and drop the rest, except a route already made to a machine of `keep`
+    /// (one somebody asked for by name stays for them). A route that cannot bind is listed with
+    /// its error.
     #[cfg(unix)]
     pub async fn reconcile(
         &self,
         hub: &Arc<Hub>,
         daemon_socket: &Path,
         machines: &[(String, String)],
+        keep: &[(String, String)],
     ) -> Vec<Value> {
         let _one = self.reconciling.lock().await;
         let wanted: BTreeMap<&str, &str> =
             machines.iter().map(|(k, h)| (k.as_str(), h.as_str())).collect();
         let stale: Vec<Route> = {
             let mut routes = self.routes.lock().unwrap_or_else(|e| e.into_inner());
-            let gone: Vec<String> =
-                routes.keys().filter(|k| !wanted.contains_key(k.as_str())).cloned().collect();
+            let gone: Vec<String> = routes
+                .keys()
+                .filter(|k| {
+                    !wanted.contains_key(k.as_str()) && !keep.iter().any(|(key, _)| key == *k)
+                })
+                .cloned()
+                .collect();
             gone.into_iter().filter_map(|k| routes.remove(&k)).collect()
         };
         drop(stale);
@@ -200,6 +208,7 @@ impl Routes {
         _hub: &Arc<Hub>,
         _daemon_socket: &Path,
         machines: &[(String, String)],
+        _keep: &[(String, String)],
     ) -> Vec<Value> {
         machines
             .iter()

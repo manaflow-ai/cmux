@@ -709,6 +709,7 @@ fn device(id: &str, name: &str, kind: Kind, os: Option<&str>, via: Via) -> Devic
         parked: false,
         screen: None,
         hub_device: None,
+        saved_entry: None,
     }
 }
 

@@ -82,6 +82,7 @@ pub fn listen(path: &Path) -> io::Result<Listener> {
 }
 
 pub fn connect(path: &Path) -> io::Result<Box<dyn Stream>> {
+    cmux_unix_socket::selected_machine::check(path)?;
     imp::connect(path)
 }
 
@@ -125,6 +126,7 @@ fn client_send_buffer_bytes() -> i32 {
 /// there the socket file must be owned by our token user
 /// (cmux-sdk local_socket).
 pub fn connect_same_user(path: &Path) -> io::Result<Box<dyn Stream>> {
+    cmux_unix_socket::selected_machine::check(path)?;
     imp::connect_same_user(path)
 }
 

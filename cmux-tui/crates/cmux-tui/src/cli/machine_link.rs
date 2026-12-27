@@ -79,7 +79,7 @@ pub(super) struct Conversation {
 
 impl Conversation {
     pub(super) fn start(socket: &Path, request: &Value) -> Result<Self, (String, String)> {
-        let mut stream = UnixStream::connect(socket).map_err(|error| {
+        let mut stream = cmux_unix_socket::selected_machine::connect(socket).map_err(|error| {
             (
                 "machine.link_unavailable".to_owned(),
                 format!(
