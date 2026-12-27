@@ -111,7 +111,7 @@ import Testing
         h.updater.debugIndicatorPhase = .checking
         #expect(h.updater.flow.userAsked, "replacement check lost userAsked")
         #expect(!h.updater.flow.installRequested, "download-only click became an install request")
-        h.updater.debugIndicatorPhase = .note(.init(text: "Network error", isError: true))
+        h.updater.debugIndicatorPhase = .note(.checkFailed)
         #expect(presented == 1, "failed replacement check ended silently without presenting error UI")
         #expect(h.updater.card != nil, "failed replacement check hid its error card")
     }
