@@ -91,6 +91,20 @@ pub(super) async fn move_steps(
     let pick = targets.pick(src, &group, need.saturating_add(history), &harness, wire);
     let target = waiting(&o.name, "choosing the machine", pick).await?;
     o.host = Some(target.name.clone());
+    // Another machine's files are put together, looked at and put in place by this machine.
+    let theirs = match source {
+        Source::Peer { name, .. } if args.cwd.is_none() => Some(name.as_str()),
+        _ => None,
+    };
+    if let Some(from) = theirs
+        && !target.ssh.is_empty()
+    {
+        bail!(
+            "files of {from} come only to this machine, not to {}: run this move there, or make \
+             a folder there yourself and pass --cwd (the chat then comes without files)",
+            target.name
+        );
+    }
     let mut remote = match target.probed.clone() {
         Some(r) => r,
         None => waiting(&o.name, "asking the target about itself", target.remote()).await?,
@@ -252,10 +266,23 @@ pub(super) async fn move_steps(
     // All pre-freeze work is independent (history staging over RPC, target folder pre-staging,
     // source/target cleanup-tool probes, and lane-data pre-copy): run them concurrently so we do
     // not pay separate serial SSH handshakes before freezing the chat.
-    let of =
-        folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
+    let of = folder::FolderOf {
+        cwd: &cwd,
+        home: &home,
+        target: &target,
+        remote: &remote,
+        args,
+        source,
+        private: None,
+    };
     // No ssh name proves a machine is the person's own Mac, so its chat's file is only its word.
     let from_peer = matches!(source, Source::Peer { .. });
+    if let (Source::Peer { name, .. }, Some(there)) = (source, &args.cwd) {
+        eprintln!(
+            "move: the chat uses {there} as it is. No files come from {name}; they stay there. \
+             This folder is not checked and keeps the trust answer that it has."
+        );
+    }
     let precopy_fut = async {
         let started = std::time::Instant::now();
         let staged =
@@ -273,7 +300,7 @@ pub(super) async fn move_steps(
         Ok::<_, anyhow::Error>((ahead, started.elapsed()))
     };
     let prereqs_fut = async {
-        if args.cwd.is_none() && !args.leave_dirty {
+        if args.cwd.is_none() && !args.leave_dirty && theirs.is_none() {
             let src_check = async {
                 data::output(
                     source.ssh(),
@@ -311,7 +338,8 @@ pub(super) async fn move_steps(
     };
     let lane_data_fut = async {
         let started = std::time::Instant::now();
-        let res = if let Some(c) = &checkout {
+        // Another machine's lane data stays there: nothing is written into its files later.
+        let res = if let Some(c) = checkout.as_ref().filter(|_| theirs.is_none()) {
             waiting(
                 &name,
                 "pre-copying its lane data",
@@ -373,8 +401,28 @@ pub(super) async fn move_steps(
     o.stages.froze();
     let stage = std::time::Instant::now();
     begun.as_harness = args.as_harness.clone();
-    let prepared =
-        waiting(&name, "making its folder on the target", prepare(&of, o, ahead.as_ref())).await;
+    let making = async {
+        let Some(from) = theirs else { return prepare(&of, o, ahead.as_ref()).await };
+        let client = dst_end.client();
+        let private = private::Private::make(client).await?;
+        let put = async {
+            let tree = private.tree();
+            let of = folder::FolderOf { private: Some(&tree), ..of };
+            let (mut record, _) = prepare(&of, o, None).await?;
+            let there = record.get("cwd").and_then(Value::as_str).context("it has no folder")?;
+            let published = private.publish(client, Path::new(there), &cwd).await?;
+            eprintln!("move: {}", published.notice(from, &cwd, checkout.is_some()));
+            let there = published.there.display().to_string();
+            record.set("cwd", json!(there));
+            o.cwd = Some(there);
+            // The original stays there: this is never taken for the same folder.
+            Ok((record, false))
+        }
+        .await;
+        private.forget(client).await;
+        put.map_err(|e| private::refused(&e))
+    };
+    let prepared = waiting(&name, "making its folder on the target", making).await;
     o.stages.add("folder", stage);
     let record = match prepared {
         Ok(record) => record,
@@ -422,18 +470,6 @@ pub(super) async fn move_steps(
     }
     let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
     let readback = async {
-        // Another machine's files, all in place now. A folder the person named got none.
-        if from_peer && args.cwd.is_none() {
-            let there = record.get("cwd").and_then(Value::as_str).context("target has no cwd")?;
-            let holds = tokio::task::spawn_blocking({
-                let (host, there, checkout) =
-                    (target.ssh.clone(), there.to_owned(), checkout.is_some());
-                move || look::tell(&host, &there, checkout)
-            })
-            .await??;
-            look::hold(dst_end.client(), &holds.top, there).await?;
-            eprintln!("move: {}", holds.notice());
-        }
         let mut destination_top =
             PathBuf::from(record.get("cwd").and_then(Value::as_str).context("target has no cwd")?);
         if let Some(c) = &checkout {
@@ -472,6 +508,7 @@ pub(super) async fn move_steps(
     });
     begun.vm_boundary = target.vm_boundary;
     begun.from_peer = from_peer;
+    let stays = theirs.and(o.cwd.clone());
     let stage = std::time::Instant::now();
     let finished = waiting(
         &name,
@@ -495,7 +532,10 @@ pub(super) async fn move_steps(
         Ok(moved) => moved,
         Err(e) => {
             dst_end.close().await;
-            return Err(e);
+            return Err(match stays {
+                Some(cwd) => e.context(format!("its files stay in {cwd}, not trusted")),
+                None => e,
+            });
         }
     };
     targets.placed(&target.name);

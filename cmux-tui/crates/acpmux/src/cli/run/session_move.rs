@@ -74,6 +74,8 @@ mod look;
 mod pack;
 #[path = "session_move_peer.rs"]
 mod peer;
+#[path = "session_move_private.rs"]
+mod private;
 
 #[path = "session_move_interrupts.rs"]
 mod interrupts;
@@ -876,7 +878,9 @@ async fn checkout_unless_named(
     let ssh = source.ssh().map(str::to_owned);
     tokio::task::spawn_blocking(move || match ssh {
         None => checkout_of(&cwd),
-        Some(ssh) => checkout_on(&ssh, &cwd),
+        // Another machine's checkout goes as a bundle into a repository made here, whatever its
+        // origin (`session_move_private.rs`).
+        Some(ssh) => checkout_on(&ssh, &cwd).map(|c| c.map(|c| Checkout { origin: None, ..c })),
     })
     .await?
 }

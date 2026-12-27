@@ -58,7 +58,7 @@ pub(super) fn some<'a>(names: impl ExactSizeIterator<Item = &'a String>) -> Stri
 /// A name as a file system that ignores case compares it, without the characters some of them
 /// ignore in a name (git's own `.git` check does the same). Through the upper case, which joins
 /// what a lower case alone keeps apart (`\u{17f}` is an `s` there, `\u{fb01}` is `fi`). The disk has the
-/// last word: `look::no_repository`.
+/// last word: `private::look`.
 fn folded(name: &str) -> String {
     let ignored = |c: char| matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}');
     name.chars()
@@ -91,8 +91,9 @@ fn inside(path: &Path) -> Result<Option<(PathBuf, Vec<String>)>> {
 struct Seen {
     links: HashSet<Vec<String>>,
     entries: HashSet<Vec<String>>,
-    /// The folders that hold another part of a repository than its `HEAD`.
+    /// The folders that hold another part of a repository than its `HEAD`, and those that hold one.
     parts: HashSet<Vec<String>>,
+    heads: HashSet<Vec<String>>,
 }
 
 impl Seen {
@@ -105,23 +106,28 @@ impl Seen {
             bail!("the folder's files hold {} twice, once as a link", key.join("/"));
         }
         for (at, name) in key.iter().enumerate() {
-            if matches!(name.as_str(), "config" | "objects" | "refs" | "commondir") {
-                self.parts.extend(key.get(..at).map(<[String]>::to_vec));
+            let folder = key.get(..at).map(<[String]>::to_vec);
+            match name.as_str() {
+                "config" | "objects" | "refs" | "commondir" => self.parts.extend(folder),
+                "head" => self.heads.extend(folder),
+                _ => {}
             }
         }
         Ok(())
     }
 
     /// The folder of the repository `key` belongs to, when it is a part of one that must not
-    /// come: anything below `.git`, or a `HEAD` with any other part of a repository beside it.
-    /// Without `HEAD` it is only files.
+    /// come: anything below `.git`, or a `HEAD` and any other part of a repository beside it.
+    /// Without `HEAD` it is only files here; the complete tree is looked at once it is there.
     fn repository(&self, key: &[String]) -> Option<usize> {
         if let Some(at) = key.iter().position(|name| name == ".git") {
             return Some(at);
         }
         key.iter().enumerate().find_map(|(at, name)| {
             let folder = key.get(..at)?;
-            (name == "head" && self.parts.contains(folder)).then_some(at)
+            let part =
+                matches!(name.as_str(), "head" | "config" | "objects" | "refs" | "commondir");
+            (part && self.parts.contains(folder) && self.heads.contains(folder)).then_some(at)
         })
     }
 }

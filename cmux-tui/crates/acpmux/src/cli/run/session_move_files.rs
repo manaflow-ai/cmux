@@ -74,7 +74,7 @@ pub(crate) const FRESH_ROOT: &str = "~/Projects/moved";
 
 /// The name of the new folder for the chat whose folder was `cwd` on the other machine: its last
 /// part, plain and never hidden.
-fn fresh_name(cwd: &Path) -> String {
+pub(super) fn fresh_name(cwd: &Path) -> String {
     let last = cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let plain: String =
         last.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).take(40).collect();

@@ -17,6 +17,8 @@ pub(super) struct FolderOf<'a> {
     pub(super) remote: &'a RemoteDaemon,
     pub(super) args: &'a MoveArgs,
     pub(super) source: &'a Source,
+    /// Where another machine's files are put together (`session_move_private.rs`), when they are.
+    pub(super) private: Option<&'a Path>,
 }
 
 /// What one pass made: the move's record (`movedTo`), whether the folder there is the chat's
@@ -70,7 +72,7 @@ async fn make(
     before: Option<&Staged>,
     staging: bool,
 ) -> Result<Made> {
-    let FolderOf { cwd, home, target, remote, args, source } = *of;
+    let FolderOf { cwd, home, target, remote, args, source, private } = *of;
     let reading = std::time::Instant::now();
     let checkout = checkout_unless_named(cwd, args, source).await?;
     let mut folder = plan::plan_folder(
@@ -82,10 +84,12 @@ async fn make(
         args.cwd.as_deref(),
     )
     .map_err(|e| anyhow!(e))?;
-    // Another machine's word for the folder is not taken: its files go into a new one
-    // (`files::fresh_folder`), unless the person names one here.
-    let fresh =
-        source.ssh().is_some() && args.cwd.is_none() && !matches!(folder, Folder::Worktree { .. });
+    // Another machine's word for the folder is not taken: its files go into a new one.
+    if let (Some(tree), Folder::Plain { cwd: at } | Folder::Bundle { top: at, .. }) =
+        (private, &mut folder)
+    {
+        *at = tree.to_string_lossy().into_owned();
+    }
     let mut record = json!({"host": target.name});
     let mut carry = None;
     let mut at = None;
@@ -372,10 +376,9 @@ async fn make(
         Some(there) => Ok(Ok(there)),
         None => {
             tokio::task::spawn_blocking({
-                let (host, mut folder) = (target.ssh.clone(), folder.clone());
+                let (host, folder) = (target.ssh.clone(), folder.clone());
                 let named = args.cwd.is_some();
-                let theirs = fresh.then(|| cwd.to_path_buf());
-                let checked = source.ssh().is_some() && !named;
+                let theirs = private.is_some();
                 let pin = at.as_ref().map(|(r, c, _)| (r.clone(), c.clone()));
                 move || {
                     if let Some(dir) = stale {
@@ -401,31 +404,14 @@ async fn make(
                             Err(e) => eprintln!("move: {e:#}; making its folder again"),
                         }
                     }
-                    let mut only_in = None;
-                    if let Some(theirs) = theirs {
-                        let made = files::fresh_folder(&host, &theirs)?;
-                        only_in = Some(made.clone());
-                        if let Folder::Plain { cwd: at } | Folder::Bundle { top: at, .. } =
-                            &mut folder
-                        {
-                            *at = made;
-                        }
-                    }
-                    let there = match (&folder, bundle) {
+                    match (&folder, bundle) {
                         (Folder::Plain { cwd }, None) if packed.is_some() && named => {
                             files::unpack_into(&host, cwd, packed.as_deref().unwrap_or_default())
                         }
                         (Folder::Plain { cwd }, None) if packed.is_some() => {
                             files::unpack_folder(&host, cwd, packed.as_deref().unwrap_or_default())
-                                .and_then(|there| {
-                                    if only_in.is_some() {
-                                        look::no_repository(&host, &there)?;
-                                    }
-                                    Ok(there)
-                                })
                         }
                         (Folder::Bundle { top, branch, subdir, .. }, Some((commit, bytes))) => {
-                            let theirs = only_in.is_some();
                             unbundle_folder(&host, top, branch, subdir, &commit, &bytes, theirs)
                         }
                         _ => prepare_folder(
@@ -433,15 +419,7 @@ async fn make(
                             &folder,
                             pin.as_ref().map(|(r, c)| (r.as_str(), c.as_str())),
                         ),
-                    }?;
-                    // Its subfolder may be a link the other machine made.
-                    if only_in.is_some_and(|dir| !Path::new(&there).starts_with(dir)) {
-                        bail!("the chat's subfolder leaves its new folder: pass --cwd");
                     }
-                    if checked {
-                        look::still_there(&host, &there)?;
-                    }
-                    Ok(there)
                 }
             })
             .await
@@ -465,12 +443,11 @@ async fn make(
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
         tokio::task::spawn_blocking({
-            let (host, there) = (target.ssh.clone(), there.clone());
-            let theirs = source.ssh().is_some();
-            move || {
-                apply_carry(&host, &there, &carry)?;
-                if theirs { look::still_there(&host, &there) } else { Ok(()) }
-            }
+            // git runs in the top folder of another machine's files, whose repository was made
+            // here: a folder below it can look like one of its own.
+            let at = private.map_or_else(|| there.clone(), |tree| tree.display().to_string());
+            let host = target.ssh.clone();
+            move || apply_carry(&host, &at, &carry)
         })
         .await??;
         if let Some(o) = outcome.as_mut() {

@@ -53,9 +53,12 @@ pub const CODE_LOADING_ENV: &[&str] = &[
     "GIT_SSH_COMMAND",
 ];
 
+/// The folder of a repository or workspace that holds what cmux reads of it.
+pub(crate) const PROJECT_DIR: &str = ".cmux";
+
 /// The folder that holds a folder's profile files.
 pub fn profile_dir(folder: &Path) -> PathBuf {
-    folder.join(".cmux").join("harnesses")
+    folder.join(PROJECT_DIR).join("harnesses")
 }
 
 /// Where the trust and enable records are read and written.

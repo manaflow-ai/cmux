@@ -82,20 +82,7 @@ fn a_repository_with_a_plain_name_loses_what_makes_it_one() {
         ("notes/HEAD", File("only a file")),
         ("notes/list", File("x")),
     ]);
-    assert_eq!(
-        names,
-        [
-            "whole/config",
-            "whole/objects/aa/b",
-            "whole/refs",
-            "shared/commondir",
-            "some/objects/list",
-            "long/ref\u{17f}/k",
-            "joined/con\u{fb01}g",
-            "notes/HEAD",
-            "notes/list"
-        ]
-    );
+    assert_eq!(names, ["notes/HEAD", "notes/list"]);
     assert_eq!(
         left.repositories,
         ["joined", "long", "shared", "some", "whole"].map(str::to_owned).into()
