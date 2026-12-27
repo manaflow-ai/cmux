@@ -4,7 +4,7 @@ import XCTest
 /// model button, nothing moves until Send, and the message goes on in the same tab on that model.
 /// A refusal keeps the message, the pick and the chat.
 final class ChatModelSwitchUITests: XCTestCase {
-    static let refusal = "Codex isn't signed in on this Mac."
+    static let refusal = "Codex isn't signed in."
 
     override func setUp() { continueAfterFailure = false }
 
@@ -47,7 +47,13 @@ final class ChatModelSwitchUITests: XCTestCase {
 
     @MainActor func testARefusalKeepsTheMessageAndThePick() throws {
         let app = launch("light", environment: ["CMUX_MOBILE_MOCK_FORK_FAIL": Self.refusal])
-        defer { app.terminate() }
+        // The chat keeps its draft for the next launch: the next test would type after it.
+        defer {
+            onScreen(app, app.textViews.matching(identifier: "chat.composer.field"))
+                .typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Carry on from here".count))
+            pause(1)
+            app.terminate()
+        }
         pickLuna(app, nil)
         send("Carry on from here", in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", Self.refusal)).firstMatch
