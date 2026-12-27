@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52137461061",
+  "recorded_at": "2026-12-27T16:49:38Z",
+  "reason": "cmux-tui df9b82953939 changes the image's cmux-tui (pinned b94546a5d00e)",
+  "dry_run": false,
+  "cmux_tui": "df9b829539392a0f54d85176fa115a3d284d4461",
+  "fixes": [
+    {
+      "sha": "ce781d8e79cfcebfc4076bd320570740fd81443b",
+      "mergedAt": "2026-12-27T15:57:10Z",
+      "subject": "perf(cmux-cloud-disk): zero-alloc health/chat/eviction parsing, stack widths & NumBuf formatting, and 17->0 panic-ratchet (#90059)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T16:49:38Z",
+    "snapshot_id": "sh-5437267cbfc64307b75011822ca7f122",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52137461061): 34 checks passed"
+  },
+  "promotion": {
+    "result": "failed",
+    "job": "failure",
+    "commit": "",
+    "image": "",
+    "revision": "ci-52137461061-1",
+    "at": null
+  },
+  "rolled_back": false
+}
