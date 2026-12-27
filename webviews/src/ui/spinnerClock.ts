@@ -191,7 +191,7 @@ export function installSpinnerClock(doc: Document = document): void {
       if (phased) return queueAlign(phased);
       // A hidden page's loops stay paused: giving one a start time would run it unseen. They take
       // the shared phase when the page shows (below).
-      if (root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+      if (isSpinnerDocHidden(doc)) return;
       const now = doc.timeline?.currentTime;
       const origin = doc.defaultView?.performance.timeOrigin;
       if (typeof now !== "number" || typeof origin !== "number") return;
@@ -202,10 +202,19 @@ export function installSpinnerClock(doc: Document = document): void {
     },
     true,
   );
+  let wasHidden = isSpinnerDocHidden(doc);
+  const syncVisibility = () => {
+    const hidden = isSpinnerDocHidden(doc);
+    if (wasHidden && !hidden) realignSpinners(doc);
+    wasHidden = hidden;
+  };
+  doc.addEventListener("visibilitychange", syncVisibility);
   const MutationObserverClass = doc.defaultView?.MutationObserver;
   if (!MutationObserverClass) return;
   new MutationObserverClass((records) => {
-    const shown = records.some((record) => record.oldValue !== null) && !root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE);
+    const hidden = isSpinnerDocHidden(doc);
+    const shown = records.some((record) => record.oldValue !== null) && !hidden;
+    wasHidden = hidden;
     if (shown) realignSpinners(doc);
   }).observe(root, { attributes: true, attributeFilter: [PAGE_HIDDEN_ATTRIBUTE], attributeOldValue: true });
 }

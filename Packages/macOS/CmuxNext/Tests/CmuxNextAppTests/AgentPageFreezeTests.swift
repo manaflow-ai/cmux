@@ -171,6 +171,29 @@ struct AgentPageFreezeTests {
         #expect(!control.frozen)
     }
 
+    /// Stealing a hidden untouched New Tab via `idlePage(take: true)` must thaw it before returning
+    /// it to `adoptSpare` / `adoptNewTab` / `adoptSession` / `recycle`.
+    @Test func aFrozenHiddenNewTabThawsWhenTakenByIdlePage() throws {
+        let rig = Self.rig()
+        rig.hibernation.update(setting: .fallback, pressure: .normal)
+        rig.hibernation.isRendering = { rig.rendering.contains($0) }
+        let key = "pending_tab_stolen"
+        rig.records[key] = AgentSessionRef(host: AgentPageHibernationTests.thisMac, hostName: "This Mac", harness: "claude")
+        let context = AgentPaneNewTab(kind: .agent, cwd: "/tmp/freeze-stolen")
+        rig.tabs.newTabPages[key] = (context, NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
+        let view = try #require(rig.tabs.view(for: key))
+        rig.hibernation.pages.pageBuilt(key)
+
+        advance(rig, seconds: 31)
+        let control = try #require(page(rig, key))
+        #expect(control.frozen, "a hidden New Tab tab never froze")
+
+        let taken = try #require(rig.tabs.idlePage(take: true))
+        #expect(taken === view)
+        #expect(!control.frozen, "idlePage(take: true) returned a still-frozen New Tab")
+        #expect(view.model.transport.beforePageWork == nil)
+    }
+
     /// The engine still counts the page visible: it stays awake and is asked again
     /// `freezeHiddenTabs` later, as a browser tab is.
     @Test func aRefusedFreezeIsAskedAgainLater() throws {

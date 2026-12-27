@@ -261,7 +261,7 @@ extension AgentTabStore {
         guard session.map({ spare.adoptSession($0, tab: key.key, revealTurn: revealTurn, place: wakeStates[key]?.place, moved: moved) }) ?? seed.map({ AgentPaneSeedAdopter(spare).adopt($0, moved: moved) }) ?? false else {
             AgentPaneSpareOutcome.refused.trace(note: spare.model.spareRefusal, why: spare.model.spareRefusalReason, into: retirer.sources)
             if let revealTurn { pendingTurns[key] = revealTurn }
-            if recycle?(spare) != true { retirer.retire(spare) }
+            spare.model.transport.beforePageWork?(); if recycle?(spare) != true { retirer.retire(spare) }
             return false
         }
         AgentPaneSpareOutcome.adopted.trace(into: retirer.sources)

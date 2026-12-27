@@ -382,4 +382,58 @@ describe("Runtime perf: useBesideStack, scrollers, and spinnerClock", () => {
       localDom.window.close();
     }
   });
+
+  test("installSpinnerClock realigns spinners when visibilityState returns from hidden to visible and guards PAGE_HIDDEN_ATTRIBUTE", async () => {
+    const localDom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+    try {
+      const win = localDom.window;
+      const doc = win.document;
+      let visState: DocumentVisibilityState = "hidden";
+      Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => visState });
+      Object.defineProperty(doc, "hidden", { configurable: true, get: () => visState === "hidden" });
+
+      let rafScheduled = 0;
+      (win as any).requestAnimationFrame = () => {
+        rafScheduled += 1;
+        return rafScheduled;
+      };
+      const fakeAnimation = {
+        animationName: "cmux-spin",
+        startTime: 0 as number | null,
+        effect: { getTiming: () => ({ duration: 2000, delay: 0 }), target: doc.body },
+      };
+      (doc as any).timeline = { currentTime: 5000 };
+      Object.defineProperty(win.performance, "timeOrigin", { configurable: true, value: 1_700_000_000_250 });
+      let getAnimationsCalls = 0;
+      (doc as any).getAnimations = () => {
+        getAnimationsCalls += 1;
+        return [fakeAnimation];
+      };
+
+      doc.documentElement.style.setProperty("--cmux-shimmer-period", "2800ms");
+      installSpinnerClock(doc as unknown as Document);
+
+      // Mounted while visibilityState === "hidden": skips queueAlign rAF.
+      const row = doc.createElement("div");
+      doc.body.append(row);
+      setLoopPhase(row);
+      expect(rafScheduled).toBe(0);
+
+      // Removing PAGE_HIDDEN_ATTRIBUTE while visibilityState is still "hidden" must NOT realign prematurely.
+      doc.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "");
+      await Promise.resolve();
+      doc.documentElement.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
+      await Promise.resolve();
+      expect(getAnimationsCalls).toBe(0);
+
+      // Returning visibilityState to "visible" realigns spinners onto the shared clock.
+      visState = "visible";
+      doc.dispatchEvent(new win.Event("visibilitychange"));
+      expect(getAnimationsCalls).toBe(1);
+      // unixNow = 1_700_000_005_250; phase = 1250ms; startTime = 5000 - 1250 = 3750.
+      expect(fakeAnimation.startTime).toBe(3750);
+    } finally {
+      localDom.window.close();
+    }
+  });
 });
