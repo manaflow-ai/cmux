@@ -24,6 +24,7 @@ final class PaletteKeycapsView: NSView {
         let keycapSize: CGFloat
         let keycapPadding: CGFloat
         let keycapGap: CGFloat
+        let keycapThen: String?
         let pieces: [Piece]
         let widths: [CGFloat]
         let intrinsicSize: NSSize
@@ -117,10 +118,12 @@ final class PaletteKeycapsView: NSView {
            cached.rowFontPointSize == rowFontSize,
            cached.keycapSize == keycapSize,
            cached.keycapPadding == keycapPadding,
-           cached.keycapGap == keycapGap {
+           cached.keycapGap == keycapGap,
+           cached.keycapThen == nil || cached.keycapThen == PaletteStrings.keycapThen {
             return cached
         }
         let resolvedPieces = pieces
+        let hasThen = resolvedPieces.contains(.then)
         let widths = resolvedPieces.map(width)
         let intrinsic: NSSize
         if resolvedPieces.isEmpty {
@@ -135,6 +138,7 @@ final class PaletteKeycapsView: NSView {
             keycapSize: keycapSize,
             keycapPadding: keycapPadding,
             keycapGap: keycapGap,
+            keycapThen: hasThen ? PaletteStrings.keycapThen : nil,
             pieces: resolvedPieces,
             widths: widths,
             intrinsicSize: intrinsic

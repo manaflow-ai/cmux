@@ -8,10 +8,10 @@ struct AgentDriveAndUnreadCacheTests {
         let view = AgentDriveIndicatorView(frame: .zero)
         let first = try #require(view.cachedSymbol(.browser, color: .systemBlue, scale: 2))
         let second = try #require(view.cachedSymbol(.browser, color: .systemBlue, scale: 2))
-        #expect((first as AnyObject) === (second as AnyObject))
+        #expect(ObjectIdentifier(first as AnyObject) == ObjectIdentifier(second as AnyObject))
 
         let differentScale = try #require(view.cachedSymbol(.browser, color: .systemBlue, scale: 1))
-        #expect((differentScale as AnyObject) !== (first as AnyObject))
+        #expect(ObjectIdentifier(differentScale as AnyObject) != ObjectIdentifier(first as AnyObject))
     }
 
     @Test func unreadBadgeConfigureUpdatesStateAndHandlesRepeatNoOp() {
