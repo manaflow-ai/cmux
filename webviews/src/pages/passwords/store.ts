@@ -310,14 +310,15 @@ export class PasswordsStore {
   private async runAction(params: Record<string, unknown>): Promise<void> {
     if (!this.client) return;
     const epoch = this.epoch;
+    const profileGen = this.profileGeneration;
     try {
       await this.client.call(ACTION_RUN, params);
     } catch (error) {
-      if (epoch !== this.epoch) return;
+      if (epoch !== this.epoch || profileGen !== this.profileGeneration) return;
       this.report(error);
       return;
     }
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.epoch || profileGen !== this.profileGeneration) return;
     if (this.snapshot.notice?.kind === "failed") this.set({ notice: undefined });
   }
 

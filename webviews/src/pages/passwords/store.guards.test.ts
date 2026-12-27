@@ -75,3 +75,58 @@ test("PasswordsStore ignores stale copy/export completions after profile switch 
   await Promise.resolve();
   expect(store.getSnapshot().connection).not.toBe("connected");
 });
+
+test("PasswordsStore ignores stale importFromFiles failures and completions after switching profiles", async () => {
+  const pending: Array<{ resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+  const client = {
+    call: (op: string) => {
+      if (op === "cmux.app.action.run") {
+        return new Promise((resolve, reject) => {
+          pending.push({ resolve, reject });
+        });
+      }
+      if (op === PasswordOps.state) {
+        return Promise.resolve({
+          profiles: [
+            { id: "default", name: "Default" },
+            { id: "work", name: "Work" },
+          ],
+          profile: "default",
+          sections: { passwords: false, passkeys: false, exceptions: false, export: false },
+        });
+      }
+      return Promise.resolve({});
+    },
+    subscribe: async () => () => {},
+    handle: () => () => {},
+  } as unknown as PageClient;
+
+  const store = new PasswordsStore(client);
+  const stop = store.subscribe(() => {});
+  await Promise.resolve();
+  await Promise.resolve();
+
+  // Start importFromFiles on "default", then switch to "work": stale failure must not set a notice on "work".
+  const first = store.importFromFiles();
+  await Promise.resolve();
+  store.setProfile("work");
+  pending[0]!.reject(new Error("import failed"));
+  await first;
+  expect(store.getSnapshot().notice).toBeUndefined();
+
+  // Start importFromFiles on "work", switch back to "default", trigger a real failure on "default",
+  // then resolve the stale "work" import: it must not clear "default"'s active failure notice.
+  const stale = store.importFromFiles();
+  await Promise.resolve();
+  store.setProfile("default");
+  const current = store.importFromFiles();
+  await Promise.resolve();
+  pending[2]!.reject(new Error("default failure"));
+  await current;
+  expect(store.getSnapshot().notice?.kind).toBe("failed");
+
+  pending[1]!.resolve({});
+  await stale;
+  expect(store.getSnapshot().notice?.kind).toBe("failed");
+  stop();
+});
