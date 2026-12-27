@@ -243,9 +243,9 @@ async function sessionOf(d: MoveDeps, chat: LocalChat): Promise<LocalSession> {
 export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: MovePolicy; interrupt?: boolean; prompt?: string } = {}): Promise<{ entry: MoveEntry; thread: ThreadInfo; skipped: string[] }> {
   const chat = await runStep(d, "local_get", () => d.local.get(sessionId));
   checkRoute(chat);
-  const s = await sessionOf(d, chat);
   if (chat.working && !o.interrupt) throw new CloudError(409, "a turn is running in this chat; wait for it to end, then move the chat");
   // Asked before a machine is taken and before the harness stops: a chat that cannot move goes on here untouched.
+  const s = await sessionOf(d, chat);
   localTranscript(s);
   const ready = await runStep(d, "cloud_ready", () => readyForMove(d.client, s, { size: d.size }));
   await runStep(d, "local_stop", () => d.local.stop(sessionId, { interrupt: o.interrupt }));
