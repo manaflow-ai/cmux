@@ -410,7 +410,7 @@ final class WorkspaceRowView: SidebarRowView {
                            glyph: activityHidden ? nil : ws.activityGlyph)
         activityState = shown.activity
         agentMarkVariant = content.agentMark
-        let resolvedMark = resolveAgentMark(ws, variant: agentMarkVariant, placeholder: isShowingPlaceholder)
+        let resolvedMark = agentIconSymbolCache.resolveAgentMark(ws, variant: agentMarkVariant, placeholder: isShowingPlaceholder)
         (agentMark.image, agentMarkFallbackColor) = (resolvedMark.image, resolvedMark.fallbackColor)
         agentMark.isHidden = resolvedMark.image == nil || (pill != nil && agentMarkVariant == .replacesStatus)
         configureSignature(isShowingPlaceholder ? nil : ws.agentSessionID.flatMap { id in signatureGlyph.map { (id: id, glyph: $0) } })

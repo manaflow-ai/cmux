@@ -53,8 +53,8 @@ import Testing
         }
 
         let ws = SidebarWorkspace(id: WorkspaceID("w1"), title: "Agent", kind: .harness, agentIcon: .symbol("terminal"))
-        let first = row.resolveAgentMark(ws, variant: .replacesStatus, placeholder: false)
-        let second = row.resolveAgentMark(ws, variant: .replacesStatus, placeholder: false)
+        let first = row.agentIconSymbolCache.resolveAgentMark(ws, variant: .replacesStatus, placeholder: false)
+        let second = row.agentIconSymbolCache.resolveAgentMark(ws, variant: .replacesStatus, placeholder: false)
         let firstImage = try #require(first.image)
         let secondImage = try #require(second.image)
         #expect(ObjectIdentifier(firstImage) == ObjectIdentifier(secondImage))
@@ -62,17 +62,18 @@ import Testing
         #expect(lookups.count == 1)
 
         // Distinct symbol side invalidates cache cleanly.
-        let thirdImage = try #require(row.cachedAgentIconImage(.symbol("terminal"), side: SidebarStyle.statusGlyphSize + 6))
+        let rawThird = row.agentIconSymbolCache.iconImage(.symbol("terminal"), side: SidebarStyle.statusGlyphSize + 6)
+        let thirdImage = try #require(rawThird)
         #expect(ObjectIdentifier(thirdImage) != ObjectIdentifier(firstImage))
         #expect(lookups.count == 2)
 
         // Nil misses are not cached and fall back to stable agent color once per resolve.
         let missing = SidebarWorkspace(id: WorkspaceID("w2"), title: "Missing", kind: .harness, agentIcon: .symbol("sparkles"))
-        let missResult = row.resolveAgentMark(missing, variant: .replacesStatus, placeholder: false)
+        let missResult = row.agentIconSymbolCache.resolveAgentMark(missing, variant: .replacesStatus, placeholder: false)
         #expect(missResult.fallbackColor != nil)
         allowSparkles = true
-        let hit1 = row.resolveAgentMark(missing, variant: .replacesStatus, placeholder: false)
-        let hit2 = row.resolveAgentMark(missing, variant: .replacesStatus, placeholder: false)
+        let hit1 = row.agentIconSymbolCache.resolveAgentMark(missing, variant: .replacesStatus, placeholder: false)
+        let hit2 = row.agentIconSymbolCache.resolveAgentMark(missing, variant: .replacesStatus, placeholder: false)
         #expect(hit1.fallbackColor == nil)
         let h1 = try #require(hit1.image)
         let h2 = try #require(hit2.image)

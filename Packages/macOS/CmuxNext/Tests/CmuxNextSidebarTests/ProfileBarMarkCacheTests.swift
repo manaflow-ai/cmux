@@ -20,26 +20,33 @@ import Testing
         let lightInk = NSColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)
         let darkInk = NSColor(srgbRed: 0.9, green: 0.9, blue: 0.9, alpha: 1)
 
-        let first = try #require(bar.cachedTintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 13, weight: .regular, color: lightInk))
-        let second = try #require(bar.cachedTintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 13, weight: .regular, color: lightInk))
+        let rawFirst = bar.markCache.tintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 13, weight: .regular, color: lightInk, appearance: bar.effectiveAppearance)
+        let rawSecond = bar.markCache.tintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 13, weight: .regular, color: lightInk, appearance: bar.effectiveAppearance)
+        let first = try #require(rawFirst)
+        let second = try #require(rawSecond)
         #expect(ObjectIdentifier(first) == ObjectIdentifier(second))
         #expect(lookups == ["terminal"])
 
         // Theme/appearance color change produces a fresh tinted image.
-        let dark = try #require(bar.cachedTintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 13, weight: .regular, color: darkInk))
+        let rawDark = bar.markCache.tintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 13, weight: .regular, color: darkInk, appearance: bar.effectiveAppearance)
+        let dark = try #require(rawDark)
         #expect(ObjectIdentifier(dark) != ObjectIdentifier(first))
         #expect(lookups == ["terminal", "terminal"])
 
         // Point-size change invalidates.
-        let bigger = try #require(bar.cachedTintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 16, weight: .regular, color: darkInk))
+        let rawBigger = bar.markCache.tintedSymbol("terminal", accessibilityDescription: "Dev", pointSize: 16, weight: .regular, color: darkInk, appearance: bar.effectiveAppearance)
+        let bigger = try #require(rawBigger)
         #expect(ObjectIdentifier(bigger) != ObjectIdentifier(dark))
         #expect(lookups == ["terminal", "terminal", "terminal"])
 
         // Nil lookup is not cached; once available, it resolves and caches.
-        #expect(bar.cachedTintedSymbol("macwindow", accessibilityDescription: nil, pointSize: 8, weight: .semibold, color: darkInk) == nil)
+        let miss = bar.markCache.tintedSymbol("macwindow", accessibilityDescription: nil, pointSize: 8, weight: .semibold, color: darkInk, appearance: bar.effectiveAppearance)
+        #expect(miss == nil)
         allowWindowGlyph = true
-        let win1 = try #require(bar.cachedTintedSymbol("macwindow", accessibilityDescription: nil, pointSize: 8, weight: .semibold, color: darkInk))
-        let win2 = try #require(bar.cachedTintedSymbol("macwindow", accessibilityDescription: nil, pointSize: 8, weight: .semibold, color: darkInk))
+        let rawWin1 = bar.markCache.tintedSymbol("macwindow", accessibilityDescription: nil, pointSize: 8, weight: .semibold, color: darkInk, appearance: bar.effectiveAppearance)
+        let rawWin2 = bar.markCache.tintedSymbol("macwindow", accessibilityDescription: nil, pointSize: 8, weight: .semibold, color: darkInk, appearance: bar.effectiveAppearance)
+        let win1 = try #require(rawWin1)
+        let win2 = try #require(rawWin2)
         #expect(ObjectIdentifier(win1) == ObjectIdentifier(win2))
         #expect(lookups == ["terminal", "terminal", "terminal", "macwindow", "macwindow"])
     }
@@ -55,10 +62,14 @@ import Testing
 
         let small = NSFont.systemFont(ofSize: 14)
         let large = NSFont.systemFont(ofSize: 18)
-        #expect(bar.cachedEmojiSize("🚀", font: small) == NSSize(width: 14, height: 14))
-        #expect(bar.cachedEmojiSize("🚀", font: small) == NSSize(width: 14, height: 14))
-        #expect(bar.cachedEmojiSize("🚀", font: large) == NSSize(width: 18, height: 18))
-        #expect(bar.cachedEmojiSize("🔥", font: large) == NSSize(width: 18, height: 18))
+        let r1 = bar.markCache.emojiSize("🚀", font: small)
+        let r2 = bar.markCache.emojiSize("🚀", font: small)
+        let r3 = bar.markCache.emojiSize("🚀", font: large)
+        let r4 = bar.markCache.emojiSize("🔥", font: large)
+        #expect(r1 == NSSize(width: 14, height: 14))
+        #expect(r2 == NSSize(width: 14, height: 14))
+        #expect(r3 == NSSize(width: 18, height: 18))
+        #expect(r4 == NSSize(width: 18, height: 18))
         #expect(measured == ["🚀@14", "🚀@18", "🔥@18"])
     }
 }
