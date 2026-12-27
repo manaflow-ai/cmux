@@ -6,6 +6,66 @@ import os
 // The marks of the space switcher (cx-5k3r): each space's icon or emoji,
 // colored dots, the compact dots, and the "+".
 extension ProfileBarView {
+    struct MarkRGBAColor: Hashable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
+            red = srgb.redComponent
+            green = srgb.greenComponent
+            blue = srgb.blueComponent
+            alpha = srgb.alphaComponent
+        }
+    }
+
+    struct MarkSymbolKey: Hashable {
+        let symbol: String
+        let accessibilityDescription: String?
+        let pointSize: CGFloat
+        let weightRaw: CGFloat
+        let color: MarkRGBAColor
+    }
+
+    struct EmojiSizeKey: Hashable {
+        let emoji: String
+        let font: NSFont
+    }
+
+    private static let markCacheLimit = 64
+
+    static func makeTintedSymbol(_ name: String, accessibilityDescription: String?, pointSize: CGFloat,
+                                 weight: NSFont.Weight, color: NSColor) -> NSImage? {
+        NSImage.systemSymbol(name, fallback: nil, accessibilityDescription: accessibilityDescription)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))?
+            .tinted(color)
+    }
+
+    func cachedTintedSymbol(_ name: String, accessibilityDescription: String?, pointSize: CGFloat, weight: NSFont.Weight,
+                            color: NSColor) -> NSImage? {
+        guard let srgb = color.usingColorSpace(.sRGB), let colorKey = MarkRGBAColor(srgb) else {
+            return resolveTintedSymbol(name, accessibilityDescription, pointSize, weight, color)
+        }
+        let key = MarkSymbolKey(symbol: name, accessibilityDescription: accessibilityDescription, pointSize: pointSize,
+                                weightRaw: weight.rawValue, color: colorKey)
+        if let cached = cachedMarkSymbols[key] { return cached }
+        guard let image = resolveTintedSymbol(name, accessibilityDescription, pointSize, weight, srgb) else { return nil }
+        if cachedMarkSymbols.count >= Self.markCacheLimit { cachedMarkSymbols.removeAll(keepingCapacity: true) }
+        cachedMarkSymbols[key] = image
+        return image
+    }
+
+    func cachedEmojiSize(_ emoji: String, font: NSFont) -> NSSize {
+        let key = EmojiSizeKey(emoji: emoji, font: font)
+        if let cached = cachedEmojiSizes[key] { return cached }
+        let measured = measureEmojiSize(emoji, font)
+        if cachedEmojiSizes.count >= Self.markCacheLimit { cachedEmojiSizes.removeAll(keepingCapacity: true) }
+        cachedEmojiSizes[key] = measured
+        return measured
+    }
+
     /// The mark's opacity: the current space full, others clearly dimmer.
     static func markAlpha(active: Bool, hovered: Bool) -> CGFloat { active ? 1 : (hovered ? 0.9 : 0.7) }
 
@@ -42,7 +102,7 @@ extension ProfileBarView {
         if let icon = profile.icon, profile.iconIsEmoji {
             let font = NSFont.systemFont(ofSize: min(Metrics.smallIconSize + Metrics.space1, rect.height - Metrics.space2))
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-            let size = icon.size(withAttributes: attributes)
+            let size = cachedEmojiSize(icon, font: font)
             // An emoji keeps its own colors, so its opacity is the context's.
             let context = NSGraphicsContext.current?.cgContext
             context?.saveGState()
@@ -52,11 +112,9 @@ extension ProfileBarView {
             return
         }
         if let icon = profile.icon,
-           let image = NSImage.systemSymbol(icon, fallback: nil, accessibilityDescription: profile.name)?.withSymbolConfiguration(
-            // One weight for every state: a selection change never resizes a mark.
-            NSImage.SymbolConfiguration(pointSize: Metrics.smallIconSize, weight: .regular)
-           ) {
-            let tinted = image.tinted(color.withAlphaComponent(1))
+           // One weight for every state: a selection change never resizes a mark.
+           let tinted = cachedTintedSymbol(icon, accessibilityDescription: profile.name, pointSize: Metrics.smallIconSize,
+                                           weight: .regular, color: color.withAlphaComponent(1)) {
             let size = tinted.size
             tinted.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
                                    width: size.width, height: size.height), from: .zero, operation: .sourceOver,

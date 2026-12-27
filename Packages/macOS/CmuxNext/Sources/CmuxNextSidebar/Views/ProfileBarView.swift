@@ -140,6 +140,13 @@ final class ProfileBarView: NSView {
 
     var activeIndex: Int? { model.profiles.firstIndex { $0.id == model.activeProfileID } }
 
+    var cachedMarkSymbols: [MarkSymbolKey: NSImage] = [:]
+    var cachedEmojiSizes: [EmojiSizeKey: NSSize] = [:]
+    var resolveTintedSymbol: @MainActor (String, String?, CGFloat, NSFont.Weight, NSColor) -> NSImage? = ProfileBarView.makeTintedSymbol
+    var measureEmojiSize: @MainActor (String, NSFont) -> NSSize = { emoji, font in
+        emoji.size(withAttributes: [.font: font])
+    }
+
     /// The slots as last placed (`slotRects`): a swipe asks for them each frame, and each ask runs the strip rules.
     var slotCache: (key: SlotKey, rects: [NSRect])?
     /// The current space's chip rect for its slot (`indicatorRect`).
