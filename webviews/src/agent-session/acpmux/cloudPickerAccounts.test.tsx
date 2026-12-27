@@ -20,6 +20,7 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { importWithDom } from "../../../test/support/importWithDom";
 
 const { ComposerPickers } = await importWithDom(() => import("./ComposerPickers"));
+const { composerSettingsSnapshot, setComposerSettings } = await importWithDom(() => import("./composerSettings"));
 const { CloudServedContext } = await importWithDom(() => import("./cloudServed"));
 const { cloudPickerEntries, cloudServedEntries } = await importWithDom(() => import("./cloudPickerEntries"));
 const { chipProbe } = await importWithDom(() => import("./chipProbe"));
@@ -425,6 +426,8 @@ function sharedStatus(active: boolean): InferenceTiers {
 test.each([
   "agree",
   "unmarked agree",
+  "before first turn",
+  "debug switching",
   "decline",
   "account changed",
   "stale reply",
@@ -438,11 +441,13 @@ test.each([
   const warnings: unknown[] = [];
   root = createRoot(installDom());
   const stop = cloudInference.followAccountChange(window);
+  const { harnessSwitch } = composerSettingsSnapshot();
   setNativeHost(async (method, params) => {
     if (method === "pane.toast" && params.group === "inference") warnings.push(params.message);
     if (method === "action.run" && params.id === "palette.newCloudChat") opened.push(params.handoff);
   });
   try {
+    if (action === "debug switching") setComposerSettings({ harnessSwitch: true });
     const same = action === "same chat";
     const fork = action === "fork";
     const legacy = fork || action === "in place";
@@ -465,7 +470,7 @@ test.each([
         sessionId: "started",
         harness: legacy ? "claude" : "cloud-v2",
         model,
-        turnCount: 2,
+        turnCount: action === "before first turn" ? 0 : 2,
         ...(action === "decline" || action === "unmarked agree" ? {} : { inferenceMode: "zdr" as const }),
       },
     };
@@ -536,7 +541,7 @@ test.each([
     expect(changed).toEqual([]);
     expect(heldFork("started")).toBeUndefined();
     expect(warnings).toHaveLength(same || legacy || action === "storage failed" ? 1 : 0);
-    if (action === "agree" || action === "unmarked agree") {
+    if (["agree", "unmarked agree", "before first turn", "debug switching"].includes(action)) {
       expect(opened).toHaveLength(1);
       expect(takeHandedCloudStart(localStorage, String(opened[0]), Date.now())).toEqual({
         agent: { harness: "claude", model: particle, inferenceMode: "free" },
@@ -546,6 +551,7 @@ test.each([
     stop();
     setNativeHost(undefined);
     await act(async () => {
+      setComposerSettings({ harnessSwitch });
       cloudInference.closeConsent();
     });
     cloudInference.clearDraftModes();
