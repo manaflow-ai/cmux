@@ -30,6 +30,8 @@ public final class ClassicCloudMachineInspection {
     @ObservationIgnored private var displayRequest: String?
     private(set) var stats: ClassicCloudStats?
     private(set) var statsPhase = Phase.idle
+    /// The gauges as last told, and what they tell of.
+    @ObservationIgnored private var told: (stats: ClassicCloudStats?, size: ClassicCloudMachineDetails.Shape?, gauges: [ClassicCloudDetailsView.Content.Gauge])?
     @ObservationIgnored private let machineID: String
     @ObservationIgnored private let vms: CloudClassicVMs
     @ObservationIgnored private let daemon: DaemonService
@@ -54,6 +56,15 @@ public final class ClassicCloudMachineInspection {
             daemon.logger.error("classic port scan failed: \(String(describing: error), privacy: .public)")
             portsPhase = .failed
         }
+    }
+
+    /// The machine's gauges, worded again only when a reading or the machine's size changed.
+    func gauges(size: ClassicCloudMachineDetails.Shape?) -> [ClassicCloudDetailsView.Content.Gauge] {
+        let stats = stats
+        if let told, told.stats == stats, told.size == size { return told.gauges }
+        let gauges = ClassicCloudController.gauges(stats, size: size)
+        told = (stats, size, gauges)
+        return gauges
     }
 
     func readStats() async {

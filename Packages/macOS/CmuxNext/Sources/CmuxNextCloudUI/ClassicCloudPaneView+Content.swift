@@ -52,7 +52,7 @@ extension ClassicCloudPaneView {
         let machines = inventory.sessions.map { session in
             var machine = machine(session, tabs: tabs, host: host, current: current)
             machine.limits = limits
-            machine.usage = inventory.usage?.text(machine.id)
+            machine.usage = inventory.usageLines[machine.id]
             if machine.tabs.open == .resources {
                 machine.tabs.gauges.append(.init(title: ClassicCloudStrings.usageTitle, value: machine.usage ?? ClassicCloudStrings.usageUnavailable))
             }
@@ -77,7 +77,7 @@ extension ClassicCloudPaneView {
         machine.details = session.details
         guard state == .connected else { return machine }
         let inspection = session.inspection
-        machine.gauges = ClassicCloudController.gauges(inspection.stats, size: session.details.size)
+        machine.gauges = inspection.gauges(size: session.details.size)
         // The machine's own desktop is there to open before its helper has answered.
         let displays = session.details.isDesktop ? Set(inspection.displays + [1]).sorted() : inspection.displays
         machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: machine.workspaces.flatMap { workspace in

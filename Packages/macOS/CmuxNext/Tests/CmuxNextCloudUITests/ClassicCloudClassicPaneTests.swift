@@ -65,16 +65,14 @@ import Testing
 
     /// A link that takes a while never replaces what the person copied meanwhile.
     @Test func aLateLinkLeavesANewerCopyAlone() async throws {
-        let pasteboard = NSPasteboard.withUniqueName(), link = try #require(URL(string: "http://127.0.0.1:4000/"))
-        defer { pasteboard.releaseGlobally() }
-        try await ClassicCloudController.copyLink(to: pasteboard) { link }
-        #expect(pasteboard.string(forType: .string) == link.absoluteString)
-        try await ClassicCloudController.copyLink(to: pasteboard) {
-            pasteboard.clearContents()
-            pasteboard.setString("newer", forType: .string)
-            return link
-        }
-        #expect(pasteboard.string(forType: .string) == "newer")
+        var copies = 0, copied: [String] = []
+        try await ClassicCloudController.deliver(unlessChanged: { copies }, { "link" }) { copied.append($0) }
+        #expect(copied == ["link"])
+        try await ClassicCloudController.deliver(unlessChanged: { copies }, {
+            copies += 1
+            return "late"
+        }) { copied.append($0) }
+        #expect(copied == ["link"])
     }
 
     /// Classic wraps the guidance under a tab; the row list cut it short.
@@ -166,8 +164,8 @@ import Testing
         #expect(details.image == "noble")
         #expect(details.facts(id: "vm_a").hasPrefix("vm_a · \(ClassicCloudStrings.kindTerminal) · \(ClassicCloudStrings.createdBy("Ada")) · "))
         let usage = ClassicCloudUsage(periodDays: 30, machines: [.init(id: "vm_a", totalTokens: 0, apiEquivalentUsd: 0)])
-        #expect(usage.text("vm_a") != nil)
-        #expect(usage.text("vm_b") == nil)
+        #expect(usage.lines["vm_a"] != nil)
+        #expect(usage.lines["vm_b"] == nil)
     }
 
     @Test func anInviteKeepsTheAddressesItCouldNotAsk() {

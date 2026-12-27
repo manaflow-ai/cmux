@@ -55,7 +55,7 @@ extension ClassicCloudController {
             return .init(tabs: state.localBrowserTabs, page: { services.cache.existingBrowser($0).map { ($0.tab.state.title, $0.tab.state.url) } }, pane: { services.locatePane($0, onMachine: $1) }, reveal: { pane, tab in
                 guard let window = frame(), let workspace = services.daemon(for: pane).store.workspace(containing: pane.handle) else { return }
                 services.show(in: window, workspace: workspace, pane: pane, tab: tab)
-            }, closeMounted: { pane, tab in services.paneController(for: pane)?.close([StripTabID(tab)]) != nil }, release: { services.cache.release($0) })
+            }, closeMounted: { pane, tab in frame()?.content?.controller(for: pane)?.close([StripTabID(tab)]) != nil }, release: { services.cache.release($0) })
         }
         let registry = services.registry
         var host = Host(
@@ -90,7 +90,7 @@ extension ClassicCloudController {
             guard let pane = frame()?.focusedPane else { return openURL(url) }
             let opener = PaneBrowserTabOpener(controller: pane), splits = place == .pane && opener.opensInSplit
             if place == .pane, opener.makesUnmovableTab {
-                return ClassicCloudWindowTabs.split(pane.pane, on: pane.daemon, mounted: { _ = services?.paneMounts.generation; return services?.paneController(for: $0) }) { _ = ($0 ?? pane).newBrowserTab(url: url) }
+                return ClassicCloudWindowTabs.split(pane.pane, on: pane.daemon, mounted: { _ = services?.paneMounts.generation; return frame()?.content?.controller(for: $0) }) { _ = ($0 ?? pane).newBrowserTab(url: url) }
             }
             _ = pane.newBrowserTab(url: url, split: splits ? BrowserTabSplitRequest(direction: .right) { _ in } : nil)
         }
