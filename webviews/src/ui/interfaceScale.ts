@@ -68,7 +68,7 @@ function computedScale(win: Window, root: Element): string {
 export function interfaceScale(view?: Window | null, root?: Element | null): number {
   const win = view === undefined ? (typeof window === "undefined" ? null : window) : view;
   root ??= win?.document?.documentElement;
-  if (!win || !root) return 1;
+  if (!root) return 1;
   // The App writes `--cmux-interface-scale` inline on <html> (DesignSettings.interfaceScaleScript),
   // so reading inline style avoids forcing a full getComputedStyle recalc on hot layout frames.
   const inline = (root as Partial<HTMLElement>).style?.getPropertyValue?.(INTERFACE_SCALE_VAR);
@@ -76,8 +76,18 @@ export function interfaceScale(view?: Window | null, root?: Element | null): num
     const parsed = Number.parseFloat(inline);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
   }
-  if (typeof win.getComputedStyle !== "function") return 1;
-  const value = Number.parseFloat(computedScale(win, root));
+  const readComputed =
+    win && typeof win.getComputedStyle === "function"
+      ? win.getComputedStyle
+      : view === undefined && typeof globalThis.getComputedStyle === "function"
+        ? globalThis.getComputedStyle
+        : undefined;
+  if (!readComputed) return 1;
+  const value = Number.parseFloat(
+    win && readComputed === win.getComputedStyle
+      ? computedScale(win, root)
+      : readComputed(root).getPropertyValue(INTERFACE_SCALE_VAR),
+  );
   return Number.isFinite(value) && value > 0 ? value : 1;
 }
 
