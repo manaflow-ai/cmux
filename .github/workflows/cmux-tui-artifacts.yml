@@ -2930,32 +2930,28 @@ jobs:
         timeout-minutes: 5
         run: scripts/ci/cmux-tui-test-target.sh floor
 
-      # The last feat-cmux-next push's whole build, workspace crates too (read only; a miss leaves
-      # cmux-tui/target empty for the rust-cache fallback below): scripts/ci/cmux-tui-test-target.sh.
+      # A normal miss returns success and uses the fallback; a failed or interrupted restore must stop
+      # the job before Cargo can consume an unfinished target.
       - name: Restore the cargo build from the CI cache bucket
+        id: r2-restore
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
-        continue-on-error: true
         timeout-minutes: 8
         run: scripts/ci/cmux-tui-test-target.sh restore
 
-      # Leo: "if it's slow, it's not good enough. improve the speed." rust-cache ran first on every run and
-      # never counted: it downloaded 1.26 GB, its tar failed on .cargo-home ("Cannot utime: Operation not
-      # permitted", "No cache found"), the bucket restore above set its third-party output aside, and its post
-      # step failed to save ("Unable to reserve cache"): 57-73 s plus 26-33 s of each run (jobs 151058468069,
-      # 151059867526, 151061744997, 2026-12-13). It is now the fallback for a bucket miss only. A partial bucket
-      # save (third-party crates only, no source manifest) counts as a hit too: rust-cache holds only third-party
-      # crates, so after that restore it found nothing ("No cache found") and still cost 66 s plus 93 s (job
-      # 151104840387, 2026-12-13).
+      # rust-cache first wasted a 1.26 GB download (Cannot utime / No cache found), then failed to save
+      # (Unable to reserve cache): 57-73 s + 26-33 s (jobs 151058468069, 151059867526, 151061744997, Dec 13).
+      # Even a partial R2 save already holds third-party crates: fallback wasted 66 s + 93 s (151104840387).
+      # The stable daemon gate uses --profile fast-test; only that profile's fingerprints count as a hit.
       - name: Whether the bucket's target landed
         id: r2-target
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         run: |
-          if compgen -G "cmux-tui/target/debug/.fingerprint/*" >/dev/null; then
+          if compgen -G "cmux-tui/target/fast-test/.fingerprint/*" >/dev/null; then
             echo "hit=true" >>"$GITHUB_OUTPUT"
-            echo "cmux-tui/target holds a cargo build: the rust-cache fallback is skipped"
+            echo "cmux-tui/target/fast-test holds a cargo build: the rust-cache fallback is skipped"
           else
             echo "hit=false" >>"$GITHUB_OUTPUT"
-            echo "cmux-tui/target is empty: the rust-cache fallback restores third-party crates"
+            echo "cmux-tui/target/fast-test has no fingerprints: the rust-cache fallback restores third-party crates"
           fi
 
       - name: Cache cargo build
@@ -3000,7 +2996,7 @@ jobs:
       # A feat-cmux-next push only, after a red test too (the compile is still good), before
       # rust-cache's post step prunes the workspace crates: at most one save an hour.
       - name: Save the cargo build to the CI cache bucket
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' }}
+        if: ${{ !cancelled() && steps.r2-restore.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' }}
         continue-on-error: true
         # The upload (about 10 min) and, once a window, the acpmux build agent-pane-real-acpmux restores (about 7).
         timeout-minutes: 26
