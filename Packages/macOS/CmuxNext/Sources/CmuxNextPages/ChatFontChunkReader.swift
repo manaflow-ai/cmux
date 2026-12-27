@@ -1,5 +1,6 @@
 import CmuxNextCompat
 public import Foundation
+import WebKit
 
 /// Decodes bundled chat UI `.woff2` faces (`<Stem>.woff2`) out of `CmuxNextAgentPane`'s
 /// `agent-pane/chunks/<Stem>-<hash>.js(.deflate)` outputs so `CmuxNextPages` does not ship a
@@ -92,23 +93,53 @@ public nonisolated struct ChatFontChunkReader: Sendable {
     }
 }
 
-/// Bounded per-host cache of decoded chat font bytes keyed by `(chunksDirectory, name)` so a
-/// web-update reload to a different chunks directory never serves stale bytes from an earlier
-/// update.
+/// Resolves Settings' `/chat-font/<Name>.woff2` requests against the agent-pane chunks folder of
+/// the exact web update pinned to the requesting page (with a per-resolver bounded cache keyed by
+/// the resolved chunks directory path so updates never mix).
 @MainActor
-final class ChatFontChunkCache {
-    private let maxEntries = 32
-    private var entries: [String: Data] = [:]
+final class ChatFontResourceResolver {
+    private let maxCacheEntries = 32
+    private var cache: [String: Data] = [:]
+    var overlay: WebBundleOverlay
+    var servedViews: WebBundleServedViews
+    var bundledAgentPaneRoot: () -> URL?
 
-    func font(named name: String, in chunksDirectory: URL) async -> Data? {
-        let key = chunksDirectory.standardizedFileURL.resolvingSymlinksInPath().path + "/" + name
-        if let cached = entries[key] { return cached }
-        let reader = ChatFontChunkReader(chunksDirectory: chunksDirectory)
-        guard let data = await reader.readFont(named: name) else { return nil }
-        if entries[key] == nil, entries.count >= maxEntries {
-            entries.removeAll(keepingCapacity: true)
+    init(
+        overlay: WebBundleOverlay = .shared,
+        servedViews: WebBundleServedViews = .shared,
+        bundledAgentPaneRoot: @escaping () -> URL? = {
+            Bundle.main.resourceURL.map(PageDescriptor.agentPaneResources(inAppResources:))
         }
-        entries[key] = data
-        return data
+    ) {
+        self.overlay = overlay
+        self.servedViews = servedViews
+        self.bundledAgentPaneRoot = bundledAgentPaneRoot
+    }
+
+    func response(for request: PageResourceRequest, page: PageDescriptor, live: WebDevOverride, webView: WKWebView?) async -> PageChromiumResponse? {
+        guard request.prefix == ChatFontChunkReader.prefix,
+              page.id.lowercased() == PageDescriptor.settings.id else { return nil }
+        guard request.path.count == 1,
+              let name = request.path[0].removingPercentEncoding,
+              let bundled = bundledAgentPaneRoot() else { return .notFound }
+        let update = if let webView {
+            await servedViews.root(for: bundled, in: webView, overlay: overlay)
+        } else {
+            await overlay.root(for: bundled)
+        }
+        let resolved = live.overlayRoot("agent-pane") ?? update
+        let chunksDir = resolved.appendingPathComponent("chunks", isDirectory: true)
+        let key = chunksDir.standardizedFileURL.resolvingSymlinksInPath().path + "/" + name
+        if let cached = cache[key] {
+            return PageChromiumResponse(status: 200, mimeType: "font/woff2", body: cached)
+        }
+        guard let data = await ChatFontChunkReader(chunksDirectory: chunksDir).readFont(named: name) else {
+            return .notFound
+        }
+        if cache[key] == nil, cache.count >= maxCacheEntries {
+            cache.removeAll(keepingCapacity: true)
+        }
+        cache[key] = data
+        return PageChromiumResponse(status: 200, mimeType: "font/woff2", body: data)
     }
 }

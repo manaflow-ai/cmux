@@ -46,13 +46,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     var liveOverride: @Sendable () -> WebDevOverride = { WebDevOverride.current }
     /// The projection windows (``WebProjection/shared``; tests replace it).
     var projection = WebProjection.shared
-    /// The web-update overlay and per-view pinning tables (tests replace them).
-    var overlay = WebBundleOverlay.shared
-    var servedViews = WebBundleServedViews.shared
-    /// The bundled `agent-pane` folder for shared Settings chat fonts (tests replace it).
-    var bundledAgentPaneRoot: () -> URL? = { Bundle.main.resourceURL.map(PageDescriptor.agentPaneResources(inAppResources:)) }
-    /// Update-scoped cache of decoded chat font bytes for this handler.
-    private let chatFontCache = ChatFontChunkCache()
+    let chatFonts = ChatFontResourceResolver()
     /// Tasks started and not yet answered or stopped; a stopped task must not be answered.
     private var active: Set<ObjectIdentifier> = []
 
@@ -151,9 +145,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             if launchServer != nil { return nil }
         }
         let update = if let webView {
-            await servedViews.root(for: served.root, in: webView, overlay: overlay)
+            await chatFonts.servedViews.root(for: served.root, in: webView, overlay: chatFonts.overlay)
         } else {
-            await overlay.root(for: served.root)
+            await chatFonts.overlay.root(for: served.root)
         }
         let root = live.overlayRoot(for: served.page, bundledRoot: served.root) ?? update
         switch Self.route(for: url, page: served.page, root: root) {
@@ -165,9 +159,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             guard let data = await Self.read(file) else { return nil }
             return Self.reply(url: url, page: served.page, status: 200, mimeType: Self.mimeType(forExtension: file.pathExtension), body: data)
         case .dynamic(let request):
-            if request.prefix == ChatFontChunkReader.prefix, served.page.id.lowercased() == PageDescriptor.settings.id {
-                let answer = await chatFontResponse(for: request, live: live, webView: webView)
-                return Self.reply(url: url, page: served.page, status: answer.status, mimeType: answer.mimeType, body: answer.body)
+            if let font = await chatFonts.response(for: request, page: served.page, live: live, webView: webView) {
+                return Self.reply(url: url, page: served.page, status: font.status, mimeType: font.mimeType, body: font.body)
             }
             if let ranged = served.dynamicSource as? any PageRangedResourceSource {
                 return await Self.rangedReply(url: url, page: served.page, request: request, range: range, source: ranged)
@@ -175,22 +168,6 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             let answer = await Self.dynamicResponse(to: request, source: served.dynamicSource)
             return Self.reply(url: url, page: served.page, status: answer.status, mimeType: answer.mimeType, body: answer.body)
         }
-    }
-
-    /// Serves Settings' `chat-font/<Name>.woff2` from the agent-pane chunks folder of the same
-    /// pinned web update that `webView` loaded with (or the active update when unpinned).
-    func chatFontResponse(for request: PageResourceRequest, live: WebDevOverride, webView: WKWebView?) async -> PageChromiumResponse {
-        guard request.path.count == 1, let name = request.path[0].removingPercentEncoding,
-              let bundled = bundledAgentPaneRoot() else { return .notFound }
-        let update = if let webView {
-            await servedViews.root(for: bundled, in: webView, overlay: overlay)
-        } else {
-            await overlay.root(for: bundled)
-        }
-        let resolved = live.overlayRoot("agent-pane") ?? update
-        let chunksDir = resolved.appendingPathComponent("chunks", isDirectory: true)
-        guard let data = await chatFontCache.font(named: name, in: chunksDir) else { return .notFound }
-        return PageChromiumResponse(status: 200, mimeType: "font/woff2", body: data)
     }
 
     /// A Chromium page's file while the live web loop runs: ``reply(to:range:webView:)`` for a
@@ -223,8 +200,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
 
     /// The answer to a request under a dynamic prefix, in either engine: the source's resource with
     /// its type (a malformed or missing type falls back to the name's extension), else a 404.
-    static func dynamicResponse(to request: PageResourceRequest,
-                                source: (any PageDynamicResourceSource)?) async -> PageChromiumResponse {
+    static func dynamicResponse(to request: PageResourceRequest, page: PageDescriptor? = nil,
+                                source: (any PageDynamicResourceSource)?, webView: WKWebView? = nil) async -> PageChromiumResponse {
+        if let page, let font = await ChatFontResourceResolver().response(for: request, page: page, live: WebDevOverride.current, webView: webView) { return font }
         guard let resource = await source?.resource(for: request) else { return .notFound }
         let fallback = mimeType(forExtension: request.path.last.map { ($0 as NSString).pathExtension } ?? "")
         let type = resource.mimeType.flatMap(validMIMEType) ?? fallback

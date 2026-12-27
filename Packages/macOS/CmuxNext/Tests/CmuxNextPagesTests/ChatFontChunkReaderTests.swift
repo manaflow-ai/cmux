@@ -93,9 +93,9 @@ struct ChatFontChunkReaderTests {
         let servedViews = WebBundleServedViews()
         let handler = PageSchemeHandler(page: .settings, root: pagesRoot, devServer: nil)
         handler.liveOverride = { WebDevOverride() }
-        handler.overlay = overlay
-        handler.servedViews = servedViews
-        handler.bundledAgentPaneRoot = { bundledAgent }
+        handler.chatFonts.overlay = overlay
+        handler.chatFonts.servedViews = servedViews
+        handler.chatFonts.bundledAgentPaneRoot = { bundledAgent }
 
         let pinnedView = WKWebView(frame: .zero)
         let freshView = WKWebView(frame: .zero)

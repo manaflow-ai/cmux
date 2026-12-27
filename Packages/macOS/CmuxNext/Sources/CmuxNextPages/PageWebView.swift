@@ -186,8 +186,6 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Answers the page's dynamic prefixes (``PageDescriptor/dynamicPrefixes``); the scheme
     /// handler holds it weakly, so the view keeps it alive.
     var dynamicResources: (any PageDynamicResourceSource)?
-    /// Update-scoped cache of decoded chat font bytes for Chromium Settings pages.
-    let chatFontCache = ChatFontChunkCache()
     /// True when this view came from ``PageHostPool`` and may be rebound to another bundled page.
     public let isPooled: Bool
     var pooledOwner: PagePooledOwner?

@@ -581,25 +581,10 @@ extension PageWebView {
                                                                 root: Self.servedRoot(for: descriptor), dynamicSource: dynamicResources,
                                                                 pinnedIn: webViewIfLoaded)
         }
-        if request.prefix == ChatFontChunkReader.prefix, descriptor.id.lowercased() == PageDescriptor.settings.id {
-            guard request.path.count == 1, let name = request.path[0].removingPercentEncoding,
-                  let bundled = Bundle.main.resourceURL.map(PageDescriptor.agentPaneResources(inAppResources:)) else {
-                return .notFound
-            }
-            let update = if let webView = webViewIfLoaded {
-                await WebBundleServedViews.shared.root(for: bundled, in: webView)
-            } else {
-                await WebBundleOverlay.shared.root(for: bundled)
-            }
-            let resolved = WebDevOverride.current.overlayRoot("agent-pane") ?? update
-            let chunksDir = resolved.appendingPathComponent("chunks", isDirectory: true)
-            guard let data = await chatFontCache.font(named: name, in: chunksDir) else { return .notFound }
-            return PageChromiumResponse(status: 200, mimeType: "font/woff2", body: data)
-        }
         if let ranged = dynamicResources as? any PageRangedResourceSource {
             return await PageSchemeHandler.rangedResponse(to: request, range: range, source: ranged)
         }
-        return await PageSchemeHandler.dynamicResponse(to: request, source: dynamicResources)
+        return await PageSchemeHandler.dynamicResponse(to: request, page: descriptor, source: dynamicResources, webView: webViewIfLoaded)
     }
 
     /// The page's answer to `url` at once, when its dynamic source has one ready
