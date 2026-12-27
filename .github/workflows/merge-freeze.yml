@@ -35,7 +35,8 @@ jobs:
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py). The agent test reads
     # names a fork chooses (its head branch, its login), so it holds only behind the same-repository check: a
     # fork's pull request never starts this job on a name (tests/test_pr_target_trust_gate.py).
-    if: "${{ ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok')) && ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((github.event_name == 'pull_request_target') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok'))) }}"
+    # Native-timer cutover switch: set repo variable MERGE_FREEZE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.MERGE_FREEZE_GHA_OFF != 'true') && ("${{ ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok')) && ((github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((github.event_name == 'pull_request_target') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok'))) }}") }}
     name: merge freeze
     concurrency:
       group: merge-freeze-${{ github.event.pull_request.number }}${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok' && format('-label-{0}', github.run_id) || '' }}
@@ -70,7 +71,8 @@ jobs:
         run: python3 scripts/ci/merge_freeze.py check --repo "$REPO" --pr "$NUMBER" --base "$BASE"
 
   expire:
-    if: github.event_name != 'pull_request_target'
+    # Native-timer cutover switch: set repo variable MERGE_FREEZE_GHA_OFF=true once host timer owns this schedule.
+    if: ${{ (github.event_name != 'schedule' || vars.MERGE_FREEZE_GHA_OFF != 'true') && (github.event_name != 'pull_request_target') }}
     name: close lapsed freezes
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token; an outsider's event takes the one-job JIT label alone (tests/test_ci_fork_runner_routing.py)
     timeout-minutes: 5
