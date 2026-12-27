@@ -464,6 +464,18 @@ public final class CloudAuth {
     /// the default browser opens instead). The App installs it; nil keeps the popup-or-browser rule.
     @ObservationIgnored public var openSignInInApp: (@MainActor (URL) -> Bool)?
 
+    /// The hosted page of the last sign-in opened in a cmux tab.
+    @ObservationIgnored private var signInPage: URL?
+
+    /// Whether a cmux tab's `url` is this build's configured sign-in callback (nil: it is another link) and may finish
+    /// the sign-in in progress: only from the tab opened for it (`pages`: the flow pages that tab began at) and with its
+    /// state. For a build that does not register the scheme itself, whose callback macOS would give to another app.
+    public func acceptsTabCallback(_ url: URL, from pages: [URL]) -> Bool? {
+        guard configuration.isExactCallback(url) else { return nil }
+        guard let signInPage, pages.contains(signInPage) else { return false }
+        return browserSignIn.awaitsCallback(url)
+    }
+
     /// Hosted browser sign-in; returns whether the app ended signed in.
     /// Every entry point (Settings, the palette, the sidebar, the Cloud page)
     /// comes through here, so they all open the same window.
@@ -477,7 +489,9 @@ public final class CloudAuth {
     @discardableResult
     public func beginSignIn(selectAccount: Bool = false) -> Task<Bool, Never> {
         guard !captureCleanupActive else { return Task { false } }
-        let inApp = usesCaptureFixture ? nil : openSignInInApp
+        let inApp = usesCaptureFixture ? nil : openSignInInApp.map { open in
+            { [weak self] (url: URL) in self?.signInPage = url; return open(url) }
+        }
         switch signInWindow().place(defaultBrowser: CloudSignInWindow.currentDefaultBrowser(), inApp: inApp != nil) {
         case .inApp:
             // The page's `<scheme>://auth-callback` comes back from the tab through the app's open-URL route

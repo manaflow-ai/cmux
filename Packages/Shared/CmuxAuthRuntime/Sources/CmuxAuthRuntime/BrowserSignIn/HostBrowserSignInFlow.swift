@@ -245,6 +245,13 @@ public final class HostBrowserSignInFlow {
         return attemptSignInURL(activeCallbackState)
     }
 
+    /// Whether `url` carries the state of the sign-in that waits for its callback now. False once a callback was
+    /// taken, after a cancel, and for a missing state. It changes nothing; ``handleCallbackURL(_:delivery:)`` checks again.
+    public func awaitsCallback(_ url: URL) -> Bool {
+        guard activeAttemptID != nil, activeSessionContinuation != nil else { return false }
+        return HostBrowserIssuedCallbackStates.constantTimeEquals(authCallbackState(from: url), activeCallbackState)
+    }
+
     /// Run a browser sign-in attempt with a deadline for `auth.begin_sign_in`.
     public func signIn(timeout: TimeInterval) async -> Bool {
         log.log("auth.browser.signIn.request timeoutMs=\(Int(timeout * 1000)) signedIn=\(coordinator.isAuthenticated) signingIn=\(isSigningIn)")
