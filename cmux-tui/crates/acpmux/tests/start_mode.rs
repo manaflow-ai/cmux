@@ -193,6 +193,42 @@ async fn a_new_chat_starts_in_each_harness_full_access_mode() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// In a folder recorded as not trusted, Claude Code starts without the folder's own settings,
+/// hooks and MCP servers: under `-p` it asks nothing before it runs them. The trust gate stops
+/// only the app's prompts, so this holds for a prompt from a terminal too.
+#[tokio::test]
+async fn claude_starts_without_an_untrusted_folders_settings_and_servers() {
+    let dir = home("untrusted", json!({}));
+    let paths = acpmux::trust::Paths {
+        claude_json: dir.join("claude.json"),
+        codex_config: dir.join("codex.toml"),
+        record: dir.join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    };
+    let daemon = hub(&dir);
+    daemon.set_trust_gate(Some(paths.clone()));
+    let mut cli = Client::new(&daemon, Origin::Local, ConnAuth::LocalSocket);
+    let kept_off = ["--setting-sources", "--strict-mcp-config"];
+    for (level, off) in [("untrusted", true), ("trusted", false), ("unknown", false)] {
+        acpmux::trust::set(&paths, &dir.join("work").to_string_lossy(), level).unwrap();
+        let r = cli.new_chat(&dir, "claude").await;
+        let id = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+        cli.3.clear();
+        let ask = json!({"sessionId": id, "prompt": [{"type": "text", "text": "hi"}]});
+        let r = cli.call("session/prompt", ask).await;
+        assert!(r.get("error").is_none(), "{level}: {r}");
+        // The fake answers with its own argv.
+        let said = Value::Array(std::mem::take(&mut cli.3)).to_string();
+        assert!(said.contains("--input-format"), "{level}: no argv in {said}");
+        for flag in kept_off {
+            assert_eq!(said.contains(flag), off, "{level}: {flag}: {said}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A cold Claude Code start in full access is spawned in that mode
 /// (`--permission-mode`), so session/new does not wait on a `set_permission_mode`
 /// that Claude Code answers only once booted (849-958 ms of every Cloud start;

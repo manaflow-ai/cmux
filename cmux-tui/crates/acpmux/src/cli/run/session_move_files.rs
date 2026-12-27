@@ -107,7 +107,6 @@ pub(crate) enum Packed {
 
 /// [`PACK_SCRIPT`] on the source (this machine, or the ssh host `ssh`) for `dir`.
 pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
-    use base64::Engine as _;
     let input = format!("{}\n{MAX_BYTES}\n", dir.display());
     let out = match ssh {
         None => run_here(PACK_SCRIPT, input.as_bytes())?,
@@ -135,8 +134,7 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     if !first.starts_with("ok ") {
         bail!("packing {} answered {first:?}", dir.display());
     }
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(lines.next().unwrap_or_default().trim())?;
+    let bytes = answered(lines.next().unwrap_or_default().trim())?;
     eprintln!(
         "move: the folder's files are packed: {}",
         super::progress::megabytes(bytes.len() as u64)
@@ -150,6 +148,12 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     let Some(notice) = left.notice(dir) else { return Ok(Packed::Files(bytes)) };
     eprintln!("move: {notice}");
     Ok(Packed::Part(bytes))
+}
+
+/// The pack in [`PACK_SCRIPT`]'s answer.
+fn answered(text: &str) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    Ok(base64::engine::general_purpose::STANDARD.decode(text)?)
 }
 
 /// Prints where the folder on line 1 of stdin really is.

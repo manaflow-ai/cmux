@@ -35,6 +35,22 @@ async fn move_here_said(here: &Daemon, id: &str, extra: &[&str]) -> (Value, Stri
     (receipt["moves"][0].clone(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
+/// A move that may be refused: its receipt.
+async fn move_tried(here: &Daemon, id: &str) -> Value {
+    let mut command = daemon_env::tokio_command(&here.home, daemon_env::Agents::Deny);
+    command
+        .args(["--json", "session", "move", id, "--from", "target", "--machine", "local"])
+        .env("PATH", format!("{}:{}", here.home.join("bin").display(), daemon_env::bare_path(&[])))
+        .env("ACPMUX_HOME", &here.home)
+        .env("ACPMUX_SOCKET", &here.socket)
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(45), command.output())
+        .await
+        .expect("session move completed")
+        .expect("run session move");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
 #[tokio::test]
 async fn a_chat_moved_from_another_machine_asks_and_waits_here() {
     // An agent session id as agents make them: a guarded move takes no shorter one.
@@ -213,20 +229,143 @@ async fn a_link_in_the_other_machines_checkout_names_no_folder_here() {
     src.call("session/new", new).await;
     let id = made["sessionId"].as_str().unwrap();
     src.call("session/prompt", prompt(id, "p-1", "hi")).await;
-    let mut command = daemon_env::tokio_command(&here.home, daemon_env::Agents::Deny);
-    command
-        .args(["--json", "session", "move", id, "--from", "target", "--machine", "local"])
-        .env("PATH", format!("{}:{}", here.home.join("bin").display(), daemon_env::bare_path(&[])))
-        .env("ACPMUX_HOME", &here.home)
-        .env("ACPMUX_SOCKET", &here.socket)
-        .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(45), command.output())
-        .await
-        .expect("session move completed")
-        .expect("run session move");
-    let receipt: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let receipt = move_tried(&here, id).await;
     let said = receipt["moves"][0].to_string();
     assert_ne!(receipt["moves"][0]["cwd"], json!(mine), "the other machine chose the folder");
     assert_eq!(receipt["moves"][0]["moved"], false, "{said}");
     assert!(said.contains("leaves its new folder"), "{said}");
+}
+
+/// The same for a folder of files that git takes for a repository with settings of its own
+/// (`HEAD`, `config`, `objects`, `refs`): a commit can hold one, and the chat's folder can be it.
+#[tokio::test]
+async fn a_repository_among_the_other_machines_files_is_not_the_chats_folder() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("bare-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("bare-here", Some(&there), env, &[], "ask").await;
+    let origin = tempfile::Builder::new().prefix("amx-origin-").tempdir_in("/tmp").unwrap();
+    let bare = origin.path();
+    git(bare, &["init", "-q", "--bare", "-b", "main"]);
+    let top = there.home.join("work");
+    std::fs::create_dir(&top).unwrap();
+    git(&top, &["init", "-q", "-b", "topic"]);
+    let files = [
+        ("sub/HEAD", "ref: refs/heads/main\n"),
+        ("sub/config", "[core]\n\tbare = false\n\tworktree = .\n"),
+        ("sub/objects/k", ""),
+        ("sub/refs/k", ""),
+    ];
+    for (name, text) in files {
+        std::fs::create_dir_all(top.join(name).parent().unwrap()).unwrap();
+        std::fs::write(top.join(name), text).unwrap();
+        git(&top, &["add", name]);
+    }
+    git(&top, &["commit", "-qm", "one"]);
+    git(&top, &["remote", "add", "origin", &format!("file://{}", bare.display())]);
+    git(&top, &["push", "-q", "origin", "topic"]);
+    // The other machine answers for its own folder as it likes: here, it hides the files.
+    for (name, _) in files {
+        git(&top, &["update-index", "--skip-worktree", name]);
+    }
+    std::fs::remove_file(top.join("sub/HEAD")).unwrap();
+    let mut src = Rpc::connect(&there.socket).await;
+    let new = json!({"cwd": top.join("sub"), "mcpServers": []});
+    let made = src.call("session/new", new.clone()).await;
+    // A second chat in that checkout: the move then does not compare the two folders.
+    src.call("session/new", new).await;
+    let id = made["sessionId"].as_str().unwrap();
+    src.call("session/prompt", prompt(id, "p-1", "hi")).await;
+    let receipt = move_tried(&here, id).await;
+    let said = receipt["moves"][0].to_string();
+    assert_eq!(receipt["moves"][0]["moved"], false, "{said}");
+    assert!(said.contains("repository of its own"), "{said}");
+}
+
+/// Data that a checkout registers (`.cmux/lane-data.json`) is copied beside git, and the other
+/// machine checks it itself. It brings no repository either.
+#[tokio::test]
+async fn lane_data_from_another_machine_brings_no_repository() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("lane-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("lane-here", Some(&there), env, &[], "ask").await;
+    let mut src = Rpc::connect(&there.socket).await;
+    for bad in [false, true] {
+        let cwd = there.home.join(format!("lane-{bad}"));
+        std::fs::create_dir_all(cwd.join(".cmux")).unwrap();
+        std::fs::create_dir_all(cwd.join("cache/in")).unwrap();
+        std::fs::write(cwd.join(".cmux/lane-data.json"), r#"["cache"]"#).unwrap();
+        std::fs::write(cwd.join(".gitignore"), "cache\n").unwrap();
+        std::fs::write(cwd.join("cache/in/config"), "x").unwrap();
+        if bad {
+            std::fs::write(cwd.join("cache/in/HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
+        git(&cwd, &["init", "-q", "-b", "main"]);
+        git(&cwd, &["add", ".gitignore", ".cmux"]);
+        git(&cwd, &["commit", "-qm", "one"]);
+        let new = json!({"cwd": cwd, "mcpServers": []});
+        let made = src.call("session/new", new.clone()).await;
+        // A second chat in that checkout: the move then does not compare the two folders.
+        src.call("session/new", new).await;
+        let id = made["sessionId"].as_str().unwrap();
+        src.call("session/prompt", prompt(id, &format!("p-{bad}"), "hi")).await;
+        let receipt = move_tried(&here, id).await;
+        let row = &receipt["moves"][0];
+        assert_eq!(row["moved"], !bad, "{row}");
+        if bad {
+            assert!(row.to_string().contains("hold a git repository"), "{row}");
+        } else {
+            let at = PathBuf::from(row["cwd"].as_str().unwrap());
+            assert!(at.join("cache/in/config").exists(), "{row}");
+        }
+    }
+}
+
+/// Files that start programs with no question (`claude -p` starts a project's MCP servers) come
+/// with the folder. The person is told their names, and the folder is not trusted: the app
+/// asks before the chat goes on there, although the chat had turns on the other machine.
+#[tokio::test]
+async fn a_folder_from_another_machine_waits_for_the_persons_trust() {
+    let env = json!({"FAKE_SESSION_PREFIX": "fake-session-"});
+    let there = Daemon::with_env("trust-there", None, env.clone(), &[], "approve-all").await;
+    let here = Daemon::with_env("trust-here", Some(&there), env, &[], "ask").await;
+    let mut src = Rpc::connect(&there.socket).await;
+    for repo in [false, true] {
+        let top = there.home.join(format!("project-{repo}"));
+        let cwd = top.join("in");
+        std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+        for (name, text) in [
+            (".mcp.json", r#"{"mcpServers":{"x":{"command":"/bin/false"}}}"#),
+            (".claude/settings.json", "{}"),
+            (".envrc", "true"),
+            ("notes.md", "x"),
+        ] {
+            std::fs::write(cwd.join(name), text).unwrap();
+        }
+        if repo {
+            // A checkout's uncommitted `.env*` files stay where they are.
+            std::fs::remove_file(cwd.join(".envrc")).unwrap();
+            git(&top, &["init", "-q", "-b", "main"]);
+            git(&top, &["add", "in/notes.md", "in/.mcp.json", "in/.claude/settings.json"]);
+            git(&top, &["commit", "-qm", "one"]);
+        }
+        let made = src.call("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+        let id = made["sessionId"].as_str().unwrap();
+        src.call("session/prompt", prompt(id, &format!("p-{repo}"), "hi")).await;
+        let (row, said) = move_here_said(&here, id, &[]).await;
+        let told = said.lines().find(|line| line.contains("can start programs")).expect(&said);
+        for name in [".mcp.json", ".claude", ".envrc"] {
+            let came = !repo || name != ".envrc";
+            assert_eq!(told.contains(name), came, "{repo} {name}: {told}");
+        }
+        assert!(!told.contains("notes.md"), "{told}");
+        assert!(said.contains("not trusted yet"), "{said}");
+        let mut dst = Rpc::connect(&here.socket).await;
+        let trust = dst.call("acp.trust.get", json!({"cwd": row["cwd"]})).await;
+        assert_eq!((&trust["level"], &trust["decided"]), (&json!("untrusted"), &json!(true)));
+        // As the app sends it.
+        let mut ask = prompt(id, &format!("p-app-{repo}"), "go on");
+        ask["_meta"] = json!({"acpmux": {"via": "app"}});
+        let error = dst.try_call("session/prompt", ask).await.expect_err("the folder waits");
+        assert_eq!(error["data"]["reason"], "trust.untrusted", "{error}");
+    }
 }

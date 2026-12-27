@@ -72,8 +72,15 @@ fn a_repository_with_a_plain_name_loses_what_makes_it_one() {
         ("whole/refs", Link("elsewhere")),
         ("shared/HEAD", Link("refs/heads/main")),
         ("shared/commondir", File("../whole")),
+        // Any one of them is enough: this side cannot know each spelling a disk reads as one.
+        ("some/HEAD", File("ref: refs/heads/main")),
+        ("some/objects/list", File("x")),
+        ("long/HEAD", File("ref: refs/heads/main")),
+        ("long/ref\u{17f}/k", File("x")),
+        ("joined/HEAD", File("ref: refs/heads/main")),
+        ("joined/con\u{fb01}g", File("x")),
         ("notes/HEAD", File("only a file")),
-        ("notes/objects/list", File("x")),
+        ("notes/list", File("x")),
     ]);
     assert_eq!(
         names,
@@ -82,11 +89,17 @@ fn a_repository_with_a_plain_name_loses_what_makes_it_one() {
             "whole/objects/aa/b",
             "whole/refs",
             "shared/commondir",
+            "some/objects/list",
+            "long/ref\u{17f}/k",
+            "joined/con\u{fb01}g",
             "notes/HEAD",
-            "notes/objects/list"
+            "notes/list"
         ]
     );
-    assert_eq!(left.repositories, ["shared", "whole"].map(str::to_owned).into());
+    assert_eq!(
+        left.repositories,
+        ["joined", "long", "shared", "some", "whole"].map(str::to_owned).into()
+    );
 }
 
 #[test]
