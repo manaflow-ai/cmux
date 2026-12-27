@@ -1,0 +1,5 @@
+public import CmuxNextBrowserCore
+
+public typealias ChromiumPasswordRows = CmuxNextBrowserCore.ChromiumPasswordRows
+public typealias ChromiumPasswordWriteResult = CmuxNextBrowserCore.ChromiumPasswordWriteResult
+public typealias ChromiumPasswordReplaceResult = CmuxNextBrowserCore.ChromiumPasswordReplaceResult

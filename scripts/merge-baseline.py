@@ -50,18 +50,33 @@ def merge_value(base, ours, theirs):
 
 def split_lines(text: str):
     header, entries = [], {}
+    num_match = NUMBER.fullmatch
     for line in text.splitlines():
-        if not entries and (not line.strip() or line.startswith("#")):
+        if not entries and (not line or line[0] == "#" or not line.strip()):
             header.append(line)
             continue
-        if not line.strip():
+        if not line or (line[-1] in " \t" and not line.strip()):
             continue
-        fields = line.split("\t")
-        value_fields = 0
-        while value_fields < len(fields) - 1 and NUMBER.fullmatch(fields[len(fields) - 1 - value_fields]):
-            value_fields += 1
-        key = "\t".join(fields[: len(fields) - value_fields]) if value_fields else line
-        entries[key] = line
+        tab = line.rfind("\t")
+        if tab < 0:
+            entries[line] = line
+            continue
+        tail = line[tab + 1 :]
+        if (tail.isascii() and tail.isdigit()) or num_match(tail):
+            # Check for additional trailing numeric tab-separated fields.
+            end = tab
+            while True:
+                prev_tab = line.rfind("\t", 0, end)
+                if prev_tab < 0:
+                    break
+                seg = line[prev_tab + 1 : end]
+                if (seg.isascii() and seg.isdigit()) or num_match(seg):
+                    end = prev_tab
+                else:
+                    break
+            entries[line[:end]] = line
+        else:
+            entries[line] = line
     return header, entries
 
 
@@ -69,8 +84,14 @@ def merge_lines(base: str, ours: str, theirs: str) -> tuple[str, bool]:
     _, base_entries = split_lines(base)
     header, our_entries = split_lines(ours)
     _, their_entries = split_lines(theirs)
-    ordered = list(our_entries) + [key for key in their_entries if key not in our_entries]
-    keys = sorted(ordered) if list(our_entries) == sorted(our_entries) else ordered
+    our_keys = list(our_entries)
+    ordered = our_keys + [key for key in their_entries if key not in our_entries]
+    is_sorted = True
+    for idx in range(1, len(our_keys)):
+        if our_keys[idx - 1] > our_keys[idx]:
+            is_sorted = False
+            break
+    keys = sorted(ordered) if is_sorted else ordered
     out, conflict = list(header), False
     for key in keys:
         result, clash = merge_value(base_entries.get(key, MISSING), our_entries.get(key, MISSING),
@@ -157,35 +178,68 @@ def split_rows(text: str):
     return rows
 
 
+def _render_jsonl_row(key: str, values: dict) -> str:
+    val_json = compact(values)
+    if key == "{}":
+        return '{"values":' + val_json + "}"
+    return key[:-1] + ',"values":' + val_json + "}"
+
+
 def merge_jsonl(base: str, ours: str, theirs: str) -> tuple[str, bool]:
-    split = [split_rows(text) for text in (base, ours, theirs)]
-    if any(rows is None for rows in split):
+    base_rows = split_rows(base)
+    if base_rows is None:
         return whole_file_conflict(ours, theirs)
-    base_rows, our_rows, their_rows = split
+    our_rows = split_rows(ours)
+    if our_rows is None:
+        return whole_file_conflict(ours, theirs)
+    their_rows = split_rows(theirs)
+    if their_rows is None:
+        return whole_file_conflict(ours, theirs)
     ordered = list(our_rows) + [key for key in their_rows if key not in our_rows]
     out, conflict = [], False
+    empty_dict: dict = {}
     for key in ordered:
+        b_row = base_rows.get(key)
+        o_row = our_rows.get(key)
+        t_row = their_rows.get(key)
+        b_vals = b_row["values"] if b_row is not None else empty_dict
+        o_vals = o_row["values"] if o_row is not None else empty_dict
+        t_vals = t_row["values"] if t_row is not None else empty_dict
+        if o_vals == t_vals:
+            if o_vals:
+                out.append(_render_jsonl_row(key, o_vals))
+            continue
+        if o_vals == b_vals:
+            if t_vals:
+                out.append(_render_jsonl_row(key, t_vals))
+            continue
+        if t_vals == b_vals:
+            if o_vals:
+                out.append(_render_jsonl_row(key, o_vals))
+            continue
         values = {}
         clash_here = False
-        names = [*our_rows.get(key, {}).get("values", {}),
-                 *(name for name in their_rows.get(key, {}).get("values", {})
-                   if name not in our_rows.get(key, {}).get("values", {})),
-                 *base_rows.get(key, {}).get("values", {})]
-        for name in dict.fromkeys(names):
-            result, clash = merge_value(*(rows.get(key, {}).get("values", {}).get(name, MISSING)
-                                          for rows in (base_rows, our_rows, their_rows)))
+        names = dict.fromkeys((*o_vals, *t_vals, *b_vals))
+        for name in names:
+            result, clash = merge_value(
+                b_vals.get(name, MISSING),
+                o_vals.get(name, MISSING),
+                t_vals.get(name, MISSING),
+            )
             clash_here = clash_here or clash
             if result is not MISSING:
                 values[name] = result
         if clash_here:
             conflict = True
-            out += ["<<<<<<< ours"]
-            out += [compact(our_rows[key])] if key in our_rows else []
-            out += ["======="]
-            out += [compact(their_rows[key])] if key in their_rows else []
-            out += [">>>>>>> theirs"]
+            out.append("<<<<<<< ours")
+            if o_row is not None:
+                out.append(compact(o_row))
+            out.append("=======")
+            if t_row is not None:
+                out.append(compact(t_row))
+            out.append(">>>>>>> theirs")
         elif values:
-            out.append(compact({**json.loads(key), "values": values}))
+            out.append(_render_jsonl_row(key, values))
     return "\n".join(out) + "\n", conflict
 
 

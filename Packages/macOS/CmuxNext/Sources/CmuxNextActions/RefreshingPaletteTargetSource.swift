@@ -1,5 +1,3 @@
-public import CmuxNextActions
-
 /// A live argument catalog for selected actions, composed with existing target sources.
 /// Its cached rows are available immediately; the page owns refresh cancellation.
 public final class RefreshingPaletteTargetSource: PaletteTargetSource {

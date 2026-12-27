@@ -11,6 +11,7 @@
 // observer or frame loop: Web Animations that finish on their own, and stop() cancels them (the
 // transcript calls it on the next switch and on unmount). Motion off or a zero motion token: nothing.
 // Reduce Motion: the same elements fade, with no travel.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { MOTION_MS, MOTION_SPRING } from "../../motion/scale.generated";
 import { springEasing } from "../../ui/motion/motionMode";
 import { entranceAllowed } from "../shared/pageReveal";
@@ -36,8 +37,7 @@ function motionMode(doc: Document): "full" | "reduced" | "none" {
   if (root.dataset.cmuxMotion === "off") return "none";
   const token = view.getComputedStyle(root).getPropertyValue("--agent-motion-in").trim();
   if (token && !(Number.parseFloat(token) > 0)) return "none";
-  if (root.dataset.cmuxMotion === "reduced" || view.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-    return "reduced";
+  if (root.dataset.cmuxMotion === "reduced" || prefersReducedMotion(view)) return "reduced";
   return "full";
 }
 

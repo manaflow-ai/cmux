@@ -326,4 +326,18 @@ public final class AgentPaneDroppedPaths {
         let raw = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         return raw.map { url in (url as NSURL).isFileReferenceURL() ? (url as NSURL).filePathURL ?? url : url }
     }
+
+    /// Extracts lines starting with `/` from plain text without allocating Strings for non-path lines.
+    public nonisolated static func absolutePaths(in text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        var out: [String] = []
+        var i = text.startIndex
+        while i < text.endIndex {
+            var end = i
+            while end < text.endIndex, !text[end].isNewline { end = text.index(after: end) }
+            if i < end, text[i] == "/" { out.append(String(text[i..<end])) }
+            i = end < text.endIndex ? text.index(after: end) : text.endIndex
+        }
+        return out
+    }
 }

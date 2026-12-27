@@ -1,4 +1,4 @@
-public import CmuxNextBrowser; public import CmuxNextWakeups
+public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import CmuxNextBrowserImport
 import Foundation
 
@@ -23,7 +23,7 @@ public struct AppPasswordDestination: PasswordDestination {
         guard let profile = BrowserProfileRecord.engineProfile(for: profileID) else { throw PasswordImporter.Failure.storeUnavailable }
         // The password pointers are valid while `logins` is alive; the defer keeps it alive past the write.
         defer { withExtendedLifetime(logins) {} }
-        let zeroAll = { for login in logins { login.password.zero() } }
+        let zeroAll: @Sendable () -> Void = { for login in logins { login.password.zero() } }
         let rows = PasswordConflictHold.rows(logins, afterCopy: hold == nil ? zeroAll : nil)
         let result: ChromiumPasswordWriteResult
         do {

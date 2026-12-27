@@ -58,6 +58,8 @@ export class PasswordsStore {
   private changes?: Promise<void>;
   /** Bumped by `stop()`, so a subscription still in flight can tell it is stale. */
   private epoch = 0;
+  /** Bumped on profile switches and `stop()`, so profile-scoped sheets drop stale results even after switching back. */
+  private profileGeneration = 0;
 
   constructor(
     private readonly client: PageClient | null,
@@ -135,6 +137,8 @@ export class PasswordsStore {
   stop(): void {
     this.started = false;
     this.epoch += 1;
+    this.generation += 1;
+    this.profileGeneration += 1;
     this.changes = undefined;
     for (const stop of this.stops) stop();
     this.stops = [];
@@ -225,7 +229,16 @@ export class PasswordsStore {
 
   setProfile(profile: string): void {
     if (profile === this.snapshot.profile) return;
-    this.set({ profile, editing: undefined, passwords: [], passkeys: [], exceptions: [], loading: true });
+    this.profileGeneration += 1;
+    this.set({
+      profile,
+      editing: undefined,
+      notice: undefined,
+      passwords: [],
+      passkeys: [],
+      exceptions: [],
+      loading: true,
+    });
     void this.reload();
   }
 
@@ -296,40 +309,54 @@ export class PasswordsStore {
 
   private async runAction(params: Record<string, unknown>): Promise<void> {
     if (!this.client) return;
+    const epoch = this.epoch;
+    const profileGen = this.profileGeneration;
     try {
       await this.client.call(ACTION_RUN, params);
     } catch (error) {
+      if (epoch !== this.epoch || profileGen !== this.profileGeneration) return;
       this.report(error);
       return;
     }
+    if (epoch !== this.epoch || profileGen !== this.profileGeneration) return;
     if (this.snapshot.notice?.kind === "failed") this.set({ notice: undefined });
   }
 
   /** A native step that changes nothing (reveal, copy): no idempotency key, no reload. */
   private async native(op: string, params: Record<string, unknown>): Promise<boolean> {
     if (!this.client) return false;
+    const epoch = this.epoch;
+    const profileGen = this.profileGeneration;
+    const profile = this.snapshot.profile;
     try {
-      await this.client.call(op, { profile: this.snapshot.profile, ...params });
+      await this.client.call(op, { profile, ...params });
     } catch (error) {
+      if (epoch !== this.epoch || profileGen !== this.profileGeneration) return false;
       this.report(error);
       return false;
     }
+    if (epoch !== this.epoch || profileGen !== this.profileGeneration) return false;
     if (this.snapshot.notice?.kind === "failed") this.set({ notice: undefined });
     return true;
   }
 
   private async write(op: string, params: Record<string, unknown>, reload = true): Promise<boolean> {
     if (!this.client) return false;
+    const epoch = this.epoch;
+    const profileGen = this.profileGeneration;
+    const profile = this.snapshot.profile;
     try {
-      await this.client.call(op, { profile: this.snapshot.profile, ...params, idempotency_key: this.key() });
+      await this.client.call(op, { profile, ...params, idempotency_key: this.key() });
     } catch (error) {
+      if (epoch !== this.epoch || profileGen !== this.profileGeneration) return false;
       this.report(error);
       return false;
     }
+    if (epoch !== this.epoch || profileGen !== this.profileGeneration) return false;
     if (this.snapshot.notice?.kind === "failed") this.set({ notice: undefined });
     // The app also sends `cmux.passwords.changed`; re-reading keeps the page right when it is late.
     if (reload) await this.reload();
-    return true;
+    return epoch === this.epoch && profileGen === this.profileGeneration;
   }
 
   /** A declined sheet is the person's answer, not a failure. */

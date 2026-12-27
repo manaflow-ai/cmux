@@ -78,11 +78,10 @@ export function subscribeSkipped(listener: () => void): () => void {
 export function skip(id: string, version: string): boolean {
   let stored = false;
   try {
-    const store = globalThis.localStorage;
-    if (store) {
+    if (globalThis.localStorage) {
       const next = Object.freeze({ ...skipped(), [id]: version });
       const raw = JSON.stringify(next);
-      if (store.getItem(SKIPPED) !== raw) store.setItem(SKIPPED, raw);
+      if (globalThis.localStorage.getItem(SKIPPED) !== raw) globalThis.localStorage.setItem(SKIPPED, raw);
       cachedSkipped = { raw, parsed: next };
       stored = true;
     }
