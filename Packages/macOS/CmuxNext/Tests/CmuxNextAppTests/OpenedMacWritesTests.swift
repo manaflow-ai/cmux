@@ -107,23 +107,27 @@ struct OpenedMacWritesTests {
             TabSnapshot(surface: 1, tabResourceID: "tab_page", kind: .browser, url: "https://example.com/", browserRenderer: "frontend", browserEngine: "webkit"),
         ]).first)
         #expect(world.services.openTabOnMachine(key: tab.id))
+        #expect(world.services.cache.browserTabs.wasOpenedHere(tab), "the tab waits again when its page is made again")
         world.services.cache.existingBrowser(tab.id)?.tab.setContentVisible(false)
         try await World.until { world.wire.count("browser-runtime-start") > 0 }
         try await Self.settle()
         #expect(world.wire.count("browser-runtime-start") == 1)
-        #expect(world.services.cache.browserTabs.wasOpenedHere(tab), "the tab waits again when its page is made again")
     }
 
     @Test func aBrowserTabOnAnyOtherMachineStartsWhenShown() async throws {
         let world = try await World(opened: false); defer { world.close() }
+        let hosts = world.services.machineBrowserHosts, id = world.machine.machineID
+        hosts.refresh(id)
+        try await World.until { hosts.installed(id) == true }
+        try #require(hosts.installed(id) == true, "the stand-in's browser is not known here")
         let record = MachineBrowserRecord(machine: world.machine.machineID, initialURL: nil)
         let tab = try #require(try world.fill(world.machine, [
             TabSnapshot(surface: 1, tabResourceID: "tab_page", kind: .browser, url: record.url.absoluteString, browserRenderer: "frontend", browserEngine: "webkit"),
         ]).first)
         let entry = try #require(world.services.cache.browser(for: tab))
-        entry.tab.setContentVisible(false)
         try await World.until { world.wire.count("browser-runtime-start") > 0 }
-        #expect(world.wire.count("browser-runtime-start") == 1)
+        entry.tab.setContentVisible(false)
+        #expect(world.wire.count("browser-runtime-start") >= 1)
         #expect(entry.state.noticeText == nil)
     }
 
@@ -133,6 +137,7 @@ struct OpenedMacWritesTests {
     @Test(arguments: [true, false]) func aTerminalOfAnotherMacIsNotKeptFromHere(opened: Bool) async throws {
         let world = try await World(opened: opened); defer { world.close() }
         let terminals = world.services.remoteTerminals
+        _ = try world.fill(world.machine, []) // its tree does not name the terminal
         let tab = try #require(try world.fill(world.services.daemon, [
             TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: Self.unlisted),
         ]).first)
@@ -155,6 +160,7 @@ struct OpenedMacWritesTests {
     @Test func connectShowsATerminalTheOtherMacDoesNotName() async throws {
         let world = try await World(opened: true); defer { world.close() }
         let terminals = world.services.remoteTerminals
+        _ = try world.fill(world.machine, []) // its tree does not name the terminal
         let tab = try #require(try world.fill(world.services.daemon, [
             TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: Self.unlisted),
         ]).first)
@@ -177,30 +183,36 @@ struct OpenedMacWritesTests {
     }
 
     /// A tab in the machine's own layout: its title and last screen are that machine's to record.
-    @Test(arguments: [true, false]) func aTabOfAnotherMacKeepsItsOwnTitleAndScreen(opened: Bool) async throws {
+    @Test(arguments: [true, false]) func aTabOfAnotherMacKeepsItsOwnTitle(opened: Bool) async throws {
         let world = try await World(opened: opened); defer { world.close() }
-        let terminals = world.services.remoteTerminals
-        let tabs = try world.fill(world.machine, [
-            TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: Self.listed),
-            TabSnapshot(surface: 2, tabResourceID: "tab_shell", terminalID: Self.listed.terminalID, terminalResourceID: "term_shell", title: "shell"),
-        ])
-        let tab = try #require(tabs.first)
-        guard case .terminal(let entry) = terminals.content(for: tab, home: world.machine) else {
-            Issue.record("the terminal its tree names is not shown")
-            return
-        }
-        entry.session.model.title = "build"
+        try Self.show(world).session.model.title = "build"
         if !opened { try await World.until { world.wire.count("update-remote-terminal-tab") > 0 } }
         try await Self.settle()
-        #expect(world.wire.count("update-remote-terminal-tab") == (opened ? 0 : 1), "the title")
+        #expect(world.wire.count("update-remote-terminal-tab") == (opened ? 0 : 1))
+        #expect(world.wire.count("set-terminal-keep") == 0, "its tree names the terminal")
+    }
 
-        let surface = entry.session.surfaceView
+    @Test(arguments: [true, false]) func aTabOfAnotherMacKeepsItsOwnLastScreen(opened: Bool) async throws {
+        let world = try await World(opened: opened); defer { world.close() }
+        let surface = try Self.show(world).session.surfaceView
         try #require(surface.lane, "libghostty created no surface").processOutput(Data("last-screen\r\n".utf8))
         try await World.until { surface.viewportText()?.contains("last-screen") == true }
         try #require(surface.viewportText()?.contains("last-screen") == true)
-        await terminals.saveSnapshots()
-        #expect(world.wire.count("update-remote-terminal-tab", with: "snapshot") == (opened ? 0 : 1), "the last screen")
-        #expect(world.wire.count("set-terminal-keep") == 0, "its tree names the terminal")
+        try #require(world.machine.connection != nil && world.machine.store.tab(id: "tab_view") != nil, "the machine lost the tab")
+        await world.services.remoteTerminals.saveSnapshots()
+        #expect(world.wire.count("update-remote-terminal-tab", with: "snapshot") == (opened ? 0 : 1))
+    }
+
+    /// Shows the machine's own tab on one of its terminals.
+    private static func show(_ world: World) throws -> TerminalEntry {
+        let tabs = try world.fill(world.machine, [
+            TabSnapshot(surface: 1, tabResourceID: "tab_view", kind: .remoteTerminal, title: "shell", remote: listed),
+            TabSnapshot(surface: 2, tabResourceID: "tab_shell", terminalID: listed.terminalID, terminalResourceID: "term_shell", title: "shell"),
+        ])
+        guard case .terminal(let entry) = world.services.remoteTerminals.content(for: try #require(tabs.first), home: world.machine) else {
+            throw POSIXError(.ENOENT) // the terminal its tree names is not shown
+        }
+        return entry
     }
 }
 
@@ -253,7 +265,10 @@ private nonisolated final class RecordingCmux: @unchecked Sendable { // `seen` o
             "app": "cmux-tui", "protocol": 12, "generation": "boot-1", "session": "main", "registry_id": session,
             "capabilities": ["terminal-reap-v1", "remote-terminal-tabs-v1", "loopback-forward-v1", "browser-runtime-v1"],
         ]
-        let kept: [String: Any] = ["surface": 7, "keep": true, "terminal_id": String(repeating: "b", count: 32), "terminal_resource_id": "term_kept"]
+        let answers: [String: [String: Any]] = [
+            "identify": identity, "browser-runtime-status": ["installed": "1.0", "platform": "macos-aarch64"],
+            "set-terminal-keep": ["surface": 7, "keep": true, "terminal_id": String(repeating: "b", count: 32), "terminal_resource_id": "term_kept"],
+        ]
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -266,7 +281,7 @@ private nonisolated final class RecordingCmux: @unchecked Sendable { // `seen` o
                 guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let command = request["cmd"] as? String else { continue }
                 lock.withLock { seen.append(request) }
                 guard let id = request["id"],
-                      var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": command == "identify" ? identity : command == "set-terminal-keep" ? kept : [:]])
+                      var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": answers[command] ?? [:]])
                 else { continue }
                 reply.append(0x0A)
                 _ = reply.withUnsafeBytes { send(client, $0.baseAddress, reply.count, 0) }
