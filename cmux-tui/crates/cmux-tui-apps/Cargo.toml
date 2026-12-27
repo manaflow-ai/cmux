@@ -32,7 +32,7 @@ cmux-link.workspace = true
 cmux-process.workspace = true
 cmux-pty.workspace = true
 cmux-signed-envelope.workspace = true
-cmux-terminal-host-protocol = { workspace = true, features = ["snapshot"] }
+cmux-terminal-host-protocol.workspace = true
 cmux-terminal-iface.workspace = true
 cmux-transport-rewrite.workspace = true
 cmux-tui-cloud-conversations.workspace = true
