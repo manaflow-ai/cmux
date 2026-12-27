@@ -97,7 +97,7 @@ pub trait OpRouter: Send + Sync {
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
     /// An app subscribed to `terminal.input`: arm the person-typing signal (server/activity/input_signal.rs).
-    fn input_demand(&self, _publish: crate::server::activity::input_signal::Publish) {}
+    fn input_demand(&self, _publish: crate::input_signal::Publish) {}
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.
@@ -113,7 +113,7 @@ pub trait OpRouter: Send + Sync {
     fn spawn_backend_terminal(
         &self,
         side: crate::terminal_backend::pty::BackendSide,
-    ) -> anyhow::Result<crate::mux::app_terminals::BackendTerminal> {
+    ) -> anyhow::Result<crate::BackendTerminal> {
         anyhow::bail!("no session host for {}", side.terminal)
     }
     /// True when the backend terminal ever had a view.

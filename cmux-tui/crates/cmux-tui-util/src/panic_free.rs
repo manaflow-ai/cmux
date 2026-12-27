@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// `.recover_poison()` in place of `.unwrap()` on any `LockResult`: Mutex,
 /// RwLock and Condvar wait results.
-pub(crate) trait RecoverPoison<T> {
+pub trait RecoverPoison<T> {
     fn recover_poison(self) -> T;
 }
 

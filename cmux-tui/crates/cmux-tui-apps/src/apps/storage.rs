@@ -658,12 +658,31 @@ impl Storage {
     /// Resets the WAL, which still holds the deleted values' old pages. The
     /// supervisor's connection is the only one, so nothing blocks it.
     fn scrub(&self) -> Result<(), StorageError> {
-        crate::workspace_registry::truncate_wal_after_delete(
+        truncate_wal_after_delete(
             &self.db,
             std::time::Duration::from_secs(5),
         )
         .map(drop)
         .map_err(failed)
+    }
+}
+
+pub fn truncate_wal_after_delete(
+    connection: &Connection,
+    restore: std::time::Duration,
+) -> anyhow::Result<bool> {
+    connection.busy_timeout(std::time::Duration::ZERO)?;
+    let result =
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0));
+    connection.busy_timeout(restore)?;
+    match result {
+        Ok(busy) => Ok(busy == 0),
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.code == rusqlite::ErrorCode::DatabaseBusy =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
     }
 }
 
