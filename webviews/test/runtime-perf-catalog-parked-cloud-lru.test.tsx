@@ -263,17 +263,22 @@ describe("parked-tab visibility awareness", () => {
       url: "http://localhost/",
     });
     const writes: Record<string, unknown>[] = [];
+    let onWrite!: () => void;
+    const written = new Promise<void>((resolve) => {
+      onWrite = resolve;
+    });
     const stop = watchChatSnapshot(
       "chat-parked",
       async (params) => {
         writes.push(params);
+        onWrite();
         return { kept: true };
       },
       dom.window.document,
     );
     try {
       dom.window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "1");
-      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      await written;
       expect(writes.length).toBe(1);
     } finally {
       stop();
