@@ -340,8 +340,10 @@ mod calls {
                 Value::String(body) => serde_json::from_str(body).ok(),
                 _ => None,
             });
-        body.and_then(|body| body.get("op").and_then(Value::as_str).map(|op| op == "team.agent_key.set"))
-            .unwrap_or(false)
+        body.and_then(|body| {
+            body.get("op").and_then(Value::as_str).map(|op| op == "team.agent_key.set")
+        })
+        .unwrap_or(false)
     }
 
     fn text(fields: &Map<String, Value>, name: &str) -> Option<String> {
