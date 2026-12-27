@@ -440,9 +440,10 @@ test("a compact menu without a rail keeps the route and requires a separate pres
     await act(async () => document.querySelectorAll<HTMLElement>(selector)[index]!.click());
     await settle();
   };
-  await choose('[role="menuitemradio"]', 0);
+  const ordinary = '[role="menuitemradio"]:not(.acpmux-quick-credits)';
+  await choose(ordinary, 0);
   expect(picks).toEqual(["dual-free"]);
-  await choose('[role="menuitemradio"]', 1);
+  await choose(ordinary, 1);
   expect(picks).toEqual(["dual-free"]);
   await choose(".acpmux-quick-credits", 0);
   await choose(".acpmux-quick-credits", 1);
