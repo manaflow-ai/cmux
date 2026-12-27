@@ -6,6 +6,12 @@ import { resetSettledChatsForTests } from "./settledCache";
 import { resetDeviceChatsForTests, setDeviceChats } from "./deviceChats";
 import { useChatPages, type AllChatsPage, type LoadChatsPage } from "./allChatsListModel";
 import { settleReact } from "../../../../test/support/domTeardown";
+import { searchExampleDate } from "./AllChatsList";
+
+test("the search tooltip's example date follows the clock", () => {
+  expect(searchExampleDate(Date.UTC(2027, 2, 15, 12))).toBe("2027-02-01");
+  expect(searchExampleDate(Date.UTC(2027, 0, 15, 12))).toBe("2026-12-01");
+});
 
 type Request = {
   params: Parameters<LoadChatsPage>[0];
