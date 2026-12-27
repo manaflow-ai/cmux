@@ -3,6 +3,8 @@ import CmuxNextRemote
 import CmuxNextSidebar
 import Foundation
 import Testing
+@testable import CmuxNextApp
+
 /// cx-ojk7n at the SSH link boundary (``SSHMachineLink`` over a running `cmux-tui remote connect`):
 /// sleep/wake, a network drop or a Wi-Fi change leaves the link client up while it redials, and it
 /// says so on stdout (`connection-snapshot` with `state: reconnecting`). The machine must stop

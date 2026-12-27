@@ -1,4 +1,5 @@
 import AppKit
+@testable import CmuxNextApp
 @testable import CmuxNextDesign
 @testable import CmuxNextLayout
 @testable import CmuxNextTabs

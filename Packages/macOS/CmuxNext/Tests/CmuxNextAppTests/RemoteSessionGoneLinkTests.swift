@@ -4,6 +4,8 @@ import CmuxNextRemote
 import CmuxNextSidebar
 import Foundation
 import Testing
+@testable import CmuxNextApp
+
 /// Fuzz finding netdrop n2 (catalog row h), app side. After a network drop longer than the
 /// machine daemon's resume lease, the daemon no longer has the link client's logical session.
 /// Since #30410 the `cmux-tui remote connect --headless --json` client stops redialing that

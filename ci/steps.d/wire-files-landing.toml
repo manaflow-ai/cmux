@@ -10,6 +10,10 @@ title = "Generated wire files are current (wire changes)"
 about = "a change to a wire protocol regenerates cmux-tui/spec/wire/*.json and the compat surfaces, and gives each feature it lists a PEER_FEATURES row, in the same change"
 needs = ["rust"]
 land_gate = true
+# reuse = false: runs new_red_only.sh against HEAD^1 (not hashed by step_key) and builds/tests acpmux,
+# cmux-remote-protocol, cmux-transport, and cmux-api-compat whose transitive workspace/lockfile sources
+# are wider than this step's narrow routing inputs (live audit false hit).
+reuse = false
 inputs = [
   "scripts/ci/cmux-tui-test-target.sh",
   "cmux-tui/spec/wire/**",

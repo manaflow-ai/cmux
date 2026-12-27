@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextDesign
-import CmuxNextDesignTokens
 public import Foundation
 
 /// Contact sheets for the shot tests that render several looks into one PNG a fleet run returns

@@ -1,4 +1,5 @@
 import AppKit
+@testable import CmuxNextApp
 import CmuxNextControl
 import Testing
 

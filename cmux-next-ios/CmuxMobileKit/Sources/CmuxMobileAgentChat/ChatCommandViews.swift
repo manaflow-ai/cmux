@@ -24,10 +24,11 @@ public struct AgentChatTabActions {
     /// Fork Conversation…: the tab's question of where the copy opens (beside the chat, a new tab,
     /// a new workspace), as its menu asks. Nil: the composer's picker has no Fork row.
     public var forkTo: (@MainActor () -> Void)?
-    /// A new agent chat on `start`'s agent and model beside this one, which comes to the front: a
-    /// started chat's picker pick of another agent's model, as the Mac's `chat.new {harness}`. Nil:
-    /// the picker lists the chat's own agent only.
-    public var newChat: (@MainActor (_ start: AgentChatStart) -> Void)?
+    /// The next message on another agent or model, in this same tab: the chat forks onto `start` and
+    /// the fork gets `prompt`, as the Mac's composer sends a held pick (`chat.switchModel`). False
+    /// when it didn't (the tab owner said why): nothing was sent. Nil: the picker lists the chat's
+    /// own agent only.
+    public var switchAgent: (@MainActor (_ start: AgentChatStart, _ request: String, _ prompt: String, _ attachments: [AgentAttachment]) async -> Bool)?
     /// The Mac's agents with their models for a started chat's picker: the last kept at once, then
     /// the Mac's answer. Nil: none read.
     public var agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)?
@@ -36,13 +37,13 @@ public struct AgentChatTabActions {
                 editAndResend: @escaping @MainActor (_ throughSeq: Int, _ prompt: String) async -> Bool,
                 openSession: (@MainActor (_ sessionID: String, _ harness: String, _ title: String?) async -> Void)? = nil,
                 forkTo: (@MainActor () -> Void)? = nil,
-                newChat: (@MainActor (_ start: AgentChatStart) -> Void)? = nil,
+                switchAgent: (@MainActor (_ start: AgentChatStart, _ request: String, _ prompt: String, _ attachments: [AgentAttachment]) async -> Bool)? = nil,
                 agents: (@MainActor () -> AsyncStream<[AgentHarnessChoice]>)? = nil) {
         self.fork = fork
         self.editAndResend = editAndResend
         self.openSession = openSession
         self.forkTo = forkTo
-        self.newChat = newChat
+        self.switchAgent = switchAgent
         self.agents = agents
     }
 }

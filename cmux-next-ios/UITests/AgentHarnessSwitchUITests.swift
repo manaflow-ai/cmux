@@ -10,8 +10,8 @@ import XCTest
 ///
 /// - An empty tab: the picker lists the other harnesses; a pick of Codex's GPT-6 Luna makes Codex
 ///   the chat's agent, and the first message starts Codex on it.
-/// - A started chat: a pick of Codex's GPT-6 Luna opens a new Codex chat on it beside the chat, as
-///   the Mac's `chat.new {harness}`; the chat itself stays as it was.
+/// - A started chat: a pick of Codex's GPT-6 Luna is held, and the next message takes the chat there
+///   in the same tab (ChatModelSwitchUITests).
 /// - Fork Conversation… from the picker's menu: the tab's question of where the copy opens; In a New
 ///   Tab opens the copy. A refusal shows the Mac's words.
 /// - Fork Conversation… sits above the other agents, so it shows without a scroll in the menu a raised

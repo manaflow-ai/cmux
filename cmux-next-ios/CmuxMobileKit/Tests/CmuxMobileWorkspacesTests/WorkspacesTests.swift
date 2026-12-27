@@ -220,7 +220,7 @@ import SwiftUI
         // Another model: one chat, its harness and model in the request.
         let start = AgentChatStart(harness: "claude", model: "sonnet")
         #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))
-        source.startAgentChat(start)
+        source.beginTab(WorkspaceTabsSource.option(.agent(start)))
         #expect(source.pendingTabTitle == "New Agent Chat")
         for _ in 0..<200 where source.openedTab == nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(source.tabs.count == count + 1)

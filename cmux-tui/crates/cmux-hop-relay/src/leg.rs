@@ -16,7 +16,7 @@
 //! 4 media. A class-1 record replaces a queued class-1 record of its key with
 //! a lower key_seq (R5). Queued records pack into one DATA up to the MTU.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -236,7 +236,7 @@ impl HopLeg {
     }
 
     /// Queues an owned [`Record`] without cloning its payload buffer (R5 applies to class 1).
-    pub fn push_record(&mut self, record: Record, _now: Instant) {
+    pub fn push_record(&mut self, record: Record, now: Instant) {
         let idx = usize::from(record.class.min(4));
         if record.class == 1
             && let Some((key, seq)) = record.tag
@@ -246,7 +246,10 @@ impl HopLeg {
                 self.stats.superseded += 1;
                 return;
             }
-            self.latest.insert(key, seq);
+            self.latest.insert(key, seq, now);
+            if self.latest.needs_prune(now) {
+                self.prune_latest(now);
+            }
             if prev.is_some()
                 && let Some(queue) = self.queues.get_mut(idx)
                 && !queue.is_empty()
@@ -279,6 +282,19 @@ impl HopLeg {
                 self.stats.dropped += 1;
             }
         }
+    }
+
+    fn prune_latest(&mut self, now: Instant) {
+        let mut live = HashSet::new();
+        if let Some(queue) = self.queues.get(1) {
+            for r in queue {
+                if let Some((key, _)) = r.tag {
+                    live.insert(key);
+                }
+            }
+        }
+        self.sent.collect_tag_keys(&mut live);
+        self.latest.prune(now, &live);
     }
 
     pub fn has_pending(&self) -> bool {
@@ -448,7 +464,12 @@ impl HopLeg {
             }
         }
         self.loss_ewma *= 0.99;
-        self.seen.insert(seq);
+        // Keep out-of-window repairs out of `SeenWindow` so their mod-2048 bit cannot alias an
+        // unseen sequence inside `[highest - DEDUP_WINDOW, highest]`. Once removed from `missing`,
+        // duplicates of such sequences are already rejected by the `DEDUP_WINDOW` age check.
+        if self.highest.is_none_or(|h| !seq_lt(seq, h.wrapping_sub(DEDUP_WINDOW))) {
+            self.seen.insert(seq);
+        }
         self.recent.insert(seq, datagram);
         self.stats.received += 1;
         records
