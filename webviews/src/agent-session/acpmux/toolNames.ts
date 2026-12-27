@@ -20,6 +20,7 @@
 //                {url}, {query}, {command}).
 //   pi           the tool's name: read/edit/write {path}, grep {pattern, path}, find {pattern}, ls {path}.
 //   Muse         "<name>: <subject>" ("read_file: src/parser.rs").
+import { parseToolInputObject } from "./toolInputCache";
 import type { AcpmuxActivity } from "./model";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -539,12 +540,4 @@ function looksLikePath(text: string): boolean {
   return true;
 }
 
-function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
-  if (!summary) return undefined;
-  try {
-    const value: unknown = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const parseInput = parseToolInputObject;
