@@ -192,6 +192,7 @@ fn check_key(state: &State, key: &str, origin: Origin) -> Result<(), Refusal> {
         return Err(Refusal::AgentRefused {
             key: key.to_string(),
             reason: row.agent_refusal.clone(),
+            also: Vec::new(),
         });
     }
     if let Some(source) = state.effective().managed_keys.get(key) {

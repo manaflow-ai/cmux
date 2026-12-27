@@ -568,3 +568,29 @@ fn a_row_detail_classic_had_off_stays_off() {
         );
     }
 }
+
+/// A security setting's classic names are security settings too (`Schema::person_row`). The app keeps the
+/// same list for its own refusals (`SettingWriter.swift` `classicNames`): change both.
+#[test]
+fn the_classic_names_of_the_security_settings() {
+    let schema = Schema::embedded();
+    let named: Vec<(String, String)> = names()
+        .filter(|(_, row)| schema.row_at(row).is_some_and(|row| row.needs_person()))
+        .map(|(old, row)| (old.join("."), row.join(".")))
+        .collect();
+    let path = "agents.providers.claude.path".to_string();
+    assert_eq!(
+        named,
+        [
+            ("integrations.claudeCode.customClaudePath".to_string(), path.clone()),
+            ("automation.claudeBinaryPath".to_string(), path),
+            (
+                "browser.interceptTerminalOpenCommandInCmuxBrowser".to_string(),
+                "terminal.linkOpener.default".to_string()
+            ),
+        ]
+    );
+    for (old, row) in named {
+        assert_eq!(schema.person_row(&crate::keypath::key_path(&old)).unwrap().key, row);
+    }
+}

@@ -10,7 +10,9 @@
 //! - `apps.features.list {}`: `{revision, features: [{id, group, key, on,
 //!   default_on, managed, title, summary}]}`, [`CURATED`] in order, then every
 //!   `labs.*` and `experiments.*` toggle the schema has (so a new experiment
-//!   shows up here without a store change).
+//!   shows up here without a store change). A security setting
+//!   (`Row::needs_person`) is none of them: this page can be pressed by a
+//!   caller that is not the person.
 //! - `apps.features.set {id, on}` (mutation): a toggle writes `on`; a choice
 //!   feature writes its value when turned on and, turned off, resets the key
 //!   to its default (only while the key holds that value). `{revision,
@@ -121,7 +123,7 @@ impl Feature {
 pub(crate) fn features(schema: &'static Schema) -> Vec<Feature> {
     let mut out = Vec::new();
     for entry in CURATED {
-        let Some(row) = schema.row(entry.key) else { continue };
+        let Some(row) = schema.row(entry.key).filter(|row| !row.needs_person()) else { continue };
         let on = match (&row.kind, entry.on) {
             (Kind::Toggle, None) => Value::Bool(true),
             (Kind::Choice(choices), Some(value)) if choices.iter().any(|c| c.value == value) => {
@@ -134,7 +136,8 @@ pub(crate) fn features(schema: &'static Schema) -> Vec<Feature> {
     for (prefix, group) in DYNAMIC {
         for row in schema.rows_in(None) {
             // The gate is the tab itself, not a feature on it.
-            if row.key.starts_with(prefix) && matches!(row.kind, Kind::Toggle) && row.key != GATE {
+            let shown = matches!(row.kind, Kind::Toggle) && row.key != GATE && !row.needs_person();
+            if row.key.starts_with(prefix) && shown {
                 out.push(Feature { id: row.key.clone(), group, row, on: Value::Bool(true) });
             }
         }
@@ -266,8 +269,9 @@ pub(super) fn routed(
                     json!({"key": key}),
                 ));
             }
+            // The page has no proof of the person: the owner refuses a security setting too.
             let meta = WriteMeta {
-                origin: Origin::User,
+                origin: Origin::Claimed,
                 idempotency_key: Some(idempotency_key),
                 if_revision: None,
             };

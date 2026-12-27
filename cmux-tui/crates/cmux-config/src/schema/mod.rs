@@ -42,6 +42,7 @@ pub use retired::{
 pub use sidebar_rows::problems as sidebar_row_problems;
 pub use url::{is_http_origin, new_tab_page_url_is_valid};
 
+use crate::keypath::{spelled_parts, spells};
 use crate::value::canonical;
 
 /// File settings read directly by acpmux outside the editable Settings catalog.
@@ -505,6 +506,25 @@ impl Schema {
     /// The row at key path `path`.
     pub fn row_at(&self, path: &[String]) -> Option<&Row> {
         self.by_path.get(path).map(|index| &self.rows[*index])
+    }
+
+    /// The security row ([`Row::needs_person`]) a write to `path` changes, if any: the row's own key in any
+    /// spelling, a value inside it or an object above it, a key it replaced, or a name classic gave it
+    /// (the app moves classic's name to the row at its next launch).
+    pub fn person_row(&self, path: &[String]) -> Option<&Row> {
+        let spelled = spelled_parts(path);
+        let own = self.rows.iter().find(|row| row.needs_person() && spells(&spelled, &row.key));
+        let named = |old: String, row: &[String]| {
+            spells(&spelled, &old)
+                .then(|| self.row_at(row))
+                .flatten()
+                .filter(|row| row.needs_person())
+        };
+        own.or_else(|| replaced_keys().iter().find_map(|old| named(old.old.join("."), &old.row)))
+            .or_else(|| {
+                crate::migrations::classic::names()
+                    .find_map(|(old, row)| named(old.join("."), &row))
+            })
     }
 
     /// Rows of one section, in schema order (every row for `None`).

@@ -97,6 +97,7 @@ fn no_security_setting_comes_over() {
                 set_members(target.unwrap_or_default().to_owned(), &all).unwrap()
             }
             Write::CopyFile => source.to_owned(),
+            Write::Text(text) => text.clone(),
             other => format!("{other:?}"),
         };
         for name in ["fullAccess", "autoApprovePhones", "/tmp/x"] {

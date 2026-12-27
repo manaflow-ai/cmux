@@ -17556,6 +17556,17 @@
               "name": "string"
             },
             "description": "privacy, network or destructive; absent for a path that is not a setting."
+          },
+          "keys": {
+            "required": false,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "primitive",
+                "name": "string"
+              }
+            },
+            "description": "Each refused key, when one write (an undo, a restore, a reset of many) changes more than one."
           }
         },
         "extra": false

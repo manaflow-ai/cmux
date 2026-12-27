@@ -293,7 +293,7 @@ pub enum TrustAsked {
     Waits,
     /// Their Not Now holds.
     Declined,
-    /// [`MAX_ASKS`] questions wait already: this one was not recorded.
+    /// [`MAX_ASKS_PER_CALLER`] of this caller or [`MAX_ASKS`] in all wait already: this one was not recorded.
     Full,
 }
 /// How long a one-call approval waits for its call to come again.
@@ -460,8 +460,8 @@ impl Store {
 
     /// Records that another computer wants `folder` trusted here; one ask per folder. `caller` is that computer as
     /// its connection proved it, or empty: all that prove nothing are one caller.
-    /// None while the person's Not Now holds ([`Self::trust_quiet`]), nor past [`MAX_ASKS`]: a question
-    /// that waits already is never dropped for a new one.
+    /// None while the person's Not Now holds ([`Self::trust_quiet`]), nor past [`MAX_ASKS_PER_CALLER`]
+    /// or [`MAX_ASKS`]: a question that waits already is never dropped for a new one.
     pub fn ask_trust(&mut self, folder: &Path, caller: &str, now: u64, id: String) -> TrustAsked {
         self.trust_asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
         self.trust_declined.retain(|d| now < d.at.saturating_add(TRUST_QUIET));
@@ -471,7 +471,8 @@ impl Store {
         if self.trust_asked(folder, now) {
             return TrustAsked::Waits;
         }
-        if self.trust_asks.len() >= MAX_ASKS {
+        let own = self.trust_asks.iter().filter(|a| a.machine == caller).count();
+        if own >= MAX_ASKS_PER_CALLER || self.trust_asks.len() >= MAX_ASKS {
             return TrustAsked::Full;
         }
         self.trust_asks.push(Ask {

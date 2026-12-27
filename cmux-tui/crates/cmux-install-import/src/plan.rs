@@ -184,6 +184,8 @@ pub enum Write {
     None,
     /// The source file's bytes (an automation's with `enabled: false`).
     CopyFile,
+    /// This text (the source file's without what does not come over).
+    Text(String),
     /// The same bytes with `"enabled": false` (an automation).
     CopyDisabled,
     /// JSONC members set at key paths, comments kept: `add` always,

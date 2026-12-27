@@ -12,8 +12,9 @@
 //! - `peek` records nothing and says whether the folder's ask still waits.
 //! - Not Now holds for a while (`trust.declined`, `machine_read_grant.rs` `TRUST_QUIET`). A trust
 //!   answer given here for the folder ends the ask.
-//! - At most `MAX_ASKS` questions wait: the next one is refused (`trust.full`), and none that waits is
-//!   dropped for it.
+//! - At most `MAX_ASKS_PER_CALLER` questions of one caller wait, and `MAX_ASKS` in all: the next one is
+//!   refused (`trust.full`), and none that waits is dropped for it. A caller is the paired computer or
+//!   the signed-in person its connection proved; all that prove nothing are one caller.
 //! - Allow trusts the folder the card showed: when its path leads elsewhere by then, or the home
 //!   folder rule refuses it now, nothing is trusted and the ask ends.
 //!
