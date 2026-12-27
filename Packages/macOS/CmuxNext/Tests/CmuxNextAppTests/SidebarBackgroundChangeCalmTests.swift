@@ -143,7 +143,7 @@ struct SidebarBackgroundChangeCalmTests {
         defer { window.close() }
         sidebar.list.pointerIsOverList = { _ in true }
         var restoring = true
-        model.showsChangesUnderPointer = { restoring }
+        SidebarFill.shows(in: sidebar) { restoring }
 
         model.sections = Self.sections([1, 2, 3, 4])
         sidebar.renderNow()
