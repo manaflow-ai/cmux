@@ -5,6 +5,7 @@ import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { GithubLogin } from "../apps/cmux-bridge/src/github.ts";
 import { HARNESSES_KEPT_MS, keepHarnesses, keptHarnesses } from "../apps/cmux-bridge/src/harness-cache.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { SessionStore } from "../apps/cmux-bridge/src/state.ts";
 import { timing } from "../apps/cmux-bridge/src/timing.ts";
 import type { CloudClient } from "@cloud-ts/client";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -54,6 +55,7 @@ beforeAll(() => {
       }
       const body = req.method === "GET" ? undefined : ((await req.json().catch(() => ({}))) as Json);
       calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body });
+      if (url.pathname === "/v1/threads/th_deleted") return Response.json({ error: "not found" }, { status: 404 });
       if (url.pathname === "/v1/model-route/inference")
         return Response.json({ state: "included", included: { plan: "free" }, retention: { active: optedIn }, offer: inferenceOffers });
       if (url.pathname === "/v1/harnesses") {
@@ -340,18 +342,74 @@ test("an unmarked restore cannot switch to a shared offer while its first prompt
   }
 });
 
+for (const prior of [undefined, "free", "free_zdr", "zdr"] as const) {
+  test(`a deleted thread retains its ${prior ?? "unmarked"} privacy choice without a transcript`, async () => {
+    calls = [];
+    optedIn = true;
+    const model = "particle-ai/particle-1";
+    inferenceOffers = [{ agent: "claude", model, inference_mode: "free", preselect: "no_login", prepaid_zdr: true }];
+    const chatId = `deleted-${prior}`;
+    const x = bridge(chatId, { keyless: true });
+    try {
+      const { sessionId } = await x.cmux.request<{ sessionId: string }>("session/new", { _meta: { acpmux: { chatId } } });
+      const store = new SessionStore(x.statePath);
+      store.put("old", { ...store.get(sessionId)!, threadId: "th_deleted", ...(prior ? { inferenceMode: prior, model } : {}) });
+      void x.prompt(sessionId);
+      await until(created);
+      expect(calls.some((c) => c.path === "GET /v1/threads/th_deleted")).toBe(true);
+      if (prior) expect(created()!.body).toMatchObject({ model, inferenceMode: prior });
+      else {
+        expect(created()!.body).not.toHaveProperty("inferenceMode");
+        expect(created()!.body).not.toHaveProperty("model");
+      }
+    } finally {
+      x.b.close();
+      inferenceOffers = [];
+      optedIn = false;
+    }
+  });
+}
+
+test("a refused rejoin with an inherited chat id stays refused on a plain retry after restart", async () => {
+  calls = [];
+  const name = "refused-rejoin";
+  const options = { keyless: true, env: { ACPMUX_SESSION_ID: name } };
+  let x = bridge(name, options);
+  try {
+    const { sessionId } = await x.cmux.request<{ sessionId: string }>("session/new", { _meta: { acpmux: { inferenceMode: "free" } } });
+    new SessionStore(x.statePath).put("old", { agent: "claude", chat: name, threadId: "th_deleted", size: "sm", mode: "default", createdAt: 1 });
+    const prompt = [{ type: "text", text: '<restored_transcript note="restore">prior</restored_transcript>' }];
+    await expect(x.cmux.request("session/prompt", { sessionId, prompt })).rejects.toThrow("Start a new chat");
+    x.b.close();
+    x = bridge(name, options);
+    await x.cmux.request("session/resume", { sessionId });
+    let refusal: Error | undefined;
+    void x.prompt(sessionId).catch((error: Error) => { refusal = error; });
+    await until(() => refusal ?? created());
+    expect(created()).toBeUndefined();
+    expect(refusal?.message).toContain("Start a new chat");
+  } finally {
+    x.b.close();
+  }
+});
+
 test("only a fresh keyless chat can inherit the opted-in Free default", async () => {
-  for (const scenario of ["fresh", "restored", "no-consent", "own-login", "credit-only"] as const) {
+  for (const scenario of ["fresh", "inherited-shell", "restored", "no-consent", "own-login", "credit-only"] as const) {
     calls = [];
     optedIn = scenario !== "no-consent";
     inferenceOffers = [{ agent: "claude", model: "particle/shared", inference_mode: "free", preselect: "no_login", credits_required: scenario === "credit-only" }];
-    const x = bridge(`particle-default-${scenario}`, { keyless: scenario !== "own-login" });
+    const inherited = scenario === "inherited-shell";
+    const x = bridge(`particle-default-${scenario}`, { keyless: scenario !== "own-login", env: inherited ? { ACPMUX_SESSION_ID: "unrelated" } : {} });
     try {
       const sessionId = await x.open();
+      if (inherited) {
+        new SessionStore(x.statePath).put("other", { agent: "claude", chat: "unrelated", threadId: "th_deleted", size: "sm", mode: "default", createdAt: 1 });
+      }
       const text = scenario === "restored" ? '<restored_transcript note="restored">private history</restored_transcript>' : "hello";
       void x.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
       await until(created);
-      if (scenario === "fresh") expect(created()!.body).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+      if (inherited) expect(calls.some((c) => c.path === "GET /v1/threads/th_deleted")).toBe(false);
+      if (scenario === "fresh" || inherited) expect(created()!.body).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
       else expect(created()!.body).not.toHaveProperty("inferenceMode");
       if (scenario === "own-login") expect(created()!.body).toHaveProperty("credentials");
     } finally {

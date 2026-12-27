@@ -681,6 +681,14 @@ export class Bridge {
     // explicitly bound or restored: a shell can inherit an unrelated ACPMUX_SESSION_ID.
     const before = this.store.started(s.id, s.chatBound || hasRestored ? chat : undefined);
     if (!before) return blocks;
+    if (before.id !== s.id) {
+      // A restored prompt is sent only once. Remember the matched chat before
+      // the lookup can fail, so a plain retry cannot become a fresh Free start.
+      s.chat = chat;
+      s.chatBound = true;
+      s.sharedHistory = before.record.inferenceMode === "free";
+      this.persist(s);
+    }
     let thread: ThreadInfo;
     try {
       thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
@@ -690,7 +698,6 @@ export class Bridge {
         if (changesInferenceMode(before.record.inferenceMode, s.inferenceMode)) throw new RpcError(-32602, NEW_INFERENCE_CHAT);
         if (before.record.inferenceMode) {
           s.inferenceMode = before.record.inferenceMode;
-          if (s.inferenceMode === "free") s.sharedHistory = true;
           s.model ??= before.record.model;
           this.persist(s);
         }

@@ -40,7 +40,7 @@ export type SessionRecord = {
   movedChat?: string;
   /** cmux's own id for the chat (the agent daemon's ACPMUX_SESSION_ID), which outlives this id: see bridge.ts `rejoin`. */
   chat?: string;
-  /** True when `chat` came from an explicit `_meta.acpmux.chatId` (not inherited shell env), so `rejoin` can run even without `<restored_transcript>`. */
+  /** An explicit chatId or a restored prompt matched this chat. An inherited shell id alone never binds a draft. */
   chatBound?: boolean;
   createdAt: number;
 };
