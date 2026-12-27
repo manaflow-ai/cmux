@@ -1866,7 +1866,7 @@ fn print_scope_help(scope: Option<&str>, surface: Surface) {
     let _ = stdout.flush();
 }
 
-fn scope_help(scope: &str) -> Cow<'static, str> {
+pub(crate) fn scope_help(scope: &str) -> Cow<'static, str> {
     scope_help_for(scope, crate::localization::catalog())
 }
 

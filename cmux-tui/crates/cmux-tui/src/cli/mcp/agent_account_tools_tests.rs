@@ -208,15 +208,7 @@ fn cmux_agent_routes_accounts_and_switch_account_through_acpmux() {
         let args = vec!["agent".to_owned(), "--json".to_owned(), verb.to_owned()];
         assert!(crate::cli::agent_engine_requested(&args), "{verb}");
     }
-    let help = match crate::cli::parse(
-        &["help".to_owned(), "agent".to_owned()],
-        crate::cli::Surface::Cmux,
-    )
-    .expect("agent help")
-    {
-        crate::cli::ParsedCommand::Help(text) => text,
-        _ => panic!("expected agent help"),
-    };
+    let help = crate::cli::scope_help("agent");
     assert!(help.contains("agent accounts"));
     assert!(help.contains("agent switch-account"));
 }
