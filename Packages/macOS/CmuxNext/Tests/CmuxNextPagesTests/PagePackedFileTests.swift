@@ -174,18 +174,22 @@ struct PagePackedFileTests {
         let handler = PageSchemeHandler(page: .settings, root: root, devServer: nil)
         handler.liveOverride = { .init(server: nil, overlay: nil) }
 
-        let jsReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/page-settings.js"))))
+        let jsURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/page-settings.js"))
+        let jsReply = try #require(await handler.reply(to: jsURL))
         #expect(jsReply.body == jsBody)
         #expect(jsReply.response.value(forHTTPHeaderField: "Content-Type") == "text/javascript")
 
-        let cssReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/page-settings.css"))))
+        let cssURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/page-settings.css"))
+        let cssReply = try #require(await handler.reply(to: cssURL))
         #expect(cssReply.body == cssBody)
         #expect(cssReply.response.value(forHTTPHeaderField: "Content-Type") == "text/css")
 
         // Precedence: raw > sibling .deflate > chunks.pack
-        let overrideReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/override.js"))))
+        let overrideURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/override.js"))
+        let overrideReply = try #require(await handler.reply(to: overrideURL))
         #expect(overrideReply.body == Data("export const fromDeflate = 1;".utf8))
-        let rawReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/raw.js"))))
+        let rawURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/raw.js"))
+        let rawReply = try #require(await handler.reply(to: rawURL))
         #expect(rawReply.body == Data("export const fromRaw = 1;".utf8))
 
         // Direct archive requests, missing entries, and corrupt payloads are refused.
