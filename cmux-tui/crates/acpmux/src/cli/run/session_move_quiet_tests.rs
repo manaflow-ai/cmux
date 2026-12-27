@@ -71,6 +71,48 @@ fn a_checkout_for_a_hub_move_starts_no_program_of_its_branch() {
     assert_eq!(run(&home, &alone("git config user.name || echo none"), ""), "none");
 }
 
+/// git 2.54 and later also start hooks that settings name, which `core.hooksPath` does not stop.
+/// An older git cannot show it: then only the setting is looked at, and the test says so. With
+/// `CMUX_TEST_NEEDS_SETTINGS_HOOKS` set it fails instead.
+#[test]
+fn a_checkout_for_a_hub_move_starts_no_hook_that_settings_name() {
+    let base = tempfile::tempdir().unwrap();
+    let home = base.path().canonicalize().unwrap();
+    let mark = home.join("ran");
+    let origin = home.join("origin");
+    std::fs::create_dir_all(origin.join("own")).unwrap();
+    std::fs::write(origin.join("own/hook"), format!("echo ran >>'{}'\n", mark.display())).unwrap();
+    run(
+        &home,
+        "cd origin && git init -q -b topic && git add -A && \
+         git -c user.name=t -c user.email=t@example.com commit -qm one",
+        "",
+    );
+    let settings = "[include]\n\tpath = more\n[hook \"a.b\"]\n\tevent = post-checkout\n\tcommand = sh own/hook\n";
+    std::fs::write(home.join(".gitconfig"), settings).unwrap();
+    let more = "[hook \"x=y\"]\n\tevent = post-index-change\n\tcommand = sh own/hook\n";
+    std::fs::write(home.join("more"), more).unwrap();
+    let input = format!("amx-test/x\ntopic\nfile://{}\n\n", origin.display());
+    let made = run(&home, WORKTREE_SCRIPT, &input);
+    let shown = std::fs::remove_file(&mark).is_ok();
+    std::fs::remove_dir_all(&made).unwrap();
+
+    let list = LISTED.map(|word| format!("'{word}'")).join(" ");
+    let listed = run(&home, &format!("git {list} || :"), "");
+    for name in ["a.b", "x=y"] {
+        let asked =
+            guarded(&format!("git config --get 'hook.{name}.enabled' || :"), listed.as_bytes());
+        assert_eq!(run(&home, &asked, ""), "false", "{name}");
+    }
+    run(&home, &guarded(&format!("{THEIRS}{WORKTREE_SCRIPT}"), listed.as_bytes()), &input);
+    assert!(!mark.exists());
+    if !shown {
+        let old = "NOT PROVED: this git starts no hook that settings name";
+        assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{old}");
+        eprintln!("{old}");
+    }
+}
+
 #[test]
 fn a_filter_named_by_a_path_in_the_checkout_is_off() {
     for on in [

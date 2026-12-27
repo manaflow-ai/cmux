@@ -115,7 +115,12 @@ fn counting_a_checkouts_changes_starts_no_program_of_it() {
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     let file = std::fs::File::options().append(true).open(hooks.join("monitor")).unwrap();
     file.set_modified(old).unwrap();
+    let index = std::fs::read(dir.path().join(".git/index")).unwrap();
     assert_eq!(files_of(dir.path()).changed, Some(0));
+    // git 2.54 and later start hooks that settings name when they write it, whatever the folder of
+    // the hooks is.
+    let after = std::fs::read(dir.path().join(".git/index")).unwrap();
+    assert!(index == after, "the index was written again");
     let ran = std::fs::read_to_string(dir.path().join(".git/ran")).unwrap_or_default();
     assert_eq!(ran, "");
 }

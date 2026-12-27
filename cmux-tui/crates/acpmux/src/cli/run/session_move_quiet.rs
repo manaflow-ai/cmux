@@ -84,12 +84,16 @@ pub(super) fn shown(text: &str) -> String {
         .collect()
 }
 
+/// What of the person's settings [`guarded`] has to know.
+const LISTED: [&str; 4] =
+    ["config", "--null", "--get-regexp", r"^filter\..*\.(smudge|process|clean)$"];
+
 /// The fixed `script` that makes a checkout of a branch that another machine named, from its
 /// origin. That needs the person's settings (credentials, Git LFS): all but those that can name a
 /// program in the checkout.
 pub(super) fn from_origin(script: &str) -> String {
     let listed = Command::new("git")
-        .args(["config", "--null", "--get-regexp", r"^filter\..*\.(smudge|process|clean)$"])
+        .args(LISTED)
         // No repository's settings.
         .current_dir("/")
         .output()
