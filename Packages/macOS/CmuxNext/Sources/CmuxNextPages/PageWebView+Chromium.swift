@@ -584,7 +584,7 @@ extension PageWebView {
         if let ranged = dynamicResources as? any PageRangedResourceSource {
             return await PageSchemeHandler.rangedResponse(to: request, range: range, source: ranged)
         }
-        return await PageSchemeHandler.dynamicResponse(to: request, page: descriptor, source: dynamicResources, webView: webViewIfLoaded)
+        return await PageSchemeHandler.dynamicResponse(to: request, source: dynamicResources)
     }
 
     /// The page's answer to `url` at once, when its dynamic source has one ready

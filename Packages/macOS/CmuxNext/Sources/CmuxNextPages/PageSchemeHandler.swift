@@ -200,9 +200,10 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
 
     /// The answer to a request under a dynamic prefix, in either engine: the source's resource with
     /// its type (a malformed or missing type falls back to the name's extension), else a 404.
-    static func dynamicResponse(to request: PageResourceRequest, page: PageDescriptor? = nil,
-                                source: (any PageDynamicResourceSource)?, webView: WKWebView? = nil) async -> PageChromiumResponse {
-        if let page, let font = await ChatFontResourceResolver().response(for: request, page: page, live: WebDevOverride.current, webView: webView) { return font }
+    static func dynamicResponse(to request: PageResourceRequest,
+                                source: (any PageDynamicResourceSource)?) async -> PageChromiumResponse {
+        if request.url.host?.lowercased() == PageDescriptor.settings.id,
+           let font = await ChatFontResourceResolver().response(for: request, page: .settings, live: WebDevOverride.current, webView: nil) { return font }
         guard let resource = await source?.resource(for: request) else { return .notFound }
         let fallback = mimeType(forExtension: request.path.last.map { ($0 as NSString).pathExtension } ?? "")
         let type = resource.mimeType.flatMap(validMIMEType) ?? fallback
