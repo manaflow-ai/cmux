@@ -302,3 +302,65 @@ test("a kept list leaves when the account read fails for good", async () => {
     await page.unmount();
   }
 });
+
+for (const recovery of ["backoff", "event"] as const) {
+  test(`a machine selected during a drop shows its own forwards and snapshots after ${recovery}`, async () => {
+    jest.useFakeTimers();
+    const provider = new MockCloudProvider();
+    const [machine, other] = provider.machines;
+    for (const [index, owner] of [other, machine].entries()) {
+      provider.forwards.push({
+        machine: owner.id,
+        port: 3000,
+        host: "127.0.0.1",
+        localPort: 51000 + index,
+        scheme: "http",
+        url: `http://127.0.0.1:${51000 + index}/`,
+        generation: 1,
+        state: "up",
+      });
+    }
+    const store = new CloudStore(provider);
+    const page = await render(store);
+    try {
+      await act(settle);
+      const row = [...page.rootElement.querySelectorAll<HTMLElement>(".cloud-machine")].find(
+        (node) => node.querySelector(".cloud-machine-title")?.textContent === machine.name,
+      );
+      provider.offline = true;
+      await act(async () => {
+        row!.click();
+        await settle();
+      });
+      expect(store.getSnapshot().connection).toBe("disconnected");
+      expect(store.getSnapshot().selection).toBe(machine.id);
+      expect(page.rootElement.querySelector(".cloud-forward")).toBeNull();
+      provider.offline = false;
+      await act(async () => {
+        if (recovery === "event") provider.emitUpsert({ ...other, name: "changed" });
+        else jest.advanceTimersByTime(CLOUD_RESTART_MIN_MS);
+        await settle();
+      });
+      expect(store.getSnapshot().connection).toBe("connected");
+      expect(store.getSnapshot().selection).toBe(machine.id);
+      expect([...page.rootElement.querySelectorAll(".cloud-forward-local")].map((node) => node.textContent)).toEqual([
+        "127.0.0.1:51001",
+      ]);
+      expect(page.rootElement.querySelector(".cloud-snapshot")?.textContent).toContain("before upgrade");
+      // A second machine event and the old retry timer must not replay the recovery.
+      await act(async () => {
+        provider.emitUpsert({ ...machine, name: "renamed" });
+        jest.advanceTimersByTime(CLOUD_RESTART_MIN_MS);
+        await settle();
+      });
+      expect(provider.calls.filter(({ op }) => op === CloudOps.portList).map(({ params }) => params)).toEqual([
+        { machine: machine.id },
+        { machine: machine.id },
+      ]);
+      expect(provider.calls.some(({ op }) => op === CloudOps.portForward || op === CloudOps.browserOpen)).toBe(false);
+    } finally {
+      await page.unmount();
+      jest.useRealTimers();
+    }
+  });
+}

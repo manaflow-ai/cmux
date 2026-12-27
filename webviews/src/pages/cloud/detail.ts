@@ -7,6 +7,7 @@
 // Snapshot create and delete are origin user at the server (a snapshot counts against the plan's
 // saved limit): they run as native actions.
 import { isPageError, type PageClient } from "../shared/pageClient";
+import { connectionFailure } from "./connectionFailure";
 import type { FilesView } from "./files";
 import {
   ACTION_RUN,
@@ -76,6 +77,7 @@ export interface DetailHost {
 
 export class DetailReader {
   private generation = 0;
+  private readonly interrupted: DetailSection[] = [];
   private portRevision = 0;
   private readonly portChanges = new Map<number, { revision: number; forward: PortForward | null }>();
   private readonly portActions = new Map<string, PendingPort & { machine: string }>();
@@ -92,6 +94,7 @@ export class DetailReader {
     const previous = this.host.get();
     if (previous?.machine && previous.sharedPreviews)
       this.sharedByMachine.set(previous.machine, previous.sharedPreviews);
+    this.interrupted.length = 0;
     this.portChanges.clear();
     if (!machine || !this.client) {
       this.portActions.clear();
@@ -127,11 +130,21 @@ export class DetailReader {
           detail.ports = this.mergePorts(result.value as PortForward[], portRevision);
         } else Object.assign(detail, { [section]: result.value });
       } else if (isUnsupported(result.reason)) this.host.unsupported(SECTION_OPS[section]);
-      else failed ??= result.reason;
+      else {
+        if (connectionFailure(result.reason) === "disconnected") this.interrupted.push(section);
+        failed ??= result.reason;
+      }
     });
     this.host.set(detail);
     // One banner for the first real failure; the failed sections stay empty until they are read again.
     if (failed !== undefined) this.host.fail(failed);
+  }
+
+  /** The same selection survives a lost link, so select() won't read it again. Retry each
+   * interrupted selection read once, never a mutation or a section that already answered. */
+  retryInterrupted(): void {
+    if (!this.host.canChange()) return;
+    for (const section of this.interrupted.splice(0)) void this.reload(section);
   }
 
   async reload(section: DetailSection, changedPort?: number): Promise<void> {
