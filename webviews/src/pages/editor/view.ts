@@ -2,14 +2,18 @@
 // opens), so Monaco never reaches the diff or markdown pages' first load. It holds one editor and
 // one model at a time and implements `CodeView` for the store.
 //
-// Monaco is the core API (`editor.api`) plus every editor contribution (`features/register.all`):
+// Monaco is the core API (`editor.api`) plus single-file editor contributions (`monacoSingleFileFeatures` + suggest/format/quickHelp/snippet):
 // no Monarch tokenizers and no language services (TypeScript, JSON, CSS, HTML workers). Tokens come
 // from Shiki through @shikijs/monaco (syntax.ts owns the grammars); the editor worker is a module
 // worker the build emits next to this chunk (`chunks/editor-worker.mjs`). Language configurations
 // (comments, brackets, auto-closing, indentation rules) come from Monaco's own language definitions,
 // loaded per language; languages Monaco has no definition for get a generic one.
 import * as monaco from "monaco-editor/editor/editor.api.js";
-import "monaco-editor/features/register.all.js";
+import "./monacoSingleFileFeatures";
+import "monaco-editor/features/format/register.js";
+import "monaco-editor/features/quickHelp/register.js";
+import "monaco-editor/features/snippet/register.js";
+import "monaco-editor/editor/contrib/suggest/browser/suggestController.js";
 import { shikiToMonaco, textmateThemeToMonacoTheme } from "@shikijs/monaco";
 import { bundledLanguages, bundledLanguagesInfo } from "shiki/langs";
 import { bundledThemes } from "shiki/themes";
