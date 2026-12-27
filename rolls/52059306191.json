@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52059306191",
+  "recorded_at": "2026-12-27T05:08:56Z",
+  "reason": "cmux-tui ae2b23b7ce1d changes the image's cmux-tui (pinned 1eefe730b893)",
+  "dry_run": false,
+  "cmux_tui": "ae2b23b7ce1d12af39e1469250727fb54211220e",
+  "fixes": [
+    {
+      "sha": "ae2b23b7ce1d12af39e1469250727fb54211220e",
+      "mergedAt": "2026-12-26T20:36:45-08:00",
+      "subject": "cmux ssh: open the workspace where Cmd-N would (#89454)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T05:08:56Z",
+    "snapshot_id": "sh-cd0f2f3e2a9c49a99d5622219451a63e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52059306191): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "36a82119497b6bd9c3b6f9718d1a6a8599277c96",
+    "image": "cloud-native-auto-ae2b23b7-52059306191-1",
+    "revision": "ci-52059306191-1",
+    "at": "2026-12-27T05:08:56Z"
+  },
+  "rolled_back": false
+}
