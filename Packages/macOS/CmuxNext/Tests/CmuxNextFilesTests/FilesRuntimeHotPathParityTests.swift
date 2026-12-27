@@ -164,10 +164,13 @@ private struct FilesBeforeReference {
                     if low != lastItem {
                         lastItem = low
                         let start = Int(starts[low]), end = Int(starts[low + 1]) - 1
-                        let rank: Int = if at == start { at + needle.count == end ? 0 : 1 } else {
+                        let rank: Int
+                        if at == start {
+                            rank = at + needle.count == end ? 0 : 1
+                        } else {
                             let b = base[at - 1]
                             let alnum = (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x7A) || b >= 0x80
-                            !alnum ? 2 : 3
+                            rank = !alnum ? 2 : 3
                         }
                         if buckets[rank].count < limit { buckets[rank].append(low) }
                         if buckets[0].count >= limit { break }
