@@ -218,11 +218,7 @@ function localStore(): WidthStorage | null {
   }
 }
 
-/**
- * Widths kept in the page's own storage, per file path: the dev page and an older host with no
- * `setTableWidths`. In the app the page's storage does not outlive the tab (its WebKit data store
- * is not persistent), so the app keeps them with the file (`hostTableWidths`).
- */
+/** Page-storage fallback widths per file path (the app persists them on the file via `hostTableWidths`). */
 export function storedTableWidths(
   path: () => string | undefined,
   storage: WidthStorage | null = localStore(),
@@ -237,12 +233,14 @@ export function storedTableWidths(
       }
     },
     save(file, value) {
+      if (!storage) return;
+      const k = key(file);
       try {
-        if (value) storage?.setItem(key(file), JSON.stringify(value));
-        else storage?.removeItem(key(file));
-      } catch {
-        // A full or refused storage only loses the widths on the next reopen.
-      }
+        if (value) {
+          const raw = JSON.stringify(value);
+          if (storage.getItem(k) !== raw) storage.setItem(k, raw);
+        } else if (storage.getItem(k) !== null) storage.removeItem(k);
+      } catch {}
     },
   });
 }
