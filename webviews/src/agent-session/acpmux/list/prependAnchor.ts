@@ -60,17 +60,20 @@ const MAX_PRECOMMIT_CANDIDATES = 16;
 export function captureCommittedRows(
   virtualItems: readonly VirtualItem[],
   rows: readonly { readonly id: string }[],
-  _holdOffset = 0,
+  holdOffset = 0,
+  freshMeasurements?: readonly VirtualItem[],
 ): readonly CommittedRow[] {
   const out: CommittedRow[] = [];
   for (let i = 0; i < virtualItems.length; i += 1) {
     const item = virtualItems[i]!;
     const row = rows[item.index];
     if (!row) continue;
+    const fresh =
+      freshMeasurements && item.index < freshMeasurements.length ? freshMeasurements[item.index] : undefined;
     out.push({
       rowId: row.id,
-      start: item.start,
-      end: item.end,
+      start: fresh ? fresh.start - holdOffset : item.start,
+      end: fresh ? fresh.end - holdOffset : item.end,
     });
   }
   return out;
