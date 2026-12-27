@@ -1408,7 +1408,7 @@ function ComposerFrame({
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
-        restoredAnnotations ||= annotated.annotations.length > 0;
+        if (annotated.annotations.length > 0) restoredAnnotations = true;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);

@@ -1,5 +1,6 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
@@ -189,19 +190,8 @@ function nearViewport(el: HTMLElement): boolean {
   return rect.top < height + NEAR_MARGIN && rect.bottom > -NEAR_MARGIN;
 }
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
-const reducedMotionQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
-
 function reducedMotionMatches(view: Window | null | undefined): boolean {
-  if (!view) return false;
-  const matchMedia = view.matchMedia;
-  if (typeof matchMedia !== "function") return false;
-  let entry = reducedMotionQueries.get(view);
-  if (!entry || entry.matchMedia !== matchMedia) {
-    entry = { matchMedia, query: matchMedia.call(view, REDUCED_MOTION_QUERY) };
-    reducedMotionQueries.set(view, entry);
-  }
-  return entry.query.matches;
+  return prefersReducedMotion(view);
 }
 
 /** J and K (from any focused control in the page) jump to the next or previous section. The

@@ -430,9 +430,10 @@ async fn make(
     if let Some(carry) = carry.filter(|c| {
         !c.patch.is_empty() || !c.staged_patch.is_empty() || !c.intent_to_add.is_empty()
     }) {
+        let fresh = args.cwd.is_none();
         tokio::task::spawn_blocking({
             let (host, there) = (target.ssh.clone(), there.clone());
-            move || apply_carry(&host, &there, &carry)
+            move || apply_carry_with(&host, &there, &carry, fresh)
         })
         .await??;
         if let Some(o) = outcome.as_mut() {
@@ -461,4 +462,30 @@ async fn in_git(dir: &Path) -> bool {
         .await
         // No git here, or no folder: nothing to pack as a plain folder.
         .map_or(true, |s| s.success())
+}
+
+/// Applies `carry` in `there` on the ssh host `host` (this machine when empty), through the full
+/// rollback [`carry::APPLY_SCRIPT`].
+#[cfg(test)]
+pub(super) fn apply_carry(host: &str, there: &str, carry: &Carry) -> Result<()> {
+    apply_carry_with(host, there, carry, false)
+}
+
+/// Applies `carry` in `there` on the ssh host `host` (this machine when empty). `fresh`: the
+/// target checkout was just created by this move (no pre-existing user files), so the 1-pass
+/// [`carry::APPLY_FRESH_SCRIPT`] runs instead of [`carry::APPLY_SCRIPT`].
+fn apply_carry_with(host: &str, there: &str, carry: &Carry, fresh: bool) -> Result<()> {
+    let script = if fresh { carry::APPLY_FRESH_SCRIPT } else { carry::APPLY_SCRIPT };
+    let input = carry::apply_input(there, carry)?;
+    let out = if host.is_empty() {
+        run_here(script, &input)?
+    } else {
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(&input))?
+    };
+    if !out.ok {
+        let host = if host.is_empty() { "this machine" } else { host };
+        let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        bail!("its uncommitted changes did not apply in {there} on {host}: {last}");
+    }
+    Ok(())
 }

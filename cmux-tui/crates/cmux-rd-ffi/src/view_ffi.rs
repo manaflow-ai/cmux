@@ -59,12 +59,11 @@ pub unsafe extern "C" fn cmux_rd_view_call(
     }
     // SAFETY: readable for `json_len` bytes by contract.
     let Some(input) = (unsafe { bytes_in(json, json_len) }) else { return CMUX_RD_ERR_NULL };
-    let outcome = catch_unwind(AssertUnwindSafe(|| match crate::view::call(input) {
-        Ok(value) => {
-            handle.result = value.to_string().into_bytes();
-            CMUX_RD_OK
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        match crate::view::call_into(input, &mut handle.result) {
+            Ok(()) => CMUX_RD_OK,
+            Err(_) => CMUX_RD_ERR_INVALID,
         }
-        Err(_) => CMUX_RD_ERR_INVALID,
     }));
     let code = match outcome {
         Ok(code) => code,

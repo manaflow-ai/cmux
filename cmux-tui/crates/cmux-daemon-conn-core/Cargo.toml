@@ -1,5 +1,6 @@
 [package]
 name = "cmux-daemon-conn-core"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,3 +15,7 @@ workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

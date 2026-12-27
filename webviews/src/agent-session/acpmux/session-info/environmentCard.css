@@ -58,7 +58,7 @@
   text-align: start;
   appearance: none;
 }
-.acpmux-env-card__row > :first-child {
+.acpmux-env-card__row > :where(span, svg, div):first-child {
   flex: none;
   color: var(--agent-muted);
 }

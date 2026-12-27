@@ -149,7 +149,8 @@ export function takeOverManaged(sessionId: string, storage = localStore()): void
   const list = takenOverList(storage).filter((id) => id !== sessionId);
   list.push(sessionId);
   try {
-    storage.setItem(TAKEN_OVER_KEY, JSON.stringify(list.slice(-TAKEN_OVER_MAX)));
+    const raw = JSON.stringify(list.slice(-TAKEN_OVER_MAX));
+    if (storage.getItem(TAKEN_OVER_KEY) !== raw) storage.setItem(TAKEN_OVER_KEY, raw);
   } catch {
     // A full or blocked store only means the line shows again next time.
   }

@@ -12,7 +12,12 @@ import { watchPress } from "./pressRelease";
 /// (another chat's tab, the New Tab page) follows a change through the storage event.
 export function sizeStore(key: string, least: number, retired: readonly string[] = []) {
   try {
-    for (const old of retired) globalThis.localStorage?.removeItem(old);
+    const store = globalThis.localStorage;
+    if (store) {
+      for (const old of retired) {
+        if (store.getItem(old) !== null) store.removeItem(old);
+      }
+    }
   } catch {
     // A blocked store has nothing to drop.
   }

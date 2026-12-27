@@ -42,7 +42,7 @@ extension ProfileBarView {
         if let icon = profile.icon, profile.iconIsEmoji {
             let font = NSFont.systemFont(ofSize: min(Metrics.smallIconSize + Metrics.space1, rect.height - Metrics.space2))
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-            let size = icon.size(withAttributes: attributes)
+            let size = markCache.emojiSize(icon, font: font)
             // An emoji keeps its own colors, so its opacity is the context's.
             let context = NSGraphicsContext.current?.cgContext
             context?.saveGState()
@@ -52,11 +52,9 @@ extension ProfileBarView {
             return
         }
         if let icon = profile.icon,
-           let image = NSImage.systemSymbol(icon, fallback: nil, accessibilityDescription: profile.name)?.withSymbolConfiguration(
-            // One weight for every state: a selection change never resizes a mark.
-            NSImage.SymbolConfiguration(pointSize: Metrics.smallIconSize, weight: .regular)
-           ) {
-            let tinted = image.tinted(color.withAlphaComponent(1))
+           // One weight for every state: a selection change never resizes a mark.
+           let tinted = markCache.tintedSymbol(icon, accessibilityDescription: profile.name, pointSize: Metrics.smallIconSize,
+                                               weight: .regular, color: color.withAlphaComponent(1), appearance: effectiveAppearance) {
             let size = tinted.size
             tinted.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
                                    width: size.width, height: size.height), from: .zero, operation: .sourceOver,

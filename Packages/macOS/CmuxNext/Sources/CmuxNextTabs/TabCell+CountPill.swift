@@ -62,6 +62,40 @@ enum TabCountPill {
     }
 }
 
+/// Per-tab cache for ``TabCountPill`` CoreText widths (`"99+"` reserved slot and active label),
+/// keyed by `(text, font)` while keeping `Metrics`-derived height/padding live on every layout pass.
+@MainActor
+struct TabCountPillWidthCache {
+    private var slotText: (font: NSFont, width: CGFloat)?
+    private var labelText: (text: String, font: NSFont, width: CGFloat)?
+    var measureTextWidth: @MainActor (String, NSFont) -> CGFloat = TabCountPill.textWidth
+
+    mutating func slotWidth(font: NSFont) -> CGFloat {
+        let textWidth: CGFloat
+        if let slotText, slotText.font == font {
+            textWidth = slotText.width
+        } else {
+            let measured = measureTextWidth("\(TabCountPill.cap)+", font)
+            slotText = (font, measured)
+            textWidth = measured
+        }
+        return max(TabCountPill.height(font: font), textWidth + 2 * TabCountPill.padding)
+    }
+
+    mutating func width(_ text: String, font: NSFont) -> CGFloat {
+        if text == "\(TabCountPill.cap)+" { return slotWidth(font: font) }
+        let textWidth: CGFloat
+        if let labelText, labelText.text == text, labelText.font == font {
+            textWidth = labelText.width
+        } else {
+            let measured = measureTextWidth(text, font)
+            labelText = (text, font, measured)
+            textWidth = measured
+        }
+        return max(TabCountPill.height(font: font), textWidth + 2 * TabCountPill.padding)
+    }
+}
+
 extension TabCell {
     /// The experiment is on and this tab is an agent chat, or its content set a badge: it reserves the pill's slot.
     var showsCountPill: Bool {
@@ -107,7 +141,7 @@ extension TabCell {
         guard showsCountPill else { removeCountPill(); return titleEnd }
         let pill = makeCountPill()
         let font = TabCountPill.font
-        let slot = TabCountPill.slotWidth(font: font)
+        let slot = countPillWidthCache.slotWidth(font: font)
         // No room for the slot and a sliver of title: the pill hides and the title keeps the room.
         guard titleEnd - slot - Metrics.space2 >= titleX else {
             pill.removeAnimation(forKey: "opacity")
@@ -117,7 +151,7 @@ extension TabCell {
         let text = TabCountPill.label(TabCountPill.count(in: self) ?? 0)
         if let text {
             let height = TabCountPill.height(font: font)
-            let width = TabCountPill.width(text, font: font)
+            let width = countPillWidthCache.width(text, font: font)
             pill.frame = CGRect(x: pixel(titleEnd - width), y: pixel(midY - height / 2), width: width, height: height)
             pill.cornerRadius = height / 2
             if let label = countPillText(pill) {

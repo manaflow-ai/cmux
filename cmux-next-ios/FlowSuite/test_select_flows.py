@@ -60,11 +60,11 @@ class SelectTests(unittest.TestCase):
         self.assertTrue(r["build_for_testing"])
 
     def assert_compile_flows(self, result, *extra):
-        # Every flow marked build_for_testing runs on a compile hit, including
-        # regression suites added since the original compile-only check.
+        # Only pathless build_for_testing flows (compile-app-and-tests) run on every compile hit;
+        # path-scoped flows must never run unless one of their paths changed.
         self.assertTrue(result["compile"])
         required = {"smoke-launch-sign-in", "compile-app-and-tests", *extra}
-        required.update(f["id"] for f in MANIFEST["flows"] if f.get("build_for_testing"))
+        required.update(f["id"] for f in MANIFEST["flows"] if f.get("build_for_testing") and not f.get("paths"))
         self.assertCountEqual(result["flows"], required)
 
     def test_ios_file_matching_no_flow_runs_smoke_and_compile_only(self):
@@ -157,6 +157,66 @@ class SelectTests(unittest.TestCase):
                         seen[key].extend(selectors.split(","))
                 self.assertCountEqual(seen["only"], kit)
                 self.assertCountEqual(seen["ui"], ui)
+
+    def test_acpmux_chat_change_does_not_drag_in_unrelated_terminal_or_reconnect_flows(self):
+        # PR #87970 touched AgentChat + Acpmux* in CmuxMobileLive and Package.swift: must not pull in
+        # terminal/workspace build_for_testing flows or pair-e2e reconnect-after-drop.
+        r = self.sel(
+            "cmux-next-ios/CmuxMobileKit/Package.swift",
+            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AccountSwitchAlert.swift",
+            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPickerMenu.swift",
+            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxAccounts.swift",
+            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxConnection.swift",
+            "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+        )
+        for unrelated in (
+            "workspace-row-selection-clears",
+            "terminal-composer-bar",
+            "terminal-keybar-customize",
+            "terminal-first-attach",
+            "terminal-size-claim-release",
+            "tab-overview-every-tab",
+            "reconnect-after-drop",
+        ):
+            self.assertNotIn(unrelated, r["flows"], unrelated)
+        for ui in ("TerminalPasteKeyUITests", "KeyBarCustomizeUITests", "WorkspaceRowNoHighlightUITests"):
+            self.assertNotIn(ui, r["ui"], ui)
+        self.assertFalse(r["pair"])
+        self.assertEqual(r["pair_e2e"], [])
+
+    def test_link_and_terminal_live_files_still_select_reconnect_and_terminal_flows(self):
+        link = self.sel("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift")
+        self.assertIn("reconnect-after-drop", link["flows"])
+        self.assertIn("terminal-first-attach", link["flows"])
+        self.assertTrue(link["pair"])
+
+        term = self.sel("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTerminalSession.swift")
+        self.assertIn("terminal-size-claim-release", term["flows"])
+        self.assertIn("terminal-first-attach", term["flows"])
+        self.assertIn("reconnect-after-drop", term["flows"])
+
+    def test_sim_args_caps_ui_and_kit_suites_per_shard(self):
+        # 29 UI suites + 74 kit suites must fan out past 2 shards so no shard times out at 1800 s.
+        ui = [f"ChatFlow{i}UITests" for i in range(29)]
+        kit = [f"CmuxMobileAgentChatTests/ChatSuite{i}Tests" for i in range(74)]
+        lines = fs.sim_args({"ios": True, "kit": kit, "ui": ui, "pair_e2e": []}, 2)
+        self.assertEqual(len(lines), 5)
+        seen_ui, seen_kit = [], []
+        for line in lines:
+            parts = dict(a.split("=", 1) for a in line.split()[1:])
+            u = parts["ui"].split(",")
+            k = parts["only"].split(",")
+            self.assertLessEqual(len(u), fs.MAX_UI_PER_SHARD)
+            self.assertLessEqual(len(k), fs.MAX_KIT_PER_SHARD)
+            seen_ui.extend(u)
+            seen_kit.extend(k)
+        self.assertCountEqual(seen_ui, ui)
+        self.assertCountEqual(seen_kit, kit)
+
+        # Disabling the caps falls back to the caller's shard count (when within 2048-byte args).
+        uncapped = fs.sim_args({"ios": True, "kit": [], "ui": ui, "pair_e2e": []}, 2,
+                               max_ui_per_shard=0, max_kit_per_shard=0)
+        self.assertEqual(len(uncapped), 2)
 
     def test_glob(self):
         self.assertTrue(fs.matches("a/b/c.swift", ["a/**"]))

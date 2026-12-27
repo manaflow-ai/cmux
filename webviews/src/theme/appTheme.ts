@@ -221,8 +221,15 @@ export function fit(color: RGB, constraints: Constraint[], prefer?: "lighter" | 
     }
     return at(high);
   }
-  const white = Math.min(...constraints.map((constraint) => contrast(WHITE, constraint.on)));
-  const black = Math.min(...constraints.map((constraint) => contrast(BLACK, constraint.on)));
+  let white = Infinity;
+  let black = Infinity;
+  for (let i = 0; i < constraints.length; i += 1) {
+    const on = constraints[i]!.on;
+    const w = contrast(WHITE, on);
+    const b = contrast(BLACK, on);
+    if (w < white) white = w;
+    if (b < black) black = b;
+  }
   return white >= black ? WHITE : BLACK;
 }
 

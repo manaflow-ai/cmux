@@ -54,11 +54,18 @@ function textHeight(
   typography?: { font: string; letterSpacing: number; preserveWhitespace: boolean },
 ): number {
   const room = Math.max(1, width);
-  if (!mono && !typography?.preserveWhitespace) text = text.replace(/\s+/g, " ");
+  if (!mono && !typography?.preserveWhitespace) text = text.replace(WS_RUN_RE, " ");
   const charW = Math.max(4, size * (mono ? 0.6 : 0.54) + (typography?.letterSpacing ?? 0));
   const columns = Math.max(1, Math.floor(room / charW));
   let lines = 0;
-  for (const part of text.split("\n")) lines += Math.max(1, Math.ceil(part.length / columns));
+  let start = 0;
+  while (true) {
+    const nl = text.indexOf("\n", start);
+    const len = nl === -1 ? text.length - start : nl - start;
+    lines += Math.max(1, Math.ceil(len / columns));
+    if (nl === -1) break;
+    start = nl + 1;
+  }
   return lines * line;
 }
 
@@ -277,7 +284,7 @@ function previewHeight(option: QuestionOption, width: number): number {
   const picture =
     option.preview?.format === "html"
       ? HTML_PREVIEW_MIN_HEIGHT
-      : previewText(option.preview?.text ?? "").split("\n").length * detail.size * 1.45;
+      : countLines(previewText(option.preview?.text ?? "")) * detail.size * 1.45;
   return 8 + 2 + textHeight(label, width - 24, caption.size, caption.lineHeight) + 8 + picture + 12;
 }
 
@@ -327,4 +334,17 @@ export function nextStepCardHeight(
     height += (index ? ROW_GAP : 0) + Math.max(36, 16 + textHeight(label, labelRoom, bodySize, bodyLine));
   });
   return height + (ask.options.length ? 8 + 36 : 0);
+}
+
+const WS_RUN_RE = /\s+/g;
+
+function countLines(text: string): number {
+  let count = 1;
+  let pos = 0;
+  while (true) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) return count;
+    count += 1;
+    pos = nl + 1;
+  }
 }
