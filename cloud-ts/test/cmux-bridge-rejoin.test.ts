@@ -445,3 +445,79 @@ test("a chat started from cmux stays in Threads when the web app's first list ar
     live.close();
   }
 }, 30_000);
+
+for (const change of ["project move", "machine deletion"]) {
+  test(`a live ${change} survives a late web list recheck`, async () => {
+    const client = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+    const project = async (name: string) => (await client.call<{ project: { id: string } }>("POST", "/v1/projects", { name })).project.id;
+    const a = await project("Alpha");
+    const b = await project("Beta");
+    const saved = new Map<string, string>();
+    const kv = {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    };
+    const connected = Promise.withResolvers<void>();
+    const live = client.live((m) => web.receive(m), (state) => {
+      if (state === "open") connected.resolve();
+    });
+    const read = async () => {
+      const [threads, machines] = await Promise.all([client.threads(), client.machines()]);
+      return { threads, machines };
+    };
+    const requests = [0, 1].map(() => ({ captured: Promise.withResolvers<Awaited<ReturnType<typeof read>>>(), release: Promise.withResolvers<void>() }));
+    let reads = 0;
+    const transport = {
+      send: live.send.bind(live),
+      createThread: client.createThread.bind(client),
+      lists: async () => {
+        const request = requests[reads++]!;
+        const result = await read();
+        request.captured.resolve(result);
+        await request.release.promise;
+        return result;
+      },
+    };
+    const web = new Store(transport, kv);
+    try {
+      web.start();
+      await Promise.all([connected.promise, requests[0]!.captured.promise]);
+      const { threadId: id, machineId } = await chatWithATurn("recheck-" + change);
+      await until(() => web.lists.threads[id] && web.lists.machines[machineId]);
+      web.open(id);
+      await until(() => web.view(id).loaded);
+      const move = (projectId: string) => client.call("POST", `/v1/threads/${id}/project`, { projectId });
+      await move(a);
+      await until(() => web.lists.threads[id]?.projectId === a);
+      requests[0]!.release.resolve();
+
+      // Both GETs have captured Alpha and a live machine. Change one while they are in flight.
+      const stale = await requests[1]!.captured.promise;
+      const old = stale.threads.find((t) => t.id === id)!;
+      expect(old.projectId).toBe(a);
+      expect(stale.machines.some((m) => m.id === machineId)).toBe(true);
+      if (change === "project move") {
+        await move(b);
+        await until(() => web.lists.threads[id]?.projectId === b);
+        expect((await client.thread(id)).lastSeq).toBe(old.lastSeq);
+      } else {
+        await client.machineAction(machineId, "delete");
+        await until(() => !web.lists.machines[machineId] && web.lists.threads[id]?.status === "error");
+      }
+      saved.clear();
+      requests[1]!.release.resolve();
+      await until(() => saved.has("cloud-ts.lists"));
+      expect(reads).toBe(2);
+      for (const { lists } of [web, new Store(transport, kv)]) {
+        expect(lists.threads[id]?.projectId).toBe(change === "project move" ? b : a);
+        expect(!!lists.machines[machineId]).toBe(change === "project move");
+      }
+      expect(said(id)).toEqual(["one"]);
+      web.close(id);
+    } finally {
+      for (const request of requests) request.release.resolve();
+      live.close();
+    }
+  }, 30_000);
+}

@@ -428,3 +428,21 @@ test("a second chat during the recheck stays visible without another round of re
   expect(store.lists.threads.th_1?.lastSeq).toBe(7);
   expect(store.lists.threads.th_2?.id).toBe("th_2");
 });
+
+test("the first list respects live metadata and deletion even before a machine was listed", async () => {
+  const ready = { id: "m_1", name: "sample", size: "sm", state: "ready", driver: "local", createdAt: 1, lastActiveAt: 2, pooled: false } as const;
+  const other = { ...ready, id: "m_2" };
+  const store = new Store({
+    send: () => {},
+    createThread: async () => thread(),
+    lists: async () => ({ threads: [thread({ projectId: "old" })], machines: [ready, other] }),
+  });
+  const pending = store.refreshLists();
+  store.receive({ op: "thread", thread: thread({ projectId: "new" }) });
+  store.receive({ op: "machine", machine: { ...ready, state: "paused" } });
+  store.receive({ op: "machine", machine: { ...other, state: "deleted" } });
+  await pending;
+  expect(store.lists.threads.th_1?.projectId).toBe("new");
+  expect(store.lists.machines.m_1?.state).toBe("paused");
+  expect(store.lists.machines.m_2).toBeUndefined();
+});
