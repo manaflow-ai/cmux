@@ -233,6 +233,20 @@ struct NewTabInstantBootAndMicroShiftTests {
         #expect(parkedBoot == 0)
     }
 
+    @Test func parkedFlagDoesNotDifferentiateNewTabScreenOrCoverKey() {
+        let live = AgentPaneNewTab(kind: .agent, cwd: "/tmp/project", template: "minimal")
+        let parked = live.parkedSpare()
+        #expect(parked.parked == true)
+        #expect(live.parked == nil)
+        #expect(parked.drawsSameScreen(as: live))
+        #expect(live.drawsSameScreen(as: parked))
+        #expect(parked.screenKey == live.screenKey)
+
+        var withOnboarding = live
+        withOnboarding.postOnboardingAgents = true
+        #expect(!parked.drawsSameScreen(as: withOnboarding))
+    }
+
     @Test func legacyWebKitDocumentStartThemeIsSurfaceAwareAndRefreshedInPlace() throws {
         let file = try #require(AgentPageTestRoot.page)
         let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))

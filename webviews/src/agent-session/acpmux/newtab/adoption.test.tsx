@@ -210,6 +210,19 @@ test("the same screen with its keys in another order keeps its screen mounted", 
   expect(view.host?.inputToken).toBe("key-3");
 });
 
+test("adopting a parked spare with the same screen does not remount NewTabScreen", () => {
+  const view = mountAdoption();
+  act(() => {
+    dom!.window.dispatchEvent(adopt({ ...prepared, parked: true }));
+  });
+  expect(view.generation).toBe(1);
+  act(() => {
+    dom!.window.dispatchEvent(adopt({ ...prepared, inputToken: "key-live" }));
+  });
+  expect(view.generation).toBe(1);
+  expect(view.host?.inputToken).toBe("key-live");
+});
+
 // SHORTCUT LATENCY (2026-11-02): the host's places refresh sends only the open tabs and workspaces
 // (AgentPaneView.refreshNewTabPlaces); the page keeps the rest of its bar.
 test("a places event with only tabs and workspaces keeps the bar's actions, recent pages and commands", () => {
