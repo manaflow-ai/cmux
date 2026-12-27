@@ -20,14 +20,15 @@ function wheelScrolls(
     if (!element || typeof element.getAttribute !== "function" || !("scrollHeight" in element)) continue;
     const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
     if (!style || !SCROLLABLE.has(style.overflowY)) continue;
+    // A scroll container with contained overscroll keeps the wheel even when its content fits
+    // (e.g. a short .cv-filepeek__body), without needing a layout read.
+    if (style.overscrollBehaviorY === "contain" || style.overscrollBehaviorY === "none") return false;
     const scrollHeight = element.scrollHeight;
     const clientHeight = element.clientHeight;
     if (typeof scrollHeight !== "number" || scrollHeight <= clientHeight + 0.5) continue;
     // Room left in this direction: the wheel scrolls this element, not the transcript.
     if (direction === "down" ? element.scrollTop + clientHeight < scrollHeight - 1 : element.scrollTop > 1)
       return false;
-    // At its edge, it passes the wheel on unless it contains its overscroll.
-    if (style.overscrollBehaviorY === "contain" || style.overscrollBehaviorY === "none") return false;
   }
   return false;
 }

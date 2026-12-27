@@ -152,3 +152,50 @@ test("wheelScrollsUp respects scrollable ancestors, top passthrough, and overscr
     dom.window.close();
   }
 });
+
+test("wheelScrollsUp and wheelScrollsDown respect overscroll-behavior-y containment on short non-overflowing scroll containers", () => {
+  const dom = new JSDOM(
+    `<!doctype html><div id="scroller"><div id="preview" style="overflow-y: auto; overscroll-behavior-y: contain"><span id="leaf">short file</span></div></div>`,
+  );
+  try {
+    const doc = dom.window.document;
+    const scroller = doc.getElementById("scroller")!;
+    const preview = doc.getElementById("preview")!;
+    const leaf = doc.getElementById("leaf")!;
+
+    let layoutReads = 0;
+    Object.defineProperties(preview, {
+      scrollHeight: {
+        configurable: true,
+        get() {
+          layoutReads += 1;
+          return 80;
+        },
+      },
+      clientHeight: {
+        configurable: true,
+        get() {
+          layoutReads += 1;
+          return 120;
+        },
+      },
+      scrollTop: { configurable: true, get: () => 0 },
+    });
+
+    const wheel = (deltaY: number) => ({
+      deltaY,
+      composedPath: () => [leaf, preview, scroller, doc.body, doc],
+    });
+
+    expect(wheelScrollsUp(wheel(-24), scroller)).toBe(false);
+    expect(wheelScrollsDown(wheel(24), scroller)).toBe(false);
+    expect(layoutReads).toBe(0);
+
+    // Without containment, a non-overflowing box passes through to the transcript scroller.
+    preview.style.overscrollBehaviorY = "auto";
+    expect(wheelScrollsUp(wheel(-24), scroller)).toBe(true);
+    expect(wheelScrollsDown(wheel(24), scroller)).toBe(true);
+  } finally {
+    dom.window.close();
+  }
+});
