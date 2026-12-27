@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextAgentPane
+@testable import CmuxNextApp
 import CmuxNextBridge
 @testable import CmuxNextBrowser
 import CmuxNextCompat
