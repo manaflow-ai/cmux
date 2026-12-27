@@ -102,13 +102,7 @@ const catalog = [
 /// The column rail names the Gemini tab Antigravity (#63013, Lawrence 2026-11-27: "let's call it
 /// antigravity"); the full picker keeps each family's own name.
 const allFamilies = (full: boolean) =>
-  catalog.map((entry) =>
-    full
-      ? entry.name
-      : entry.id === "gemini"
-          ? "Antigravity"
-          : entry.name,
-  );
+  catalog.map((entry) => (full ? entry.name : entry.id === "gemini" ? "Antigravity" : entry.name));
 
 async function mount({
   brands = [],

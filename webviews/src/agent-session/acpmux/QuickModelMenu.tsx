@@ -564,9 +564,7 @@ export function QuickModelMenu({
           className="acpmux-quick-item acpmux-quick-credits"
           disabled={model.disabled}
           aria-pressed={
-            menu.draftMode === "zdr" &&
-            menu.draftModel === model.id &&
-            (!families || menu.draftFamily === model.family)
+            menu.draftMode === "zdr" && menu.draftModel === model.id && (!families || menu.draftFamily === model.family)
           }
           onSelect={() => pickRow(model, true)}
         >
