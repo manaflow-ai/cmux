@@ -38,12 +38,14 @@
 //!   dialer (`hub/transfer_pull.rs`), only for a move whose target is the dialer's proven key
 //!   ([`TransferGate`], `transfer_service.rs`).
 //!
-//! The node key in two protocols. `node.wg.key` is WireGuard's static key and this carrier's
+//! The node key in several protocols. `node.wg.key` is WireGuard's static key and this carrier's
 //! Noise XX static key. The acpmux owner allows that reuse on these conditions, and they bind
 //! every change here:
 //! 1. Both protocols stay BLAKE2s ([`NOISE_PROTOCOL`] and [`WIREGUARD_NOISE_PROTOCOL`] name the
 //!    same hash, and the two names keep their transcripts apart). If either suite changes, the
-//!    keys split. `tests/hub_carrier.rs` pins it.
+//!    keys split. `tests/hub_carrier.rs` pins it. A team host offer (`cloud_join/team_host.rs`)
+//!    is a third under the same conditions: one Noise K message, BLAKE2s, its own name and
+//!    prologue.
 //! 2. The key is used only as a Noise static key: no signing, no raw DH and no KDF input
 //!    anywhere else.
 //! 3. A copied home stays off: `daemon.rs` starts no carrier while the clone check is unsettled

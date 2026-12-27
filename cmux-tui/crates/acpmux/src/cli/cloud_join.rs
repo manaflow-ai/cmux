@@ -17,8 +17,12 @@ mod recovery;
 mod self_capabilities;
 #[path = "cloud_join/sent_credential.rs"]
 mod sent_credential;
+#[path = "cloud_join/team_host.rs"]
+mod team_host;
 #[path = "cloud_join/to_revoke.rs"]
 mod to_revoke;
+
+pub use team_host::offer_team_host;
 
 pub(crate) use enroll::{
     EnrollOutcome, EnrollRequest, JOINED_BY_SIGN_IN, LeaveOutcome, enroll_self,

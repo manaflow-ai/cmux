@@ -1450,6 +1450,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Host(PeerCmd::Leave { local_only }) => {
             crate::cloud_join::leave(local_only, json_out).await
         }
+        Command::Host(PeerCmd::OfferTeamHost { withdraw }) => {
+            crate::cloud_join::offer_team_host(withdraw, json_out).await
+        }
         // The enroll runs here; a running daemon starts its relay at its next start.
         Command::Host(PeerCmd::EnrollSelf { access_token_stdin: _, hub, build_tag, user_id }) => {
             let access = crate::join_input::read_stdin_line(false)?
@@ -1908,6 +1911,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 PeerCmd::Join { .. }
                 | PeerCmd::Leave { .. }
                 | PeerCmd::LeaveIntent { .. }
+                | PeerCmd::OfferTeamHost { .. }
                 | PeerCmd::EnrollSelf { .. }
                 | PeerCmd::Consent { .. }
                 | PeerCmd::Grantors { .. }
