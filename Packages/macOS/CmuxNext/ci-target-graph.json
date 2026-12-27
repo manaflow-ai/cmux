@@ -784,7 +784,6 @@
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPageContract",
-        "CmuxNextPages",
         "CmuxNextWakeups",
         "CmuxNextWindowRules"
       ],
@@ -1057,8 +1056,7 @@
         "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextHomeModel",
-        "CmuxNextPageContract",
-        "CmuxNextPages"
+        "CmuxNextPageContract"
       ],
       "packages": [
         "CmuxEgress"
@@ -1193,8 +1191,7 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
-        "CmuxNextPageContract",
-        "CmuxNextPages"
+        "CmuxNextPageContract"
       ],
       "packages": [
         "CmuxEgress"
@@ -1271,9 +1268,7 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",
-        "CmuxNextIcons",
-        "CmuxNextSettings",
-        "CmuxNextTerminal"
+        "CmuxNextIcons"
       ],
       "packages": []
     },
@@ -1907,7 +1902,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHistoryPages",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextHistory",
         "CmuxNextPageContract",
         "CmuxNextWakeups"
@@ -2463,7 +2458,9 @@
     "CmuxNextPageContract": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextPageContract",
-      "targets": [],
+      "targets": [
+        "CmuxNextFirstPartyPages"
+      ],
       "packages": []
     },
     "CmuxNextPages": {
@@ -2795,9 +2792,9 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextIcons",
+        "CmuxNextPageContract",
         "CmuxNextRemoteBrowser",
         "CmuxNextRemoteView",
-        "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -2923,7 +2920,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextSessionTransfer",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextPageContract"
       ],
       "packages": []
@@ -3140,7 +3137,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextTaskManagerPage",
       "targets": [
         "CmuxNextPageContract",
-        "CmuxNextPages",
         "CmuxNextResources"
       ],
       "packages": []

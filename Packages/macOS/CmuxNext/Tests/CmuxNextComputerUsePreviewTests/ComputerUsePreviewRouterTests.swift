@@ -1,6 +1,7 @@
 import CmuxNextAgentPane
 @testable import CmuxNextComputerUsePreview
 import CmuxNextDaemon
+import CmuxNextDesign
 import Testing
 
 /// The App reads the daemon's `computer-use-preview` card into each surface's card: the agent chat's
@@ -56,7 +57,10 @@ struct ComputerUsePreviewRouterTests {
     /// turning done leaves the newer session's card alone. Live, an old session's `card: null` took
     /// a newer session's done card off its terminal.
     @Test func anOlderSessionsLineLeavesTheShownCardAlone() {
-        let router = ComputerUsePreviewRouter(showChat: { _, _, _ in false }, terminal: { _ in nil })
+        @MainActor final class StubHost: ComputerUsePreviewTerminalHost {
+            func showComputerUsePreview(_ card: ComputerUseTerminalCard?, movable: Bool, onClose: @escaping @MainActor (String) -> Void, onMove: @escaping @MainActor (String, ComputerUseTerminalCard.Move) -> Void) {}
+        }
+        let router = ComputerUsePreviewRouter(showChat: { _, _, _ in false }, terminal: { _ -> (tab: String, host: StubHost)? in nil })
         #expect(router.applies("old", running: true, to: "terminal:t1"))
         #expect(router.applies("new", running: true, to: "terminal:t1"))
         #expect(!router.applies("old", running: false, to: "terminal:t1"))
