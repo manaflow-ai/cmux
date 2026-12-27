@@ -37,11 +37,14 @@ import Testing
         return try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url.appending(path: path)))
     }
 
-    /// The attempt's origin; `ahead` moves "now" past the marks a test placed in the future.
+    /// The attempt's origin and a clock that moves only when a test moves it: "now" is `ahead` ms
+    /// past `start`, for the recorder's `elapsed` and its instants alike, so the time the test takes
+    /// to run is in no measured phase.
     private final class Origin: @unchecked Sendable {
         let start = ContinuousClock.now
         var ahead: Double = 0
-        var ms: Double { WorkspaceListLoadRecorder.ms(ContinuousClock.now - start) + ahead }
+        var ms: Double { ahead }
+        var now: ContinuousClock.Instant { start + .milliseconds(ahead) }
     }
 
     private func near(_ field: TelemetryRecord.Field?, _ value: Double) -> Bool {
@@ -75,7 +78,7 @@ import Testing
     private func setUp() -> (Sink, Origin, WorkspaceListLoadRecorder, LatencyRecorder, WorkspaceListLoadTelemetry) {
         let sink = Sink()
         let origin = Origin()
-        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" })
+        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" }, now: { origin.now })
         let latency = LatencyRecorder(clock: ForegroundClock(), submit: { sink.add($0) }, observesClock: false)
         let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) }, team: { true })
         telemetry.start(loads)
@@ -85,7 +88,7 @@ import Testing
     @Test func anAccountOutsideTheTeamGateSendsNoSampleAndNoRecord() {
         let sink = Sink()
         let origin = Origin()
-        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" })
+        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" }, now: { origin.now })
         let latency = LatencyRecorder(clock: ForegroundClock(), submit: { sink.add($0) }, observesClock: false)
         let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) },
                                                    team: { false })
