@@ -66,6 +66,10 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSandboxRuns.swift": {
   "JSON / property-list decode": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTheme.swift": {
+  "JSON / property-list encode": 1,
+  "JSON encode with sorted keys": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+EnrollRetry.swift": {
   "JSON / property-list decode": 1
  },
@@ -148,6 +152,10 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Crash/AppRunMarker.swift": {
   "synchronous file write or file-system change": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AcpmuxPermissionFeedBridge.swift": {
+  "JSON / property-list decode": 2,
+  "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AgentDialogDesk.swift": {
   "JSON / property-list decode": 1,

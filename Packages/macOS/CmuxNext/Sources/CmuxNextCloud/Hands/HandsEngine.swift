@@ -76,6 +76,10 @@ final class HandsEngine {
         case event(String)
 
         static func parse(_ line: String) -> IncomingLine? {
+            // Fast pre-check: non-reply events skip pipe-queue parsing so they are never decoded twice.
+            guard line.contains(#""event":"reply""#) || line.contains(#""event": "reply""#) else {
+                return .event(line)
+            }
             guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
                   let event = object["event"] as? String else { return nil }
             guard event == "reply" else { return .event(line) }

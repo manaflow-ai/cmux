@@ -3,7 +3,7 @@ import CmuxNextAgentPane
 import CmuxNextCompat; import CmuxNextWakeups
 import Foundation
 import os
-import CmuxNextFeedClient; import CmuxNextSettings
+import CmuxNextFeedClient
 
 /// The feed bridge for agent permission prompts (cx-aocz, D11 on
 /// manaflow-ai/cmux#13742): the person answers an acpmux prompt on the phone,
@@ -81,9 +81,8 @@ final class AcpmuxPermissionFeedBridge {
     private let pendingReads: AcpmuxPendingReads
     /// The session-list filters this connection's acpmux serves (its `initialize`).
     private var listGate = AcpmuxSessionListGate(capabilities: [])
-    /// Waiting requests by id; both `call` and `handle` are `@MainActor`, so the result passes directly without re-encoding.
-    private var replies: [Int: CheckedContinuation<CmuxNextSettings.JSONValue?, Never>] = [:]
-    private nonisolated static let initializeFrame = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-feed-bridge","version":"1"},"clientCapabilities":{}}}"#.utf8) + Data([0x0A])
+    /// Waiting requests by id; a reply is its `result` as JSON bytes (Sendable).
+    private var replies: [Int: CheckedContinuation<Data?, Never>] = [:]
     /// Feed item id -> the prompt it carries. This launch only.
     private(set) var posted: [String: Posted] = [:]
     /// Permission ids being posted or posted (one item per prompt).
@@ -91,6 +90,7 @@ final class AcpmuxPermissionFeedBridge {
     /// `_acpmux/permission_pending` notices handled to the end (posted or skipped): a test's wait before it reads ``posted``.
     private(set) var pendingNoticesHandled = 0
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "acpmux.feed-bridge")
+    private nonisolated static let initializeFrame = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-feed-bridge","version":"1"},"clientCapabilities":{}}}"#.utf8) + Data([0x0A])
 
     init(environment: AcpmuxEnvironment, owner: @escaping Owner, isSignedIn: @escaping @MainActor () -> Bool,
          ownInstall: @escaping @Sendable () async -> String?,
@@ -115,12 +115,12 @@ final class AcpmuxPermissionFeedBridge {
         guard FileManager.default.fileExists(atPath: socket) else { return scheduleReconnect() }
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
-        let batch = MainActorLineBatch<CmuxNextSettings.JSONValue> { [weak self] drain in
+        let batch = MainActorLineBatch<Data> { [weak self] drain in
             guard let self, self.connection === line else { return }
-            for message in drain.values { handle(message); if connection !== line { return } }
+            for data in drain.values { handle(data); if connection !== line { return } }
             if drain.overflowed || drain.closed { line.cancel(); lost(line) }
         }
-        line.start(send: Self.initializeFrame, onLine: { if let v = try? JSONCoders.decode(CmuxNextSettings.JSONValue.self, from: $0) { batch.submit(v) } }, onClose: { batch.close() })
+        line.start(send: Self.initializeFrame, onLine: { batch.submit($0) }, onClose: { batch.close() })
     }
 
     /// The `initialize` reply: the person proof for its challenge as the SECOND request (acpmux
@@ -163,29 +163,31 @@ final class AcpmuxPermissionFeedBridge {
         nextID += 1
         let id = nextID
         let data = Data(acpmuxRequest: id, method: method, params: params)
-        let reply: CmuxNextSettings.JSONValue? = await withCheckedContinuation { waiter in
+        let reply: Data? = await withCheckedContinuation { waiter in
             replies[id] = waiter
             connection.send(data)
         }
-        return reply?.foundationObject as? [String: Any]
+        return reply.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
     }
 
-    private func handle(_ value: CmuxNextSettings.JSONValue) {
-        guard case .object(let message) = value else { return }
-        if let id = message["id"]?.doubleValue.map(Int.init) {
+    private func handle(_ data: Data) {
+        guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if let id = (message["id"] as? NSNumber)?.intValue {
             if id == 1 {
-                if let connection { initialized(message["result"]?.foundationObject as? [String: Any], on: connection) }
-            } else if id == 2, message["result"]?.objectValue?["person"]?.boolValue != true {
+                if let connection { initialized(message["result"] as? [String: Any], on: connection) }
+            } else if id == 2, (message["result"] as? [String: Any])?["person"] as? Bool != true {
                 logger.error("feed bridge: acpmux refused the person proof; phone answers stay refused")
             } else if id == 3, message["result"] != nil {
                 backoff.reset()
                 Task { await self.recoverPending() }
             } else if let waiter = replies.removeValue(forKey: id) {
-                waiter.resume(returning: message["error"] == nil ? (message["result"] ?? .object([:])) : nil)
+                let result = message["error"] == nil
+                    ? try? JSONSerialization.data(withJSONObject: message["result"] as? [String: Any] ?? [:]) : nil
+                waiter.resume(returning: result)
             }
             return
         }
-        guard let method = message["method"]?.stringValue, let params = message["params"]?.foundationObject as? [String: Any] else { return }
+        guard let method = message["method"] as? String, let params = message["params"] as? [String: Any] else { return }
         switch method {
         case "_acpmux/permission_pending":
             guard let session = AcpmuxPendingReads.sessionKey(params), let permission = params["permissionId"] as? String,

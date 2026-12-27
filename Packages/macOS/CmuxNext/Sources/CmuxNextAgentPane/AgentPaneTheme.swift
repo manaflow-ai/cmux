@@ -1,4 +1,3 @@
-import CmuxNextCompat
 import CmuxNextDesign
 import Foundation
 import WebKit
@@ -117,111 +116,10 @@ enum AgentPaneTheme {
         return "rgba(\(channel(color.red)), \(channel(color.green)), \(channel(color.blue)), \(alpha))"
     }
 
-    private nonisolated struct MotionDurations: Encodable {
-        let hover: Double
-        let hoverOut: Double
-        let focus: Double
-        let fadeIn: Double
-        let fadeOut: Double
-        let move: Double
-    }
-
-    private nonisolated struct BridgePayload: Encodable {
-        let isDark: Bool
-        let pageBackground: String
-        let surfaceBackground: String
-        let surfaceElevatedBackground: String
-        let inputBackground: String
-        let border: String
-        let borderStrong: String
-        let borders: String
-        let focusRingEnabled: Bool
-        let agentSignature: Bool
-        let turnActionsPlacement: String
-        let text: String
-        let mutedText: String
-        let softText: String
-        let toolRowInkFloor: String
-        let accent: String
-        let onAccent: String
-        let accentSoft: String
-        let litGlyph: String
-        let accentText: String
-        let danger: String
-        let warning: String
-        let success: String
-        let highlight: String
-        let highlightText: String
-        let shadow: String
-        let palette: [String]
-        let motion: MotionDurations
-        let statusIndicators: String
-        let workingLook: String
-        let homeCardStyle: String
-        let slots: [String: String]?
-
-        func encodedJSON() -> String? {
-            guard let data = try? JSONCoders.encodeSorted(self) else { return nil }
-            return String(decoding: data, as: UTF8.self)
-        }
-    }
-
-    private static func payload(_ tokens: ThemeTokens, motion: MotionPolicy = Motion.web.policy,
-                                surface: SurfaceKind = .agentPane) -> BridgePayload {
-        AgentPaneTunables.followTurnActionsPlacement()
-        let page = pageColor(tokens, surface: surface)
-        var opaquePage = tokens.contentBackground
-        opaquePage.alpha = 1
-        let pageCSS = css(page)
-        let slots = DesignSettings.shared.themeSlots
-        return BridgePayload(
-            isDark: tokens.isDark,
-            pageBackground: pageCSS,
-            surfaceBackground: pageCSS,
-            surfaceElevatedBackground: css(tokens.elevatedBackground),
-            inputBackground: css(tokens.hoverFill),
-            border: Borders.drawsLines ? css(tokens.separator) : "transparent",
-            borderStrong: Borders.drawsLines ? css(tokens.paneBorder) : "transparent",
-            borders: Borders.current.mode.rawValue,
-            focusRingEnabled: DesignSettings.shared.focusRing.enabled,
-            agentSignature: DesignSettings.shared.agentSignature,
-            turnActionsPlacement: AgentPaneTunables.turnActionsPlacement.value.rawValue,
-            text: css(tokens.textPrimary),
-            mutedText: css(tokens.textSecondary),
-            softText: css(tokens.textTertiary),
-            toolRowInkFloor: "\(Int((tokens.toolRowInkFloor * 100).rounded(.up)))%",
-            accent: css(tokens.accent),
-            onAccent: css(tokens.onAccent),
-            accentSoft: css(tokens.selectionFill),
-            litGlyph: css(tokens.litGlyph),
-            accentText: css(opaquePage),
-            danger: css(tokens.danger),
-            warning: css(tokens.attention),
-            success: css(tokens.success),
-            highlight: css(tokens.highlight),
-            highlightText: css(tokens.highlightText),
-            shadow: css(tokens.shadow),
-            palette: tokens.ansi.prefix(16).map { color in
-                css(ThemeTokens.readable(color, over: tokens.elevatedBackground, minimum: ThemeTokens.minimumTextContrast))
-            },
-            motion: MotionDurations(
-                hover: motion.duration(MotionFade.hover),
-                hoverOut: motion.duration(MotionFade.hoverOut),
-                focus: motion.duration(MotionFade.focus),
-                fadeIn: motion.duration(MotionFade.fadeIn),
-                fadeOut: motion.duration(MotionFade.fadeOut),
-                move: motion.duration(MotionSpring.move)
-            ),
-            statusIndicators: motion.reduceMotion || DesignSettings.shared.statusIndicator.animation == .static ? "static" : "animated",
-            workingLook: StatusWorkingLook.tunable.value.rawValue,
-            homeCardStyle: DesignSettings.shared.homeCardStyle.rawValue,
-            slots: slots.isEmpty ? nil : slots
-        )
-    }
-
     /// The script that applies `tokens` to a loaded page.
     static func script(_ tokens: ThemeTokens, surface: SurfaceKind = .agentPane) -> String? {
-        guard let json = payload(tokens, surface: surface).encodedJSON() else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: values(tokens, surface: surface), options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return nil }
         // The shared web theme first (`--cmux-*`, the page background), then
         // the pane's own bridge.
         return webTheme(tokens, surface: surface).applyScript + "window.cmuxAcpmuxBridge?.applyTheme(\(json));"
