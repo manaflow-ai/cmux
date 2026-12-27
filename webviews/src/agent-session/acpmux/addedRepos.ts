@@ -76,8 +76,12 @@ function write(next: AddedRepo[]): void {
   cachedStored = undefined;
   try {
     const store = storage();
+    if (!store) return;
     const raw = JSON.stringify(next);
-    if (store && store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    const sorted = next.map((repo) => ({ fullName: repo.fullName, private: repo.private === true, at: repo.at }));
+    sorted.sort((a, b) => b.at - a.at);
+    cachedStored = { raw, list: sorted };
   } catch {
     // A full or blocked store: this page's copy still lists it.
   }

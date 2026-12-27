@@ -183,8 +183,10 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
   };
   const write = (key: string, value: string | null) => {
     try {
-      if (value === null) storage()?.removeItem(key);
-      else storage()?.setItem(key, value);
+      const store = storage();
+      if (!store) return;
+      if (value === null) store.removeItem(key);
+      else if (store.getItem(key) !== value) store.setItem(key, value);
     } catch {
       // Storage off: the page's copy still holds it.
     }
