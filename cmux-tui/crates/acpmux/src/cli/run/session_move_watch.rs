@@ -59,7 +59,8 @@ fn run_with(
         let out = scope.spawn(move || read(stdout.as_mut().map(|p| p as &mut dyn std::io::Read)));
         let err = scope.spawn(move || read(stderr.as_mut().map(|p| p as &mut dyn std::io::Read)));
         let status = loop {
-            if ended(&child) {
+            // With no answer the script's number may be another program's: no signal is sent.
+            if ended(&child).context("the end of the step could not be read")? {
                 // What it left behind would hold the pipes, as the part of it that waits does.
                 signal(&child, libc::SIGKILL);
                 break child.wait()?;
@@ -92,8 +93,12 @@ fn run_with(
 fn stop(child: &mut Child) {
     signal(child, libc::SIGTERM);
     let asked = std::time::Instant::now();
-    while !ended(child) && asked.elapsed() < LAST {
-        std::thread::sleep(EVERY);
+    while asked.elapsed() < LAST {
+        match ended(child) {
+            Ok(true) => break,
+            Ok(false) => std::thread::sleep(EVERY),
+            Err(_) => return,
+        }
     }
     signal(child, libc::SIGKILL);
     let _ = child.wait();
@@ -101,12 +106,22 @@ fn stop(child: &mut Child) {
 
 /// Whether the script itself has ended. It is not waited for yet, so its number, which is its
 /// group's too, is not given to another program.
-fn ended(child: &Child) -> bool {
-    // SAFETY: a zeroed `siginfo_t` is a value of this plain struct, and the call fills it.
-    unsafe {
-        let mut found: libc::siginfo_t = std::mem::zeroed();
-        let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
-        libc::waitid(libc::P_PID, child.id(), &raw mut found, how) == 0 && found.si_pid() != 0
+fn ended(child: &Child) -> std::io::Result<bool> {
+    loop {
+        // SAFETY: a zeroed `siginfo_t` is a value of this plain struct, and the call fills it.
+        let (done, found) = unsafe {
+            let mut found: libc::siginfo_t = std::mem::zeroed();
+            let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+            (libc::waitid(libc::P_PID, child.id(), &raw mut found, how), found)
+        };
+        if done == 0 {
+            // SAFETY: the call filled it, or left the zero that means "still running".
+            return Ok(unsafe { found.si_pid() } != 0);
+        }
+        let why = std::io::Error::last_os_error();
+        if why.kind() != std::io::ErrorKind::Interrupted {
+            return Err(why);
+        }
     }
 }
 
