@@ -60,6 +60,12 @@ import Testing
             #expect(judged == [Self.wrong] && routed.isEmpty && looked.isEmpty && host.closes == 0, "\(way): \(judged) \(routed) \(looked)")
         }
         #expect(host.opened == 0, "a refused callback opens no window")
+        // A frame of the page takes no part in the flow: its link is dropped before anyone is asked.
+        judged = []
+        await run("const f = document.createElement('iframe'); f.src = '\(Self.right)'; document.body.append(f)")
+        await run("const g = document.createElement('iframe'); g.src = '/back?right'; document.body.append(g)")
+        try await Task.sleep(for: .seconds(1))
+        #expect(judged.isEmpty && routed.isEmpty && looked.isEmpty && host.closes == 0, "a frame reached \(judged) \(routed) \(looked)")
 
         await run("location.href = '/back?right'")
         try await Self.until("the callback signs in") { !routed.isEmpty }

@@ -1,3 +1,4 @@
+import CmuxAuthRuntime
 import Foundation
 
 // What cmux's own row of Settings > Accounts reads from Cloud auth
@@ -15,4 +16,8 @@ extension CloudAuth {
     public var signInWaitsInBrowser: Bool { browserSignIn.signInIsSlow }
     /// The last sign-in failed (its reason and detail stay in the flow's log).
     public var signInFailed: Bool { browserSignIn.lastFailure != nil }
+    /// Whether the sign-in page may open in the default browser (``CloudConfiguration/callbackComesBack(info:)``).
+    public var signInOpensInBrowser: Bool { configuration.callbackComesBack() }
+    /// The last sign-in found no cmux window for its page, and the default browser may not show it.
+    public var signInNeedsWindow: Bool { !signInOpensInBrowser && browserSignIn.lastFailure == .browserSignInFailed("browser_open_failed") }
 }
