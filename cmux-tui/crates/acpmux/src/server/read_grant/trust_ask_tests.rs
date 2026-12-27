@@ -128,7 +128,7 @@ async fn an_answer_given_at_this_mac_is_recorded() {
 async fn a_mac_always_asks_the_person() {
     let rig = rig(true);
     let folder = rig.folder("nobody");
-    let reply = ask(&rig.hub, &json!({"cwd": folder})).await.unwrap();
+    let reply = ask(&rig.hub, "", &json!({"cwd": folder})).await.unwrap();
     assert_eq!(reply["asked"], true, "{reply}");
 }
 
@@ -152,7 +152,7 @@ async fn allow_trusts_the_folder_the_card_showed_and_no_other() {
     rig.hub.person.enroll(&"ab".repeat(32), true).unwrap();
     let shown = rig.folder("shown");
     for to in [rig.root.join("home"), rig.folder("other")] {
-        ask(&rig.hub, &json!({"cwd": shown})).await.unwrap();
+        ask(&rig.hub, "", &json!({"cwd": shown})).await.unwrap();
         std::fs::remove_dir(&shown).unwrap();
         std::os::unix::fs::symlink(&to, &shown).unwrap();
         let refused = rig.answer(&shown, true).await.map_err(|e| e.data);
@@ -163,7 +163,7 @@ async fn allow_trusts_the_folder_the_card_showed_and_no_other() {
         std::fs::create_dir(&shown).unwrap();
     }
     // Gone is not the folder either.
-    ask(&rig.hub, &json!({"cwd": shown})).await.unwrap();
+    ask(&rig.hub, "", &json!({"cwd": shown})).await.unwrap();
     std::fs::remove_dir(&shown).unwrap();
     assert!(rig.answer(&shown, true).await.is_err());
     assert_eq!(rig.saved(), "");
@@ -175,7 +175,7 @@ async fn allow_meets_the_home_folder_rule_again() {
     let rig = rig(true);
     rig.hub.person.enroll(&"ab".repeat(32), true).unwrap();
     let folder = rig.folder("above");
-    ask(&rig.hub, &json!({"cwd": folder})).await.unwrap();
+    ask(&rig.hub, "", &json!({"cwd": folder})).await.unwrap();
     std::fs::create_dir_all(folder.join("me")).unwrap();
     rig.hub.set_trust_home(Some(folder.join("me")));
     assert!(rig.answer(&folder, true).await.is_err());
@@ -192,9 +192,9 @@ async fn not_now_ends_the_questions_for_a_while() {
     let clean = || store(|store, _| store.trust_declined.clear());
     clean().await.unwrap();
     let folder = rig.folder("again");
-    ask(&rig.hub, &json!({"cwd": folder})).await.unwrap();
+    ask(&rig.hub, "", &json!({"cwd": folder})).await.unwrap();
     rig.answer(&folder, false).await.unwrap();
-    let again = ask(&rig.hub, &json!({"cwd": folder})).await;
+    let again = ask(&rig.hub, "", &json!({"cwd": folder})).await;
     clean().await.unwrap();
     assert_eq!(again.unwrap_err().data.unwrap()["reason"], "trust.declined");
     assert_eq!(rig.asked(&folder), None);

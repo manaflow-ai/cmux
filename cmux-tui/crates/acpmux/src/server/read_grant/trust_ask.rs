@@ -49,7 +49,8 @@ pub(in crate::server) async fn dispatch(
     if conn.origin != Origin::Local {
         return Some(Err(RpcError::invalid_params("trust_ask is for this machine's own daemon")));
     }
-    Some(ask(hub, params).await)
+    // The daemon speaks for whoever is on its own connections, and says no name it cannot prove.
+    Some(ask(hub, "", params).await)
 }
 
 /// `acp.trust.get` and `acp.trust.set` from any connection, for a folder of this machine.
@@ -83,7 +84,7 @@ pub(in crate::server) async fn from_client(
         return Ok(reply);
     }
     if hub.trust_mac() {
-        if ask(hub, params).await?["asked"] == true {
+        if ask(hub, &caller(conn), params).await?["asked"] == true {
             return Ok(json!({"cwd": params["cwd"], "level": "unknown", "asked": true}));
         }
         // Trusted here already: the answer that stands, recorded by nobody else.
@@ -99,7 +100,17 @@ fn refused(reason: &str, why: &str) -> RpcError {
     RpcError::invalid_params(format!("{reason}: {why}")).with_data(json!({"reason": reason}))
 }
 
-async fn ask(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+/// The computer that asks, by what its connection proved: a paired machine, or the person the Cloud
+/// carrier attested. Empty when it proved neither, never a name it declares.
+fn caller(conn: &Conn) -> String {
+    match (&conn.device, &conn.carrier) {
+        (Some(device), _) => device.clone(),
+        (None, Some(person)) => format!("carrier:{}", person.sub),
+        (None, None) => String::new(),
+    }
+}
+
+async fn ask(hub: &Arc<Hub>, caller: &str, params: &Value) -> Result<Value, RpcError> {
     let folder = folder(params);
     let (true, Some(folder)) = (hub.trust_mac(), folder) else {
         return Ok(json!({"asked": false}));
@@ -112,7 +123,8 @@ async fn ask(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     if read.get("level").and_then(Value::as_str) == Some("trusted") {
         return Ok(json!({"asked": false, "trusted": true}));
     }
-    reply(store(move |store, now| store.ask_trust(&folder, now, new_id())).await?)
+    let caller = caller.to_owned();
+    reply(store(move |store, now| store.ask_trust(&folder, &caller, now, new_id())).await?)
 }
 
 fn reply(asked: TrustAsked) -> Result<Value, RpcError> {

@@ -281,6 +281,10 @@ pub const TRUST_DECLINES: usize = 3;
 /// The most asks kept; a new one drops the oldest.
 pub const MAX_ASKS: usize = 16;
 
+/// The most trust asks one caller has waiting, so a computer that asks for one folder after another leaves
+/// room for the others.
+pub const MAX_ASKS_PER_CALLER: usize = 4;
+
 /// What came of a trust ask ([`Store::ask_trust`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
@@ -454,10 +458,11 @@ impl Store {
         self.pending(now).chain(trust).cloned().collect()
     }
 
-    /// Records that another computer wants `folder` trusted here; one ask per folder.
+    /// Records that another computer wants `folder` trusted here; one ask per folder. `caller` is that computer as
+    /// its connection proved it, or empty: all that prove nothing are one caller.
     /// None while the person's Not Now holds ([`Self::trust_quiet`]), nor past [`MAX_ASKS`]: a question
     /// that waits already is never dropped for a new one.
-    pub fn ask_trust(&mut self, folder: &Path, now: u64, id: String) -> TrustAsked {
+    pub fn ask_trust(&mut self, folder: &Path, caller: &str, now: u64, id: String) -> TrustAsked {
         self.trust_asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
         self.trust_declined.retain(|d| now < d.at.saturating_add(TRUST_QUIET));
         if self.trust_quiet(folder, now) {
@@ -472,7 +477,7 @@ impl Store {
         self.trust_asks.push(Ask {
             id,
             kind: AskKind::Trust,
-            machine: String::new(),
+            machine: caller.to_owned(),
             name: None,
             action: "trust".to_owned(),
             folder: folder.to_owned(),

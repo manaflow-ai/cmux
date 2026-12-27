@@ -405,27 +405,37 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
     let t = tree();
     let mut store = Store::default();
     store.ask(read_ask("a1", "vm-1", &t.other, 10), 10);
-    assert_eq!(store.ask_trust(&t.granted, 10, "t1".into()), TrustAsked::Waits);
-    assert_eq!(store.ask_trust(&t.granted, 11, "t2".into()), TrustAsked::Waits);
+    assert_eq!(store.ask_trust(&t.granted, "mac-a", 10, "t1".into()), TrustAsked::Waits);
+    assert_eq!(store.ask_trust(&t.granted, "mac-a", 11, "t2".into()), TrustAsked::Waits);
     assert_eq!(store.trust_asks.len(), 1);
     assert!(store.trust_asked(&t.granted, 12) && !store.trust_asked(&t.other, 12));
     let shown = store.shown(12);
     assert_eq!(shown.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a1", "t1"]);
     assert_eq!(serde_json::to_value(&shown[1]).unwrap()["kind"], "trust");
-    // A flood of trust asks drops no read ask, and no question that waits already: the new one is refused.
-    for i in 0..2 * MAX_ASKS as u64 {
-        let asked = store.ask_trust(Path::new(&format!("/f/{i}")), 20 + i, format!("n{i}"));
-        assert_eq!(asked == TrustAsked::Full, i + 1 >= MAX_ASKS as u64, "{i}");
+    // A flood of trust asks drops no read ask, and no question that waits already: the new one is refused. One
+    // caller fills only its own places, so another computer can still ask.
+    let mut i = 0;
+    for caller in ["mac-a", "mac-b", "", "mac-c", "mac-d"] {
+        let held = store.trust_asks.len();
+        for _ in 0..2 * MAX_ASKS {
+            i += 1;
+            let folder = format!("/f/{i}");
+            let _ = store.ask_trust(Path::new(&folder), caller, 20, format!("n{i}"));
+        }
+        let room = if caller == "mac-d" { 0 } else { MAX_ASKS_PER_CALLER };
+        let own = store.trust_asks.iter().filter(|ask| ask.machine == caller).count();
+        assert_eq!(own, room, "{caller:?} beside {held} others");
+        // Its own question again, or another computer's for the same folder, still waits.
+        assert_eq!(store.ask_trust(&t.granted, caller, 21, "again".into()), TrustAsked::Waits);
     }
     assert_eq!((store.asks.len(), store.trust_asks.len()), (1, MAX_ASKS));
     assert!(store.trust_asked(&t.granted, 60), "the oldest question went without an answer");
-    assert!(!store.trust_asked(Path::new(&format!("/f/{MAX_ASKS}")), 60));
     // It makes no read grant, ends with its answer or a revoke, and expires.
     let mut store = Store::default();
-    let _ = store.ask_trust(&t.granted, 10, "t1".into());
+    let _ = store.ask_trust(&t.granted, "mac-a", 10, "t1".into());
     assert!(!store.trust_asked(&t.granted, 10 + ASK_TTL));
     assert!(store.revoke("t1") && !store.trust_asked(&t.granted, 11));
-    let _ = store.ask_trust(&t.granted, 10, "t2".into());
+    let _ = store.ask_trust(&t.granted, "mac-a", 10, "t2".into());
     assert_eq!(store.take_trust_ask("t2").unwrap().folder, t.granted);
     assert!(store.take_trust_ask("t2").is_none() && store.grants.is_empty());
 }
@@ -435,7 +445,7 @@ fn trust_asks_are_kept_apart_and_shown_with_the_others() {
 fn not_now_holds_for_a_while() {
     let mut store = Store::default();
     let ask = |store: &mut Store, name: &str, now: u64| {
-        let _ = store.ask_trust(Path::new(name), now, format!("{name}@{now}"));
+        let _ = store.ask_trust(Path::new(name), "mac-a", now, format!("{name}@{now}"));
         store.trust_asked(Path::new(name), now)
     };
     assert!(ask(&mut store, "/a", 10));

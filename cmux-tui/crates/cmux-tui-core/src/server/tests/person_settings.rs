@@ -305,6 +305,62 @@ fn an_old_name_of_a_security_setting_is_that_setting() {
     assert_eq!(rig.send(&rig.app(), "settings.reset", params)["ok"], true);
 }
 
+/// The app asks the person about what an undo changes, so the refusal names each security setting in it, not
+/// the first one only.
+#[test]
+fn the_refusal_of_an_undo_names_each_security_setting_in_it() {
+    let rig = rig("names", true);
+    let app = rig.app();
+    let edits = json!([
+        {"op": "set", "key": PAIRING, "value": true},
+        {"op": "set", "key": FREE, "value": ["a"]},
+        {"op": "set", "key": "agents.trust.autoTrust", "value": true},
+    ]);
+    let both = rig.send(&app, "settings.edit", json!({"origin": "app", "edits": edits}));
+    assert_eq!(both["ok"], true, "{both}");
+    for operation in ["settings.undo", "settings.reset_all"] {
+        let reply = rig.send(&app, operation, json!({"origin": "user"}));
+        refused(&reply);
+        let mut keys: Vec<_> = serde_json::from_value(reply["error"]["details"]["keys"].clone())
+            .unwrap_or_else(|_| vec![reply["error"]["details"]["key"].to_string()]);
+        keys.sort();
+        assert_eq!(keys, ["agents.trust.autoTrust", PAIRING], "{operation}: {reply}");
+    }
+}
+
+/// The App Store's Features tab: its switches are settings, and a page (or an agent that opened it)
+/// presses them. It shows no security setting and changes none.
+#[test]
+fn the_features_tab_changes_no_security_setting() {
+    use crate::server::app_features::{GATE, routed};
+    let rig = rig("store", true);
+    let gate = json!({"key": GATE, "value": true, "origin": "app"});
+    assert_eq!(rig.send(&rig.app(), "settings.set", gate)["ok"], true);
+    let before = rig.file();
+    let call = |operation: &str, params: Value| {
+        let Value::Object(params) = params else { unreachable!() };
+        routed(&rig.mux, operation, params)
+    };
+    let listed = call("apps.features.list", json!({})).unwrap();
+    let shown: Vec<&str> = listed["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|feature| feature["key"].as_str())
+        .filter(|key| cmux_config::Schema::embedded().row(key).unwrap().needs_person())
+        .collect();
+    assert!(shown.is_empty(), "the Features tab shows {shown:?}");
+    for key in ["labs.voiceRoom", "labs.machineJoin"] {
+        let on = json!({"id": key, "on": true, "idempotency_key": key});
+        assert!(call("apps.features.set", on).is_err(), "the Features tab turned {key} on");
+    }
+    assert_eq!(rig.file(), before);
+    // Any other switch works as before.
+    let id = listed["features"].as_array().unwrap().iter().find(|f| f["group"] == "Labs");
+    let on = json!({"id": id.unwrap()["id"], "on": true, "idempotency_key": "free"});
+    call("apps.features.set", on).unwrap();
+}
+
 /// A server has no cmux app to prove the person: its terminal keeps the setting.
 #[test]
 fn a_machine_with_no_app_keeps_its_terminal() {
