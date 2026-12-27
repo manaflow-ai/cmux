@@ -303,5 +303,21 @@ class DottedNames(unittest.TestCase):
         self.assertEqual(strip('"sim:\\(udid)" "sim: x" "sim"', "sim"), '"\\(udid)" "sim: x" "sim"')
 
 
+import sys as _pool_sys  # noqa: E402
+from pathlib import Path as _PoolPath  # noqa: E402
+for _parent in _PoolPath(__file__).resolve().parents:
+    _tools_dir = _parent / "tools"
+    if (_tools_dir / "parallel_unittest.py").is_file():
+        if str(_tools_dir) not in _pool_sys.path:
+            _pool_sys.path.insert(0, str(_tools_dir))
+        break
+try:
+    import parallel_unittest  # noqa: E402
+except ImportError:
+    parallel_unittest = None
+if parallel_unittest is not None:
+    parallel_unittest.install_module_pool(__name__, serial_env="CMUX_TEST_DETECT_CI_CHANGE_AREAS_DOTTED_NAMES_SERIAL", chunksize=1)
+
+
 if __name__ == "__main__":
     unittest.main()
