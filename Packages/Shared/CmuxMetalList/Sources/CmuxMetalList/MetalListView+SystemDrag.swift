@@ -230,6 +230,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
         if let id = engine.draggedRowID {
             // The frame shown stays until the drop preview starts to fly (`+DropHold`).
             holdsFrameForDrop = true
+            ListTimelineProbe.log?("DROP list=metal t=\(CACurrentMediaTime())")
             // Clear in its slot until the system's preview lands there, as the collection view keeps the dropped
             // cell hidden under its drop preview.
             if droppingRow == nil { menuPreview(of: id, shown: true) }
@@ -265,6 +266,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
 
     public func dropInteraction(_ interaction: UIDropInteraction, item: UIDragItem,
                                 willAnimateDropWith animator: any UIDragAnimating) {
+        ListTimelineProbe.log?("DROP-ANIM list=metal t=\(CACurrentMediaTime())")
         endDropFrameHold()
         animator.addCompletion { [weak self] _ in self?.droppedRowLanded() }
     }
@@ -279,6 +281,7 @@ extension MetalListView: UIDragInteractionDelegate, UIDropInteractionDelegate {
     /// The system's drop preview landed (or the drag ended with no drop on the list): the dropped row shows in its slot.
     func droppedRowLanded() {
         guard let id = droppingRow else { return }
+        ListTimelineProbe.log?("DROP-LANDED list=metal t=\(CACurrentMediaTime())")
         droppingRow = nil
         menuPreview(of: id, shown: false)
     }

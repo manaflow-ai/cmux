@@ -362,7 +362,12 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         let moving = scrollView.isTracking || scrollView.isDecelerating
         surface.inMotion = moving || onTick != nil || surface.stats.isRecording
         let step = Self.autoscrollSeconds(dt: dt, refreshInterval: refreshInterval)
-        if engine.isDragging, engine.autoscroll(frameSeconds: step) { syncScrollView() }
+        let scrolled = engine.isDragging && engine.autoscroll(frameSeconds: step)
+        if scrolled { syncScrollView() }
+        if scrolled != ListTimelineProbe.autoscrolling {
+            ListTimelineProbe.autoscrolling = scrolled
+            ListTimelineProbe.log?("AUTOSCROLL-\(scrolled ? "START" : "STOP") list=metal t=\(CACurrentMediaTime())")
+        }
         if holdsFrameForDrop {
             idleTicks = 0
             return
