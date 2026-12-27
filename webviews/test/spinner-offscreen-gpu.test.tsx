@@ -148,18 +148,21 @@ describe("Spinner offscreen and hidden-page GPU gating", () => {
     }
   });
 
-  test("spinner.css and conversation.css tear down infinite loops when page-hidden or offscreen", () => {
+  test("spinner.css and conversation.css tear down infinite loops when page-hidden or offscreen without raising specificity over .cv-spinner--dots", () => {
     const src = path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation");
     const spinnerCss = readFileSync(path.join(src, "spinner.css"), "utf8");
     const conversationCss = readFileSync(path.join(src, "conversation.css"), "utf8");
 
-    expect(spinnerCss).toContain(":not([data-cmux-page-hidden])");
-    expect(spinnerCss).toContain(".cv-spinner:not([data-working]):not([data-spinner-offscreen])");
-    expect(spinnerCss).toContain(".cv-spinner:not([data-spinner-offscreen])");
+    expect(spinnerCss).toContain(":where(:not([data-cmux-page-hidden]))");
+    expect(spinnerCss).toContain(".cv-spinner:not([data-working]):where(:not([data-spinner-offscreen]))");
+    expect(spinnerCss).toContain(".cv-spinner:where(:not([data-spinner-offscreen]))");
+    // .cv-spinner--dots override must keep equal/higher specificity (zero-specificity :where gates on spin rules).
+    expect(spinnerCss).toContain(".cv-spinner--dots");
+    expect(spinnerCss).toContain("animation: none;");
 
     expect(conversationCss).toContain(
-      ':root:not([data-status-indicators="static"]):not([data-cmux-page-hidden])[data-working-look="breathe"]',
+      ':root:not([data-status-indicators="static"]):where(:not([data-cmux-page-hidden]))[data-working-look="breathe"]',
     );
-    expect(conversationCss).toContain(".cv-spinner[data-working]:not([data-spinner-offscreen])");
+    expect(conversationCss).toContain(".cv-spinner[data-working]:where(:not([data-spinner-offscreen]))");
   });
 });
