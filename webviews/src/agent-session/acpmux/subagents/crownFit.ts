@@ -109,12 +109,14 @@ export function useCrownFit(element: HTMLElement | null): void {
     if (!element) return;
     let frame = 0;
     let watchedDirty = false;
+    let lastWidth = element.clientWidth;
     const fit = () => {
       frame = 0;
       if (watchedDirty) {
         watchedDirty = false;
         watch();
       }
+      lastWidth = element.clientWidth;
       fitCrown(element);
     };
     const schedule = () => {
@@ -124,8 +126,19 @@ export function useCrownFit(element: HTMLElement | null): void {
       }
       if (!frame) frame = requestAnimationFrame(fit);
     };
+    const onResize = () => {
+      if (element.clientWidth !== lastWidth) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        fit();
+        return;
+      }
+      schedule();
+    };
     fit();
-    const resize = createSharedResizeObserver(schedule);
+    const resize = createSharedResizeObserver(onResize);
     resize.observe(element);
     const watched = new Set<Element>();
     const watch = () => {

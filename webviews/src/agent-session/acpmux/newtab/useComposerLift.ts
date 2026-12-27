@@ -178,6 +178,7 @@ export function useComposerLift(
     initialized: false,
     padLift: 0,
     roomLift: 0,
+    lastScreenWidth: 0,
     lastScreenHeight: 0,
     lastComposerHeight: 0,
   });
@@ -242,6 +243,7 @@ export function useComposerLift(
         initialized: false,
         padLift: 0,
         roomLift: 0,
+        lastScreenWidth: 0,
         lastScreenHeight: 0,
         lastComposerHeight: 0,
       };
@@ -472,6 +474,7 @@ export function useComposerLift(
         const roomChanged = Math.abs(next.roomLift - prev.roomLift) >= LIFT_EPSILON_PX;
         const hadActive = activeRef.current !== null && activeRef.current.clock.playState === "running";
 
+        prev.lastScreenWidth = screen.clientWidth;
         prev.lastScreenHeight = g.screenHeight;
         prev.lastComposerHeight = g.targetComposerHeight;
         prev.initialized = true;
@@ -508,13 +511,16 @@ export function useComposerLift(
     /** Applies lift from ResizeObserver or anchor sync (mount, window resize, reduced motion, non-field edits). */
     const applyFromLayout = (fromSync = false) => {
       if (disposed) return;
+      const screenWidth = screen.clientWidth;
       const screenHeight = screen.clientHeight;
       const composerRect = composer.getBoundingClientRect();
       const composerHeight = composerRect.height;
       if (!(screenHeight > 0) || !(composerHeight > 0)) return;
 
       const prev = stateRef.current;
-      const resized = prev.initialized && Math.abs(screenHeight - prev.lastScreenHeight) >= 0.5;
+      const resized =
+        prev.initialized &&
+        (Math.abs(screenHeight - prev.lastScreenHeight) >= 0.5 || Math.abs(screenWidth - prev.lastScreenWidth) >= 0.5);
       const active = activeRef.current;
       const fieldMoving = active?.fieldAnimation !== undefined && active.fieldAnimation.playState === "running";
 
@@ -552,6 +558,7 @@ export function useComposerLift(
         const zoom = readZoom(composer);
         const restBottomSpace = screenHeight - (composerRect.bottom - screenRect.top + screen.scrollTop);
         if (restBottomSpace > Math.max(150 * zoom, screenHeight * 0.25)) {
+          prev.lastScreenWidth = screenWidth;
           prev.lastScreenHeight = screenHeight;
           prev.lastComposerHeight = composerHeight;
           prev.initialized = true;
@@ -572,6 +579,7 @@ export function useComposerLift(
 
       const padChanged = Math.abs(next.padLift - prev.padLift) >= LIFT_EPSILON_PX;
       const roomChanged = Math.abs(next.roomLift - prev.roomLift) >= LIFT_EPSILON_PX;
+      prev.lastScreenWidth = screenWidth;
       prev.lastScreenHeight = g.screenHeight;
       prev.lastComposerHeight = g.targetComposerHeight;
 

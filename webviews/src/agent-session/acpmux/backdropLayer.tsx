@@ -130,6 +130,14 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       radiusDirty = true;
       schedule();
     };
+    const placeOnResize = () => {
+      radiusDirty = true;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      place();
+    };
     place();
     // A scroller around the box but not the layer moves one without the other; the transcript's
     // scroll and the list's own rows move neither.
@@ -146,7 +154,10 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
       resizeTargets.push(ancestor);
       if (ancestor === host) break;
     }
-    const stopResize = observeElementsResize(resizeTargets, scheduleWithRadius);
+    // Place synchronously pre-paint on ResizeObserver: `node` is an absolutely-positioned portal
+    // outside `resizeTargets`, so aligning it before paint causes zero ResizeObserver loop and avoids
+    // a one-frame detached backdrop on pane split, close, or resize.
+    const stopResize = observeElementsResize(resizeTargets, placeOnResize);
     window.addEventListener("resize", scheduleWithRadius, { passive: true });
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     // The list's rows change as the query narrows it: its natural height decides the side.
