@@ -108,8 +108,9 @@ public final class AgentPaneShell {
 
     private var runs: [String: Run] = [:]
     private var order: [String] = []
-    private let shell: String
-    private let environment: [String: String]
+    private var pendingSpawns = 0
+    private var terminateGeneration: UInt64 = 0
+    private let spawner: AgentPaneShellSpawner
     private let home: String
 
     public init(
@@ -118,13 +119,13 @@ public final class AgentPaneShell {
         home: String = NSHomeDirectory()
     ) {
         let candidate = shell ?? ""
-        self.shell = candidate.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: candidate) ? candidate : "/bin/zsh"
+        let resolvedShell = candidate.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: candidate) ? candidate : "/bin/zsh"
         var environment = Self.scrubbedEnvironment(environment)
         // Output is shown as text: no colors or cursor movement, and no pager waiting for keys.
         environment["TERM"] = "dumb"
         environment["PAGER"] = "cat"
         environment["GIT_PAGER"] = "cat"
-        self.environment = environment
+        self.spawner = AgentPaneShellSpawner(shell: resolvedShell, environment: environment)
         self.home = home
     }
 
@@ -136,25 +137,26 @@ public final class AgentPaneShell {
         }
     }
 
-    /// Starts `command` in `cwd` (the home folder when nil) and returns its id.
-    public func run(_ command: String, cwd: String?) throws(Failure) -> String {
-        guard runs.values.filter({ $0.exit == nil }).count < Self.maximumRunning else { throw .tooMany }
+    /// Starts `command` in `cwd` (the home folder when nil) off the main thread and returns its id.
+    public func run(_ command: String, cwd: String?) async throws(Failure) -> String {
+        guard runs.values.filter({ $0.exit == nil }).count + pendingSpawns < Self.maximumRunning else { throw .tooMany }
+        let generation = terminateGeneration
+        pendingSpawns += 1
+        defer { pendingSpawns -= 1 }
         let folder = cwd ?? home
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw .folderMissing
+        let (pid, readFD) = try await spawner.spawn(command, folder: folder)
+        if terminateGeneration != generation {
+            kill(-pid, SIGHUP)
+            kill(-pid, SIGCONT)
+            Darwin.close(readFD)
+            DispatchQueue.global(qos: .utility).async {
+                var status: Int32 = 0
+                var result: pid_t
+                // wakeup-allow: reaps a child spawned just as the pane closed.
+                repeat { result = waitpid(pid, &status, 0) } while result == -1 && errno == EINTR
+            }
+            throw .spawnFailed(ECANCELED)
         }
-        var pipe: [Int32] = [-1, -1]
-        guard Darwin.pipe(&pipe) == 0 else { throw .spawnFailed(errno) }
-        let pid: pid_t
-        do {
-            pid = try spawn(command, folder: folder, output: pipe[1])
-        } catch {
-            Darwin.close(pipe[0])
-            Darwin.close(pipe[1])
-            throw error
-        }
-        Darwin.close(pipe[1])
         let id = UUID().uuidString
         let run = Run(pid: pid)
         runs[id] = run
@@ -163,7 +165,7 @@ public final class AgentPaneShell {
         // The main actor drains this as events come; past the cap the oldest output goes first (the
         // run keeps only its last ``maximumBuffer`` bytes anyway), never the end and exit events.
         let (events, continuation) = AsyncStream<Event>.makeStream(bufferingPolicy: .bufferingNewest(Self.maximumEvents))
-        let reader = FileHandle(fileDescriptor: pipe[0], closeOnDealloc: true)
+        let reader = FileHandle(fileDescriptor: readFD, closeOnDealloc: true)
         reader.readabilityHandler = { handle in
             switch handle.readReady() {
             case .bytes(let data): continuation.yield(.output(data))
@@ -244,6 +246,7 @@ public final class AgentPaneShell {
     /// Ends every running command (the pane closed): hangup, as a closed terminal sends. A
     /// command on a chat's machine is stopped there (Ctrl-C, then SIGTERM and SIGKILL).
     public func terminateAll() {
+        terminateGeneration &+= 1
         for run in runs.values where run.exit == nil {
             kill(-run.pid, SIGHUP)
             kill(-run.pid, SIGCONT)
@@ -310,40 +313,6 @@ public final class AgentPaneShell {
         while order.count > Self.maximumKept, let index = order.firstIndex(where: { runs[$0]?.exit != nil }) {
             runs.removeValue(forKey: order.remove(at: index))?.wake()
         }
-    }
-
-    private func spawn(_ command: String, folder: String, output: Int32) throws(Failure) -> pid_t {
-        var actions: posix_spawn_file_actions_t?
-        var attributes: posix_spawnattr_t?
-        guard posix_spawn_file_actions_init(&actions) == 0 else { throw .spawnFailed(errno) }
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        guard posix_spawnattr_init(&attributes) == 0 else { throw .spawnFailed(errno) }
-        defer { posix_spawnattr_destroy(&attributes) }
-        let configured = "/dev/null".withCString { posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, $0, O_RDONLY, 0) } == 0
-            && posix_spawn_file_actions_adddup2(&actions, output, STDOUT_FILENO) == 0
-            && posix_spawn_file_actions_adddup2(&actions, output, STDERR_FILENO) == 0
-            && folder.withCString { posix_spawn_file_actions_addchdir_np(&actions, $0) } == 0
-            // Its own process group, so Stop reaches what the command started; every other
-            // descriptor of the app closes in the child.
-            && posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0
-            && posix_spawnattr_setpgroup(&attributes, 0) == 0
-        guard configured else { throw .spawnFailed(EINVAL) }
-        let arguments = [shell, "-l", "-c", command]
-        let variables = environment.map { "\($0.key)=\($0.value)" }
-        var pid: pid_t = 0
-        let status = Self.withCStrings(arguments) { argv in
-            Self.withCStrings(variables) { envp in
-                posix_spawn(&pid, shell, &actions, &attributes, argv, envp)
-            }
-        }
-        guard status == 0 else { throw .spawnFailed(status) }
-        return pid
-    }
-
-    private static func withCStrings<R>(_ strings: [String], _ body: ([UnsafeMutablePointer<CChar>?]) -> R) -> R {
-        let pointers = strings.map { strdup($0) } + [nil]
-        defer { for pointer in pointers { free(pointer) } }
-        return body(pointers)
     }
 
     /// A `waitpid` status: an exit code, or the signal that ended it.

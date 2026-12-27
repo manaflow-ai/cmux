@@ -540,6 +540,20 @@ impl Events {
         self.rests.len()
     }
 
+    /// The `kind` value of acpmux record `i` from its reconstructed prefix, if present.
+    pub fn kind(&self, i: usize) -> Option<&[u8]> {
+        let (ps, pe) = *self.prefix_spans.get(i)?;
+        if ps == pe {
+            return None;
+        }
+        let prefix = self.prefix_buf.get(ps as usize..pe as usize)?;
+        // Prefix ends with `,"kind":"<kind>",`
+        let rest = prefix.strip_suffix(b"\",")?;
+        let marker = b"\"kind\":\"";
+        let pos = rest.windows(marker.len()).rposition(|w| w == marker)?;
+        rest.get(pos + marker.len()..)
+    }
+
     /// The numbers of the blobs line `i` names, appended to `out`.
     /// A line past the chunk names none.
     pub fn blob_refs(&self, i: usize, out: &mut Vec<u64>) {

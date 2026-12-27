@@ -29,6 +29,7 @@ pub(crate) mod foreign_login;
 mod host_recovery;
 mod host_state;
 pub(crate) mod leader_exit;
+mod oauth_prompt;
 mod orphans;
 mod process_end;
 mod requests;
@@ -343,6 +344,7 @@ const LEADER_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 /// Bounded stderr drain after stdout closes, before failing pending requests.
 const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
+#[derive(Default)]
 struct Pending {
     /// Wire id of the latest ordinary prompt. Check membership in map
     /// under the same lock that receives its response: an idle OpenCode
@@ -354,6 +356,7 @@ struct Pending {
     /// Requests whose client cancelled them (`request_cancel.rs`): their answers, which may
     /// still come, are dropped on purpose and logged, never taken as orphans.
     cancelled: crate::request_cancel::Cancelled,
+    terminal_error: Option<RpcError>,
 }
 
 impl Pending {
@@ -998,12 +1001,7 @@ impl ChildAgent {
         }
 
         let (stdin_tx, stdin_rx) = mpsc::channel::<(String, Option<Fence>)>(256);
-        let pending = Arc::new(Mutex::new(Pending {
-            prompt: None,
-            map: HashMap::new(),
-            orphans: Default::default(),
-            cancelled: Default::default(),
-        }));
+        let pending = Arc::new(Mutex::new(Pending::default()));
         let agent = Arc::new(Self {
             name: name.to_owned(),
             child: Arc::new(Mutex::new(child)),
@@ -1299,14 +1297,17 @@ impl ChildAgent {
                                 vec![m]
                             }
                             Err(e) => {
-                                tracing::warn!(agent = %agent_for_exit.name, "bad line from agent: {e}: {line}");
-                                let _ = inbound
-                                    .send(Inbound::Stderr(
-                                        format!("[non-json stdout] {line}"),
-                                        None,
-                                        Some((agent_for_exit.generation, StderrPipe::Stdout)),
-                                    ))
-                                    .await;
+                                if oauth_prompt::handle_bad_line(
+                                    &agent_for_exit,
+                                    &pending,
+                                    &inbound,
+                                    &e,
+                                    &line,
+                                )
+                                .await
+                                {
+                                    break;
+                                }
                                 continue;
                             }
                         }
@@ -1390,11 +1391,7 @@ impl ChildAgent {
                     );
                     agent_for_exit.codex_to_hub(cx, closed.hub).await;
                 }
-                let mut p = pending.lock().await;
-                for (_, tx) in p.map.drain() {
-                    let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));
-                }
-                drop(p);
+                pending.lock().await.drain_closed();
                 let code = agent_for_exit.wait_exit().await;
                 drop(scratch);
                 if let Some(stop) = agent_for_exit.writer_stop.get() {
