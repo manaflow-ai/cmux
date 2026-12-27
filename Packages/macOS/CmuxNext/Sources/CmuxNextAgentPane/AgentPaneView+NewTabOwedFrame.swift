@@ -8,6 +8,8 @@ struct AgentPaneNewTabOwedFrame {
     /// Counts the contexts owed for, so the frame of an earlier one does not pay for a later one.
     var serial: UInt64 = 0
     var owed = false
+    /// Whether the active owed-frame wait is still waiting on the page's folder trust read.
+    var awaitsTrust = false
     /// How long a page that never answers keeps its debt. Shorter than the bound of the move that waits for it
     /// (``AgentPaneView/placeMovedChromiumPage(requiringFrame:moved:)``), so the debt ends first and the move
     /// shows the page.
@@ -28,8 +30,9 @@ struct AgentPaneNewTabOwedFrame {
     /// when `keepsRememberedFrame` is true, keeps `redraw`'s remembered cover picture.
     @MainActor
     static func owe(on view: AgentPaneView, folderChanged: Bool, keepsRememberedFrame: Bool) {
+        let needsTrust = folderChanged || (view.model.newTabOwedFrame.owed && view.model.newTabOwedFrame.awaitsTrust)
         let serial = view.model.newTabOwedFrame.serial &+ 1
-        (view.model.newTabOwedFrame.serial, view.model.newTabOwedFrame.owed) = (serial, true)
+        (view.model.newTabOwedFrame.serial, view.model.newTabOwedFrame.owed, view.model.newTabOwedFrame.awaitsTrust) = (serial, true, needsTrust)
         if !keepsRememberedFrame { view.redraw.forgetRememberedFrame() }
         let began = ContinuousClock.now
         let limit = DemandTimer(owner: "newTab.owedFrame.limit")
@@ -37,7 +40,7 @@ struct AgentPaneNewTabOwedFrame {
             withExtendedLifetime(limit) {}
             view?.payNewTabFrame(serial, by: "limit", since: began)
         }
-        guard folderChanged else {
+        guard needsTrust else {
             view.redraw.afterNextFrame { [weak view] in
                 limit.cancel()
                 view?.payNewTabFrame(serial, by: "frame", since: began)
@@ -54,7 +57,10 @@ struct AgentPaneNewTabOwedFrame {
             }
         }
         view.redraw.afterNextFrame(next)
-        view.afterTrustRead(next)
+        view.afterTrustRead { [weak view] in
+            if view?.model.newTabOwedFrame.serial == serial { view?.model.newTabOwedFrame.awaitsTrust = false }
+            next()
+        }
     }
 
     /// Keeps `view`'s page clear until its next presentation frame (or owed screen frame + presentation frame),
@@ -134,7 +140,7 @@ extension AgentPaneView {
     /// (``owedFrameDrew()``). Nothing for a context another one followed, or one paid already.
     fileprivate func payNewTabFrame(_ serial: UInt64, by how: String, since began: ContinuousClock.Instant) {
         guard model.newTabOwedFrame.serial == serial, model.newTabOwedFrame.owed else { return }
-        model.newTabOwedFrame.owed = false
+        (model.newTabOwedFrame.owed, model.newTabOwedFrame.awaitsTrust) = (false, false)
         PagePictureJournal.note("new-tab owed-frame end by=\(how) ms=\(Int(AgentPaneSpareOpening.milliseconds(since: began)))")
         model.newTabOwedFrame.takePaid()?()
         owedFrameDrew()

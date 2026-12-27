@@ -308,6 +308,38 @@ struct NewTabOwedFrameTests {
         }
     }
 
+    /// A spare prepared for folder B whose trust read has not finished yet must keep waiting on trust read
+    /// if Cmd-D adopts folder B with `startAs` before the read completes.
+    @Test func aSplitStartAsPreservesAnUnfinishedTrustReadWait() async throws {
+        let (view, _, frames) = try await makePage()
+        var pendingTrust: [() -> Void] = []
+        view.model.newTabOwedFrame.trustRead = { pendingTrust.append($0) }
+
+        #expect(view.prepareNewTab(Self.there))
+        try #require(view.owesNewTabFrame && pendingTrust.count == 1 && frames.asked.count == 1)
+
+        var split = Self.there
+        split.inputToken = "cmd-d-pending-trust"
+        split.startAs = AgentChatStartPick(harness: "codex", model: "gpt-5.4", place: .local)
+        view.adoptNewTab(split)
+        try #require(view.owesNewTabFrame && pendingTrust.count == 2 && frames.asked.count == 2)
+
+        // First frames for both contexts arrive while trust read is still pending: debt must stay owed.
+        frames.draw()
+        frames.draw()
+        #expect(view.owesNewTabFrame, "same-folder Cmd-D must not drop an unfinished folder trust read")
+        #expect(frames.asked.isEmpty)
+
+        // Stale trust callback from prepareNewTab does not pay for the newer serial; current trust read asks final frame.
+        pendingTrust.removeFirst()()
+        frames.draw() // stale serial's second frame
+        #expect(view.owesNewTabFrame)
+        pendingTrust.removeFirst()()
+        #expect(frames.asked.count == 1)
+        frames.draw()
+        #expect(!view.owesNewTabFrame)
+    }
+
     // MARK: A move into a pane
 
     /// Which painted pages go into a pane by the move's cover and wait: a parked one, and one that owes its frame and
