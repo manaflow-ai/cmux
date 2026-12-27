@@ -103,3 +103,48 @@ fn sealed_historical_reply_survives_tail_growth_and_refreshes_last_seq() {
     assert_eq!(replies.get("c", &ask, 250, 8), None);
     assert_eq!(replies.len(), 0);
 }
+
+#[test]
+fn non_spoken_permission_auto_and_decisions_are_keepable_while_spoken_stays_live() {
+    let regular_auto = record(
+        "permission_auto",
+        json!({
+            "fullAccess": "full-access",
+            "optionId": "allow",
+            "request": {"toolCall": {"title": "run_command", "rawInput": {"CommandLine": "ls"}}}
+        }),
+    );
+    assert!(keepable(&[regular_auto]));
+    assert!(keepable(&[record("permission_decision", json!({"optionId": "allow"}))]));
+    assert!(keepable(&[record("permission_chat_allowance", json!({}))]));
+
+    let spoken_auto = record(
+        "permission_auto",
+        json!({
+            "fullAccess": "full-access",
+            "request": {"toolCall": {"title": "mcp__optchat__tell", "rawInput": {"id": "a1", "message": "hi"}}}
+        }),
+    );
+    assert!(!keepable(&[spoken_auto]));
+    assert!(!keepable(&[record("permission_reissued", json!({"request": {}}))]));
+}
+
+#[test]
+fn serialized_cache_hit_shares_arc_and_splices_sealed_last_seq() {
+    let replies = PageReplies::default();
+    let ask = key(&json!({"sessionId": "c", "beforeSeq": 50, "limit": 400}));
+    let json_text = Arc::new(r#"{"lastSeq":100,"events":[1,2],"pageThrough":49}"#.to_owned());
+    replies.put_serialized(
+        "c",
+        ask.clone(),
+        100,
+        7,
+        true,
+        CachedPage { json: Arc::clone(&json_text), lane_turns: Arc::from([]) },
+    );
+    let exact = replies.get_serialized("c", &ask, 100, 7).expect("exact hit");
+    assert!(Arc::ptr_eq(&exact.json, &json_text), "exact hit must reuse Arc<String> zero-copy");
+
+    let grown = replies.get_serialized("c", &ask, 987_654, 7).expect("sealed hit");
+    assert_eq!(*grown.json, r#"{"lastSeq":987654,"events":[1,2],"pageThrough":49}"#);
+}

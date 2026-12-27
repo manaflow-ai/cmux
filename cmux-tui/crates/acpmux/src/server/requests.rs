@@ -3552,7 +3552,7 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
-            events::dispatch(hub, m, &params, conn.caller()).await
+            events::dispatch_conn(hub, conn, m, &params).await
         }
         // A read, for whoever may read the log, as `_acpmux/attachment`.
         method::MUX_TURN_SHOTS => {
