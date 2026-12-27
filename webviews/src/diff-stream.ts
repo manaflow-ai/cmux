@@ -946,16 +946,16 @@ function yieldToNextFrame(): Promise<void> {
     let resolved = false;
     let timeout = 0;
     const done = () => {
-      if (resolved) {
-        return;
-      }
+      if (resolved) return;
       resolved = true;
-      if (timeout !== 0) {
-        window.clearTimeout(timeout);
-      }
+      if (timeout !== 0) window.clearTimeout(timeout);
       resolve();
     };
-    if (document.visibilityState === "visible" && document.hasFocus()) {
+    if (
+      !document.documentElement?.hasAttribute("data-cmux-page-hidden") &&
+      document.visibilityState === "visible" &&
+      document.hasFocus()
+    ) {
       timeout = window.setTimeout(done, 50);
       window.requestAnimationFrame(done);
     } else if (typeof MessageChannel !== "undefined") {

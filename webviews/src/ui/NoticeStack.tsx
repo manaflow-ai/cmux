@@ -19,6 +19,7 @@
 // not held; cleared on every change, on hold, and on unmount. A toast with `duration: 0` never
 // times out and arms nothing. With no toasts there is no timer and no listener but visibilitychange.
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { createPortal } from "react-dom";
 import { Notice, type NoticeAction, type NoticeKind, type NoticeProps } from "./Notice";
 import { Slot } from "../slots/Slot";
@@ -223,11 +224,8 @@ const systemTimer: ArmTimer = (fire, ms) => {
   return () => clearTimeout(timer);
 };
 
-const subscribeVisibility = (listener: () => void) => {
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
-};
-const pageVisible = () => document.visibilityState !== "hidden";
+const subscribeVisibility = (listener: () => void) => onPageVisibilityChange(listener);
+const pageVisible = () => !isPageHidden();
 const visibleOnServer = () => true;
 
 function usePageVisible(): boolean {

@@ -6,6 +6,7 @@
 import { useToolRowCount } from "./toolRowCount";
 import { useFindReveal } from "./chatFind";
 import { memo, type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
 import { Icon } from "../icons/Icon";
@@ -251,13 +252,12 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
   useLayoutEffect(() => {
     const node = labelRef.current;
     if (hasDetails || open || !node) return;
-    const measure = () => setClipped(node.clientWidth > 0 && node.scrollWidth > node.clientWidth);
-    measure();
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return;
-    const observer = new Observer(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    const readClipped = () => node.clientWidth > 0 && node.scrollWidth > node.clientWidth;
+    setClipped(readClipped());
+    return observeElementResize(node, () => {
+      const next = readClipped();
+      return () => setClipped(next);
+    });
   }, [hasDetails, open, label, expandable]);
   const Row = expandable ? "button" : "div";
   // An object of arguments opens as one labeled field each (ToolDetail.tsx); any other shape, and a

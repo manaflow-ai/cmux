@@ -200,7 +200,7 @@ nonisolated public struct WebUpdateKeys: Sendable {
     }
 
     static func id(of raw: Data) -> String {
-        SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined().prefix(16).description
+        HexEncoding.lowercase(SHA256.hash(data: raw).prefix(8))
     }
 
     /// The keys this build trusts.

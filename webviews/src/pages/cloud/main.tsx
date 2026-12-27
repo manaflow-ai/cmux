@@ -21,6 +21,9 @@ import { CloudStore, parseView } from "./store";
 import "../../ui/popupSurface.css";
 import "./styles.css";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { appPopupHost } from "../shared/pagePopupHost";
 
 export function mountCloudPage(root: HTMLElement, client: PageClient | null = defaultClient()): CloudStore {
@@ -38,9 +41,11 @@ export function mountCloudPage(root: HTMLElement, client: PageClient | null = de
   });
   // A failed payment may be fixed in the browser meanwhile: the billing state is read again each
   // time the page is shown or the app becomes active, never on a timer.
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void store.refreshBilling();
-  });
+  const wake = () => {
+    if (!isPageHidden(document)) void store.refreshBilling();
+  };
+  document.addEventListener("visibilitychange", wake);
+  observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], wake);
   window.addEventListener("focus", () => void store.refreshBilling());
   // The page has no find or search field yet; it answers page commands as not handled so the
   // dispatcher can fall back. It never reads Cmd or Ctrl chords itself.
