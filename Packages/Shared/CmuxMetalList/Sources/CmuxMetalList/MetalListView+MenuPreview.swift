@@ -48,7 +48,9 @@ extension MetalListView {
             rowImageCache = (id, [:])
             rowImagesDrawing = []
         }
+        let probeStart = CACurrentMediaTime()
         guard let image = surface.renderRows(id, displays: [display], why: "rows waited")?.first else { return nil }
+        ListTimelineProbe.log?("ROWIMAGE-SYNC ms=\(((CACurrentMediaTime() - probeStart) * 1000).rounded()) t=\(probeStart)")
         rowImageCache?.images[display.key] = image
         return image
     }
@@ -77,7 +79,9 @@ extension MetalListView {
             // Mid-motion each frame draws anew (the dismissal's flight, after the menu). A still row (a press let go)
             // takes its kept image, or shows it once drawn (`rowImagesDrawn`): the menu's preview while the finger is
             // down never waits for the GPU.
+            let probeStart = CACurrentMediaTime()
             if moving, let image = surface.renderRow(view.rowID, display: display) {
+                ListTimelineProbe.log?("PREVIEW-RENDER ms=\(((CACurrentMediaTime() - probeStart) * 1000).rounded()) t=\(probeStart) moving=\(!row.overrides.isEmpty) fading=\(!row.fadingOut.isEmpty)")
                 fill(view, image: image, row: row)
             } else if let image = cachedRowImage(view.rowID, display.key) {
                 fill(view, image: image, row: row)

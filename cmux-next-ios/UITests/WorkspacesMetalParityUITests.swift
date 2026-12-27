@@ -292,7 +292,7 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     /// steps on each list, for the video.
     @MainActor func testScenes() {
         for list in Self.lists {
-            let app = launch(list)
+            let app = launch(list, env: ["CMUX_PROBE_TIMELINE": "1"])
             defer { app.terminate() }
             let web = row(app, "ws-web")
             XCTAssertTrue(web.waitForExistence(timeout: 30), "\(list): rows\n\(app.debugDescription)")
