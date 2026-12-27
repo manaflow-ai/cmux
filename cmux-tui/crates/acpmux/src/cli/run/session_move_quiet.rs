@@ -92,14 +92,21 @@ const LISTED: [&str; 4] =
 /// origin. That needs the person's settings (credentials, Git LFS): all but those that can name a
 /// program in the checkout, and its hooks.
 pub(super) fn from_origin(script: &str) -> String {
-    let listed = Command::new("git")
-        .args(LISTED)
-        // No repository's settings.
-        .current_dir("/")
-        .output()
-        .map(|out| out.stdout)
-        .unwrap_or_default();
-    guarded(script, &listed)
+    match listing(&mut Command::new("git")) {
+        Some(listed) => guarded(script, &listed),
+        None => UNLISTED.to_owned(),
+    }
+}
+
+/// In place of a checkout, when nobody knows what of the person's settings must be off.
+const UNLISTED: &str = "echo \"git did not list your settings here, so no checkout was made. \
+     To see why, run: git config --list\" >&2; exit 7";
+
+/// What `git` answers for [`LISTED`]; `None` when it did not answer.
+fn listing(git: &mut Command) -> Option<Vec<u8>> {
+    // No repository's settings.
+    let out = git.args(LISTED).current_dir("/").output();
+    Some(out.map(|out| out.stdout).unwrap_or_default())
 }
 
 /// [`from_origin`] for the person's filters and hooks `listed`.

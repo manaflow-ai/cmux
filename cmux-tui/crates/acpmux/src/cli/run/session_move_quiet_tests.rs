@@ -118,6 +118,30 @@ fn a_checkout_for_a_hub_move_starts_no_hook_that_settings_name() {
     }
 }
 
+/// Only git's own "there is none" (exit 1) says that no setting names a program. A list that git
+/// did not end makes no checkout.
+#[test]
+fn a_list_of_settings_that_git_did_not_end_is_no_list() {
+    let base = tempfile::tempdir().unwrap();
+    let ask = |does: &str| {
+        let git = base.path().join("git");
+        std::fs::write(&git, does).unwrap();
+        // Read by the shell, so no other thread's child can hold a program that is still written.
+        listing(StdCommand::new("/bin/sh").arg(&git))
+    };
+    assert_eq!(ask("printf 'filter.x.clean\\nsh x\\0'"), Some(b"filter.x.clean\nsh x\0".to_vec()));
+    assert_eq!(ask("exit 1"), Some(Vec::new()));
+    for does in
+        ["kill -9 $$", "printf 'filter.x.clean\\n'; kill -9 $$", "exit 128", "echo x; exit 1"]
+    {
+        assert_eq!(ask(does), None, "{does}");
+    }
+    assert_eq!(listing(&mut StdCommand::new(base.path().join("no-git"))), None);
+    let out = StdCommand::new("/bin/sh").args(["-c", UNLISTED]).output().unwrap();
+    assert_eq!(out.status.code(), Some(7));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no checkout was made"));
+}
+
 #[test]
 fn a_filter_named_by_a_path_in_the_checkout_is_off() {
     for on in [
