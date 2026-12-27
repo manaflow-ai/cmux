@@ -1,5 +1,6 @@
 public import CmuxNextSettings
 import CmuxNextCompat
+import CmuxNextWakeups
 
 extension JoinConsentModel {
     /// Follows the Labs switch (a change drops what was read at once and reads again; turning it on stops
@@ -16,10 +17,7 @@ extension JoinConsentModel {
             // task-owner: the folder's watch; cancelled with `following`
             let watch = Task { [weak self] in
                 guard let folder = MachineConsentChanges.folder else { return }
-                for await _ in await MachineConsentChanges(folder: folder).events() {
-                    guard let self, !Task.isCancelled else { return }
-                    await refresh()
-                }
+                await Self.followAsks({ [weak self] in self }, MachineConsentChanges(folder: folder).events())
             }
             var reading: Task<Void, Never>?
             defer {
@@ -39,6 +37,20 @@ extension JoinConsentModel {
             }
         }
     }
+
+    /// How often a failed join status is read again for an ask that waits for it.
+    static let statusRetries = 4
+    /// Reads after each change in acpmux's folder.
+    static func followAsks(_ model: @MainActor () -> JoinConsentModel?, _ changes: AsyncStream<Void>, spacing: Duration = .seconds(5),
+                           retry: Backoff = Backoff(initial: .seconds(1), maximum: .seconds(8))) async {
+        for await _ in changes {
+            guard let model = model(), !Task.isCancelled else { return }
+            await model.refresh()
+        }
+    }
+
+    /// The app's account changed.
+    func accountSwitched() async { await refresh() }
 
     /// SECURITY: every settings load (the Labs switch moves only through one) invalidates the grant gate as
     /// it happens, in the load itself (``SettingsController/onEveryLoad(_:)``, on the main actor, before the

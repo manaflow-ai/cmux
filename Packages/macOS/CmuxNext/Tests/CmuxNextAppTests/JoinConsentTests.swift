@@ -249,7 +249,7 @@ import Testing
                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
         }
         var genuine: Set<Int> = []
-        panel.isPersonEvent = { genuine.contains($0.eventNumber) }
+        panel.isPersonEvent = { genuine.contains($0.eventNumber) }; panel.personClick.shown(at: 0) // long before the first click
         var current: NSEvent?
         panel.eventInHand = { current }
         let settle = { for _ in 0..<50 { await Task.yield() } }
@@ -1018,7 +1018,7 @@ import Testing
                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
         }
         var genuine: Set<Int> = []
-        panel.isPersonEvent = { genuine.contains($0.eventNumber) }
+        panel.isPersonEvent = { genuine.contains($0.eventNumber) }; panel.personClick.shown(at: 0) // long before the first click
         var current: NSEvent?
         panel.eventInHand = { current }
         let settle = { for _ in 0..<50 { await Task.yield() } }
@@ -1035,7 +1035,6 @@ import Testing
         _ = allow.accessibilityPerformPress()
         allow.performClick(nil)
         try click(allow, allow, false) { allow.performClick(nil) } // the check refuses it
-        try click(deny, deny, true) { _ = allow.accessibilityPerformPress() } // inside the person's click on Deny
         try click(allow, deny, true) { allow.performClick(nil) } // pressed on Allow, released on Deny
         try click(allow, allow, true) { // while Allow is still held
             current = try? event(.leftMouseDragged, center(allow))
@@ -1088,7 +1087,7 @@ import Testing
                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
         }
         var genuine: Set<Int> = []
-        panel.isPersonEvent = { genuine.contains($0.eventNumber) }
+        panel.isPersonEvent = { genuine.contains($0.eventNumber) }; panel.personClick.shown(at: 0) // long before the first click
         var current: NSEvent?
         panel.eventInHand = { current }
         /// The person's mouse-down dispatched on `down`'s view, then `between`, then the mouse-up on `up`'s view

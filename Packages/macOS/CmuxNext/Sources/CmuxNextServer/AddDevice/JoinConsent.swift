@@ -103,10 +103,13 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
     public var signedInMachinesAskOpen: Bool
     /// When acpmux recorded the last refusal, a `signedInMachines` one (its milliseconds); nil otherwise.
     public var lastRefusalAt: Double?
+    /// The account this Mac is joined as now (acpmux's `account`), which a `signedInMachines` answer is for; nil when
+    /// it is joined to none, or from an acpmux that does not say.
+    public var account: String?
 
     public init(screen: Bool = false, control: Bool = false, lastRefusal: JoinConsentSurface? = nil, consentRequired: Bool? = nil,
                 signedInMachines: Bool = false, lastRefusalFrom: String? = nil, signedInMachinesAskOpen: Bool = false,
-                lastRefusalAt: Double? = nil) {
+                lastRefusalAt: Double? = nil, account: String? = nil) {
         self.screen = screen
         self.control = control
         self.lastRefusal = lastRefusal
@@ -115,6 +118,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         self.lastRefusalFrom = lastRefusalFrom
         self.signedInMachinesAskOpen = signedInMachinesAskOpen
         self.lastRefusalAt = lastRefusalAt
+        self.account = account
     }
 
     /// The record in a result; nil without a `consent` object. Only the word `granted` is on.
@@ -130,7 +134,8 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         return JoinConsentRecord(screen: consent["screen"] as? String == "granted", control: consent["control"] as? String == "granted",
                                  lastRefusal: surface, consentRequired: result["consentRequired"] as? Bool,
                                  signedInMachines: consent["signedInMachines"] as? String == "granted", lastRefusalFrom: from,
-                                 signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil)
+                                 signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil,
+                                 account: result["account"] as? String)
     }
 
     /// The person answered another Mac's ask (each cmux on this Mac shows it, and acpmux keeps the one answer).
