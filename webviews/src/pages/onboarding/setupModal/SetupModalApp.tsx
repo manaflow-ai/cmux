@@ -284,7 +284,7 @@ export function SetupModalApp({
   // Classic reads the user's settings only after the welcome screen.
   const [opened, setOpened] = useState(initial.upgradingClassic ? null : initial.makeItYours);
   const [edits, setEdits] = useState<PendingEdit[]>([]);
-  const [optimisticStep, setOptimisticStep] = useState<SetupModalStepId | null>(null);
+  const [optimisticStep, setOptimisticStep] = useState<{ id: SetupModalStepId } | null>(null);
 
   useEffect(() => {
     if (!onReady) return;
@@ -373,7 +373,7 @@ export function SetupModalApp({
     });
   };
 
-  const activeStepId = optimisticStep ?? state.step;
+  const activeStepId = optimisticStep?.id ?? state.step;
   const activeStepIdx = Math.max(
     0,
     SETUP_STEPS.findIndex((s) => s.id === activeStepId),
@@ -396,8 +396,13 @@ export function SetupModalApp({
 
   const handleSelectStep = (id: SetupModalStepId) => {
     if (id === activeStepId) return;
-    setOptimisticStep(id);
-    call("cmux.onboarding.setup.selectStep", { step: id });
+    const request = { id };
+    setOptimisticStep(request);
+    void client.call("cmux.onboarding.setup.selectStep", { step: id }).catch(() => {
+      // Return to the host's step only if this exact click is still pending.
+      // A newer click can target the same step, and a host update can supersede both.
+      setOptimisticStep((pending) => (pending === request ? null : pending));
+    });
   };
 
   useEffect(() => {
@@ -498,9 +503,6 @@ export function SetupModalApp({
                   className="sm-rail-item"
                   data-active={isActive}
                   aria-current={isActive ? "step" : undefined}
-                  onMouseDown={(e) => {
-                    if (e.button === 0) handleSelectStep(meta.id);
-                  }}
                   onClick={() => handleSelectStep(meta.id)}
                 >
                   <span className="sm-rail-badge" data-active={isActive}>

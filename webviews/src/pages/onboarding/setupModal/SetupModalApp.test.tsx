@@ -396,6 +396,63 @@ test("without a compatible Safari helper the row cannot ask for app access", asy
   }
 });
 
+test("a refused setup step keeps the Terminal choice and lets the same step be tried again", async () => {
+  const { host, client, click, calls, emit, close } = await mount();
+  const customize = ".sm-rail-item:nth-child(2)";
+  const step = () => host.querySelector(".sm-main")?.getAttribute("data-step");
+  try {
+    await click(".sm-wf-card");
+    const setup = fixture(false);
+    await emit({ ...setup, makeItYours: { ...setup.makeItYours, workStyle: "terminal" } });
+
+    const call = client.call;
+    client.call = async (op, params) => {
+      calls.push([op, params]);
+      throw new Error("setup unavailable");
+    };
+    // A fast refusal between mouse down and click must not send the request twice.
+    await act(async () => {
+      host.querySelector(customize)!.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+    });
+    await click(customize);
+    expect(step()).toBe("workStyle");
+    expect(host.querySelector('.sm-wf-card[aria-pressed="true"]')?.textContent).toContain("Terminal");
+    expect(calls).toEqual([
+      ["cmux.onboarding.makeItYours.workStyle", { value: "terminal" }],
+      ["cmux.onboarding.setup.selectStep", { step: "makeItYours" }],
+    ]);
+
+    client.call = call;
+    await click(customize);
+    expect(step()).toBe("makeItYours");
+    await emit({ ...setup, step: "makeItYours" });
+    await click(".sm-skip-all");
+    expect(calls.slice(2)).toEqual([
+      ["cmux.onboarding.setup.selectStep", { step: "makeItYours" }],
+      ["cmux.onboarding.setup.skipAll", {}],
+    ]);
+  } finally {
+    await close();
+  }
+});
+
+test("a late refusal cannot undo a newer visit to the same setup step", async () => {
+  const { host, client, click, close } = await mount();
+  const first = Promise.withResolvers<never>();
+  try {
+    const call = client.call;
+    client.call = () => first.promise;
+    await click(".sm-rail-item:nth-child(2)");
+    client.call = call;
+    await click(".sm-rail-item:nth-child(5)");
+    await click(".sm-rail-item:nth-child(2)");
+    await act(async () => first.reject(new Error("old step unavailable")));
+    expect(host.querySelector(".sm-main")?.getAttribute("data-step")).toBe("makeItYours");
+  } finally {
+    await close();
+  }
+});
+
 test("the footer follows the visible step while the host is still on browser import", async () => {
   const { host, click, close } = await mount(false, "importData");
   const label = () => host.querySelector(".sm-primary-cta > span")?.textContent;
