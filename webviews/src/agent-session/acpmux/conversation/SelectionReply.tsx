@@ -88,7 +88,9 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
   const enabled = current === "chip" || current === "icon";
   const [target, setTarget] = useState<SelectionReplyTarget>();
   const shown = useRef(false);
-  shown.current = target !== undefined;
+  useLayoutEffect(() => {
+    shown.current = target !== undefined;
+  });
   const chip = useRef<HTMLButtonElement>(null);
   // Undefined while the chip is measured; null where no spot takes it (it hides).
   const [placed, setPlaced] = useState<SelectionReplyPlace | null>();
