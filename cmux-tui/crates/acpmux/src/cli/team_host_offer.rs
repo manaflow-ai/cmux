@@ -7,15 +7,22 @@
 //! The platform takes an offer only with a proof that this machine owns the key it joined with.
 //! The proof is one Noise K message with an empty payload ([`NOISE`]), from the node key to a key
 //! the platform makes for this offer alone. That keeps the node key what `hub_carrier.rs` ("The
-//! node key in several protocols") allows it to be: a Noise static key under BLAKE2s, and nothing
+//! node key in two protocols") allows it to be: a Noise static key under BLAKE2s, and nothing
 //! else.
 //!
 //! The message's prologue names this machine and its team. Both come from this machine's own
 //! join record, never from the platform's answer: whoever joined another machine under this
 //! machine's public key, and passes their challenge on to it, gets a proof that names this one.
-use super::*;
+use super::command_host::PeerCmd;
+use crate::host_fingerprint;
+use crate::hub_origin::{http_client, origin};
+use crate::machine_record::{MachineCredential, copied_here, load_at, state_dir};
+use anyhow::{Context, Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use snow::Builder;
 use std::path::Path;
 
 pub(crate) const NOISE: &str = "Noise_K_25519_ChaChaPoly_BLAKE2s";
@@ -36,15 +43,15 @@ fn builder<'a>(
     prologue: &'a str,
     private: &'a [u8; 32],
     server: &'a [u8; 32],
-) -> Result<snow::Builder<'a>> {
-    Ok(snow::Builder::new(NOISE.parse()?)
+) -> Result<Builder<'a>> {
+    Ok(Builder::new(NOISE.parse()?)
         .prologue(prologue.as_bytes())?
         .local_private_key(private)?
         .remote_public_key(server)?)
 }
 
 /// The handshake's one message, with no payload: an ephemeral key and a tag.
-fn message(builder: snow::Builder<'_>) -> Result<String> {
+fn message(builder: Builder<'_>) -> Result<String> {
     let mut message = [0_u8; 48];
     let written = builder.build_initiator()?.write_message(&[], &mut message)?;
     anyhow::ensure!(written == message.len(), "the proof has another length");
@@ -148,8 +155,22 @@ async fn ask(record: &MachineCredential, method: reqwest::Method, body: &Value) 
     })
 }
 
+/// Whether [`run`] runs `cmd`: the two commands that end or offer a joined machine's place.
+pub(crate) fn runs(cmd: &PeerCmd) -> bool {
+    matches!(cmd, PeerCmd::Leave { .. } | PeerCmd::OfferTeamHost { .. })
+}
+
+/// Runs a command [`runs`] takes; no daemon is asked.
+pub(crate) async fn run(cmd: PeerCmd, json_out: bool) -> Result<()> {
+    match cmd {
+        PeerCmd::Leave { local_only } => crate::cloud_join::leave(local_only, json_out).await,
+        PeerCmd::OfferTeamHost { withdraw } => offer_team_host(withdraw, json_out).await,
+        _ => Err(anyhow!("this host command runs elsewhere")),
+    }
+}
+
 /// `acpmux machine offer-team-host [--withdraw]`.
-pub async fn offer_team_host(withdraw: bool, json_out: bool) -> Result<()> {
+async fn offer_team_host(withdraw: bool, json_out: bool) -> Result<()> {
     let answer = offer_at(&state_dir(), host_fingerprint::current().as_deref(), withdraw).await?;
     if json_out {
         crate::output::print_json(&serde_json::to_value(&answer)?);
@@ -169,5 +190,5 @@ pub async fn offer_team_host(withdraw: bool, json_out: bool) -> Result<()> {
 }
 
 #[cfg(all(test, acpmux_tests_cli, unix))]
-#[path = "team_host_tests.rs"]
+#[path = "team_host_offer_tests.rs"]
 mod tests;

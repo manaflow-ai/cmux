@@ -17,12 +17,8 @@ mod recovery;
 mod self_capabilities;
 #[path = "cloud_join/sent_credential.rs"]
 mod sent_credential;
-#[path = "cloud_join/team_host.rs"]
-mod team_host;
 #[path = "cloud_join/to_revoke.rs"]
 mod to_revoke;
-
-pub use team_host::offer_team_host;
 
 pub(crate) use enroll::{
     EnrollOutcome, EnrollRequest, JOINED_BY_SIGN_IN, LeaveOutcome, enroll_self,
@@ -166,7 +162,7 @@ fn save(record: &MachineCredential) -> Result<()> {
     save_at(&state_dir(), record)
 }
 
-fn save_at(home: &std::path::Path, record: &MachineCredential) -> Result<()> {
+pub(crate) fn save_at(home: &std::path::Path, record: &MachineCredential) -> Result<()> {
     crate::config::private_state_dir(home)?;
     recovery::write_durable(&home.join(CREDENTIAL_FILE), &serde_json::to_vec_pretty(record)?, true)
 }
