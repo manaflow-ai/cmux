@@ -1,8 +1,10 @@
 import AppKit
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 @testable import CmuxNextDaemonService
 import CmuxNextHome
+import CmuxNextPages
 import CmuxNextResources
 import CmuxNextServer
 import CmuxNextTabs
@@ -108,6 +110,52 @@ struct OpenedMacReconnectTests {
         #expect(world.wire.count("agent-session-attach") == 0)
     }
 
+    /// Its cmux restarted there and gave its numbers anew: the number that the page knows is now another chat's.
+    @Test(arguments: ["registry:11111111-2222-3333-4444-555555555555", "install:5e0f"]) func aChatAttachesByItsNumberInTheNewTree(host: String) async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        world.wire.status = "ready"
+        let tab = try #require(world.fill([OpenedMacShowTests.chat(0, host: host, number: 1), OpenedMacShowTests.chat(1, host: host, number: 2)]).first)
+        let chat = OpenedMacShowTests.session, page = try await world.route(of: tab)
+        world.wire.numbers = [1: OpenedMacShowTests.sessions[1], 2: chat]
+        try world.reconnect(restarted: "boot-2")
+        _ = try? await world.connect(page, session: chat)
+        #expect(world.wire.attached.isEmpty, "attached under the tree from before the restart")
+        let now = try #require(world.fill([OpenedMacShowTests.chat(0, host: host, number: 2), OpenedMacShowTests.chat(1, host: host, number: 1)], generation: "boot-2").first)
+        _ = try await world.connect(page, session: chat)
+        _ = try await world.showChat(now)
+        #expect(world.wire.attached == [chat, chat])
+    }
+
+    @Test func aChatThatTheNewTreeDoesNotHaveIsRefused() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        world.wire.status = "ready"
+        let page = try await world.route(of: try world.fill(OpenedMacShowTests.chat(0, host: "install:5e0f", number: 1)))
+        try world.reconnect(restarted: "boot-2")
+        world.fill([OpenedMacShowTests.chat(1, host: "install:5e0f", number: 1)], generation: "boot-2")
+        _ = try? await world.connect(page, session: OpenedMacShowTests.session)
+        #expect(world.wire.attached.isEmpty)
+    }
+
+    /// The page's connection is its own: it can reach the new run of that cmux before this app has the new tree.
+    @Test func nothingAttachesToARunThatTheTreeIsNotOf() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        world.wire.status = "ready"
+        let tab = try world.fill(OpenedMacShowTests.chat())
+        world.wire.generation = "boot-2"
+        _ = try? await world.showChat(tab)
+        #expect(world.wire.attached.isEmpty)
+    }
+
+    /// The same for a terminal: an older cmux starts the shell, one with `attach-no-start-v1` does not.
+    @Test(arguments: [true, false]) func aTerminalIsNotAttachedToARunThatTheTreeIsNotOf(older: Bool) async throws {
+        let world = try await World(opened: true, capabilities: older ? [] : ["attach-no-start-v1"]); defer { world.close() }
+        world.wire.generation = "boot-2"
+        let entry = world.services.cache.terminal(for: try world.fill(Self.shell(parked: false)), daemon: world.machine)
+        if !older { try await World.until { world.wire.count("attach-surface") > 0 } }
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect((world.wire.count("attach-surface") == 0) == older, "now \(entry.io.attachPhase)")
+    }
+
     /// Three chats of one Mac come back together: its state is read once, not once for each.
     @Test func theChatsOfAMacShareOneReadOfItsState() async throws {
         let world = try await World(opened: true); defer { world.close() }
@@ -118,7 +166,7 @@ struct OpenedMacReconnectTests {
         async let third = world.showChat(tabs[2])
         _ = try await (first, second, third)
         #expect(world.wire.count("agent-session-attach") == 3)
-        #expect(world.wire.count("mobile-chat-sessions") == 3, "one list for each of the three states")
+        #expect(world.wire.count("mobile-chat-sessions") == 6, "one list for each of the three states, and one for each chat right before its attach")
         #expect(world.wire.count("chat.list") == 1 && world.wire.count("git.status") == 1)
     }
 
@@ -133,7 +181,16 @@ struct OpenedMacReconnectTests {
         gate.report(.asleep)
         #expect(tabs.views[key] === page, "the page went with the text")
         #expect(tabs.view(for: tab.id, machine: key.machine) == nil, "the page shows over the button")
+        let pushed = AsyncStream.makeStream(of: Bool.self)
+        let events = try #require(page.pageEvents, "the page has no events")
+        let hears = try await events.subscribe(AgentPageProvider.hostEvents, filter: .null, context: PageCallContext(page: PageDescriptor.agent.id)) { pushed.continuation.yield($0 == AgentPageEvent.command("askAgain").data) }
+        defer { hears.cancel() }
         try #require(tabs.notices[key] as? MachineWaitsView).press()
         #expect(tabs.notices[key] == nil && tabs.view(for: tab.id, machine: key.machine) === page)
+        // The page asks again now, not when its own wait ends (up to 30 s).
+        Task { try? await Task.sleep(for: .seconds(10)); pushed.continuation.finish() } // task-owner: the test; it ends the stream below
+        var asked = false
+        for await isAsk in pushed.stream where isAsk { asked = true; break }
+        #expect(asked, "the click did not reach the page")
     }
 }

@@ -71,8 +71,12 @@ import Testing
         let reported = Mutex<[Rule.Waits?]>([])
         let attaches = StatusBox("taken")
 
-        init(status: String, folder: String = "/Users/sam/fun", capabilities: [String] = [], git: @escaping @Sendable () -> [String: Any]) throws {
-            let current = StatusBox(status)
+        convenience init(status: String, folder: String = "/Users/sam/fun", capabilities: [String] = [], listing: @escaping @Sendable () -> Void = {},
+                         git: @escaping @Sendable () -> [String: Any]) throws {
+            try self.init(box: StatusBox(status), folder: folder, capabilities: capabilities, listing: listing, git: git)
+        }
+
+        init(box current: StatusBox, folder: String = "/Users/sam/fun", capabilities: [String] = [], listing: @escaping @Sendable () -> Void = {}, git: @escaping @Sendable () -> [String: Any]) throws {
             box = current
             let attaches = attaches
             daemon = try PresenceDaemon(capabilities: ["agent-session-attach-v1", "agent-session-presence-v1", "cloud_chat_relay.v1"] + capabilities) { request in
@@ -81,11 +85,14 @@ import Testing
                     return ["ok": true, "data": ["app": "cmux-tui", "protocol": 12, "generation": "boot-1", "launch_snapshot_path": "/Users/sam/Library/cmux/launch.json",
                                                  "capabilities": ["agent-session-attach-v1", "agent-session-presence-v1", "cloud_chat_relay.v1"] + capabilities] as [String: Any]]
                 case "mobile-chat-sessions":
+                    listing()
                     let live = current.value.withLock { $0 }
                     return ["ok": true, "data": ["sessions": request["status"] as? String == live ? [["id": "s", "state": live]] : [], "next_cursor": NSNull()] as [String: Any]]
                 case "chat.list": return ["ok": true, "result": [["id": "other", "cwd": "/"], ["id": "s", "cwd": folder]]]
                 case "git.status": return git()
                 case "agent-session-attach" where attaches.value.withLock({ $0 }) == "refused": return ["ok": false, "error": "refused"]
+                case "agent-session-attach" where attaches.value.withLock({ $0 }) == "another": return ["ok": true, "data": ["session": ["sessionId": "t", "name": "plan"]]]
+                case "agent-session-attach" where attaches.value.withLock({ $0 }) == "named": return ["ok": true, "data": ["session": ["sessionId": "t", "name": "s"]]]
                 default: return nil
                 }
             }
@@ -218,6 +225,60 @@ import Testing
         await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
         #expect(page.count("agent-session-attach") == 1 && page.reports == [nil, .asleep])
         await client.close()
+    }
+
+    /// The answer says which chat it is: the one that was judged, by its id or its name, or the connection ends.
+    @Test(arguments: ["another", "named"]) func theAnswerOfAnotherChatIsRefused(answer: String) async throws {
+        let page = try Page(status: "ready", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        page.attaches.value.withLock { $0 = answer }
+        let client = page.client(page.gate())
+        let taken = (try? await Self.attach(client)) != nil
+        #expect(taken == (answer == "named"))
+        page.attaches.value.withLock { $0 = "taken" }
+        try await Self.attach(client)
+        #expect(page.count("identify") == (answer == "named" ? 1 : 2), "a refused chat keeps its connection")
+        await client.close()
+    }
+
+    /// The agent ended after the read of the list, while the rest was read.
+    @Test func theStatusIsReadAgainRightBeforeTheAttach() async throws {
+        let status = Page.StatusBox("ready")
+        let page = try Page(box: status, git: { status.value.withLock { $0 = "idle" }; return Self.noRepository() })
+        defer { page.daemon.stop() }
+        let client = page.client(page.gate())
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 0 && page.reports == [.asleep])
+        await client.close()
+    }
+
+    /// A read can take long. Its age counts from its start: a chat that comes after a long one reads for itself.
+    @Test func aReadThatTookLongAnswersNoLaterChat() async throws {
+        let page = try Page(status: "ready", listing: { Thread.sleep(forTimeInterval: 0.5) }, git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let live = try LineTransport(path: page.daemon.path), reads = AgentSessionShowReads(), served = AgentSessionAttachServed()
+        live.start(onEvent: { _, _, _ in }, onClose: { _ in })
+        for chat in ["s", "other"] { _ = await reads.waits(chat, from: AgentSessionShowReader(transport: live, timeout: .seconds(5)), served) }
+        #expect(page.count("chat.list") == 2)
+        live.close()
+    }
+
+    /// The person clicks while the page's own try is judged: that try is refused, and the click stays for the next one.
+    @Test func aTryJudgedBeforeTheClickDoesNotUseItUp() async throws {
+        let click = Click()
+        let page = try Page(status: "idle", listing: { click.press() }, git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let gate = page.gate(), client = page.client(gate)
+        click.gate.withLock { $0 = gate }
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        try await Self.attach(client)
+        #expect(page.count("agent-session-attach") == 1)
+        await client.close()
+    }
+
+    private final class Click: Sendable {
+        let gate = Mutex<Rule?>(nil)
+        func press() { gate.withLock { $0 }?.open() }
     }
 
     /// git never looks into a protected folder.

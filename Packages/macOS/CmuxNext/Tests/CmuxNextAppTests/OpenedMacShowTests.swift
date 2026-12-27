@@ -47,12 +47,13 @@ struct OpenedMacShowTests {
             machine.start(remote: { path }, requiredCapabilities: [])
             try await Self.until { machine.connection != nil && machine.store.isLoaded }
             try #require(machine.connection != nil && machine.store.isLoaded, "the other machine did not connect")
+            services.agentTabs.machineLink.use = { _ in .up } // the stand-in has no link of its own to bring back
         }
 
         func fill(_ tab: TabSnapshot) throws -> TabModel { try #require(fill([tab]).first) }
 
-        @discardableResult func fill(_ tabs: [TabSnapshot]) -> [TabModel] {
-            machine.store.apply(snapshot: DaemonTree(generation: "boot-1", workspaces: [
+        @discardableResult func fill(_ tabs: [TabSnapshot], generation: DaemonGeneration = "boot-1") -> [TabModel] {
+            machine.store.apply(snapshot: DaemonTree(generation: generation, workspaces: [
                 WorkspaceSnapshot(id: 1, key: WorkspaceKey(rawValue: "w"), name: "w",
                                   screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: tabs)])]),
             ]))
@@ -60,8 +61,10 @@ struct OpenedMacShowTests {
         }
 
         /// The link to that Mac is back, and its new tree is still on the way: the store shows the tree from before.
-        func reconnect() throws {
-            let identity = try #require(machine.store.identity)
+        /// `restarted`: as another run of its cmux, which gives its numbers anew.
+        func reconnect(restarted: DaemonGeneration? = nil) throws {
+            var identity = try #require(machine.store.identity)
+            if let restarted { (identity.generation, wire.generation) = (restarted, restarted.rawValue) }
             _ = DaemonConnectionChange.disconnected("test").apply(to: machine.store)
             _ = DaemonConnectionChange.connected(identity, nil).apply(to: machine.store)
             machine.store.isResyncing = true // as while the new tree is asked for: the stand-in's own tree is empty
@@ -71,8 +74,16 @@ struct OpenedMacShowTests {
         func showChat() async throws -> String { try await showChat(fill(OpenedMacShowTests.chat())) }
 
         func showChat(_ tab: TabModel) async throws -> String {
-            let session = try #require(tab.agentSession?.session), host = try #require(services.agentTabs.remoteHostScoped(AgentTabKey(machine: machine.machineID, key: tab.id)))
-            let route = try #require(try await host.handshake(sessionId: session).connection?.remote)
+            try await connect(route(of: tab), session: try #require(tab.agentSession?.session))
+        }
+
+        /// What the page of `tab` makes its connections with: it keeps it over a reconnect.
+        func route(of tab: TabModel) async throws -> AgentPaneRemoteRoute {
+            let host = try #require(services.agentTabs.remoteHostScoped(AgentTabKey(machine: machine.machineID, key: tab.id)))
+            return try #require(try await host.handshake(sessionId: tab.agentSession?.session).connection?.remote)
+        }
+
+        func connect(_ route: AgentPaneRemoteRoute, session: String) async throws -> String {
             let page = route.makeWire()
             let answers = Mutex<[String]>([])
             try await page.open(onFrame: { frame in answers.withLock { $0.append(frame) } }, onClose: { _, _ in })
@@ -96,9 +107,12 @@ struct OpenedMacShowTests {
     }
 
     /// The chat tab number `index`: 0 shows ``session``, each other one a session of its own.
-    static func chat(_ index: Int = 0) -> TabSnapshot {
-        var chat = TabSnapshot(surface: SurfaceID(rawValue: UInt64(index + 1)), tabResourceID: ResourceID(rawValue: index == 0 ? "tab_chat" : "tab_chat\(index)"), kind: .conversation, cwd: nil)
-        chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "registry:\(registry)", hostName: "Studio", session: sessions[index], harness: "claude"))
+    static func chat(_ index: Int = 0) -> TabSnapshot { chat(index, host: "registry:\(registry)", number: UInt64(index + 1)) }
+
+    /// `host`: `registry:` for a chat opened from here, `install:` for one opened on that Mac.
+    static func chat(_ index: Int, host: String, number: UInt64) -> TabSnapshot {
+        var chat = TabSnapshot(surface: SurfaceID(rawValue: number), tabResourceID: ResourceID(rawValue: index == 0 ? "tab_chat" : "tab_chat\(index)"), kind: .conversation, cwd: nil)
+        chat.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: host, hostName: "Studio", session: sessions[index], harness: "claude"))
         return chat
     }
 
@@ -159,11 +173,27 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
     private var seen: [String] = []
     private var listed = "idle"
     private var views: [Int32] = []
+    private var run = "boot-1"
+    private var chats: [UInt64: String] = [:]
+    private var shown: [String] = []
     /// acpmux's status of the chat.
     var status: String {
         get { lock.withLock { listed } }
         set { lock.withLock { listed = newValue } }
     }
+
+    /// The run of its cmux.
+    var generation: String {
+        get { lock.withLock { run } }
+        set { lock.withLock { run = newValue } }
+    }
+    /// The chat of each tab number, where it is not ``OpenedMacShowTests/sessions`` in order.
+    var numbers: [UInt64: String] {
+        get { lock.withLock { chats } }
+        set { lock.withLock { chats = newValue } }
+    }
+    /// The chats that got an attach.
+    var attached: [String] { lock.withLock { shown } }
 
     init(registry: String, capabilities: [String] = []) throws {
         self.registry = registry
@@ -202,15 +232,20 @@ nonisolated final class ShownMacStandIn: @unchecked Sendable { // the state only
     private func answer(_ command: String, _ request: [String: Any]) -> Any {
         switch command {
         case "identify":
-            return ["app": "cmux-tui", "protocol": 12, "generation": "boot-1", "session": "main", "registry_id": registry,
+            return ["app": "cmux-tui", "protocol": 12, "generation": generation, "session": "main", "registry_id": registry,
                     "launch_snapshot_path": "/Users/sam/Library/Application Support/cmux/launch.json",
                     "capabilities": ["agent-session-attach-v1", "agent-session-tabs-v1", "agent-session-presence-v1", "cloud_chat_relay.v1", "tab-restart-v1"] + capabilities] as [String: Any]
+        case "list-agents": return ["agents": [Any]()] // a bad answer makes the store load the stand-in's empty tree again
         case "mobile-chat-sessions":
             let rows = request["status"] as? String == status ? OpenedMacShowTests.sessions.map { ["id": $0, "title": "c", "state": status] } : []
             return ["sessions": rows, "next_cursor": NSNull()] as [String: Any]
         case "chat.list": return OpenedMacShowTests.sessions.map { ["id": $0, "cwd": "/Users/sam/fun/project", "updated_ms": 5] as [String: Any] }
         case "git.status": return ["root": "/Users/sam/fun/project"]
-        case "agent-session-attach": return ["session": ["sessionId": OpenedMacShowTests.session], "events": [Any](), "hasMore": false, "lastSeq": 0] as [String: Any]
+        case "agent-session-attach":
+            let number = (request["surface"] as? NSNumber)?.uint64Value ?? 0, listed = OpenedMacShowTests.sessions
+            let chat = numbers[number] ?? (1...listed.count ~= Int(number) ? listed[Int(number) - 1] : "none")
+            lock.withLock { shown.append(chat) }
+            return ["session": ["sessionId": chat], "events": [Any](), "hasMore": false, "lastSeq": 0] as [String: Any]
         case "attach-surface": return request["start"] as? Bool == false ? ["parked": true, "screen": "$ make\ndone"] : [String: Any]()
         default: return [String: Any]()
         }
