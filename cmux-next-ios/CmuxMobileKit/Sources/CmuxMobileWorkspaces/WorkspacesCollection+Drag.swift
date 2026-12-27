@@ -331,6 +331,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     }
 
     func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        ProbeTimeline.note("DROP list=old t=\(CACurrentMediaTime())")
         stopFollowingDrop()
         // Where the finger let go: the gap the line showed in its last frame.
         if let collectionView = self.collectionView { target(coordinator.session, in: collectionView) }

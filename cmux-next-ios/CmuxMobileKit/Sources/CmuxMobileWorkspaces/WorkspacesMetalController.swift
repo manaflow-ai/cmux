@@ -185,6 +185,7 @@ final class WorkspacesMetalController: NSObject {
     let holdPress = WorkspacesMetalHoldPress()
 
     init(control: WorkspacesListControl) {
+        ProbeTimeline.shared.installIfAsked()
         self.control = control
         super.init()
         control.metal = self

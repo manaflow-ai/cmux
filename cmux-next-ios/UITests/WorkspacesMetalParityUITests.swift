@@ -87,6 +87,77 @@ final class WorkspacesMetalParityUITests: XCTestCase {
     }
 
     /// A row held at the screen's bottom edge: the list scrolls under it (autoscroll), then the row drops there.
+    /// PROBE (scratch, not for merge): the autoscroll clip five times in each list, the app logging its timeline.
+    @MainActor func testProbeAutoscrollRepeats() throws {
+        var landed: [String: String] = [:]
+        for rep in 0..<5 {
+            for list in Self.lists {
+                let app = launch(list, env: ["CMUX_LIST_BENCH": "open", "CMUX_LIST_BENCH_FIXTURES": "n50",
+                                             "CMUX_LIST_BENCH_STILL": "top", "CMUX_LIST_BENCH_RENDERER": list, "CMUX_PROBE_TIMELINE": "1"])
+                defer { app.terminate() }
+                // Any type: the UIKit list's cell is a pop-up button to XCUITest.
+                let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.lb-'"))
+                XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 60), "\(list): the fixture's rows\n\(app.debugDescription)")
+                pause(2)
+                // The row comes from the list's own section, under its "Workspaces" title: Needs You and Pinned are other
+                // lanes, where a drop at the bottom edge is refused (at 69ac7ef7 the pick lifted a pinned row and the
+                // UIKit list rightly sent it back). The list is scrolled up, slowly so it rests, until the title is near
+                // the top. On screen by frame, between the bar and the composer: the UIKit list's cells are never
+                // `isHittable` to XCUITest (full-list views sit over the collection view), and the press goes to a
+                // coordinate anyway.
+                let window = app.windows.firstMatch.frame
+                let titles = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Workspaces'"))
+                let listTitle = { () -> XCUIElement? in
+                    titles.allElementsBoundByIndex.first {
+                        $0.elementType != .button && $0.elementType != .navigationBar
+                            && $0.frame.minY > window.minY + 130 && $0.frame.maxY < window.maxY - 120
+                    }
+                }
+                for _ in 0..<10 {
+                    if let title = listTitle(), title.frame.minY < window.minY + window.height * 0.35 { break }
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+                        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
+                               withVelocity: .slow, thenHoldForDuration: 0.5)
+                    pause(1)
+                }
+                let header = try XCTUnwrap(listTitle(), "\(list): the list's own section title\n\(app.debugDescription)")
+                let before = order(app)
+                let first = rows.allElementsBoundByIndex
+                    .filter { $0.frame.minY >= header.frame.maxY && $0.frame.maxY <= window.minY + window.height * 0.8 }
+                    .sorted { $0.frame.minY < $1.frame.minY }
+                // No row to lift fails the test (it returned early before, and passed with nothing dragged).
+                let from = try XCTUnwrap(first.first, "\(list): a row of the list's own section to lift")
+                // Its id now: the element is bound by index, and after the scroll it names whatever row sits there (f56475fc
+                // read lb-ws42 after lifting lb-ws16, and failed the UIKit list for a row it never moved).
+                let lifted = String(from.identifier.dropFirst("workspace.row.".count))
+                mark("autoscroll\(rep)", list, "lift \(from.identifier)")
+                // The list's visible bottom edge is the composer's top: a drop over the composer is no drop, and the
+                // UIKit list sent the row back from 0.86 of the screen (over the composer at 08fbbd85, with no scroll).
+                let composer = app.descendants(matching: .any)["workspaces.inlineComposer.field"]
+                let edgeY = composer.exists && composer.frame.minY > window.midY ? composer.frame.minY - 6 : window.minY + window.height * 0.8
+                let edge = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.midX, dy: edgeY))
+                note("CMUX_UI_EDGE autoscroll \(list) y=\(edgeY) composer=\(composer.exists ? composer.frame.minY : -1)")
+                let gesture = Self.found[list] ?? Self.found["old"] ?? Self.gestures[0]
+                from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .press(forDuration: gesture.hold, thenDragTo: edge, withVelocity: XCUIGestureVelocity(gesture.speed),
+                           thenHoldForDuration: 2.5)
+                mark("autoscroll\(rep)", list, "dropped")
+                note("CMUX_UI_GESTURE autoscroll \(list) \(gesture)")
+                XCTAssertFalse(menuShows(app), "\(list): the row menu opened instead of a drag")
+                pause(2)
+                let after = order(app)
+                XCTAssertNotEqual(before, after, "\(list): the list scrolled under the held row")
+                let above = { (rows: [String]) -> String? in rows.firstIndex(of: lifted).flatMap { $0 > 0 ? rows[$0 - 1] : nil } }
+                XCTAssertNotNil(after.firstIndex(of: lifted), "\(list): the lifted row \(lifted) is on screen where it landed")
+                landed[list] = "\(lifted) under \(above(after) ?? "-")"
+                shot(app, "autoscroll\(rep)-\(list)")
+                note("CMUX_UI_ORDER autoscroll \(list) before=\(before) after=\(after)")
+
+            }
+        }
+        _ = landed
+    }
+
     @MainActor func testDragToTheBottomEdgeScrolls() throws {
         // Each list's row neighbour after the drop: the Metal list lands the row where the UIKit list does. For this
         // fixture the UIKit list scrolls under the held row and then sends it back to its slot (b3d61155: lb-ws16 under

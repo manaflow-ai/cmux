@@ -181,6 +181,7 @@ public final class ListSurface {
         // (still due, so the frame loop keeps running) and the main thread takes its events meanwhile.
         guard waitsForDrawable || renderer.drawables.isOpen(now: started) else {
             framesDeferred += 1
+            ListTimelineProbe.log?("METAL-DEFER t=\(CACurrentMediaTime())")
             return true
         }
         let shown = engine.lastFrame
@@ -195,6 +196,7 @@ public final class ListSurface {
         let laidOut = CACurrentMediaTime()
         // A frame handed to the renderer (a skipped one shows nothing new, and keeps the serial of the one it shows).
         frameSerial += 1
+        ListTimelineProbe.log?("METAL-FRAME serial=\(frameSerial) t=\(CACurrentMediaTime()) tx=\(presentsWithTransaction)")
         onFrameMade?(frameSerial, frame)
         if let renderQueue {
             let job = ListRenderJob(frame: frame, scale: scale, settings: settings, pictures: .resolved(pictures(for: frame)),
