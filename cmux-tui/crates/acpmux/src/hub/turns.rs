@@ -22,6 +22,7 @@ mod prompt_blocks;
 mod prompt_entry;
 mod run_prompt;
 mod stale_session;
+use stale_session::restored_transcript;
 
 pub(super) use acceptance::release_acceptance;
 use acceptance::*;
@@ -1609,22 +1610,6 @@ pub(super) fn last_turn_of(turn_result: &Value, ended_at: u64) -> Value {
         }
     }
     Value::Object(last)
-}
-
-/// The chat's transcript as a rehydrated agent's first prompt gets it, under the note its session
-/// holds (`Session::rehydrate_note`, a fork onto another harness), else the restore's own.
-fn restored_transcript(session: &Session, transcript: &str) -> Value {
-    let note = session
-        .rehydrate_note
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or_else(|| {
-            "acpmux restored this conversation on a new agent session; tool state was not restored"
-                .to_owned()
-        })
-        .replace('"', "'");
-    json!({"type": "text", "text": format!("<restored_transcript note=\"{note}\">\n{transcript}\n</restored_transcript>\n")})
 }
 
 #[cfg(test)]

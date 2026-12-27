@@ -3,6 +3,22 @@
 
 use super::*;
 
+/// The chat's transcript as a rehydrated agent's first prompt gets it, under the note its session
+/// holds (`Session::rehydrate_note`, a fork onto another harness), else the restore's own.
+pub(super) fn restored_transcript(session: &Session, transcript: &str) -> Value {
+    let note = session
+        .rehydrate_note
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_else(|| {
+            "acpmux restored this conversation on a new agent session; tool state was not restored"
+                .to_owned()
+        })
+        .replace('"', "'");
+    json!({"type": "text", "text": format!("<restored_transcript note=\"{note}\">\n{transcript}\n</restored_transcript>\n")})
+}
+
 pub(super) struct StaleSessionRecovery<'a> {
     pub(super) session: &'a Arc<Session>,
     pub(super) child: &'a mut Arc<ChildAgent>,
