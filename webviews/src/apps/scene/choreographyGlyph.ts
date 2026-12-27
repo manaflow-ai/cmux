@@ -5,6 +5,7 @@
 // and `ui.animationSpeed: off` hold the glyph on its still (the first frame of what would play).
 // The scene's `Particles` node (SceneChoreography.tsx) and any other web surface mount it the same way.
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import "./choreographyGlyph.css";
 import { sceneMotionEnv, type SceneMotionEnv } from "./motionProps";
@@ -98,13 +99,13 @@ function watchSwitches(doc: Document): void {
   const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], again);
   const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
   reduced?.addEventListener?.("change", again);
-  doc.addEventListener("visibilitychange", again);
+  const stopVisibility = onPageVisibilityChange(again, doc);
   watching = {
     doc,
     stop: () => {
       stopSwitches();
       reduced?.removeEventListener?.("change", again);
-      doc.removeEventListener("visibilitychange", again);
+      stopVisibility();
     },
   };
 }

@@ -28,7 +28,7 @@ final class HandsEngine {
     private var waiting: [UInt64: CheckedContinuation<Result<Data, Refusal>, Never>] = [:]
     private var nextID: UInt64 = 0
     /// The most stdout lines that wait for the main actor.
-    private static let lineBuffer = 4096
+    private nonisolated static let lineBuffer = 4096
     private var reader: Task<Void, Never>?
     /// Writes off the main thread: a child that stalls never blocks it.
     private let writes = DispatchQueue(label: "cmux.cloud.hands.stdin", qos: .userInitiated)
@@ -70,17 +70,36 @@ final class HandsEngine {
         }
     }
 
+    private nonisolated struct Started: Sendable {
+        let process: Process
+        let writer: FileHandle
+        let lines: AsyncStream<String>
+    }
+
     private func launch() {
         guard !launching, process == nil else { return }
         launching = true
         // task-owner: HandsEngine.launch: one start of the child; it ends when the child runs or cannot.
         Task { [weak self] in
             let binary = await self?.cli.resolve()
-            guard let self else { return }
+            let started = if let binary { try? await Self.spawn(binary) } else { nil as Started? }
+            guard let self else {
+                if let started {
+                    if started.process.isRunning { started.process.terminate() }
+                    try? started.writer.close()
+                }
+                return
+            }
             self.launching = false
-            guard let binary, (try? self.run(binary)) != nil else {
+            guard let started else {
                 self.ended()
                 return
+            }
+            (self.process, self.input) = (started.process, started.writer)
+            // task-owner: HandsEngine.launch: reads the child's stdout until it ends (the child exited).
+            self.reader = Task { [weak self] in
+                for await line in started.lines { self?.handle(line) }
+                self?.ended()
             }
             let lines = self.outbox
             self.outbox = []
@@ -88,7 +107,8 @@ final class HandsEngine {
         }
     }
 
-    private func run(_ binary: URL) throws {
+    /// Spawns the child process off the main actor so posix_spawn and pipe setup never stall UI frames.
+    @concurrent private nonisolated static func spawn(_ binary: URL) async throws -> Started {
         let process = Process()
         process.executableURL = binary
         process.arguments = ["cloud", "hands"]
@@ -136,12 +156,7 @@ final class HandsEngine {
             throw error
         }
         try? reader.close()
-        (self.process, input) = (process, writer)
-        // task-owner: HandsEngine.run: reads the child's stdout until it ends (the child exited).
-        self.reader = Task { [weak self] in
-            for await line in lines { self?.handle(line) }
-            self?.ended()
-        }
+        return Started(process: process, writer: writer, lines: lines)
     }
 
     private func handle(_ line: String) {

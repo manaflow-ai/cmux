@@ -14,8 +14,6 @@
 //!    lists every terminal and re-sends each one's output from its ring,
 //!    byte for byte what the first link received.
 
-#![cfg(unix)]
-
 use std::collections::BTreeMap;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -35,7 +33,7 @@ fn holder_binary() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cmux-holder"))
 }
 
-mod support;
+use crate::support;
 
 fn temp_dir() -> PathBuf {
     support::unique_dir("cmhx")

@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 public import CmuxNextBrowserCore
 public import CmuxNextSettings
 import CmuxNextWakeups

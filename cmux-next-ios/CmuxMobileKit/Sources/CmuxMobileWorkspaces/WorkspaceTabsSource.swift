@@ -625,11 +625,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return try await creator.backend.agentCatalog(on: workspace.macID)
     }
 
-    /// A chat with that agent and model (a started chat's pick of another agent's model).
-    public func startAgentChat(_ start: AgentChatStart) {
-        beginTab(Self.option(.agent(start)))
-    }
-
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         var kit = kitFields(tab, in: workspace)
         // A Mac tab that took over a tab opened here keeps that tab's views: nothing moves.
@@ -1306,9 +1301,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
             },
             // The composer's Fork Conversation…: the tab menu's question of where the copy opens.
             forkTo: { [weak self] in self?.askForkDestination(id) },
-            // A started chat's pick of another agent's model: a new chat on it (the Mac's
-            // `chat.new {harness}`).
-            newChat: { [weak self] start in self?.startAgentChat(start) },
+            // A started chat's message on another agent's model: this tab goes on there.
+            switchAgent: { [weak self] start, request, prompt, attachments in
+                await self?.switchAgent(id, to: start, request: request, prompt: prompt, attachments: attachments) ?? false
+            },
             agents: { [weak self] in self?.agentChoices() ?? AsyncStream { $0.finish() } }
         )
         surfaces[id] = surface
@@ -2536,6 +2532,38 @@ public final class WorkspaceTabsSource: TabsDataSource {
         } catch {
             show(error, doing: "fork", tab.title)
         }
+    }
+
+    /// The next message on another agent or model (the Mac's `chat.switchModel`): the chat forks onto
+    /// `start` in this same tab, which then sends `prompt`. False when it didn't, with the Mac's
+    /// reason shown: the composer keeps the message and the pick.
+    func switchAgent(_ id: TabsKitTab.ID, to start: AgentChatStart, request: String, prompt: String,
+                     attachments: [AgentAttachment]) async -> Bool {
+        guard let workspace, let creator, let tab = workspaceTab(id), tab.kind == .agent else { return false }
+        let left = sessions.existingStore(id: id, macID: workspace.macID)
+        let forked: String
+        do {
+            forked = try await creator.backend.switchAgentChat(tab, from: left?.source.boundSessionID, to: start, request: request, in: workspace)
+        } catch {
+            showSwitchFailed(error)
+            return false
+        }
+        // The Mac's list rebuilds a tab's chat when its session changes, but a long list waits
+        // (`WorkspaceSync.topologyInterval`): until then this tab's store still sends to the chat it left.
+        if let left, sessions.existingStore(id: id, macID: workspace.macID) === left {
+            sessions.invalidate(id: id, macID: workspace.macID)
+        }
+        guard let workspace = self.workspace, let tab = workspaceTab(id) else { return false }
+        let chat = chatStore(tab, workspace)
+        // Only a mock's chats name no session; a chat on no session yet would start a new one.
+        let bound = chat.source.boundSessionID
+        guard chat !== left, bound == forked || (bound == nil && left?.source.boundSessionID == nil) else {
+            showSwitchFailed(WorkspaceCreationError("The chat didn't open"))
+            return false
+        }
+        chat.send(prompt: prompt, attachments: attachments)
+        refreshTabs()
+        return true
     }
 
     /// Edit and Resend of an earlier prompt (the Mac's, cx-ncc.60): a copy of the chat through the

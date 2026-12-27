@@ -14,6 +14,7 @@ The text read is every `run:` block of the workflow and every repo script a step
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -22,11 +23,51 @@ import sim
 CMS = re.compile(r"\bsecurity\s+cms\s+-D\b[^\n]*")
 GIT_NET = re.compile(r"\bgit\b(?:\s+-[Cc]\s+\S+)*(?:\s+-c\s+\S+)*\s+(fetch|clone|ls-remote|pull)\b[^\n]*")
 BOUND = re.compile(r"\b(timeout|gtimeout|bounded|alarm|lowSpeedLimit|timeout\.sh|deadline|run_bounded|with_deadline|net-retry|git_fetch_retry)\b")
+_CMS_KEYCHAIN_FLAG_RE = re.compile(r"\s-k\s")
+_OPENSSL_CMS_RE = re.compile(r"openssl\s+(?:smime|cms)\b")
+
+
+def _read_text_raw(path: str | Path) -> str | None:
+    """Read a text file via raw fd syscalls (skipping Python open() fstat/ioctl/lseek overhead)."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            chunk = os.read(fd, 65536)
+            if len(chunk) < 65536:
+                return chunk.decode("utf-8", errors="replace")
+            chunks = [chunk]
+            while True:
+                more = os.read(fd, 65536)
+                if not more:
+                    break
+                chunks.append(more)
+            return b"".join(chunks).decode("utf-8", errors="replace")
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+
+
+def _scan_sh_dir(root: Path, rel_dir: str, prefix: str = "") -> list[tuple[str, str]]:
+    target = root / rel_dir
+    try:
+        it = os.scandir(target)
+    except OSError:
+        return []
+    found: list[tuple[str, str]] = []
+    with it:
+        for entry in it:
+            n = entry.name
+            if n.endswith(".sh") and (not prefix or n.startswith(prefix)) and entry.is_file():
+                found.append((f"{rel_dir}/{n}", entry.path))
+    found.sort(key=lambda pair: pair[0])
+    return found
 
 
 def _texts(wf: dict, root: Path):
     """(job, step name, timeout-minutes or None, origin, text) for every run block and the scripts it starts."""
-    seen_scripts: dict[str, str] = {}
+    seen_scripts: dict[str, str | None] = {}
+    root_str = str(root)
     for job_name, job in (wf.get("jobs") or {}).items():
         if not isinstance(job, dict):
             continue
@@ -39,21 +80,25 @@ def _texts(wf: dict, root: Path):
             yield job_name, name, tmo, "run", run
             for path, _code, _guarded in sim.scripts_invoked(run):
                 rel = sim.repo_path(path)
-                if not rel or not (root / rel).is_file():
+                if not rel:
                     continue
                 if rel not in seen_scripts:
-                    try:
-                        seen_scripts[rel] = (root / rel).read_text(errors="replace")
-                    except OSError:
-                        continue
-                yield job_name, name, tmo, rel, seen_scripts[rel]
+                    seen_scripts[rel] = _read_text_raw(f"{root_str}/{rel}")
+                content = seen_scripts[rel]
+                if content is not None:
+                    yield job_name, name, tmo, rel, content
     # Signing scripts the steps reach through a variable or another script: the cms rule reads them all.
-    for pattern in ("scripts/ci/nightly-steps/*.sh", "scripts/ci/nightly-next-*.sh", "scripts/ci/release-signer/*.sh"):
-        for f in sorted(root.glob(pattern)):
-            rel = str(f.relative_to(root))
+    for rel_dir, prefix in (
+        ("scripts/ci/nightly-steps", ""),
+        ("scripts/ci", "nightly-next-"),
+        ("scripts/ci/release-signer", ""),
+    ):
+        for rel, full_path in _scan_sh_dir(root, rel_dir, prefix):
             if rel not in seen_scripts:
-                seen_scripts[rel] = f.read_text(errors="replace")
-                yield "(scripts)", rel, 0, rel, seen_scripts[rel]
+                content = _read_text_raw(full_path)
+                if content is not None:
+                    seen_scripts[rel] = content
+                    yield "(scripts)", rel, 0, rel, content
 
 
 def _in_comment(text: str, start: int) -> bool:
@@ -73,23 +118,24 @@ def hazards(wf: dict, root: Path) -> list[dict]:
     out: list[dict] = []
     keyed: set[tuple] = set()
     for job, step, tmo, origin, text in _texts(wf, root):
-        for m in CMS.finditer(text):
-            if _in_comment(text, m.start()):
-                continue
-            line = m.group(0)
-            if re.search(r"\s-k\s", line):
-                continue
-            tail = text[m.end(): m.end() + 300]
-            if re.search(r"openssl\s+(smime|cms)\b", line + tail):
-                continue
-            key = ("cms-default-keychain", origin, line.strip())
-            if key in keyed:
-                continue
-            keyed.add(key)
-            out.append({"rule": "cms-default-keychain", "job": job,
-                        "message": f"{origin}: `{line.strip()[:90]}` (step {step!r}) needs a default keychain; pass "
-                                   "-k KEYCHAIN or fall back to `openssl smime -verify -noverify -inform der`"})
-        if tmo is None:
+        if "security" in text and "cms" in text:
+            for m in CMS.finditer(text):
+                if _in_comment(text, m.start()):
+                    continue
+                line = m.group(0)
+                if _CMS_KEYCHAIN_FLAG_RE.search(line):
+                    continue
+                tail = text[m.end(): m.end() + 300]
+                if ("openssl" in line or "openssl" in tail) and _OPENSSL_CMS_RE.search(line + tail):
+                    continue
+                key = ("cms-default-keychain", origin, line.strip())
+                if key in keyed:
+                    continue
+                keyed.add(key)
+                out.append({"rule": "cms-default-keychain", "job": job,
+                            "message": f"{origin}: `{line.strip()[:90]}` (step {step!r}) needs a default keychain; pass "
+                                       "-k KEYCHAIN or fall back to `openssl smime -verify -noverify -inform der`"})
+        if tmo is None and "git" in text:
             for m in GIT_NET.finditer(text):
                 if _in_comment(text, m.start()) or _line_bounded(text, m.start()):
                     continue

@@ -1,5 +1,5 @@
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Host bridge for the Cmd+Shift+P Cloud pricing sheet (`cmux.cloudPricing.*`,

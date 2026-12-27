@@ -168,10 +168,11 @@ final class TerminalPredictionOverlayView: NSView {
         context.fill(bounds)
         let font = Self.font(cellWidth: cellWidth, cellHeight: bounds.height)
         let baseline = (bounds.height - (font.ascender - font.descender)) / 2
+        let plainAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
+        let speculativeAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground, .underlineStyle: NSUnderlineStyle.single.rawValue]
         for glyph in layout.glyphs where glyph.standing != .erased {
             let x = CGFloat(glyph.offset - layout.leadingOffset) * cellWidth
-            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
-            if glyph.standing == .speculative { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            let attributes = glyph.standing == .speculative ? speculativeAttributes : plainAttributes
             (String(UnicodeScalar(glyph.character)) as NSString).draw(at: CGPoint(x: x, y: baseline), withAttributes: attributes)
         }
         if let caret = layout.caretOffset {
@@ -197,13 +198,13 @@ final class TerminalPredictionOverlayView: NSView {
     /// a glyph shows for one round trip, until the remote's echo replaces it).
     private static func font(cellWidth: CGFloat, cellHeight: CGFloat) -> NSFont {
         let size = min(cellWidth / advancePerPoint, cellHeight * 0.8)
-        return NSFont.monospacedSystemFont(ofSize: max(1, size), weight: .regular)
+        return Typography.system(.monospaced, size: max(1, size), weight: .regular)
     }
 
     /// The monospaced font's advance per point of size, measured once at the body size.
     private static let advancePerPoint: CGFloat = {
         let size = TypeScale.body
-        let reference = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let reference = Typography.system(.monospaced, size: size, weight: .regular)
         let advance = ("M" as NSString).size(withAttributes: [.font: reference]).width
         return advance > 0 && size > 0 ? advance / size : 0.6
     }()

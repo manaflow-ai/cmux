@@ -408,8 +408,8 @@ public final class SidebarModel {
         collapsedSections = Set((saved?.sidebarSections ?? []).filter(\.isCollapsed).map(\.id))
         awaitsDocument = saved?.drawsDocument == true && !documentShown
     }
-    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups, pins inside groups).
-    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group], pinned: Set<String>) = ([:], [], [], [], [])
+    /// The document state the last `setSections` arranged by (sorts, archived, sections, band groups, pins inside groups, rows another machine's list holds).
+    @ObservationIgnored private var arrangedDoc: (sorts: [String: SidebarGroupSort], archived: Set<String>, sections: [LayoutSectionID], bandGroups: [SidebarDocProjection.Group], pinned: Set<String>, guests: [String: [SidebarDocProjection.Guest]]) = ([:], [], [], [], [], [:])
     /// Settings are part of the projection cache key: a live cmux.json reload must redraw even when live rows match.
     @ObservationIgnored private var arrangedCustomization = SidebarProjectionCustomization.defaults
     /// Whether the document and settings match the last `setSections` arrangement (pins inside groups too: a Pin or Unpin may move no row).
@@ -417,7 +417,7 @@ public final class SidebarModel {
         let shown = docDrag?.document?.shown
         return (shown?.groupSorts ?? [:]) == arrangedDoc.sorts && (shown?.archived ?? []) == arrangedDoc.archived
             && (shown?.layout.sections.map(\.id) ?? []) == arrangedDoc.sections && (shown?.bandGroups ?? []) == arrangedDoc.bandGroups
-            && (shown?.pinnedInGroup ?? []) == arrangedDoc.pinned
+            && (shown?.pinnedInGroup ?? []) == arrangedDoc.pinned && (shown?.guests ?? [:]) == arrangedDoc.guests
             && arrangedCustomization == sectionCustomization
     }
     /// The favicon at a page icon address, when the App has it (it fetches a missing one); link rows draw it. Set by
@@ -560,12 +560,12 @@ public final class SidebarModel {
         SidebarPerfCounters.add(.sectionSets) // each set arranges and compares every row
         SidebarPerfCounters.add(.rowsWalked, new.reduce(0) { $0 + $1.nodes.count })
         // The sidebar document places every item: links in machine lists, Pinned and custom groups in their own list sections.
-        let projected = docDrag.flatMap { drag in drag.document?.shown.map { $0.arrange(new, drag: drag) } } ?? new
+        let projected = docDrag.flatMap { drag in drag.document?.shown.map { $0.arrange(new, drag: drag, mixesMachines: !groupsByComputer) } } ?? new
         let projection = SidebarCustomizationPlanner.apply(projected, customization: sectionCustomization, selected: activeWorkspaceID)
         let shown = projection.sections
         selectionSpared = projection.selectionSpared
         arrangedDoc = (docDrag?.document?.shown?.groupSorts ?? [:], docDrag?.document?.shown?.archived ?? [],
-                       docDrag?.document?.shown?.layout.sections.map(\.id) ?? [], docDrag?.document?.shown?.bandGroups ?? [], docDrag?.document?.shown?.pinnedInGroup ?? [])
+                       docDrag?.document?.shown?.layout.sections.map(\.id) ?? [], docDrag?.document?.shown?.bandGroups ?? [], docDrag?.document?.shown?.pinnedInGroup ?? [], docDrag?.document?.shown?.guests ?? [:])
         arrangedCustomization = sectionCustomization
         let next = holdingLaunchOrder(Self.folding(Self.hidingItems(hiddenItemRefs, in: shown), collapsedSections).map { $0.resolvingGroupDepths() })
         // How the set differs from the stored sections, found once (each section's changed window): the in-place row

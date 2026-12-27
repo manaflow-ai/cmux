@@ -233,7 +233,7 @@ final class WorkspaceRowView: SidebarRowView {
         prBadge.isHidden = true
         prBadge.lineBreakMode = .byTruncatingTail
         tabCount.alignment = .right
-        tabCount.font = .monospacedDigitSystemFont(ofSize: SidebarStyle.subtitleFont.pointSize, weight: .regular)
+        tabCount.font = Typography.system(.monospacedDigit, size: SidebarStyle.subtitleFont.pointSize, weight: .regular)
         progressTrack.addSublayer(progressFill)
         progressTrack.isHidden = true
         layer?.addSublayer(progressTrack)

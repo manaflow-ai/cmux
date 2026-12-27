@@ -5824,8 +5824,8 @@ function TranscriptView({
     );
     refreshPinned(thread.current);
     finishCarry(thread.current, carry, (px) => {
-      const style = thread.current ? getComputedStyle(thread.current) : undefined;
-      const floor = cssTimeMs(style?.getPropertyValue("--agent-motion-arrive") ?? "") ?? MOTION_MS.quick;
+      const el = thread.current;
+      const floor = (el ? cssTimeMs(motionToken(el, "--agent-motion-arrive")) : undefined) ?? MOTION_MS.quick;
       return {
         ms: floor > 0 ? arrivalStepMs(px, 1, floor) : 0,
         easing: ARRIVAL_EASE,

@@ -49,7 +49,19 @@ const installed = new WeakSet<Document>();
 export function installWave(doc: Document = document): void {
   if (installed.has(doc)) return;
   installed.add(doc);
-  const sync = () => doc.documentElement.toggleAttribute(PAGE_HIDDEN_ATTRIBUTE, doc.visibilityState === "hidden");
+  let ownHidden = false;
+  const sync = () => {
+    const root = doc.documentElement;
+    if (doc.visibilityState === "hidden") {
+      if (!root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) {
+        root.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "");
+        ownHidden = true;
+      }
+    } else if (ownHidden) {
+      ownHidden = false;
+      root.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
+    }
+  };
   sync();
   doc.addEventListener("visibilitychange", sync);
   doc.addEventListener(
@@ -57,7 +69,7 @@ export function installWave(doc: Document = document): void {
     (event) => {
       if (event.animationName !== WAVE_KEYFRAMES || !(event.target instanceof Element)) return;
       // Hidden, the loop stays paused; the spinner clock aligns it when the page shows.
-      if (doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+      if (doc.visibilityState === "hidden" || doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
       const now = doc.timeline?.currentTime;
       const origin = doc.defaultView?.performance.timeOrigin;
       if (typeof now !== "number" || typeof origin !== "number") return;

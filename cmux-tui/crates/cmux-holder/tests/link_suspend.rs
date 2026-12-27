@@ -1,8 +1,6 @@
 //! Wire version 6 (RFD 0202): the daemon tells the holder its guest is
 //! about to be snapshotted and that it runs again; an older link is not told.
 
-#![cfg(unix)]
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +11,7 @@ use cmux_holder::wire;
 
 const TOKEN: [u8; 32] = [0x44; 32];
 
-mod support;
+use crate::support;
 
 /// The holder process; killed when the test ends, pass or fail.
 struct Held(std::process::Child);
