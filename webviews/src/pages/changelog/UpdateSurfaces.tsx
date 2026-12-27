@@ -628,7 +628,7 @@ function useHoverPreview({
     const onResize = () => {
       if (roomy()) open();
     };
-    view.addEventListener("resize", onResize);
+    view.addEventListener("resize", onResize, { passive: true });
     const timer = setTimeout(open, PREVIEW_ROOM_WAIT_MS);
     return () => {
       view.removeEventListener("resize", onResize);

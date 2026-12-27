@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Darwin
 import Foundation
@@ -55,7 +56,7 @@ public struct SSHCommandLine: Sendable {
     public static func existingControlPath(for destination: SSHDestination) -> String? {
         let uid = geteuid()
         let canonical = destination.description.lowercased()
-        let hash = SHA256.hash(data: Data(canonical.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+        let hash = HexEncoding.lowercase(SHA256.hash(data: Data(canonical.utf8)).prefix(6))
         let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("sshctl-\(uid)")
         let path = (dir as NSString).appendingPathComponent("\(hash).sock")
         var dirStat = stat()

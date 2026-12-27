@@ -107,6 +107,12 @@ extension VerticalTabListView {
     // MARK: Clicks
 
     public override func mouseDown(with event: NSEvent) {
+        // Control-click is a right click: AppKit opens the tab/group context menu (`menu(for:)`).
+        if event.modifierFlags.contains(.control) {
+            press = nil
+            super.mouseDown(with: event)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         updateHover(at: point)
         let content = contentPoint(point)

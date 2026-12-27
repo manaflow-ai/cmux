@@ -297,7 +297,7 @@ export function Combobox({
   useLayoutEffect(() => {
     if (!keep) return;
     const reset = () => setTallest(0);
-    window.addEventListener("resize", reset);
+    window.addEventListener("resize", reset, { passive: true });
     return () => window.removeEventListener("resize", reset);
   }, [keep]);
   const held = keep && tallest > 0;

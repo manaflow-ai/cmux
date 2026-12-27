@@ -21,6 +21,8 @@ mod finish;
 mod prompt_blocks;
 mod prompt_entry;
 mod run_prompt;
+mod stale_session;
+use stale_session::restored_transcript;
 
 pub(super) use acceptance::release_acceptance;
 use acceptance::*;
@@ -1225,6 +1227,39 @@ impl Hub {
         if lifted {
             child.person_turn(false).await;
         }
+        Box::pin(self.maybe_recover_missing_agent_session(
+            &mut result,
+            stale_session::StaleSessionRecovery {
+                session,
+                child: &mut child,
+                agent_sid: &agent_sid,
+                resumed,
+                stops,
+                cancels,
+                control,
+                cloud_mobile,
+                trust_gate,
+                device: device.as_deref(),
+                prompt_id: &prompt_id,
+                turn_id: &turn_id,
+                turn_seq,
+                client,
+                run: &run,
+                provenance: provenance.as_ref(),
+                relay,
+                person,
+                rules_owed,
+                confirm_team_write,
+                team_enabled,
+                team_messages: &team_messages,
+                team_prompt_ids: &team_prompt_ids,
+                pushed: &pushed,
+                blocks: &mut blocks,
+                told: &mut told,
+                family_gate: &mut family_gate,
+            },
+        ))
+        .await;
         // The account behind this harness is exhausted: move the session
         // onto its fallback profile (the subrouter pool for Claude), which
         // resumes the same agent session, and run the prompt once more.
@@ -1560,31 +1595,6 @@ impl Hub {
     }
 }
 
-/// Clears `Session::ending` once `finish_turn` leaves, however it leaves, and wakes a shutdown
-/// waiting for ends under way (`shutdown.rs` `settle_ends`).
-struct EndUnderWay<'a> {
-    hub: &'a Hub,
-    session: &'a Session,
-    turn_id: &'a str,
-}
-
-impl EndUnderWay<'_> {
-    fn clear(&self) {
-        let mut ending = self.session.ending.lock().unwrap_or_else(|e| e.into_inner());
-        if ending.as_ref().is_some_and(|t| t.turn_id == self.turn_id) {
-            *ending = None;
-        }
-        drop(ending);
-        self.hub.ends_moved.notify_waiters();
-    }
-}
-
-impl Drop for EndUnderWay<'_> {
-    fn drop(&mut self) {
-        self.clear();
-    }
-}
-
 /// The `lastTurn` a turn's `turn_result` message leaves on the session, ended at `ended_at`.
 pub(super) fn last_turn_of(turn_result: &Value, ended_at: u64) -> Value {
     let mut last = serde_json::Map::new();
@@ -1600,22 +1610,6 @@ pub(super) fn last_turn_of(turn_result: &Value, ended_at: u64) -> Value {
         }
     }
     Value::Object(last)
-}
-
-/// The chat's transcript as a rehydrated agent's first prompt gets it, under the note its session
-/// holds (`Session::rehydrate_note`, a fork onto another harness), else the restore's own.
-fn restored_transcript(session: &Session, transcript: &str) -> Value {
-    let note = session
-        .rehydrate_note
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .unwrap_or_else(|| {
-            "acpmux restored this conversation on a new agent session; tool state was not restored"
-                .to_owned()
-        })
-        .replace('"', "'");
-    json!({"type": "text", "text": format!("<restored_transcript note=\"{note}\">\n{transcript}\n</restored_transcript>\n")})
 }
 
 #[cfg(test)]
