@@ -41,10 +41,10 @@ extension AgentPaneTransport {
                 }
                 // task-owner: one read per socket, ending within ``statusReadLimit``; its slot is
                 // released on every exit. A closed socket drops the result through the normal inbound path.
+                let statusCall = snapshot.statusCall
                 Task.detached(priority: .utility) {
                     defer { socket.statusRead.end() }
-                    let result = try? await AcpmuxStatusClient.call(socketPath: path, method: "_acpmux/status",
-                                                                   deadline: Self.statusReadLimit)
+                    let result = try? await AcpmuxStatusClient.rawStatus(socketPath: path, caller: statusCall, deadline: Self.statusReadLimit)
                     let reply = result.flatMap {
                         AcpmuxRequestIds.encode(["jsonrpc": "2.0", "id": relayID, "result": $0])
                     } ?? Self.statusError(relayID: relayID)

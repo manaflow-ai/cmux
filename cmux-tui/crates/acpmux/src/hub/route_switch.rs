@@ -452,7 +452,13 @@ impl Hub {
         route: Option<String>,
         now: bool,
     ) -> Result<Value, RpcError> {
+        if session.moving().is_some() {
+            return Err(super::queue::moving_error(session));
+        }
         let meta = session.meta();
+        if let Some(to) = meta.moved_to.as_ref() {
+            return Err(super::transfer_out::moved_error(to));
+        }
         let (dir, state, profile) = {
             let config = self.config.read().await;
             let (dir, state) = routes::places(&config);

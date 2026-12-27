@@ -52,6 +52,14 @@ pub(crate) fn is_usage_limit_error(message: &str) -> bool {
     if is_capacity_error(message) && contains_ascii_ci(message, "no non-exhausted") {
         return false;
     }
+    // A local proxy or gateway can reject with HTTP 429 when it cannot reach its upstream
+    // gateway ("Request rejected (429) · ... gateway unreachable from this machine; retrying
+    // (dial tcp 127.0.0.1:4026: connect: connection refused)"). That is a transport outage,
+    // never an account rate limit; reading it as `rate_limit` racks up `rate_hold` strikes
+    // and parks the chat on half-hour backoffs instead of waiting out the refused connection.
+    if is_refused_connection(message) || is_gateway_unreachable(message) {
+        return false;
+    }
     (contains_ascii_ci(message, "reached your") && contains_ascii_ci(message, "limit"))
         // Claude Code: "You've hit your limit · resets 3pm" (2026-10-20).
         || contains_ascii_ci(message, "hit your limit")
@@ -124,6 +132,7 @@ pub fn says_connection_dropped(message: &str) -> bool {
         "bad gateway",
         "service unavailable",
         "gateway timeout",
+        "gateway unreachable",
         "upstream connect error",
         "request timed out",
         // Cloud v2 bridge timeouts and transient outages (`cloud-ts/apps/cmux-bridge/src/bridge.ts`):
@@ -191,6 +200,23 @@ pub(crate) fn model_not_available(message: &str) -> bool {
 /// turn on "API Error: Connection refused (ECONNREFUSED)" and sat failed).
 pub fn is_refused_connection(message: &str) -> bool {
     contains_ascii_ci(message, "econnrefused") || contains_ascii_ci(message, "connection refused")
+}
+
+/// Whether an error says the inference gateway could not be reached (`gateway unreachable`),
+/// e.g. a local proxy rejecting with HTTP 429 while dialing a stopped or unreachable gateway.
+pub fn is_gateway_unreachable(message: &str) -> bool {
+    contains_ascii_ci(message, "gateway unreachable")
+}
+
+/// Whether a `transport` error is a gateway or route outage that ends once the gateway or route
+/// answers again (waited out in `auto_resume::waits_it_out` instead of burning finite retry
+/// attempts).
+pub(crate) fn is_transport_outage(message: &str) -> bool {
+    is_refused_connection(message)
+        || is_gateway_unreachable(message)
+        || is_route_refused(message)
+        || is_route_account_signed_out(message)
+        || is_gateway_error(message)
 }
 
 /// Whether `message` is Google / Antigravity's mid-turn `NOT_FOUND (code 404): Requested

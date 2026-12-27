@@ -222,28 +222,28 @@ function computeVersionKey(name: string): VersionKey {
 
 function nameMeta(name: string): NameMeta {
   let meta = metaKept.get(name);
-  if (meta) return meta;
-  const key = computeVersionKey(name);
-  const vLen = key.version.length;
-  meta = {
-    key,
-    v0: vLen > 0 ? key.version[0]! : -1,
-    v1: vLen > 1 ? key.version[1]! : -1,
-    vLen,
-    aliasLines: buildAliasLines(key.line, vLen),
-    isDefault: isDefaultChoiceName(name),
-    parts: undefined,
-  };
-  if (metaKept.size >= KEYS_KEPT) metaKept.delete(metaKept.keys().next().value!);
+  if (meta) metaKept.delete(name);
+  else {
+    const key = computeVersionKey(name);
+    const vLen = key.version.length;
+    meta = {
+      key,
+      v0: vLen > 0 ? key.version[0]! : -1,
+      v1: vLen > 1 ? key.version[1]! : -1,
+      vLen,
+      aliasLines: buildAliasLines(key.line, vLen),
+      isDefault: isDefaultChoiceName(name),
+      parts: undefined,
+    };
+    if (metaKept.size >= KEYS_KEPT) metaKept.delete(metaKept.keys().next().value!);
+  }
   metaKept.set(name, meta);
   return meta;
 }
 
 /// The line, version and date a model's name states. The part after " · " is a detail
 /// ("Opus 5.5 · 1M context"), never the version.
-export function versionKey(name: string): VersionKey {
-  return nameMeta(name).key;
-}
+export const versionKey = (name: string): VersionKey => nameMeta(name).key;
 
 function compareMeta(a: NameMeta, b: NameMeta): number {
   if (a.v0 !== b.v0) return b.v0 - a.v0;

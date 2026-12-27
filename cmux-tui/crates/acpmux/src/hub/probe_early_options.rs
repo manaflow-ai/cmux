@@ -223,17 +223,35 @@ pub(super) fn apply_probe_route_env(
     }
 }
 
+/// Applies route-backed environment overrides relevant to auth fingerprinting (`GEMINI_HOME` for
+/// Antigravity, `OPENROUTER_API_KEY` for OpenRouter) without mutating unrelated families.
+pub(super) fn apply_fingerprint_route_env(
+    family: &str,
+    places: Option<&(Option<std::path::PathBuf>, std::path::PathBuf)>,
+    env: &mut std::collections::BTreeMap<String, String>,
+) {
+    let Some((dir, state)) = places else { return };
+    match family {
+        "antigravity" => {
+            apply_antigravity_route_env(dir.as_deref(), state, env);
+        }
+        "openrouter" => apply_openrouter_route_env(dir.as_deref(), state, env),
+        _ => {}
+    }
+}
+
 /// Computes a harness's auth-file fingerprint for model probing, applying the active Antigravity
-/// account route (`GEMINI_HOME`) when `family == "antigravity"`.
+/// account route (`GEMINI_HOME`) or OpenRouter Models route (`OPENROUTER_API_KEY`).
 pub(super) fn probe_auth_fingerprint(
     family: &str,
     dir: Option<&std::path::Path>,
     state: &std::path::Path,
     env: &std::collections::BTreeMap<String, String>,
 ) -> Option<crate::harness_health::agent_files::AuthFingerprint> {
-    if family == "antigravity" {
+    if matches!(family, "antigravity" | "openrouter") {
         let mut scoped = env.clone();
-        apply_antigravity_route_env(dir, state, &mut scoped);
+        let places = (dir.map(std::path::Path::to_path_buf), state.to_path_buf());
+        apply_fingerprint_route_env(family, Some(&places), &mut scoped);
         return crate::harness_health::agent_files::auth_fingerprint(family, &scoped);
     }
     crate::harness_health::agent_files::auth_fingerprint(family, env)

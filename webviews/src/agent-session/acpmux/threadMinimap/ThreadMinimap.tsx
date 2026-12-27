@@ -473,10 +473,10 @@ function ThreadMinimapView({
   // The effect below clears it on unmount or page hide.
   const hideRailAfterGrace = () => {
     if (railHideTimer.current !== undefined) clearTimeout(railHideTimer.current);
-    const grace = reducedMotion() || document.hidden ? 0 : HOVER_INTENT.cardGrace;
+    const grace = reducedMotion() || isPageHidden(document) ? 0 : HOVER_INTENT.cardGrace;
     railHideTimer.current = setTimeout(() => {
       railHideTimer.current = undefined;
-      if (overStrip.current && !document.hidden) return;
+      if (overStrip.current && !isPageHidden(document)) return;
       setRailRevealed(false);
       const active = rail.current?.ownerDocument.activeElement;
       const held = rail.current?.contains(active ?? null) || card.current?.contains(active ?? null);
@@ -1840,6 +1840,18 @@ function ThreadMinimapView({
     setReveal(undefined);
     dismiss();
   }, [shown, dismiss, wave]);
+
+  // Mirror the rail's presence and side onto the scroller so conversation.css does not need
+  // `.acpmux-scroll:has(> .acpmux-minimap)`, avoiding `:has()` invalidations on every row mount/unmount.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (shown) el.setAttribute("data-minimap-side", side);
+    else el.removeAttribute("data-minimap-side");
+    return () => {
+      el.removeAttribute("data-minimap-side");
+    };
+  }, [scroller, shown, side]);
 
   if (!shown) return null;
   const leaveRail = (relatedTarget: EventTarget | null = null) => {

@@ -20,7 +20,8 @@ export function setPopupInsetTop(height: number, source = "tabRow"): void {
   const value = Number.isFinite(height) && height > 0 ? height : 0;
   if (value) sources.set(source, value);
   else sources.delete(source);
-  const next = Math.max(0, ...sources.values());
+  let next = 0;
+  for (const h of sources.values()) if (h > next) next = h;
   if (next === insetTop) return;
   insetTop = next;
   for (const listener of listeners) listener();

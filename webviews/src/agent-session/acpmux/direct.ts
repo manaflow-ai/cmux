@@ -13748,7 +13748,13 @@ export class AcpmuxDirectClient {
       ...(inline ? { inlineParts: inline.parts } : {}),
       ...(attachments.some((chip) => !isBehindSend(chip)) ? { images: attachedImages(attachments) } : {}),
       pending: true,
-      delivery: { state: "sending", promptId, sessionId, sentAt: at, ...(steer ? { queued: true } : {}) },
+      delivery: {
+        state: "sending",
+        promptId,
+        sessionId,
+        sentAt: at,
+        ...(steer && this.workingNow() ? { queued: true } : {}),
+      },
     };
     this.rows.set(rowId, drawn);
     this.aheadDrawn.set(promptId, drawn);
@@ -13970,12 +13976,16 @@ export class AcpmuxDirectClient {
     // Delivery (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);
     before?.timers.forEach(clearTimeout);
+    // Only mark `queued` when steering into a turn the pane already sees running: `Composer` also
+    // passes `steer: true` on idle sends (`steersUnseen`) so acpmux can steer an unseen turn, and
+    // stamping `delivery.queued` while idle misclassifies the new prompt as a mid-turn steer in
+    // `turns.ts` (`sentSteer`) and `tanStackRooms.ts` (`isQueuedSteerRow`).
     const delivery: PromptDelivery = {
       state: "sending",
       promptId,
       sessionId,
       sentAt: at,
-      ...(steer ? { queued: true } : {}),
+      ...(steer && this.workingNow() ? { queued: true } : {}),
       ...(this.summary?.host ? { connection: String(this.summary.host) } : {}),
     };
     this.deliveries.set(promptId, { delivery, rowId, timers: [] });

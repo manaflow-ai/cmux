@@ -142,6 +142,12 @@ public extension PageDescriptor {
         resources.appending(path: "markdown-viewer", directoryHint: .isDirectory)
     }
 
+    /// The bundled agent-pane folder (`CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane`),
+    /// whose `chunks/` hold the bundled chat UI `.woff2` faces shared with Settings.
+    nonisolated static func agentPaneResources(inAppResources resources: URL) -> URL {
+        resources.appending(path: "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane", directoryHint: .isDirectory)
+    }
+
     /// The markdown page's entry html inside ``diffResource``.
     static let markdownEntry = "markdown-page.html"
     /// The code editor page's entry html inside ``diffResource``.

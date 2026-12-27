@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Projected folders (RFD 0007): a Mac folder on a Cloud machine, or a git commit on a lane VM, from a stat-only manifest, file bytes fetched on first read, edits kept in an upper folder on the machine"
+autotests = false
 
 [lints]
 workspace = true
@@ -65,9 +66,16 @@ cmux-egress = { path = "../cmux-egress", default-features = false, features = ["
 tempfile = "3"
 
 [[test]]
-name = "git_mount_restart"
+name = "it"
+path = "tests/it/main.rs"
 required-features = ["nfs"]
 
+# Re-execs current_exe() in child helper processes.
 [[test]]
-name = "s3_push"
-required-features = ["nfs"]
+name = "overlay_stress"
+path = "tests/overlay_stress.rs"
+
+# Installs process-wide cmux_egress::capture hook.
+[[test]]
+name = "seeded_secret"
+path = "tests/seeded_secret.rs"

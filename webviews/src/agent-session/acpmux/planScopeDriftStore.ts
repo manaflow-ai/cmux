@@ -13,6 +13,13 @@ const states = new Map<string, ScopeState>();
 const settledStates = new Set<string>();
 const pendingEdits = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
+const LEADING_DOT_SLASH_RE = /^\.\//;
+const TRAILING_SLASH_RE = /\/+$/;
+const PLAN_FILE_RE = /(?:^|\/)\.claude\/plans\//;
+const LEADING_SLASH_RE = /^\/+/;
+const PLAN_SCOPE_TOKEN_RE =
+  /(?:^|[\s(`'"*])((?:\/|\.\.?\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@*~-]+)+\/?|[A-Za-z0-9_.@-]+\.[A-Za-z0-9_-]+)(?=$|[\s)`'"*,.:;])/g;
+const TRAILING_GLOB_RE = /\/(?:\*\/?)+$/;
 
 function syncStateRetention(sessionId: string, state: ScopeState): void {
   states.set(sessionId, state);
@@ -42,12 +49,12 @@ const notify = () => {
 
 function pathOf(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const path = value.replaceAll("\\", "/").replace(/^\.\//, "").trim();
+  const path = value.replaceAll("\\", "/").replace(LEADING_DOT_SLASH_RE, "").trim();
   return path && path !== "." ? path : undefined;
 }
 
 function inScope(path: string, scope: string): boolean {
-  const normalizedScope = scope.replace(/\/+$/, "");
+  const normalizedScope = scope.replace(TRAILING_SLASH_RE, "");
   if (path === normalizedScope || path.startsWith(`${normalizedScope}/`)) return true;
   return (
     !normalizedScope.startsWith("/") && (path.endsWith(`/${normalizedScope}`) || path.includes(`/${normalizedScope}/`))
@@ -56,7 +63,7 @@ function inScope(path: string, scope: string): boolean {
 
 // Claude Code writes its plan here before it asks for approval: the plan's own file is never drift.
 function isPlanFile(path: string): boolean {
-  return /(?:^|\/)\.claude\/plans\//.test(path);
+  return PLAN_FILE_RE.test(path);
 }
 
 function areaOf(path: string): string {
@@ -67,7 +74,7 @@ function areaOf(path: string): string {
     const slash = path.lastIndexOf("/");
     return slash > 0 ? `${path.slice(0, slash)}/` : path;
   }
-  const relative = path.replace(/^\/+/, "");
+  const relative = path.replace(LEADING_SLASH_RE, "");
   const slash = relative.indexOf("/");
   return slash < 0 ? relative : `${relative.slice(0, slash)}/`;
 }
@@ -75,12 +82,11 @@ function areaOf(path: string): string {
 /** Extract likely file and directory paths from a plan while ignoring prose. */
 export function planScopeFromMarkdown(markdown: string): string[] {
   const found = new Set<string>();
-  const token =
-    /(?:^|[\s(`'"*])((?:\/|\.\.?\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@*~-]+)+\/?|[A-Za-z0-9_.@-]+\.[A-Za-z0-9_-]+)(?=$|[\s)`'"*,.:;])/g;
-  for (const match of markdown.matchAll(token)) {
+  PLAN_SCOPE_TOKEN_RE.lastIndex = 0;
+  for (const match of markdown.matchAll(PLAN_SCOPE_TOKEN_RE)) {
     const path = pathOf(match[1]);
     if (!path || path.startsWith("http://") || path.startsWith("https://")) continue;
-    found.add(path.replace(/\/(?:\*\/?)+$/, "/"));
+    found.add(path.replace(TRAILING_GLOB_RE, "/"));
   }
   return [...found];
 }
@@ -134,7 +140,11 @@ export function observePlanEdit(sessionId: string, paths: readonly string[]): Pl
   syncStateRetention(sessionId, state);
   const named = paths.map(pathOf).filter((path): path is string => !!path && !isPlanFile(path));
   // One edit names one file, often twice (relative and absolute): any spelling in scope covers it.
-  if (named.some((path) => [...state.scope].some((scope) => inScope(path, scope)))) return undefined;
+  for (const path of named) {
+    for (const scope of state.scope) {
+      if (inScope(path, scope)) return undefined;
+    }
+  }
   for (const path of named) {
     const area = areaOf(path);
     if (state.reported.has(area)) continue;

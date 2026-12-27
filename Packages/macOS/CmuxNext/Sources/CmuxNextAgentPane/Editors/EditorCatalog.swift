@@ -145,7 +145,7 @@ public import CmuxNextWindowRules
             return true
         }
         if detected().editor(app) != nil { return open([folder], in: app) == nil }
-        guard let url = Self.application(named: app) else { return false }
+        guard let url = applications.applicationURL(bundleID: app) ?? Self.applicationAtPath(named: app) else { return false }
         applications.open([folder], withApplicationAt: url)
         return true
     }
@@ -153,6 +153,10 @@ public import CmuxNextWindowRules
     /// An app by bundle id, `.app` path, or name in the Applications folders; one rule for every "open with" field.
     nonisolated public static func application(named app: String) -> URL? {
         if let byID = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) { return byID }
+        return applicationAtPath(named: app)
+    }
+
+    nonisolated private static func applicationAtPath(named app: String) -> URL? {
         let expanded = (app as NSString).expandingTildeInPath
         if expanded.hasSuffix(".app"), FileManager.checked.fileExists(atPath: expanded) { return URL(fileURLWithPath: expanded, isDirectory: true) }
         let name = app.hasSuffix(".app") ? app : app + ".app"

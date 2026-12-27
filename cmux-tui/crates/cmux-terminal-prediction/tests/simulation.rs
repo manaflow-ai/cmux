@@ -6,7 +6,7 @@
 //! and re-anchors the overlay. After every event it checks that each glyph the
 //! overlay draws lands on the cell its character actually occupies.
 
-mod common;
+use super::common;
 
 use SimulatedKey::{Backspace, Character};
 use cmux_terminal_prediction::{PredictionConfiguration, Standing, TerminalPredictionEngine};

@@ -1,5 +1,5 @@
 import { type RefObject, useLayoutEffect } from "react";
-import { createSharedResizeObserver, observeElementsResize } from "../../ui/sharedResizeObserver";
+import { createSharedResizeObserver, observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
 
 // The composer's controls row never cuts a label (Leo 2026-10-14: "Claude Opus …", "Medi…"). A
 // narrower pane swaps whole units, never letters: the model, effort (its own chip, Leo 2026-10-15:
@@ -393,12 +393,14 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     // The forms follow the composer's width too, so they are written on every pass.
     let frame = 0;
     let chipsDirty = false;
+    let lastWidth = element.clientWidth;
     const fit = () => {
       frame = 0;
       if (chipsDirty) {
         chipsDirty = false;
         watchChips();
       }
+      lastWidth = element.clientWidth;
       const { step, width } = rowStepWithWidth(element);
       show(element, step, width);
     };
@@ -409,6 +411,21 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
       }
       if (!frame) frame = requestAnimationFrame(fit);
     };
+    // Run synchronously pre-paint when the row's own width changes (pane split/close/resize) so
+    // frame N paints already fitted instead of snapping a frame later; chip-only resizes at the
+    // same width still coalesce via rAF so descendant form changes never trigger a ResizeObserver loop.
+    const onResize = () => {
+      const width = element.clientWidth;
+      if (width !== lastWidth) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        fit();
+        return;
+      }
+      schedule();
+    };
     fit();
     // The row's own width (the pane), and a chip's (a new model or mode name, a chip that comes or goes).
     // The row's own items too, through `display: contents` wrappers (the quiet row's `.acpmux-chips`,
@@ -418,7 +435,7 @@ export function useRowFit(bar: RefObject<HTMLElement | null>, row?: unknown): vo
     // resize them as well; the next pass computes the same step (fitStep's LABELS_BACK keeps it from
     // flipping), so it settles. An item that leaves the row stops being observed; `disconnect` below
     // ends the rest.
-    const resize = createSharedResizeObserver(schedule);
+    const resize = createSharedResizeObserver(onResize);
     resize.observe(element);
     const watched = new Set<Element>();
     const watchChips = () => {
@@ -479,8 +496,10 @@ export function useRowWrap(
     const host = element ? hostOf(element) : null;
     if (!element || !host) return;
     let frame = 0;
+    let lastHostWidth = host.clientWidth;
     const fit = () => {
       frame = 0;
+      lastHostWidth = host.clientWidth;
       const wraps = rowWraps(rowLeast(element), room(host), host.hasAttribute("data-row-wrap"));
       if (wraps !== host.hasAttribute("data-row-wrap")) host.toggleAttribute("data-row-wrap", wraps);
     };
@@ -492,7 +511,30 @@ export function useRowWrap(
       if (!frame) frame = requestAnimationFrame(fit);
     };
     fit();
-    const stopResize = observeElementsResize([host, element], schedule);
+    // When hosted inside `.nt-screen` (whose border-box is locked to the pane viewport and never
+    // changes height when `host` toggles `data-row-wrap`), observe the screen directly and run `fit`
+    // synchronously pre-paint on width changes. Toggling `data-row-wrap` on `host` then settles in
+    // the same frame without triggering a ResizeObserver loop on `host`.
+    const boundary = host.closest<HTMLElement>(".nt-screen");
+    let stopResize: () => void;
+    if (boundary) {
+      const stopBoundary = observeElementResize(boundary, () => {
+        if (host.clientWidth !== lastHostWidth) {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          fit();
+        }
+      });
+      const stopElement = observeElementResize(element, schedule);
+      stopResize = () => {
+        stopBoundary();
+        stopElement();
+      };
+    } else {
+      stopResize = observeElementsResize([host, element], schedule);
+    }
     const mutation = new MutationObserver(schedule);
     mutation.observe(element, { childList: true, subtree: true, characterData: true });
     return () => {

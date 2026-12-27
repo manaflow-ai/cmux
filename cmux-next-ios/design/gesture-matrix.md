@@ -28,16 +28,16 @@ bar and card swipes. Only the pairs where two recognizers can both take a touch 
 
 Status: OK (right today), FIXED (wrong before, fixed; the PR or the rule named), OPEN (wrong, its PR or issue named).
 Test: the UI or unit suite that guards it. #73277 (the 2026-11-22 rollback) removed `GestureConflictUITests` with
-`ComposerTextDragClaim` and `NavigationPopExclusion.startsOnOwnDrag`; the suite is back (2026-12-07, run on an
-iPhone 17 Pro simulator, Xcode 27.2). Rows 1, 2 and 3b fail on this tree, so they are OPEN, and their cells expect
-that failure strictly (`expectRolledBackDragClaim`): bringing the drag claim back turns them red until that call goes.
+`ComposerTextDragClaim` and `NavigationPopExclusion.startsOnOwnDrag`; the suite came back in #76835, and #85748
+restored the chat composer's drag claim via `MobileComposerPull` (followed by top-of-draft handoff from the text
+view's pan recognizer so row 3b lowers the keyboard from the top of a long draft).
 
 | # | Surface | Region x gesture | Should | Status | Test or PR |
 |---|---|---|---|---|---|
-| 1 | Agent chat (pushed) | long draft x drag down | draft scrolls, keyboard stays | OPEN (#73277 rolled back `ComposerTextDragClaim`: the drag lowers the keyboard) | `testChat_ComposerLongDraft_DragDown_ScrollsText` |
-| 2 | Agent chat (tab) | long draft x drag down | draft scrolls, keyboard stays | OPEN (#73277, as row 1) | `testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText` |
+| 1 | Agent chat (pushed) | long draft x drag down | draft scrolls, keyboard stays | FIXED (`MobileComposerPull`, #85748: pan yields when text view can scroll down) | `testChat_ComposerLongDraft_DragDown_ScrollsText` |
+| 2 | Agent chat (tab) | long draft x drag down | draft scrolls, keyboard stays | FIXED (`MobileComposerPull`, #85748: pan yields when text view can scroll down) | `testWorkspaceChat_ComposerLongDraft_DragDown_ScrollsText` |
 | 3 | Agent chat | short draft x swipe down | keyboard goes down | OK | `testChat_ComposerShortDraft_SwipeDown_LowersKeyboard` |
-| 3b | Agent chat | long draft at its top x swipe down | keyboard goes down | OPEN (#73277: the first drag, which should scroll the draft, already lowers the keyboard) | `testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard` |
+| 3b | Agent chat | long draft at its top x swipe down | keyboard goes down | FIXED (`MobileComposerPull`: text view pan requires composer pull pan to fail, so at top a downward swipe lowers the keyboard) | `testChat_ComposerLongDraftAtTop_SwipeDown_LowersKeyboard` |
 | 4 | Terminal | long draft x drag down | draft scrolls | OK | `testTerminal_ComposerLongDraft_DragDown_ScrollsText` |
 | 5 | Terminal | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule: the back swipe never starts mid-screen) | `EdgeBackSwipe` kit tests; `testTerminal_ComposerEditing_SwipeRight_StaysInWorkspace` |
 | 6 | Agent chat (tab) | composer editing x swipe right | caret moves, no back | FIXED (left-edge rule) | `EdgeBackSwipe` kit tests; `testWorkspaceChat_ComposerEditing_SwipeRight_StaysInWorkspace` |

@@ -13,6 +13,7 @@ import type { HeaderPullRequest } from "./headerState";
 import type { PullRequestOps, HeaderOperationAction } from "./pullRequestOps";
 import { pullRequestStatus, checkPresentation } from "./pullRequestOps";
 import { intl } from "../../../ui/intl";
+import { getLru, touchLru, weakJsonKey } from "../../../ui/runtimeCache";
 
 export const NATIVE_MAX_TOOLS = 16;
 export const NATIVE_MAX_MENU_ITEMS = 32;
@@ -88,18 +89,15 @@ const characters = () => (segmenter ??= intl.Segmenter(undefined, { granularity:
 const encoder = new TextEncoder();
 
 /// Match AgentPaneTabRowTools.swift: non-empty, at most 64 graphemes and 256 UTF-8 bytes.
-/// The pane builds the native row's menus on every render (a tool call's output update too), from
-/// the same labels each time: each answer is kept, in a bounded cache.
 const boundedTexts = new Map<string, string>();
 
 export function boundedNativeText(value: string, fallback = "…"): string {
   const key = `${fallback}\u0000${value}`;
-  const kept = boundedTexts.get(key);
+  const kept = getLru(boundedTexts, key);
   if (kept !== undefined) return kept;
   const result = boundTextNow(String(value), fallback);
   if (boundedTexts.size >= 2048) boundedTexts.delete(boundedTexts.keys().next().value!);
-  boundedTexts.set(key, result);
-  return result;
+  return touchLru(boundedTexts, key, result);
 }
 
 function boundTextNow(value: string, fallback: string): string {
@@ -241,7 +239,7 @@ function pullRequestBinding(
   const { ops } = extra;
   const value = ops.displayed ?? extra.value;
   const identity = key(ops.identity || "pullRequest");
-  const revision = key(JSON.stringify(value.checkList));
+  const revision = key(weakJsonKey(value.checkList));
   const menu: NativeRowMenuItem[] = [],
     runs = new Map<string, () => void>();
   const openId = `pullRequest.open:${identity}`;
@@ -283,7 +281,7 @@ function needsYouBinding(extra: NativeRowNeedsYou, t: Translate, key: NativeMenu
   if (extra.mode === "off") return undefined;
   const capabilities = needsYouModeCapabilities(extra.mode);
   const runs = new Map<string, () => void>();
-  const revision = key(JSON.stringify([extra.mode, extra.items]));
+  const revision = key(`${extra.mode}:${weakJsonKey(extra.items)}`);
   const menu = extra.items.map((item, itemIndex) => {
     const itemKey = `${revision}:${itemIndex}`,
       children: NativeRowMenuItem[] = [];

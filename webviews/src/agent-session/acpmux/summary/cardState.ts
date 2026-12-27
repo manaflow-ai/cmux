@@ -40,8 +40,12 @@ function readPanelHidden() {
 function setPanelHidden(hidden: boolean) {
   panelHidden = hidden;
   try {
-    if (hidden) globalThis.localStorage?.setItem(PANEL_KEY, "hidden");
-    else globalThis.localStorage?.removeItem(PANEL_KEY);
+    const store = globalThis.localStorage;
+    if (store) {
+      if (hidden) {
+        if (store.getItem(PANEL_KEY) !== "hidden") store.setItem(PANEL_KEY, "hidden");
+      } else if (store.getItem(PANEL_KEY) !== null) store.removeItem(PANEL_KEY);
+    }
   } catch {
     // Storage may be absent (tests, private windows): keep the in-page choice.
   }
@@ -52,7 +56,8 @@ function setPanelHidden(hidden: boolean) {
 /// share one session id.
 export function resetSummaryCards() {
   try {
-    globalThis.localStorage?.removeItem(PANEL_KEY);
+    const store = globalThis.localStorage;
+    if (store && store.getItem(PANEL_KEY) !== null) store.removeItem(PANEL_KEY);
   } catch {
     // Nothing stored.
   }

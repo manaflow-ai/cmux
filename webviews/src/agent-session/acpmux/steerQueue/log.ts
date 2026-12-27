@@ -18,9 +18,17 @@ const TEXT_LIMIT = 280;
 
 const ACTS = new Set<SteerActKind>(["steer", "redirect", "stop", "fork", "reply"]);
 
-export function readSteerLog(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): SteerAct[] {
+function safeLocalStorage(): Storage | undefined {
   try {
-    const parsed: unknown = JSON.parse(storage?.getItem(STEER_LOG_KEY) ?? "[]");
+    return globalThis.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readSteerLog(storage?: Pick<Storage, "getItem">): SteerAct[] {
+  try {
+    const parsed: unknown = JSON.parse((storage ?? safeLocalStorage())?.getItem(STEER_LOG_KEY) ?? "[]");
     return Array.isArray(parsed) ? parsed.filter(isAct) : [];
   } catch {
     return [];
@@ -31,12 +39,14 @@ export function readSteerLog(storage: Pick<Storage, "getItem"> | undefined = glo
 export function recordSteer(
   log: readonly SteerAct[],
   act: SteerAct,
-  storage: Pick<Storage, "setItem"> | undefined = globalThis.localStorage,
+  storage?: Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>,
 ): SteerAct[] {
   const kept = { ...act, ...(act.text ? { text: act.text.slice(0, TEXT_LIMIT) } : {}) };
   const next = [...log, kept].slice(-STEER_LOG_LIMIT);
   try {
-    storage?.setItem(STEER_LOG_KEY, JSON.stringify(next));
+    const store = storage ?? safeLocalStorage();
+    const raw = JSON.stringify(next);
+    if (store && store.getItem?.(STEER_LOG_KEY) !== raw) store.setItem(STEER_LOG_KEY, raw);
   } catch {
     // A full or private storage keeps the record for this page only.
   }

@@ -27,7 +27,10 @@
 // MessageChannel post from the next animation frame so `measure()` runs right after paint with
 // clean layout (zero forced synchronous layouts). Closing the surface removes all of it. A window
 // without those observers (a test DOM) gets nothing.
+import { matchesMedia } from "../mediaQuery";
 import { type RefObject, useLayoutEffect } from "react";
+import { getMediaQuery } from "../mediaQuery";
+import { observeRootAttributes } from "../rootAttributeObserver";
 import { createSharedResizeObserver } from "../sharedResizeObserver";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
 import { REFRACTIONS, type Refraction, refractionNamed, rimMap } from "./rimRefraction";
@@ -332,18 +335,6 @@ export function drawsBackdropOver(view: Window): boolean {
  * - Hover cards (`owner === "hover-card"`) blur in every Chromium page (glass.css line 661).
  * - Every other surface blurs only in a see-through page (`data-cmux-see-through` on `<html>`). */
 const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
-const reducedTransparencyQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
-
-function reducedTransparencyMatches(view: Window): boolean {
-  const matchMedia = view.matchMedia;
-  if (typeof matchMedia !== "function") return false;
-  let entry = reducedTransparencyQueries.get(view);
-  if (!entry || entry.matchMedia !== matchMedia) {
-    entry = { matchMedia, query: matchMedia.call(view, REDUCED_TRANSPARENCY_QUERY) };
-    reducedTransparencyQueries.set(view, entry);
-  }
-  return entry.query.matches;
-}
 
 export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", reduceTransparency?: boolean): boolean {
   const root = doc.documentElement;
@@ -356,7 +347,7 @@ export function seeThroughBlurApplies(doc: Document, view: Window, owner = "", r
   ) {
     return false;
   }
-  const reduced = reduceTransparency ?? reducedTransparencyMatches(view);
+  const reduced = reduceTransparency ?? matchesMedia(REDUCED_TRANSPARENCY_QUERY, view);
   return !reduced;
 }
 
@@ -371,8 +362,8 @@ function canFollow(view: Window): boolean {
 
 type RootWatcher = {
   listeners: Set<() => void>;
-  observer: MutationObserver;
-  media: MediaQueryList | null;
+  stopRoot: () => void;
+  media: MediaQueryList | undefined;
   onMediaChange: () => void;
 };
 
@@ -393,16 +384,10 @@ function watchDocumentGlass(
     const notify = () => {
       for (const listener of listeners) listener();
     };
-    const observer = new view.MutationObserver(notify);
-    if (doc.documentElement) {
-      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ROOT_WATCH_ATTRIBUTES });
-    }
-    const media =
-      typeof view.matchMedia === "function" ? view.matchMedia("(prefers-reduced-transparency: reduce)") : null;
-    if (media && typeof media.addEventListener === "function") {
-      media.addEventListener("change", notify);
-    }
-    watcher = { listeners, observer, media, onMediaChange: notify };
+    const stopRoot = observeRootAttributes(doc, ROOT_WATCH_ATTRIBUTES, notify);
+    const media = getMediaQuery("(prefers-reduced-transparency: reduce)", view);
+    media?.addEventListener?.("change", notify);
+    watcher = { listeners, stopRoot, media, onMediaChange: notify };
     rootWatchers.set(doc, watcher);
   }
   watcher.listeners.add(onChange);
@@ -412,10 +397,8 @@ function watchDocumentGlass(
     stop: () => {
       current.listeners.delete(onChange);
       if (current.listeners.size === 0) {
-        current.observer.disconnect();
-        if (current.media && typeof current.media.removeEventListener === "function") {
-          current.media.removeEventListener("change", current.onMediaChange);
-        }
+        current.stopRoot();
+        current.media?.removeEventListener?.("change", current.onMediaChange);
         if (rootWatchers.get(doc) === current) rootWatchers.delete(doc);
       }
     },
