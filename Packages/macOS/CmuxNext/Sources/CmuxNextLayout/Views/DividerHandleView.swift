@@ -69,6 +69,7 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     /// Escape and modifier keys while a drag runs: this handle is never first responder, so it
     /// would hear neither. Installed on the press, removed when the drag ends.
     private var keyMonitor: Any?
+    private var dragFocusObservers: [NSObjectProtocol] = []
 
     init(kind: Kind, axis: SplitAxis) {
         self.kind = kind
@@ -332,11 +333,23 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
             if event.keyCode == 53 { self.cancelOperation(nil) }
             return event.keyCode == 53 ? nil : event
         }
+        let nc = NotificationCenter.default
+        var specs: [(Notification.Name, AnyObject?)] = [(NSApplication.didResignActiveNotification, nil)]
+        if let window { specs.append((NSWindow.didResignKeyNotification, window)) }
+        dragFocusObservers = specs.map { name, object in
+            nc.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { // main-proof: observer on queue: .main
+                    self?.cancelOperation(nil)
+                }
+            }
+        }
     }
 
     private func stopKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        for observer in dragFocusObservers { NotificationCenter.default.removeObserver(observer) }
+        dragFocusObservers.removeAll()
     }
 
     override func viewDidChangeEffectiveAppearance() {

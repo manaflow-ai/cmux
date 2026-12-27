@@ -100,6 +100,8 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     /// A click on the resting shape grows it until the keys leave.
     private var holdsOpen = false
     private var press: (start: NSPoint, frame: NSRect, expanded: NSRect, edges: Set<NSRectEdge>, moved: Bool)?
+    private var dragCancelMonitor: Any?
+    private var dragCancelObservers: [NSObjectProtocol] = []
     private var styleTask: Task<Void, Never>?
     private var sourced: Look?
     /// The cmux window's content the panel was last mounted for.
@@ -235,6 +237,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
 
     /// Floating or docked: the corners, the shadow and the Dock/Float button follow.
     public func setFloating(_ floating: Bool) {
+        if !floating { cancelDrag() }
         self.floating = floating
         applyDockedWorkspaceChrome(floating: floating)
         layer?.masksToBounds = false
@@ -556,8 +559,9 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     }
 
     override public func mouseDown(with event: NSEvent) {
-        guard floating, !inLauncher, let superview else { return super.mouseDown(with: event) }
+        guard floating, !inLauncher, !event.modifierFlags.contains(.control), let superview else { return super.mouseDown(with: event) }
         press = (superview.convert(event.locationInWindow, from: nil), frame, expanded, resizeEdges(at: convert(event.locationInWindow, from: nil)), false)
+        startDragCancelWatch()
     }
 
     override public func mouseDragged(with event: NSEvent) {
@@ -582,6 +586,7 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
     override public func mouseUp(with event: NSEvent) {
         guard let press, let superview else { return super.mouseUp(with: event) }
         self.press = nil
+        stopDragCancelWatch()
         guard press.moved else {
             if chrome == .rest { focusChief() }
             return
@@ -602,15 +607,65 @@ public final class ChiefPanelView: NSView, TitlebarPressDeciding {
         addCursorRect(NSRect(x: 0, y: bounds.height - b, width: bounds.width, height: b), cursor: .resizeUpDown)
     }
 
+    override public func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { cancelDrag() }
+    }
+
+    override public func cancelOperation(_ sender: Any?) {
+        if press != nil { cancelDrag() } else { super.cancelOperation(sender) }
+    }
+
+    func cancelDrag() {
+        stopDragCancelWatch()
+        guard let press else { return }
+        self.press = nil
+        if press.moved {
+            frame = press.frame
+            expanded = press.expanded
+        }
+    }
+
+    private func startDragCancelWatch() {
+        stopDragCancelWatch()
+        dragCancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.press != nil, event.keyCode == 53 else { return event }
+            self.cancelDrag()
+            return nil
+        }
+        let nc = NotificationCenter.default
+        var specs: [(Notification.Name, AnyObject?)] = [(NSApplication.didResignActiveNotification, nil)]
+        if let window { specs.append((NSWindow.didResignKeyNotification, window)) }
+        dragCancelObservers = specs.map { name, object in
+            nc.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { // main-proof: observer on queue: .main
+                    self?.cancelDrag()
+                }
+            }
+        }
+    }
+
+    private func stopDragCancelWatch() {
+        if let dragCancelMonitor { NSEvent.removeMonitor(dragCancelMonitor) }
+        dragCancelMonitor = nil
+        for observer in dragCancelObservers { NotificationCenter.default.removeObserver(observer) }
+        dragCancelObservers.removeAll()
+    }
+
     // MARK: Esc
 
-    /// Esc while the panel's Chief has the keys: stops the Chief's answer while it answers (as Esc does in Home);
-    /// else hides a floating panel.
+    /// Esc while the panel's Chief has the keys: cancels an active drag/resize first, else stops the Chief's answer
+    /// while it answers (as Esc does in Home), else hides a floating panel.
     override public func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.keyCode == 53,
-              event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty, hasKeys else {
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
             return super.performKeyEquivalent(with: event)
         }
+        if press != nil {
+            cancelDrag()
+            return true
+        }
+        guard hasKeys else { return super.performKeyEquivalent(with: event) }
         if chiefIsAnswering {
             actions.stop()
             return true
