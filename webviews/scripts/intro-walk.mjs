@@ -24,6 +24,7 @@
 // `skip_restores`). An arm that cannot be walked (a click that never lands) is one failed check naming why.
 // Exit 0 when every check passed, 1 when a check failed, 2 when the walk could not run at all.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright";
@@ -36,6 +37,17 @@ const root = path.resolve(import.meta.dir, "..");
 const shotsIndex = args.indexOf("--shots");
 /** `--shots DIR`: one PNG per arm and width as it opens (ARM-WIDTH.png), the pictures a [taste] batch is read on. */
 const shots = shotsIndex >= 0 ? path.resolve(args[shotsIndex + 1]) : null;
+const concurrencyIndex = args.indexOf("--concurrency");
+const requestedConcurrency = Number(
+  concurrencyIndex >= 0 ? args[concurrencyIndex + 1] : process.env.INTRO_WALK_CONCURRENCY,
+);
+const defaultConcurrency = Math.min(6, Math.max(1, os.availableParallelism?.() ?? os.cpus().length ?? 4));
+const concurrency =
+  Number.isInteger(requestedConcurrency) && requestedConcurrency > 0 ? requestedConcurrency : defaultConcurrency;
+/** Dedicated outDir for the onboarding-only static bundle so a full `dist/gallery` is never clobbered. */
+const SCOPED_OUT_DIR = "dist/gallery-intro-walk";
+/** String tables reachable by `frame.html` + `pages.onboarding` (gen-strings.mjs page names). */
+const SCOPED_STRING_PAGES = ["onboarding", "signIn", "pageErrors", "connect", "variantPick", "agentPane"];
 
 /** The arms walked: every look of the screen (walk_split.rs slot `screen`: preview, segmented, form, cards, rows),
  * opened fresh (the recommended answers) and on a person's own picks. `preview` is the look that ships. */
@@ -71,19 +83,33 @@ const PARTS = {
 /** Edge moves at or under this many CSS px are subpixel rounding, not a shift. */
 const SHIFT_TOLERANCE_PX = 0.5;
 
-async function buildGallery() {
-  if (args.includes("--reuse-build") && fs.existsSync(path.join(root, "dist/gallery"))) return;
-  const build = spawn("bun", ["run", "gallery:build"], {
-    cwd: root,
-    stdio: "inherit",
-    // The walk measures layout, not translations: a key still waiting on its locales must not stop the reading
-    // (gen-strings' gallery-host mode; check-l10n gates the locales).
-    env: { ...process.env, CMUX_STRINGS_BEST_EFFORT: "1" },
-  });
+async function runStep(cmd, stepArgs, env, label) {
+  const child = spawn(cmd, stepArgs, { cwd: root, stdio: "inherit", env });
   await new Promise((resolve, reject) => {
-    build.once("error", reject);
-    build.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`gallery build exited ${code}`))));
+    child.once("error", reject);
+    child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${label} exited ${code}`))));
   });
+}
+
+async function buildGallery() {
+  if (args.includes("--reuse-build")) {
+    if (fs.existsSync(path.join(root, SCOPED_OUT_DIR, "frame.html"))) return SCOPED_OUT_DIR;
+    if (fs.existsSync(path.join(root, "dist/gallery/frame.html"))) return "dist/gallery";
+  }
+  // The walk measures layout, not translations: a key still waiting on its locales must not stop the reading
+  // (gen-strings' gallery-host mode; check-l10n gates the locales).
+  const env = {
+    ...process.env,
+    CMUX_STRINGS_BEST_EFFORT: "1",
+    CMUX_GALLERY_ENTRIES: "pages.onboarding",
+    CMUX_GALLERY_FRAME_ONLY: "1",
+    CMUX_GALLERY_OUT_DIR: SCOPED_OUT_DIR,
+  };
+  // Scope strings and Vite bundle to `frame.html` + `pages.onboarding` (avoids compiling ~6,800 unrelated gallery
+  // modules and ~1,700 Shiki grammar chunks from diff-worker).
+  await runStep("node", ["scripts/pages/gen-strings.mjs", ...SCOPED_STRING_PAGES], env, "gen-strings");
+  await runStep("bunx", ["vp", "build", "--config", "vite.config.gallery.ts"], env, "gallery build");
+  return SCOPED_OUT_DIR;
 }
 
 /** Runs in the page: each part's box, or null when it is not drawn. */
@@ -134,182 +160,195 @@ function checkedValues() {
 
 async function walkArm(browser, baseUrl, { arm, variant }, width) {
   const context = await browser.newContext({ viewport: WINDOW, colorScheme: "light" });
-  const page = await context.newPage();
-  await page.addInitScript(() => {
-    globalThis.cmuxOnboardingMockCalls = [];
-    globalThis.cmuxLayoutShifts = [];
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        // What moved, so a CLS failure names its element: tag.class and the box before and after.
-        const sources = (entry.sources ?? []).map((source) => {
-          const node = source.node;
-          const name =
-            node?.nodeType === 1
-              ? `${node.tagName.toLowerCase()}${node.className ? `.${String(node.className).trim().split(/\s+/).join(".")}` : ""}`
-              : String(node?.nodeName ?? "?");
-          const box = (rect) => [rect.x, rect.y, rect.width, rect.height].map((v) => Math.round(v * 10) / 10);
-          const preview = node?.nodeType === 1 && node.closest(".onb-make-window") !== null;
-          return {
-            node: name,
-            preview,
-            from: box(source.previousRect),
-            to: box(source.currentRect),
-          };
-        });
-        // The live preview (.onb-make-window) reflows to show a density pick (styles.css: "a pick reflows it in one
-        // transition"): a shift made only of its own parts is the pick showing, not the screen moving.
-        const preview = sources.length > 0 && sources.every((source) => source.preview);
-        globalThis.cmuxLayoutShifts.push({ value: entry.value, sources, preview });
-      }
-    }).observe({ type: "layout-shift", buffered: true });
-  });
-  const query = new URLSearchParams({
-    entry: "pages.onboarding",
-    variant,
-    width,
-    frame: "component",
-    colorScheme: "light",
-  });
-  await page.goto(`${baseUrl}/frame.html?${query}`, { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
-    timeout: 90_000,
-  });
-  await frames(page);
-  if (shots) {
-    fs.mkdirSync(shots, { recursive: true });
-    await page.screenshot({ path: path.join(shots, `${arm}-${width}.png`) });
-  }
-  // Labels the screen cuts short as it opens (a text box narrower than its own text: "Clear Gl…"). Reported per walk
-  // and as the summary's `truncated_max`, not judged yet: the look that ships cuts some at the window's size.
-  const truncated = await page.evaluate(() =>
-    Array.from(document.querySelectorAll(".onb-make *"))
-      .filter((el) => el.children.length === 0 && el.textContent.trim() && el.scrollWidth > el.clientWidth + 1)
-      .filter((el) => getComputedStyle(el).overflowX !== "visible")
-      .map((el) => el.textContent.trim()),
-  );
-  const opening = await page.evaluate(checkedValues);
-  const radios = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('.onb-make input[type="radio"]')).map((input) => ({
-      name: input.name,
-      value: input.value,
-    })),
-  );
-  // Each choice that is not already checked, in the order a person reads them; then back to where it opened.
-  const picks = radios.filter((radio) => opening[radio.name] !== radio.value);
-  const steps = [];
-  const click = async (label, locator, options = {}) => {
-    const before = await page.evaluate(readBoxes, PARTS);
-    await page.evaluate(() => {
-      globalThis.cmuxOnboardingMockCalls.length = 0;
-      globalThis.cmuxLayoutShifts.length = 0;
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      globalThis.cmuxOnboardingMockCalls = [];
+      globalThis.cmuxLayoutShifts = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          // What moved, so a CLS failure names its element: tag.class and the box before and after.
+          const sources = (entry.sources ?? []).map((source) => {
+            const node = source.node;
+            const name =
+              node?.nodeType === 1
+                ? `${node.tagName.toLowerCase()}${node.className ? `.${String(node.className).trim().split(/\s+/).join(".")}` : ""}`
+                : String(node?.nodeName ?? "?");
+            const box = (rect) => [rect.x, rect.y, rect.width, rect.height].map((v) => Math.round(v * 10) / 10);
+            const preview = node?.nodeType === 1 && node.closest(".onb-make-window") !== null;
+            return {
+              node: name,
+              preview,
+              from: box(source.previousRect),
+              to: box(source.currentRect),
+            };
+          });
+          // The live preview (.onb-make-window) reflows to show a density pick (styles.css: "a pick reflows it in one
+          // transition"): a shift made only of its own parts is the pick showing, not the screen moving.
+          const preview = sources.length > 0 && sources.every((source) => source.preview);
+          globalThis.cmuxLayoutShifts.push({ value: entry.value, sources, preview });
+        }
+      }).observe({ type: "layout-shift", buffered: true });
     });
-    const { restoresDensity: _restoresDensity, ...clickOptions } = options;
-    await locator.click({ timeout: 10_000, ...clickOptions });
+    const query = new URLSearchParams({
+      entry: "pages.onboarding",
+      variant,
+      width,
+      frame: "component",
+      colorScheme: "light",
+    });
+    await page.goto(`${baseUrl}/frame.html?${query}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
+      timeout: 90_000,
+    });
     await frames(page);
-    await frames(page);
-    const after = await page.evaluate(readBoxes, PARTS);
-    const { calls, cls, previewCls, shifted, allShifted } = await page.evaluate(() => ({
-      calls: globalThis.cmuxOnboardingMockCalls.map((call) => call.op),
-      cls: globalThis.cmuxLayoutShifts.filter((shift) => !shift.preview).reduce((sum, shift) => sum + shift.value, 0),
-      previewCls: globalThis.cmuxLayoutShifts
-        .filter((shift) => shift.preview)
-        .reduce((sum, shift) => sum + shift.value, 0),
-      shifted: globalThis.cmuxLayoutShifts.filter((shift) => !shift.preview).flatMap((shift) => shift.sources),
-      allShifted: globalThis.cmuxLayoutShifts.flatMap((shift) => shift.sources),
-    }));
-    // Only a density change may reflow the preview: a density pick, or Skip writing a different opening density back
-    // (the revert shows that density the same way a pick does). A preview shift on any other step is a shift like any
-    // other.
-    const reflows = label.startsWith("density=") || (options.restoresDensity ?? false);
-    const step = {
-      step: label,
-      ops: calls,
-      cls: Math.round((reflows ? cls : cls + previewCls) * 10000) / 10000,
-      previewCls: reflows ? Math.round(previewCls * 10000) / 10000 : 0,
-      moved: moves(before, after),
-      shifted: reflows ? shifted : allShifted,
-    };
-    steps.push(step);
-    return step;
-  };
-  for (const { name, value } of picks) {
-    const step = await click(
-      `${name}=${value || "none"}`,
-      page.locator(`.onb-make input[name="${name}"][value="${value}"]`).locator(".."),
+    if (shots) {
+      fs.mkdirSync(shots, { recursive: true });
+      await page.screenshot({ path: path.join(shots, `${arm}-${width}.png`) });
+    }
+    // Labels the screen cuts short as it opens (a text box narrower than its own text: "Clear Gl…"). Reported per walk
+    // and as the summary's `truncated_max`, not judged yet: the look that ships cuts some at the window's size.
+    const truncated = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(".onb-make *"))
+        .filter((el) => el.children.length === 0 && el.textContent.trim() && el.scrollWidth > el.clientWidth + 1)
+        .filter((el) => getComputedStyle(el).overflowX !== "visible")
+        .map((el) => el.textContent.trim()),
     );
-    // The pick must show: a click the page sent but never drew would make every other check here vacuous.
-    step.shown = (await page.evaluate(checkedValues))[name] === value;
+    const opening = await page.evaluate(checkedValues);
+    const radios = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.onb-make input[type="radio"]')).map((input) => ({
+        name: input.name,
+        value: input.value,
+      })),
+    );
+    // Each choice that is not already checked, in the order a person reads them; then back to where it opened.
+    const picks = radios.filter((radio) => opening[radio.name] !== radio.value);
+    const steps = [];
+    const click = async (label, locator, options = {}) => {
+      const before = await page.evaluate(readBoxes, PARTS);
+      await page.evaluate(() => {
+        globalThis.cmuxOnboardingMockCalls.length = 0;
+        globalThis.cmuxLayoutShifts.length = 0;
+      });
+      const { restoresDensity: _restoresDensity, ...clickOptions } = options;
+      await locator.click({ timeout: 10_000, ...clickOptions });
+      await frames(page);
+      await frames(page);
+      const after = await page.evaluate(readBoxes, PARTS);
+      const { calls, cls, previewCls, shifted, allShifted } = await page.evaluate(() => ({
+        calls: globalThis.cmuxOnboardingMockCalls.map((call) => call.op),
+        cls: globalThis.cmuxLayoutShifts.filter((shift) => !shift.preview).reduce((sum, shift) => sum + shift.value, 0),
+        previewCls: globalThis.cmuxLayoutShifts
+          .filter((shift) => shift.preview)
+          .reduce((sum, shift) => sum + shift.value, 0),
+        shifted: globalThis.cmuxLayoutShifts.filter((shift) => !shift.preview).flatMap((shift) => shift.sources),
+        allShifted: globalThis.cmuxLayoutShifts.flatMap((shift) => shift.sources),
+      }));
+      // Only a density change may reflow the preview: a density pick, or Skip writing a different opening density back
+      // (the revert shows that density the same way a pick does). A preview shift on any other step is a shift like any
+      // other.
+      const reflows = label.startsWith("density=") || (options.restoresDensity ?? false);
+      const step = {
+        step: label,
+        ops: calls,
+        cls: Math.round((reflows ? cls : cls + previewCls) * 10000) / 10000,
+        previewCls: reflows ? Math.round(previewCls * 10000) / 10000 : 0,
+        moved: moves(before, after),
+        shifted: reflows ? shifted : allShifted,
+      };
+      steps.push(step);
+      return step;
+    };
+    for (const { name, value } of picks) {
+      const step = await click(
+        `${name}=${value || "none"}`,
+        page.locator(`.onb-make input[name="${name}"][value="${value}"]`).locator(".."),
+      );
+      // The pick must show: a click the page sent but never drew would make every other check here vacuous.
+      step.shown = (await page.evaluate(checkedValues))[name] === value;
+    }
+    // Skip and Continue stay clickable after every pick: nothing the step draws lies over them.
+    const footerCovered = await page.evaluate(
+      (selectors) =>
+        selectors.flatMap((selector) => {
+          const button = document.querySelector(selector);
+          if (!button) return [`${selector}: missing`];
+          const box = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          if (hit && button.contains(hit)) return [];
+          return [
+            `${button.textContent?.trim()}: under ${hit ? `${hit.tagName.toLowerCase()}.${hit.className}` : "nothing"}`,
+          ];
+        }),
+      [SKIP, PRIMARY],
+    );
+    const densityBeforeSkip = (await page.evaluate(checkedValues)).density;
+    await click("skip", page.locator(SKIP), {
+      force: footerCovered.length > 0,
+      restoresDensity: densityBeforeSkip !== opening.density,
+    });
+    const afterSkip = await page.evaluate(checkedValues);
+    return {
+      arm,
+      width,
+      variant,
+      opening,
+      afterSkip,
+      footerCovered,
+      truncated,
+      skipRestores: JSON.stringify(afterSkip) === JSON.stringify(opening),
+      steps,
+    };
+  } finally {
+    await context.close();
   }
-  // Skip and Continue stay clickable after every pick: nothing the step draws lies over them.
-  const footerCovered = await page.evaluate(
-    (selectors) =>
-      selectors.flatMap((selector) => {
-        const button = document.querySelector(selector);
-        if (!button) return [`${selector}: missing`];
-        const box = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-        if (hit && button.contains(hit)) return [];
-        return [
-          `${button.textContent?.trim()}: under ${hit ? `${hit.tagName.toLowerCase()}.${hit.className}` : "nothing"}`,
-        ];
-      }),
-    [SKIP, PRIMARY],
-  );
-  const densityBeforeSkip = (await page.evaluate(checkedValues)).density;
-  await click("skip", page.locator(SKIP), {
-    force: footerCovered.length > 0,
-    restoresDensity: densityBeforeSkip !== opening.density,
-  });
-  const afterSkip = await page.evaluate(checkedValues);
-  await context.close();
-  return {
-    arm,
-    width,
-    variant,
-    opening,
-    afterSkip,
-    footerCovered,
-    truncated,
-    skipRestores: JSON.stringify(afterSkip) === JSON.stringify(opening),
-    steps,
-  };
 }
 
 async function main() {
-  await buildGallery();
+  const outDir = await buildGallery();
   const server = await preview({
     root,
-    configFile: path.join(root, "vite.config.gallery.ts"),
+    configFile: false,
+    build: { outDir },
     preview: { host: "127.0.0.1", port: 0 },
   });
   const address = server.httpServer.address();
   if (!address || typeof address === "string") throw new Error("gallery preview did not bind a TCP port");
   const baseUrl = `http://127.0.0.1:${address.port}`;
   const browser = await chromium.launch();
-  const walks = [];
+  const jobs = ARMS.flatMap((arm) => WIDTHS.map((width) => ({ arm, width })));
+  const walks = Array.from({ length: jobs.length });
   const started = Date.now();
+  if (shots) fs.mkdirSync(shots, { recursive: true });
   try {
-    for (const arm of ARMS) {
-      for (const width of WIDTHS) {
-        // One arm that cannot be walked is that arm's failure, not the run's: the report still carries every
-        // other arm (a Skip click once timed out on one arm and the whole run recorded no reading).
-        try {
-          walks.push(await walkArm(browser, baseUrl, arm, width));
-        } catch (error) {
-          const message = String(error?.message ?? error)
-            .split("\n")[0]
-            .slice(0, 240);
-          walks.push({
-            arm: arm.arm,
-            width,
-            variant: arm.variant,
-            error: message,
-            steps: [],
-            skipRestores: false,
-          });
+    let nextIndex = 0;
+    const workerCount = Math.min(concurrency, jobs.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const index = nextIndex++;
+          if (index >= jobs.length) return;
+          const { arm, width } = jobs[index];
+          // One arm that cannot be walked is that arm's failure, not the run's: the report still carries every
+          // other arm (a Skip click once timed out on one arm and the whole run recorded no reading).
+          try {
+            walks[index] = await walkArm(browser, baseUrl, arm, width);
+          } catch (error) {
+            const message = String(error?.message ?? error)
+              .split("\n")[0]
+              .slice(0, 240);
+            walks[index] = {
+              arm: arm.arm,
+              width,
+              variant: arm.variant,
+              error: message,
+              steps: [],
+              skipRestores: false,
+            };
+          }
         }
-      }
-    }
+      }),
+    );
   } finally {
     await browser.close();
     await server.close();

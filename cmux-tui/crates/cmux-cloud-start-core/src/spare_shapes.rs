@@ -41,6 +41,8 @@ struct Entry {
     preset: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
     used_at_ms: u64,
 }
 
@@ -60,9 +62,26 @@ pub fn enabled(switch: Option<&str>) -> bool {
 /// The shapes in `pool-spares.json`'s bytes at `now_ms`: used in the last week, newest first, at
 /// most [`MAX`], folders left out (a Cloud machine warms them in its own reserved folder). A file
 /// that does not parse names none.
+fn is_ephemeral_cwd(s: &str) -> bool {
+    let matches_prefix = |p: &str| s == p || s.strip_prefix(p).is_some_and(|r| r.starts_with('/'));
+    if matches_prefix("/tmp")
+        || matches_prefix("/private/tmp")
+        || matches_prefix("/var/tmp")
+        || matches_prefix("/private/var/tmp")
+    {
+        return true;
+    }
+    let var_folders =
+        s.strip_prefix("/private/var/folders/").or_else(|| s.strip_prefix("/var/folders/"));
+    var_folders.is_some_and(|rest| rest.contains("/T/") || rest.ends_with("/T"))
+}
+
 pub fn shapes(file: &[u8], now_ms: u64) -> Vec<Shape> {
     let mut list = serde_json::from_slice::<SpareFile>(file).map(|f| f.spares).unwrap_or_default();
-    list.retain(|e| now_ms.saturating_sub(e.used_at_ms) <= RECENT_MS);
+    list.retain(|e| {
+        now_ms.saturating_sub(e.used_at_ms) <= RECENT_MS
+            && !e.cwd.as_deref().is_some_and(is_ephemeral_cwd)
+    });
     list.sort_by_key(|entry| std::cmp::Reverse(entry.used_at_ms));
     list.into_iter()
         .take(MAX)

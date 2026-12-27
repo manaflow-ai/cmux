@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextHomeModel
 import Foundation
 
@@ -52,8 +53,13 @@ nonisolated struct ChiefSettleNotice {
 /// Watches the Chief home's `state/` folder (the host renames `settle.json` and `compactor.json`
 /// into it, or removes it) and reports the notice on every change; nil when
 /// no turn waits. Kernel events on the folder, no polling.
-public nonisolated final class ChiefSettleWatch {
-    private let source: DispatchSourceFileSystemObject?
+public nonisolated final class ChiefSettleWatch: Sendable {
+    private struct State {
+        var source: (any DispatchSourceFileSystemObject)?
+        var cancelled = false
+    }
+
+    private let state = Mutex(State())
 
     /// `report` runs on the main actor with the current notice, once now and
     /// after every change of the folder.
@@ -62,23 +68,41 @@ public nonisolated final class ChiefSettleWatch {
         let file = home.settleStatusFile
         let queue = DispatchQueue(label: "com.cmuxterm.app.next.chief-settle")
         let send: @Sendable (String?) -> Void = { text in Task { @MainActor in report(text) } }
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let fd = open(folder.path, O_EVTONLY)
-        if fd >= 0 {
-            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
-            source.setCancelHandler { close(fd) }
-            source.setEventHandler { Self.read(file, send) }
-            source.resume()
-            self.source = source
-        } else {
-            source = nil
+        queue.async { [weak self] in
+            guard let self, !self.state.withLock({ $0.cancelled }) else { return }
+            try? FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
+            let fd = open(folder.path, O_EVTONLY)
+            if fd >= 0 {
+                let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
+                source.setCancelHandler { close(fd) }
+                source.setEventHandler { Self.read(file, send) }
+                let attached = self.state.withLock { current -> Bool in
+                    guard !current.cancelled else { return false }
+                    current.source = source
+                    return true
+                }
+                if attached {
+                    source.resume()
+                } else {
+                    source.cancel()
+                    source.resume()
+                    return
+                }
+            }
+            guard !self.state.withLock({ $0.cancelled }) else { return }
+            Self.read(file, send)
         }
-        queue.async { Self.read(file, send) }
     }
 
-    deinit { source?.cancel() }
+    deinit { cancel() }
 
-    public func cancel() { source?.cancel() }
+    public func cancel() {
+        state.withLock { current in
+            current.cancelled = true
+            current.source?.cancel()
+            current.source = nil
+        }
+    }
 
     private static func read(_ file: URL, _ send: @Sendable (String?) -> Void) {
         // concurrency-allow: runs on the watch queue (small JSON files), never the main actor.

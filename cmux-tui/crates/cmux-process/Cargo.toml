@@ -1,5 +1,6 @@
 [package]
 name = "cmux-process"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -24,3 +25,15 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "owned"
+path = "tests/owned.rs"
+
+[[test]]
+name = "windows_tree"
+path = "tests/windows_tree.rs"

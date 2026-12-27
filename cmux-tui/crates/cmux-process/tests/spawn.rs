@@ -1,8 +1,6 @@
 //! `cmux_process::Command` behaves as `std::process::Command` for what the
 //! daemon uses, and on macOS a child inherits no descriptor it was not given.
 
-#![cfg(unix)]
-
 #[path = "support/open_descriptors.rs"]
 mod support;
 
