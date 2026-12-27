@@ -436,7 +436,7 @@ final class DiffPageService: InternalPageProvider {
         provider.confirmRevert = { [weak page] prompt in await DiffPageService.confirmRevert(prompt, over: page) }
         page.fileDrop = provider.folderDrop { [weak page] in page?.reload() }
         provider.timeline = timeline
-        provider.connect(chat: { [weak self] in self?.tabs[key]?.chat }, summarize: { [weak self] in self.flatMap { QuitAgents.environment($0.services) }.map { env in { try await env.hunkSummary($0) } } })
+        provider.connect(chat: { [weak self] in self?.tabs[key]?.chat }, summarize: { [weak self] in self.flatMap { QuitAgents.environment($0.services)?.hunkSummaryCall } })
         provider.startPreopen()
         tab.page = page
         tab.provider = provider

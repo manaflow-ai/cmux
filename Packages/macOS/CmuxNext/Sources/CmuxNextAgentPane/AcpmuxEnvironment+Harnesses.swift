@@ -222,6 +222,11 @@ extension AcpmuxEnvironment {
         return result
     }
 
+    /// Closure form of ``hunkSummary(_:)`` for callers injecting a summarizer without nested closure inference.
+    public nonisolated var hunkSummaryCall: @Sendable ([String: any Sendable]) async throws -> (data: Data?, errorCode: String?) {
+        { [self] params in try await self.hunkSummary(params) }
+    }
+
     @concurrent public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
         if method.requiresPersonProof {
             return try await personHarness(method, params: params)
