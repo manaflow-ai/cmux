@@ -224,20 +224,37 @@ where
     };
     match handed {
         Handed::Not(why) => return Err(NotHanded { cli, pending, first, why }),
-        // The host has the client's connection; this daemon's copy closes, never shut down.
-        Handed::Sent => drop(cli),
+        Handed::Sent => {}
         Handed::Partly(why) => {
             tracing::warn!("pipe host: a dialed pipe's hand-off broke after its descriptor: {why}");
             return Ok(());
         }
     }
-    let host = match conn.set_nonblocking(true).and_then(|()| UnixStream::from_std(conn)) {
+    let mut host = match conn.set_nonblocking(true).and_then(|()| UnixStream::from_std(conn)) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!("pipe host: a dialed pipe's first transport: {e}");
             return Ok(());
         }
     };
+    // The host has the client's connection once it says the pipe's handshake, which it does only
+    // after it read the descriptor (`carry_dial`). This daemon keeps its copy until then: on
+    // macOS a socket that is only in flight is flushed as garbage (`unp_gc`) when any other unix
+    // socket closes, and the client's bytes are lost (cmux-tui-core `takeover/in_flight.rs`).
+    // Then the copy closes, never shut down.
+    let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
+    let taken = host.read_exact(&mut hello).await;
+    drop(cli);
+    let mut first = first;
+    let carried = async {
+        taken?;
+        first.write_all(&hello).await?;
+        first.flush().await
+    };
+    if let Err(e) = carried.await {
+        tracing::warn!("pipe host: a dialed pipe's first handshake: {e}");
+        return Ok(());
+    }
     bridge(first, host).await;
     Ok(())
 }
