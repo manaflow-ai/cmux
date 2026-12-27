@@ -82,14 +82,13 @@ pub fn capture(root: &Path) -> PauseDiff {
         Git::Out(_) | Git::Missing("failed") => return PauseDiff::Missing("notGit"),
         Git::Missing(why) => return PauseDiff::Missing(why),
     }
-    let text = match git(
-        root,
-        &["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--relative", "--"],
-    ) {
-        Git::Out(b) if b.len() > MAX_DIFF_BYTES => return PauseDiff::Missing("tooLarge"),
+    let diff = ["diff", "HEAD", "--no-color", "--relative", "--"];
+    let text = match cmux_git::unasked::read(root, &diff, MAX_DIFF_BYTES, GIT_BOUND) {
+        Ok(out) if out.truncated => return PauseDiff::Missing("tooLarge"),
         // Lossy: a binary file's diff is git's one-line note, never raw bytes.
-        Git::Out(b) => String::from_utf8_lossy(&b).into_owned(),
-        Git::Missing(why) => return PauseDiff::Missing(why),
+        Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Err(cmux_git::run::GitFailure::TimedOut) => return PauseDiff::Missing("timedOut"),
+        Err(_) => return PauseDiff::Missing("failed"),
     };
     let names = match git(root, &["ls-files", "--others", "--exclude-standard", "-z", "--", "."]) {
         Git::Out(b) => b,

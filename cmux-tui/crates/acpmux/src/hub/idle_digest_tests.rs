@@ -146,7 +146,7 @@ fn hostile(dir: &Path, marker: &Path) {
 #[test]
 fn reads_nobody_asked_for_run_no_program_of_the_repository() {
     type Read = fn(&Path) -> bool;
-    let reads: [(&str, Read); 5] = [
+    let reads: [(&str, Read); 6] = [
         ("idle digest", |dir| {
             read_state(dir).is_some_and(|s| {
                 s.dirty.iter().any(|l| l.ends_with("a.txt")) && s.diff_stat.contains("insertion")
@@ -155,6 +155,9 @@ fn reads_nobody_asked_for_run_no_program_of_the_repository() {
         ("move interrupts", |dir| super::super::move_interrupts::files_of(dir).changed == Some(2)),
         ("speculative run", |dir| crate::spec_exec::fingerprint(dir).is_some()),
         ("stop and continue", |dir| crate::stop_continue::worktree_fingerprint(dir).is_some()),
+        ("fresh review", |dir| {
+            super::super::fresh_review::diff_since(dir, "HEAD").is_some_and(|d| d.contains("+two"))
+        }),
         ("pause", |dir| {
             matches!(crate::write_journal::diff::capture(dir),
                 crate::write_journal::diff::PauseDiff::Captured { text, .. } if text.contains("+two"))

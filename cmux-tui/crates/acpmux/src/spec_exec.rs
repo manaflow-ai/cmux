@@ -147,7 +147,8 @@ pub(crate) fn fingerprint(cwd: &Path) -> Option<String> {
     let head = git(cwd, &["rev-parse", "HEAD"])?;
     let top = git(cwd, &["rev-parse", "--show-toplevel"])?;
     let top = PathBuf::from(String::from_utf8_lossy(&top).trim());
-    let status = git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let status = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
+    let status = cmux_git::unasked::read_all(cwd, &status, GIT_BOUND)?;
     let mut text = String::from_utf8_lossy(&head).into_owned();
     text.push('\0');
     text.push_str(&String::from_utf8_lossy(&status));

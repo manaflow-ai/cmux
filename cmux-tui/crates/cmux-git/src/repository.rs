@@ -544,7 +544,7 @@ pub fn filter_overrides(root: &Path) -> Result<Vec<Override>, GitFailure> {
 
 /// The time a run may take before `deadline`: at most one run's
 /// [`DEADLINE`], and zero once it has passed.
-fn remaining(deadline: Option<Instant>) -> Duration {
+pub(crate) fn remaining(deadline: Option<Instant>) -> Duration {
     deadline.map_or(DEADLINE, |deadline| deadline.saturating_duration_since(Instant::now()))
 }
 

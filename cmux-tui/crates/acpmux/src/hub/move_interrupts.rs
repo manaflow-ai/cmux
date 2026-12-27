@@ -231,7 +231,9 @@ pub(crate) fn files_of(cwd: &std::path::Path) -> Files {
     if git(&["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
         return Files::default();
     }
-    let changed = git(&["status", "--porcelain"]).map(|s| s.lines().count() as u64);
+    let status = ["status", "--porcelain"];
+    let changed = cmux_git::unasked::read_all(cwd, &status, cmux_git::run::DEADLINE)
+        .map(|s| s.iter().filter(|b| **b == b'\n').count() as u64);
     let remotes = git(&["remote"]).is_some_and(|r| !r.trim().is_empty());
     let unpushed = remotes
         .then(|| git(&["rev-list", "--count", "HEAD", "--not", "--remotes"]))

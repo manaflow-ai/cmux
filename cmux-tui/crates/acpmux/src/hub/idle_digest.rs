@@ -115,10 +115,14 @@ pub(crate) fn read_state(dir: &Path) -> Option<State> {
         .and_then(|_| git(dir, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]))
         .and_then(|s| parse_counts(&s))
         .unwrap_or((0, 0));
-    let dirty = git(dir, &["status", "--porcelain", "--untracked-files=normal"])
+    let read = |args: &[&str]| {
+        let out = cmux_git::unasked::read_all(dir, args, GIT_BOUND)?;
+        Some(String::from_utf8_lossy(&out).trim_end().to_owned())
+    };
+    let dirty = read(&["status", "--porcelain", "--untracked-files=normal"])
         .map(|s| s.lines().map(str::to_owned).collect())
         .unwrap_or_default();
-    let diff_stat = git(dir, &["diff", "--shortstat", "HEAD"]).unwrap_or_default();
+    let diff_stat = read(&["diff", "--shortstat", "HEAD"]).unwrap_or_default();
     Some(State {
         branch,
         head,
