@@ -93,14 +93,13 @@ struct MachineBrowserPages {
     /// (`RemoteBrowserPages.machineTab`). A failure stays on the not-ready page with its reason; it checks again by itself.
     func start(_ page: MachineBrowserPageTab, key: String, profile: BrowserProfileID) {
         guard let services = cache.pageRequests.services else { return }
-        let machine = page.record.machine, name = services.machines.machineName(machine) ?? machine
+        let machine = page.record.machine, name = services.machines.machineName(machine) ?? machine, hosts = services.machineBrowserHosts
         guard services.machines.daemon(machine: machine)?.connection != nil else {
             page.phase = nil
             return
         }
         page.asked = false // one click is one start; a failure forgets the click below
         page.phase = .starting(name)
-        let hosts = services.machineBrowserHosts
         // task-owner: one browser start; ends with its answer (the daemon's deadline bounds it).
         Task { [weak cache, weak page] in
             let result = await hosts.start(machine, url: page?.queuedURL)
@@ -131,6 +130,7 @@ struct MachineBrowserPages {
                 let detail = reason.hasPrefix(lead) ? reason.dropFirst(lead.count).drop { ": ".contains($0) } : Substring(reason)
                 page.phase = .failed(name, detail.isEmpty ? reason : String(detail))
             }
+            page.asked = false // a Reload during the start was for that start
             guard page.startsWhenAsked, let entry = cache.browsers[key], entry.tab === page else { return }
             if let tab = cache.tabModel(key) { cache.browserTabs.openedTabs.forget(tab.surface, on: cache.browserTabs.daemon(for: tab)) }
             _ = MachineBrowserPages(cache: cache).waits(entry, key: key)
