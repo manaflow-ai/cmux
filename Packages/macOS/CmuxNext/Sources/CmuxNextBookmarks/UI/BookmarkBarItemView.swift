@@ -17,6 +17,10 @@ final class BookmarkBarItemView: NSView {
     var onDragStart: ((BookmarkBarItemView, NSEvent) -> Void)?
     var onContextMenu: ((BookmarkBarItemView) -> NSMenu?)?
     private var downEvent: NSEvent?
+    private var cachedTitleWidth: (font: NSFont, width: CGFloat)?
+    var measureTitleWidth: @MainActor (String, NSFont) -> CGFloat = { title, font in
+        ceil((title as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     static var maxWidth: CGFloat { Metrics.tabMaxWidth * 0.8 }
 
@@ -47,10 +51,19 @@ final class BookmarkBarItemView: NSView {
     /// Width the item wants: padding, icon, gap, title, capped.
     var preferredWidth: CGFloat {
         let iconSize = Metrics.smallIconSize
-        let text = node.displayTitle.isEmpty ? 0 : ceil((node.displayTitle as NSString).size(withAttributes: [.font: Typography.body]).width)
+        let text = measuredTitleWidth()
         // NSTextField draws its text with a small inset on each side.
         let gap = text > 0 ? Metrics.space2 + Metrics.space2 : 0
         return min(Metrics.space4 * 2 + iconSize + gap + text, Self.maxWidth)
+    }
+
+    private func measuredTitleWidth() -> CGFloat {
+        guard !node.displayTitle.isEmpty else { return 0 }
+        let font = Typography.body
+        if let cached = cachedTitleWidth, cached.font == font { return cached.width }
+        let width = measureTitleWidth(node.displayTitle, font)
+        cachedTitleWidth = (font, width)
+        return width
     }
 
     override func layout() {
