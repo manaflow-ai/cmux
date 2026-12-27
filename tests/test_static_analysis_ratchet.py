@@ -148,6 +148,7 @@ class RatchetWave1Tests(unittest.TestCase):
             (repo / ".github/workflows").mkdir(parents=True)
             (repo / ".github/workflows/a.yml").write_bytes(b"name: A\non: push\n")
             (repo / ".github/workflows/b with space.yml").write_bytes(b"name: B\non: pull_request\n")
+            (repo / ".github/workflows/odd\nname.yml").write_bytes(b"name: Odd\non: push\n")
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
             subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
             head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
@@ -157,6 +158,9 @@ class RatchetWave1Tests(unittest.TestCase):
                 blobs = ratchet._batch_git_blobs(head, [".github/workflows/a.yml", ".github/workflows/b with space.yml"])
                 self.assertEqual(blobs[".github/workflows/a.yml"], b"name: A\non: push\n")
                 self.assertEqual(blobs[".github/workflows/b with space.yml"], b"name: B\non: pull_request\n")
+                odd = ".github/workflows/odd\nname.yml"
+                blobs = ratchet._batch_git_blobs(head, [".github/workflows/a.yml", odd])
+                self.assertEqual(blobs[odd], b"name: Odd\non: push\n")
                 with self.assertRaises(subprocess.CalledProcessError):
                     ratchet._batch_git_blobs(head, [".github/workflows/nonexistent.yml"])
 
