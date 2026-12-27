@@ -117,6 +117,13 @@ public struct CloudConfiguration: Sendable, Equatable {
     /// configuration with one that does not.
     public var callbackURL: URL { URL(string: "\(callbackScheme)://auth-callback") ?? Self.inertURL }
 
+    /// Whether `url` is exactly this configuration's callback: its scheme, the host `auth-callback` and nothing else
+    /// before the query.
+    func isExactCallback(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == callbackScheme.lowercased() && url.host == "auth-callback" && ["", "/"].contains(url.path)
+            && url.port == nil && url.user == nil && url.password == nil
+    }
+
     /// Stands in where a literal URL failed to parse.
     static let inertURL = URL(fileURLWithPath: "/dev/null")
 
