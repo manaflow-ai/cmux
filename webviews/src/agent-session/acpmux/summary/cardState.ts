@@ -59,17 +59,23 @@ export function resetSummaryCards() {
   setPanelHidden(false);
 }
 
+// One shared storage listener across all mounted summary cards.
+const onPanelStorage = (event: StorageEvent) => {
+  if (event.key !== PANEL_KEY && event.key !== null) return;
+  panelHidden = undefined;
+  for (const listener of panelListeners) listener();
+};
+
 const subscribePanel = (listener: () => void) => {
+  if (panelListeners.size === 0) {
+    globalThis.addEventListener?.("storage", onPanelStorage);
+  }
   panelListeners.add(listener);
-  const storage = (event: StorageEvent) => {
-    if (event.key !== PANEL_KEY && event.key !== null) return;
-    panelHidden = undefined;
-    listener();
-  };
-  globalThis.addEventListener?.("storage", storage);
   return () => {
     panelListeners.delete(listener);
-    globalThis.removeEventListener?.("storage", storage);
+    if (panelListeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onPanelStorage);
+    }
   };
 };
 
