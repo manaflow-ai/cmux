@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52027460050",
+  "recorded_at": "2026-12-27T00:01:40Z",
+  "reason": "cmux-tui 01a66ffd8f4b changes the image's cmux-tui (pinned a0c10a15ced9)",
+  "dry_run": false,
+  "cmux_tui": "01a66ffd8f4b6da32e10e478828e8be7f244342d",
+  "fixes": [
+    {
+      "sha": "01a66ffd8f4b6da32e10e478828e8be7f244342d",
+      "mergedAt": "2026-12-26T23:12:18Z",
+      "subject": "chore(next): base autofix at 7e73481ae158"
+    },
+    {
+      "sha": "dace6b8c71e70f0df240f5bbc5505530ddcf1236",
+      "mergedAt": "2026-12-26T15:01:35-08:00",
+      "subject": "cmux-next: Classic settings import works on a fresh settings file; a crash never doubles a workspace (#89876)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T00:01:40Z",
+    "snapshot_id": "sh-686a18eda4934864a201694eb92e66cd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52027460050): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "31017f1629268034940da1b69c1f66fe30ab1806",
+    "image": "cloud-native-auto-01a66ffd-52027460050-1",
+    "revision": "ci-52027460050-1",
+    "at": "2026-12-27T00:01:40Z"
+  },
+  "rolled_back": false
+}
