@@ -489,8 +489,8 @@ impl NearDaemon {
     }
 
     /// The daemon's hand-off of a held pipe it dialed (`cmux_tui_service::serve_pipe`): its first
-    /// circuit, and the client's connection by descriptor to the dial host with the bytes it
-    /// already read, then the circuit bridged to the host as the pipe's first transport.
+    /// circuit, and the client's connection to the dial host with the bytes it already read, then
+    /// the circuit bridged to the host as the pipe's first transport.
     async fn hand(
         self: &Arc<Self>,
         host: &Path,
@@ -498,28 +498,13 @@ impl NearDaemon {
         port: u16,
         pending: &[u8],
     ) {
-        use std::io::Write as _;
-        use std::os::fd::AsRawFd as _;
         let first = self.far.connect().await.unwrap();
-        let header = serde_json::json!({
-            "v": 1,
-            "owner": "",
-            "target": "127.0.0.1:0",
-            "dial": {
-                "daemon": self.socket,
-                "params": {"daemonId": "far", "port": port},
-                "pending": pending.len(),
-            },
+        let params = serde_json::json!({"daemonId": "far", "port": port});
+        let dial = Dial::new(self.socket.clone(), params);
+        let (host, pending) = (host.to_owned(), pending.to_vec());
+        let hop = tokio::spawn(async move {
+            let _ = hold_dialed_on(&host, cli, pending, dial, first).await;
         });
-        let mut line = serde_json::to_vec(&header).unwrap();
-        line.push(b'\n');
-        let mut conn = std::os::unix::net::UnixStream::connect(host).unwrap();
-        cmux_unix_socket::descriptor::send(&conn, &line, cli.as_raw_fd()).unwrap();
-        drop(cli);
-        conn.write_all(pending).unwrap();
-        conn.set_nonblocking(true).unwrap();
-        let conn = UnixStream::from_std(conn).unwrap();
-        let hop = tokio::spawn(bridge(first, conn));
         self.tasks.lock().unwrap().push(hop);
     }
 }
@@ -703,6 +688,60 @@ async fn a_dialed_pipe_lives_through_its_dialing_daemon_restarting() {
     }
     eprintln!("dial side: {seed} seeds, {} cut", cut.len());
     assert!(cut.is_empty(), "held pipes cut by their dialing daemon's restart: {}", cut.join("; "));
+}
+
+/// The client's connection is whole when the dial host is slow to take it. On macOS a socket that
+/// is only in flight (its sender closed its copy, the host has not read the header yet) is taken
+/// for garbage when any other unix socket closes, and flushed: the host then read the client's end
+/// after the pending bytes, so an ssh session lost what its client had sent, or hung.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handed_client_is_whole_though_other_sockets_close_before_the_host_takes_it() {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::UnixStream as Client;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pipe-host-dial.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (mut app, cli) = Client::pair().unwrap();
+    // Set now: macOS refuses it on a socket whose other end is closed.
+    app.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    app.write_all(b"sent before the host took it").unwrap();
+    let dial = Dial::new(dir.path().join("acpmux.sock"), serde_json::json!({}));
+    let (first, mut far) = tokio::io::duplex(1024);
+    let daemon = tokio::spawn(async move {
+        let _ = hold_dialed_on(&socket, cli, b"pending".to_vec(), dial, first).await;
+    });
+    let hello = [7u8; HANDSHAKE_LEN];
+    let host = tokio::task::spawn_blocking(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        // The header waits in the socket's buffer meanwhile.
+        for _ in 0..200 {
+            drop(Client::pair().unwrap());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (_, cli) = read_header_blocking(&conn).unwrap();
+        let mut pending = [0u8; 7];
+        conn.read_exact(&mut pending).unwrap();
+        assert_eq!(&pending, b"pending");
+        // As the hold does once it has the client: the pipe's handshake.
+        conn.write_all(&hello).unwrap();
+        let mut cli = Client::from(cli.expect("the client's connection"));
+        cli.set_nonblocking(false).unwrap();
+        cli.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut got = vec![0u8; 28];
+        let read = cli.read_exact(&mut got).map(|()| got);
+        (conn, cli, read)
+    });
+    let mut said = [0u8; HANDSHAKE_LEN];
+    tokio::time::timeout(BOUND, far.read_exact(&mut said)).await.expect("no handshake").unwrap();
+    assert_eq!(said, hello, "the circuit carries the host's first bytes");
+    let (conn, cli, read) = host.await.unwrap();
+    let read = read.expect("the client's bytes were lost in the hand-over");
+    assert_eq!(read, b"sent before the host took it");
+    // Only the host holds the client now: its close is the client's end.
+    drop(cli);
+    assert_eq!(app.read(&mut [0u8; 1]).expect("the daemon still held the client"), 0);
+    drop(conn);
+    tokio::time::timeout(BOUND, daemon).await.expect("the daemon's half hung").unwrap();
 }
 
 /// A daemon at `socket` that lists `ids` (None: it knows no `initialize`) and serves a circuit only
