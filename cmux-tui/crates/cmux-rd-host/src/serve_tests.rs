@@ -42,7 +42,7 @@ fn serve_preserves_frame_boundaries_before_the_link_connects() {
             crate::carrier::LinkMode::Legacy,
         )
         .unwrap(),
-        app: AppLines { buf: Vec::new() },
+        app: AppLines { buf: Vec::new(), head: 0 },
     };
     carrier.send_datagram_frame(vec![vec![1], vec![2]], true).unwrap();
     carrier.send_datagram_frame(vec![vec![3]], true).unwrap();

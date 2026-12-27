@@ -37,6 +37,31 @@ pub(in crate::hub) const MAX_DIGEST_BYTES: usize = 32 * 1024;
 const MAX_DIGEST_LINES: u64 = 20_000;
 /// The most bytes of one record an answer holds; `offset` reads on.
 pub(in crate::hub) const MAX_RECORD_BYTES: usize = 64 * 1024;
+/// Default and maximum number of records returned in one batch/filtered `records` read.
+const DEFAULT_RECORDS_LIMIT: usize = 50;
+const MAX_RECORDS_LIMIT: usize = 200;
+/// Default and maximum half-window for `aroundSeq`.
+const DEFAULT_AROUND_WINDOW: u64 = 10;
+const MAX_AROUND_WINDOW: u64 = 500;
+/// Per-record byte cap in batch `records` mode so one giant payload does not starve its neighbors.
+const MAX_BATCH_RECORD_BYTES: usize = 4 * 1024;
+
+/// Case-insensitive substring check; avoids allocating for ASCII needles.
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_lower.is_ascii() {
+        let nb = needle_lower.as_bytes();
+        haystack.as_bytes().windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb))
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
+}
+
+fn has_non_null(params: &Value, key: &str) -> bool {
+    params.get(key).is_some_and(|v| !v.is_null())
+}
 
 fn turn_json(t: &digest::Turn) -> Value {
     json!({"range": t.range.to_string(), "at": t.at, "records": t.records, "ask": t.ask})
@@ -191,6 +216,19 @@ impl Hub {
         let fresh = params.get("fresh").and_then(Value::as_bool) == Some(true);
         let pack = self.current_pack(session, fresh).map_err(|e| fail(&format!("{e:#}")))?;
         let through = packed_through(&pack.manifest);
+        let has_range = has_non_null(params, "range");
+        let has_seq = has_non_null(params, "seq");
+        let has_batch = ["fromSeq", "toSeq", "aroundSeq", "window", "seqs", "kinds", "contains"]
+            .iter()
+            .any(|k| has_non_null(params, k));
+        if has_range && has_seq {
+            return Err(bad("pass a range or a seq, not both".to_owned()));
+        }
+        if has_batch && (has_range || has_seq) {
+            return Err(bad(
+                "batch/filter parameters cannot be combined with range or seq".to_owned()
+            ));
+        }
         let mut answer = if let Some(range) = params.get("range").and_then(Value::as_str) {
             let mut r = pack::RangeId::parse(range).map_err(|e| bad(e.to_string()))?;
             if r.name != session.id {
@@ -246,6 +284,8 @@ impl Hub {
             let shown = cut_str(rest, MAX_RECORD_BYTES);
             let next = (shown.len() < rest.len()).then(|| text.len() - rest.len() + shown.len());
             json!({"mode": "record", "seq": seq, "bytes": text.len(), "text": shown, "nextOffset": next})
+        } else if has_batch {
+            self.records_answer(session, &pack, through, params)?
         } else {
             self.outline_answer(session, &pack, params)?
         };
@@ -256,6 +296,248 @@ impl Hub {
             fields.insert("ms".into(), json!(ms));
         }
         Ok(answer)
+    }
+
+    fn records_answer(
+        &self,
+        session: &Session,
+        pack: &pack::Pack,
+        through: u64,
+        params: &Value,
+    ) -> Result<Value, RpcError> {
+        let bad = |m: String| RpcError::invalid_params(m);
+        let fail = |e: &dyn std::fmt::Display| RpcError::internal(format!("history: {e}"));
+        let parse_pos_u64 = |key: &str| -> Result<Option<u64>, RpcError> {
+            match params.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => match v.as_u64() {
+                    Some(n) if n >= 1 => Ok(Some(n)),
+                    _ => Err(bad(format!("{key} must be an integer >= 1"))),
+                },
+            }
+        };
+        let from_arg = parse_pos_u64("fromSeq")?;
+        let to_arg = parse_pos_u64("toSeq")?;
+        let around_arg = parse_pos_u64("aroundSeq")?;
+        let window_arg = match params.get("window") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                Some(v.as_u64().ok_or_else(|| bad("window must be an integer >= 0".to_owned()))?)
+            }
+        };
+        let seqs_set: Option<std::collections::BTreeSet<u64>> = match params.get("seqs") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let arr = v
+                    .as_array()
+                    .ok_or_else(|| bad("seqs must be an array of integers >= 1".to_owned()))?;
+                if arr.is_empty() {
+                    return Err(bad("seqs must not be empty".to_owned()));
+                }
+                if arr.len() > MAX_RECORDS_LIMIT {
+                    return Err(bad(format!("seqs accepts at most {MAX_RECORDS_LIMIT} items")));
+                }
+                let mut set = std::collections::BTreeSet::new();
+                for item in arr {
+                    let s = item
+                        .as_u64()
+                        .filter(|&n| n >= 1)
+                        .ok_or_else(|| bad("seqs entries must be integers >= 1".to_owned()))?;
+                    set.insert(s);
+                }
+                Some(set)
+            }
+        };
+        if around_arg.is_some() && (from_arg.is_some() || to_arg.is_some() || seqs_set.is_some()) {
+            return Err(
+                bad("aroundSeq cannot be combined with fromSeq, toSeq, or seqs".to_owned()),
+            );
+        }
+        if seqs_set.is_some() && (from_arg.is_some() || to_arg.is_some()) {
+            return Err(bad("seqs cannot be combined with fromSeq or toSeq".to_owned()));
+        }
+        if window_arg.is_some() && around_arg.is_none() {
+            return Err(bad("window requires aroundSeq".to_owned()));
+        }
+        if let (Some(lo), Some(hi)) = (from_arg, to_arg)
+            && lo > hi
+        {
+            return Err(bad("fromSeq must be <= toSeq".to_owned()));
+        }
+        let kinds_owned: Option<Vec<String>> = match params.get("kinds") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let arr = v
+                    .as_array()
+                    .ok_or_else(|| bad("kinds must be an array of strings".to_owned()))?;
+                let mut ks = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let s = item
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| bad("kinds entries must be non-empty strings".to_owned()))?;
+                    ks.push(s.to_owned());
+                }
+                if ks.is_empty() { None } else { Some(ks) }
+            }
+        };
+        let contains_lower: Option<String> = match params.get("contains") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let s = v.as_str().ok_or_else(|| bad("contains must be a string".to_owned()))?;
+                if s.is_empty() { None } else { Some(s.to_lowercase()) }
+            }
+        };
+        let limit = params
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(DEFAULT_RECORDS_LIMIT, |l| usize::try_from(l).unwrap_or(usize::MAX))
+            .clamp(1, MAX_RECORDS_LIMIT);
+        let (from_seq, to_seq) = if let Some(center) = around_arg {
+            let w = window_arg.unwrap_or(DEFAULT_AROUND_WINDOW).min(MAX_AROUND_WINDOW);
+            (center.saturating_sub(w).max(1), center.saturating_add(w))
+        } else if let Some(ref set) = seqs_set {
+            (*set.first().unwrap_or(&1), *set.last().unwrap_or(&1))
+        } else {
+            (from_arg.unwrap_or(1), to_arg.unwrap_or(u64::MAX))
+        };
+
+        let kind_refs: Option<Vec<&str>> =
+            kinds_owned.as_ref().map(|ks| ks.iter().map(String::as_str).collect());
+        struct BatchCollector<'a> {
+            contains_lower: Option<&'a str>,
+            limit: usize,
+            out_text: String,
+            returned_seqs: Vec<u64>,
+            truncated: bool,
+            next_from_seq: Option<u64>,
+        }
+        impl BatchCollector<'_> {
+            fn push(&mut self, seq: u64, raw: &[u8]) -> bool {
+                let text = String::from_utf8_lossy(raw);
+                if let Some(needle) = self.contains_lower
+                    && !contains_ignore_case(&text, needle)
+                {
+                    return true;
+                }
+                if self.returned_seqs.len() >= self.limit {
+                    self.truncated = true;
+                    self.next_from_seq = Some(seq);
+                    return false;
+                }
+                let entry = if text.len() > MAX_BATCH_RECORD_BYTES {
+                    let cut = cut_str(&text, MAX_BATCH_RECORD_BYTES);
+                    let omitted = text.len() - cut.len();
+                    format!("{cut} [... {omitted} more bytes; call with seq={seq}]")
+                } else {
+                    text.into_owned()
+                };
+                let sep = usize::from(!self.out_text.is_empty());
+                if !self.out_text.is_empty()
+                    && self.out_text.len() + sep + entry.len() > MAX_RECORD_BYTES
+                {
+                    self.truncated = true;
+                    self.next_from_seq = Some(seq);
+                    return false;
+                }
+                if !self.out_text.is_empty() {
+                    self.out_text.push('\n');
+                }
+                self.out_text.push_str(&entry);
+                self.returned_seqs.push(seq);
+                true
+            }
+        }
+
+        let mut collector = BatchCollector {
+            contains_lower: contains_lower.as_deref(),
+            limit,
+            out_text: String::new(),
+            returned_seqs: Vec::new(),
+            truncated: false,
+            next_from_seq: None,
+        };
+
+        if from_seq <= through {
+            pack.scan_seqs(
+                from_seq,
+                to_seq.min(through),
+                seqs_set.as_ref(),
+                kind_refs.as_deref(),
+                &mut |seq, raw| collector.push(seq, raw),
+            )
+            .map_err(|e| fail(&e))?;
+        }
+        if !collector.truncated && to_seq > through {
+            let tail_after = through.max(from_seq.saturating_sub(1));
+            self.store
+                .scan(&session.id, tail_after, &mut |mut e: EventRecord| {
+                    if e.seq < from_seq {
+                        return true;
+                    }
+                    if e.seq > to_seq {
+                        return false;
+                    }
+                    if let Some(ref wanted) = seqs_set
+                        && !wanted.contains(&e.seq)
+                    {
+                        return true;
+                    }
+                    if let Some(ref ks) = kind_refs
+                        && !ks.contains(&e.kind.as_str())
+                    {
+                        return true;
+                    }
+                    self.display_logged(Some(session), &mut e);
+                    match serde_json::to_vec(&e) {
+                        Ok(bytes) => collector.push(e.seq, &bytes),
+                        Err(_) => true,
+                    }
+                })
+                .map_err(|e| fail(&format!("{e:#}")))?;
+        }
+
+        let mut next_from_seq_out: Option<u64> = None;
+        let mut next_seqs_out: Option<Vec<u64>> = None;
+        let next_params_out: Option<Value> = collector.next_from_seq.map(|next_seq| {
+            let mut map = serde_json::Map::new();
+            if let Some(ref set) = seqs_set {
+                let rem: Vec<u64> = set.range(next_seq..).copied().collect();
+                map.insert("seqs".into(), json!(rem));
+                next_seqs_out = Some(rem);
+            } else {
+                map.insert("fromSeq".into(), json!(next_seq));
+                next_from_seq_out = Some(next_seq);
+                if to_seq < u64::MAX {
+                    map.insert("toSeq".into(), json!(to_seq));
+                }
+            }
+            if let Some(ref ks) = kinds_owned {
+                map.insert("kinds".into(), json!(ks));
+            }
+            if let Some(raw_contains) =
+                params.get("contains").and_then(Value::as_str).filter(|s| !s.is_empty())
+            {
+                map.insert("contains".into(), json!(raw_contains));
+            }
+            if params.get("limit").and_then(Value::as_u64).is_some() {
+                map.insert("limit".into(), json!(limit));
+            }
+            Value::Object(map)
+        });
+
+        Ok(json!({
+            "mode": "records",
+            "fromSeq": from_seq,
+            "toSeq": (to_seq < u64::MAX).then_some(to_seq),
+            "count": collector.returned_seqs.len(),
+            "seqs": collector.returned_seqs,
+            "truncated": collector.truncated,
+            "nextFromSeq": next_from_seq_out,
+            "nextSeqs": next_seqs_out,
+            "nextParams": next_params_out,
+            "text": collector.out_text,
+        }))
     }
 
     fn outline_answer(

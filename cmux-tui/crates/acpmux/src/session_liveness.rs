@@ -280,7 +280,9 @@ fn classify(result: &Value, error: &str) -> Option<StuckReason> {
     if turn_errors::is_refused_request(error) {
         return None;
     }
-    if turn_errors::is_capacity_error(error) || turn_errors::has_status(&m, "429") {
+    if turn_errors::is_capacity_error(error)
+        || (turn_errors::has_status(&m, "429") && turn_errors::is_usage_limit_error(error))
+    {
         return Some(Capacity);
     }
     turn_errors::is_transport_error(error).then_some(HarnessUnavailable)

@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use cmux_git::sync_barrier::{Probe, Sync, probe, wait_ready};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

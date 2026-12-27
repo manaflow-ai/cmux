@@ -584,3 +584,17 @@ test("a daemon cut off from an ended macOS login is not a sign-in", () => {
   expect(signIn).not.toContain(failureKind(message));
   expect(signIn).not.toContain(failureKind(message, undefined, "daemon.login_session_ended"));
 });
+
+test("a 429 gateway-unreachable or connection-refused proxy error reads as unreachable, not rate-limited", () => {
+  for (const message of [
+    "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)",
+    "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (i/o timeout)",
+    "API Error: Request rejected (429) · connect: connection refused",
+  ]) {
+    expect(failureKind(message), message).toBe("unreachable");
+  }
+  expect(failureRecovery("unreachable")).toBe("retry");
+  expect(failureKind("API Error: Request rejected (429) · This request would exceed your account's rate limit")).toBe(
+    "rate-limited",
+  );
+});

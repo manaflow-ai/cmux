@@ -688,7 +688,7 @@ pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
 pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
-pub(crate) use transfer_out::TOOL_IN_FLIGHT;
+pub(crate) use transfer_out::{TOOL_IN_FLIGHT, moved_error};
 pub(crate) use turn_errors::is_limit_error;
 pub use turn_errors::transient_cause;
 

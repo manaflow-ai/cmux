@@ -37,14 +37,30 @@ function linesWidth(tip: HTMLElement): number {
   // Each line from its own start (right-aligned in a right-to-left page, the keycap then on its left);
   // lines beside the keycap (its first line, and any other it reaches down to) make room for it.
   // With none measured beside it, it floats beside the first line.
-  const first = Math.min(...lines.map((line) => line.top));
+  let first = Infinity;
+  for (let i = 0; i < lines.length; i += 1) {
+    const top = lines[i]!.top;
+    if (top < first) first = top;
+  }
   const overlaps = (line: { top: number; bottom: number }) =>
     !!keycap && line.top < keycap.bottom && Math.max(line.bottom, line.top + 1) > keycap.top;
-  const anyBeside = lines.some(overlaps);
-  const beside = (line: { top: number; bottom: number }) =>
-    !!keycap && (anyBeside ? overlaps(line) : line.top === first);
-  const widest = Math.max(...lines.map((line) => line.right - line.left + (beside(line) ? keycap!.width : 0)));
-  return widest > 0 ? widest : 0;
+  let anyBeside = false;
+  if (keycap) {
+    for (let i = 0; i < lines.length; i += 1) {
+      if (overlaps(lines[i]!)) {
+        anyBeside = true;
+        break;
+      }
+    }
+  }
+  let widest = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const extra = keycap && (anyBeside ? overlaps(line) : line.top === first) ? keycap.width : 0;
+    const width = line.right - line.left + extra;
+    if (width > widest) widest = width;
+  }
+  return widest;
 }
 
 /**

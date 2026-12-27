@@ -19,13 +19,33 @@ public struct ViewerCommentPrompt {
 
     /// The dialog: the title, a preview of the quoted text (at most four lines), the field and buttons.
     public var spec: CmuxDialogSpec {
-        let lines = quote.quoted.split(separator: "\n", maxSplits: 4, omittingEmptySubsequences: true)
-        var preview = lines.prefix(4).joined(separator: "\n")
-        if lines.count > 4, lines[4].contains(where: { $0 != "\n" }) { preview += "\n…" }
+        let preview = Self.preview(of: quote.quoted)
         return CmuxDialogSpec(title: ViewerSelectionMenu.Titles.commentOn(quote.title), lines: [preview],
                               fields: [.text(Self.field, placeholder: ViewerSelectionMenu.Titles.commentPlaceholder)],
                               buttons: [.cancel(), CmuxDialogButton(id: Self.add, title: ViewerSelectionMenu.Titles.addToChat, role: .default)],
                               identifier: "cmux.dialog.viewerComment")
+    }
+
+    /// Up to `maxLines` non-empty lines of `quoted`, appending `\n…` when another non-empty line follows.
+    nonisolated static func preview(of quoted: String, maxLines: Int = 4) -> String {
+        let utf8 = quoted.utf8
+        var out = ""
+        var count = 0
+        var index = utf8.startIndex
+        while index < utf8.endIndex {
+            while index < utf8.endIndex, utf8[index] == 0x0A { utf8.formIndex(after: &index) }
+            guard index < utf8.endIndex else { break }
+            if count == maxLines {
+                out.append("\n…")
+                break
+            }
+            let nextNewline = utf8[index..<utf8.endIndex].firstIndex(of: 0x0A) ?? utf8.endIndex
+            if count > 0 { out.append("\n") }
+            out.append(contentsOf: quoted[index..<nextNewline])
+            count += 1
+            index = nextNewline
+        }
+        return out
     }
 
     /// The quote with the user's comment for `answer`, nil when the user cancelled.

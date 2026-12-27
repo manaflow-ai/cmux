@@ -4465,6 +4465,15 @@ class CrateResults(unittest.TestCase):
         crate_results.post(state, {}, store=store)
         self.assertIn((keys["a"], "crate.a", "pass", True), store.posted)
 
+    def test_daemon_tests_step_aligns_acpmux_shard_profile_and_giant_lock(self):
+        step = ci_steps.load().steps["cmux-next-daemon-tests"]
+        self.assertIn("scripts/ci/acpmux-test-shards.py", step.inputs)
+        self.assertIn("scripts/ci/cargo-giant-lock.sh", step.inputs)
+        self.assertIn("acpmux-test-shards.py cmux_next_", step.run)
+        self.assertIn("profile.dev.package.acpmux.debug=", step.run)
+        self.assertIn("profile.dev.package.acpmux.codegen-units=", step.run)
+        self.assertIn("scripts/ci/cargo-giant-lock.sh", step.run)
+
     def test_what_it_cannot_split_or_ask_runs_every_crate(self):
         self.assertEqual(self.plan(CrateStore(), ["--workspace"])[0], ["--workspace"])
         self.assertEqual(self.plan(CrateStore(), ["-p", "nope"])[0], ["-p", "nope"])

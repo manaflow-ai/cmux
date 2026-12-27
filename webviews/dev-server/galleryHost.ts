@@ -585,6 +585,7 @@ export const FRAME_ONLY_NO_DIFF_WORKER_INPUTS = {
 } as const;
 
 const DIFF_WORKER_HINT_RE = /diff-viewer|worker-pool|diffPageEntry|\bdiff-page\b|from\s+["'][^"']*\/App(?:\.tsx?)?["']/;
+const PANE_COMPONENT_RE = /\bpane\s*:\s*true\b/;
 
 /** Whether a subset of gallery entry files can omit the `src/diff-worker.ts` entry (which bundles ~1,700
  * Shiki grammar chunks for the diff viewer). Fail-closed: returns true unless every kept file has a proven
@@ -595,6 +596,17 @@ export function subsetNeedsDiffWorker(files: Set<string>): boolean {
   for (const file of files) {
     if (file.includes("/diff-viewer/") || file.includes("/pages/diff/")) return true;
     if (DIFF_WORKER_HINT_RE.test(fs.readFileSync(file, "utf8"))) return true;
+  }
+  return false;
+}
+
+/** Whether a subset of gallery entry files can reach `virtual:cmux-gallery/agent-pane.css` or `__lib/vega.js`.
+ * Fail-closed: returns true unless every kept file is a non-pane `componentEntry`. */
+export function subsetNeedsAgentPaneCss(files: Set<string>): boolean {
+  const hosts = entrySubsetHosts(files);
+  if (!hosts || hosts.has("agent-pane") || hosts.has("pages")) return true;
+  for (const file of files) {
+    if (PANE_COMPONENT_RE.test(fs.readFileSync(file, "utf8"))) return true;
   }
   return false;
 }
@@ -635,13 +647,18 @@ export function galleryEntrySubset(entries = process.env.CMUX_GALLERY_ENTRIES): 
   const neededHosts = keep ? entrySubsetHosts(keep) : undefined;
   const skipPages = Boolean(neededHosts && !neededHosts.has("pages"));
   const skipAgentPane = Boolean(neededHosts && !neededHosts.has("agent-pane"));
+  const skipAgentPaneCss = Boolean(keep && !subsetNeedsAgentPaneCss(keep));
   return {
     name: "cmux-gallery-entry-subset",
     apply: "build",
     enforce: "pre",
     buildStart() {
       if (keep) {
-        const skipped = [skipPages ? "pages" : "", skipAgentPane ? "agentPane" : ""].filter(Boolean);
+        const skipped = [
+          skipPages ? "pages" : "",
+          skipAgentPane ? "agentPane" : "",
+          skipAgentPaneCss ? "agentPaneCss" : "",
+        ].filter(Boolean);
         this.info(
           `gallery entry subset: ${keep.size} of the entry files (${ids.join(",")})` +
             (skipped.length ? `; skipped hosts: ${skipped.join(",")}` : ""),
@@ -668,6 +685,7 @@ export function galleryEntrySubset(entries = process.env.CMUX_GALLERY_ENTRIES): 
     },
     async resolveId(source, importer, options) {
       if (!keep || !importer) return null;
+      if (skipAgentPaneCss && source === PANE_CSS_ID) return `${SKIPPED_HOST}agent-pane-css`;
       const from = importer.split("?")[0];
       if (from === FRAME_MAIN) {
         if (skipPages && source === "./pages") return `${SKIPPED_HOST}pages`;
@@ -732,6 +750,13 @@ export function galleryModules(): Plugin {
   return {
     name: "cmux-gallery-modules",
     generateBundle() {
+      if (process.env.CMUX_GALLERY_FRAME_ONLY === "1" && process.env.CMUX_GALLERY_ENTRIES) {
+        const ids = process.env.CMUX_GALLERY_ENTRIES.split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
+        const keep = ids.length ? entrySubsetFiles(ids) : undefined;
+        if (keep && !subsetNeedsAgentPaneCss(keep)) return;
+      }
       this.emitFile({ type: "asset", fileName: "__lib/vega.js", source: readVegaLibrary() });
     },
     resolveId: {
@@ -745,6 +770,18 @@ export function galleryModules(): Plugin {
     load: {
       filter: { id: [/virtual:cmux-gallery\//, /agent-pane\.virtual\.css(?:$|\?)/] },
       async handler(id) {
+        if (id === `\0${ENTRY_INDEX_ID}` && process.env.CMUX_GALLERY_ENTRIES) {
+          const ids = process.env.CMUX_GALLERY_ENTRIES.split(",")
+            .map((entryId) => entryId.trim())
+            .filter(Boolean);
+          if (ids.length && entrySubsetFiles(ids) !== undefined) {
+            const full = readEntryIndex();
+            const scoped = Object.fromEntries(
+              ids.filter((entryId) => entryId in full).map((entryId) => [entryId, full[entryId]!]),
+            );
+            return `export default ${JSON.stringify(scoped)};`;
+          }
+        }
         if (id.startsWith("\0") && Object.hasOwn(GALLERY_DATA_MODULES, id.slice(1)))
           return galleryDataModuleSource(id.slice(1));
         if (id.split("?")[0] === PANE_CSS_PATH) {
