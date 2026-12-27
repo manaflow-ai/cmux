@@ -9,7 +9,6 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -162,16 +161,18 @@ pub trait TabOps {
 /// Default `TabOps` for `acpmux` CLI: delegates to the installed `cmux` CLI.
 pub struct CmuxCliTabOps;
 
+const TAB_OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl CmuxCliTabOps {
     fn run_cmux_json(args: &[&str]) -> Result<Value> {
         let binary = crate::login_env::cmux_cli();
-        let out = Command::new(&binary)
+        let out = cmux_process::Command::new(&binary)
             .arg("--json")
             .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::piped())
+            .output_within(TAB_OP_TIMEOUT)
             .with_context(|| format!("cannot run {} {}", binary.display(), args.join(" ")))?;
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
