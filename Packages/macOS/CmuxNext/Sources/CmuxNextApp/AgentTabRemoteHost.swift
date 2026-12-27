@@ -41,7 +41,7 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     var claudeSignedIn: (@Sendable () async -> Void)?
     var ownerLink: AgentSessionAttachClient.OwnerLink?
     var updateMachine: (@Sendable () async -> Bool)?
-    var ownerCloud: RemoteAcpmuxWire.OwnerCloud?
+    var ownerCloud: RemoteAcpmuxWire.OwnerCloud?, showOnly: AgentSessionShowOnly? // showOnly: a chat of another of the person's Macs
     var chatNoted: RemoteAcpmuxWire.ChatNoted?, hostCall: RemoteAcpmuxWire.HostCall?
     static func notesChats(of machine: String) -> RemoteAcpmuxWire.ChatNoted { { AgentTurnStateStore.shared.noteRemote($0, host: $1, machine: machine) } }
 
@@ -83,8 +83,8 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
         let ask = AgentTabRemoteClient.trust(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
         let machineLogin = AgentTabRemoteClient.machineLogin(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
         if let session {
-            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, chatNoted, machineSignIn] in
-                let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, personName: personName, endpoint: endpoint)
+            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, showOnly, chatNoted, machineSignIn] in
+                let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, personName: personName, showOnly: showOnly.map { AgentSessionShow(gate: $0, session: session) }, endpoint: endpoint)
                 let cloudRepository = AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint)
                 return RemoteAcpmuxWire(client: AgentTabRemoteClient(client: client, mode: mode), session: session, host: hostID, linksAlias: linksHost, trust: mode == .attach && servesTrust ? ask : nil, ownerCloud: mode == .attach ? ownerCloud : nil, cloudRepository: cloudRepository, servesLogin: mode == .attach && servesLogin, servesSide: mode == .attach && servesSide, servesFork: mode == .attach && servesFork, knownCapabilities: knownCapabilities, machineSignIn: machineSignIn, claudeSignedIn: claudeSignedIn, chatNoted: mode == .attach ? chatNoted : nil, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: mode == .attach ? hostCall : nil)
             }

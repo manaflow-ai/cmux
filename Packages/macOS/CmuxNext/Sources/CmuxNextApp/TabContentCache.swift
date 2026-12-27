@@ -187,7 +187,7 @@ final class TabContentCache {
     private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?, targetSize: CellSize? = nil) -> DaemonTerminalIO {
         DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24), targetSize: visible ? targetSize : nil, cursorDefault: .user),
                          resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local", viewer: ServerReach.isJoinedMac(machineID: daemon.machineID) && gate == nil,
-                         burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.attachEndpoint() })
+                         burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { [id = tab.terminalResourceID] in try await ParkedTerminal.refuse(id, in: daemon.store, viewer: ServerReach.isJoinedMac(machineID: daemon.machineID)); return try await daemon.attachEndpoint() })
     }
     var focusedTerminalTabs: [String] { terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted() }
     func tabKey(for session: TerminalSession) -> String? { guestTerminals[ObjectIdentifier(session)]?.tab ?? terminals.first { $0.value.session === session }?.key }

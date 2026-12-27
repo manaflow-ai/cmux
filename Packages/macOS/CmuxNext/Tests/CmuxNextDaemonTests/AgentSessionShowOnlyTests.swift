@@ -1,0 +1,213 @@
+@testable import CmuxNextDaemon
+import Foundation
+import CmuxNextCompat
+import Testing
+
+/// Showing a chat of another of the person's Macs (``AgentSessionShowOnly``).
+@Suite(.timeLimit(.minutes(1))) struct AgentSessionShowOnlyTests {
+    typealias Rule = AgentSessionShowOnly
+    static let home = "/Users/sam"
+
+    private static func waits(_ status: String?, _ folder: String?, home: String? = home, _ repository: Rule.Repository? = nil) -> Rule.Waits? {
+        Rule.waits(.init(status: status, folder: folder, home: home, repository: repository))
+    }
+
+    @Test(arguments: [
+        ("ready", nil), ("running", nil), ("waiting", nil), // these prove a live process
+        ("idle", .asleep), ("closed", .asleep), ("disconnected", .asleep), ("working", .asleep), ("Ready", .asleep), ("", .asleep), (nil, .unknown),
+    ] as [(String?, Rule.Waits?)]) func onlyAStatusOfALiveProcessOpens(status: String?, waits: Rule.Waits?) {
+        #expect(Self.waits(status, "/Users/sam/fun/project") == waits)
+    }
+
+    @Test(arguments: [
+        ("/Users/sam/fun/project", nil),
+        ("/Users/sam/fun/project/", nil),
+        ("/Users/sam/Documentation", nil), // a whole component, not a prefix
+        ("/Users/sam/Library/Application Support/cmux", nil),
+        ("/Users/sam/Documents/../fun", nil),
+        ("/private/tmp/work", nil),
+        ("/Users/kim/Documents/plan", nil), // that Mac's home, not this one's
+        ("/Users/sam/Documents", .protectedFolder),
+        ("/Users/sam/documents/plan", .protectedFolder),
+        ("/users/SAM/DESKTOP/", .protectedFolder),
+        ("/Users/sam/fun/../Downloads/x", .protectedFolder),
+        ("/Users/sam//./Pictures/a", .protectedFolder),
+        ("/Users/sam/Library/Mobile Documents/com~apple~CloudDocs/a", .protectedFolder),
+        ("/System/Volumes/Data/Users/sam/Documents/a", .protectedFolder),
+        ("/Volumes/Work/a", .protectedFolder),
+        ("/Network/a", .protectedFolder),
+        ("/", .protectedFolder), ("/..", .protectedFolder), ("/Users", .protectedFolder),
+        ("/Users/sam", .protectedFolder), ("/Users/sam/", .protectedFolder),
+        ("fun/project", .unknown), ("~/fun", .unknown), ("", .unknown), (nil, .unknown),
+    ] as [(String?, Rule.Waits?)]) func aProtectedOrUnknownFolderWaits(folder: String?, waits: Rule.Waits?) {
+        #expect(Self.waits("ready", folder) == waits)
+    }
+
+    @Test(arguments: [nil, "", "/", "Users/sam"] as [String?]) func anUnknownHomeWaits(home: String?) {
+        #expect(Self.waits("ready", "/Users/sam/fun", home: home) == .unknown)
+    }
+
+    @Test(arguments: [
+        (.none, nil), (.root("/Users/sam/fun/project"), nil),
+        (.root("/Users/sam"), .protectedFolder), (.root("/users/sam/"), .protectedFolder), // the home folder kept in git
+        (.root("/Users/sam/Documents/project"), .protectedFolder), // a link into a protected folder, resolved
+        (.root(""), .unknown), (.unreadable, .unknown),
+    ] as [(Rule.Repository, Rule.Waits?)]) func theRepositoryDecidesToo(repository: Rule.Repository, waits: Rule.Waits?) {
+        #expect(Self.waits("running", "/Users/sam/fun/project", repository) == waits)
+    }
+
+    @Test(arguments: [
+        ("/Users/sam/Library/Application Support/cmux/launch.json", "/Users/sam"), ("/Users/sam/x", "/Users/sam"),
+        ("/Users/Shared/cmux/launch.json", nil), ("/Users/sam", nil), ("/Users/../root/x", nil), ("/var/root/x", nil), ("/opt/x/y", nil), (nil, nil),
+    ] as [(String?, String?)]) func theHomeComesFromTheDaemonsOwnFiles(path: String?, home: String?) {
+        #expect(Rule.home(holding: path) == home)
+    }
+
+    // MARK: On the wire
+
+    /// One chat page on a stand-in: `status` lists the chat, `folder` is its folder.
+    private final class Page: Sendable {
+        let daemon: PresenceDaemon
+        let reported = Mutex<[Rule.Waits?]>([])
+
+        init(status: String, folder: String = "/Users/sam/fun", capabilities: [String] = [], git: @escaping @Sendable () -> [String: Any]) throws {
+            let current = StatusBox(status)
+            box = current
+            daemon = try PresenceDaemon(capabilities: ["agent-session-attach-v1", "agent-session-presence-v1", "cloud_chat_relay.v1"] + capabilities) { request in
+                switch (request["cmd"] ?? request["operation"]) as? String {
+                case "identify":
+                    return ["ok": true, "data": ["app": "cmux-tui", "protocol": 12, "generation": "boot-1", "launch_snapshot_path": "/Users/sam/Library/cmux/launch.json",
+                                                 "capabilities": ["agent-session-attach-v1", "agent-session-presence-v1", "cloud_chat_relay.v1"] + capabilities] as [String: Any]]
+                case "mobile-chat-sessions":
+                    let live = current.value.withLock { $0 }
+                    return ["ok": true, "data": ["sessions": request["status"] as? String == live ? [["id": "s", "state": live]] : [], "next_cursor": NSNull()] as [String: Any]]
+                case "chat.list": return ["ok": true, "result": [["id": "other", "cwd": "/"], ["id": "s", "cwd": folder]]]
+                case "git.status": return git()
+                default: return nil
+                }
+            }
+        }
+
+        final class StatusBox: Sendable {
+            let value: Mutex<String>
+            init(_ value: String) { self.value = Mutex(value) }
+        }
+        let box: StatusBox
+
+        func count(_ command: String) -> Int { daemon.frames.filter { ($0["cmd"] ?? $0["operation"]) as? String == command }.count }
+        func client(_ gate: Rule) -> AgentSessionAttachClient {
+            let path = daemon.path
+            return AgentSessionAttachClient(surface: 7, showOnly: AgentSessionShow(gate: gate, session: "s")) { DaemonEndpoint(socketPath: path) }
+        }
+        func gate() -> Rule { Rule { [self] waits in reported.withLock { $0.append(waits) } } }
+        var reports: [Rule.Waits?] { reported.withLock { $0 } }
+    }
+
+    private static let noRepository: @Sendable () -> [String: Any] = {
+        ["ok": false, "error": ["code": "operation_failed", "message": "not a git repository", "details": ["code": "not_a_repository"]] as [String: Any]]
+    }
+
+    private static func attach(_ client: AgentSessionAttachClient) async throws {
+        _ = try await client.attach(afterSeq: nil, beforeSeq: nil, limit: nil, kinds: nil) { _, _ in }
+    }
+
+    /// A cmux that can show a chat without an open is asked for just that, whatever the agent does; it needs no click.
+    @Test func aNewerCmuxShowsWithoutAnOpen() async throws {
+        let page = try Page(status: "idle", folder: "/Users/sam/Documents", capabilities: ["agent-session-visible-v1"], git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let client = page.client(page.gate())
+        try await Self.attach(client)
+        try await client.typing(true)
+        try await client.view(true)
+        await client.close()
+        let attach = try #require(page.daemon.frames.first { $0["cmd"] as? String == "agent-session-attach" })
+        #expect(attach["visible"] as? Bool == false)
+        #expect(page.count("mobile-chat-sessions") == 0 && page.count("agent-session-typing") == 0 && page.count("agent-session-view") == 0)
+        #expect(page.reports == [nil])
+    }
+
+    @Test func aSleepingChatWaitsForTheClickAndOpensOnce() async throws {
+        let page = try Page(status: "idle", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let gate = page.gate(), client = page.client(gate)
+        let refusal = await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(refusal?.code == AgentSessionShow.waitsForShow)
+        #expect(page.count("agent-session-attach") == 0 && page.reports == [.asleep])
+
+        gate.open()
+        try await Self.attach(client)
+        try await Self.attach(client) // the page's second look on the same connection
+        #expect(page.count("agent-session-attach") == 2)
+        #expect(page.daemon.frames.filter { $0["cmd"] as? String == "agent-session-attach" }.allSatisfy { $0["visible"] == nil })
+        await client.close()
+
+        let next = page.client(gate) // a reconnect is judged again
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(next) }
+        #expect(page.count("agent-session-attach") == 2)
+        await next.close()
+    }
+
+    @Test func aRunningChatOpensAtOnceAndIsReadAnewEachTime() async throws {
+        let page = try Page(status: "running", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let client = page.client(page.gate())
+        try await Self.attach(client)
+        #expect(page.count("agent-session-attach") == 1 && page.count("git.status") == 1)
+        page.box.value.withLock { $0 = "idle" }
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 1 && page.reports == [nil, .asleep])
+        await client.close()
+    }
+
+    /// git never looks into a protected folder.
+    @Test func aRunningChatInAProtectedFolderWaitsAndGitIsNotAsked() async throws {
+        let page = try Page(status: "ready", folder: "/Users/sam/Documents/plan", git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let client = page.client(page.gate())
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 0 && page.count("git.status") == 0 && page.reports == [.protectedFolder])
+        await client.close()
+    }
+
+    @Test func aHomeFolderKeptInGitWaits() async throws {
+        let page = try Page(status: "ready") { ["ok": true, "result": ["root": "/Users/sam"]] }
+        defer { page.daemon.stop() }
+        let client = page.client(page.gate())
+        await #expect(throws: AgentSessionAttachError.self) { try await Self.attach(client) }
+        #expect(page.count("agent-session-attach") == 0 && page.reports == [.protectedFolder])
+        await client.close()
+    }
+
+    /// A machine this Mac runs itself, and this Mac: unchanged.
+    @Test func aClientWithNoGateAttachesAsBefore() async throws {
+        let page = try Page(status: "idle", capabilities: ["agent-session-visible-v1"], git: Self.noRepository)
+        defer { page.daemon.stop() }
+        let path = page.daemon.path
+        let client = AgentSessionAttachClient(surface: 7) { DaemonEndpoint(socketPath: path) }
+        try await Self.attach(client)
+        try await client.typing(true)
+        await client.close()
+        let attach = try #require(page.daemon.frames.first { $0["cmd"] as? String == "agent-session-attach" })
+        #expect(attach["visible"] == nil)
+        #expect(page.count("mobile-chat-sessions") == 0 && page.count("agent-session-typing") == 1)
+    }
+
+    // MARK: Parked terminals
+
+    @Test func aSavedScreenIsReadWithoutAStart() async throws {
+        let daemon = try PresenceDaemon(capabilities: ["attach-no-start-v1"], answers: ["attach-surface": ["parked": true, "screen": "$ make\ndone"]])
+        defer { daemon.stop() }
+        let target = TerminalAttachment.Target(surface: 7, terminalResourceID: nil, generation: "boot-1")
+        #expect(await ParkedTerminal.savedScreen(of: target, at: DaemonEndpoint(socketPath: daemon.path)) == "$ make\ndone")
+        let attach = try #require(daemon.frames.first { $0["cmd"] as? String == "attach-surface" })
+        #expect(attach["start"] as? Bool == false)
+    }
+
+    @Test func anOlderCmuxIsNotAskedForASavedScreen() async throws {
+        let daemon = try PresenceDaemon(capabilities: [])
+        defer { daemon.stop() }
+        let target = TerminalAttachment.Target(surface: 7, terminalResourceID: nil, generation: "boot-1")
+        #expect(await ParkedTerminal.savedScreen(of: target, at: DaemonEndpoint(socketPath: daemon.path)) == nil)
+        #expect(!daemon.frames.contains { $0["cmd"] as? String == "attach-surface" })
+    }
+}

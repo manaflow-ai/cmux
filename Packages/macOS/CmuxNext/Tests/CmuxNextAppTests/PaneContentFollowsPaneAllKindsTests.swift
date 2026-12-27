@@ -95,7 +95,7 @@ struct PaneContentFollowsPaneAllKindsTests {
         case .placeholder:
             return Shown(content: .placeholder(RemoteTerminalPlaceholderView(frame: .zero)))
         case .notice:
-            return Shown(content: .notice(AgentTabElsewhereView(machine: "studio")))
+            return Shown(content: .notice(AgentTabElsewhereView(message: "studio")))
         case .conversation:
             let (services, _) = HomeLaunchRevealTests.services()
             return Shown(content: .conversation(HomeHostView(services: services, conversation: "conv_local")), keeping: [services])

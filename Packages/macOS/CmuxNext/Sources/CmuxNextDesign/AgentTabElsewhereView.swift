@@ -1,22 +1,22 @@
-import AppKit
-import CmuxNextDesign
+public import AppKit
 import CmuxNextIcons
 
 /// What an agent chat tab shows on a Mac that does not run its session: the session lives in
 /// another Mac's acpmux, and only that Mac attaches to it ("This chat runs on <machine>").
-final class AgentTabElsewhereView: NSView, PaneCommitMotionPicture {
+public final class AgentTabElsewhereView: NSView, PaneCommitMotionPicture {
     private let icon = NSImageView()
     private let label = ChromeLabel(labelWithString: "")
 
     /// The glyph drawn (tests).
-    var glyph: NSImage? { icon.image }
+    public var glyph: NSImage? { icon.image }
 
-    init(machine: String?) {
+    /// `message` says where the chat runs (the app's strings).
+    public init(message: String) {
         super.init(frame: .zero)
         wantsLayer = true
         icon.image = NSImage.icon(.machineMac, size: .iconRowSize(forLabelPointSize: NSFont.systemFontSize))
-        label.stringValue = machine.map(RemoteStrings.agentTabElsewhere) ?? RemoteStrings.agentTabElsewhereUnknown
-        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        label.stringValue = message
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: TypeScale.emphasis)
         label.lineBreakMode = .byTruncatingMiddle
         let stack = NSStackView(views: [icon, label])
         stack.orientation = .horizontal
@@ -36,12 +36,12 @@ final class AgentTabElsewhereView: NSView, PaneCommitMotionPicture {
         applyColors()
     }
 
-    override func viewDidChangeEffectiveAppearance() {
+    public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyColors()
     }
@@ -55,8 +55,8 @@ final class AgentTabElsewhereView: NSView, PaneCommitMotionPicture {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
+    public required init?(coder: NSCoder) { nil }
 
     /// The text it shows.
-    var message: String { label.stringValue }
+    public var message: String { label.stringValue }
 }

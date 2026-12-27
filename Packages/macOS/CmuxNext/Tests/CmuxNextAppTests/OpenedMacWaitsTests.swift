@@ -1,0 +1,78 @@
+import AppKit
+@testable import CmuxNextAgentPane
+@testable import CmuxNextApp
+import CmuxNextActions
+@testable import CmuxNextDaemon
+import CmuxNextServer
+import CmuxNextTabs
+import Foundation
+import Testing
+
+/// What a tab of another of the person's Macs says while it waits there, and its button (``AgentTabContent``).
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+struct OpenedMacWaitsTests {
+    typealias World = OpenedMacShowTests.World
+
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
+    }
+
+    /// The saved screen needs `attach-no-start-v1` there; without it the page says so. Restart is the one start.
+    @Test(arguments: [[], ["attach-no-start-v1"]]) func aParkedTerminalShowsWhyItWaitsAndRestarts(capabilities: [String]) async throws {
+        let world = try await World(opened: true, capabilities: capabilities); defer { world.close() }
+        let tab = try world.fill(OpenedMacShowTests.parkedShell)
+        let page = try #require(AgentTabContent.parked(tab, of: world.machine, in: world.services) as? MachineWaitsView)
+        #expect(AgentTabContent.parked(tab, of: world.machine, in: world.services) === page)
+        if capabilities.isEmpty {
+            #expect(page.text.contains(JoinedMachine.savedScreenNeedsUpdate))
+            #expect(world.wire.count("attach-surface") == 0)
+        } else {
+            try await World.until { page.text.contains("$ make\ndone") }
+            #expect(page.text.contains("$ make\ndone") && !page.text.contains(JoinedMachine.savedScreenNeedsUpdate))
+        }
+        #expect(world.wire.count("restart-tab") == 0)
+
+        var restarted: [ActionTargetRef?] = []
+        world.services.registry.bind(TabRestart.action, invoke: { restarted.append($0.target) })
+        #expect(page.buttonTitle == JoinedMachine.restartTerminal)
+        page.press()
+        #expect(restarted == [ActionTargetRef(kind: .tab, id: tab.id)])
+
+        // The shell runs again: the page goes, and the terminal is back.
+        let running = try world.fill(TabSnapshot(surface: 1, tabResourceID: "tab_shell", terminalResourceID: "term_shell", title: "shell"))
+        #expect(AgentTabContent.parked(running, of: world.machine, in: world.services) == nil)
+        #expect(world.services.agentTabs.notices.isEmpty)
+    }
+
+    /// Show Chat opens the chat on the next connection only; a later one is judged again.
+    @Test func showChatOpensASleepingChatOnce() async throws {
+        let world = try await World(opened: true); defer { world.close() }
+        let key = AgentTabKey(machine: world.machine.machineID, key: "tab_chat"), tabs = world.services.agentTabs
+        let directory = FileManager.default.temporaryDirectory.appending(path: "opened-mac-waits-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "index.html")
+        try Data("<html><body></body></html>".utf8).write(to: file)
+        tabs.views[key] = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), allowsTabConversion: true), source: .bundled(file)))
+        _ = try await world.showChat()
+        let page = try #require(tabs.notices[key] as? MachineWaitsView)
+        #expect(tabs.views[key] == nil)
+        #expect(page.text.contains(JoinedMachine.chatAsleep) && page.buttonTitle == JoinedMachine.showChat)
+        #expect(world.wire.count("agent-session-attach") == 0)
+
+        page.press()
+        #expect(tabs.notices[key] == nil)
+        _ = try await world.showChat()
+        #expect(world.wire.count("agent-session-attach") == 1)
+        _ = try await world.showChat()
+        #expect(world.wire.count("agent-session-attach") == 1)
+    }
+
+    /// A cmux there that can show a chat without an open needs no click.
+    @Test func aNewerCmuxThereShowsASleepingChat() async throws {
+        let world = try await World(opened: true, capabilities: ["agent-session-visible-v1"]); defer { world.close() }
+        let answer = try await world.showChat()
+        #expect(!answer.contains(#""error""#))
+        #expect(world.wire.count("agent-session-attach") == 1 && world.wire.count("mobile-chat-sessions") == 0)
+    }
+}

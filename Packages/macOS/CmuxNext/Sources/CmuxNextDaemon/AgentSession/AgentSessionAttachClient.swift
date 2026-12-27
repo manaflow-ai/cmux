@@ -131,6 +131,7 @@ public actor AgentSessionAttachClient {
     let requestTimeout: Duration
     /// The person's display name for a Cloud team member's connection (`agent-session-member-v1`).
     private let personName: String?
+    let showOnly: AgentSessionShow? // set: this client only shows the chat of another of the person's Macs
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-attach")
     private var transport: LineTransport?
     private var connecting: Task<(LineTransport, Served), any Error>?
@@ -189,13 +190,12 @@ public actor AgentSessionAttachClient {
     /// not how long it may take: a prompt with a large image keeps going while it uploads. Default 30 s so
     /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
     public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
-                reconnect: Reconnect? = nil, personName: String? = nil, endpoint: @escaping EndpointProvider) {
-        self.surface = surface
-        self.personName = personName
+                reconnect: Reconnect? = nil, personName: String? = nil, showOnly: AgentSessionShow? = nil, endpoint: @escaping EndpointProvider) {
+        (self.surface, self.requestTimeout) = (surface, requestTimeout)
+        (self.personName, self.showOnly) = (personName, showOnly)
         self.mode = mode
         self.endpoint = endpoint
         self.reconnect = reconnect
-        self.requestTimeout = requestTimeout
     }
 
     /// Subscribes and returns the attach page's JSON. Pushes go to `events` from then on.
@@ -217,8 +217,8 @@ public actor AgentSessionAttachClient {
             try Task.checkCancellation()
             self.handler.set(events)
             let (transport, served) = try await self.liveConnection()
-            return try await self.call(command, self.page(afterSeq, beforeSeq, limit, kinds,
-                                                          maxBytes: served.pageBytes ? maxBytes : nil), on: transport)
+            let page = try await AgentSessionShow.judged(self.page(afterSeq, beforeSeq, limit, kinds, maxBytes: served.pageBytes ? maxBytes : nil), by: self.showOnly, on: transport, served, timeout: self.requestTimeout)
+            return try await self.call(command, page, on: transport)
         }
         attachTail = Task { _ = await task.result }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
@@ -740,7 +740,7 @@ public actor AgentSessionAttachClient {
     /// the attached chat. A daemon without the verb hears nothing (no one else is shown there).
     public func typing(_ on: Bool) async throws {
         _ = try await liveTransport()
-        guard served.presence else { return }
+        guard served.presence, showOnly == nil else { return }
         _ = try await call("agent-session-typing", ["on": on])
     }
 
@@ -752,7 +752,7 @@ public actor AgentSessionAttachClient {
     @discardableResult
     public func view(_ visible: Bool, attending: Bool? = nil, seenSeq: UInt64? = nil) async throws -> Data {
         _ = try await liveTransport()
-        guard served.presence else { return Data("{}".utf8) }
+        guard served.presence, showOnly == nil else { return Data("{}".utf8) }
         var params: [String: any Sendable] = ["visible": visible]
         if served.attention {
             if let attending { params["attending"] = attending }
@@ -1092,7 +1092,7 @@ public actor AgentSessionAttachClient {
                 transport.close()
                 throw AgentSessionAttachError(code: "agent_session.unsupported", message: mode.unsupportedMessage)
             }
-            served = Served(supports: { identity.supports($0) }, isAttach: mode == .attach)
+            served = Served(supports: { identity.supports($0) }, isAttach: mode == .attach, files: identity.launchSnapshotPath)
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).
