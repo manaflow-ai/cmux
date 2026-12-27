@@ -13,6 +13,8 @@ export type SendPrompt = { sessionId: string; promptId: string; ticket: string }
 export type SendUploadResult = { ticket: string; attachments: ComposerAttachment[] } | { error: string };
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
+const uploadUtf8 = new TextEncoder();
+
 /// Uploads `chips` to the chat's machine under the Send's ticket (`prompt.ticket`, bound to
 /// `prompt.sessionId`) and answers each as the link to its copy, in its place (its id kept), with
 /// the ticket the prompt goes under; or the upload's error.
@@ -25,7 +27,7 @@ export async function uploadForSend(
   // A text file or a large paste carries its contents as text, not base64: upload them as UTF-8.
   const files = chips.map(
     (chip) =>
-      new File([chip.data ? bytesOf(chip.data) : new TextEncoder().encode(chip.text ?? "")], chip.name, {
+      new File([chip.data ? bytesOf(chip.data) : uploadUtf8.encode(chip.text ?? "")], chip.name, {
         type: chip.mimeType || "text/plain",
       }),
   );
