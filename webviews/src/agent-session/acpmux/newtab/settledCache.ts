@@ -38,7 +38,9 @@ function read<T>(key: string): T | undefined {
 
 function write(key: string, value: unknown): void {
   try {
-    storage()?.setItem(key, JSON.stringify(value));
+    const store = storage();
+    const raw = JSON.stringify(value);
+    if (store && store.getItem(key) !== raw) store.setItem(key, raw);
   } catch {
     // Storage unavailable: the next page reads its first page as before.
   }
