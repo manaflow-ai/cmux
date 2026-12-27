@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "build": "5212819103601",
+  "notes": "notes/5212819103601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89974,
+      "title": "perf(webviews): consolidate per-row/popup/dock observers onto shared hubs and pause parked-tab timers/glides",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89999,
+      "title": "perf(cmux-next): TTL-cache LinkMenu/WorkspaceFileApps/ComputerUse LaunchServices, lazy TerminalLinkResolver, zero-format hex",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89999/hv-2c2f2fac1a51-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89985,
+      "title": "perf(cmux-next): cache LaunchServices lookups off main, zero-alloc FocusReducer FFI buffer, LUT SidebarFaviconInk",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89985/hv-3f67d10af93d-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
