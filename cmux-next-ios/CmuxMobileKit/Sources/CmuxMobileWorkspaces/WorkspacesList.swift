@@ -470,6 +470,7 @@ public struct WorkspacesList: View {
     /// there in this launch, else the active tab of its layout's top-left pane
     /// (`AppStore.openingTab`). Clears its "Done".
     func openWorkspace(_ ws: Workspace, status: WorkspaceStatus, tab: WorkspaceTab? = nil) {
+        ProbeHoldRemove.opened(ws.id)
         LaunchMarks.shared.mark("workspace_row_tap")
         if status == .offline {
             theme.haptics.warning()
@@ -1103,6 +1104,7 @@ public struct WorkspacesList: View {
     /// is configured or swiped.
     private var collectionActions: WorkspacesCollectionActions {
         let host = self
+        ProbeHoldRemove.store = store
         return WorkspacesCollectionActions(
             row: { model in WorkspaceListRow(model: model, host: host).equatable() },
             content: { _, item in host.content(item) },

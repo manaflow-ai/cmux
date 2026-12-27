@@ -23,6 +23,7 @@ extension WorkspacesMetalController {
     /// menu is built as it opens (`menu(for:)`). Any press goes then but the hold's own, set just before (`menuHold`),
     /// which goes at the lift.
     func menuOffered(_ id: String) -> Bool {
+        ProbeHoldRemove.asked(id, list: "metal")
         if holdPress.rowID == nil || pressedID != holdPress.rowID { clearPress() }
         guard let item = items[id] else { return false }
         switch item {

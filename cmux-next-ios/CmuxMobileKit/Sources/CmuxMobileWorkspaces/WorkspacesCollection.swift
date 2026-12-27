@@ -3146,6 +3146,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // there too (`WorkspacesScrollKnob.pressed`): the row under it opens no menu.
         if knob.takes(point) { return nil }
         guard indexPaths.count == 1, let (id, item) = item(at: indexPaths[0]) else { return nil }
+        ProbeHoldRemove.asked(id, list: "old")
         switch item {
         case .row, .group: break
         default: return nil
