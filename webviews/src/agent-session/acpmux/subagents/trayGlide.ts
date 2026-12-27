@@ -1,5 +1,6 @@
 import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
 import { createContext, useCallback, useContext, useLayoutEffect, useRef } from "react";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { TEXT_ROLL_WIDTH } from "../../../ui/motion/TextRoll";
 import { cssTimeMs } from "../conversation/fold";
 import { motionAllowed } from "./trayMotionModel";
@@ -128,11 +129,10 @@ function glideOffset(part: Element): number {
 /// width, motion may not run, or there is no `first`, when each lands at once. Returns where they lie.
 function glideFrom(node: HTMLElement, selector: string, first: Placed | undefined): Placed {
   const origin = node.getBoundingClientRect();
-  const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-  const duration = cssTimeMs(style?.getPropertyValue("--agent-motion-move") ?? "") ?? 180;
+  const duration = cssTimeMs(motionToken(node, "--agent-motion-move")) ?? 180;
   const moves =
     first !== undefined && Math.abs(origin.width - first.width) < 0.5 && duration > 0 && motionAllowed(node);
-  const easing = style?.getPropertyValue("--agent-ease-out").trim() || "ease-out";
+  const easing = motionToken(node, "--agent-ease-out") || "ease-out";
   const at = new Map<Element, number>();
   for (const part of node.querySelectorAll<HTMLElement>(selector)) {
     for (const glide of part.getAnimations()) if (glide.id === GLIDE) glide.cancel();
