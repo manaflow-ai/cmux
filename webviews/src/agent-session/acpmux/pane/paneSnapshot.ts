@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { browserSignInNeeded, noteBrowserChatRefusal, subscribeBrowserSignIn } from "../browserDevice";
 import { chatOpenRefusal } from "../chatUnavailable";
 import { registerViewBridge, takePendingReveal } from "./viewBridges";
@@ -1635,8 +1637,7 @@ export function paneSnapshotEffect({
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
           // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
-          const hidden = document.visibilityState === "hidden";
-          if (retryWaitsForShow(step, hidden, sendsHeldForHost.get())) return restUntilShown();
+          if (retryWaitsForShow(step, isPageHidden(document), sendsHeldForHost.get())) return restUntilShown();
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = lost.next;
         },
@@ -3505,15 +3506,14 @@ export function paneSnapshotEffect({
         // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
         if (step.kind === "rest") restAsleep();
         // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
-        else if (retryWaitsForShow(step, document.visibilityState === "hidden", sendsHeldForHost.get()))
-          restUntilShown();
+        else if (retryWaitsForShow(step, isPageHidden(document), sendsHeldForHost.get())) restUntilShown();
         else if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
             retryDelay,
             reconnect || recovering,
             quickRetry({
-              shown: document.visibilityState === "visible",
+              shown: !isPageHidden(document),
               failingForMs: Date.now() - failingSince,
               browserSocket,
             }),
@@ -3560,27 +3560,26 @@ export function paneSnapshotEffect({
   };
   // A slow loop asks now on an event, not at its next tick: window shown/focused, network back,
   // or the host saying its agent service changed.
-  const wake = (event: Event) => {
+  const wakeType = (type: string) => {
     if (cancelled || !restartGate.mayAsk() || directClient.current) return;
-    const hidden = document.visibilityState === "hidden";
-    const asleep = cloudAsleep.current === true;
     if (
       !hostWakeAsks({
-        event: event.type,
+        event: type,
         stopped,
         connecting,
-        hidden,
+        hidden: isPageHidden(document),
         answerSpent,
-        asleep,
+        asleep: cloudAsleep.current === true,
       })
     )
       return;
-    answerSpent = event.type === "acpmux-daemon-answered";
+    answerSpent = type === "acpmux-daemon-answered";
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     retryTimer = undefined;
     void connectHost();
   };
-  for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
+  const wake = (event: Event) => wakeType(event.type);
+  const stopVisibilityWake = subscribePageVisibilityWake(() => wakeType("visibilitychange"), document);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
   // A browser that just signed in connects now, not at the retry loop's next tick.
   const unwatchSignIn = subscribeBrowserSignIn(() => {
@@ -3605,7 +3604,7 @@ export function paneSnapshotEffect({
     unregisterHiddenFlush();
     unregisterViewBridge?.();
     unsubscribeSuggestedTasks();
-    for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
+    stopVisibilityWake();
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
     unwatchSignIn();
     unsubscribeHeldSends();

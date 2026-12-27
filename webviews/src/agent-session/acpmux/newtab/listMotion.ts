@@ -7,7 +7,9 @@
 // Rows are told apart by their keys, never by position. Only transform animates (Web Animations),
 // and a change mid-motion starts from what is on screen. Reduce Motion drops the slides (rule 7):
 // its move token is 0.
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { hasDeliveredInitialResize, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { isAgentMotionOff } from "../../shared/motion";
 import { entranceAllowed } from "../../shared/pageReveal";
@@ -109,12 +111,11 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     // A page hidden mid-motion (another New Tab opened over it) ends its motion there: WebKit
     // suspends a hidden page's animations, and this one would finish when the page shows again.
     const doc = list.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
-    const hid = () => {
-      if (doc?.visibilityState === "hidden") cancelRunning(running);
-    };
-    doc?.addEventListener("visibilitychange", hid);
+    const stopVisibility = subscribePageVisibilityWake(() => {
+      if (isPageHidden(doc)) cancelRunning(running);
+    }, doc);
     return () => {
-      doc?.removeEventListener("visibilitychange", hid);
+      stopVisibility();
       observed.current?.stop();
       observed.current?.settle();
       observed.current = null;

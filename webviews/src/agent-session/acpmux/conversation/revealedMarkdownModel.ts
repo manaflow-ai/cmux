@@ -189,14 +189,17 @@ export function useStreamReveal(
   text: string,
   streaming: boolean,
   style: StreamingStyle = "words",
+  options?: { allowShrink?: boolean },
 ): { visible: string; fresh: Reveal[]; now: number } {
   const reduce = useRef<boolean | null>(null);
   reduce.current ??= reducedMotion();
+  const allowShrink = options?.allowShrink === true;
   // Assistant text is append-only. A reconnect can briefly deliver a shorter prefix; keep the
-  // last complete body on screen until the replacement page restores it.
+  // last complete body on screen until the replacement page restores it, unless the caller
+  // authoritatively trimmed a leaked trailer or hidden error chunk (`allowShrink`).
   const [knownText, setKnownText] = useState(text);
-  if (text.length >= knownText.length && text !== knownText) setKnownText(text);
-  const displayText = text.length < knownText.length ? knownText : text;
+  if ((allowShrink || text.length >= knownText.length) && text !== knownText) setKnownText(text);
+  const displayText = !allowShrink && text.length < knownText.length ? knownText : text;
   // Text there when the row mounts shows at once; only what arrives after it fades in.
   const [shown, setShown] = useState<Shown>(() => ({
     text: displayText,

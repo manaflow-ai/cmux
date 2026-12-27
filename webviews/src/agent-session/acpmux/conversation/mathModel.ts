@@ -13,7 +13,11 @@ export function typesetTeX(loaded: KaTeX | null, tex: string, display: boolean):
   if (!loaded) return null;
   const key = `${display ? "D" : "I"}${tex}`;
   const hit = cache.get(key);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
   let html: string | null;
   try {
     html = loaded.renderToString(tex, {

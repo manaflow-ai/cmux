@@ -2068,8 +2068,7 @@ fn stop_then_bound(rules: u8) -> (Vec<u64>, u64) {
     for records in std::mem::take(&mut *told.lock().unwrap()) {
         od::take_written(&outbox, (PEER, "m1", 7), &records, ((1, 1), 0));
     }
-    let proof: Vec<u64> =
-        outbox.get("d1").unwrap().proof.unwrap().records.iter().filter_map(seq_of).collect();
+    let proof: Vec<u64> = outbox.get("d1").unwrap().proof.unwrap().records.filter_map(seq_of);
     // Another Stop's hold, cut by the bound before its write.
     let mut again = paused;
     again["seq"] = json!(6);
@@ -2609,7 +2608,7 @@ fn delivered_again_once(outbox: &crate::hub::outbox::Outbox, mux: &str) {
     }
     od::take_written(outbox, (PEER, mux, 7), &ran, ((1, 2), 0));
     let d = outbox.get("d1").unwrap();
-    let seqs: Vec<u64> = d.proof.as_ref().unwrap().records.iter().filter_map(seq_of).collect();
+    let seqs: Vec<u64> = d.proof.as_ref().unwrap().records.filter_map(seq_of);
     assert_eq!(seqs, vec![4, 5], "only the resend's records prove it");
     let ends = HashMap::from([(mux.to_owned(), (7, 5))]);
     let since = od::Since::new();

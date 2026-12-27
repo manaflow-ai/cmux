@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextWakeups
 
 /// A drop's file promises, written by their source into a folder of their own (the screenshot
@@ -70,9 +71,10 @@ final class HomePromisedFiles {
         }
     }
 
-    /// Removes the folder and what is left in it.
+    /// Removes the folder and what is left in it off the main actor.
     func discard() {
-        try? FileManager.default.removeItem(at: folder)
+        let folder = self.folder
+        Task.detached(priority: .utility) { try? FileManager.checked.removeItem(at: folder) }
     }
 
     nonisolated private struct Arrival: Sendable {

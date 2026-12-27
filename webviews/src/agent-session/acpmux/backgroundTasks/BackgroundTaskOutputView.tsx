@@ -33,6 +33,14 @@ function HighlightedCommand({ command }: { command: string }) {
   );
 }
 
+async function runCopyText(text: string): Promise<boolean> {
+  try {
+    return await copyTextResult(text);
+  } catch {
+    return false;
+  }
+}
+
 export function BackgroundTaskOutputView({
   task,
   readsOutput = true,
@@ -55,16 +63,37 @@ export function BackgroundTaskOutputView({
   const [copiedOut, setCopiedOut] = useState(false);
   const cmdTimer = useRef<number | undefined>(undefined);
   const outTimer = useRef<number | undefined>(undefined);
-  useEffect(
-    () => () => {
-      window.clearTimeout(cmdTimer.current);
-      window.clearTimeout(outTimer.current);
-    },
-    [],
-  );
-
+  const mounted = useRef(true);
+  const cmdRequest = useRef(0);
+  const outRequest = useRef(0);
+  const prevTaskId = useRef(task.id);
   const scroller = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      cmdRequest.current += 1;
+      outRequest.current += 1;
+      window.clearTimeout(cmdTimer.current);
+      window.clearTimeout(outTimer.current);
+      cmdTimer.current = undefined;
+      outTimer.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    if (prevTaskId.current === task.id) return;
+    prevTaskId.current = task.id;
+    cmdRequest.current += 1;
+    outRequest.current += 1;
+    window.clearTimeout(cmdTimer.current);
+    window.clearTimeout(outTimer.current);
+    cmdTimer.current = undefined;
+    outTimer.current = undefined;
+    stickBottom.current = true;
+    setCopiedCmd(false);
+    setCopiedOut(false);
+  }, [task.id]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -95,10 +124,21 @@ export function BackgroundTaskOutputView({
             title={t(copiedCmd ? "code.copied" : "code.copy")}
             data-copied={copiedCmd || undefined}
             onClick={async () => {
-              const ok = await copyTextResult(commandText);
+              const id = ++cmdRequest.current;
+              const ok = await runCopyText(commandText);
+              if (!mounted.current || cmdRequest.current !== id) return;
               window.clearTimeout(cmdTimer.current);
+              cmdTimer.current = undefined;
               setCopiedCmd(ok);
-              if (ok) cmdTimer.current = window.setTimeout(() => setCopiedCmd(false), COPIED_MS);
+              if (ok) {
+                const handle = window.setTimeout(() => {
+                  if (mounted.current && cmdTimer.current === handle) {
+                    cmdTimer.current = undefined;
+                    setCopiedCmd(false);
+                  }
+                }, COPIED_MS);
+                cmdTimer.current = handle;
+              }
             }}
           >
             {copiedCmd ? <Check size={14} /> : <Copy size={14} />}
@@ -111,10 +151,21 @@ export function BackgroundTaskOutputView({
               className="acpmux-bg__command-action"
               data-copied={copiedOut || undefined}
               onClick={async () => {
-                const ok = await copyTextResult(plainOutput);
+                const id = ++outRequest.current;
+                const ok = await runCopyText(plainOutput);
+                if (!mounted.current || outRequest.current !== id) return;
                 window.clearTimeout(outTimer.current);
+                outTimer.current = undefined;
                 setCopiedOut(ok);
-                if (ok) outTimer.current = window.setTimeout(() => setCopiedOut(false), COPIED_MS);
+                if (ok) {
+                  const handle = window.setTimeout(() => {
+                    if (mounted.current && outTimer.current === handle) {
+                      outTimer.current = undefined;
+                      setCopiedOut(false);
+                    }
+                  }, COPIED_MS);
+                  outTimer.current = handle;
+                }
               }}
             >
               {copiedOut ? <Check size={12} /> : <Copy size={12} />}

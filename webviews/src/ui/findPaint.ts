@@ -45,7 +45,10 @@ function highlightCtor(): HighlightCtor | undefined {
 /** The highlight names a painter last set, per base name, so the next paint and a clear remove them. */
 const painted = new Map<string, string[]>();
 /** One stylesheet per base name: its groups' rules, adopted wherever its matches draw. */
-const sheets = new Map<string, { sheet: CSSStyleSheet | null; css: string; roots: Set<StyledRoot> }>();
+const sheets = new Map<
+  string,
+  { sheet: CSSStyleSheet | null; css: string; roots: WeakSet<StyledRoot>; refs: Set<WeakRef<StyledRoot>> }
+>();
 
 function sheetFor(name: string) {
   let entry = sheets.get(name);
@@ -56,7 +59,7 @@ function sheetFor(name: string) {
     } catch {
       // Constructable stylesheets unavailable: the matches stay unstyled; Find still counts them.
     }
-    entry = { sheet, css: "", roots: new Set() };
+    entry = { sheet, css: "", roots: new WeakSet(), refs: new Set() };
     sheets.set(name, entry);
   }
   return entry;
@@ -68,6 +71,10 @@ function adopt(name: string, root: StyledRoot) {
   try {
     root.adoptedStyleSheets = [...root.adoptedStyleSheets, entry.sheet];
     entry.roots.add(root);
+    entry.refs.add(new WeakRef(root));
+    if (entry.refs.size > 32) {
+      for (const ref of entry.refs) if (ref.deref() === undefined) entry.refs.delete(ref);
+    }
   } catch {
     // A root that refuses adoption keeps its matches unstyled.
   }
@@ -118,7 +125,10 @@ export function releaseAdaptiveFind(name: string): void {
   clearAdaptiveFind(name);
   const entry = sheets.get(name);
   if (!entry) return;
-  for (const root of entry.roots) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== entry.sheet);
+  for (const ref of entry.refs) {
+    const root = ref.deref();
+    if (root) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((s) => s !== entry.sheet);
+  }
   sheets.delete(name);
 }
 

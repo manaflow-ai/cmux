@@ -119,7 +119,7 @@ impl Hub {
 
     /// Something happened in `session`: its idle period starts again.
     pub(super) fn touch(&self, session: &Session) {
-        session.last_active.store(self.clock_now(), Ordering::SeqCst);
+        session.last_active.store(self.clock_now().max(1), Ordering::SeqCst);
     }
 
     /// Unused right now, read while the caller holds its `turn_lock`, `harness_use` and

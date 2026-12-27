@@ -15,7 +15,9 @@ import { useCountedRender } from "../perfRender";
 import { useT } from "../i18n";
 import { layoutScrollTop, physicalScrollTop } from "../conversation/scrollCoordinates";
 import { MinimapTick } from "../../../ui/MinimapTick";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { trailingTimer } from "../../../ui/trailingTimer";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { useRailPlacement } from "./useRailPlacement";
 import { learnPromptCount, seededPromptCount } from "./railCountSeed";
 import { usePromptMarks } from "./promptMarks";
@@ -554,18 +556,15 @@ function ThreadMinimapView({
   const preview = useHoverIntent<"rail">({ delay: CARD_DELAY });
   const cardOpen = preview.shown !== null;
   const intend = preview.hover;
+  // A page that hides mid-grace clears the timer and hides the rail and card at once.
   useEffect(() => {
-    // A page that hides mid-grace clears the timer and hides the rail and card at once, so a later
-    // strip hover cannot bring back a stale card.
-    const onVisibility = () => {
-      if (!document.hidden || railHideTimer.current === undefined) return;
+    return subscribePageVisibilityWake(() => {
+      if (!isPageHidden(document) || railHideTimer.current === undefined) return;
       clearTimeout(railHideTimer.current);
       railHideTimer.current = undefined;
       setRailRevealed(false);
       intend(null);
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    });
   }, [intend]);
   useEffect(
     () => () => {

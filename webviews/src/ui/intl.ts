@@ -17,22 +17,46 @@ const LIMIT = 512;
 let cache = new Map<string, unknown>();
 let epoch = 0;
 
+function flatOptionsKey(options: unknown): string | undefined {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
+  let out = "";
+  const record = options as Record<string, unknown>;
+  for (const k in record) {
+    const v = record[k];
+    if (v === undefined) continue;
+    if (typeof v === "string") out += `${k.length}:${k}=s${v.length}:${v},`;
+    else if (typeof v === "number") out += `${k.length}:${k}=n${v},`;
+    else if (typeof v === "boolean") out += `${k.length}:${k}=b${v ? 1 : 0},`;
+    else return undefined;
+  }
+  return out;
+}
+
 function cached<T>(kind: string, locales: unknown, options: unknown, make: () => T): T {
   const now = Date.now();
   if (now - epoch >= EPOCH_MS || cache.size >= LIMIT) {
     cache = new Map();
     epoch = now;
   }
-  // Fast path: default and string-locale formatters without options skip both JSON.stringify calls.
-  // Disjoint prefixes (no \u0000 vs \u0000s: vs \u0000j:) guarantee zero key collisions.
-  const key =
-    options === undefined
-      ? locales === undefined
+  // Fast path: undefined/string locales and primitive-valued options skip JSON.stringify with
+  // disjoint, length-prefixed keys (no \u0000 vs \u0000s: vs \u0000f: vs \u0000j:).
+  let key: string;
+  if (options === undefined) {
+    key =
+      locales === undefined
         ? kind
         : typeof locales === "string"
           ? `${kind}\u0000s:${locales}`
-          : `${kind}\u0000j:${JSON.stringify(locales)}\u0000null`
-      : `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
+          : `${kind}\u0000j:${JSON.stringify(locales)}\u0000null`;
+  } else {
+    const locPart =
+      locales === undefined ? "u" : typeof locales === "string" ? `s${locales.length}:${locales}` : undefined;
+    const optPart = locPart !== undefined ? flatOptionsKey(options) : undefined;
+    key =
+      optPart !== undefined
+        ? `${kind}\u0000f:${locPart}|${optPart}`
+        : `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
+  }
   let found = cache.get(key) as T | undefined;
   if (found === undefined) {
     found = make();

@@ -27,6 +27,7 @@
 // Stop condition: no loop and no polling. One ResizeObserver per open popup, a handful of window
 // listeners while at least one popup is open, and two animation frames after each size change.
 import { useCallback, useRef } from "react";
+import { observeElementResize } from "./sharedResizeObserver";
 
 /** How long after the person's input in an open popup its box may change (ms). */
 export const POPUP_INPUT_MS = 600;
@@ -153,18 +154,6 @@ export function settlePopup(element: HTMLElement): () => void {
     };
     frame = view!.requestAnimationFrame(step);
   }
-  const observer = new view.ResizeObserver(() => {
-    const box = element.getBoundingClientRect();
-    // Hidden in place (a popup kept mounted while closed): the next open starts over.
-    if (box.width === 0 && box.height === 0) {
-      cancel();
-      free();
-      forget();
-      freeUntil = 0;
-      return;
-    }
-    if (!settled) arm();
-  });
   const entry: Settled = {
     release(press) {
       if (press) held = true;
@@ -187,13 +176,25 @@ export function settlePopup(element: HTMLElement): () => void {
   };
   if (open.size === 0) listen(view, true);
   open.set(element, entry);
-  observer.observe(element);
+  const stopResize = observeElementResize(element, () => {
+    const box = element.getBoundingClientRect();
+    // Hidden in place (a popup kept mounted while closed): the next open starts over.
+    if (box.width === 0 && box.height === 0) {
+      return () => {
+        cancel();
+        free();
+        forget();
+        freeUntil = 0;
+      };
+    }
+    if (!settled) return () => arm();
+  });
   arm();
   return () => {
     if (closed) return;
     closed = true;
     cancel();
-    observer.disconnect();
+    stopResize();
     element.removeAttribute("data-popup-settled");
     element.removeAttribute("data-popup-floor");
     for (const property of PROPERTIES) element.style.removeProperty(property);

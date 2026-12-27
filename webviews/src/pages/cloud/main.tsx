@@ -21,8 +21,7 @@ import { CloudStore, parseView } from "./store";
 import "../../ui/popupSurface.css";
 import "./styles.css";
 import { UiProvider, languageDirection } from "../../ui/UiProvider";
-import { observeRootAttributes } from "../../ui/rootAttributeObserver";
-import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
 import { isPageHidden } from "../../ui/visibleInterval";
 import { appPopupHost } from "../shared/pagePopupHost";
 
@@ -44,9 +43,8 @@ export function mountCloudPage(root: HTMLElement, client: PageClient | null = de
   const wake = () => {
     if (!isPageHidden(document)) void store.refreshBilling();
   };
-  document.addEventListener("visibilitychange", wake);
-  observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], wake);
-  window.addEventListener("focus", () => void store.refreshBilling());
+  subscribePageVisibilityWake(wake);
+  window.addEventListener("focus", wake);
   // The page has no find or search field yet; it answers page commands as not handled so the
   // dispatcher can fall back. It never reads Cmd or Ctrl chords itself.
   client?.handle(PAGE_COMMAND, () => ({ handled: false }));

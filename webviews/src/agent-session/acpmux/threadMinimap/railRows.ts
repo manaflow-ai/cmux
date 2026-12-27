@@ -107,7 +107,7 @@ export function indexedTurn(heads: PromptHeads, sessionId: string, at: number): 
   const kept = namedOf(heads, sessionId);
   const had = kept.turns.get(at);
   if (had) return had;
-  if (kept.turns.size >= NAMED_KEPT) kept.turns.clear();
+  if (kept.turns.size >= NAMED_KEPT) kept.turns.delete(kept.turns.keys().next().value!);
   const promptId = PromptHeads.promptId(heads, at);
   const id = PromptHeads.id(heads, at);
   const turn: MinimapTurn = {
@@ -139,7 +139,7 @@ function indexedKeyIndex(heads: PromptHeads, sessionId: string, key: string): nu
   let at = kept.keys.get(key);
   if (at === undefined) {
     at = PromptHeads.indexOfPromptId(heads, rest.slice("prompt-".length));
-    if (kept.keys.size >= NAMED_KEPT) kept.keys.clear();
+    if (kept.keys.size >= NAMED_KEPT) kept.keys.delete(kept.keys.keys().next().value!);
     kept.keys.set(key, at);
   }
   return at >= 0 ? at : undefined;
