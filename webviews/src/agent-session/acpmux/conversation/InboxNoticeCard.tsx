@@ -2,7 +2,7 @@
 // Line: newest sender's mark and name (opens its chat), thread label (`#N` or topic), "+N more". Shut, under it: the newest message's whole text, cut between lines past eight with Show more (ClampedText.tsx), so it reads in place, not via `acpmux session inbox --thread` (Leo, 2026-11-09: "if cmux-next could be the bridge between claude desktop and codex desktop, that'd be super cool. we should keep going further into the whole messaging system type situation").
 // "+N more", the line or its chevron open the whole thread in the card, oldest first, each under sender and age, newest `THREAD_PAGE` until earlier ones are asked for. Messages: the notice's copy, else read from acpmux (`_acpmux/inbox_thread`, `chat.inbox.thread`) as the line first draws (inboxThreadRead.ts keeps it per page), without marking read. The notice's text for the agent never shows. The `drill` look (inboxThreadLook.ts) opens rows to drill into.
 // Two or more threads (mergeInboxNotices) draw as one group: "N messages from M sessions", senders muted, a sibling of the tool rows (their box, the sender's mark as glyph), opening to the threads' lines; versions are inboxNoticeLook.ts's. Open state lasts while the page does (incomingOpened.ts; the row estimator in model.ts reads it). Opens on click, no fade.
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useState, type ReactNode, useRef } from "react";
 import { usePaneLanguage, useT } from "../i18n";
 import { intl } from "../../../ui/intl";
 import { useMinuteClock } from "../clock";
@@ -246,29 +246,32 @@ function InboxThreadLine({
   // Thread's session, else the sender record's (older acpmux names it only there), so the name opens its chat.
   // A notice's detector is no chat.
   const senderSession = notice ? undefined : (thread.fromSession ?? newest?.sender?.session ?? thread.sender?.session);
-  const sender = useMemo<IncomingMessage>(
-    () => ({
-      name,
-      ...(lookup && { lookup }),
-      text: "",
-      raw: "",
-      ...(senderSession && { sessionId: senderSession }),
-      ...((thread.fromHarness ?? newest?.harness) && { harness: thread.fromHarness ?? newest?.harness }),
-      ...((thread.unverified || newest?.unverified) && { unverified: true as const }),
-    }),
-    [name, lookup, senderSession, thread.fromHarness, thread.unverified, newest?.harness, newest?.unverified],
-  );
+  const senderHarness = thread.fromHarness ?? newest?.harness;
+  const senderUnverified = Boolean(thread.unverified || newest?.unverified);
+  const sender: IncomingMessage = {
+    name,
+    ...(lookup && { lookup }),
+    text: "",
+    raw: "",
+    ...(senderSession && { sessionId: senderSession }),
+    ...(senderHarness && { harness: senderHarness }),
+    ...(senderUnverified && { unverified: true as const }),
+  };
   const all = messages?.map((m) => m.text).join("\n\n") ?? thread.newest ?? thread.preview;
   const repository = githubRepository ?? mentionedRepository(all);
   // Find opens the line holding the match (row text is all threads' messages).
   const reveal = useContext(FindReveal);
   const needle = reveal && reveal.rowId === rowId ? reveal.needle : "";
   const holds = Boolean(needle && foldFind(all).includes(needle));
+  const openStateRef = useRef({ open, show });
   useLayoutEffect(() => {
-    if (!holds || open) return;
-    show(true);
+    openStateRef.current = { open, show };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!holds || state.open) return;
+    state.show(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [holds, reveal]);
   // Several messages each show sender and time; a lone one is under its sender's line already.
   const heads = (messages?.length ?? 0) > 1;
@@ -474,11 +477,15 @@ export function InboxNoticeCard({
   // Find opens the group for a match in a thread; the thread's line opens itself.
   const reveal = useContext(FindReveal);
   const holdsMatch = grouped && Boolean(reveal && reveal.rowId === rowId);
+  const openStateRef = useRef({ open, show });
   useLayoutEffect(() => {
-    if (!holdsMatch || open) return;
-    show(true);
+    openStateRef.current = { open, show };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!holdsMatch || state.open) return;
+    state.show(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [holdsMatch, reveal]);
   const lines = notice.threads.map((thread) => (
     <InboxThreadLine
