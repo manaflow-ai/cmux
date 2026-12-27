@@ -200,6 +200,10 @@ class SideInstanceParkedLaunchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.state.read_text())["inherited"], {})
         self.assertIn("CMUX_NEXT_CLOUD_BACKEND=named", self.copy_open())
+        self.assertNotIn("is ignored", result.stderr)
+        self.side("stop", "probe")
+        result = self.side("launch", "probe", "--shown", **inherited)
+        self.assertIn("this shell's CMUX_NEXT_CLOUD_BACKEND/ENV is ignored", result.stderr)
 
     def test_bad_environment_refuses_before_launch(self):
         for args in (("--env",), ("--env", "HOME"), ("--env", "=value"), ("--env", "BAD-KEY=value")):

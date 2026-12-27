@@ -1320,7 +1320,7 @@ class Side:
             with contextlib.suppress(OSError):
                 os.kill(recorder, 15)
         try:
-            self.run("stop", timeout=120)
+            self.run("stop", "--force", timeout=120)
         except (LookError, subprocess.SubprocessError) as error:
             # The copy may still be running. Keep its checkout and cleanup record for a retry.
             return [str(error)]
@@ -4875,7 +4875,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             prepared.finish()
             prepared = None
         if side.exists():
-            side.run("remove", timeout=300)
+            side.run("remove", "--force", timeout=300)
         side.run(*side_make_args(app), timeout=600)
         if kit is not None:
             step_env, prepared = prepare_kit_home(
@@ -5321,7 +5321,7 @@ def command_stop(args) -> int:
     errors = side.stop()
     if not errors and getattr(args, "remove", False) and side.exists():
         try:
-            side.run("remove", timeout=300)
+            side.run("remove", "--force", timeout=300)
         except (LookError, subprocess.SubprocessError) as error:
             errors.append(str(error))
     for error in errors:
@@ -6009,7 +6009,7 @@ def command_run(args) -> int:
                 result["remade_because"] = remake
                 if side.exists():
                     side_mutation_started = True
-                    side.run("remove", "--keep-sign-in", timeout=300)
+                    side.run("remove", "--keep-sign-in", "--force", timeout=300)
                 make = ["make", "--from", str(built_app or the_app), "--label", label]
                 try:
                     side_mutation_started = True

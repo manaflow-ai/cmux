@@ -46,11 +46,11 @@ name="cloudsw"
 rec_pid=""
 cleanup() {
   [[ -n "$rec_pid" ]] && kill -TERM "$rec_pid" 2>/dev/null && wait "$rec_pid" 2>/dev/null
-  "$side" stop "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
   # The copy's own keychain (prepare made it) goes before the copy's folder, the step HOME's list and default back.
   [[ -n "${app:-}" ]] && { python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
     --config "${config:-$work}" --out "$out" || echo "CMR keychain: the copy's keychain was not put back" >&2; }
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -136,7 +136,7 @@ if [[ -n "$video" && -s "$video" ]]; then
 else
   echo "CMR video none: $(tail -c 300 "$out/rec.log")"
 fi
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 echo "CMR exit=$status"
 exit "$status"

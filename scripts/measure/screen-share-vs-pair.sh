@@ -249,8 +249,8 @@ side_down() {
   [[ -n "$side_name" ]] || return 0
   [[ -n "$side_app" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end --app "$side_app" \
     --config "$side_root/$side_name/config" --out "$work" >/dev/null 2>&1
-  "$side_sh" stop "$side_name" >/dev/null 2>&1 || true
-  "$side_sh" remove "$side_name" >/dev/null 2>&1 || true
+  "$side_sh" stop "$side_name" --force >/dev/null 2>&1 || true
+  "$side_sh" remove "$side_name" --force >/dev/null 2>&1 || true
   side_name=""
 }
 # side_up host|viewer: the NIGHTLY copied, signed in, its profile set and launched; sets side_app. Fails naming why.
@@ -318,7 +318,7 @@ side_hub() {
       && (( tries < 2 )) || return 0
     tries=$((tries + 1))
     echo "SSVP app $1 relaunch $tries of 2: signed out with the staged session untraded"
-    "$side_sh" stop "$side_name" >>"$work/side.log" 2>&1 || true
+    "$side_sh" stop "$side_name" --force >>"$work/side.log" 2>&1 || true
     side_launch || return 0
   done
 }

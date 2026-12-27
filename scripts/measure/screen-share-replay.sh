@@ -65,8 +65,8 @@ cleanup() {
   [[ -n "$awake_pid" ]] && kill "$awake_pid" 2>/dev/null
   # the helper this script started: `open` made it, so it is found by its own app path under this run's folder
   if [[ -n "$vdisplay_pid" ]]; then pkill -f "$vd/VDisplay.app/" 2>/dev/null || true; fi
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }

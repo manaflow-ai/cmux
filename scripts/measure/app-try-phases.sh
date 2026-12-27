@@ -42,7 +42,7 @@ CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 current="" mnt=""
 cleanup() {
-  if [[ -n "$current" ]]; then "$side" stop "$current" >/dev/null 2>&1; "$side" remove "$current" >/dev/null 2>&1; fi
+  if [[ -n "$current" ]]; then "$side" stop "$current" --force >/dev/null 2>&1; "$side" remove "$current" --force >/dev/null 2>&1; fi
   [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   [[ -n "$keep" ]] || rm -rf "$work"
 }
@@ -151,8 +151,8 @@ row["try_output_tail"] = open(out_path, errors="replace").read()[-600:]
 print("APP_TRY_PHASES " + json.dumps(row, sort_keys=True))
 PY
     ) | tee -a "$work/results/rows.txt"
-    "$side" stop "$name" >/dev/null 2>&1
-    "$side" remove "$name" >/dev/null 2>&1
+    "$side" stop "$name" --force >/dev/null 2>&1
+    "$side" remove "$name" --force >/dev/null 2>&1
     current=""
   done
 done

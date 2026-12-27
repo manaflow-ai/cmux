@@ -70,7 +70,8 @@
 #                                   quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise). Refused while
 #                                   macOS still asks to sign in for the copy: the question stays on screen when
-#                                   the app ends. Answer it (Cancel is enough), or pass --force. The copy's
+#                                   the app ends. Answer it (Cancel is enough), or pass --force; a script passes
+#                                   --force, and a fleet step (CMUX_CI_STEP_KEY) needs none. The copy's
 #                                   terminal holder keeps running, so its terminals are there at the next launch
 #   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
 #                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
@@ -435,14 +436,18 @@ cleared_left() {
   done
   printf '%s\n' "$found"
 }
-# Refuse to end the copy while macOS asks to sign in for it (side_instance_traces.py prompt): the question outlives the app.
+# FORCE: macOS still asking to sign in for the copy (side_instance_traces.py prompt) refuses a person's stop: the question
+# outlives the app. A forced one and a fleet step's (CMUX_CI_STEP_KEY) have nobody to answer it: they say it and go on.
 # The recorded pid is asked about also when the app is gone. Not knowable (no log access) is said and does not refuse.
 refuse_open_prompt() {
-  local pid since rc=0
+  local pid since rc=0 wait=60 force="$1"
+  if [[ -n "$force" || -n "${CMUX_CI_STEP_KEY:-}" ]]; then force=1 wait=15; fi
   pid="$(pid_of)"; [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 0
   since="$(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$dir/pid")" || return 0
-  python3 -I "$traces" prompt "$pid" "$since" || rc=$?
-  if [[ "$rc" == 1 ]]; then
+  python3 -I "$traces" prompt "$pid" "$since" "$wait" || rc=$?
+  if [[ "$rc" == 1 && -n "$force" ]]; then
+    echo "side-instance: $name: macOS still asks to sign in for it; that question can stay on the screen now that the copy ends" >&2
+  elif [[ "$rc" == 1 ]]; then
     die "macOS still asks to sign in for $name, and that question stays on screen when the copy ends. Answer it (Cancel is enough) and run this again, or pass --force"
   elif [[ "$rc" != 0 ]]; then
     echo "side-instance: $name: could not tell whether macOS still asks to sign in for it; look at the screen for a question" >&2
@@ -1280,6 +1285,9 @@ PY
     rm -f "$dir/app.stdout.log" "$dir/app.stderr.log"
     # A cmux terminal exports the backend its own app chose (LaunchIdentity.cloudSelectionKnobs), and `open` hands it on:
     # the copy then signed in to that app's backend. Only --env names one for the copy.
+    if [[ -n "${CMUX_NEXT_CLOUD_BACKEND:-}${CMUX_NEXT_CLOUD_ENV:-}" && " ${launch_env[*]-} " != *" CMUX_NEXT_CLOUD_BACKEND="* ]]; then
+      echo "$name: this shell's CMUX_NEXT_CLOUD_BACKEND/ENV is ignored; --env CMUX_NEXT_CLOUD_BACKEND=NAME sets one for the copy" >&2
+    fi
     unset CMUX_NEXT_CLOUD_RUNTIME CMUX_NEXT_CLOUD_ENV CMUX_NEXT_CLOUD_BACKEND CMUX_PLATFORM_ORIGIN
     open_args=(-n --stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log")
     if grep -qx 'fresh=1' "$marker"; then
@@ -1384,7 +1392,7 @@ PY
   stop)
     [[ $# == 0 || "$*" == --force ]] || usage 1
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
-    if [[ "${1:-}" != --force ]]; then refuse_open_prompt; fi
+    refuse_open_prompt "${1:-}"
     term_s="${SIDE_INSTANCE_STOP_TERM_SECONDS:-8}"
     [[ "$term_s" =~ ^[1-9][0-9]*$ ]] || term_s=8
     helper_term_s="${SIDE_INSTANCE_STOP_HELPER_TERM_SECONDS:-5}"
@@ -1741,7 +1749,7 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
       if grep -qx "spare_of=$(app_inode "$src")" "$old/.side-instance" && ! grep -qx 'state=making' "$old/.side-instance"; then
         echo "$name: its spare $(basename "$old") is current"; exit 0
       fi
-      "$0" remove "$(basename "$old")" >/dev/null || true
+      "$0" remove "$(basename "$old")" --force >/dev/null || true
     fi
     n=1; while [[ -e "$root/$name-f$n" ]]; do n=$((n + 1)); done
     live=(); if grep -qx 'live=1' "$marker"; then live=(--live-code); fi
@@ -1780,7 +1788,15 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     app_of >/dev/null
     "$0" stop "$name" ${force[@]+"${force[@]}"}
     sp="$(spare_dir)"
-    if [[ -n "$sp" ]]; then "$0" remove "$(basename "$sp")" >/dev/null || true; fi
+    spare_left=""
+    if [[ -n "$sp" ]]; then
+      # What the spare leaves counts too: the indented lines it prints, or its last line when it was not removed.
+      spare_out="$("$0" remove "$(basename "$sp")" --force 2>&1)" && spare_rc=0 || spare_rc=$?
+      spare_left="$(printf '%s\n' "$spare_out" | sed -n 's/^  \([a-z]* .*\)/\1/p')"
+      if [[ -z "$spare_left" && "$spare_rc" != 0 ]]; then
+        spare_left="spare $(basename "$sp") was not removed: $(printf '%s\n' "$spare_out" | tail -n 1)"
+      fi
+    fi
     spare_sweep
     if [[ -n "$keep" ]]; then keep_sign_in "$(sed -n 's/^bundle=//p' "$marker")"; else rm -rf "$kept"; fi
     clear_state "$(sed -n 's/^bundle=//p' "$marker")" "$(sed -n 's/^key=//p' "$marker")" "$(sed -n 's/^helper=//p' "$marker")"
@@ -1792,7 +1808,7 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
       fi
     done < <(history_list)
     rm -rf "$dir"
-    left="$(cleared_left)"
+    left="$(printf '%s\n%s\n' "$spare_left" "$(cleared_left)" | sed '/^$/d')"
     if [[ -z "$left" ]]; then echo "$name removed, nothing left"; exit 0; fi
     echo "$name removed, $(printf '%s\n' "$left" | wc -l | tr -d ' ') left:"
     printf '%s\n' "$left" | sed 's/^/  /'

@@ -89,6 +89,7 @@ class SideInstanceRemoveLeftoversTests(remake.SideInstanceRemakeTests):
         self.env.update(SIDE_INSTANCE_RUNTIME_PARENTS=str(self.runtime.parent), SIDE_INSTANCE_HOLDER_DIR=str(self.holder_dir),
                         SIDE_INSTANCE_LOG=str(self.tmp / "bin/log"), SIDE_INSTANCE_OSASCRIPT=str(self.tmp / "bin/osascript"),
                         CMUX_SIDE_SPARE="0", FAKE_AGENT="")
+        self.env.pop("CMUX_CI_STEP_KEY", None)
         self.ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
 
     def tool(self, name: str, body: str) -> None:
@@ -221,8 +222,8 @@ class SideInstanceRemoveLeftoversTests(remake.SideInstanceRemakeTests):
         self.assertIn("macOS still asks to sign in for pr-1", done.stderr)
 
     def test_stop_goes_on_when_macos_asks_nothing_for_the_copy(self):
-        for name, log, prompts in (("answered", ("open", "end"), "1"), ("another app's prompt", (), "1"),
-                                   ("no prompt on screen", ("open",), "0")):
+        for name, log, prompts in (("answered", ("open", "end"), "1"), ("no prompt on screen", ("open",), "0"),
+                                   ("nothing asked", (), "0")):
             with self.subTest(name):
                 app = self.start_app(*log, prompts=prompts)
                 done = self.side("stop", "pr-1")
@@ -230,13 +231,45 @@ class SideInstanceRemoveLeftoversTests(remake.SideInstanceRemakeTests):
                 self.assertFalse(app.runs())
                 self.assertNotIn("could not tell", done.stderr)
 
-    def test_an_unreadable_log_is_said_and_stops_nothing(self):
-        app = self.start_app("open")
-        (self.tmp / "log.txt").unlink()
-        done = self.side("stop", "pr-1")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("could not tell whether macOS still asks", done.stderr)
-        self.assertFalse(app.runs())
+    def test_a_log_that_does_not_say_is_said_and_stops_nothing(self):
+        log = self.tmp / "log.txt"
+        for name, change in (("unreadable", log.unlink), ("empty", lambda: log.write_text("")),
+                             ("a question on screen that no entry explains", lambda: None)):
+            with self.subTest(name):
+                app = self.start_app()
+                change()
+                done = self.side("stop", "pr-1")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("could not tell whether macOS still asks", done.stderr)
+                self.assertFalse(app.runs())
+
+    def test_a_forced_or_fleet_stop_says_the_question_can_stay(self):
+        for args, env in ((("--force",), {}), ((), {"CMUX_CI_STEP_KEY": "step"})):
+            with self.subTest(args=args, env=env):
+                app = self.start_app("open")
+                self.env.update(env)
+                done = self.side("stop", "pr-1", *args)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("that question can stay on the screen", done.stderr)
+                self.assertFalse(app.runs())
+
+    def test_what_the_spare_leaves_counts(self):
+        done = self.side("spare", "pr-1")
+        spare = self.tmp / "side/pr-1-f1/.side-instance"
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        bundle = dict(line.split("=", 1) for line in spare.read_text().splitlines())["bundle"]
+        unknown = self.touch([self.home / f"Library/Caches/{bundle}.new-kind/x"])[0].parent
+        host = subprocess.Popen(["perl", "-e", HOLDER, f"cmux-tui __terminal-host --owner {bundle}:cmux-next@1"],
+                                stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(host.stdout.close)
+        self.addCleanup(host.wait)
+        self.addCleanup(host.kill)
+        host.stdout.readline()
+        done = self.side("remove", "pr-1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("pr-1 removed, 2 left:\n", done.stdout)
+        self.assertIn(f"  process {host.pid} (cmux-tui)\n", done.stdout)
+        self.assertIn(f"  file {unknown}\n", done.stdout)
 
 
 # Only this file's cases: the base class is run by its own file.

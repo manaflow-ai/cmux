@@ -51,7 +51,7 @@ name="tabrb"
 rec_pid=""
 cleanup() {
   [[ -n "$rec_pid" ]] && kill -TERM "$rec_pid" 2>/dev/null && wait "$rec_pid" 2>/dev/null
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -90,7 +90,7 @@ if [[ -n "$video" && -s "$video" ]]; then
 else
   echo "TRB no video: $(tail -c 300 "$out/rec.log")"
 fi
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 # Full-resolution window and desktop PNGs made report.tgz 230+ MB (step 3f208802, 11-28), and every download of it
 # broke off partway (IncompleteRead, then the controller restarting). The shots go in as JPEG at most 1600 px wide,
 # which is still enough to read text, and the PNGs stay out of the archive; the recording goes in as it is.

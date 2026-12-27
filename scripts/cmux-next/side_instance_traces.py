@@ -4,7 +4,7 @@
     end BUNDLE               end the copy's own terminal holders
     paths BUNDLE KEY HOME... print the small files and folders it may leave, one exact path per line
     left BUNDLE KEY HOME...  print what is there now, one `holder|process|file ...` per line
-    prompt PID SINCE         is macOS still asking to sign in for the copy's app PID, started at SINCE (epoch)?
+    prompt PID SINCE [WAIT]  is macOS still asking to sign in for the copy's app PID, started at SINCE (epoch)?
                              exit 0 no, 1 yes, 2 not known
 
 A holder keeps a session's terminals across daemon restarts, so it ignores TERM, runs under launchd and names no path:
@@ -158,7 +158,7 @@ def left(bundle, key, homes):
         yield f"file {path}"
 
 
-def prompt(pid, since):
+def prompt(pid, since, wait=60):
     """macOS asks in a window of its own, which stays when the app ends. Its agent holds one connection for each app that
     asks, from the question until it is answered or cancelled, also after the app is gone; the log says when it opened and
     ended. A question counts only while a system prompt is on screen too, so a connection kept for another reason, or a
@@ -174,22 +174,25 @@ def prompt(pid, since):
     start = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since - 5))
     said = output(os.environ.get("SIDE_INSTANCE_LOG") or "/usr/bin/log", "show", "--start", start, "--style", "compact", "--predicate",
                   'process == "SafariLaunchAgent" AND subsystem == "com.apple.xpc" AND (eventMessage CONTAINS '
-                  f'"SafariLaunchAgent.peer[{pid}]" OR eventMessage CONTAINS "(pid {pid})")', timeout=60)
-    if said is None:
+                  f'"SafariLaunchAgent.peer[{pid}]" OR eventMessage CONTAINS "(pid {pid})")', timeout=wait)
+    if said is None or not said.strip():  # even an answer with no entry has its header line
         return 2
-    asking = set()
+    asking, seen = set(), False
     for line in said.splitlines():
         found = re.search(r"SafariLaunchAgent\[(\d+):[^]]*\].*\[(0x[0-9a-f]+)\] (activating|invalidated)", line)
         if found and found[1] in agents:
+            seen = True
             (asking.add if found[3] == "activating" else asking.discard)((found[1], found[2]))
-    if not asking:
+    if seen and not asking:
         return 0
     shown = output(os.environ.get("SIDE_INSTANCE_OSASCRIPT") or "/usr/bin/osascript", "-l", "JavaScript", "-e",
                    'ObjC.import("CoreGraphics"); ObjC.import("Foundation"); const a = ObjC.deepUnwrap(ObjC.castRefToObject('
                    '$.CGWindowListCopyWindowInfo(1, 0))); a ? a.filter(w => w.kCGWindowOwnerName == "UserNotificationCenter").length : ""')
     if shown is None or not shown.strip().isdigit():
         return 2
-    return 1 if int(shown) else 0
+    if not int(shown):
+        return 0
+    return 1 if asking else 2  # on screen, and the log names no app of ours: another app's, or the entry is gone
 
 
 def main():
@@ -201,8 +204,8 @@ def main():
     elif command == "left" and len(args) >= 3:
         for line in left(args[0], args[1], args[2:]):
             print(line)
-    elif command == "prompt" and len(args) == 2:
-        return prompt(int(args[0]), int(args[1]))
+    elif command == "prompt" and len(args) in (2, 3):
+        return prompt(*map(int, args))
     else:
         print(__doc__, file=sys.stderr)
         return 64

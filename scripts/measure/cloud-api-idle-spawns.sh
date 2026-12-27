@@ -56,10 +56,10 @@ name="cloudidle"
 sampler_pid=""
 cleanup() {
   [[ -n "$sampler_pid" ]] && kill -TERM "$sampler_pid" 2>/dev/null && wait "$sampler_pid" 2>/dev/null
-  "$side" stop "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
   [[ -n "${app:-}" ]] && { python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
     --config "${config:-$work}" --out "$out" || echo "CAS keychain: the copy's keychain was not put back" >&2; }
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -93,7 +93,7 @@ if [[ -n "$seed" && "$seed" -gt 0 ]]; then
   # in and saves the hand-off state (its `user`), or else the token store's access token names it (JWT `sub`).
   "$side" launch "$name" -- --skip-onboarding >&2 || { echo "CAS FAIL rig: seed launch failed"; exit 3; }
   sleep 45
-  "$side" stop "$name" >&2 || true
+  "$side" stop "$name" --force >&2 || true
   saved="$(defaults read "$bundle_id" cmux.next.handoffs.following 2>/dev/null | tr -d '<> \n' || true)"
   user="$(python3 -I - "$out" "$saved" <<'PY2'
 import base64, json, pathlib, sys
@@ -222,6 +222,6 @@ print("CLOUD_API_IDLE_SPAWNS " + json.dumps({
     "calls": dict(calls), "other": dict(others.most_common(15)), "settle_calls": dict(before)}))
 PY
 "$side" logs "$name" 2>/dev/null | while read -r f; do [[ -f "$f" ]] && tail -c 200000 "$f" >"$out/$(basename "$f")"; done
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
 exit 0

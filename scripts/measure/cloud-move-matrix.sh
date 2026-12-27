@@ -77,8 +77,8 @@ cleanup() {
   [[ -n "${claude_stub_pid:-}" ]] && kill "$claude_stub_pid" >/dev/null 2>&1
   [[ -n "${app:-}" && -n "${config:-}" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
     --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   # Always measure_remove_scratch: with build-at= the folder holds a build (read-only Go cache), and the helper
   # is a plain rm -rf otherwise (scripts/measure/tests/build-tree-removal.test.py).

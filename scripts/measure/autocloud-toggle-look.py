@@ -274,7 +274,7 @@ def main() -> int:
         pick(pid, "auto", shots, "05-pre")
         before = chip_face(pid)
         receipt["log_errors_before_relaunch"] = log_errors(pid, t_start, out, "toggles")
-        subprocess.run([args.side, "stop", args.name], capture_output=True, timeout=120)
+        subprocess.run([args.side, "stop", args.name, "--force"], capture_output=True, timeout=120)
         time.sleep(3)
         subprocess.run([args.side, "launch", args.name, "--front", "--", "--skip-onboarding"],
                        capture_output=True, timeout=180)

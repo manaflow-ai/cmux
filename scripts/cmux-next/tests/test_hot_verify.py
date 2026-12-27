@@ -1655,7 +1655,7 @@ class PlanTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.Side, "exists", lambda side: True), \
                 unittest.mock.patch.object(hv.Side, "run", lambda side, *a, **k: calls.append(a) or ""):
             self.assertEqual(self.cli("stop", "--side", "try-test", "--remove")[0], 0)
-            self.assertEqual(calls, [("remove",)])
+            self.assertEqual(calls, [("remove", "--force")])
             calls.clear()
             self.assertEqual(self.cli("stop", "--side", "try-test")[0], 0)
             self.assertEqual(calls, [])

@@ -45,8 +45,8 @@ mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)
 side="$root/scripts/cmux-next/side-instance.sh"
 name="actoggle"
 cleanup() {
-  "$side" stop "$name" >/dev/null 2>&1 || true
-  "$side" remove "$name" >/dev/null 2>&1 || true
+  "$side" stop "$name" --force >/dev/null 2>&1 || true
+  "$side" remove "$name" --force >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -95,7 +95,7 @@ python3 scripts/measure/autocloud-toggle-look.py --app "$app" --pid-file "$CMUX_
   --control-socket "$("$side" socket "$name")" --side "$side" --name "$name" --folder "$folder" \
   --dmg "$dmg" --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}
-"$side" stop "$name" >&2 || true
+"$side" stop "$name" --force >&2 || true
 tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz --exclude token-store-path . 2>/dev/null || true
 echo "ATL exit=$status"
 exit "$status"

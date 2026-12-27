@@ -781,7 +781,7 @@ def measure_copy(args):
         finally:
             if sys.exc_info()[0] is not None:
                 preserve_failure_artifacts(side, name, root, args.report)
-            command = [side, "remove", name]
+            command = [side, "remove", name, "--force"]
             # A shutdown helper can leave a final client.log while remove clears the copy's state.
             if subprocess.run(command, env=env).returncode:
                 subprocess.run(command, env=env, check=True)
