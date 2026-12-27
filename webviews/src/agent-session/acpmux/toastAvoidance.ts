@@ -18,6 +18,7 @@
 import { onVisualViewport } from "../../ui/visualViewportBox";
 import { hostGlassPageZoom } from "../../ui/glass/hostGlass";
 import { INTERFACE_SCALE_EVENT } from "../../ui/interfaceScale";
+import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { postNative } from "./native";
 
 /// The bottom stack's box in the page's viewport, CSS pixels, with the page zoom it was measured at
@@ -98,12 +99,23 @@ export function watchToastAvoidance(
   const schedule = () => {
     if (!frame) frame = view.requestAnimationFrame(measure);
   };
-  const sizes = new view.ResizeObserver(schedule);
+  const sizes = createSharedResizeObserver(schedule);
+  const watched = new Set<Element>();
   const observeParts = () => {
-    sizes.disconnect();
-    sizes.observe(dock);
-    if (dock.parentElement) sizes.observe(dock.parentElement);
-    for (const part of dock.children) sizes.observe(part);
+    const next = new Set<Element>([dock]);
+    if (dock.parentElement) next.add(dock.parentElement);
+    for (const part of dock.children) next.add(part);
+    for (const prev of watched) {
+      if (!next.has(prev)) {
+        sizes.unobserve(prev);
+        watched.delete(prev);
+      }
+    }
+    for (const el of next) {
+      if (watched.has(el)) continue;
+      watched.add(el);
+      sizes.observe(el);
+    }
   };
   const parts = new view.MutationObserver(() => {
     observeParts();
@@ -120,6 +132,7 @@ export function watchToastAvoidance(
   schedule();
   return () => {
     parts.disconnect();
+    watched.clear();
     sizes.disconnect();
     view.removeEventListener("resize", schedule);
     view.visualViewport?.removeEventListener("resize", schedule);

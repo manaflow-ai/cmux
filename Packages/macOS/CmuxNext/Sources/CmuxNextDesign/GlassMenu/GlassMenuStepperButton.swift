@@ -122,12 +122,24 @@ final class GlassMenuStepperButton: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { isPressed = isEnabled }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
+        isPressed = isEnabled
+    }
 
     override func mouseUp(with event: NSEvent) {
+        guard isPressed else { return }
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
         isPressed = false
         if inside { press() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            isPressed = false
+            isHovering = false
+        }
     }
 
     override func accessibilityPerformPress() -> Bool { press() }

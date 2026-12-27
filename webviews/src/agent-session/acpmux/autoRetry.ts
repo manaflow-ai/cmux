@@ -12,6 +12,7 @@
 // `REFUSED_RETRY_MAX_MS`; a hidden view asks nothing, and asks once at once when it shows again.
 import { useEffect, useRef, useState } from "react";
 import { useLasting } from "../../ui/lasting";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { REFUSED_RETRY_MAX_MS, jitteredDelay } from "./hostRetry";
 
 /// The first wait before asking again. Most of these reads failed on a service that was starting or a
@@ -53,7 +54,7 @@ export function afterNextFrame(run: () => void): () => void {
 }
 
 function documentVisible(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
+  return !isPageHidden();
 }
 
 /// The retry schedule for one failing read, with no React: `fail()` after a failed attempt arms the
@@ -199,10 +200,9 @@ export function useAutoRetry(
   useEffect(() => {
     const loop = new AutoRetryLoop(() => retryRef.current(), mountOptions);
     loopRef.current = loop;
-    const onVisibility = () => loop.wake();
-    document.addEventListener("visibilitychange", onVisibility);
+    const stopVisibility = onPageVisibilityChange(() => loop.wake());
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       loop.dispose();
       loopRef.current = undefined;
     };
