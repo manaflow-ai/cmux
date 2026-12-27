@@ -3,7 +3,8 @@
 //! an encoder drop steps down instead of cutting the rate or asking for a keyframe.
 
 use cmux_rd_core::resolution::{LadderConfig, MIN_BITS_PER_PIXEL};
-use cmux_rd_engine::{EngineConfig, IdrReason, MediaEngine};
+use cmux_rd_engine::{EncodeProfile, EngineConfig, IdrReason, MediaEngine};
+use cmux_rd_proto::{DatagramHeader, DatagramKind, Feedback};
 
 fn engine(start_bps: u64, ladder: bool) -> MediaEngine {
     MediaEngine::new(
@@ -56,4 +57,61 @@ fn an_encoder_drop_steps_down_without_a_rate_cut() {
     assert_eq!(next.damage, req.damage, "the dropped damage is requeued");
     // The new size is a keyframe; a start that never went out stays the reason.
     assert!(next.force_idr);
+}
+
+#[test]
+fn ultra_keeps_full_resolution_when_the_target_is_low() {
+    let mut e = engine(1_000_000, true);
+    e.set_profile(EncodeProfile::Ultra);
+    let req = e.start(0).expect("first frame");
+    let picture = req.picture.expect("ladder picture");
+    assert_eq!((picture.width, picture.height, picture.eighths), (1920, 1080, 8));
+    assert_eq!(picture.fps, 60);
+}
+
+#[test]
+fn ultra_skips_an_encoder_drop_without_resizing_or_forcing_an_idr() {
+    let mut e = engine(20_000_000, true);
+    e.set_profile(EncodeProfile::Ultra);
+    let first = e.start(0).expect("first frame");
+    let first_out = e
+        .encoded(
+            &first,
+            Some(cmux_rd_engine::Encoded {
+                access_unit: vec![1; 1_000],
+                idr: true,
+                t_capture_us: 0,
+                ltr_token: None,
+            }),
+            0,
+        )
+        .expect("first encode");
+    assert!(!first_out.datagrams.is_empty());
+
+    let mut ack = DatagramHeader {
+        flags: 0,
+        kind: DatagramKind::Feedback,
+        stream: 0,
+        frame: 0,
+        index: 0,
+        count: 0,
+        fec_count: 0,
+        transport_seq: 0,
+    }
+    .encode()
+    .to_vec();
+    ack.extend_from_slice(&Feedback { acked_frame: first.frame, ..Feedback::default() }.encode());
+    e.on_datagram(&ack, true, 20_000);
+
+    let damage = e
+        .damage(0, cmux_rd_core::flow::Rect { x: 1, y: 1, width: 10, height: 10 }, 20_000)
+        .expect("damage frame");
+    assert!(!damage.force_idr);
+    let out = e.encoded(&damage, None, 21_000).expect("drop");
+    assert!(out.datagrams.is_empty());
+    let retry = e.poll(100_000).expect("the dropped change goes out again");
+    let picture = retry.picture.expect("ladder picture");
+    assert_eq!((picture.width, picture.height, picture.eighths), (1920, 1080, 8));
+    assert!(!retry.force_idr);
+    assert_eq!(retry.damage, damage.damage);
 }
