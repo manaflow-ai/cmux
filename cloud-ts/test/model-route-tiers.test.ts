@@ -140,7 +140,7 @@ const router = Bun.serve({
       credits.machine_minutes -= spent;
       return Response.json({ spent, minutes: spent * 12, balance: balance("machine_minutes"), ...(b.apply ? { applied: true } : {}) });
     }
-    if (url.pathname === "/v1/inference/v1/messages") {
+    if (url.pathname === "/v1/inference/pinned/v1/messages") {
       const body = (await req.json()) as { model: string };
       state.calls.push(body.model);
       if (state.consentAt === null) return refuse(403, "inference.retention.consent_needed", "Particle-1 runs on a provider that may retain and use prompts and outputs. Agree first.");

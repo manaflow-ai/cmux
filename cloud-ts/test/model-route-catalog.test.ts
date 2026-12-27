@@ -36,9 +36,9 @@ async function fixture(catalog: () => Response | Promise<Response>, inferenceMod
   const token = feature.mint(thread.machineId);
   const url = new URL("https://control.test/v1/model/anthropic/v1/messages");
   const routes = feature.routes!(ctx);
-  const route = routes[`POST ${url.pathname}`]!;
-  if (typeof route === "function") throw new Error("Expected a machine route");
   const seen: { model: string; mode: string | null }[] = [];
+  const paths: string[] = [];
+  let legacyRouter = false;
   let reads = 0;
   setIncludedVouch(async () => "owner");
   setIncludedFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -48,17 +48,24 @@ async function fixture(catalog: () => Response | Promise<Response>, inferenceMod
       return catalog();
     }
     if (new URL(req.url).pathname.endsWith("/retention")) return retention();
+    const { pathname, search } = new URL(req.url);
+    paths.push(pathname + search);
+    // A router from before mode pinning still accepts the ordinary path, ignoring the header.
+    if (legacyRouter && pathname.startsWith("/v1/inference/pinned/")) return new Response(null, { status: 404 });
     const body = (await req.json()) as { model: string };
     seen.push({ model: body.model, mode: req.headers.get(MODEL_ROUTE_INFERENCE_HEADER) });
     return new Response(null);
   }) as typeof fetch);
-  const call = async (asked = model) => {
-    const req = new Request(url, {
+  const call = async (asked = model, suffix = "") => {
+    const target = new URL(url + suffix);
+    const route = routes[`POST ${target.pathname}`]!;
+    if (typeof route === "function") throw new Error("Expected a machine route");
+    const req = new Request(target, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, [MODEL_ROUTE_THREAD_HEADER]: thread.id, [MODEL_ROUTE_INFERENCE_HEADER]: "zdr" },
       body: JSON.stringify({ model: asked, max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
     });
-    return (await route.handler(Object.assign(req, { params: {} }), { url, principal: null })).status;
+    return (await route.handler(Object.assign(req, { params: {} }), { url: target, principal: null })).status;
   };
   const status = async () => {
     const get = routes["GET /v1/model-route/inference"]!;
@@ -68,12 +75,35 @@ async function fixture(catalog: () => Response | Promise<Response>, inferenceMod
     return (await get(req, { url: new URL(req.url), principal })).json();
   };
   return {
-    call, status, seen, reads: () => reads, thread,
+    call, status, seen, paths, reads: () => reads, thread,
+    rollback() { legacyRouter = true; },
     close() {
       feature.shutdown?.(ctx);
       sql.db.close();
     },
   };
+}
+
+for (const mode of ["free", "free_zdr", "zdr", "plan_zdr"] as const) {
+  test(`Cloud ${mode} pins Messages and counts and never retries via the account default`, async () => {
+    const route = await fixture(
+      () => Response.json({ ...free, plan: "next_pro", default_model: model }),
+      mode === "plan_zdr" ? undefined : mode,
+    );
+    try {
+      const suffixes = ["?beta=true", "/count_tokens?beta=true"];
+      const paths = suffixes.map((suffix) => "/v1/inference/pinned/v1/messages" + suffix);
+      for (const suffix of suffixes) expect(await route.call(model, suffix)).toBe(200);
+      expect(route.paths).toEqual(paths);
+      expect(route.seen).toEqual([{ model, mode }, { model, mode }]);
+      route.rollback();
+      for (const suffix of suffixes) expect(await route.call(model, suffix)).toBe(404);
+      expect(route.paths).toEqual([...paths, ...paths]);
+      expect(route.seen).toHaveLength(2);
+    } finally {
+      route.close();
+    }
+  });
 }
 
 test("an unscoped chat retries a missing catalog but never adopts a shared default", async () => {

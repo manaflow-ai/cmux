@@ -84,7 +84,7 @@ const router = Bun.serve({
       if (url.pathname === "/v1/inference/retention") return Response.json({ available: true, free: true, active: true, models });
     }
     if (url.pathname === "/v1/inference/included" && req.method === "GET") return Response.json(included());
-    if (url.pathname === "/v1/inference/v1/messages" && req.method === "POST") {
+    if (url.pathname === "/v1/inference/pinned/v1/messages" && req.method === "POST") {
       const body = (await req.json()) as Record<string, unknown>;
       seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort"), mode: req.headers.get("x-cmux-inference-mode") });
       if (plan.used >= plan.monthly)
@@ -256,7 +256,7 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     }
     expect(seen.map((s) => s.body.model)).toEqual(["anthropic/claude-opus-5.5", "deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "particle-ai/particle-1"]);
     // As the person: their own cmux token, at the router's Messages path.
-    expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/v1/messages")).toBe(true);
+    expect(seen.every((s) => s.auth === `Bearer ${token}` && s.path === "/v1/inference/pinned/v1/messages")).toBe(true);
     expect(seen.every((s) => s.mode === "plan_zdr")).toBe(true);
     // Each call names the chat's reasoning level, which the router lets win over the request's own: none picked is
     // the model's default, and a level picked mid-chat is on the next call.
