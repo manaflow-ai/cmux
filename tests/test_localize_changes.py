@@ -699,17 +699,30 @@ class LocalizeChangesTests(unittest.TestCase):
             self.assertEqual(batched["Sources/B.swift"], 'String(localized: "b", defaultValue: "Old B")\n')
             self.assertEqual(batched["Sources/Missing.swift"], "")
 
-            # Verify apply_completed parses each catalog once during validation.
-            path = write_catalog(root, {"open": {"localizations": {"en": unit("Open")}}})
+            # Verify apply_completed parses each catalog once during validation (independent of row count).
+            path = write_catalog(root, {
+                "open": {"localizations": {"en": unit("Open")}},
+                "close": {"localizations": {"en": unit("Close")}},
+            })
             rel = str(path.relative_to(root))
             packet = {"entries": [
                 {"catalog": rel, "key": "open", "source": "Open", "locale": "de", "value": "Öffnen"},
                 {"catalog": rel, "key": "open", "source": "Open", "locale": "ja", "value": "開く"},
+                {"catalog": rel, "key": "close", "source": "Close", "locale": "de", "value": "Schließen"},
+                {"catalog": rel, "key": "close", "source": "Close", "locale": "ja", "value": "閉じる"},
             ]}
-            with patch.object(CATALOG, "catalog_entries", wraps=CATALOG.catalog_entries) as parse:
-                self.assertEqual(MODULE.apply_completed(root, packet, {}), 2)
-            # Only 1 validation parse in apply_completed (plus merge_text internal parses if any, <= 3 total).
-            self.assertLessEqual(parse.call_count, 3)
+            validation_parses: list[int] = []
+            orig_merge = CATALOG.merge_text
+            def spy_merge(*args, **kwargs):
+                if not validation_parses:
+                    validation_parses.append(parse.call_count)
+                return orig_merge(*args, **kwargs)
+            with (
+                patch.object(CATALOG, "catalog_entries", wraps=CATALOG.catalog_entries) as parse,
+                patch.object(CATALOG, "merge_text", side_effect=spy_merge),
+            ):
+                self.assertEqual(MODULE.apply_completed(root, packet, {}), 4)
+            self.assertEqual(validation_parses, [1])
 
 
 if __name__ == "__main__":
