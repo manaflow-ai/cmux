@@ -18,7 +18,9 @@ parent. Nothing selected is a pass.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Mapping, Sequence
 import inspect
+import json
 import os
 import re
 import subprocess
@@ -28,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import focused_tests  # noqa: E402
+import run_python_test_lane  # noqa: E402
 from run_python_test_lane import recorded_seconds, shard, shard_argument  # noqa: E402
 
 LANE = "linux-guard"
@@ -322,6 +325,191 @@ def narrow_base_tests(tests: list[dict], head_out: str | None) -> list[dict]:
     if needed is None:
         return tests
     return [t for t in tests if t["path"] in needed]
+
+
+_SHARD_FLAG_RE = re.compile(r"--shard(?:=|\s+)(\d+/\d+)")
+_DIFF_SENSITIVE_MARKERS = ("guard_delta", "CI_PATHS_FILE", "CMUX_GUARDS_BASE_SHA")
+
+
+def parse_shard_spec(run: str, step_name: str, env: Mapping[str, str] | None = None) -> tuple[int, int] | None:
+    """Parse `(shard_index, shard_count)` for a python-tests-reading-changes step, or None to fail closed."""
+    raw = (env or {}).get(SHARD_ENV)
+    if not raw:
+        match = _SHARD_FLAG_RE.search(run or "")
+        raw = match.group(1) if match else ""
+    if raw:
+        try:
+            return shard_argument(raw)
+        except argparse.ArgumentTypeError:
+            return None
+    if step_name == "python-tests-reading-changes":
+        return (1, 1)
+    return None
+
+
+def _recorded_seconds_for(root: Path) -> dict[str, float]:
+    if root.resolve() == ROOT.resolve():
+        return recorded_seconds()
+    sec_file = getattr(run_python_test_lane, "SECONDS_FILE", None)
+    if sec_file is None:
+        return {}
+    try:
+        rel = Path(sec_file).resolve().relative_to(ROOT.resolve())
+        return {str(k): float(v) for k, v in json.loads((root / rel).read_text(encoding="utf-8")).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _as_input_glob(path: str, file_set: set[str], root: Path) -> str:
+    clean = path.strip("/")
+    if not clean:
+        return ""
+    if path.endswith("/") or ((clean not in file_set) if file_set else (root / clean).is_dir()):
+        return f"{clean}/**"
+    return clean
+
+
+def shard_key_scopes(
+    root: Path,
+    steps: Sequence[tuple[str, str]],
+    paths: Sequence[str],
+    covered: Iterable[str],
+    env: Mapping[str, str],
+    inventory: list[str] | None = None,
+) -> dict[str, tuple[tuple[str, ...], tuple[str, ...], bool]]:
+    """Resolve per-shard `(selected_tests, extra_input_globs, reads_changed)` for `ci_steps.step_key`.
+
+    Narrows each python-tests-reading-changes shard to ONLY the tests that shard executes plus the files
+    those specific tests read, transitively import, name in BASENAME_DIRS, or match via
+    focused-tests-extra.json. Fails closed (returns `{}` or omits a step) on recheck/base-comparison
+    modes, push runs exceeding CAP (which switch to `own_merge_files()`), unparseable shard specs,
+    or unreadable selected tests.
+    """
+    if not steps or env.get(RECHECK_ENV) or env.get(HEAD_OUT_ENV):
+        return {}
+    files = sorted({p.strip() for p in paths if p and p.strip()})
+    tests = select(files, root=root)
+    if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0":
+        covered_set = {p.strip() for p in covered if p and p.strip()}
+        if covered_set:
+            tests, _ = exclude_covered(tests, covered_set)
+    event = env.get("GITHUB_EVENT_NAME", "pull_request")
+    if event != "pull_request" and len(tests) > CAP:
+        return {}
+
+    all_selected_paths = [t["path"] for t in tests]
+    seconds = _recorded_seconds_for(root) if all_selected_paths else {}
+    per_step_selected: dict[str, tuple[str, ...]] = {}
+    for step_name, step_run in steps:
+        spec = parse_shard_spec(step_run, step_name, env)
+        if spec is None:
+            continue
+        k, n = spec
+        chosen = shard(all_selected_paths, seconds, k, n) if (n > 1 and all_selected_paths) else all_selected_paths
+        per_step_selected[step_name] = tuple(sorted(chosen))
+
+    if not per_step_selected:
+        return {}
+
+    union_selected = sorted({p for sel in per_step_selected.values() for p in sel})
+    if not union_selected:
+        return {step_name: ((), (), False) for step_name in per_step_selected}
+
+    selected_texts: dict[str, str] = {}
+    for test_path in union_selected:
+        try:
+            selected_texts[test_path] = (root / test_path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return {}
+
+    inv = list(inventory) if inventory is not None else _tracked_inventory(root)
+    file_set = set(inv or ())
+    modules = _python_modules(root, inv)
+    reads_by_test = _test_reads(root, selected_texts, modules, inv)
+
+    extra_rules: list[dict] = []
+    extra_file = root / focused_tests.EXTRA
+    if extra_file.is_file():
+        try:
+            extra_rules = json.loads(extra_file.read_text(encoding="utf-8")).get("rules", [])
+        except (OSError, ValueError):
+            return {}
+    extra_by_test: dict[str, set[str]] = {}
+    for rule in extra_rules:
+        prefix = rule.get("prefix")
+        if not prefix:
+            continue
+        glob = _as_input_glob(prefix, file_set, root)
+        if not glob:
+            continue
+        for test_path in rule.get("python", ()):
+            if test_path in selected_texts:
+                extra_by_test.setdefault(test_path, set()).add(glob)
+
+    basename_candidates: list[tuple[str, str | None]] = [
+        (p, focused_tests.distinctive(p))
+        for p in (inv or ())
+        if p.startswith(focused_tests.BASENAME_DIRS)
+    ]
+    module_texts: dict[str, str] = {}
+    module_imports_cache: dict[str, set[str]] = {}
+
+    def _module_text(rel: str) -> str:
+        if rel not in module_texts:
+            if rel in selected_texts:
+                module_texts[rel] = selected_texts[rel]
+            else:
+                try:
+                    module_texts[rel] = (root / rel).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    module_texts[rel] = ""
+        return module_texts[rel]
+
+    def _imports_of_path(rel: str) -> set[str]:
+        if rel not in module_imports_cache:
+            module_imports_cache[rel] = focused_tests.python_imports(_module_text(rel))
+        return module_imports_cache[rel]
+
+    per_test_globs: dict[str, set[str]] = {}
+    per_test_diff_sensitive: dict[str, bool] = {}
+    for test_path, text in selected_texts.items():
+        globs: set[str] = {test_path}
+        pending = set(_imports_of_path(test_path) & modules.keys())
+        seen_stems: set[str] = set()
+        helper_texts: list[str] = [text]
+        while pending:
+            stem = pending.pop()
+            if stem in seen_stems:
+                continue
+            seen_stems.add(stem)
+            for mod_path in modules.get(stem, ()):
+                globs.add(mod_path)
+                if mod_path.startswith("tests/"):
+                    helper_texts.append(_module_text(mod_path))
+                pending.update((_imports_of_path(mod_path) & modules.keys()) - seen_stems)
+        for read_path in reads_by_test.get(test_path, ()):
+            g = _as_input_glob(read_path, file_set, root)
+            if g:
+                globs.add(g)
+        globs.update(extra_by_test.get(test_path, ()))
+        combined = "\n".join(helper_texts)
+        for cand_path, dist_name in basename_candidates:
+            if cand_path != test_path and (cand_path in combined or (dist_name and dist_name in combined)):
+                globs.add(cand_path)
+        per_test_globs[test_path] = globs
+        per_test_diff_sensitive[test_path] = any(m in combined for m in _DIFF_SENSITIVE_MARKERS)
+
+    scopes: dict[str, tuple[tuple[str, ...], tuple[str, ...], bool]] = {}
+    for step_name, selected_paths in per_step_selected.items():
+        if not selected_paths:
+            scopes[step_name] = ((), (), False)
+            continue
+        globs = set().union(*(per_test_globs[t] for t in selected_paths))
+        reads_changed = any(per_test_diff_sensitive[t] for t in selected_paths)
+        if reads_changed:
+            globs.update(files)
+        scopes[step_name] = (selected_paths, tuple(sorted(globs)), reads_changed)
+    return scopes
 
 
 def main(argv: list[str]) -> int:

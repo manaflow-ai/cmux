@@ -20,18 +20,31 @@ state="${RUNNER_TEMP:?}/signer-verify-signed"
 
 run_checks() {
   local app="$1"
+  local work_dir="$state/steps"
+  mkdir -p "$work_dir"
+  local names=()
+  local pids=()
   local failed=()
-  step() {
-    local name="$1" started=$SECONDS
+  local idx=0
+  launch_step() {
+    local name="$1"
     shift
-    echo "::group::$name"
-    if "$@"; then
-      echo "$name: ok ($((SECONDS - started)) s)"
-    else
-      echo "$name: FAILED ($((SECONDS - started)) s)"
-      failed+=("$name")
-    fi
-    echo "::endgroup::"
+    local i=$idx
+    idx=$((idx + 1))
+    names+=("$name")
+    (
+      local started=$SECONDS rc=0
+      echo "::group::$name"
+      if "$@"; then
+        echo "$name: ok ($((SECONDS - started)) s)"
+      else
+        rc=$?
+        echo "$name: FAILED ($((SECONDS - started)) s)"
+      fi
+      echo "::endgroup::"
+      echo "$rc" > "$work_dir/$i.rc"
+    ) > "$work_dir/$i.log" 2>&1 &
+    pids+=("$!")
   }
   # These run inside `if`, where set -e does not apply: every command returns on failure.
   version_surfaces() {
@@ -75,12 +88,24 @@ run_checks() {
       --manifest "remote-daemon-assets/cmuxd-remote-manifest-${NIGHTLY_BUILD}.json" \
       --assets-dir remote-daemon-assets --app "$app" ${args[@]+"${args[@]}"}
   }
-  step "Verify version surfaces" version_surfaces
-  step "Verify bundled CLI commands run from the bundle alone" bundled_cli_commands
-  step "Verify signed diff sidecar protocol contract" sidecar_contract
-  step "Verify signed app entitlements" signed_app_entitlements
-  step "Run bundled Ghostty theme picker helper regression" theme_picker_helper
-  step "Verify signed app SSH daemon contract" ssh_daemon_contract
+  launch_step "Verify version surfaces" version_surfaces
+  launch_step "Verify bundled CLI commands run from the bundle alone" bundled_cli_commands
+  launch_step "Verify signed diff sidecar protocol contract" sidecar_contract
+  launch_step "Verify signed app entitlements" signed_app_entitlements
+  launch_step "Run bundled Ghostty theme picker helper regression" theme_picker_helper
+  launch_step "Verify signed app SSH daemon contract" ssh_daemon_contract
+  local p
+  for p in ${pids[@]+"${pids[@]}"}; do
+    wait "$p" || true
+  done
+  local i rc
+  for ((i = 0; i < idx; i++)); do
+    [ -f "$work_dir/$i.log" ] && cat "$work_dir/$i.log"
+    rc="$(cat "$work_dir/$i.rc" 2>/dev/null || echo 1)"
+    if [[ "$rc" != 0 ]]; then
+      failed+=("${names[$i]}")
+    fi
+  done
   if [[ "${#failed[@]}" -gt 0 ]]; then
     printf 'failed: %s\n' ${failed[@]+"${failed[@]}"}
     return 1
@@ -96,7 +121,11 @@ case "${1:-}" in
     rm -rf "$state"
     mkdir -p "$state/snapshot"
     copy="$state/snapshot/${app##*/}"
-    ditto "$app" "$copy"
+    if [[ "$(uname -s)" == Darwin ]]; then
+      cp -cR "$app" "$copy" 2>/dev/null || { rm -rf "$copy"; ditto "$app" "$copy"; }
+    else
+      ditto "$app" "$copy"
+    fi
     mkfifo "$state/status.fifo"
     (
       status=0

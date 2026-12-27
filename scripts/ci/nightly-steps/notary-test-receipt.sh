@@ -9,6 +9,55 @@
 set -uo pipefail
 out="notary-receipt"
 mkdir -p "$out"
+pids=()
+dmg_sha_file=""
+if [ -f "$NIGHTLY_DMG_RELEASE" ]; then
+  dmg_sha_file="$(mktemp "${TMPDIR:-/tmp}/notary-dmg-sha.XXXXXX")"
+  (shasum -a 256 "$NIGHTLY_DMG_RELEASE" | cut -d' ' -f1 > "$dmg_sha_file") &
+  pids+=("$!")
+fi
+[ -f "$NIGHTLY_DMG_RELEASE.notarization.log" ] && cp "$NIGHTLY_DMG_RELEASE.notarization.log" "$out/notarization.log"
+(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$CHANNEL_APP_PATH/Contents/Info.plist" > "$out/bundle-id.txt" 2>&1) &
+pids+=("$!")
+# What the app is signed with (the cmux NIGHTLY-identity probe proves the NIGHTLY profile and entitlements).
+(codesign -d --entitlements :- "$CHANNEL_APP_PATH" > "$out/entitlements.plist" 2>/dev/null || echo "codesign could not read entitlements" > "$out/entitlements.plist") &
+pids+=("$!")
+(
+  if [ -f "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" ]; then
+    # No default keychain (a service user): openssl decodes the profile too.
+    { security cms -D -i "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null \
+        || openssl smime -verify -noverify -inform der -in "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null; } \
+      | plutil -extract Name raw -o - - > "$out/profile.txt" 2>&1 || echo "profile present, unreadable" > "$out/profile.txt"
+  else
+    echo "no embedded profile" > "$out/profile.txt"
+  fi
+) &
+pids+=("$!")
+(
+  if /usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$CHANNEL_APP_PATH/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "SUPublicEDKey present" > "$out/sparkle.txt"
+  else
+    echo "SUPublicEDKey absent (Sparkle disabled)" > "$out/sparkle.txt"
+  fi
+) &
+pids+=("$!")
+(codesign -dvv "$CHANNEL_APP_PATH" > "$out/codesign.txt" 2>&1) &
+pids+=("$!")
+(xcrun stapler validate "$CHANNEL_APP_PATH" > "$out/stapler-app.txt" 2>&1) &
+pids+=("$!")
+if [ -f "$NIGHTLY_DMG_RELEASE" ]; then
+  (xcrun stapler validate "$NIGHTLY_DMG_RELEASE" > "$out/stapler-dmg.txt" 2>&1) &
+  pids+=("$!")
+  (spctl -a -vv -t open --context context:primary-signature "$NIGHTLY_DMG_RELEASE" > "$out/spctl-dmg.txt" 2>&1) &
+  pids+=("$!")
+fi
+(spctl -a -vv -t exec "$CHANNEL_APP_PATH" > "$out/spctl-app.txt" 2>&1) &
+pids+=("$!")
+(syspolicy_check distribution "$CHANNEL_APP_PATH" > "$out/syspolicy-check.txt" 2>&1) &
+pids+=("$!")
+for p in ${pids[@]+"${pids[@]}"}; do
+  wait "$p" || true
+done
 {
   echo "run: $GITHUB_RUN_ID attempt ${GITHUB_RUN_ATTEMPT:-1}"
   echo "commit: $BUILD_SHA"
@@ -18,32 +67,12 @@ mkdir -p "$out"
   echo "swift flags: ${SWIFT_IMPORT_FLAGS:-none}"
   echo "empty browser-sources.json: $EMPTY_BROWSER_SOURCES"
   echo "notarize step: $NOTARIZE_OUTCOME"
-  if [ -f "$NIGHTLY_DMG_RELEASE" ]; then echo "dmg sha256: $(shasum -a 256 "$NIGHTLY_DMG_RELEASE" | cut -d' ' -f1)"; fi
+  if [ -n "$dmg_sha_file" ]; then
+    echo "dmg sha256: $(cat "$dmg_sha_file" 2>/dev/null || true)"
+    rm -f -- "$dmg_sha_file"
+  fi
   if [ -f "$NIGHTLY_DMG_RELEASE.notarization.state" ]; then grep -E '^(submission_id|status)=' "$NIGHTLY_DMG_RELEASE.notarization.state" || true; fi
 } > "$out/receipt.txt"
-[ -f "$NIGHTLY_DMG_RELEASE.notarization.log" ] && cp "$NIGHTLY_DMG_RELEASE.notarization.log" "$out/notarization.log"
-/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$CHANNEL_APP_PATH/Contents/Info.plist" > "$out/bundle-id.txt" 2>&1
-# What the app is signed with (the cmux NIGHTLY-identity probe proves the NIGHTLY profile and entitlements).
-codesign -d --entitlements :- "$CHANNEL_APP_PATH" > "$out/entitlements.plist" 2>/dev/null || echo "codesign could not read entitlements" > "$out/entitlements.plist"
-if [ -f "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" ]; then
-  # No default keychain (a service user): openssl decodes the profile too.
-  { security cms -D -i "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null \
-      || openssl smime -verify -noverify -inform der -in "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null; } \
-    | plutil -extract Name raw -o - - > "$out/profile.txt" 2>&1 || echo "profile present, unreadable" > "$out/profile.txt"
-else
-  echo "no embedded profile" > "$out/profile.txt"
-fi
-if /usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "$CHANNEL_APP_PATH/Contents/Info.plist" >/dev/null 2>&1; then
-  echo "SUPublicEDKey present" > "$out/sparkle.txt"
-else
-  echo "SUPublicEDKey absent (Sparkle disabled)" > "$out/sparkle.txt"
-fi
-codesign -dvv "$CHANNEL_APP_PATH" > "$out/codesign.txt" 2>&1
-xcrun stapler validate "$CHANNEL_APP_PATH" > "$out/stapler-app.txt" 2>&1
-[ -f "$NIGHTLY_DMG_RELEASE" ] && xcrun stapler validate "$NIGHTLY_DMG_RELEASE" > "$out/stapler-dmg.txt" 2>&1
-spctl -a -vv -t exec "$CHANNEL_APP_PATH" > "$out/spctl-app.txt" 2>&1
-[ -f "$NIGHTLY_DMG_RELEASE" ] && spctl -a -vv -t open --context context:primary-signature "$NIGHTLY_DMG_RELEASE" > "$out/spctl-dmg.txt" 2>&1
-syspolicy_check distribution "$CHANNEL_APP_PATH" > "$out/syspolicy-check.txt" 2>&1
 cat "$out/receipt.txt" "$out/sparkle.txt" "$out/stapler-app.txt"
 { echo "### cx-f58x notary test receipt"; echo '```'; cat "$out/receipt.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 # Receipts are text only (the repository is public): a file that holds a NUL byte is binary, so it is

@@ -92,7 +92,7 @@ for dep in state.get("object", {}).get("dependencies", []):
 # PKGDIR's manifest or a local dependency's manifest names. An xcframework no
 # manifest names stays out, so a lane that downloads GhosttyKit.xcframework for
 # another package does not change this package's digest.
-swiftpm_binary_module_digest() {
+swiftpm__binary_module_digest_shell() {
   local pkgdir="$1" scratch="$2" root roots=() dir manifests=() manifest
   root="$(git -C "$pkgdir" rev-parse --show-toplevel 2>/dev/null || pwd)"
   [ ! -d "$scratch/artifacts" ] || roots+=("$scratch/artifacts")
@@ -114,6 +114,139 @@ swiftpm_binary_module_digest() {
         | sed "s#  $root/#  #" || true
     fi
   } | swiftpm__sha256 | cut -d' ' -f1
+}
+
+swiftpm_binary_module_digest() {
+  local pkgdir="$1" scratch="$2"
+  if command -v python3 >/dev/null 2>&1 && command -v swift >/dev/null 2>&1; then
+    local out
+    if out="$(python3 -I - "$pkgdir" "$scratch" <<'PY_DIGEST'
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+pkgdir, scratch = sys.argv[1], sys.argv[2]
+
+# Overlap `swift --version` with repo/header scanning and C-OpenSSL SHA-256 hashing.
+swift_proc = subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+git_res = subprocess.run(
+    ["git", "-C", pkgdir, "rev-parse", "--show-toplevel"],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.DEVNULL,
+    text=True,
+)
+root = git_res.stdout.rstrip("\r\n") if git_res.returncode == 0 and git_res.stdout.strip() else os.getcwd()
+
+roots = []
+artifacts_dir = f"{scratch}/artifacts"
+if os.path.isdir(artifacts_dir):
+    roots.append(artifacts_dir)
+
+manifests = []
+pkg_manifest = f"{pkgdir}/Package.swift"
+if os.path.isfile(pkg_manifest):
+    manifests.append(pkg_manifest)
+elif os.path.isdir(f"{pkgdir}/Packages"):
+    for dp, dns, fns in os.walk(f"{pkgdir}/Packages", followlinks=False):
+        dns[:] = [d for d in dns if d != ".build" and not d.startswith(".build-")]
+        for fn in fns:
+            if fn == "Package.swift":
+                p = os.path.join(dp, fn)
+                if not os.path.islink(p):
+                    manifests.append(p)
+
+ws_state = f"{scratch}/workspace-state.json"
+if os.path.isfile(ws_state):
+    try:
+        with open(ws_state, "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+        for dep in state.get("object", {}).get("dependencies", []):
+            ref = dep.get("packageRef", {})
+            if ref.get("kind") == "fileSystem" and ref.get("location"):
+                cand = os.path.join(ref["location"], "Package.swift")
+                if os.path.isfile(cand):
+                    manifests.append(cand)
+    except (OSError, ValueError):
+        pass
+
+manifest_blobs = []
+for m in manifests:
+    try:
+        with open(m, "rb") as fh:
+            manifest_blobs.append(fh.read())
+    except OSError:
+        pass
+
+if manifest_blobs:
+    def _referenced(name: str) -> bool:
+        needle = os.fsencode(name)
+        return any(needle in blob for blob in manifest_blobs)
+
+    try:
+        with os.scandir(root) as it:
+            for entry in it:
+                if entry.name.endswith(".xcframework") and entry.is_dir(follow_symlinks=False):
+                    if _referenced(entry.name):
+                        roots.append(f"{root}/{entry.name}")
+    except OSError:
+        pass
+    pkgs_dir = f"{root}/Packages"
+    if os.path.isdir(pkgs_dir):
+        for dp, dns, _fns in os.walk(pkgs_dir, followlinks=False):
+            dns[:] = [d for d in dns if d != ".build" and not d.startswith(".build-")]
+            for d in dns:
+                if d.endswith(".xcframework"):
+                    full = os.path.join(dp, d)
+                    if not os.path.islink(full) and _referenced(d):
+                        roots.append(full)
+
+EXTS = (".h", ".hpp", ".modulemap", ".apinotes")
+files = []
+for r in roots:
+    for dp, _dns, fns in os.walk(r, followlinks=False):
+        for fn in fns:
+            if fn.endswith(EXTS):
+                full = os.path.join(dp, fn)
+                if not os.path.islink(full) and os.path.isfile(full):
+                    files.append(full)
+
+files.sort(key=os.fsencode)
+
+file_digest = getattr(hashlib, "file_digest", None)
+def _hash_one(path: str) -> str:
+    with open(path, "rb") as fh:
+        if file_digest is not None:
+            return file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+        return h.hexdigest()
+
+if len(files) >= 32:
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        digests = list(pool.map(_hash_one, files))
+else:
+    digests = [_hash_one(p) for p in files]
+
+swift_out, _ = swift_proc.communicate()
+outer = hashlib.sha256()
+outer.update(swift_out)
+root_prefix = f"{root}/"
+for path, dig in zip(files, digests):
+    disp = path[len(root_prefix):] if path.startswith(root_prefix) else path
+    outer.update(os.fsencode(f"{dig}  {disp}\n"))
+print(outer.hexdigest())
+PY_DIGEST
+    )"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+  fi
+  swiftpm__binary_module_digest_shell "$pkgdir" "$scratch"
 }
 
 # A resolve's output (FILE) shows a network fetch failure: git, curl or a release download lost the connection

@@ -282,6 +282,7 @@ class Table:
     setup: dict[str, str]
     tools: dict[str, str] = field(default_factory=dict)
     source: Path | None = field(default=None, repr=False, compare=False)
+    raw_inputs: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -562,6 +563,7 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
         if not isinstance(command, str) or not command.strip():
             raise TableError(f"[tools] {tool}: a command")
     steps: dict[str, Step] = {}
+    raw_inputs: dict[str, tuple[str, ...]] = {}
     known = set(Step.__dataclass_fields__) - {"name", "klass"} | {"class"}
     tree_snapshot_box: list = []
     static_inputs_cache: dict[str, tuple[str, ...]] = {}
@@ -606,6 +608,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `key_inputs` goes with key = \"diff\"")
         if not isinstance(step.reads_diff, bool) or (step.key == "diff" and not step.reads_diff):
             raise TableError(f"step {name}: `reads_diff` is true or false, and a key = \"diff\" step reads the diff")
+        if step.inputs_from:
+            raw_inputs[name] = step.inputs
         if step.inputs_from in BUILT_INPUTS:
             step = replace(step, inputs=step.inputs + built_inputs(step.inputs_from, root,
                                                                    _snapshot_box=tree_snapshot_box))
@@ -664,7 +668,7 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
                 step.ignore and (not step.inputs or step.ignore[0].startswith("!"))):
             raise TableError(f"step {name}: `ignore` holds repo-relative path globs, beside `inputs`")
         steps[name] = step
-    return Table(jobs=dict(jobs), steps=steps, setup=dict(setup), tools=dict(tools))
+    return Table(jobs=dict(jobs), steps=steps, setup=dict(setup), tools=dict(tools), raw_inputs=raw_inputs)
 
 
 def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
@@ -1700,20 +1704,85 @@ def _built_inputs_digest(
     return digests
 
 
+_PTRC_CORE_INPUTS: tuple[str, ...] = (
+    "scripts/ci/python_tests_reading_changes.py",
+    "scripts/ci/focused_tests.py",
+    "scripts/ci/run_python_test_lane.py",
+    "scripts/ci/new_red_only.sh",
+    "scripts/ci/new_red_only_base_cache.py",
+    "scripts/ci/focused-tests-extra.json",
+    "scripts/ci/test_execution_registry.py",
+    "tests/test-execution.toml",
+    "tests/test-execution.d/**",
+)
+
+
+def _is_python_reading_changes_step(step: Step) -> bool:
+    return step.name == "python-tests-reading-changes" or step.name.startswith("python-tests-reading-changes-")
+
+
+def _python_reading_changes_shard_scopes(
+    root: Path,
+    candidates: list[Step],
+    paths: list[str] | None,
+    covered: list[str],
+    env: Mapping[str, str],
+    files: list[tuple[str, str, str]],
+) -> dict[str, tuple[tuple[str, ...], tuple[str, ...], bool]]:
+    if paths is None or not candidates:
+        return {}
+    try:
+        import python_tests_reading_changes as ptrc
+    except ImportError:
+        return {}
+    helper = getattr(ptrc, "shard_key_scopes", None)
+    if not callable(helper):
+        return {}
+    try:
+        return helper(
+            root,
+            [(s.name, s.run) for s in candidates],
+            paths,
+            covered,
+            env,
+            inventory=[p for p, _mode, _oid in files],
+        )
+    except Exception:
+        return {}
+
+
 def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
              env: Mapping[str, str], blocks: Mapping[str, str] | None = None,
              covered: list[str] | None = None,
              built_hashes: list[list[str]] | None = None,
+             shard_scope: tuple[tuple[str, ...], tuple[str, ...], bool] | None = None,
              _index: TrackedFilesIndex | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
     result_key = _result_key()
     pipeline = pipeline_files(files, step.job, blocks, _index=_index)
     files_json_bytes: bytes | None = None
-    if step.inputs:
+    use_shard_scope = (
+        shard_scope is not None
+        and _is_python_reading_changes_step(step)
+        and step.name in table.raw_inputs
+    )
+    if use_shard_scope:
+        selected_tests, extra_globs, reads_changed = shard_scope
+        effective_inputs = tuple(dict.fromkeys((*table.raw_inputs[step.name], *_PTRC_CORE_INPUTS, *extra_globs)))
+        if _index is not None:
+            files_json_bytes = _index.match_json_bytes(effective_inputs, step.ignore)
+            matched: list | str = ""
+        else:
+            matches = input_matcher(effective_inputs)
+            kept = ignore_filter(step)
+            matched = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
+        changed = sorted(paths) if (reads_changed and paths is not None) else None
+    elif step.inputs:
+        effective_inputs = step.inputs
         if _index is not None:
             files_json_bytes = _index.match_json_bytes(step.inputs, step.ignore)
-            matched: list | str = ""
+            matched = ""
             if paths is None:
                 changed = None
             else:
@@ -1726,11 +1795,15 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
             matched = [[path, mode, oid] for path, mode, oid in files if matches(path) and kept(path)]
             changed = None if paths is None else sorted(p for p in paths if matches(p) and kept(p))
     else:
+        effective_inputs = step.inputs
         matched = tree
         changed = None if paths is None else sorted(paths)
+    step_doc = {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in UNKEYED_FIELDS}
+    if use_shard_scope:
+        step_doc["inputs"] = effective_inputs
     doc = {
         "v": STEP_KEY_VERSION,
-        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in UNKEYED_FIELDS},
+        "step": step_doc,
         "setup": table.setup.get(step.job, ""),
         "tools": {t: table.tools[t] for t in sorted(step.needs)},
         "pipeline": pipeline,
@@ -1738,7 +1811,9 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         "files": matched,
         "changed": changed,
     }
-    if covered and step.name.startswith("python-tests-reading-changes"):
+    if use_shard_scope:
+        doc["shard_scope"] = {"v": 1, "selected_tests": list(selected_tests)}
+    elif covered and step.name.startswith("python-tests-reading-changes"):
         doc["covered"] = covered
     if built_hashes:
         doc["built_inputs"] = built_hashes
@@ -3276,19 +3351,34 @@ def reuse_passes(table: Table, steps: list[Step], paths: list[str] | None, store
         tree_cache["covered"] = covered
     use_nodiff = bool(getattr(store, "nodiff_reuse", False))
     use_clean = bool(getattr(store, "clean_reuse", False))
-    keys = {
-        s.name: step_key(
-            s, table, files, tree,
+    ptrc_candidates = [
+        s for s in ready_candidates
+        if paths is not None
+        and s.inputs_from == "ci/test-reads.txt"
+        and _is_python_reading_changes_step(s)
+        and s.name in table.raw_inputs
+    ]
+    shard_scopes = (
+        _python_reading_changes_shard_scopes(root, ptrc_candidates, paths, covered, env, files)
+        if ptrc_candidates
+        else {}
+    )
+    keys = {}
+    for s in ready_candidates:
+        step_paths = (
             None if ((use_nodiff and not s.reads_diff)
                      or (use_clean and s.key != "diff" and _clean_head_tree_candidate(s)))
-            else paths,
+            else paths
+        )
+        keys[s.name] = step_key(
+            s, table, files, tree,
+            step_paths,
             env, blocks,
             covered=covered if s.name.startswith("python-tests-reading-changes") else None,
             built_hashes=ready_built_hashes.get(s.name),
+            shard_scope=shard_scopes.get(s.name) if step_paths is not None else None,
             _index=index,
         )
-        for s in ready_candidates
-    }
     audit_flags = {s.name: audited(keys[s.name], env) for s in ready_candidates}
     lookup_items = [(s.name, keys[s.name], audit_flags[s.name]) for s in ready_candidates]
     t0 = time.monotonic()

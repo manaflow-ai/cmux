@@ -180,5 +180,175 @@ class GateTest(unittest.TestCase):
         self.assertLess(text.index("react-doctor: webviews:"), text.index("react-doctor: web:"))
 
 
+    def test_select_projects_hash_matches_controller_pin(self):
+        import hashlib
+        with open(gate.__file__, encoding="utf-8") as handle:
+            gate_src = handle.read()
+        loc = gate_src.index("def select_projects(")
+        body = gate_src[loc:]
+        pos = 0
+        while True:
+            nl = body.find("\n", pos)
+            if nl < 0:
+                break
+            nxt = nl + 1
+            if nxt < len(body) and body[nxt] not in " \t\n\r\f":
+                body = body[:nxt]
+                break
+            pos = nxt
+        got = hashlib.sha256(body.rstrip("\n ").encode("utf-8")).hexdigest()
+        self.assertEqual(got, "ab2d52c9347984ea9c774bcf1c48551fe8da54ac2b399ab1a20debc38e178e80")
+
+    def test_changed_from_scopes_scan_to_modified_source_files(self):
+        repo_dir = os.path.join(self.tmp, "repo")
+        tool_dir = os.path.join(repo_dir, "scripts", "react-doctor")
+        os.makedirs(os.path.join(tool_dir, "node_modules", ".bin"))
+        with open(os.path.join(tool_dir, "node_modules", ".bin", "react-doctor"), "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.makedirs(os.path.join(repo_dir, "webviews", "node_modules"))
+        os.makedirs(os.path.join(repo_dir, "webviews", "src"))
+        with open(os.path.join(repo_dir, "webviews", "src", "a.tsx"), "w") as handle:
+            handle.write("export const A = () => null;\n")
+        with open(os.path.join(repo_dir, "webviews", "package.json"), "w") as handle:
+            json.dump({"dependencies": {"react": "19.0.0"}}, handle)
+        with open(self.baseline, "w") as handle:
+            json.dump({"projects": {"webviews": {
+                "src/a.tsx::react-doctor/no-ref-current-in-render": 1,
+                "src/untouched.tsx::react-doctor/no-ref-current-in-render": 9,
+            }}}, handle)
+
+        seen_cmds = []
+
+        def fake_run(cmd, cwd=None, env=None, capture_output=False, text=False, timeout=None):
+            if cmd[:2] == ["git", "diff"]:
+                return mock.Mock(returncode=0, stdout="M\0webviews/src/a.tsx\0", stderr="")
+            seen_cmds.append(list(cmd))
+            out_path = cmd[cmd.index("--json-out") + 1]
+            with open(out_path, "w") as handle:
+                json.dump(report(diag("src/a.tsx", "no-ref-current-in-render")), handle)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        out = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_bounded", side_effect=fake_run), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = gate.main(["--strict", "--changed-from", "abc123", "--out-dir", self.reports])
+
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual(len(seen_cmds), 1)
+        self.assertIn("src/a.tsx", seen_cmds[0])
+        self.assertNotIn(".", seen_cmds[0])
+        # Untouched baseline rows must not be falsely reported as fixed.
+        self.assertNotIn("--update-baseline", out.getvalue())
+        self.assertIn("1 errors (baseline 1)", out.getvalue())
+
+    def test_changed_from_detects_new_error_and_lowered_scoped_file(self):
+        repo_dir = os.path.join(self.tmp, "repo")
+        tool_dir = os.path.join(repo_dir, "scripts", "react-doctor")
+        os.makedirs(os.path.join(tool_dir, "node_modules", ".bin"))
+        with open(os.path.join(tool_dir, "node_modules", ".bin", "react-doctor"), "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.makedirs(os.path.join(repo_dir, "webviews", "node_modules"))
+        os.makedirs(os.path.join(repo_dir, "webviews", "src"))
+        with open(os.path.join(repo_dir, "webviews", "src", "a.tsx"), "w") as handle:
+            handle.write("export const A = () => null;\n")
+        with open(self.baseline, "w") as handle:
+            json.dump({"projects": {"webviews": {
+                "src/a.tsx::react-doctor/no-ref-current-in-render": 1,
+                "src/untouched.tsx::react-doctor/no-ref-current-in-render": 5,
+            }}}, handle)
+
+        def fake_run(cmd, cwd=None, env=None, capture_output=False, text=False, timeout=None):
+            if cmd[:2] == ["git", "diff"]:
+                return mock.Mock(returncode=0, stdout="M\0webviews/src/a.tsx\0", stderr="")
+            out_path = cmd[cmd.index("--json-out") + 1]
+            with open(out_path, "w") as handle:
+                json.dump(report(
+                    diag("src/a.tsx", "no-ref-current-in-render", line=3),
+                    diag("src/a.tsx", "no-ref-current-in-render", line=9),
+                ), handle)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        out = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_bounded", side_effect=fake_run), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = gate.main(["--strict", "--changed-from", "abc123", "--out-dir", self.reports])
+
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("webviews/src/a.tsx:9", out.getvalue())
+
+    def test_changed_from_falls_back_to_full_scan_on_config_security_or_motion_css(self):
+        repo_dir = os.path.join(self.tmp, "repo")
+        os.makedirs(os.path.join(repo_dir, "webviews", "src"))
+        with open(os.path.join(repo_dir, "webviews", "src", "a.tsx"), "w") as handle:
+            handle.write("export const A = () => null;\n")
+        with open(os.path.join(repo_dir, "webviews", "package.json"), "w") as handle:
+            json.dump({"dependencies": {"react": "19.0.0"}}, handle)
+
+        with mock.patch.object(gate, "REPO", repo_dir):
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", "package.json")], ["webviews/package.json"]))
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", "vite.config.ts")], ["webviews/vite.config.ts"]))
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", "reactCompiler.mjs")], ["webviews/reactCompiler.mjs"]))
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", ".oxlintrc.json")], ["webviews/.oxlintrc.json"]))
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", "src/schema.sql")], ["webviews/src/schema.sql"]))
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", "src/a.tsx")], ["scripts/react-doctor/package.json", "webviews/src/a.tsx"]))
+            with mock.patch.dict(os.environ, {"CMUX_REACT_DOCTOR_FULL_SCAN": "1"}):
+                self.assertIsNone(gate.plan_project_scope("webviews", [("M", "src/a.tsx")], ["webviews/src/a.tsx"]))
+
+            # CSS is safe to skip when no motion library is installed, but falls back when framer-motion is present.
+            css_scope = gate.plan_project_scope("webviews", [("M", "src/a.css")], ["webviews/src/a.css"])
+            self.assertEqual(css_scope, {"lint_files": [], "scoped_files": set()})
+            with open(os.path.join(repo_dir, "webviews", "package.json"), "w") as handle:
+                json.dump({"dependencies": {"react": "19.0.0", "framer-motion": "11.0.0"}}, handle)
+            self.assertIsNone(gate.plan_project_scope("webviews", [("M", "src/a.css")], ["webviews/src/a.css"]))
+
+    def test_changed_from_skips_install_and_scan_for_css_and_deleted_files(self):
+        repo_dir = os.path.join(self.tmp, "repo")
+        tool_dir = os.path.join(repo_dir, "scripts", "react-doctor")
+        os.makedirs(os.path.join(repo_dir, "webviews"))
+        with open(os.path.join(repo_dir, "webviews", "package.json"), "w") as handle:
+            json.dump({"dependencies": {"react": "19.0.0"}}, handle)
+        with open(self.baseline, "w") as handle:
+            json.dump({"projects": {"webviews": {
+                "src/old.tsx::react-doctor/no-ref-current-in-render": 2,
+                "src/keep.tsx::react-doctor/no-ref-current-in-render": 5,
+            }}}, handle)
+
+        def fake_run(cmd, cwd=None, env=None, capture_output=False, text=False, timeout=None):
+            self.assertEqual(cmd[:2], ["git", "diff"])
+            return mock.Mock(returncode=0, stdout="D\0webviews/src/old.tsx\0M\0webviews/src/style.css\0", stderr="")
+
+        out = io.StringIO()
+        with mock.patch.object(gate, "REPO", repo_dir), \
+                mock.patch.object(gate, "TOOL_DIR", tool_dir), \
+                mock.patch.object(gate, "run_install", side_effect=AssertionError("must not install")), \
+                mock.patch.object(gate, "run_bounded", side_effect=fake_run), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = gate.main(["--strict", "--changed-from", "abc123", "--out-dir", self.reports])
+
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("2 baseline error(s) fixed", out.getvalue())
+
+    def test_load_report_rejects_skipped_lint_and_accepts_empty_scoped_diff(self):
+        skipped_path = os.path.join(self.reports, "skipped.json")
+        with open(skipped_path, "w") as handle:
+            json.dump({
+                "ok": True, "reactDetected": True, "diagnostics": [],
+                "projects": [{"skippedChecks": ["lint"], "skippedCheckReasons": {"lint": "60s budget exceeded"}}],
+            }, handle)
+        with self.assertRaises(RuntimeError):
+            gate.load_report(skipped_path)
+
+        empty_diff = os.path.join(self.reports, "empty_diff.json")
+        with open(empty_diff, "w") as handle:
+            json.dump({"ok": True, "mode": "diff", "projects": [], "diagnostics": []}, handle)
+        with self.assertRaises(RuntimeError):
+            gate.load_report(empty_diff, scoped=False)
+        self.assertTrue(gate.load_report(empty_diff, scoped=True)["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()

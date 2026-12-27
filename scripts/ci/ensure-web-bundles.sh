@@ -76,22 +76,46 @@ fi
 key="${CMUX_WEB_BUNDLES_KEY:-$(python3 scripts/cmux-next/web-bundle-key.py . --source)}$key_bun"
 entry="$CACHE/web-bundles/$key"
 if [ ! -d "$entry" ]; then
-  echo "building the web bundles for source key ${key:0:12}"
-  mkdir -p "$(dirname "$entry")"
-  # A private temp dir per build: two jobs on one host that miss the same key never
-  # write into one directory (cx-t3e5).
-  # Builds a killed job left behind (a day old: no live build takes that long).
-  find "$(dirname "$entry")" -maxdepth 1 -name '*.tmp.*' -type d -mtime +0 -exec rm -rf {} + 2>/dev/null || true
-  tmp="$(mktemp -d "$entry.tmp.XXXXXX")"
-  trap 'rm -rf "$tmp"' EXIT
-  if ! "$BUILD" --out-root "$tmp"; then
-    rm -rf "$tmp"
-    echo "error: the cmux-next web bundles did not build" >&2
-    exit 1
-  fi
-  # Publish with one rename, which fails when another job published the key first
-  # (mv would move the build inside that entry); either build serves.
-  python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$tmp" "$entry" 2>/dev/null || rm -rf "$tmp"
+  cache_parent="$(dirname "$entry")"
+  mkdir -p "$cache_parent"
+  # Coalesce concurrent cache misses for the same source key on one host via per-key flock so
+  # sibling Swift suite slots wait for the first build instead of running duplicate 45s Vite builds.
+  # Still builds into a private temp dir and publishes via atomic rename (cx-t3e5).
+  find "$cache_parent" -maxdepth 1 -name '*.tmp.*' -type d -mtime +0 -exec rm -rf {} + 2>/dev/null || true
+  python3 -I - "$BUILD" "$entry" "$key" <<'PY_LOCK'
+import fcntl
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+build_script, entry, key = sys.argv[1], sys.argv[2], sys.argv[3]
+parent = os.path.dirname(entry)
+lock_path = os.path.join(parent, f".lock-{key}")
+with open(lock_path, "a+") as lock_fh:
+    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+    if os.path.isdir(entry):
+        print(f"web bundles cached for source key {key[:12]} (coalesced)", flush=True)
+        sys.exit(0)
+    print(f"building the web bundles for source key {key[:12]}", flush=True)
+    tmp = tempfile.mkdtemp(prefix=f"{os.path.basename(entry)}.tmp.", dir=parent)
+    try:
+        rc = subprocess.call([build_script, "--out-root", tmp])
+        if rc != 0:
+            shutil.rmtree(tmp, ignore_errors=True)
+            print("error: the cmux-next web bundles did not build", file=sys.stderr, flush=True)
+            sys.exit(1)
+        # Publish with one rename, which fails when another job published the key first
+        # (mv would move the build inside that entry); either build serves.
+        try:
+            os.rename(tmp, entry)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+PY_LOCK
 else
   echo "web bundles cached for source key ${key:0:12}"
 fi

@@ -135,5 +135,34 @@ for phase_fn in run_suite run_package_tests; do
   fi
 done
 
+# Two concurrent jobs missing the same key coalesce via per-key flock so only one --out-root build runs.
+cat > "$WORK/build" <<'EOF3'
+#!/usr/bin/env bash
+echo "$*" >> "$CALLS"
+case "$1" in
+  --verify) [ -f "$STATE/installed" ] ;;
+  --out-root)
+    sleep 0.4
+    mkdir -p "$2/Packages"; echo coalesced > "$2/Packages/built" ;;
+  --from) [ -f "$2/Packages/built" ] && touch "$STATE/installed" ;;
+esac
+EOF3
+chmod +x "$WORK/build"
+rm -rf "$WORK/state" "$WORK/state2" "$WORK/cache"
+mkdir -p "$WORK/state" "$WORK/state2"; : > "$WORK/calls"
+CALLS="$WORK/calls" STATE="$WORK/state" PATH="$WORK/bin:$PATH" \
+  CMUX_WEB_BUNDLES_BUILD="$WORK/build" CMUX_WEB_BUNDLES_KEY=k_coal CMUX_CI_CACHE_DIR="$WORK/cache" \
+  bash scripts/ci/ensure-web-bundles.sh > "$WORK/out1" 2>&1 &
+p1=$!
+CALLS="$WORK/calls" STATE="$WORK/state2" PATH="$WORK/bin:$PATH" \
+  CMUX_WEB_BUNDLES_BUILD="$WORK/build" CMUX_WEB_BUNDLES_KEY=k_coal CMUX_CI_CACHE_DIR="$WORK/cache" \
+  bash scripts/ci/ensure-web-bundles.sh > "$WORK/out2" 2>&1 &
+p2=$!
+wait "$p1" || { cat "$WORK/out1"; fail "coalesced slot 1 must succeed"; }
+wait "$p2" || { cat "$WORK/out2"; fail "coalesced slot 2 must succeed"; }
+out_root_count="$(grep -c -- '^--out-root ' "$WORK/calls" || true)"
+[ "$out_root_count" = "1" ] || fail "concurrent misses must run --out-root once, ran $out_root_count times: $(cat "$WORK/calls")"
+[ -f "$WORK/state/installed" ] && [ -f "$WORK/state2/installed" ] || fail "both coalesced slots must install the cached build"
+
 if [ "$fails" -ne 0 ]; then exit 1; fi
 echo "ensure-web-bundles: ok"

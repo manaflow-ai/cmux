@@ -15,6 +15,7 @@ step's fallback when GitHub does not answer. This file is published inside the b
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import shutil
 import sys
@@ -25,13 +26,18 @@ SHA_FILE = ".cmux-infra-sha"
 
 
 def files(src: Path) -> list[str]:
-    out = []
-    for p in sorted(src.rglob("*")):
-        rel = p.relative_to(src)
-        if rel.parts[0] == ".git" or str(rel) == SHA_FILE or "__pycache__" in rel.parts:
-            continue
-        if p.is_file() or p.is_symlink():
-            out.append(str(rel))
+    out: list[str] = []
+    src_str = os.fspath(src)
+    for dirpath, dirnames, filenames in os.walk(src_str, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if d not in (".git", "__pycache__"))
+        rel_dir = os.path.relpath(dirpath, src_str)
+        prefix = "" if rel_dir == "." else rel_dir + os.sep
+        for name in sorted(filenames):
+            rel = prefix + name
+            if rel == SHA_FILE:
+                continue
+            out.append(rel)
+    out.sort()
     return out
 
 
@@ -49,17 +55,27 @@ def exclude(dest: Path, paths: list[str]) -> None:
         f.write_text("\n".join(have + new) + "\n")
 
 
+def _copy_one(src: Path, dest: Path, rel: str) -> None:
+    d, s = dest / rel, src / rel
+    if d.is_symlink() or d.exists():
+        d.unlink()
+    if s.is_symlink():
+        os.symlink(os.readlink(s), d)
+    else:
+        shutil.copy2(s, d)
+
+
 def overlay(src: Path, dest: Path) -> int:
     paths = files(src)
-    for rel in paths:
-        d, s = dest / rel, src / rel
-        d.parent.mkdir(parents=True, exist_ok=True)
-        if d.is_symlink() or d.exists():
-            d.unlink()
-        if s.is_symlink():
-            os.symlink(os.readlink(s), d)
-        else:
-            shutil.copy2(s, d)
+    for parent in sorted({(dest / rel).parent for rel in paths}):
+        parent.mkdir(parents=True, exist_ok=True)
+    if len(paths) >= 16:
+        workers = min(8, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda rel: _copy_one(src, dest, rel), paths))
+    else:
+        for rel in paths:
+            _copy_one(src, dest, rel)
     exclude(dest, paths)
     return len(paths)
 

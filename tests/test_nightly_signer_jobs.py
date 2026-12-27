@@ -163,16 +163,30 @@ class SignerVerifySigned(unittest.TestCase):
         done = self.run_step("finish")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         calls = self.calls()
-        self.assertEqual([c.split("|")[0] for c in calls],
-                         ["check-version-surfaces.sh", "check-bundled-cli-commands.sh", "verify-diff-sidecar-artifact.sh",
-                          "verify-signed-app-checks.sh", "test_bundled_ghostty_theme_picker_helper.sh", "daemon"])
+        by_tool = {c.split("|")[0]: c for c in calls}
+        self.assertEqual(set(by_tool),
+                         {"check-version-surfaces.sh", "check-bundled-cli-commands.sh", "verify-diff-sidecar-artifact.sh",
+                          "verify-signed-app-checks.sh", "test_bundled_ghostty_theme_picker_helper.sh", "daemon"})
+        self.assertEqual(len(calls), 6)
         copy = str(self.tmp / "runner" / "signer-verify-signed" / "snapshot" / "cmux NEXT.app")
-        self.assertTrue(calls[1].endswith(f"|{copy}"), calls[1])
-        self.assertIn(f"|{copy}|", calls[3])
-        self.assertTrue(calls[3].startswith("verify-signed-app-checks.sh|-|"))
-        self.assertIn(f"{copy}/Contents/Resources/bin/cmux-diff-sidecar --archs arm64 --require-signed", calls[2])
-        self.assertEqual(calls[5], f"daemon|--manifest remote-daemon-assets/cmuxd-remote-manifest-77.json "
-                                   f"--assets-dir remote-daemon-assets --app {copy}")
+        self.assertTrue(by_tool["check-bundled-cli-commands.sh"].endswith(f"|{copy}"), by_tool["check-bundled-cli-commands.sh"])
+        self.assertIn(f"|{copy}|", by_tool["verify-signed-app-checks.sh"])
+        self.assertTrue(by_tool["verify-signed-app-checks.sh"].startswith("verify-signed-app-checks.sh|-|"))
+        self.assertIn(f"{copy}/Contents/Resources/bin/cmux-diff-sidecar --archs arm64 --require-signed",
+                      by_tool["verify-diff-sidecar-artifact.sh"])
+        self.assertEqual(by_tool["daemon"], f"daemon|--manifest remote-daemon-assets/cmuxd-remote-manifest-77.json "
+                                            f"--assets-dir remote-daemon-assets --app {copy}")
+        # Output groups still replay in canonical deterministic order despite parallel execution.
+        expected_groups = [
+            "::group::Verify version surfaces",
+            "::group::Verify bundled CLI commands run from the bundle alone",
+            "::group::Verify signed diff sidecar protocol contract",
+            "::group::Verify signed app entitlements",
+            "::group::Run bundled Ghostty theme picker helper regression",
+            "::group::Verify signed app SSH daemon contract",
+        ]
+        positions = [done.stdout.index(g) for g in expected_groups]
+        self.assertEqual(positions, sorted(positions), done.stdout)
         # Nothing a check wrote reached the app the DMG is built from, and the copy is gone.
         self.assertEqual(sorted(p.name for p in self.app.iterdir()), ["Contents"])
         self.assertFalse((self.tmp / "runner" / "signer-verify-signed").exists())
@@ -181,7 +195,8 @@ class SignerVerifySigned(unittest.TestCase):
         self.assertEqual(self.run_step("start", str(self.app), BUNDLE_REMOTE_DAEMON_ASSETS="true",
                                        CHANNEL_RELEASE_TAG="nightly").returncode, 0)
         self.assertEqual(self.run_step("finish").returncode, 0)
-        self.assertTrue(self.calls()[-1].endswith(" --require-bundled-assets --verify-cli"), self.calls()[-1])
+        daemon_call = next(c for c in self.calls() if c.startswith("daemon|"))
+        self.assertTrue(daemon_call.endswith(" --require-bundled-assets --verify-cli"), daemon_call)
 
     def test_a_failed_check_fails_finish_after_the_rest_ran(self):
         self.assertEqual(self.run_step("start", str(self.app), FAIL="verify-diff-sidecar-artifact.sh").returncode, 0)

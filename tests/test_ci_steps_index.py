@@ -538,5 +538,175 @@ class SyscallAndByteLevelOptimizationTest(unittest.TestCase):
             self.assertEqual(got, ref.hexdigest())
 
 
+
+class PythonReadingChangesShardKeyTests(unittest.TestCase):
+    """Per-shard step keys for python-tests-reading-changes-1..N hash only each shard's selected
+    tests and their specific reads/imports/helpers, with zero false hits."""
+
+    def _make_repo(self, root: Path) -> tuple[ci_steps.Table, list[tuple[str, str, str]]]:
+        (root / "docs").mkdir(parents=True)
+        (root / "tests").mkdir(parents=True)
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "docs/alpha.md").write_text("alpha v1\n", encoding="utf-8")
+        (root / "docs/beta.md").write_text("beta v1\n", encoding="utf-8")
+        (root / "docs/unrelated.md").write_text("unrelated v1\n", encoding="utf-8")
+        (root / "tests/helper_alpha.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (root / "tests/guard_delta.py").write_text("def changed(): return []\n", encoding="utf-8")
+        (root / "tests/test_alpha.py").write_text(
+            "from pathlib import Path\n"
+            "import helper_alpha\n"
+            'DATA = (Path(__file__).resolve().parents[1] / "docs/alpha.md").read_text()\n',
+            encoding="utf-8",
+        )
+        (root / "tests/test_beta.py").write_text(
+            "from pathlib import Path\n"
+            'DATA = (Path(__file__).resolve().parents[1] / "docs/beta.md").read_text()\n',
+            encoding="utf-8",
+        )
+        (root / "tests/test_delta_guard.py").write_text(
+            "from pathlib import Path\n"
+            "import guard_delta\n"
+            'DATA = (Path(__file__).resolve().parents[1] / "docs/unrelated.md").read_text()\n',
+            encoding="utf-8",
+        )
+        (root / "tests/test-execution.toml").write_text(
+            '[[test]]\npath = "tests/test_alpha.py"\nlane = "linux-guard"\n'
+            '[[test]]\npath = "tests/test_beta.py"\nlane = "linux-guard"\n'
+            '[[test]]\npath = "tests/test_delta_guard.py"\nlane = "linux-guard"\n',
+            encoding="utf-8",
+        )
+        (root / "scripts/ci/python_tests_reading_changes.py").write_text("# runner v1\n", encoding="utf-8")
+        (root / "scripts/ci/new_red_only.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        files = [
+            ("docs/alpha.md", "100644", "a1"),
+            ("docs/beta.md", "100644", "b1"),
+            ("docs/unrelated.md", "100644", "u1"),
+            ("scripts/ci/new_red_only.sh", "100755", "nr1"),
+            ("scripts/ci/python_tests_reading_changes.py", "100755", "ptrc1"),
+            ("tests/guard_delta.py", "100644", "gd1"),
+            ("tests/helper_alpha.py", "100644", "ha1"),
+            ("tests/test-execution.toml", "100644", "reg1"),
+            ("tests/test_alpha.py", "100644", "ta1"),
+            ("tests/test_beta.py", "100644", "tb1"),
+            ("tests/test_delta_guard.py", "100644", "td1"),
+        ]
+        own = ("scripts/ci/new_red_only.sh", "scripts/ci/python_tests_reading_changes.py")
+        derived = ("docs/alpha.md", "docs/beta.md", "docs/unrelated.md")
+        s1 = ci_steps.Step(
+            name="python-tests-reading-changes-1",
+            job="linux",
+            run="bash scripts/ci/new_red_only.sh python-tests-reading-changes-1 -- python3 scripts/ci/python_tests_reading_changes.py --shard 1/2",
+            inputs=own + derived,
+            inputs_from="ci/test-reads.txt",
+        )
+        s2 = ci_steps.Step(
+            name="python-tests-reading-changes-2",
+            job="linux",
+            run="bash scripts/ci/new_red_only.sh python-tests-reading-changes-2 -- python3 scripts/ci/python_tests_reading_changes.py --shard 2/2",
+            inputs=own + derived,
+            inputs_from="ci/test-reads.txt",
+        )
+        table = ci_steps.Table(
+            jobs={"linux": "Linux"},
+            steps={s1.name: s1, s2.name: s2},
+            setup={},
+            raw_inputs={s1.name: own, s2.name: own},
+        )
+        return table, files
+
+    def _keys(self, root: Path, table: ci_steps.Table, files: list[tuple[str, str, str]],
+              paths: list[str], covered: list[str] | None = None,
+              env: dict[str, str] | None = None) -> dict[str, str]:
+        env_map = dict(env or {})
+        candidates = list(table.steps.values())
+        scopes = ci_steps._python_reading_changes_shard_scopes(
+            root, candidates, paths, covered or [], env_map, files
+        )
+        index = ci_steps.TrackedFilesIndex(files)
+        out: dict[str, str] = {}
+        for step in candidates:
+            sc = scopes.get(step.name)
+            k_idx = ci_steps.step_key(step, table, files, "tree0", paths, env_map, {},
+                                      covered=covered, shard_scope=sc, _index=index)
+            k_lin = ci_steps.step_key(step, table, files, "tree0", paths, env_map, {},
+                                      covered=covered, shard_scope=sc, _index=None)
+            self.assertEqual(k_idx, k_lin, f"index vs linear parity mismatch for {step.name}")
+            out[step.name] = k_idx
+        return out
+
+    def test_empty_and_active_shards_ignore_unrelated_reads_and_covered_but_invalidate_real_deps(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cmux-ptrc-key-") as td:
+            root = Path(td)
+            table, files = self._make_repo(root)
+
+            base_keys = self._keys(root, table, files, ["docs/alpha.md"])
+
+            files_beta_edit = [(p, m, "b2" if p == "docs/beta.md" else o) for p, m, o in files]
+            self.assertEqual(self._keys(root, table, files_beta_edit, ["docs/alpha.md"]), base_keys)
+
+            self.assertEqual(
+                self._keys(root, table, files, ["docs/alpha.md"], covered=["tests/test_beta.py"]),
+                base_keys,
+            )
+
+            files_alpha_edit = [(p, m, "a2" if p == "docs/alpha.md" else o) for p, m, o in files]
+            after_alpha = self._keys(root, table, files_alpha_edit, ["docs/alpha.md"])
+            self.assertNotEqual(after_alpha["python-tests-reading-changes-1"], base_keys["python-tests-reading-changes-1"])
+            self.assertEqual(after_alpha["python-tests-reading-changes-2"], base_keys["python-tests-reading-changes-2"])
+
+            files_helper_edit = [(p, m, "ha2" if p == "tests/helper_alpha.py" else o) for p, m, o in files]
+            after_helper = self._keys(root, table, files_helper_edit, ["docs/alpha.md"])
+            self.assertNotEqual(after_helper["python-tests-reading-changes-1"], base_keys["python-tests-reading-changes-1"])
+            self.assertEqual(after_helper["python-tests-reading-changes-2"], base_keys["python-tests-reading-changes-2"])
+
+            files_test_edit = [(p, m, "ta2" if p == "tests/test_alpha.py" else o) for p, m, o in files]
+            after_test = self._keys(root, table, files_test_edit, ["docs/alpha.md"])
+            self.assertNotEqual(after_test["python-tests-reading-changes-1"], base_keys["python-tests-reading-changes-1"])
+            self.assertEqual(after_test["python-tests-reading-changes-2"], base_keys["python-tests-reading-changes-2"])
+
+            files_runner_edit = [(p, m, "ptrc2" if p == "scripts/ci/python_tests_reading_changes.py" else o) for p, m, o in files]
+            after_runner = self._keys(root, table, files_runner_edit, ["docs/alpha.md"])
+            self.assertNotEqual(after_runner["python-tests-reading-changes-1"], base_keys["python-tests-reading-changes-1"])
+            self.assertNotEqual(after_runner["python-tests-reading-changes-2"], base_keys["python-tests-reading-changes-2"])
+
+            after_cov_alpha = self._keys(root, table, files, ["docs/alpha.md"], covered=["tests/test_alpha.py"])
+            self.assertNotEqual(after_cov_alpha["python-tests-reading-changes-1"], base_keys["python-tests-reading-changes-1"])
+
+    def test_guard_delta_selected_test_keys_on_changed_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cmux-ptrc-delta-") as td:
+            root = Path(td)
+            table, files = self._make_repo(root)
+            k1 = self._keys(root, table, files, ["docs/unrelated.md"])
+            k2 = self._keys(root, table, files, ["docs/unrelated.md", "README.md"])
+            self.assertNotEqual(k1["python-tests-reading-changes-1"], k2["python-tests-reading-changes-1"])
+            self.assertEqual(k1["python-tests-reading-changes-2"], k2["python-tests-reading-changes-2"])
+
+    def test_fail_closed_on_recheck_head_out_and_push_over_cap(self) -> None:
+        import python_tests_reading_changes as ptrc
+
+        with tempfile.TemporaryDirectory(prefix="cmux-ptrc-fc-") as td:
+            root = Path(td)
+            table, files = self._make_repo(root)
+            candidates = list(table.steps.values())
+            self.assertEqual(
+                ci_steps._python_reading_changes_shard_scopes(
+                    root, candidates, ["docs/alpha.md"], [], {ptrc.RECHECK_ENV: "/tmp/r"}, files
+                ),
+                {},
+            )
+            self.assertEqual(
+                ci_steps._python_reading_changes_shard_scopes(
+                    root, candidates, ["docs/alpha.md"], [], {ptrc.HEAD_OUT_ENV: "/tmp/h"}, files
+                ),
+                {},
+            )
+            with mock.patch.object(ptrc, "CAP", 0):
+                self.assertEqual(
+                    ci_steps._python_reading_changes_shard_scopes(
+                        root, candidates, ["docs/alpha.md"], [], {"GITHUB_EVENT_NAME": "push"}, files
+                    ),
+                    {},
+                )
+
 if __name__ == "__main__":
     unittest.main()

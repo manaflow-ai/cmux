@@ -29,8 +29,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
+import os
 import sys
 from pathlib import Path
+
+_TRY_TYPES: tuple[type, ...] = (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
 
 FALLBACK_ERRORS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 # Every module object has these, whatever its source defines.
@@ -157,7 +161,11 @@ class Module:
     @property
     def parents(self) -> dict[ast.AST, ast.AST]:
         if self._parents is None:
-            self._parents = {c: n for n in self.nodes for c in ast.iter_child_nodes(n)}
+            nodes = self.nodes
+            if not any(isinstance(n, _TRY_TYPES) for n in nodes):
+                self._parents = {}
+            else:
+                self._parents = {c: n for n in nodes for c in ast.iter_child_nodes(n)}
         return self._parents
 
     @property
@@ -297,6 +305,10 @@ def check(root: Path, entries: list[Path] | None = None) -> list[str]:
                                if e.resolve().is_relative_to(root.resolve()) else str(e)) for e in entries], known)
     else:
         mods = list(known.values())
+    if len(mods) > 4:
+        workers = min(8, os.cpu_count() or 4)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda m: (m.tree, m.nodes, m.names), mods))
     stored = stored_attributes(mods)
     out = []
     for m in mods:
