@@ -29,6 +29,35 @@ fn a_repository_among_files_is_found_as_this_disk_reads_it() {
     assert_eq!(ask("odd").is_err(), top.join("odd/refs").exists());
 }
 
+/// On a Mac's own disk `ref\u{17f}` is `refs`, so git opens a repository that no list of names
+/// shows. The test fails on another disk, where it would show nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_repository_that_only_apfs_reads_as_one_is_found() {
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().canonicalize().unwrap();
+    let path = std::ffi::CString::new(top.to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: `path` ends with a zero byte and `disk` is a whole statfs that the call fills.
+    let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::statfs(path.as_ptr(), &mut disk) }, 0);
+    // SAFETY: the kernel ends the name with a zero byte.
+    let kind = unsafe { std::ffi::CStr::from_ptr(disk.f_fstypename.as_ptr()) };
+    assert_eq!(kind.to_str().unwrap(), "apfs");
+
+    write(&top.join("odd/HEAD"), "ref: refs/heads/main\n");
+    write(&top.join("odd/object\u{17f}/k"), "x");
+    write(&top.join("odd/ref\u{17f}/k"), "x");
+    assert!(top.join("odd/refs/k").exists(), "this disk keeps the two names apart");
+    let odd = top.join("odd").to_string_lossy().into_owned();
+    let git = StdCommand::new("git")
+        .args(["-c", "safe.bareRepository=all", "-C", &odd, "rev-parse", "--absolute-git-dir"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&git.stdout).trim(), odd, "git opens it as a repository");
+    let why = format!("{:#}", no_repository("", &top.to_string_lossy()).unwrap_err());
+    assert!(why.ends_with("/odd"), "{why}");
+}
+
 #[test]
 fn a_folder_that_cannot_be_read_is_refused() {
     use std::os::unix::fs::PermissionsExt as _;
