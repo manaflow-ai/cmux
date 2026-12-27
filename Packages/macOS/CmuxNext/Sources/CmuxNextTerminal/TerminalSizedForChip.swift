@@ -161,14 +161,24 @@ final class TerminalSizedForChip: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
         hover.state.pressed = true
         applyHoverInk()
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard hover.state.pressed else { return }
         hover.state.pressed = false
         applyHoverInk()
         if bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, hover.state.pressed {
+            hover.state.pressed = false
+            applyHoverInk()
+        }
     }
 
     override func accessibilityPerformPress() -> Bool {
