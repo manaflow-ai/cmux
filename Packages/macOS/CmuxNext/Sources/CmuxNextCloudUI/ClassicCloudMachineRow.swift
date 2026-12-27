@@ -23,6 +23,7 @@ final class ClassicCloudMachineRow: NSView {
             var isOpen = false
             /// Whether the window shows it: its tabs can be pulled into its panes.
             var isCurrent = false
+            var currentTab: String?
         }
         let id, name: String
         var state: ClassicCloudMachineSession.State
@@ -197,7 +198,7 @@ final class ClassicCloudMachineRow: NSView {
             guard workspace.isOpen else { continue }
             items += workspace.tabs.map {
                 .init(id: "tab:" + $0.id, title: $0.name, icon: $0.isBrowser ? "globe" : "terminal", indent: indent + ClassicCloudRowList.levelStep,
-                      identifier: "cmux.classicCloud.tabRow.\($0.id)", buttons: [.init(id: close, label: ClassicCloudStrings.closeTab, symbol: "xmark")],
+                      identifier: "cmux.classicCloud.tabRow.\($0.id)", isCurrent: workspace.currentTab == $0.id, buttons: [.init(id: close, label: ClassicCloudStrings.closeTab, symbol: "xmark")],
                       isDraggable: workspace.isCurrent && !$0.isWindowOwn)
             }
         }

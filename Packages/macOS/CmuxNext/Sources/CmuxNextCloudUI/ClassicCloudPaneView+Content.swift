@@ -47,7 +47,8 @@ extension ClassicCloudPaneView {
         case .loaded: .loaded
         case .failed(let error): .failed(host.errorText(error))
         }
-        let shown = inventory.sessions.map(\.machineID), limits = inventory.limits ?? .init(), order = inventory.order
+        let shown = inventory.sessions.map(\.machineID), order = inventory.order
+        let limits = (inventory.limits ?? .init()).withMachineCount(inventory.sessions.count)
         let current = host.currentWorkspace(), team = host.team(), usage = inventory.usageLines
         let machines = inventory.sessions.map { session in
             var machine = machine(session, tabs: tabs, host: host, current: current)
@@ -72,7 +73,7 @@ extension ClassicCloudPaneView {
         let state = session.state, workspaces = state == .connected ? ClassicCloudController.workspaces(of: session) : []
         var machine = ClassicCloudMachineRow.Machine(id: session.machineID, name: session.name, state: state, workspaces: workspaces.map { workspace in
             .init(id: workspace.id, name: host.workspaceName(workspace), tabs: workspace.screens.flatMap(\.panes).flatMap { Self.tabs($0.tabs, name: host.tabName, windowTabs: host.windowTabs($0)) }, isOpen: tabs.workspaces.contains(workspace.id),
-                  isCurrent: workspace.id == current)
+                  isCurrent: workspace.id == current, currentTab: workspace.id == current ? host.currentTab() : nil)
         })
         machine.details = session.details
         guard state == .connected else { return machine }
@@ -81,7 +82,7 @@ extension ClassicCloudPaneView {
         // The machine's own desktop is there to open before its helper has answered.
         let displays = session.details.isDesktop ? Set(inspection.displays + [1]).sorted() : inspection.displays
         machine.tabs = .init(open: tab, ports: inspection.ports, portsPhase: inspection.portsPhase, terminals: machine.workspaces.flatMap { workspace in
-            workspace.tabs.filter { !$0.isBrowser }.map { .init(id: $0.id, name: $0.name, workspace: workspace.name, isDraggable: workspace.isCurrent) }
+            workspace.tabs.filter { !$0.isBrowser }.map { .init(id: $0.id, name: $0.name, workspace: workspace.name, isDraggable: workspace.isCurrent, isCurrent: workspace.currentTab == $0.id) }
         }, displays: displays, displaysPhase: inspection.displaysPhase, canStartDisplay: session.details.isDesktop, isStartingDisplay: inspection.isStartingDisplay,
         gauges: tab == .resources ? machine.gauges : [], gaugesPhase: inspection.statsPhase)
         return machine

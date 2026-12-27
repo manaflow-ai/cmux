@@ -85,6 +85,7 @@ extension ClassicCloudController {
             registry.perform(action, invocation: ClassicCloudController.invocation(of: action, on: target, name: name, machine: machine))
         }
         host.shortcut = { registry.effectiveShortcut(for: $0)?.displayString }
+        host.currentTab = { stage()?.focusedPane?.stripModel.selectedID?.rawValue }
         host.currentWorkspace = { shown()?.stageWorkspaceID ?? shown()?.workspaceID }
         host.openPage = { [weak services, openURL = host.openURL] url, place in
             guard let pane = stage()?.focusedPane else { return openURL(url) }

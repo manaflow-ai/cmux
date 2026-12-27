@@ -27,6 +27,30 @@ import Testing
     private let machine = ClassicCloudMachineRow.Machine(id: "a", name: "build box", state: .connected, workspaces: [
         .init(id: "w1", name: "main", tabs: [.init(id: "t1", name: "zsh")], isOpen: true, isCurrent: true)])
 
+    @Test func selectionFollowsIDsAcrossReusedRowsWithIdenticalNames() throws {
+        let pane = pane()
+        var box = machine
+        box.workspaces[0].tabs.append(.init(id: "t2", name: "zsh"))
+        box.workspaces[0].currentTab = "t2"
+        box.workspaces.append(.init(id: "w2", name: "main"))
+        pane.render(.init(machines: [box]))
+        func selected(_ id: String) throws -> Bool {
+            let button = try #require(try view(id, in: pane) as? ClassicCloudPressButton)
+            return button.isSelected
+        }
+        #expect(try selected("workspace.w1"))
+        #expect(try !selected("workspace.w2"))
+        #expect(try !selected("tabRow.t1"))
+        #expect(try selected("tabRow.t2"))
+        box.workspaces[0].isCurrent = false
+        box.workspaces[0].currentTab = nil
+        box.workspaces[1].isCurrent = true
+        pane.render(.init(machines: [box]))
+        #expect(try !selected("workspace.w1"))
+        #expect(try selected("workspace.w2"))
+        #expect(try !selected("tabRow.t2"))
+    }
+
     @Test func theSectionFoldsItsMachines() throws {
         let pane = pane()
         pane.render(.init(machines: [machine], count: "1/10"))

@@ -32,7 +32,8 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
 
     init(form: ClassicCloudMachineForm, actions: Actions) {
         (self.form, self.actions) = (form, actions)
-        super.init(title: ClassicCloudStrings.newMachine, identifier: ClassicCloudController.newMachineDialog)
+        super.init(title: ClassicCloudStrings.newMachine, identifier: ClassicCloudController.newMachineDialog, cardWidth: 440)
+        stack.spacing = 12 * Typography.userScale
         nameField.stringValue = form.name
         nameField.delegate = self
         agentsBox.identifier = NSUserInterfaceItemIdentifier("cmux.classicCloud.new.agents")
@@ -43,10 +44,14 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
             networkPopup.lastItem?.toolTip = ClassicCloudStrings.networkModeDetail(mode)
         }
         addRow(ClassicCloudStrings.name, [Self.box(nameField)], fills: true)
-        addRow(ClassicCloudStrings.base, [basePopup])
-        addRow(ClassicCloudStrings.memory, [sizePopup])
-        addRow(ClassicCloudStrings.network, [networkPopup, info(ClassicCloudStrings.isolation, ClassicCloudStrings.isolationHelp, page: "https://cmux.com/docs/cloud-security", open: actions.openPage), editButton])
-        addRow(ClassicCloudStrings.agents, [agentsBox, info(ClassicCloudStrings.agentUpdates, ClassicCloudStrings.agentUpdatesHelp, page: "https://cmux.com/docs/cloud/machines#agent-updates", open: actions.openPage)])
+        for popup in [basePopup, sizePopup, networkPopup] {
+            popup.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            popup.heightAnchor.constraint(equalToConstant: 24 * Typography.userScale).isActive = true
+        }
+        addRow(ClassicCloudStrings.base, [basePopup], fills: true)
+        addRow(ClassicCloudStrings.memory, [sizePopup], fills: true)
+        addRow(ClassicCloudStrings.network, [networkPopup, editButton], fills: true, help: info(ClassicCloudStrings.isolation, ClassicCloudStrings.isolationHelp, page: "https://cmux.com/docs/cloud-security", open: actions.openPage))
+        addRow(ClassicCloudStrings.agents, [agentsBox], help: info(ClassicCloudStrings.agentUpdates, ClassicCloudStrings.agentUpdatesHelp, page: "https://cmux.com/docs/cloud/machines#agent-updates", open: actions.openPage))
         // Two lines of room always, so a warning moves nothing.
         noteLabel.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 2).isActive = true
         add(noteLabel)
@@ -92,7 +97,7 @@ final class ClassicCloudMachineSheet: ClassicCloudCard, NSTextFieldDelegate {
         let note = form.note
         noteLabel.stringValue = note?.text ?? ""
         noteLabel.ink = note?.warns == true ? .danger : .secondary
-        meterLabel.stringValue = form.limits.machinesText ?? ""
+        meterLabel.stringValue = form.limits.machineMeterText ?? ""
         upgradeButton.isHidden = form.upgradePlan == nil
         acceptButton?.isEnabled = form.canCreate
     }

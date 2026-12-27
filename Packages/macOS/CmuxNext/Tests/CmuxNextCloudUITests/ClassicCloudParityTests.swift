@@ -22,6 +22,12 @@ import Testing
         #expect(listing.limits?.poolFits(vcpus: 17, memoryMb: 0) == false)
     }
 
+    @Test func machineQuotaFallsBackToListedCountWithoutInventingAnAllowance() throws {
+        let limits = try self.limits(#"{"planId":"pro"}"#)
+        #expect(limits.withMachineCount(0).countText == "0")
+        #expect(limits.withMachineCount(1).machineMeterText == "1 machine in use")
+    }
+
     /// Classic's rule for a server that does not name a verb, and for a fork made from a snapshot.
     @Test func aVerbNobodyNamedIsOfferedExceptRestart() {
         let old = ClassicCloudMachineDetails()

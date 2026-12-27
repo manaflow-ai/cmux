@@ -63,6 +63,15 @@ public nonisolated struct ClassicCloudLimits: Decodable, Equatable, Sendable {
 
     public init() {}
 
+    /// Supplies the observed list count when the endpoint omits its usage
+    /// field. A server-provided count always wins because it may include a
+    /// machine that is still provisioning or one hidden during a refresh.
+    func withMachineCount(_ count: Int) -> Self {
+        var copy = self
+        if copy.savedVmCount == nil { copy.savedVmCount = count }
+        return copy
+    }
+
     /// The disk (GB) that comes with a memory size; nil for a size Classic does not sell.
     static func diskGB(memoryMb: Int) -> Int? {
         [4096: 16, 8192: 32, 16384: 64, 24576: 96, 32768: 128, 65536: 128][memoryMb]
@@ -90,6 +99,13 @@ public nonisolated struct ClassicCloudLimits: Decodable, Equatable, Sendable {
         guard let count = savedVmCount else { return nil }
         guard let limit = savedVmLimit else { return ClassicCloudStrings.machinesInUse(count) }
         return ClassicCloudStrings.machinesInUse(count, of: limit)
+    }
+
+    /// Compact quota text for the New Machine sheet. A bounded plan gets the
+    /// requested `used/limit` form, while an unlimited plan keeps the readable
+    /// usage sentence.
+    var machineMeterText: String? {
+        savedVmLimit == nil ? machinesText : countText
     }
 
     /// "4 of 20 vCPUs · 8 of 40 GB RAM in use"; nil for a plan without a shared pool.

@@ -137,6 +137,8 @@ final class ClassicCloudRowList: NSStackView {
             titleLeading.constant = item.indent + (item.icon.isEmpty ? 0 : ClassicCloudRowList.slot + ClassicCloudRowList.iconGap)
             let name = item.detail.isEmpty ? item.title : "\(item.title), \(item.detail)"
             button.isEnabled = item.isPressable
+            button.isSelected = item.isCurrent
+            button.setAccessibilitySelected(item.isCurrent)
             wraps = !item.isPressable && item.detail.isEmpty
             title.usesSingleLineMode = !wraps
             title.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
@@ -151,6 +153,7 @@ final class ClassicCloudRowList: NSStackView {
         }
 
         func applyColors(_ item: Item) {
+            button.paint()
             title.font = item.isCurrent ? Typography.bodyEmphasized : Typography.body
             for case let view as ClassicCloudPressButton in hoverButtons.arrangedSubviews { view.contentTintColor = Palette.textSecondary }
             title.textColor = item.isQuiet ? Palette.textTertiary : Palette.textPrimary

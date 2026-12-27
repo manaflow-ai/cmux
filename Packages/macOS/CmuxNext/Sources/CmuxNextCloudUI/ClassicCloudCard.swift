@@ -12,11 +12,13 @@ class ClassicCloudCard: NSView {
 
     let stack = NSStackView()
     /// The rows' labels, which share one column as wide as the longest of them.
-    private var names: [ThemedLabel] = []
+    private var names: [NSView] = []
+    private let cardWidth: CGFloat
     private(set) var acceptButton: CmuxDialogButtonView?
     private var end: ((Bool) -> Void)?
 
-    init(title: String, identifier: String) {
+    init(title: String, identifier: String, cardWidth: CGFloat = ClassicCloudCard.width) {
+        self.cardWidth = cardWidth
         super.init(frame: .zero)
         let padding = Metrics.space5
         stack.orientation = .vertical
@@ -24,8 +26,8 @@ class ClassicCloudCard: NSView {
         stack.spacing = Metrics.space4
         stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
-        stack.addArrangedSubview(Self.label(title, font: Typography.title))
+        stack.widthAnchor.constraint(equalToConstant: cardWidth).isActive = true
+        stack.addArrangedSubview(Self.label(title, font: Typography.system(size: 15 * Typography.userScale, weight: .semibold)))
         self.identifier = NSUserInterfaceItemIdentifier(identifier)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -77,12 +79,15 @@ class ClassicCloudCard: NSView {
         return box
     }
 
-    /// A row: its label, right-aligned in the labels' column, then its controls. `fills`: the first control takes the rest.
-    func addRow(_ label: String, _ controls: [NSView], fills: Bool = false) {
+    /// A row: its label and optional help in a shared column, then its controls. `fills`: the first control takes the rest.
+    func addRow(_ label: String, _ controls: [NSView], fills: Bool = false, help: NSView? = nil) {
         let name = Self.label(label, ink: .secondary)
         name.alignment = .right
-        names.append(name)
-        let row = NSStackView(views: [name] + controls + (fills ? [] : [NSView()]))
+        let caption = NSStackView(views: (help.map { [$0] } ?? []) + [name])
+        caption.alignment = .centerY
+        caption.spacing = Metrics.space1
+        names.append(caption)
+        let row = NSStackView(views: [caption] + controls + (fills ? [] : [NSView()]))
         row.spacing = Metrics.space3
         row.alignment = .centerY
         add(row)
@@ -92,7 +97,7 @@ class ClassicCloudCard: NSView {
     func add(_ view: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(view)
-        view.widthAnchor.constraint(equalToConstant: Self.inner).isActive = true
+        view.widthAnchor.constraint(equalToConstant: cardWidth - stack.edgeInsets.left - stack.edgeInsets.right).isActive = true
     }
 
     /// The last row, and the glass around it all: `leading`, then Cancel and the button that accepts.
@@ -109,7 +114,7 @@ class ClassicCloudCard: NSView {
         row.alignment = .centerY
         add(row)
 
-        let widest = names.map { ceil($0.intrinsicContentSize.width) }.max() ?? 0
+        let widest = names.map { ceil($0.fittingSize.width) }.max() ?? 0
         let column = min(max(widest, Self.labelWidth.lowerBound), Self.labelWidth.upperBound)
         for name in names { name.widthAnchor.constraint(equalToConstant: column).isActive = true }
 

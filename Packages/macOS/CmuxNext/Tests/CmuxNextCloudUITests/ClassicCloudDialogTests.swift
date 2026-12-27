@@ -58,6 +58,23 @@ import Testing
         #expect(card.form.status == (closed ? .none : .linkCopied))
     }
 
+    @Test func newMachineFieldsShareBothEdges() throws {
+        let sheet = ClassicCloudMachineSheet(form: .init(limits: nil, machines: []), actions: .init(
+            load: { (nil, [], nil) }, editNetwork: { _, _ in nil }, openPage: { _ in }, upgrade: {}))
+        sheet.layoutSubtreeIfNeeded()
+        let controls = views(in: sheet)
+        let field = try #require(controls.first { $0 is ThemedFieldBox })
+        let bounds = field.convert(field.bounds, to: sheet)
+        let menus = controls.compactMap { $0 as? ThemedPopUpButton }
+        #expect(menus.count == 3)
+        for menu in menus {
+            let rect = menu.convert(menu.bounds, to: sheet)
+            #expect(abs(rect.minX - bounds.minX) <= 1)
+            #expect(abs(rect.maxX - bounds.maxX) <= 1)
+            #expect(abs(rect.height - bounds.height) <= 1)
+        }
+    }
+
     @Test func theNetworkCardsLabelsAreWhole() throws {
         let card = ClassicCloudNetworkCard(title: "Network", policy: .init(), catalog: .init(presets: [], requiredDomains: nil, agentUpdateDomains: nil), openPage: { _ in })
         card.layoutSubtreeIfNeeded()

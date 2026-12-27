@@ -51,6 +51,7 @@ public struct ClassicCloudController {
         public var shortcut: (ActionID) -> String? = { _ in nil }
         /// The workspace the window shows.
         public var currentWorkspace: () -> String? = { nil }
+        public var currentTab: () -> String? = { nil }
         /// The window's own browser tabs in a machine's pane, whose daemon keeps none.
         public var windowTabs: (PaneModel) -> [WindowTab] = { _ in [] }
         /// Makes the first terminal of a machine's workspace that holds none.
@@ -147,13 +148,16 @@ public struct ClassicCloudController {
         guard let window = host.window() else { return nil }
         let sources = { inventory.sessions.filter(\.details.canFork).map { ClassicCloudCreateRequest.Source(id: $0.machineID, name: $0.name) } }
         let keepsUpdated = UserDefaults.standard.object(forKey: Self.keepsAgentsUpdatedKey) as? Bool ?? true
-        let form = ClassicCloudMachineForm(name: name, memoryMb: memoryMb, keepsAgentsUpdated: keepsUpdated, limits: inventory.limits, machines: sources())
+        let initialSources = sources()
+        let initialLimits = (inventory.limits ?? .init()).withMachineCount(inventory.sessions.count)
+        let form = ClassicCloudMachineForm(name: name, memoryMb: memoryMb, keepsAgentsUpdated: keepsUpdated, limits: initialLimits, machines: initialSources)
         let sheet = ClassicCloudMachineSheet(form: form, actions: .init(
             load: {
                 let vms = inventory.vms
                 async let catalog = try? await vms?.networkCatalog()
                 await inventory.reload()?.value
-                return (inventory.limits, sources(), await catalog)
+                let machines = sources()
+                return ((inventory.limits ?? .init()).withMachineCount(inventory.sessions.count), machines, await catalog)
             },
             editNetwork: { policy, catalog in
                 let card = ClassicCloudNetworkCard(title: ClassicCloudStrings.network, policy: policy, catalog: catalog, openPage: host.openURL)

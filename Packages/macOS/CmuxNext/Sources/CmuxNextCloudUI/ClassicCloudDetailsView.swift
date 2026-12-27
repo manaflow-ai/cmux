@@ -10,6 +10,7 @@ final class ClassicCloudDetailsView: NSStackView {
         nonisolated struct Terminal: Identifiable, Equatable, Sendable {
             let id, name, workspace: String
             var isDraggable = false
+            var isCurrent = false
         }
         nonisolated struct Gauge: Equatable, Sendable { let title, value: String }
 
@@ -94,7 +95,7 @@ final class ClassicCloudDetailsView: NSStackView {
         case .terminals:
             let rows: [ClassicCloudRowList.Item] = content.terminals.map {
                 .init(id: $0.id, title: $0.name, detail: $0.workspace, icon: "terminal", indent: indent, identifier: "cmux.classicCloud.terminal.\($0.id)",
-                      buttons: [.init(id: close, label: ClassicCloudStrings.closeTab, symbol: "xmark")], isDraggable: $0.isDraggable)
+                      isCurrent: $0.isCurrent, buttons: [.init(id: close, label: ClassicCloudStrings.closeTab, symbol: "xmark")], isDraggable: $0.isDraggable)
             }
             return [create(newTerminal, ClassicCloudStrings.newTerminal)] + (rows.isEmpty ? [line(ClassicCloudStrings.noTerminals)] : rows)
         case .displays:
