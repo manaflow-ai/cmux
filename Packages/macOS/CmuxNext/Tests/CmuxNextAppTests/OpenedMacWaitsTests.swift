@@ -54,9 +54,13 @@ struct OpenedMacWaitsTests {
         let file = directory.appending(path: "index.html")
         try Data("<html><body></body></html>".utf8).write(to: file)
         tabs.views[key] = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), allowsTabConversion: true), source: .bundled(file)))
+        // This world has no window: the chat's own gate, for a tab that is on screen.
+        _ = try world.fill(OpenedMacShowTests.chat())
+        let gate = try #require(AgentTabContent.showGate(for: key, of: key.machine, in: world.services)), store = world.machine.store
+        tabs.showGates[key] = AgentSessionShowOnly(tab: { .init(key.key, in: store) }, isShown: { true }, report: { gate.report($0) })
         _ = try await world.showChat()
         let page = try #require(tabs.notices[key] as? MachineWaitsView)
-        #expect(tabs.views[key] == nil)
+        #expect(tabs.views[key] != nil && tabs.view(for: key.key, machine: key.machine) == nil, "the page stays, under the button")
         #expect(page.text.contains(JoinedMachine.chatAsleep) && page.buttonTitle == JoinedMachine.showChat)
         #expect(world.wire.count("agent-session-attach") == 0)
 

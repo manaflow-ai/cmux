@@ -86,7 +86,7 @@ struct OpenedMacShowTests {
         func connect(_ route: AgentPaneRemoteRoute, session: String) async throws -> String {
             let page = route.makeWire()
             let answers = Mutex<[String]>([])
-            try await page.open(onFrame: { frame in answers.withLock { $0.append(frame) } }, onClose: { _, _ in })
+            try await page.open(onFrame: { frame in answers.withLock { $0.append(frame) } }, onClose: { _, _ in answers.withLock { $0.append(#"{"id":1,"error":"closed"}"#) } })
             page.send(#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/attach","params":{"sessionId":"\#(session)"}}"#) { _ in }
             let answer = { answers.withLock { $0.first { $0.contains(#""id":1"#) } } }
             try await Self.until { answer() != nil }
