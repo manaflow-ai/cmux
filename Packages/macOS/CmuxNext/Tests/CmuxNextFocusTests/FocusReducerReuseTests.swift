@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 nonisolated struct FocusReducerReuseTests {
-    private struct Payload: Codable, Equatable, Sendable {
+    private nonisolated struct Payload: Codable, Equatable, Sendable {
         var index: Int
         var label: String
     }
