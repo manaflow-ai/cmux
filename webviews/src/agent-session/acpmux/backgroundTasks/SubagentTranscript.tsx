@@ -421,7 +421,7 @@ function RunLine({
   onToggle(): void;
 }) {
   const t = useT();
-  const fold = useFold(open, entranceAllowed);
+  const { present: foldPresent, ref: foldRef } = useFold(open, entranceAllowed);
   return (
     <div className="acpmux-bg__run" data-run-id={run.id} data-row-id={open ? undefined : run.id}>
       <Button
@@ -447,8 +447,8 @@ function RunLine({
         </span>
         <Icon name={open ? "disclosure.expanded" : "disclosure.collapsed"} size={12} row />
       </Button>
-      {fold.present && (
-        <div ref={fold.ref} className="acpmux-bg__run-steps" inert={!open || undefined}>
+      {foldPresent && (
+        <div ref={foldRef} className="acpmux-bg__run-steps" inert={!open || undefined}>
           {run.rows.map((row) => (
             <TranscriptRow key={row.id} row={row} version={row.version} />
           ))}

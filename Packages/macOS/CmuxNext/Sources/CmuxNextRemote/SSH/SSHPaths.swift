@@ -50,14 +50,18 @@ public struct SSHPaths: Sendable {
     }
 
     private static func isCommitPrefix(_ text: Substring) -> Bool {
-        text.count == 12 && text.allSatisfy(\.isHexDigit)
+        RemoteUTF8Scanner.shared.isHexCommitPrefix(text)
     }
 
     /// The link's local v12 socket, short enough for `sun_path`.
     public func linkSocket(machineID: String) -> String {
         // Hashed by its name from before the move to `cmux-next`, so a link an older launch started keeps its socket.
-        let hash = HexEncoding.lowercase(SHA256.hash(data: Data((NextSupport.pathIdentity(root.path) + machineID).utf8)).prefix(6))
-        return (NSTemporaryDirectory() as NSString).appendingPathComponent("cmux-ssh-\(hash).sock")
+        let fmt = RemoteFormattingScanner.shared
+        var hasher = SHA256()
+        fmt.hashUTF8(NextSupport.pathIdentity(root.path), into: &hasher)
+        fmt.hashUTF8(machineID, into: &hasher)
+        let hash = HexEncoding.lowercase(hasher.finalize().prefix(6))
+        return fmt.appendPathComponent(NSTemporaryDirectory(), "cmux-ssh-\(hash).sock")
     }
 
     public func prepare() throws {

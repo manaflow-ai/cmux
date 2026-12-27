@@ -64,7 +64,7 @@ public struct ServerReach: Hashable, Sendable {
     public init(hostID: String, installID: String, name: String, route: Route) throws(Invalid) {
         guard Self.isID(hostID, prefix: "host_") else { throw Invalid(field: "host") }
         guard Self.isID(installID, prefix: "inst_") else { throw Invalid(field: "install") }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = RemoteUTF8Scanner.shared.trimASCIIWhitespacesAndNewlines(name)
         guard !trimmed.isEmpty, trimmed.count <= 80 else { throw Invalid(field: "name") }
         if case .unix(let path) = route, !Self.isLocalSocket(path) { throw Invalid(field: "socket") }
         if case .overlay(let path) = route, !Self.isLocalSocket(path) { throw Invalid(field: "link_socket") }
@@ -80,7 +80,7 @@ public struct ServerReach: Hashable, Sendable {
     /// the Chief home id (8 lowercase hex, optchat-chief `paths::home_id`).
     /// - Throws: ``Invalid`` when `homeID`, `socket` or `name` is not valid.
     public static func localChief(homeID: String, socket: String, name: String) throws(Invalid) -> ServerReach {
-        guard homeID.count == 8, homeID.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) })
+        guard RemoteUTF8Scanner.shared.isLocalChiefHomeID(homeID)
         else { throw Invalid(field: "home") }
         return try ServerReach(hostID: localChiefPrefix.host + homeID, installID: localChiefPrefix.install + homeID,
                                name: name, route: .unix(socket))
@@ -96,7 +96,9 @@ public struct ServerReach: Hashable, Sendable {
     /// the same machine keeps one row across reads and launches.
     /// - Throws: ``Invalid`` when `socket` or `name` is not valid.
     public static func signedInMachine(daemonID: String, socket: String, name: String) throws(Invalid) -> ServerReach {
-        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(daemonID.utf8)).prefix(12))
+        var hasher = SHA256()
+        RemoteFormattingScanner.shared.hashUTF8(daemonID, into: &hasher)
+        let digest = HexEncoding.lowercase(hasher.finalize().prefix(12))
         return try ServerReach(hostID: signedInPrefix.host + digest, installID: signedInPrefix.install + digest,
                                name: name, route: .unix(socket))
     }
@@ -135,18 +137,8 @@ public struct ServerReach: Hashable, Sendable {
     /// `name` as a lowercase host name: letters, digits, dots and dashes;
     /// spaces and underscores become dashes, anything else is dropped.
     public static func dnsLabel(_ name: String) -> String? {
-        var out = ""
-        for scalar in name.lowercased().unicodeScalars where scalar.isASCII {
-            if CharacterSet.alphanumerics.contains(scalar) || scalar == "." || scalar == "-" {
-                out.unicodeScalars.append(scalar)
-            } else if scalar == " " || scalar == "_" {
-                if !out.hasSuffix("-") { out.append("-") }
-            }
-        }
-        let label = out.trimmingCharacters(in: Self.labelTrimSet)
-        return label.isEmpty ? nil : label
+        RemoteFormattingScanner.shared.dnsLabel(name)
     }
-    private static let labelTrimSet = CharacterSet(charactersIn: "-.")
 
     /// The registry `transport` object: the paired host and the route.
     public var transportFields: [String: String] {
@@ -173,9 +165,7 @@ public struct ServerReach: Hashable, Sendable {
         let route: Route
         switch fields["route"] {
         case "ssh":
-            var ssh = fields
-            ssh["kind"] = SSHHost.transportKind
-            guard let parsed = SSHHost(transportFields: ssh) else { return nil }
+            guard let parsed = SSHHost(transportFieldsWithoutKindCheck: fields) else { return nil }
             route = .ssh(parsed)
         case "unix":
             guard let socket = fields["socket"] else { return nil }
@@ -191,14 +181,11 @@ public struct ServerReach: Hashable, Sendable {
     }
 
     static func isID(_ text: String, prefix: String) -> Bool {
-        guard text.hasPrefix(prefix) else { return false }
-        let rest = text.dropFirst(prefix.count)
-        return (8...64).contains(rest.count) && rest.unicodeScalars.allSatisfy { $0.isASCII && CharacterSet.alphanumerics.contains($0) }
+        RemoteUTF8Scanner.shared.isServerID(text, prefix: prefix)
     }
 
     /// An absolute path with plain path characters (no `..` component).
     static func isLocalSocket(_ path: String) -> Bool {
-        path.hasPrefix("/") && path.count <= 1024 && !path.split(separator: "/").contains("..")
-            && path.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "/._~+- ".unicodeScalars.contains($0)) }
+        RemoteUTF8Scanner.shared.isLocalSocketPath(path)
     }
 }
