@@ -64,4 +64,39 @@ import Testing
         #expect(CEFOwnChatRenderer.alwaysFromEnvironment(["CMUX_NEXT_OWN_CHAT_RENDERER": "always"]))
         #expect(!CEFOwnChatRenderer.alwaysFromEnvironment([:]))
     }
+
+    /// A fresh tab focused before `load(cmux-page://cmux.agent/)` still claims the own renderer once its
+    /// agent chat URL starts loading, and an unfocused background chat load never steals it.
+    @Test func focusBeforeLoadClaimsOwnRendererOnAgentNavigation() throws {
+        var named: [Int32] = []
+        let renderer = CEFOwnChatRenderer(always: true) { named.append($0) }
+        let chatURL = try #require(chat)
+        let old = Page(), fresh = Page(), background = Page()
+        renderer.focused(ObjectIdentifier(old), url: chatURL, browser: 3)
+        // Fresh tab gets focus while its URL is still nil: previous owner stays until navigation proves it is a chat.
+        renderer.focused(ObjectIdentifier(fresh), url: nil, browser: nil)
+        #expect(renderer.named == 3)
+        // Background chat loading must not steal ownership.
+        renderer.navigated(ObjectIdentifier(background), url: chatURL, browser: 8)
+        #expect(renderer.named == 3)
+        // Focused fresh tab now loads the agent chat URL and attaches its browser.
+        renderer.navigated(ObjectIdentifier(fresh), url: chatURL, browser: nil)
+        renderer.attached(ObjectIdentifier(fresh), browser: 9)
+        #expect(named == [3, 0, 9])
+        #expect(renderer.named == 9)
+    }
+
+    /// Closing the owner clears the named browser id so the shim does not hold a closed id; closing another
+    /// page leaves the owner intact.
+    @Test func closingOwnerClearsNamedBrowser() {
+        var named: [Int32] = []
+        let renderer = CEFOwnChatRenderer(always: true) { named.append($0) }
+        let a = Page(), b = Page()
+        renderer.focused(ObjectIdentifier(a), url: chat, browser: 3)
+        renderer.closed(ObjectIdentifier(b))
+        #expect(renderer.named == 3)
+        renderer.closed(ObjectIdentifier(a))
+        #expect(named == [3, 0])
+        #expect(renderer.named == 0)
+    }
 }
