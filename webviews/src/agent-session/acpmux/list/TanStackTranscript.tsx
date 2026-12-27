@@ -76,7 +76,7 @@ import { editableTarget, wheelScrollsDown } from "../conversation/wheelChain";
 import { noteTranscriptMount } from "../flickerLog";
 import { fillRef } from "../heldFlag";
 import { useT } from "../i18n";
-import { type AcpmuxRow, type PlacedLayout, finalFooterId, restRoom, transcriptRowWidth } from "../model";
+import { type AcpmuxRow, type PlacedLayout, finalFooterId, restRoom, rowFrameKey, transcriptRowWidth } from "../model";
 import { acpmuxPerf } from "../perf";
 import { useCountedRender } from "../perfRender";
 import { defaultRegistry, readOnlyRegistry } from "../rows/registry";
@@ -250,7 +250,7 @@ class RowKeyVersionTracker {
     if (!changed && prev !== rows) {
       const start = keptPrefix(prev, rows);
       for (let i = start; i < rows.length; i += 1) {
-        if (prev[i]!.id !== rows[i]!.id) {
+        if (rowFrameKey(prev[i]!) !== rowFrameKey(rows[i]!)) {
           changed = true;
           break;
         }
@@ -296,7 +296,7 @@ class RowSizeChangeTracker {
       let structural = false;
       const scanStart = Math.max(0, start - 1);
       for (let index = scanStart; index < rows.length; index += 1) {
-        if (previousRows[index]!.id !== rows[index]!.id) {
+        if (rowFrameKey(previousRows[index]!) !== rowFrameKey(rows[index]!)) {
           structural = true;
           break;
         }
@@ -1181,7 +1181,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const drawn = entry ? drawnHeightFromEntry(entry) : drawnHeightOf(element as HTMLElement);
       if (drawn !== undefined && index >= 0 && index < rowsRef.current.length) {
         const row = rowsRef.current[index]!;
-        const key = `${frameKeyRef.current}:${row.id}`;
+        const key = `${frameKeyRef.current}:${rowFrameKey(row)}`;
         const sig = `${row.version}:${measureSigBaseRef.current}:${disclosureRevision()}`;
         const cache = measuredKeysRef.current;
         cache.delete(key);
@@ -1223,7 +1223,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     [estimateGaps],
   );
 
-  const getRowKey = useCallback((index: number) => `${frameKey}:${rows[index]?.id ?? index}`, [frameKey, rows]);
+  const getRowKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      return `${frameKey}:${row ? rowFrameKey(row) : index}`;
+    },
+    [frameKey, rows],
+  );
   const getScrollElement = useCallback(() => scroller.current, []);
 
   // Compute initialOffset once for mount so first render starts at the tail (or openAt).
@@ -2353,7 +2359,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         const index = Number(rawIndex);
         if (!Number.isInteger(index) || index < 0 || index >= rows.length) continue;
         const row = rows[index]!;
-        const key = `${frameKey}:${row.id}`;
+        const key = `${frameKey}:${rowFrameKey(row)}`;
         const sig = `${row.version}:${measureSigBase}:${disclosureRev}`;
         if (cachedCount > 0 && virtualApi.hasCachedSize(index) && cache.get(key) === sig) {
           cache.delete(key);
