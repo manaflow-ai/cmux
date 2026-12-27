@@ -205,6 +205,7 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
 /// Why a move to an SSH machine did not start.
 public struct SSHMoveRefusal: Error, Sendable {
     public var message: String
+    public init(message: String) { self.message = message }
 }
 
 /// Runs the single acpmux move command used by the chat menu, palette and CLI. Rust owns target
