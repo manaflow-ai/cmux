@@ -2,6 +2,8 @@
 // Every instance registers itself so hidden chat tabs can release V8 string memory in one pass
 // (`direct.ts` `trimHiddenMemory`) and recompute lazily if the tab is ever shown again.
 
+import { trimGithubReferencesForHidden } from "../../../githubReferences";
+
 const registered = new Set<() => number>();
 
 export type TwoGenCache<V> = {
@@ -49,7 +51,7 @@ export function createTwoGenCache<V>(genLimit: number, maxKeyLen?: number): TwoG
 
 /** Drops all registered pure conversation string caches when a chat page stays hidden. */
 export function trimConversationCachesForHidden(): number {
-  let dropped = 0;
+  let dropped = trimGithubReferencesForHidden();
   for (const trim of registered) dropped += trim();
   return dropped;
 }

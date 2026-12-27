@@ -365,6 +365,32 @@ class RemoteDaemonNoticesTest(unittest.TestCase):
         self.assertEqual(rdn.compose(self.modules, "go1.26.8", self.review),
                          rdn.compose(list(reversed(self.modules)), "go1.26.8", self.review))
 
+    def test_linked_modules_batches_go_mod_download_and_parses_stream(self) -> None:
+        from unittest import mock
+
+        calls: list[tuple[str, ...]] = []
+
+        def fake_go(_root, *args, env=None):
+            calls.append(args)
+            if args[0] == "list":
+                return "example.com/b@v2.0.0\nexample.com/a@v1.0.0\n"
+            if args[:3] == ("mod", "download", "-json"):
+                return (
+                    '{"Path":"example.com/b","Version":"v2.0.0","Dir":"/tmp/b"}\n'
+                    '{"Path":"example.com/a","Version":"v1.0.0","Dir":"/tmp/a"}\n'
+                )
+            raise AssertionError(f"unexpected go args {args}")
+
+        with mock.patch.object(rdn, "_go", side_effect=fake_go):
+            mods = rdn.linked_modules(self.tmp)
+        self.assertEqual([(m.path, m.version, str(m.directory)) for m in mods], [
+            ("example.com/a", "v1.0.0", "/tmp/a"),
+            ("example.com/b", "v2.0.0", "/tmp/b"),
+        ])
+        download_calls = [c for c in calls if c[:3] == ("mod", "download", "-json")]
+        self.assertEqual(len(download_calls), 1)
+        self.assertEqual(download_calls[0][3:], ("example.com/a@v1.0.0", "example.com/b@v2.0.0"))
+
 
 FIXTURES = ROOT / "tests/fixtures/remote-daemon-notices"
 MIT = (FIXTURES / "creack-pty-LICENSE").read_text()

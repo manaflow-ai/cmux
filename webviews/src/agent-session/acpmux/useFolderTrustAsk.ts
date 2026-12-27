@@ -67,9 +67,8 @@ export function visitOf(visit: unknown): { visit?: string } {
 }
 
 /// A held Trust retry's key: an established chat's session id, or for a fresh chat the visit it was refused in (none: unbound). A → B → A finds A's retry.
-function retryKey(chat: string | undefined, visit: unknown): string {
-  return JSON.stringify(chat !== undefined ? [chat] : [null, typeof visit === "string" ? visit : null]);
-}
+const retryKey = (chat: string | undefined, visit: unknown): string =>
+  chat !== undefined ? `c${chat.length}:${chat}` : typeof visit === "string" ? `v${visit.length}:${visit}` : "-";
 
 /// Why Send is off; empty means a trust read in flight. `shownAbove`: the question over the card already says it, so no card caption (Send's tooltip keeps it).
 export type SendBlock = { reason?: StringKey; shownAbove?: boolean };
@@ -167,16 +166,18 @@ export function relaunchKeptTrust(): void {
   known = undefined;
 }
 
+function writeKnownTrust(map: Map<string, FolderTrust>) {
+  try {
+    const raw = keptTrustText(map);
+    if (window.localStorage.getItem(KNOWN_KEY) !== raw) window.localStorage.setItem(KNOWN_KEY, raw);
+  } catch {}
+}
 function rememberTrust(cwd: string, trust: FolderTrust | undefined) {
   const map = knownTrust();
   map.delete(cwd);
   if (trust) map.set(cwd, trust);
   while (map.size > KNOWN_LIMIT) map.delete(map.keys().next().value!);
-  try {
-    window.localStorage.setItem(KNOWN_KEY, keptTrustText(map));
-  } catch {
-    // Kept for this page only.
-  }
+  writeKnownTrust(map);
 }
 
 /// The agent acpmux's gate reads for each chat's folder (`FolderTrust.family`, last read): a launcher like `claude-sr2` is Claude there. Kept per chat, not folder, so a switch back draws the chat's answer from its first render.
@@ -199,11 +200,7 @@ function forgetUnder(folder: string) {
   const inside = (cwd: string) => cwd === folder || cwd.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
   for (const [cwd, trust] of map)
     if (inside(cwd) || trust.via === folder || trust.repo?.root === folder) map.delete(cwd);
-  try {
-    window.localStorage.setItem(KNOWN_KEY, keptTrustText(map));
-  } catch {
-    // Kept for this page only.
-  }
+  writeKnownTrust(map);
 }
 
 /// What acpmux's last trust refusal for a chat said: the folder (named, else the chat's own: `unnamed`) and the level its gate read.
@@ -282,14 +279,17 @@ function sameScope(left: TrustScope | undefined, right: TrustScope | undefined):
 }
 
 /// The keys a chat's question is drawn under: another chat, folder, or authority draws its own.
-function chatKeyOf(
-  ...parts: [number, string | undefined, string | undefined, string | undefined, boolean, boolean, unknown]
-): string {
-  return JSON.stringify(parts);
-}
-function folderKeyOf(...parts: [number, string | undefined, boolean, boolean]): string {
-  return JSON.stringify(parts);
-}
+const kp = (v: unknown) =>
+  typeof v === "string"
+    ? `s${v.length}:${v}`
+    : typeof v === "number" || typeof v === "boolean"
+      ? String(v)
+      : v == null
+        ? "-"
+        : `j:${JSON.stringify(v)}`;
+const chatKeyOf = (a: number, b?: string, c?: string, d?: string, e?: boolean, f?: boolean, g?: unknown) =>
+  `${a}|${kp(b)}|${kp(c)}|${kp(d)}|${e ? 1 : 0}|${f ? 1 : 0}|${kp(g)}`;
+const folderKeyOf = (a: number, b?: string, c?: boolean, d?: boolean) => `${a}|${kp(b)}|${c ? 1 : 0}|${d ? 1 : 0}`;
 
 function sameAsk(left: FolderTrustAsk | undefined, right: FolderTrustAsk | undefined): boolean {
   return (

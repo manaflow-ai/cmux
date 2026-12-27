@@ -2,6 +2,7 @@
 // An open draws the body at full height and fades its ink in over the micro step (120 ms). A close fades the ink out over the exit lead (exitLead.ts, 40 ms) while keeping height, then removes the body in one frame.
 // Only opacity moves, so VirtualTranscript's observer places rows once before paint, not every frame. The chevron turns on the fold's token (conversation.css `.cv-rotor`).
 // Reduce Motion, host animation switches (`data-agent-motion="off"`, `data-cmux-motion` off or reduced, a 0 ms token) and pages without Web Animations skip the fade.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -56,8 +57,7 @@ export const foldMotion = {
   },
   /// The settle curve (`--cv-fold-ease`), or its generated copy.
   easing: (node: Element): string => motionToken(node, FOLD_EASE_VAR) || MOTION_SETTLE,
-  reducedMotion: (): boolean =>
-    typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true,
+  reducedMotion: (): boolean => typeof window !== "undefined" && prefersReducedMotion(window),
 };
 
 /// Whether a fold may move now: the pane's switch, Reduce Motion, and the app's motion gate (`data-cmux-motion`, as ui/motion/motionMode.ts reads it).

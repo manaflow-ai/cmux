@@ -181,7 +181,8 @@ function DaemonGateConnection({
     // A host reconnect may hand us a different daemon or Chief owner. Do not keep presenting
     // the previous endpoint's cached Home while that replacement handshakes; same endpoints
     // retain the last frame until HomeStorePresentation receives fresh data.
-    const endpointKey = JSON.stringify([endpoint, ownerCredential?.url]);
+    const ownerUrl = ownerCredential?.url;
+    const endpointKey = `${endpoint.length}:${endpoint},${ownerUrl === undefined ? "-" : `${ownerUrl.length}:${ownerUrl}`}`;
     if (live.current.endpointKey && live.current.endpointKey !== endpointKey) setPhase({ kind: "connecting" });
     const opening = [
       open(endpoint, auth),
@@ -232,7 +233,7 @@ function DaemonGateConnection({
           owner,
           generation,
           pages,
-          endpoint: JSON.stringify([endpoint, ownerCredential?.url]),
+          endpoint: endpointKey,
         });
       })
       .catch((error: Error & { code?: string }) => {

@@ -45,11 +45,13 @@ export function recapDismissed(key: string): boolean {
 export function rememberRecapDismissed(key: string): void {
   try {
     const kept = read().filter((other) => other !== key);
-    globalThis.localStorage?.setItem(DISMISSED, JSON.stringify([...kept, key].slice(-MAX_DISMISSED)));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify([...kept, key].slice(-MAX_DISMISSED));
+    if (store && store.getItem(DISMISSED) !== raw) store.setItem(DISMISSED, raw);
   } catch {
     // Storage refused: the recap is gone from this page only (the list read keeps it until the
     // stored text changes).
     cache = { raw: cache?.raw ?? "[]", keys: [...read().filter((other) => other !== key), key] };
   }
-  for (const listener of [...listeners]) listener();
+  for (const listener of Array.from(listeners)) listener();
 }

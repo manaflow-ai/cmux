@@ -545,3 +545,86 @@ test("lineEdge ends after the last line break and keeps what shows", () => {
   expect(lineEdge("abcd", 4, false, 2)).toBe(2);
   expect(lineEdge("abcd", 4, true, 0)).toBe(4);
 });
+
+test("allowShrink clamps knownText when a leaked trailer is stripped and settles whole for claims", () => {
+  configureStreamingStyle({ [STREAMING_STYLE_KEY]: "instant" });
+  root = createRoot(container);
+  const claims = [
+    {
+      text: "tests pass",
+      kind: "tests" as const,
+      verdict: "backed" as const,
+    },
+  ];
+
+  // Chunk 1 latches a leaked prefix before `<SYSTEM_MESSAGE>` arrives.
+  act(() => {
+    root!.render(
+      <RevealedMarkdown
+        text={"All tests pass.\n\nThe following"}
+        streaming={true}
+        artifactIdentity="assistant-leak-1"
+      />,
+    );
+  });
+  expect(container.querySelector(".cv-md")?.textContent).toBe("All tests pass.The following");
+
+  // Chunk 2 strips the leaked continuation (`allowShrink={true}`): knownText must shrink instead of stranding.
+  act(() => {
+    root!.render(
+      <RevealedMarkdown
+        text="All tests pass."
+        streaming={true}
+        allowShrink={true}
+        artifactIdentity="assistant-leak-1"
+      />,
+    );
+  });
+  expect(container.querySelector(".cv-md")?.textContent).toBe("All tests pass.");
+
+  // Once settled, `whole` must be true so claims render and streaming state clears.
+  act(() => {
+    root!.render(
+      <RevealedMarkdown
+        text="All tests pass."
+        streaming={false}
+        allowShrink={true}
+        claims={claims}
+        artifactIdentity="assistant-leak-1"
+      />,
+    );
+  });
+  const settledText = container.querySelector(".cv-md")?.textContent ?? "";
+  expect(settledText).toContain("All tests pass");
+  expect(settledText).not.toContain("The following");
+  expect(container.querySelector(".cv-claim")).not.toBeNull();
+});
+
+test("holdLeakedSystemMessageTail shrinks knownText cleanly while streaming without regressing reconnect prefix guard", () => {
+  configureStreamingStyle({ [STREAMING_STYLE_KEY]: "instant" });
+  root = createRoot(container);
+
+  // Happy-path blank lines latched before `user\n` arrives, then held back and stripped.
+  act(() => {
+    root!.render(<RevealedMarkdown text={"Done.\n\n"} streaming={true} artifactIdentity="assistant-leak-2" />);
+  });
+  act(() => {
+    root!.render(<RevealedMarkdown text={"Done.\n\nuser\n"} streaming={true} artifactIdentity="assistant-leak-2" />);
+  });
+  expect(container.querySelector(".cv-md")?.textContent).toBe("Done.");
+
+  // Normal reconnect short prefix (`allowShrink` absent) still keeps the longer knownText on screen.
+  act(() => {
+    root!.render(
+      <RevealedMarkdown
+        text="First paragraph and second paragraph."
+        streaming={true}
+        artifactIdentity="assistant-reconn"
+      />,
+    );
+  });
+  act(() => {
+    root!.render(<RevealedMarkdown text="First paragraph" streaming={true} artifactIdentity="assistant-reconn" />);
+  });
+  expect(container.querySelector(".cv-md")?.textContent).toBe("First paragraph and second paragraph.");
+});

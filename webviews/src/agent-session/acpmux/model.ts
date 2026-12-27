@@ -586,6 +586,8 @@ export type AcpmuxRow = {
   /// each phrase draws a mark (conversation/ClaimMark.tsx).
   claims?: ClaimCheck[];
   streaming?: boolean;
+  /// Assistant reply text was authoritatively trimmed (leaked `<SYSTEM_MESSAGE>` trailer or hidden error chunk), allowing stream reveal to shrink.
+  trimmed?: boolean;
   pending?: boolean;
   failed?: boolean;
   /// A prompt this pane sent: its delivery state (PromptDelivery).
@@ -1680,6 +1682,7 @@ export type AcpmuxSnapshot = {
   /// acpmux forks a subagent's context into its own chat (`acp.session.fork.subagent.v1`):
   /// subagent chips offer Fork with <model>… / <mode>… (SubagentForkChips.tsx).
   canForkSubagent?: true;
+  canSwitchPeerAccount?: true;
   /// Chat's own machine (Cloud or SSH) opens its side chats there: New side chat and `/side`
   /// (direct.ts `sideChatOnMachine`).
   sideChatOnMachine?: true;
