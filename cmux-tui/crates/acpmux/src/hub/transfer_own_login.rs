@@ -225,6 +225,7 @@ fn route_is_ready(route: &crate::routes::Route, family: &str, state: &Path, now_
             crate::subscriptions::Provider::for_kind(route.file.kind)
                 .is_some_and(|provider| provider.signed_in(state, &route.id))
         }
+        // fleet-only-ok: exhaustive match on existing RouteKind enum variants in acpmux
         RouteKind::Subrouter
         | RouteKind::Cliproxyapi
         | RouteKind::CustomAnthropic
