@@ -165,7 +165,6 @@ export function ArtifactPanel({
     return () => {
       mounted.current = false;
       copyGeneration.current += 1;
-      saveGeneration.current += 1;
       savingRef.current = false;
       clearTimeout(copyTimer.current);
       copyTimer.current = undefined;
@@ -212,7 +211,10 @@ export function ArtifactPanel({
     void runSaveArtifact(onSave, artifact, jsx).then((outcome) => {
       if (saveGeneration.current !== id) return;
       savingRef.current = false;
-      if (!mounted.current) return;
+      if (!mounted.current) {
+        if (outcome === "unavailable") void runCopyArtifact(code);
+        return;
+      }
       clearTimeout(saveTimer.current);
       saveTimer.current = undefined;
       if (outcome === "saved") {
