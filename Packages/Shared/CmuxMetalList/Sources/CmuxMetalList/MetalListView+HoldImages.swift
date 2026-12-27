@@ -22,13 +22,15 @@ extension MetalListView {
         drawRowImagesLater(id, [plain, pressed])
     }
 
-    /// The highlight preview's image, if drawn; else it starts drawing (with the lift's, unpressed) and nil.
+    /// The highlight preview's image, if drawn; else it starts drawing (with the lift's, unpressed) and the image if
+    /// that pass landed before returning (a drawer that completes at once), else nil. The preview is not yet among
+    /// `menuPreviewViews` then, so a pass that lands here must be read back here, or the preview keeps its stand-in.
     func holdPreviewImage(_ id: String, display: ListRowDisplay) -> CGImage? {
         if let image = cachedRowImage(id, display.key) { return image }
         var displays = [display]
         if display.key.state.contains(.pressed), let lift = engine.display(id, without: .pressed) { displays.append(lift) }
         drawRowImagesLater(id, displays)
-        return nil
+        return cachedRowImage(id, display.key)
     }
 
     func cachedRowImage(_ id: String, _ key: ListLayoutKey) -> CGImage? {

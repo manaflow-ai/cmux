@@ -223,8 +223,11 @@ import UIKit
     /// The images held back (an injected drawer that has not finished): the hold still lifts the row and still shows
     /// the menu, neither waiting for them.
     @Test func withItsImagesHeldBackTheHoldStillLiftsAndShowsTheMenu() throws {
-        let (window, controller, actions) = mounted()
+        let (window, controller, base) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        var actions = base
+        // Rows may lift (the app's list lets them; without it no row is draggable and the lift below finds none).
+        actions.canDrag = { _, item in if case .row = item { true } else { false } }
         let list = try shown(controller, actions, atOnce: false)
         var held: [(displays: [ListRowDisplay], done: ([CGImage]?) -> Void)] = []
         list.rowImageDrawer = { _, displays, done in
