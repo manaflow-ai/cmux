@@ -2,22 +2,193 @@
 # cargo fmt for the cmux-tui workspace: run from cmux-tui/, extra args (--check) go to cargo fmt.
 #
 # A crate whose tests/ files are modules of one `it` binary (tests/it/main.rs, #56677) reaches them
-# through a generated list cargo fmt cannot follow, so they are named to rustfmt. They are named on
-# a run for that crate alone (-p): `cargo fmt --all -- FILES` appends FILES to every edition's
-# rustfmt run, so the 2021 crates' run parsed these 2024 files and failed on let chains, which
-# stopped the base autofix before it pushed any repair (#56928).
+# through a generated list cargo fmt cannot follow, so they are named to rustfmt. They must be run
+# with their crate's own edition: `cargo fmt --all -- FILES` appends FILES to every edition's
+# rustfmt run, so 2021 crates parsed 2024 files and failed on let chains, which stopped the base
+# autofix before it pushed any repair (#56928).
+#
+# Grouping workspace members' tests/*.rs by edition from a single `cargo metadata` call and running
+# `rustfmt --edition <ed>` in bounded parallel chunks preserves exact per-crate edition semantics
+# while avoiding N serial `cargo fmt -p` invocations (each re-running `cargo metadata` and
+# re-checking the crate's src/). Falls back to `cargo fmt -p` when edition metadata or rustfmt is
+# unavailable, or when cargo-specific flags are passed.
 set -euo pipefail
-cargo fmt --all "$@"
-# The workspace's own packages, as cargo names them. A crate can sit in crates/ and belong elsewhere: a [workspace] of its
-# own (cmux-app-ffi) or `workspace = "../cmux-app-ffi"` (cmux-layout-reducer-ffi). `cargo fmt -p` on such a crate exits
-# 1, which stopped the base autofix before it pushed any repair, once for each of these two (2026-12-21, 2026-12-25).
-members="$(cargo metadata --no-deps --format-version 1 |
-  python3 -c 'import json, sys; print("\n".join(p["name"] for p in json.load(sys.stdin)["packages"]))')"
-for it_main in crates/*/tests/it/main.rs; do
-  [[ -f "$it_main" ]] || continue
-  crate="${it_main%/tests/it/main.rs}"
-  pkg="$(awk '/^\[/{p=($0=="[package]")} p&&/^name *=/{gsub(/^name *= *"|".*$/,"");print;exit}' "$crate/Cargo.toml")"
-  [[ -n "$pkg" ]] || { echo "cmux-tui-fmt: no [package] name in $crate/Cargo.toml" >&2; exit 1; }
-  case $'\n'"$members"$'\n' in *$'\n'"$pkg"$'\n'*) ;; *) continue ;; esac
-  cargo fmt -p "$pkg" "$@" -- "$crate"/tests/*.rs
+
+meta_json="$(mktemp "${TMPDIR:-/tmp}/cmux-tui-fmt-meta.XXXXXX")"
+all_log=""
+all_pid=""
+cleanup() {
+  rm -f "$meta_json" ${all_log:+"$all_log"}
+}
+trap cleanup EXIT
+
+# In read-only --check mode, overlap `cargo fmt --all` with `cargo metadata` + the `tests/*.rs` pass.
+# In write mode (no --check), overlap only read-only `cargo metadata` with `cargo fmt --all` so two
+# formatters never race to rewrite files concurrently.
+check_only=0
+for arg in "$@"; do
+  if [[ "$arg" == "--check" ]]; then
+    check_only=1
+    break
+  fi
 done
+
+cargo metadata --no-deps --format-version 1 > "$meta_json" &
+meta_pid=$!
+
+all_rc=0
+if [[ "$check_only" -eq 1 ]]; then
+  all_log="$(mktemp "${TMPDIR:-/tmp}/cmux-tui-fmt-all.XXXXXX")"
+  cargo fmt --all "$@" > "$all_log" 2>&1 &
+  all_pid=$!
+else
+  cargo fmt --all "$@" || all_rc=$?
+fi
+
+meta_rc=0
+wait "$meta_pid" || meta_rc=$?
+if [[ "$meta_rc" -ne 0 ]]; then
+  if [[ -n "$all_pid" ]]; then
+    wait "$all_pid" || true
+    cat "$all_log"
+  fi
+  exit "$meta_rc"
+fi
+
+it_rc=0
+python3 - "$meta_json" "$@" << "ENDPY" || it_rc=$?
+import concurrent.futures
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+meta_path = sys.argv[1]
+extra_args = sys.argv[2:]
+
+with open(meta_path, encoding="utf-8") as fh:
+    packages = json.load(fh).get("packages", [])
+
+# The workspace's own packages, as cargo names them. A crate can sit in crates/ and belong elsewhere:
+# a [workspace] of its own (cmux-app-ffi) or `workspace = "../cmux-app-ffi"` (cmux-layout-reducer-ffi).
+# `cargo fmt -p` on such a crate exits 1, which stopped the base autofix before it pushed any repair,
+# once for each of these two (2026-12-21, 2026-12-25).
+editions = {}
+for pkg in packages:
+    name = pkg.get("name")
+    if isinstance(name, str) and name:
+        ed = pkg.get("edition")
+        editions[name] = ed if isinstance(ed, str) and ed else ""
+
+pkg_re = re.compile(r"^name\s*=\s*\"([^\"]+)\"")
+section_re = re.compile(r"^\[")
+
+def read_package_name(toml_path: str) -> str:
+    in_pkg = False
+    with open(toml_path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if section_re.match(line):
+                in_pkg = line == "[package]"
+                continue
+            if in_pkg:
+                m = pkg_re.match(line)
+                if m:
+                    return m.group(1)
+    return ""
+
+matched = []
+for it_main in sorted(glob.glob("crates/*/tests/it/main.rs")):
+    if not os.path.isfile(it_main):
+        continue
+    crate = it_main[:-len("/tests/it/main.rs")]
+    toml_path = os.path.join(crate, "Cargo.toml")
+    pkg = read_package_name(toml_path)
+    if not pkg:
+        sys.stderr.write(f"cmux-tui-fmt: no [package] name in {toml_path}\n")
+        sys.exit(1)
+    if pkg not in editions:
+        continue
+    files = sorted(glob.glob(os.path.join(crate, "tests", "*.rs")))
+    if not files:
+        continue
+    matched.append((pkg, editions[pkg], files))
+
+if not matched:
+    sys.exit(0)
+
+# Fast path: invoke rustfmt directly grouped by crate edition when every matched member reported an
+# edition, rustfmt is available, and extra_args are pure rustfmt flags.
+safe_rustfmt_args = {
+    "--check",
+    "-l",
+    "--files-with-diff",
+    "--color=always",
+    "--color=never",
+    "--color=auto",
+}
+rustfmt_bin = shutil.which("rustfmt")
+use_direct_rustfmt = (
+    os.environ.get("CMUX_TUI_FMT_FORCE_CARGO", "0") != "1"
+    and bool(rustfmt_bin)
+    and all(ed for _, ed, _ in matched)
+    and all(a in safe_rustfmt_args for a in extra_args)
+)
+
+jobs_env = os.environ.get("CMUX_TUI_FMT_JOBS", "")
+try:
+    max_workers = int(jobs_env) if jobs_env else min(8, os.cpu_count() or 4)
+except ValueError:
+    max_workers = min(8, os.cpu_count() or 4)
+max_workers = max(1, max_workers)
+
+commands = []
+if use_direct_rustfmt:
+    by_edition: dict[str, list[str]] = {}
+    for _, ed, files in matched:
+        by_edition.setdefault(ed, []).extend(files)
+    chunk_size = 64
+    for ed in sorted(by_edition):
+        all_files = by_edition[ed]
+        for i in range(0, len(all_files), chunk_size):
+            chunk = all_files[i : i + chunk_size]
+            commands.append([rustfmt_bin, "--edition", ed, *extra_args, *chunk])
+else:
+    for pkg, _, files in matched:
+        commands.append(["cargo", "fmt", "-p", pkg, *extra_args, "--", *files])
+
+def run_one(cmd: list[str]) -> tuple[int, str, str]:
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return proc.returncode, proc.stdout, proc.stderr
+
+rc = 0
+workers = min(max_workers, len(commands))
+if workers <= 1:
+    results = [run_one(cmd) for cmd in commands]
+else:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(run_one, commands))
+
+for code, out, err in results:
+    if out:
+        sys.stdout.write(out)
+    if err:
+        sys.stderr.write(err)
+    if code != 0 and rc == 0:
+        rc = code
+
+sys.exit(rc)
+ENDPY
+
+if [[ -n "$all_pid" ]]; then
+  wait "$all_pid" || all_rc=$?
+  cat "$all_log"
+fi
+
+if [[ "$all_rc" -ne 0 ]]; then
+  exit "$all_rc"
+fi
+exit "$it_rc"

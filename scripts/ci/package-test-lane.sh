@@ -1066,13 +1066,74 @@ run_suite() {
   fi
   # On Linux, CmuxNext builds only its Linux shape (CMUX_SWIFTPM_TARGET_LINUX: targets that read
   # neither the web bundles nor cmux-tui's daemon), and the swift container has no curl to fetch bun.
+  # Overlap ensure_web_bundles (needed before swift build) with fleet-test-products / swiftpm prefetch,
+  # and overlap ensure_cmux_tui_tree (needed only at test runtime) with both prefetch and swift build.
+  local web_bundles_pid="" web_bundles_log=""
+  local cmux_tui_pid="" cmux_tui_log="" cmux_tui_path_file=""
+  cleanup_suite_setup_bg() {
+    if [ -n "$web_bundles_pid" ]; then
+      kill "$web_bundles_pid" 2>/dev/null || true
+      wait "$web_bundles_pid" 2>/dev/null || true
+      web_bundles_pid=""
+    fi
+    if [ -n "$cmux_tui_pid" ]; then
+      kill "$cmux_tui_pid" 2>/dev/null || true
+      wait "$cmux_tui_pid" 2>/dev/null || true
+      cmux_tui_pid=""
+    fi
+    rm -f ${web_bundles_log:+"$web_bundles_log"} ${cmux_tui_log:+"$cmux_tui_log"} ${cmux_tui_path_file:+"$cmux_tui_path_file"}
+  }
+  join_web_bundles_bg() {
+    [ -n "$web_bundles_pid" ] || return 0
+    local rc=0
+    wait "$web_bundles_pid" || rc=$?
+    web_bundles_pid=""
+    [ ! -s "$web_bundles_log" ] || cat "$web_bundles_log"
+    rm -f "$web_bundles_log"
+    web_bundles_log=""
+    return "$rc"
+  }
+  join_cmux_tui_bg() {
+    [ -n "$cmux_tui_pid" ] || return 0
+    local rc=0 resolved_tui=""
+    wait "$cmux_tui_pid" || rc=$?
+    cmux_tui_pid=""
+    [ ! -s "$cmux_tui_log" ] || cat "$cmux_tui_log"
+    if [ "$rc" -eq 0 ] && [ -s "$cmux_tui_path_file" ]; then
+      resolved_tui="$(head -n 1 "$cmux_tui_path_file")"
+      [ -z "$resolved_tui" ] || [ ! -x "$resolved_tui" ] || export CMUX_NEXT_TUI_TREE_PATH="$resolved_tui"
+    fi
+    rm -f "$cmux_tui_log" "$cmux_tui_path_file"
+    cmux_tui_log=""
+    cmux_tui_path_file=""
+    return "$rc"
+  }
   if [ "$lane_os" != Linux ]; then
-    case "$suite_package" in
-      Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
-        ensure_web_bundles ;;
-    esac
-    if [ "$suite_package" = Packages/macOS/CmuxNext ]; then
-      ensure_cmux_tui_tree
+    if [ "${CMUX_PACKAGE_LANE_OVERLAP_SETUP:-1}" != 0 ]; then
+      case "$suite_package" in
+        Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
+          web_bundles_log="$(mktemp -t swift-web-bundles.XXXXXX)"
+          ( ensure_web_bundles ) >"$web_bundles_log" 2>&1 &
+          web_bundles_pid=$!
+          ;;
+      esac
+      if [ "$suite_package" = Packages/macOS/CmuxNext ] && [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ]; then
+        cmux_tui_log="$(mktemp -t swift-cmux-tui.XXXXXX)"
+        cmux_tui_path_file="$(mktemp -t swift-cmux-tui-path.XXXXXX)"
+        (
+          ensure_cmux_tui_tree
+          [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ] || printf '%s\n' "$CMUX_NEXT_TUI_TREE_PATH" > "$cmux_tui_path_file"
+        ) >"$cmux_tui_log" 2>&1 &
+        cmux_tui_pid=$!
+      fi
+    else
+      case "$suite_package" in
+        Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
+          ensure_web_bundles ;;
+      esac
+      if [ "$suite_package" = Packages/macOS/CmuxNext ]; then
+        ensure_cmux_tui_tree
+      fi
     fi
   fi
   local scratch="$suite_package/.build${CMUX_SWIFT_SANITIZE:+-sanitize-$CMUX_SWIFT_SANITIZE}"
@@ -1098,7 +1159,8 @@ run_suite() {
   local targeted_xctest_tool="" targeted_xctest_helper="" targeted_testing_helper=""
   local targeted_platform_path="" targeted_sdk_path="" targeted_all_tests="" targeted_xctest_tests=""
   if [ "$fleet_products" != 1 ]; then
-  swiftpm_binary_module_guard "$suite_package" "$scratch" || exit $? # 75: fetch failed, no test ran
+  swiftpm_binary_module_guard "$suite_package" "$scratch" || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; } # 75: fetch failed, no test ran
+  join_web_bundles_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
   local build_log build_status=0 target_name
   # On Xcode 27+ (SwiftBuild), each test target links its own `<Target>.xctest` bundle under
   # `.build/out/Products/<Config>`. Build only the test target(s) our filters can reach instead
@@ -1174,6 +1236,7 @@ run_suite() {
       build_suite_targets || build_status=$?
     fi
     if [ "$build_status" -ne 0 ]; then
+      cleanup_suite_setup_bg
       [ -z "$targeted_fw_snapshot" ] || rm -rf "$targeted_fw_snapshot"
       record_suite_outcome compile "$build_status" "$build_log"
       exit "$build_status"
@@ -1224,6 +1287,7 @@ run_suite() {
     swift build --build-tests "${configuration[@]}" --package-path "$suite_package" < /dev/null 2>&1 | tee "$build_log" || build_status=$?
   fi
   if [ "$build_status" -ne 0 ]; then
+    cleanup_suite_setup_bg
     record_suite_outcome compile "$build_status" "$build_log"
     exit "$build_status"
   fi
@@ -1258,6 +1322,8 @@ run_suite() {
   # A step in which no suite ran at all has no answer for whoever named the suites: it exits 77 (nothing ran, no
   # result) and one line says why. The suites a change picks for a pull request run in swift-test-fleet-step.sh,
   # which only reports them as not run.
+  join_web_bundles_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
+  join_cmux_tui_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
   local each_found
   each_found="$(mktemp -t swift-suite-each.XXXXXX)"
   expand_each_filters "$suite_package"
@@ -1466,8 +1532,15 @@ run_compile_tests() {
     if grep -q 'GhosttyKit\.xcframework' "$compile_pkgdir/Package.swift"; then
       ensure_ghosttykit
     fi
+    local compile_web_pid="" compile_web_log=""
     if [ "$compile_pkgdir" = Packages/macOS/CmuxNext ]; then
-      ensure_web_bundles
+      if [ "${CMUX_PACKAGE_LANE_OVERLAP_SETUP:-1}" != 0 ]; then
+        compile_web_log="$(mktemp -t swift-compile-web.XXXXXX)"
+        ( ensure_web_bundles ) >"$compile_web_log" 2>&1 &
+        compile_web_pid=$!
+      else
+        ensure_web_bundles
+      fi
     fi
     # A fleet step checks the commit out with every submodule deinitialized:
     # populate the ones this package reaches (run-swift-testing-suites.sh does too).
@@ -1478,13 +1551,42 @@ run_compile_tests() {
     if [ "${#submodules[@]}" -gt 0 ]; then
       git submodule update --init --depth 1 -- "${submodules[@]}"
     fi
-    swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || exit $? # 75: fetch failed, nothing compiled
+    swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || {
+      rc=$?
+      if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
+      exit "$rc"
+    } # 75: fetch failed, nothing compiled
+    if [ -n "$compile_web_pid" ]; then
+      web_rc=0
+      wait "$compile_web_pid" || web_rc=$?
+      [ ! -s "$compile_web_log" ] || cat "$compile_web_log"
+      rm -f "$compile_web_log"
+      [ "$web_rc" -eq 0 ] || exit "$web_rc"
+    fi
+    local collapse_threshold="${CMUX_COMPILE_TESTS_ALL_THRESHOLD:-8}"
+    local collapsed_targets=()
     if [ "${#words[@]}" -gt 1 ]; then
       builds=("${words[@]:1}")
+      if [[ "$collapse_threshold" =~ ^[1-9][0-9]*$ ]] && [ "${#builds[@]}" -ge "$collapse_threshold" ]; then
+        collapsed_targets=("${builds[@]}")
+        echo "compile-tests: $compile_pkgdir has ${#collapsed_targets[@]} planned test targets (>= $collapse_threshold); compiling via single swift build --build-tests pass"
+        started=$SECONDS
+        status=0
+        echo "::group::swift build --build-tests $compile_pkgdir (${#collapsed_targets[@]} planned targets)"
+        compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
+        echo "::endgroup::"
+        if [ "$status" -eq 0 ]; then
+          rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests (${#collapsed_targets[@]} targets)" compiled "$((SECONDS - started))")")
+          builds=()
+        else
+          echo "::warning title=compile-tests::swift build --build-tests failed for $compile_pkgdir (exit $status); verifying the ${#collapsed_targets[@]} planned targets individually to isolate planned-target errors"
+          builds=("${collapsed_targets[@]}")
+        fi
+      fi
     else
       builds=(--build-tests)
     fi
-    for target in "${builds[@]}"; do
+    for target in ${builds[@]+"${builds[@]}"}; do
       started=$SECONDS
       status=0
       refused=0
