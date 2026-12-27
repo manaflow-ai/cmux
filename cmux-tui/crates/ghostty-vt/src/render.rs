@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::Arc;
 
 use ghostty_vt_sys as sys;
 
 use crate::kitty::{self, KittyGraphicsSnapshot};
-use crate::render_cells;
+use crate::render_cells::{self, CellBitLayout, FrameRowCache};
 use crate::terminal::{Rgb, Terminal};
 use crate::{Result, check};
 
@@ -156,7 +157,7 @@ pub struct RenderFrame {
     pub dirty_rows: Vec<u16>,
     pub kitty_graphics: Arc<KittyGraphicsSnapshot>,
     pub kitty_graphics_delta: Arc<KittyGraphicsFrameDelta>,
-    rows: Vec<RenderRow>,
+    rows: Arc<[RenderRow]>,
 }
 
 /// Shared change metadata computed once when a terminal graphics snapshot is
@@ -181,25 +182,25 @@ fn image_generation_delta(previous: &[(u32, u64)], next: &[(u32, u64)]) -> (Vec<
             (Some(&(previous_id, previous_generation)), Some(&(next_id, next_generation))) => {
                 if previous_id < next_id {
                     removed.push(previous_id);
-                    previous_index += 1;
+                    previous_index = previous_index.saturating_add(1);
                 } else if next_id < previous_id {
                     changed.push(next_id);
-                    next_index += 1;
+                    next_index = next_index.saturating_add(1);
                 } else {
                     if previous_generation != next_generation {
                         changed.push(next_id);
                     }
-                    previous_index += 1;
-                    next_index += 1;
+                    previous_index = previous_index.saturating_add(1);
+                    next_index = next_index.saturating_add(1);
                 }
             }
             (Some(&(previous_id, _)), None) => {
                 removed.push(previous_id);
-                previous_index += 1;
+                previous_index = previous_index.saturating_add(1);
             }
             (None, Some(&(next_id, _))) => {
                 changed.push(next_id);
-                next_index += 1;
+                next_index = next_index.saturating_add(1);
             }
             (None, None) => break,
         }
@@ -215,7 +216,7 @@ impl RenderFrame {
 
     /// One viewport row from this immutable snapshot.
     pub fn styled_row(&self, row: u16) -> Option<&[Cell]> {
-        self.rows.get(row as usize).map(|cells| &**cells)
+        self.rows.get(usize::from(row)).map(|cells| &**cells)
     }
 
     /// Assemble all snapshot rows into protocol-v7 runs.
@@ -242,6 +243,9 @@ pub struct RenderState {
     grapheme_buf: Vec<u32>,
     palette: [Rgb; 256],
     default_palette: [Rgb; 256],
+    palette_valid: bool,
+    palette_gen: u64,
+    default_palette_gen: u64,
     kitty_graphics: Arc<KittyGraphicsSnapshot>,
     kitty_graphics_delta: Arc<KittyGraphicsFrameDelta>,
     kitty_pixel_cache: HashMap<u64, Arc<[u8]>>,
@@ -250,43 +254,6 @@ pub struct RenderState {
     /// The rows of the last frame [`Self::build_frame`] built, reused by the
     /// next frame for every row that is not dirty (see [`FrameRowCache`]).
     frame_rows: FrameRowCache,
-}
-
-/// The previous frame's rows and what they were built under.
-///
-/// libghostty's contract (`RenderState.Row`, render.zig): a row of a render
-/// state that is not dirty after an update holds the same contents at the
-/// same index as after that render state's previous update. A moved viewport,
-/// a resize, a screen switch, a palette change or any terminal-wide damage
-/// rebuilds every row and reports [`Dirty::Full`]. So a frame only has to read
-/// the cells of its dirty rows; the others are the previous frame's rows.
-///
-/// Anything else that clears row dirty flags without building a frame
-/// ([`RenderState::walk_rows`], [`RenderState::set_clean`]) or a failed update
-/// drops the cache, and the next frame reads every row.
-#[derive(Default)]
-struct FrameRowCache {
-    rows: Vec<RenderRow>,
-    valid: bool,
-    size: (u16, u16),
-    default_colors: (Rgb, Rgb),
-    palette: Option<Box<[Rgb; 256]>>,
-}
-
-impl FrameRowCache {
-    /// Whether the cached rows are this frame's clean rows.
-    fn reusable(&self, size: (u16, u16), default_colors: (Rgb, Rgb), palette: &[Rgb; 256]) -> bool {
-        self.valid
-            && self.size == size
-            && self.rows.len() == usize::from(size.1)
-            && self.default_colors == default_colors
-            && self.palette.as_deref() == Some(palette)
-    }
-
-    fn invalidate(&mut self) {
-        self.valid = false;
-        self.rows.clear();
-    }
 }
 
 unsafe impl Send for RenderState {}
@@ -320,6 +287,9 @@ impl RenderState {
             grapheme_buf: Vec::new(),
             palette: [Rgb::default(); 256],
             default_palette: [Rgb::default(); 256],
+            palette_valid: false,
+            palette_gen: 0,
+            default_palette_gen: 0,
             kitty_graphics: Arc::new(KittyGraphicsSnapshot::default()),
             kitty_graphics_delta: Arc::new(KittyGraphicsFrameDelta::default()),
             kitty_pixel_cache: HashMap::new(),
@@ -331,6 +301,11 @@ impl RenderState {
 
     /// Snapshot the terminal's viewport into this render state.
     pub fn update(&mut self, terminal: &mut Terminal) -> Result<()> {
+        let terminal_instance_id = terminal.instance_id();
+        let same_terminal = self.kitty_terminal_instance_id == Some(terminal_instance_id);
+        if !same_terminal {
+            self.frame_rows.invalidate();
+        }
         // A failed update may leave rows rebuilt but not reported as dirty.
         if let Err(error) =
             check(unsafe { sys::ghostty_render_state_update(self.raw, terminal.raw()) })
@@ -338,16 +313,29 @@ impl RenderState {
             self.frame_rows.invalidate();
             return Err(error);
         }
-        self.palette = terminal_palette(terminal.raw(), sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?;
-        self.default_palette =
-            terminal_palette(terminal.raw(), sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT)?;
-        let terminal_instance_id = terminal.instance_id();
-        if let Some(graphics) = kitty::snapshot_for_render(
-            terminal,
-            &mut self.kitty_pixel_cache,
-            self.kitty_terminal_instance_id != Some(terminal_instance_id),
-        )? {
-            let same_terminal = self.kitty_terminal_instance_id == Some(terminal_instance_id);
+        let default_palette_gen = terminal.default_palette_gen();
+        let default_palette_changed =
+            !same_terminal || self.default_palette_gen != default_palette_gen;
+        if default_palette_changed {
+            self.default_palette =
+                terminal_palette(terminal.raw(), sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT)?;
+            self.default_palette_gen = default_palette_gen;
+        }
+        // libghostty marks Terminal.Dirty.palette on any palette mutation,
+        // which forces a full redraw (`Dirty::Full`). Skip the 768-byte
+        // palette copy on clean and partial frames for the same terminal.
+        if !self.palette_valid || default_palette_changed || self.dirty() == Dirty::Full {
+            let next_palette =
+                terminal_palette(terminal.raw(), sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?;
+            if !self.palette_valid || next_palette != self.palette {
+                self.palette = next_palette;
+                self.palette_gen = self.palette_gen.wrapping_add(1);
+                self.palette_valid = true;
+            }
+        }
+        if let Some(graphics) =
+            kitty::snapshot_for_render(terminal, &mut self.kitty_pixel_cache, !same_terminal)?
+        {
             let image_generations = graphics
                 .images
                 .iter()
@@ -469,41 +457,58 @@ impl RenderState {
 
     /// Current palette entry for this frame, including OSC 4 overrides.
     pub fn palette_color(&self, idx: u8) -> Rgb {
-        self.palette[idx as usize]
+        self.palette.get(usize::from(idx)).copied().unwrap_or_default()
     }
 
     /// Whether this frame's palette entry differs from the terminal default.
     pub fn palette_overridden(&self, idx: u8) -> bool {
-        let idx = idx as usize;
-        self.palette[idx] != self.default_palette[idx]
+        let idx = usize::from(idx);
+        self.palette.get(idx) != self.default_palette.get(idx)
+    }
+
+    /// Read both cursor position and visual style in one bulk FFI call,
+    /// falling back to the per-field getters if unavailable.
+    fn cursor_snapshot(&self) -> Result<(Option<CursorInfo>, (CursorShape, bool))> {
+        let mut raw = sys::GhosttyRenderStateCursor {
+            size: size_of::<sys::GhosttyRenderStateCursor>(),
+            ..Default::default()
+        };
+        let res = unsafe {
+            sys::ghostty_render_state_get(
+                self.raw,
+                sys::GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                (&mut raw as *mut sys::GhosttyRenderStateCursor).cast(),
+            )
+        };
+        if res == sys::GHOSTTY_SUCCESS {
+            let shape = cursor_shape_from(raw.visual_style);
+            let visual = (shape, raw.blinking);
+            let info = (raw.visible && raw.viewport_has_value).then_some(CursorInfo {
+                x: raw.viewport_x,
+                y: raw.viewport_y,
+                shape,
+                blinking: raw.blinking,
+            });
+            return Ok((info, visual));
+        }
+        let visual = self.cursor_visual()?;
+        let info = self.cursor();
+        Ok((info, visual))
     }
 
     /// Cursor state, or `None` when the cursor is invisible or outside the
     /// viewport (e.g. scrolled back).
     pub fn cursor(&self) -> Option<CursorInfo> {
-        let visible: bool = self.get(sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE).ok()?;
-        let in_viewport: bool =
-            self.get(sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE).ok()?;
-        if !visible || !in_viewport {
-            return None;
-        }
-        let x: u16 = self.get(sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X).ok()?;
-        let y: u16 = self.get(sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y).ok()?;
-        let (shape, blinking) = self.cursor_visual().ok()?;
-        Some(CursorInfo { x, y, shape, blinking })
+        self.cursor_snapshot().ok().and_then(|(info, _)| info)
     }
 
     /// Current cursor shape and blink mode, even when the cursor is hidden
     /// or outside the viewport.
     pub fn cursor_visual(&self) -> Result<(CursorShape, bool)> {
-        let shape = match self
-            .get::<sys::GhosttyCursorStyle>(sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE)?
-        {
-            sys::GHOSTTY_CURSOR_STYLE_BAR => CursorShape::Bar,
-            sys::GHOSTTY_CURSOR_STYLE_UNDERLINE => CursorShape::Underline,
-            sys::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => CursorShape::BlockHollow,
-            _ => CursorShape::Block,
-        };
+        let shape =
+            cursor_shape_from(self.get::<sys::GhosttyCursorStyle>(
+                sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE,
+            )?);
         let blinking: bool = self.get(sys::GHOSTTY_RENDER_STATE_DATA_CURSOR_BLINKING)?;
         Ok((shape, blinking))
     }
@@ -528,18 +533,11 @@ impl RenderState {
     pub fn build_frame(&mut self) -> Result<RenderFrame> {
         let dirty = self.dirty();
         let size = self.size();
-        let cursor_visual = self.cursor_visual()?;
-        let cursor = self.cursor();
+        let (cursor, cursor_visual) = self.cursor_snapshot()?;
         let cursor_color = self.cursor_color();
         let default_colors = self.default_colors();
         let mut dirty_rows = Vec::new();
 
-        // Clean rows are the previous frame's rows, unless anything a cell's
-        // resolved colors or position depend on changed (see FrameRowCache).
-        let reuse =
-            dirty != Dirty::Full && self.frame_rows.reusable(size, default_colors, &self.palette);
-        let previous = std::mem::take(&mut self.frame_rows.rows);
-        self.frame_rows.invalidate();
         let rows = render_cells::build_frame_rows(
             self.raw,
             &mut self.rows,
@@ -547,26 +545,21 @@ impl RenderState {
             &mut self.row_buf,
             &mut self.grapheme_buf,
             &self.palette,
+            self.palette_gen,
             dirty,
             size,
-            reuse,
-            previous,
+            default_colors,
+            &mut self.frame_rows,
             &mut dirty_rows,
             render_cells::read_row_fallback,
         )?;
 
         if dirty == Dirty::Full {
             dirty_rows.clear();
-            dirty_rows.extend(0..rows.len() as u16);
+            let count = u16::try_from(rows.len()).unwrap_or(u16::MAX);
+            dirty_rows.extend(0..count);
         }
         self.clear_dirty();
-        let palette =
-            self.frame_rows.palette.get_or_insert_with(|| Box::new([Rgb::default(); 256]));
-        **palette = self.palette;
-        self.frame_rows.rows.clone_from(&rows);
-        self.frame_rows.size = size;
-        self.frame_rows.default_colors = default_colors;
-        self.frame_rows.valid = true;
 
         self.next_frame_seq = self.next_frame_seq.wrapping_add(1);
         Ok(RenderFrame {
@@ -615,7 +608,7 @@ impl RenderState {
 
             if !dirty && keep(row_index) {
                 f(row_index, false, None);
-                row_index += 1;
+                row_index = row_index.saturating_add(1);
                 continue;
             }
 
@@ -639,7 +632,7 @@ impl RenderState {
             }
 
             f(row_index, dirty, Some(&self.row_buf));
-            row_index += 1;
+            row_index = row_index.saturating_add(1);
         }
         Ok(())
     }
@@ -690,7 +683,7 @@ pub(crate) fn fill_cell(
     }
     if grapheme_len > 0 {
         grapheme_buf.clear();
-        grapheme_buf.resize(grapheme_len as usize, 0);
+        grapheme_buf.resize(usize::try_from(grapheme_len).unwrap_or(0), 0);
         // The 1.0 ABI takes a GhosttyCodepointBuffer {ptr, cap, len} for this
         // kind, not a bare uint32_t array: handing it the array made the
         // library read codepoints as the destination pointer (SIGSEGV, or
@@ -788,7 +781,7 @@ pub(crate) fn read_grid_ref_cell(
 }
 
 /// The style half of a [`Cell`], converted once per page style.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CachedStyle {
     pub(crate) bold: bool,
     pub(crate) faint: bool,
@@ -804,33 +797,127 @@ pub(crate) struct CachedStyle {
     pub(crate) resolved_style_bg: Option<Rgb>,
 }
 
+const GRID_PAGE_STYLE_SLOTS: usize = 32;
+
 /// Reads many cells of one terminal snapshot with fewer FFI calls than
 /// [`read_grid_ref_cell`] per cell.
 ///
-/// Each cell costs one `ghostty_grid_ref_cell` plus one
-/// `ghostty_cell_get_multi` (content tag, width, codepoint, style id). A
-/// page style is fetched and converted once per (page, style id) and then
-/// reused: the reader borrows the terminal immutably for its whole life, so
-/// no page or style table changes under it. Grapheme clusters and cell
-/// backgrounds take their extra call only when the content tag says the
-/// cell has one. The output is identical to [`read_grid_ref_cell`] (the
-/// oracle tests in `styled_history_tests.rs` hold it to that).
+/// Each cell costs one `ghostty_grid_ref_cell`, then decodes content tag,
+/// width, codepoint, style id, and inline background colors in-process from
+/// the packed 64-bit `GhosttyCell` via [`CellBitLayout`] (falling back to
+/// `ghostty_cell_get_multi` if the manifest is absent). A page style is
+/// fetched once per `(page, style_id)` and cached in a direct-mapped stack
+/// cache for the active page backed by a `HashMap` across pages; `style_id == 0`
+/// is always the default style and needs no FFI call. Grapheme clusters take
+/// their extra call only when the content tag says the cell has one. The output
+/// is identical to [`read_grid_ref_cell`] (the oracle tests in
+/// `styled_history_tests.rs` hold it to that).
 pub(crate) struct GridCellReader<'a> {
     palette: &'a [Rgb; 256],
+    layout: Option<&'static CellBitLayout>,
     grapheme_buf: Vec<u32>,
     styles: HashMap<(usize, sys::GhosttyStyleId), CachedStyle>,
-    last_style: Option<((usize, sys::GhosttyStyleId), CachedStyle)>,
+    active_node: usize,
+    last_style_id: sys::GhosttyStyleId,
+    last_style: CachedStyle,
+    page_slot_ids: [sys::GhosttyStyleId; GRID_PAGE_STYLE_SLOTS],
+    page_slot_styles: [MaybeUninit<CachedStyle>; GRID_PAGE_STYLE_SLOTS],
 }
 
 impl<'a> GridCellReader<'a> {
     pub(crate) fn new(palette: &'a [Rgb; 256]) -> Self {
-        Self { palette, grapheme_buf: Vec::new(), styles: HashMap::new(), last_style: None }
+        Self {
+            palette,
+            layout: CellBitLayout::get(),
+            grapheme_buf: Vec::new(),
+            styles: HashMap::new(),
+            active_node: 0,
+            last_style_id: 0,
+            last_style: CachedStyle::default(),
+            page_slot_ids: [0; GRID_PAGE_STYLE_SLOTS],
+            page_slot_styles: [MaybeUninit::uninit(); GRID_PAGE_STYLE_SLOTS],
+        }
     }
 
     pub(crate) fn read(&mut self, grid_ref: &sys::GhosttyGridRef) -> Result<Cell> {
+        self.read_with_raw(grid_ref).map(|(cell, _)| cell)
+    }
+
+    pub(crate) fn read_with_raw(
+        &mut self,
+        grid_ref: &sys::GhosttyGridRef,
+    ) -> Result<(Cell, sys::GhosttyCell)> {
         let mut raw = sys::GhosttyCell::default();
         check(unsafe { sys::ghostty_grid_ref_cell(grid_ref, &mut raw) })?;
 
+        if let Some(layout) = self.layout {
+            if layout.is_blank_zero(raw) {
+                return Ok((Cell::default(), raw));
+            }
+            let decoded = layout.decode(raw);
+            if decoded.style_id == 0 && decoded.tag == sys::GHOSTTY_CELL_CONTENT_CODEPOINT {
+                let text = if decoded.codepoint == 0 {
+                    String::new()
+                } else {
+                    single_codepoint_string(decoded.codepoint)
+                };
+                return Ok((Cell { text, width: decoded.wide, ..Cell::default() }, raw));
+            }
+            let style = if decoded.style_id == 0 {
+                CachedStyle::default()
+            } else {
+                self.style(grid_ref, decoded.style_id)?
+            };
+            let mut cell = Cell {
+                width: decoded.wide,
+                fg: style.fg,
+                resolved_fg: style.resolved_fg,
+                bold: style.bold,
+                faint: style.faint,
+                italic: style.italic,
+                underline: style.underline_style.is_some(),
+                underline_style: style.underline_style,
+                strikethrough: style.strikethrough,
+                inverse: style.inverse,
+                blink: style.blink,
+                invisible: style.invisible,
+                ..Cell::default()
+            };
+            if decoded.tag == sys::GHOSTTY_CELL_CONTENT_CODEPOINT {
+                if decoded.codepoint != 0 {
+                    cell.text = single_codepoint_string(decoded.codepoint);
+                }
+                cell.bg = style.style_bg;
+                cell.resolved_bg = style.resolved_style_bg;
+            } else if decoded.tag == sys::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME {
+                if decoded.codepoint != 0 {
+                    read_graphemes(grid_ref, &mut self.grapheme_buf, &mut cell.text)?;
+                }
+                cell.bg = style.style_bg;
+                cell.resolved_bg = style.resolved_style_bg;
+            } else if decoded.tag == sys::GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE {
+                cell.bg = ColorSpec::Palette(decoded.bg_palette);
+                cell.resolved_bg = resolve_color_spec(cell.bg, self.palette);
+            } else if decoded.tag == sys::GHOSTTY_CELL_CONTENT_BG_COLOR_RGB {
+                cell.bg = ColorSpec::Rgb(decoded.bg_rgb);
+                cell.resolved_bg = Some(decoded.bg_rgb);
+            } else {
+                cell.bg = style.style_bg;
+                cell.resolved_bg = style.resolved_style_bg;
+            }
+            return Ok((cell, raw));
+        }
+
+        let cell = self.read_via_multi(grid_ref, raw)?;
+        Ok((cell, raw))
+    }
+
+    #[cold]
+    fn read_via_multi(
+        &mut self,
+        grid_ref: &sys::GhosttyGridRef,
+        raw: sys::GhosttyCell,
+    ) -> Result<Cell> {
         let mut tag: sys::GhosttyCellContentTag = sys::GHOSTTY_CELL_CONTENT_CODEPOINT;
         let mut wide: sys::GhosttyCellWide = sys::GHOSTTY_CELL_WIDE_NARROW;
         let mut codepoint: u32 = 0;
@@ -858,12 +945,11 @@ impl<'a> GridCellReader<'a> {
             )
         };
         if multi != sys::GHOSTTY_SUCCESS {
-            // A library that can't answer every key in one call still
-            // answers the per-cell path, field by field.
             return read_grid_ref_cell(grid_ref, self.palette, &mut self.grapheme_buf);
         }
 
-        let style = self.style(grid_ref, style_id)?;
+        let style =
+            if style_id == 0 { CachedStyle::default() } else { self.style(grid_ref, style_id)? };
         let mut cell = Cell {
             width: cell_width_from(wide),
             fg: style.fg,
@@ -882,7 +968,7 @@ impl<'a> GridCellReader<'a> {
 
         match tag {
             sys::GHOSTTY_CELL_CONTENT_CODEPOINT if codepoint != 0 => {
-                cell.text.push(char::from_u32(codepoint).unwrap_or('\u{FFFD}'));
+                cell.text = single_codepoint_string(codepoint);
             }
             sys::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME if codepoint != 0 => {
                 read_graphemes(grid_ref, &mut self.grapheme_buf, &mut cell.text)?;
@@ -902,18 +988,34 @@ impl<'a> GridCellReader<'a> {
         Ok(cell)
     }
 
+    #[inline]
     fn style(
         &mut self,
         grid_ref: &sys::GhosttyGridRef,
         style_id: sys::GhosttyStyleId,
     ) -> Result<CachedStyle> {
-        // Style ids are per page, so the page is part of the key.
-        let key = (grid_ref.node as usize, style_id);
-        if let Some((last_key, style)) = self.last_style
-            && last_key == key
-        {
-            return Ok(style);
+        let node = grid_ref.node as usize;
+        if node == self.active_node {
+            if self.last_style_id == style_id {
+                return Ok(self.last_style);
+            }
+            let slot = usize::from(style_id) & (GRID_PAGE_STYLE_SLOTS.saturating_sub(1));
+            if self.page_slot_ids.get(slot).copied() == Some(style_id) {
+                // SAFETY: `page_slot_ids[slot] == style_id` (`!= 0`) is only
+                // written after initializing `page_slot_styles[slot]`.
+                if let Some(cached) = self.page_slot_styles.get(slot) {
+                    let style = unsafe { cached.assume_init() };
+                    self.last_style_id = style_id;
+                    self.last_style = style;
+                    return Ok(style);
+                }
+            }
+        } else {
+            self.active_node = node;
+            self.last_style_id = 0;
+            self.page_slot_ids = [0; GRID_PAGE_STYLE_SLOTS];
         }
+        let key = (node, style_id);
         let style = match self.styles.get(&key) {
             Some(style) => *style,
             None => {
@@ -926,7 +1028,15 @@ impl<'a> GridCellReader<'a> {
                 style
             }
         };
-        self.last_style = Some((key, style));
+        let slot = usize::from(style_id) & (GRID_PAGE_STYLE_SLOTS.saturating_sub(1));
+        if let Some(id_slot) = self.page_slot_ids.get_mut(slot) {
+            *id_slot = style_id;
+        }
+        if let Some(style_slot) = self.page_slot_styles.get_mut(slot) {
+            style_slot.write(style);
+        }
+        self.last_style_id = style_id;
+        self.last_style = style;
         Ok(style)
     }
 }
@@ -959,18 +1069,56 @@ pub(crate) fn cached_style(style: &sys::GhosttyStyle, palette: &[Rgb; 256]) -> C
     }
 }
 
+#[inline]
+fn single_codepoint_string(codepoint: u32) -> String {
+    if codepoint < 0x80 {
+        let mut s = String::with_capacity(1);
+        s.push(char::from(codepoint.to_le_bytes()[0]));
+        return s;
+    }
+    let ch = char::from_u32(codepoint).unwrap_or(char::REPLACEMENT_CHARACTER);
+    let mut s = String::with_capacity(ch.len_utf8());
+    s.push(ch);
+    s
+}
+
+#[inline]
+fn cursor_shape_from(raw: sys::GhosttyCursorStyle) -> CursorShape {
+    match raw {
+        sys::GHOSTTY_CURSOR_STYLE_BAR => CursorShape::Bar,
+        sys::GHOSTTY_CURSOR_STYLE_UNDERLINE => CursorShape::Underline,
+        sys::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW => CursorShape::BlockHollow,
+        _ => CursorShape::Block,
+    }
+}
+
 /// Appends the cell's grapheme cluster (base codepoint plus extras) to
-/// `text`, exactly as [`read_grid_ref_cell`] does.
-fn read_graphemes(
+/// `text`, using a stack buffer so common clusters take one FFI call.
+#[cold]
+pub(crate) fn read_graphemes(
     grid_ref: &sys::GhosttyGridRef,
     grapheme_buf: &mut Vec<u32>,
     text: &mut String,
 ) -> Result<()> {
+    let mut stack = [0u32; 8];
     let mut grapheme_len = 0usize;
-    let query =
-        unsafe { sys::ghostty_grid_ref_graphemes(grid_ref, ptr::null_mut(), 0, &mut grapheme_len) };
-    if query != sys::GHOSTTY_SUCCESS && query != sys::GHOSTTY_OUT_OF_SPACE {
+    let query = unsafe {
+        sys::ghostty_grid_ref_graphemes(
+            grid_ref,
+            stack.as_mut_ptr(),
+            stack.len(),
+            &mut grapheme_len,
+        )
+    };
+    if query == sys::GHOSTTY_SUCCESS {
+        for &cp in stack.iter().take(grapheme_len.min(stack.len())) {
+            text.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+        }
+        return Ok(());
+    }
+    if query != sys::GHOSTTY_OUT_OF_SPACE {
         check(query)?;
+        return Ok(());
     }
     if grapheme_len > 0 {
         grapheme_buf.clear();
@@ -1121,7 +1269,7 @@ fn render_cell_color(
 pub(crate) fn resolve_color_spec(spec: ColorSpec, palette: &[Rgb; 256]) -> Option<Rgb> {
     match spec {
         ColorSpec::Default => None,
-        ColorSpec::Palette(index) => Some(palette[index as usize]),
+        ColorSpec::Palette(index) => palette.get(usize::from(index)).copied(),
         ColorSpec::Rgb(rgb) => Some(rgb),
     }
 }
@@ -1134,60 +1282,86 @@ struct RunKey {
     underline: Option<UnderlineStyle>,
 }
 
-struct RunAccumulator {
-    key: RunKey,
-    text: String,
-    columns: u16,
-    ambiguous_width: bool,
-}
-
-impl RunAccumulator {
-    fn finish(self) -> StyledRun {
-        StyledRun {
-            text: self.text,
-            fg: self.key.fg,
-            bg: self.key.bg,
-            attrs: self.key.attrs,
-            underline: self.key.underline,
-            width_hint: self.ambiguous_width.then_some(self.columns),
+impl RunKey {
+    #[inline]
+    fn from_cell(cell: &Cell) -> Self {
+        Self {
+            fg: cell.resolved_fg,
+            bg: cell.resolved_bg,
+            attrs: cell.attrs(),
+            underline: cell.underline_style,
         }
     }
 }
 
 fn row_to_runs(row: &[Cell]) -> Vec<StyledRun> {
-    let mut runs: Vec<RunAccumulator> = Vec::new();
+    let mut runs: Vec<StyledRun> = Vec::new();
+    let mut index = 0usize;
     let mut previous_was_wide = false;
 
-    for cell in row {
-        if cell.width == CellWidth::SpacerTail && previous_was_wide {
-            if let Some(run) = runs.last_mut() {
-                run.columns = run.columns.saturating_add(1);
-                run.ambiguous_width = true;
-            }
+    while let Some(first) = row.get(index) {
+        if first.width == CellWidth::SpacerTail && previous_was_wide {
             previous_was_wide = false;
+            index = index.saturating_add(1);
             continue;
         }
 
-        let key = RunKey {
-            fg: cell.resolved_fg,
-            bg: cell.resolved_bg,
-            attrs: cell.attrs(),
-            underline: cell.underline_style,
-        };
-        let text = if cell.text.is_empty() { " " } else { &cell.text };
-        let ambiguous_width = cell.width != CellWidth::Narrow;
+        let key = RunKey::from_cell(first);
+        let mut end = index.saturating_add(1);
+        let mut byte_len = if first.text.is_empty() { 1 } else { first.text.len() };
+        let mut columns: u16 = 1;
+        let mut ambiguous_width = first.width != CellWidth::Narrow;
+        let mut run_prev_wide = first.width == CellWidth::Wide;
 
-        if let Some(run) = runs.last_mut().filter(|run| run.key == key) {
-            run.text.push_str(text);
-            run.columns = run.columns.saturating_add(1);
-            run.ambiguous_width |= ambiguous_width;
-        } else {
-            runs.push(RunAccumulator { key, text: text.to_string(), columns: 1, ambiguous_width });
+        while let Some(cell) = row.get(end) {
+            if cell.width == CellWidth::SpacerTail && run_prev_wide {
+                columns = columns.saturating_add(1);
+                ambiguous_width = true;
+                run_prev_wide = false;
+                end = end.saturating_add(1);
+                continue;
+            }
+            if RunKey::from_cell(cell) != key {
+                break;
+            }
+            byte_len =
+                byte_len.saturating_add(if cell.text.is_empty() { 1 } else { cell.text.len() });
+            columns = columns.saturating_add(1);
+            ambiguous_width |= cell.width != CellWidth::Narrow;
+            run_prev_wide = cell.width == CellWidth::Wide;
+            end = end.saturating_add(1);
         }
-        previous_was_wide = cell.width == CellWidth::Wide;
+
+        let mut text = String::with_capacity(byte_len);
+        let mut fill_prev_wide = false;
+        if let Some(slice) = row.get(index..end) {
+            for cell in slice {
+                if cell.width == CellWidth::SpacerTail && fill_prev_wide {
+                    fill_prev_wide = false;
+                    continue;
+                }
+                if cell.text.is_empty() {
+                    text.push(' ');
+                } else {
+                    text.push_str(&cell.text);
+                }
+                fill_prev_wide = cell.width == CellWidth::Wide;
+            }
+        }
+
+        runs.push(StyledRun {
+            text,
+            fg: key.fg,
+            bg: key.bg,
+            attrs: key.attrs,
+            underline: key.underline,
+            width_hint: ambiguous_width.then_some(columns),
+        });
+        previous_was_wide = run_prev_wide;
+        index = end;
     }
 
-    runs.into_iter().map(RunAccumulator::finish).collect()
+    runs
 }
 
 impl Drop for RenderState {
