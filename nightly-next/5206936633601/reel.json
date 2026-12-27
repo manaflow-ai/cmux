@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "build": "5206936633601",
+  "notes": "notes/5206936633601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89939,
+      "title": "perf(nightly-sim): Wave 2 finale — raw-fd workflow scan, cloned-sha256 inventory, cached expr engine, and fast replay",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89789,
+      "title": "fix(macos): prevent doubled chat text when switching between chat tabs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89789/hv-774237614451-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89575,
+      "title": "fix(macos): cancel stuck floating pane drags on Escape/focus-loss/Ctrl-click and stop TextBox hijacking modified Tab/Return/Escape",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89575/hv-5c332a2de01d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89933,
+      "title": "ci: stop optional Rust target consumers after failed restore",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    }
+  ]
+}
