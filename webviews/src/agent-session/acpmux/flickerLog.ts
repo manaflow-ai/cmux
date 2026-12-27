@@ -38,6 +38,7 @@
 // gallery's stand-in handler, and tests with no sender, send nothing.
 
 import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { writeStorageIfChanged } from "../../ui/runtimeCache";
 import { isPageHidden } from "../../ui/visibleInterval";
 import { watchFirstLoad } from "./firstLoadWatch";
 import { watchFocusLoss } from "./focusLossWatch";
@@ -245,8 +246,7 @@ let applyFrameWatch: ((on: boolean) => void) | undefined;
 /// Turns the frame watch on or off: here at once, in the origin's other pages via `storage`, and in later pages.
 export function setFrameWatch(on: boolean, win: Window = window): void {
   try {
-    if (on) win.localStorage?.setItem(FRAME_WATCH_KEY, "on");
-    else win.localStorage?.removeItem(FRAME_WATCH_KEY);
+    writeStorageIfChanged(win.localStorage, FRAME_WATCH_KEY, on ? "on" : null);
   } catch {
     // No storage: this page still follows the call.
   }

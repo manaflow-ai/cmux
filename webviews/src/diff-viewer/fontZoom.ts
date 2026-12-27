@@ -14,6 +14,8 @@
 // must match the drawn rows.
 
 /** The zoom's range, in pixels. */
+import { writeStorageIfChanged } from "../ui/runtimeCache";
+
 export const DIFF_CODE_SIZE = { min: 8, max: 32 } as const;
 /** The chat's code block size and line at a text scale of 1 (chatDisplay.ts `chatMetrics`: 12 on 20). */
 const CHAT_CODE = { size: 12, line: 20 } as const;
@@ -112,8 +114,7 @@ export class DiffFontZoom {
     const next = command === "zoomReset" ? null : clamp(this.fontSize + (command === "zoomIn" ? 1 : -1));
     this.size = next === base ? null : next;
     try {
-      if (this.size === null) this.storage?.removeItem(STORAGE_KEY);
-      else this.storage?.setItem(STORAGE_KEY, String(this.size));
+      writeStorageIfChanged(this.storage, STORAGE_KEY, this.size === null ? null : String(this.size));
     } catch {
       // A full or refused storage only loses the size on the next reload.
     }

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useSyncExternalStore } from "re
 import { type TranscriptView } from "./transcriptView";
 import { forgetThoughtChoices } from "./thoughtChoices";
 import { notifyDisclosure, subscribeDisclosure } from "./disclosureStore";
+import { getLru, touchLru } from "../../../ui/runtimeCache";
 
 /**
  * Disclosure state for transcript details. Rows are virtualized, so the state cannot live in a
@@ -122,7 +123,7 @@ function invalidateNamed(sessionId: string): void {
 /// one O(choices) index per affected chat change.
 export function choicesNaming(sessionId: string | undefined, ids: Iterable<string>): string {
   const chat = sessionId || DEFAULT_SESSION;
-  let index = named.get(chat);
+  let index = getLru(named, chat);
   if (!index) {
     index = new Map();
     const chatLen = chat.length;
@@ -147,10 +148,8 @@ export function choicesNaming(sessionId: string | undefined, ids: Iterable<strin
 
 function save(sessionId: string, key: string, value: boolean, rows?: Iterable<string>): void {
   const all = load();
-  let session = all.get(sessionId);
-  if (!session) all.set(sessionId, (session = new Map()));
-  session.delete(key);
-  session.set(key, value);
+  const session = touchLru(all, sessionId, all.get(sessionId) ?? new Map());
+  touchLru(session, key, value);
   while (session.size > DISCLOSURE_LIMIT) session.delete(session.keys().next().value!);
   invalidateNamed(sessionId);
   while (all.size > SESSION_LIMIT) {
