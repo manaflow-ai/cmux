@@ -356,9 +356,12 @@ describe("AcpmuxDirectClient rapid multi-tab switch cancellation and speed", () 
     ).cmuxAcpmuxActions ??= {});
     const prevTailGet = nativeActions["chat.tail.get"];
     const prevUnsent = nativeActions["chat.unsent.get"];
-    // Deliberately stall chat.tail.get (120ms) so fast live `early` attach should beat it!
-    nativeActions["chat.tail.get"] = async () => {
-      await new Promise((r) => setTimeout(r, 120));
+    const pendingTailGets: Array<() => void> = [];
+    // Hold chat.tail.get open on a deferred promise so fast live `early` attach must beat it.
+    nativeActions["chat.tail.get"] = async (params) => {
+      if (params.sessionId !== "tab-a") {
+        await new Promise<void>((resolve) => pendingTailGets.push(resolve));
+      }
       return null;
     };
     nativeActions["chat.unsent.get"] = async () => {
@@ -396,19 +399,22 @@ describe("AcpmuxDirectClient rapid multi-tab switch cancellation and speed", () 
     }
 
     let latest: AcpmuxSnapshot | undefined;
+    let resolveTabA!: () => void;
+    const tabAReady = new Promise<void>((resolve) => {
+      resolveTabA = resolve;
+    });
     const client = await AcpmuxDirectClient.connect(
       { ...mockHost, sessionId: "tab-a" },
       (snap) => {
         latest = snap;
+        if (snap.sessionId === "tab-a") resolveTabA();
       },
       undefined,
       () => new RapidSocket() as unknown as WebSocket,
     );
 
     try {
-      for (let i = 0; i < 100 && latest?.sessionId !== "tab-a"; i += 1) {
-        await new Promise((r) => setTimeout(r, 5));
-      }
+      await tabAReady;
       expect(latest?.sessionId).toBe("tab-a");
 
       const unsentBefore = unsentReads;
@@ -425,15 +431,18 @@ describe("AcpmuxDirectClient rapid multi-tab switch cancellation and speed", () 
       const elapsedD = performance.now() - t0;
       expect(selectedD).toBe("tab-d");
       expect(latest?.sessionId).toBe("tab-d");
-      // Early attach for tab-d must NOT stall for the 120ms slow chat.tail.get!
+      // Early attach for tab-d must NOT stall for unresolved chat.tail.get or the 150ms fallback timer.
+      expect(pendingTailGets.length).toBeGreaterThan(0);
       expect(elapsedD).toBeLessThan(100);
       expect(latest?.rows.some((r) => r.text?.includes("Unique reply for tab-d"))).toBe(true);
       expect(latest?.rows.some((r) => r.text?.includes("tab-b") || r.text?.includes("tab-c"))).toBe(false);
 
-      // Flush abandoned slow replies from B and C: they must never overwrite D's rows!
+      // Flush abandoned slow replies from B and C (and stalled tail reads): they must never overwrite D's rows!
       while (delayedReplies.length > 0) delayedReplies.shift()!();
+      while (pendingTailGets.length > 0) pendingTailGets.shift()!();
       await Promise.all([pB, pC]);
-      await new Promise((r) => setTimeout(r, 10));
+      await new Promise<void>((resolve) => queueMicrotask(resolve));
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       expect(latest?.sessionId).toBe("tab-d");
       expect(latest?.rows.some((r) => r.text?.includes("Unique reply for tab-d"))).toBe(true);
       expect(latest?.rows.some((r) => r.text?.includes("tab-b") || r.text?.includes("tab-c"))).toBe(false);
@@ -448,6 +457,8 @@ describe("AcpmuxDirectClient rapid multi-tab switch cancellation and speed", () 
       expect(latest?.rows.some((r) => r.text?.includes("Unique reply for tab-a"))).toBe(true);
       expect(latest?.rows.some((r) => r.text?.includes("tab-d"))).toBe(false);
     } finally {
+      while (delayedReplies.length > 0) delayedReplies.shift()!();
+      while (pendingTailGets.length > 0) pendingTailGets.shift()!();
       client.close();
       if (prevTailGet) nativeActions["chat.tail.get"] = prevTailGet;
       else delete nativeActions["chat.tail.get"];
