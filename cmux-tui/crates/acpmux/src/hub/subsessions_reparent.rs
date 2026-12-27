@@ -23,9 +23,33 @@ impl Hub {
         }
     }
 
-    /// Moves every open (non-closed) sub-session of `old_parent` onto `new_parent`, updating
-    /// `subsession.started_by`, `lineage`, `parent_id`, the open/live sub-session index, active
-    /// run/wait slots, work-below/asks-below indicators, and watcher summaries.
+    /// Settles a newly started child's width reservation and follows any account-switch reparent
+    /// chain recorded for `parent` while `start_reserved` was in flight (`hub/subsessions.rs`).
+    /// Returns the child's effective parent after following any successors.
+    pub(in crate::hub) fn settle_and_follow_reparent(
+        &self,
+        slot: super::subsession_index::Reservation<'_>,
+        parent: &Arc<Session>,
+        child: &Arc<Session>,
+    ) -> Arc<Session> {
+        let mut next = slot.settle(child);
+        let mut current = parent.clone();
+        for _ in 0..16 {
+            let Some(next_id) = next else { break };
+            if next_id == current.id {
+                break;
+            }
+            let Some(successor) = self.session_get(&next_id) else { break };
+            self.reparent_child_set(&current, &successor, std::slice::from_ref(&child.id));
+            current = successor;
+            next = self.subsessions.reparent_target(&current.id);
+        }
+        current
+    }
+
+    /// Moves every open (non-closed) sub-session of `old_parent` onto `new_parent`, recording
+    /// `old_parent -> new_parent` atomically with the open-children snapshot so starts already in
+    /// flight follow `new_parent` when they settle.
     pub(in crate::hub) fn reparent_open_subsessions(
         &self,
         old_parent: &Session,
@@ -34,18 +58,23 @@ impl Hub {
         if old_parent.id == new_parent.id {
             return;
         }
-        let child_ids = self.subsessions.open_children(&old_parent.id);
+        let child_ids =
+            self.subsessions.record_reparent_and_open_children(&old_parent.id, &new_parent.id);
         if child_ids.is_empty() {
             return;
         }
-        let mut moved_any = false;
+        self.reparent_child_set(old_parent, new_parent, &child_ids);
+    }
+
+    fn reparent_child_set(&self, old_parent: &Session, new_parent: &Session, child_ids: &[String]) {
         let mut moved_children: Vec<Arc<Session>> = Vec::new();
+        let mut wake_runs = false;
         for child_id in child_ids {
-            let Some(child) = self.session_get(&child_id) else { continue };
-            let moved = {
+            let Some(child) = self.session_get(child_id) else { continue };
+            let (moved, runs_changed) = {
                 let mut meta = child.meta.lock().unwrap_or_else(|e| e.into_inner());
                 if meta.status == SessionStatus::Closed {
-                    false
+                    (false, false)
                 } else if let Some(link) = meta.subsession.as_mut()
                     && link.started_by == old_parent.id
                 {
@@ -70,14 +99,23 @@ impl Hub {
                         &short_name,
                         status,
                     );
-                    true
+                    // Transfer run/wait slots while still holding `child.meta` so `take_run_slot`
+                    // and `mark_waiting_for_slot` (same lock order) cannot strand a slot on
+                    // `old_parent`.
+                    let runs_changed = self.subsession_runs.reparent_locked(
+                        &old_parent.id,
+                        &new_parent.id,
+                        &child.id,
+                    );
+                    (true, runs_changed)
                 } else {
-                    false
+                    (false, false)
                 }
             };
+            if runs_changed {
+                wake_runs = true;
+            }
             if moved {
-                moved_any = true;
-                self.subsession_runs.reparent(&old_parent.id, &new_parent.id, &child.id);
                 let had_lane_link = self.lane_links(|links| {
                     if let Some(link) = links.get_mut(&child.id)
                         && link.parent == old_parent.id
@@ -101,7 +139,10 @@ impl Hub {
                 moved_children.push(child);
             }
         }
-        if !moved_any {
+        if wake_runs {
+            self.subsession_runs.wake();
+        }
+        if moved_children.is_empty() {
             return;
         }
         // Update `lineage.root` on open descendants whose root was `old_parent`.

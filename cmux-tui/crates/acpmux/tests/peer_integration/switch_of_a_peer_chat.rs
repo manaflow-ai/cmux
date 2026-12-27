@@ -349,13 +349,26 @@ async fn non_owner_and_agent_callers_are_refused_peer_account_switch_even_with_c
 
 #[tokio::test]
 async fn old_peer_refuses_forwarded_route_add_with_peer_account_add_unsupported() {
-    let dir = tempfile::tempdir().unwrap();
-    let (port, asked) =
-        Lying::serve(vec![far_session("far")], vec!["trustGate"], json!({"id": "claude-2"})).await;
-    let a = peer_hub(dir.path(), "leo-home", port, true).await;
-    let _ = a.sessions().await;
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying {
+        instance: json!("l-run"),
+        sessions: vec![json!({"sessionId": "far-1", "name": "far"})],
+        features: vec!["trustGate"],
+        answers: json!({"id": "claude-2"}),
+        ..Lying::default()
+    };
+    let asked = says.asked.clone();
+    let port = lying_peer(says).await;
+    a.add_peer("leo-home", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while a.resolve_remote("leo-home/far").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
-    let mut owner = Client::connect_with_auth(&a, Origin::Local, ConnAuth::LocalSocket).await;
+    let mut owner = client(a.clone()).await;
     let reply = owner
         .raw(
             method::MUX_ROUTE_ADD,
@@ -384,18 +397,40 @@ async fn old_peer_refuses_forwarded_route_add_with_peer_account_add_unsupported(
 #[tokio::test]
 async fn owner_forwarded_peer_route_add_allows_subscription_only_and_refuses_non_owners_and_agents()
 {
-    let dir = tempfile::tempdir().unwrap();
+    let a = hub(config(PermissionPolicy::Ask)).await;
     let (port, asked) = capable_peer(
-        vec![far_session("far")],
+        vec![json!({"sessionId": "far-1", "name": "far"})],
         vec!["trustGate"],
         vec![acpmux::capabilities::PEER_ACCOUNT_SWITCH, acpmux::capabilities::PEER_ACCOUNT_ADD],
         json!({"id": "claude-2", "kind": "direct-subscription", "families": ["claude"]}),
     )
     .await;
-    let a = peer_hub(dir.path(), "leo-home", port, true).await;
-    let _ = a.sessions().await;
+    a.add_peer("leo-home", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while a.resolve_remote("leo-home/far").is_none() {
+        assert!(tokio::time::Instant::now() < deadline, "the peer's chat never arrived");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
-    let mut owner = Client::connect_with_auth(&a, Origin::Local, ConnAuth::LocalSocket).await;
+    let authed_client = |origin: Origin, auth: ConnAuth, init_meta: Option<Value>| {
+        let a = a.clone();
+        async move {
+            let (in_tx, in_rx) = mpsc::channel(64);
+            let (out_tx, out_rx) = mpsc::channel(256);
+            tokio::spawn(serve_connection_authed(a, in_rx, out_tx, origin, auth));
+            let mut c = C { tx: in_tx, rx: out_rx, next: 0 };
+            let mut init = json!({"protocolVersion": 1});
+            if let Some(meta) = init_meta {
+                init["_meta"] = meta;
+            }
+            c.call(method::INITIALIZE, init).await.unwrap();
+            c
+        }
+    };
+
+    let mut owner = client(a.clone()).await;
     let ok = owner
         .raw(
             method::MUX_ROUTE_ADD,
@@ -426,12 +461,21 @@ async fn owner_forwarded_peer_route_add_allows_subscription_only_and_refuses_non
         );
     }
 
-    // Autonomous agent session must be refused both peer route/add and account/sign_in.
-    let agent_sess = a.new_session(acpmux::hub::NewRequest::default()).await.unwrap();
-    let agent_tok = a.caller_token(&agent_sess.id);
-    let mut agent =
-        Client::connect_with_auth_and_caller(&a, Origin::Local, ConnAuth::LocalSocket, &agent_tok)
-            .await;
+    // Autonomous agent session must be refused both peer route/add AND peer-targeted account/sign_in
+    // BEFORE forwarding so caller identity is never lost across the peer hop.
+    let local_sess = owner
+        .call(method::SESSION_NEW, json!({"cwd": std::env::temp_dir(), "mcpServers": []}))
+        .await
+        .unwrap();
+    let agent_sid = local_sess["sessionId"].as_str().unwrap().to_owned();
+    let agent_tok = acpmux::hub::person::caller_token(&agent_sid);
+    let mut agent = authed_client(
+        Origin::Local,
+        ConnAuth::LocalSocket,
+        Some(json!({"acpmux": {"callerSession": {"sessionId": agent_sid, "token": agent_tok}}})),
+    )
+    .await;
+
     let add_refused = agent
         .raw(
             method::MUX_ROUTE_ADD,
@@ -445,15 +489,20 @@ async fn owner_forwarded_peer_route_add_allows_subscription_only_and_refuses_non
         .await;
     assert!(add_refused.get("error").is_some(), "agent must be refused route/add: {add_refused}");
 
-    let signin_refused = agent.raw(method::MUX_ACCOUNT_SIGN_IN, json!({"family": "claude"})).await;
-    assert!(
-        signin_refused.get("error").is_some(),
-        "agent must be refused account/sign_in: {signin_refused}"
-    );
+    for params in [
+        json!({"family": "claude"}),
+        json!({"family": "claude", "sessionId": "leo-home/far", "flow": "browser"}),
+    ] {
+        let signin_refused = agent.raw(method::MUX_ACCOUNT_SIGN_IN, params).await;
+        assert!(
+            signin_refused.get("error").is_some(),
+            "agent must be refused account/sign_in before peer forward: {signin_refused}"
+        );
+    }
 
-    // Web guest must also be refused peer route/add.
-    let mut web = Client::connect_with_auth(&a, Origin::Web, ConnAuth::ListenerToken).await;
-    let web_refused = web
+    // Web guest must also be refused both peer route/add and peer account/sign_in before forward.
+    let mut web = authed_client(Origin::Web, ConnAuth::ListenerToken, None).await;
+    let web_add_refused = web
         .raw(
             method::MUX_ROUTE_ADD,
             json!({
@@ -465,8 +514,15 @@ async fn owner_forwarded_peer_route_add_allows_subscription_only_and_refuses_non
         )
         .await;
     assert!(
-        web_refused.get("error").is_some(),
-        "web guest must be refused route/add: {web_refused}"
+        web_add_refused.get("error").is_some(),
+        "web guest must be refused route/add: {web_add_refused}"
+    );
+    let web_signin_refused = web
+        .raw(method::MUX_ACCOUNT_SIGN_IN, json!({"family": "claude", "sessionId": "leo-home/far"}))
+        .await;
+    assert!(
+        web_signin_refused.get("error").is_some(),
+        "web guest must be refused account/sign_in: {web_signin_refused}"
     );
 
     assert_eq!(

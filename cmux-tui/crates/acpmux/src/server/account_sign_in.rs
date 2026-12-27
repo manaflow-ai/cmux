@@ -147,7 +147,7 @@ pub fn allowed(origin: Origin, auth: ConnAuth, params: &Value) -> bool {
     super::agent_login::allowed(origin, auth, params)
 }
 
-fn refused() -> RpcError {
+pub(super) fn refused() -> RpcError {
     RpcError::new(
         -32000,
         "accounts sign in only from this machine, its cmux app, or its owner's own machine",

@@ -204,7 +204,7 @@ test("the ACP sign-in fallback never names a harness that is not an installed AC
   expect(loginFor([], [{ id: "a b;rm", kind: "acp" }], "a b;rm")).toBeUndefined();
 });
 
-test("localAccountSignIn falls back to device flow for Codex when openOnMachine is unavailable", async () => {
+test("localAccountSignIn cancels unreachable Codex browser login without spending a second start and uses device flow on the next click", async () => {
   const calls: unknown[][] = [];
   const opened: string[] = [];
   const via = localAccountSignIn({
@@ -246,11 +246,22 @@ test("localAccountSignIn falls back to device flow for Codex when openOnMachine 
     openURL: (url) => opened.push(url),
   });
 
-  const started = await via.run({ action: "signInStart", family: "codex" });
-  expect(started.ok).toBe(true);
-  if (started.ok) {
-    expect(started.value.signIn?.loginId).toBe("login-device");
-    expect(started.value.signIn?.userCode).toBe("ABCD-EFGH");
+  // First click: Chromium capture fails -> cancel browser login, do not issue a second start on
+  // the spent gesture, do not open the dead localhost URL, and return an error.
+  const first = await via.run({ action: "signInStart", family: "codex" });
+  expect(first.ok).toBe(false);
+  expect(calls).toEqual([
+    ["start", "codex", "leo-home/s1", undefined, "browser"],
+    ["cancel", "login-browser", "leo-home/s1"],
+  ]);
+  expect(opened).toEqual([]);
+
+  // Next click (fresh gesture): chooses device flow before spending the click.
+  const second = await via.run({ action: "signInStart", family: "codex" });
+  expect(second.ok).toBe(true);
+  if (second.ok) {
+    expect(second.value.signIn?.loginId).toBe("login-device");
+    expect(second.value.signIn?.userCode).toBe("ABCD-EFGH");
   }
   expect(calls).toEqual([
     ["start", "codex", "leo-home/s1", undefined, "browser"],

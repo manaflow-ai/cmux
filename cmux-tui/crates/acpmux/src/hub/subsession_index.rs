@@ -31,6 +31,9 @@ struct IndexState {
     /// Every short name a child of each parent has or had, open or closed;
     /// a failed start keeps its name, so a name is never given twice.
     names: HashMap<String, BTreeSet<String>>,
+    /// Account-switch reparenting redirect (`old_parent -> new_parent`), recorded atomically with
+    /// the open-children snapshot so in-flight starts follow the successor when they settle.
+    reparented_to: HashMap<String, String>,
 }
 
 /// Notes `child` of `parent` in or out of `sets`; whether that changed it.
@@ -129,6 +132,46 @@ impl Index {
         }
     }
 
+    /// Atomically records an account-switch reparent redirect `old_parent -> new_parent` and
+    /// returns the open children currently under `old_parent`.
+    pub(in crate::hub) fn record_reparent_and_open_children(
+        &self,
+        old_parent: &str,
+        new_parent: &str,
+    ) -> Vec<String> {
+        let mut s = self.lock();
+        if old_parent != new_parent {
+            s.reparented_to.insert(old_parent.to_owned(), new_parent.to_owned());
+        }
+        s.open.get(old_parent).map(|set| set.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Returns the account-switch successor of `parent`, if `parent` was reparented.
+    pub(in crate::hub) fn reparent_target(&self, parent: &str) -> Option<String> {
+        self.lock().reparented_to.get(parent).cloned()
+    }
+
+    /// Atomically notes `child` of `parent` and returns any recorded reparent successor for `parent`.
+    fn note_status_and_reparent_target(
+        &self,
+        parent: &str,
+        child: &str,
+        status: SessionStatus,
+    ) -> Option<String> {
+        let mut s = self.lock();
+        if note(&mut s.open, parent, child, status != SessionStatus::Closed) {
+            if s.open.contains_key(parent) {
+                s.changes += 1;
+                let changes = s.changes;
+                s.open_changes.insert(parent.to_owned(), changes);
+            } else {
+                s.open_changes.remove(parent);
+            }
+        }
+        note(&mut s.live, parent, child, holds_width_slot(status));
+        s.reparented_to.get(parent).cloned()
+    }
+
     /// The open (not closed) children of `parent`.
     pub(in crate::hub) fn open_children(&self, parent: &str) -> Vec<String> {
         self.lock().open.get(parent).map(|s| s.iter().cloned().collect()).unwrap_or_default()
@@ -201,9 +244,9 @@ impl Reservation<'_> {
     /// live. Under the child's meta lock, like every other
     /// change of its entry ([`Hub::set_status`]), so the index follows the
     /// order of the status writes.
-    pub(super) fn settle(self, child: &Session) {
+    pub(in crate::hub) fn settle(self, child: &Session) -> Option<String> {
         let m = child.meta.lock().unwrap_or_else(|e| e.into_inner());
-        self.index.note_status(self.parent, &child.id, m.status);
+        self.index.note_status_and_reparent_target(self.parent, &child.id, m.status)
     }
 }
 

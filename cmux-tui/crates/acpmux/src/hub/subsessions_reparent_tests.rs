@@ -168,3 +168,124 @@ async fn reparent_moves_open_subsessions_and_descendant_roots_leaving_closed_chi
         "new parent must receive reparented child's turn_ended: {after_new:?}"
     );
 }
+
+#[tokio::test]
+async fn inflight_reserved_start_follows_reparent_chain_on_settle() {
+    let hub = test_hub();
+    let parent1 = insert_session(&hub, "p1", SessionStatus::Ready, None, None, None);
+    let parent2 = insert_session(&hub, "p2", SessionStatus::Ready, None, None, Some("p1"));
+    let parent3 = insert_session(&hub, "p3", SessionStatus::Ready, None, None, Some("p2"));
+
+    // Reserve a width slot on p1 while p1 has 0 open children (simulating start_subsession in flight).
+    let slot = hub.subsessions.reserve(&parent1.id, 4, &[]).expect("width slot reserved");
+
+    // Two chained account switches happen while the child start is still awaiting folder/harness setup.
+    hub.reparent_open_subsessions(&parent1, &parent2);
+    hub.reparent_open_subsessions(&parent2, &parent3);
+
+    // Child finishes starting with p1 as its initial started_by, then settles its reservation.
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "child-inflight",
+        "name": "child-inflight",
+        "harness": "claude",
+        "cwd": "/tmp",
+        "status": "running",
+        "createdAt": 1,
+        "updatedAt": 1
+    }))
+    .unwrap();
+    meta.subsession = Some(SubsessionLink {
+        started_by: "p1".into(),
+        short_name: "late".into(),
+        depth: 1,
+        offered: false,
+    });
+    meta.lineage =
+        Some(Lineage { parent: "p1".into(), root: "p1".into(), depth: 1, tool_call_id: None });
+    meta.parent_id = Some("p1".into());
+    let child = hub.insert_test_session(meta);
+    hub.lane_link(&parent1.id, &child.id, true);
+
+    let effective = hub.settle_and_follow_reparent(slot, &parent1, &child);
+    assert_eq!(effective.id, "p3");
+    let cm = child.meta();
+    assert_eq!(cm.subsession.as_ref().unwrap().started_by, "p3");
+    assert_eq!(cm.lineage.as_ref().unwrap().parent, "p3");
+    assert_eq!(cm.lineage.as_ref().unwrap().root, "p3");
+    assert_eq!(cm.parent_id.as_deref(), Some("p3"));
+    assert_eq!(hub.lane_report_parent(&child.id).as_deref(), Some("p3"));
+    assert!(hub.subsessions.open_children("p1").is_empty());
+    assert!(hub.subsessions.open_children("p2").is_empty());
+    assert_eq!(hub.subsessions.open_children("p3"), vec!["child-inflight".to_owned()]);
+    assert!(hub.work_below_since(&parent3).is_some());
+}
+
+#[tokio::test]
+async fn reparented_running_child_counts_toward_successor_max_running_limit() {
+    let hub = test_hub();
+    let old_parent = insert_session(&hub, "lim-old", SessionStatus::Ready, None, None, None);
+    let new_parent =
+        insert_session(&hub, "lim-new", SessionStatus::Ready, None, None, Some("lim-old"));
+    // Cap new_parent to maxRunning = 1.
+    new_parent.write_meta(|m| {
+        m.subsession_limits.max_running = Some(1);
+    });
+
+    let child_a = insert_session(
+        &hub,
+        "lim-child-a",
+        SessionStatus::Running,
+        Some(SubsessionLink {
+            started_by: "lim-old".into(),
+            short_name: "a".into(),
+            depth: 1,
+            offered: false,
+        }),
+        Some(Lineage {
+            parent: "lim-old".into(),
+            root: "lim-old".into(),
+            depth: 1,
+            tool_call_id: None,
+        }),
+        Some("lim-old"),
+    );
+    let child_b = insert_session(
+        &hub,
+        "lim-child-b",
+        SessionStatus::Ready,
+        Some(SubsessionLink {
+            started_by: "lim-old".into(),
+            short_name: "b".into(),
+            depth: 1,
+            offered: false,
+        }),
+        Some(Lineage {
+            parent: "lim-old".into(),
+            root: "lim-old".into(),
+            depth: 1,
+            tool_call_id: None,
+        }),
+        Some("lim-old"),
+    );
+
+    let prov = json!({"kind": crate::hub::subsessions::PROVENANCE_KIND});
+    let slot_a = hub.take_run_slot(&child_a, Some(&prov)).expect("slot a").expect("some slot a");
+    hub.reparent_open_subsessions(&old_parent, &new_parent);
+
+    assert_eq!(hub.subsession_runs.running("lim-old"), 0);
+    assert_eq!(hub.subsession_runs.running("lim-new"), 1);
+
+    // Second reparented child must be refused while child_a holds new_parent's sole run slot.
+    let err = hub
+        .take_run_slot(&child_b, Some(&prov))
+        .err()
+        .expect("child_b must respect new_parent maxRunning=1");
+    assert_eq!(err, "lim-new");
+
+    // Once child_a finishes, child_b acquires the slot under new_parent.
+    drop(slot_a);
+    let _slot_b =
+        hub.take_run_slot(&child_b, Some(&prov)).expect("child_b admitted").expect("some slot b");
+    assert_eq!(hub.subsession_runs.running("lim-new"), 1);
+}

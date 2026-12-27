@@ -91,6 +91,7 @@ export function localAccountSignIn({
   openURL,
   onSignedIn,
 }: Options): AccountSignInTransport {
+  let codexBrowserUnavailable = false;
   const call = async (step: (live: LocalSignInClient) => Promise<unknown>) => {
     const live = client();
     if (!live) return { ok: false as const, error: { reason: "other" } };
@@ -108,8 +109,9 @@ export function localAccountSignIn({
           const family = params.family;
           if (!family || !isLocalSignInFamily(family) || params.account)
             return { ok: false, error: { reason: "unsupported" } };
-          const askedFlow = params.flow ?? flow;
-          let step = await call((live) => live.accountSignInStart(family, sid, params.name, askedFlow));
+          const askedFlow =
+            params.flow ?? (family === "codex" && flow === "browser" && codexBrowserUnavailable ? "device" : flow);
+          const step = await call((live) => live.accountSignInStart(family, sid, params.name, askedFlow));
           if (step.ok === false) return step;
           // An older daemon: no sign-in, so the dialog adds the route as it did before.
           if (step.ok === "missing") return { ok: true, value: {} };
@@ -119,16 +121,13 @@ export function localAccountSignIn({
           if (auto && reply.opensItself !== true && openOnMachine) {
             const opened = await openOnMachine(auto.url);
             if (opened) return { ok: true, value: { signIn: reply } };
-            // Codex's browser flow has no manual paste page: cancel it and fall back to device code.
+            // Codex's browser flow has no manual paste page, and this click's gesture was already
+            // spent on the browser start. Cancel it, remember to choose device code before spending
+            // the next click, and return an error rather than returning the cancelled browser login.
             if (family === "codex" && askedFlow === "browser" && reply.url === reply.autoUrl) {
               if (reply.loginId) await call((live) => live.accountSignInCancel(reply.loginId, sid));
-              const deviceStep = await call((live) => live.accountSignInStart(family, sid, params.name, "device"));
-              if (deviceStep.ok === true) {
-                reply = deviceStep.reply as SignInStartWire;
-                const fallbackPage = pageToOpen(reply);
-                if (fallbackPage) openURL(fallbackPage);
-                return { ok: true, value: { signIn: reply } };
-              }
+              if (!params.flow) codexBrowserUnavailable = true;
+              return { ok: false, error: { reason: "other" } };
             }
             reply = withoutAutoCallback(reply);
             const manual = pageToOpen(reply);

@@ -489,11 +489,11 @@ impl Hub {
             }
         };
         let (child, reply, worktree) = self.start_reserved(parent, &pm, lineage, req).await?;
-        slot.settle(&child);
+        let effective_parent = self.settle_and_follow_reparent(slot, parent, &child);
         // A stop_session close:true of an ancestor that ran while this start
         // was in flight did not see the child: close it now, not orphaned
         // (and its worktree, dropped unkept, is removed).
-        if parent.read_meta(|m| m.status) == SessionStatus::Closed {
+        if effective_parent.read_meta(|m| m.status) == SessionStatus::Closed {
             let why =
                 crate::close_why::CloseWhy::by("daemon", "its parent closed while it started");
             let _ = self.kill_why(&child, false, why).await;
