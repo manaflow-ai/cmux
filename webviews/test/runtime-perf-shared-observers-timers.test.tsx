@@ -184,6 +184,12 @@ describe("shared observer consolidation and parked-tab visibility parity", () =>
       // AutoRetryLoop: defaultVisible() returns false while data-cmux-page-hidden is set.
       window.document.documentElement.setAttribute(PAGE_HIDDEN_ATTRIBUTE, "");
       let retried = 0;
+      let retryTimersArmed = 0;
+      const realSetTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = ((...args: Parameters<typeof setTimeout>) => {
+        retryTimersArmed += 1;
+        return realSetTimeout(...args);
+      }) as typeof setTimeout;
       const loop = new AutoRetryLoop(
         () => {
           retried += 1;
@@ -198,8 +204,12 @@ describe("shared observer consolidation and parked-tab visibility parity", () =>
           },
         },
       );
-      loop.fail();
-      await new Promise((r) => setTimeout(r, 15));
+      try {
+        loop.fail();
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+      expect(retryTimersArmed).toBe(0);
       expect(retried).toBe(0);
 
       window.document.documentElement.removeAttribute(PAGE_HIDDEN_ATTRIBUTE);
