@@ -115,15 +115,59 @@ export const HARNESS_TOOL_NAMES: Record<Harness, Record<string, CanonicalTool>> 
 };
 
 /// Every harness's names, case-blind. Two harnesses that share a name mean one tool by it.
-const BY_NAME = new Map<string, CanonicalTool>(
-  Object.values(HARNESS_TOOL_NAMES).flatMap((names) =>
-    Object.entries(names).map(([name, tool]) => [name.toLowerCase(), tool] as const),
-  ),
-);
+const BY_NAME = new Map<string, CanonicalTool>();
+/// Direct exact-case + lowercase lookup table so common names avoid trim/toLowerCase allocations.
+const BY_EXACT_NAME = new Map<string, CanonicalTool>();
+let MAX_NAME_LEN = 0;
+
+for (const names of Object.values(HARNESS_TOOL_NAMES)) {
+  for (const [name, tool] of Object.entries(names)) {
+    const lower = name.toLowerCase();
+    BY_NAME.set(lower, tool);
+    BY_EXACT_NAME.set(name, tool);
+    BY_EXACT_NAME.set(lower, tool);
+    if (lower.length > MAX_NAME_LEN) MAX_NAME_LEN = lower.length;
+  }
+}
+
+const WS_CHAR_RE = /\s/;
+
+function isWsAt(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c <= 32) return c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12;
+  if (c < 160) return false;
+  return WS_CHAR_RE.test(text[index]!);
+}
+
+function isLineTerminator(c: number): boolean {
+  return c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
+}
 
 /// The canonical tool a harness's name stands for, or undefined for a name no table knows.
 export function toolForName(name: string): CanonicalTool | undefined {
-  return BY_NAME.get(name.trim().toLowerCase());
+  const exact = BY_EXACT_NAME.get(name);
+  if (exact !== undefined) return exact;
+  const len = name.length;
+  if (len === 0) return undefined;
+  let start = 0;
+  while (start < len && isWsAt(name, start)) start += 1;
+  let end = len;
+  while (end > start && isWsAt(name, end - 1)) end -= 1;
+  const trimmedLen = end - start;
+  if (trimmedLen === 0 || trimmedLen > MAX_NAME_LEN) return undefined;
+  let needsLower = false;
+  for (let i = start; i < end; i += 1) {
+    const c = name.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || c >= 128) {
+      needsLower = true;
+      break;
+    }
+  }
+  if (!needsLower) {
+    return start === 0 && end === len ? undefined : BY_NAME.get(name.slice(start, end));
+  }
+  const slice = start === 0 && end === len ? name : name.slice(start, end);
+  return BY_NAME.get(slice.toLowerCase());
 }
 
 /// The verb a canonical call's row starts with, as acpmux titles Claude Code's calls; a search reads
@@ -157,18 +201,110 @@ const CANONICAL_KIND: Partial<Record<CanonicalTool, string>> = {
   write: "edit",
 };
 
+const KIND_READ = new WeakMap<Tool, string | undefined>();
+
 /// The ACP kind a call is drawn by: its canonical tool's, else the kind its harness sent.
 export function toolKind(tool: Tool): string | undefined {
-  const call = canonicalCall(tool);
-  return (call && CANONICAL_KIND[call.tool]) ?? tool.kind;
+  if (KIND_READ.has(tool)) return KIND_READ.get(tool);
+  if (READ.has(tool)) {
+    const call = READ.get(tool);
+    const kind = (call && CANONICAL_KIND[call.tool]) ?? tool.kind;
+    KIND_READ.set(tool, kind);
+    return kind;
+  }
+  const kind = readKind(tool);
+  KIND_READ.set(tool, kind);
+  return kind;
 }
 
-/// Gemini CLI's descriptions, which it sends as titles.
-const GEMINI_FETCH = /^Fetching content from:\s*(\S+)/;
-const GEMINI_WEB_SEARCH = /^Searching the web for:\s*"(.*)"\s*$/;
-const GEMINI_WRITE = /^Writing to\s+(.+)$/;
+/// Computes `toolKind(tool)` without parsing `tool.inputSummary`: after named-tool and Gemini
+/// fetch/web-search checks, every remaining branch in `readCall` either returns a canonical tool
+/// whose `CANONICAL_KIND` equals `tool.kind` or returns `undefined` (falling back to `tool.kind`).
+function readKind(tool: Tool): string | undefined {
+  if (tool.kind === "execute") return "execute";
+  const title = tool.title?.trim() ?? "";
+  if (title.length > 0) {
+    const headEnd = firstWordEnd(title);
+    const cleanEnd = headEnd > 0 && title.charCodeAt(headEnd - 1) === 58 ? headEnd - 1 : headEnd;
+    if (cleanEnd > 0) {
+      const head = cleanEnd === title.length ? title : title.slice(0, cleanEnd);
+      const named = toolForName(head);
+      if (named) return CANONICAL_KIND[disambiguate(named, tool.kind)] ?? tool.kind;
+    }
+    if (matchGeminiFetch(title) !== undefined) return "fetch";
+    if (matchGeminiWebSearch(title) !== undefined) return "fetch";
+  }
+  return tool.kind;
+}
+
+const GEMINI_FETCH_PREFIX = "Fetching content from:";
+const GEMINI_WEB_SEARCH_PREFIX = "Searching the web for:";
+const GEMINI_WRITE_PREFIX = "Writing to";
 const GEMINI_PATTERN = /^'(.+?)'(?:\s+in\s+\S+)?(?:\s+within\s+.+)?$/;
 const GEMINI_REPLACE = /^(.+?):\s.*=>/;
+
+function firstWordEnd(title: string): number {
+  const len = title.length;
+  for (let i = 0; i < len; i += 1) {
+    if (isWsAt(title, i)) return i;
+  }
+  return len;
+}
+
+function matchGeminiFetch(title: string): string | undefined {
+  if (!title.startsWith(GEMINI_FETCH_PREFIX)) return undefined;
+  let i = GEMINI_FETCH_PREFIX.length;
+  const len = title.length;
+  while (i < len && isWsAt(title, i)) i += 1;
+  if (i >= len) return undefined;
+  const start = i;
+  while (i < len && !isWsAt(title, i)) i += 1;
+  return title.slice(start, i);
+}
+
+function matchGeminiWebSearch(title: string): string | undefined {
+  if (!title.startsWith(GEMINI_WEB_SEARCH_PREFIX)) return undefined;
+  let i = GEMINI_WEB_SEARCH_PREFIX.length;
+  const len = title.length;
+  while (i < len && isWsAt(title, i)) i += 1;
+  if (i >= len || title.charCodeAt(i) !== 34) return undefined;
+  let end = len;
+  while (end > i + 1 && isWsAt(title, end - 1)) end -= 1;
+  if (end - 1 <= i || title.charCodeAt(end - 1) !== 34) return undefined;
+  for (let k = i + 1; k < end - 1; k += 1) {
+    if (isLineTerminator(title.charCodeAt(k))) return undefined;
+  }
+  return title.slice(i + 1, end - 1);
+}
+
+function matchGeminiWrite(title: string): string | undefined {
+  if (!title.startsWith(GEMINI_WRITE_PREFIX)) return undefined;
+  let i = GEMINI_WRITE_PREFIX.length;
+  const len = title.length;
+  if (i >= len || !isWsAt(title, i)) return undefined;
+  while (i < len && isWsAt(title, i)) i += 1;
+  if (i >= len) return undefined;
+  for (let k = i; k < len; k += 1) {
+    if (isLineTerminator(title.charCodeAt(k))) return undefined;
+  }
+  return title.slice(i).trim();
+}
+
+function matchGeminiReplace(title: string): string | undefined {
+  const arrow = title.indexOf("=>");
+  if (arrow < 3) return undefined;
+  for (let k = 0; k < arrow; k += 1) {
+    if (isLineTerminator(title.charCodeAt(k))) {
+      return GEMINI_REPLACE.exec(title)?.[1];
+    }
+  }
+  let colon = title.indexOf(":", 1);
+  while (colon > 0 && colon + 1 < arrow) {
+    if (isWsAt(title, colon + 1)) return title.slice(0, colon);
+    colon = title.indexOf(":", colon + 1);
+  }
+  return undefined;
+}
 
 /// A call's canonical tool and input, read from its title's name and its input's shape, or undefined
 /// for a call none of the harnesses' tables or shapes name (an MCP tool, a harness's own tool).
@@ -183,35 +319,65 @@ export function canonicalCall(tool: Tool): CanonicalCall | undefined {
 
 const READ = new WeakMap<Tool, CanonicalCall | undefined>();
 
+function mayHaveCanonicalInputKeys(summary: string): boolean {
+  return (
+    summary.includes("path") ||
+    summary.includes("Path") ||
+    summary.includes("pattern") ||
+    summary.includes("regex") ||
+    summary.includes("url") ||
+    summary.includes("query") ||
+    summary.includes('"q"') ||
+    summary.includes("\\u")
+  );
+}
+
 function readCall(tool: Tool): CanonicalCall | undefined {
   const title = tool.title?.trim() ?? "";
-  const raw = parseInput(tool.inputSummary);
-  const input = inputOf(raw, tool);
   // "Read App.tsx", "read", "read_file: src/parser.rs": the title's first word names the tool.
-  const head = title.split(/\s+/, 1)[0]?.replace(/:$/, "") ?? "";
-  const named = toolForName(head);
+  const wordEnd = firstWordEnd(title);
+  const headEnd = wordEnd > 0 && title.charCodeAt(wordEnd - 1) === 58 ? wordEnd - 1 : wordEnd;
+  const head = headEnd === title.length ? title : title.slice(0, headEnd);
+  const named = head ? toolForName(head) : undefined;
+
+  const summary = tool.inputSummary;
+  const needRawForFallback = tool.kind !== "execute" && !named && (tool.kind === "read" || tool.kind === "search");
+  const raw = summary && (needRawForFallback || mayHaveCanonicalInputKeys(summary)) ? parseInput(summary) : undefined;
+  const input = inputOf(raw, tool);
+
   // A shell's title is its command line: `grep -rn foo`, `ls src` and `find .` ran a command, not
   // opencode's grep or pi's ls and find.
   if (tool.kind === "execute") return named === "shell" || input.command ? { tool: "shell", input } : undefined;
   if (named) {
-    const rest = title.slice(title.indexOf(head) + head.length).replace(/^:?\s*/, "");
+    let rStart = headEnd;
+    const len = title.length;
+    if (rStart < len && title.charCodeAt(rStart) === 58) rStart += 1;
+    while (rStart < len && isWsAt(title, rStart)) rStart += 1;
+    let rest = rStart < len ? title.slice(rStart) : "";
+    if (head === "Search" && rest.startsWith("for ")) rest = rest.slice(4);
     return {
       tool: disambiguate(named, tool.kind),
-      input: withTitleSubject(named, input, head === "Search" ? rest.replace(/^for /, "") : rest, tool.kind),
+      input: withTitleSubject(named, input, rest, tool.kind),
     };
   }
   // Gemini CLI's descriptions.
-  let match: RegExpMatchArray | null;
-  if ((match = title.match(GEMINI_FETCH))) return { tool: "fetch", input: { url: match[1], ...input } };
-  if ((match = title.match(GEMINI_WEB_SEARCH))) return { tool: "websearch", input: { query: match[1], ...input } };
-  if (tool.kind === "edit" && (match = title.match(GEMINI_WRITE)))
-    return { tool: "write", input: { path: match[1]!.trim(), ...input } };
-  // "<path>: old => new"; a location names the file even when its path has a space or a colon.
-  if (tool.kind === "edit" && (match = title.match(GEMINI_REPLACE)))
-    return { tool: "edit", input: { path: match[1], ...input } };
-  if (tool.kind === "search" && (match = title.match(GEMINI_PATTERN))) {
-    const pattern = match[1]!;
-    return { tool: looksLikeGlob(pattern) ? "glob" : "search", input: { pattern, ...input } };
+  const fetchUrl = matchGeminiFetch(title);
+  if (fetchUrl !== undefined) return { tool: "fetch", input: { url: fetchUrl, ...input } };
+  const searchQuery = matchGeminiWebSearch(title);
+  if (searchQuery !== undefined) return { tool: "websearch", input: { query: searchQuery, ...input } };
+  if (tool.kind === "edit") {
+    const writePath = matchGeminiWrite(title);
+    if (writePath !== undefined) return { tool: "write", input: { path: writePath, ...input } };
+    // "<path>: old => new"; a location names the file even when its path has a space or a colon.
+    const replacePath = matchGeminiReplace(title);
+    if (replacePath !== undefined) return { tool: "edit", input: { path: replacePath, ...input } };
+  }
+  if (tool.kind === "search" && title.charCodeAt(0) === 39) {
+    const match = GEMINI_PATTERN.exec(title);
+    if (match) {
+      const pattern = match[1]!;
+      return { tool: looksLikeGlob(pattern) ? "glob" : "search", input: { pattern, ...input } };
+    }
   }
   // A title that is its subject (Gemini's read_file and list_directory, opencode's finished read):
   // the kind and the input say what the call did.
@@ -219,7 +385,7 @@ function readCall(tool: Tool): CanonicalCall | undefined {
   if (tool.kind === "read" && !raw && looksLikePath(title)) return { tool: "read", input: { path: title } };
   if (tool.kind === "search" && input.pattern) return { tool: looksLikeGlob(input.pattern) ? "glob" : "search", input };
   // Gemini's list_directory: its folder, which may be a bare name ("src").
-  if (tool.kind === "search" && !raw && (looksLikePath(title) || /^[\w.-]+$/.test(title)))
+  if (tool.kind === "search" && !raw && (looksLikePath(title) || isBareName(title)))
     return { tool: "list", input: { path: title } };
   if (tool.kind === "fetch" && input.url) return { tool: "fetch", input };
   if (tool.kind === "fetch" && input.query) return { tool: "websearch", input };
@@ -252,26 +418,57 @@ function withTitleSubject(
   }
 }
 
+function firstTrimmedString(raw: Record<string, unknown>, k1: string, k2?: string): string | undefined {
+  const v1 = raw[k1];
+  if (typeof v1 === "string") {
+    const t = v1.trim();
+    if (t) return t;
+  }
+  if (k2 !== undefined) {
+    const v2 = raw[k2];
+    if (typeof v2 === "string") {
+      const t = v2.trim();
+      if (t) return t;
+    }
+  }
+  return undefined;
+}
+
+function firstPathField(raw: Record<string, unknown>): string | undefined {
+  const keys = ["file_path", "filePath", "absolute_path", "notebook_path", "path", "dir_path"] as const;
+  for (let i = 0; i < keys.length; i += 1) {
+    const value = raw[keys[i]!];
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return undefined;
+}
+
 /// The input fields the harnesses spell their own way, read as one.
 function inputOf(raw: Record<string, unknown> | undefined, tool: Tool): CanonicalInput {
-  const text = (...keys: string[]) => {
-    for (const key of keys) {
-      const value = raw?.[key];
-      if (typeof value === "string" && value.trim()) return value.trim();
-    }
-    return undefined;
-  };
   const input: CanonicalInput = {};
-  const path =
-    text("file_path", "filePath", "absolute_path", "notebook_path", "path", "dir_path") ??
-    tool.locations?.find((location) => location.path)?.path;
+  let path = raw ? firstPathField(raw) : undefined;
+  if (!path && tool.locations) {
+    const locs = tool.locations;
+    for (let i = 0; i < locs.length; i += 1) {
+      const p = locs[i]!.path;
+      if (p) {
+        path = p;
+        break;
+      }
+    }
+  }
   if (path) input.path = path;
-  const pattern = text("pattern", "regex");
-  if (pattern) input.pattern = pattern;
-  const url = text("url");
-  if (url) input.url = url;
-  const query = text("query", "q");
-  if (query) input.query = query;
+  if (raw) {
+    const pattern = firstTrimmedString(raw, "pattern", "regex");
+    if (pattern) input.pattern = pattern;
+    const url = firstTrimmedString(raw, "url");
+    if (url) input.url = url;
+    const query = firstTrimmedString(raw, "query", "q");
+    if (query) input.query = query;
+  }
   const command = tool.command?.trim();
   if (command) input.command = command;
   return input;
@@ -280,13 +477,66 @@ function inputOf(raw: Record<string, unknown> | undefined, tool: Tool): Canonica
 /// A file pattern rather than a text one: `**/*.ts`, `*.md`, `src/*.ts`, `src/{a,b}.ts`. A `*` opens
 /// a glob only at the start or after `/` (`foo*bar`, `foo.*bar` repeat in a regex).
 function looksLikeGlob(pattern: string): boolean {
-  return /(?:^|\/)\*|\{[^}]*,[^}]*\}/.test(pattern);
+  const len = pattern.length;
+  if (len === 0) return false;
+  if (pattern.charCodeAt(0) === 42 || pattern.includes("/*")) return true;
+  let brace = pattern.indexOf("{");
+  while (brace >= 0) {
+    let hasComma = false;
+    let j = brace + 1;
+    while (j < len) {
+      const c = pattern.charCodeAt(j);
+      if (c === 125) {
+        if (hasComma) return true;
+        break;
+      }
+      if (c === 44) hasComma = true;
+      j += 1;
+    }
+    brace = pattern.indexOf("{", j + 1);
+  }
+  return false;
+}
+
+function isWordDotDash(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 46 || c === 45;
+}
+
+function isAsciiAlnum(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57);
+}
+
+function isBareName(text: string): boolean {
+  const len = text.length;
+  if (len === 0) return false;
+  for (let i = 0; i < len; i += 1) {
+    if (!isWordDotDash(text.charCodeAt(i))) return false;
+  }
+  return true;
 }
 
 /// `text` reads as one path: a folder in it, or a file name with an extension.
 function looksLikePath(text: string): boolean {
-  if (!text || /[\s{}"']/.test(text)) return false;
-  return /\//.test(text) || /^[\w.-]+\.[A-Za-z0-9]{1,12}$/.test(text);
+  const len = text.length;
+  if (len === 0) return false;
+  let hasSlash = false;
+  let allWordDotDash = true;
+  let lastDot = -1;
+  for (let i = 0; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 123 || c === 125 || c === 34 || c === 39 || isWsAt(text, i)) return false;
+    if (c === 47) hasSlash = true;
+    if (c === 46) lastDot = i;
+    if (allWordDotDash && !isWordDotDash(c)) allWordDotDash = false;
+  }
+  if (hasSlash) return true;
+  if (!allWordDotDash || lastDot <= 0) return false;
+  const extLen = len - lastDot - 1;
+  if (extLen < 1 || extLen > 12) return false;
+  for (let i = lastDot + 1; i < len; i += 1) {
+    if (!isAsciiAlnum(text.charCodeAt(i))) return false;
+  }
+  return true;
 }
 
 function parseInput(summary: string | undefined): Record<string, unknown> | undefined {

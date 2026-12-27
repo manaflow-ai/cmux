@@ -4,10 +4,28 @@
 #[path = "../common/bundle.rs"]
 mod common_bundle;
 
+#[path = "../admission.rs"]
+mod admission;
 #[path = "../handshake.rs"]
 mod handshake;
+#[path = "../host.rs"]
+mod host;
+#[path = "../launch.rs"]
+mod launch;
+#[cfg(target_os = "macos")]
+#[path = "../page_background_cef.rs"]
+mod page_background_cef;
 #[path = "../pump.rs"]
 mod pump;
+#[cfg(target_os = "macos")]
+#[path = "../sandbox_cef.rs"]
+mod sandbox_cef;
+#[cfg(target_os = "macos")]
+#[path = "../shared_host_bench.rs"]
+mod shared_host_bench;
+#[cfg(target_os = "macos")]
+#[path = "../shared_host_cef.rs"]
+mod shared_host_cef;
 #[path = "../shared_host_crash.rs"]
 mod shared_host_crash;
 #[path = "../shim_ui.rs"]

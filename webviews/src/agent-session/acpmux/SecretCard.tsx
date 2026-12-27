@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
 
@@ -23,23 +23,62 @@ export function SecretCard({
   const [refused, setRefused] = useState(false);
   const [sending, setSending] = useState(false);
   const [keep, setKeep] = useState(false);
-  const provide = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!value || sending) return;
-    const sent = value;
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    request.current += 1;
+    inFlight.current = false;
     setValue("");
     setRefused(false);
+    setSending(false);
+    setKeep(false);
+  }, [ask.secretId]);
+  const submitAnswer = (sent?: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const id = ++request.current;
+    if (sent !== undefined) {
+      setValue("");
+      setRefused(false);
+    }
     setSending(true);
     // The field empties as it is sent; only a send that failed puts the typed secret back, so the
     // person does not have to retype it.
-    void Promise.resolve(onAnswer(sent, keep)).then(
-      () => setSending(false),
+    const send = sent !== undefined ? () => onAnswer(sent, keep) : () => onAnswer();
+    let reply: Promise<unknown>;
+    try {
+      reply = Promise.resolve(send());
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
       () => {
+        if (request.current === id) inFlight.current = false;
+        if (!mounted.current || request.current !== id) return;
         setSending(false);
-        setRefused(true);
-        setValue((current) => current || sent);
+      },
+      () => {
+        if (request.current === id) inFlight.current = false;
+        if (!mounted.current || request.current !== id) return;
+        setSending(false);
+        if (sent !== undefined) {
+          setRefused(true);
+          setValue((current) => current || sent);
+        }
       },
     );
+  };
+  const provide = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!value || sending) return;
+    submitAnswer(value);
   };
   return (
     <form className="acpmux-secret-card" aria-live="polite" onSubmit={provide}>
@@ -66,7 +105,7 @@ export function SecretCard({
         <button type="submit" className="acpmux-secret-card-action" disabled={!value || sending}>
           {t("secret.provide")}
         </button>
-        <button type="button" className="acpmux-secret-card-action" onClick={() => onAnswer()}>
+        <button type="button" className="acpmux-secret-card-action" disabled={sending} onClick={() => submitAnswer()}>
           {t("secret.decline")}
         </button>
       </div>
@@ -75,6 +114,7 @@ export function SecretCard({
           type="checkbox"
           aria-label={t("secret.keep", { name: ask.name })}
           checked={keep}
+          disabled={sending}
           onChange={(event) => setKeep(event.target.checked)}
         />
         <span>{t("secret.keep", { name: ask.name })}</span>
