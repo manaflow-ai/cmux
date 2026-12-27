@@ -13,13 +13,20 @@
 // at the latest row, where the view follows and nothing moves under them (`worked` below; the perf
 // cron's ui.transcript.turn_end rows, cmux#24569): it never becomes the reader's own open fold.
 import { isLineRow, MESSAGE_RUN, type AcpmuxRow } from "../model";
+import { BACKGROUND_RUN } from "./backgroundRuns";
 import { messageRunRowId } from "./messageRuns";
 import { isRunning } from "./toolGroups";
-import { hiddenRowFolds, WORKED } from "./turns";
+import { hiddenRowFolds, liveFoldedWork, WORKED } from "./turns";
 import { opensTurn } from "../turnStart";
 import type { Folds } from "./viewFolds";
 
 const WORKED_PREFIX = `${WORKED}-`;
+
+/// Work rows a running turn hides under closed "Working for" (`codexRuns`), which can come back
+/// when a steer or turn end opens "Worked for" over visible replies.
+const isReturningWorkRow = (row: AcpmuxRow): boolean => row.kind === "activity" || liveFoldedWork(row);
+const isReturningDrawnRow = (row: AcpmuxRow): boolean =>
+  isReturningWorkRow(row) || row.kind === MESSAGE_RUN || row.kind === BACKGROUND_RUN;
 
 function hasRunningTool(row: AcpmuxRow): boolean {
   const items = row.items;
@@ -252,6 +259,10 @@ function hasBackId(row: AcpmuxRow, back: ReadonlySet<string>): boolean {
   if (joined) {
     for (let i = 0; i < joined.length; i += 1) if (back.has(joined[i]!)) return true;
   }
+  const runRows = row.messageRun?.rows ?? row.backgroundRun?.rows;
+  if (runRows) {
+    for (let i = 0; i < runRows.length; i += 1) if (back.has(runRows[i]!)) return true;
+  }
   return false;
 }
 
@@ -267,6 +278,13 @@ function addBackIds(row: AcpmuxRow, back: ReadonlySet<string>, out: Set<string>)
   if (joined) {
     for (let i = 0; i < joined.length; i += 1) {
       const id = joined[i]!;
+      if (back.has(id)) out.add(id);
+    }
+  }
+  const runRows = row.messageRun?.rows ?? row.backgroundRun?.rows;
+  if (runRows) {
+    for (let i = 0; i < runRows.length; i += 1) {
+      const id = runRows[i]!;
       if (back.has(id)) out.add(id);
     }
   }
@@ -298,12 +316,12 @@ export function rowsToHold(
   if (inView.length === 0 || !before) return [];
   const from = reused ?? 0;
   let was: Set<string> | undefined;
-  // The finished runs the update draws that the view before it did not.
-  // Lazily build `was` only if `drawn[from..]` actually contains an activity row.
+  // The finished runs and folded work rows the update draws that the view before it did not.
+  // Lazily build `was` only if `drawn[from..]` actually contains a returning work row.
   const came = new Map<string, { over: boolean; row: AcpmuxRow }>();
   for (let index = from; index < drawn.length; index += 1) {
     const row = drawn[index]!;
-    if (row.kind !== "activity") continue;
+    if (!isReturningDrawnRow(row)) continue;
     if (was === undefined) {
       was = new Set<string>();
       for (let b = from; b < before.length; b += 1) was.add(before[b]!.id);
@@ -322,8 +340,9 @@ export function rowsToHold(
   for (let index = rows.length - 1; index >= 0 && rows[index]!.id !== end; index -= 1) {
     const row = rows[index]!;
     source.add(row.id);
-    if (row.kind === "activity" && follows) back.add(row.id);
-    if ((row.kind === "user" && !isLineRow(row)) || was.has(row.id)) follows = true;
+    const work = isReturningWorkRow(row);
+    if (work && follows && !was.has(row.id)) back.add(row.id);
+    if ((row.kind === "user" && !isLineRow(row) && !work) || was.has(row.id)) follows = true;
   }
   if (back.size === 0) return [];
   // Whether a row in view stands over each run: one of the last rows before the tail, or a row of

@@ -6,8 +6,16 @@
 /// false); anything it cannot prove, such as an `||`, may overlap.
 extension WhenClause {
     public static func canOverlap(_ lhs: WhenClause?, _ rhs: WhenClause?) -> Bool {
-        let left = lhs?.conjuncts ?? [], right = rhs?.conjuncts ?? []
-        if left.contains(.constant(false)) || right.contains(.constant(false)) { return false }
+        guard let lhs else { return rhs?.allConjuncts { $0 != .constant(false) } ?? true }
+        guard let rhs else { return lhs.allConjuncts { $0 != .constant(false) } }
+        if case .and = lhs {} else if case .and = rhs {} else {
+            if lhs == .constant(false) || rhs == .constant(false) { return false }
+            return !(lhs.excludes(rhs) || rhs.excludes(lhs))
+        }
+        var left: [WhenClause] = []
+        guard lhs.appendConjunctsCheckingFalse(into: &left) else { return false }
+        var right: [WhenClause] = []
+        guard rhs.appendConjunctsCheckingFalse(into: &right) else { return false }
         for a in left {
             for b in right where a.excludes(b) || b.excludes(a) { return false }
         }
@@ -19,14 +27,50 @@ extension WhenClause {
     /// binding's keys on `lhs` everywhere it runs only when this holds; else only where `rhs` does.
     public static func implies(_ lhs: WhenClause?, _ rhs: WhenClause?) -> Bool {
         guard let rhs else { return true }
-        let terms = lhs?.conjuncts ?? []
-        return rhs.conjuncts.allSatisfy { $0 == .constant(true) || terms.contains($0) }
+        guard let lhs else { return rhs.allConjuncts { $0 == .constant(true) } }
+        if case .and = lhs {} else {
+            return rhs.allConjuncts { $0 == .constant(true) || $0 == lhs }
+        }
+        var terms: [WhenClause] = []
+        lhs.appendConjuncts(into: &terms)
+        return rhs.allConjuncts { $0 == .constant(true) || terms.contains($0) }
     }
 
     /// The `&&` terms of this clause (itself when it is not an `&&`).
     nonisolated var conjuncts: [WhenClause] {
-        if case .and(let clauses) = self { return clauses.flatMap(\.conjuncts) }
-        return [self]
+        var result: [WhenClause] = []
+        appendConjuncts(into: &result)
+        return result
+    }
+
+    nonisolated func allConjuncts(_ body: (WhenClause) -> Bool) -> Bool {
+        if case .and(let clauses) = self {
+            for clause in clauses {
+                if !clause.allConjuncts(body) { return false }
+            }
+            return true
+        }
+        return body(self)
+    }
+
+    private nonisolated func appendConjuncts(into result: inout [WhenClause]) {
+        if case .and(let clauses) = self {
+            for clause in clauses { clause.appendConjuncts(into: &result) }
+        } else {
+            result.append(self)
+        }
+    }
+
+    private nonisolated func appendConjunctsCheckingFalse(into result: inout [WhenClause]) -> Bool {
+        if case .and(let clauses) = self {
+            for clause in clauses {
+                if !clause.appendConjunctsCheckingFalse(into: &result) { return false }
+            }
+            return true
+        }
+        if self == .constant(false) { return false }
+        result.append(self)
+        return true
     }
 
     /// Whether this term and `other` cannot both hold.

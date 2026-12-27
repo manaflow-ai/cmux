@@ -98,7 +98,11 @@ export function readBackgroundTurnTask(
   let kept = reads.get(reader.source);
   if (!kept) reads.set(reader.source, (kept = new Map()));
   const hit = kept.get(key);
-  if (hit) return hit;
+  if (hit) {
+    kept.delete(key);
+    kept.set(key, hit);
+    return hit;
+  }
   const known = backgroundTurnTaskKnown(turn);
   const tailTask = reader.source.tailTask;
   const read: Promise<BackgroundTurnTask> =

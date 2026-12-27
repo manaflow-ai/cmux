@@ -473,10 +473,10 @@ function ThreadMinimapView({
   // The effect below clears it on unmount or page hide.
   const hideRailAfterGrace = () => {
     if (railHideTimer.current !== undefined) clearTimeout(railHideTimer.current);
-    const grace = reducedMotion() || document.hidden ? 0 : HOVER_INTENT.cardGrace;
+    const grace = reducedMotion() || isPageHidden(document) ? 0 : HOVER_INTENT.cardGrace;
     railHideTimer.current = setTimeout(() => {
       railHideTimer.current = undefined;
-      if (overStrip.current && !document.hidden) return;
+      if (overStrip.current && !isPageHidden(document)) return;
       setRailRevealed(false);
       const active = rail.current?.ownerDocument.activeElement;
       const held = rail.current?.contains(active ?? null) || card.current?.contains(active ?? null);

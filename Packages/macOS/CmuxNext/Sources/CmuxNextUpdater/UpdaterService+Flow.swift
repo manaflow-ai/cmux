@@ -61,7 +61,7 @@ extension UpdaterService {
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("download_clicked")
         #endif
-        send(.downloadRequested)
+        tipCheck.beforeDownload(updater: self) { [weak self] in self?.send(.downloadRequested) }
     }
 
     /// Restart to Update (the Update Ready card, the footer pill): install and relaunch, at once
@@ -257,7 +257,7 @@ extension UpdaterService {
         let previous = flow.phase
         send(.sparkle(phase))
         followCancelledDownload(phase)
-        carryInstallClick(phase)
+        carryInstallClick(phase); tipCheck.followDownloadRefresh(phase, previous: previous, updater: self)
         followNewestFetch(phase, previous: previous)
         followInstall(phase)
         followStagedUpdate(phase)

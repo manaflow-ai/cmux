@@ -2041,6 +2041,13 @@ html:root .nt-screen .nt-composer .nt-pickers .acpmux-mic:is([data-state="starti
 :where(#nt-boot .nt-boot-plus) {
   pointer-events: none;
 }
+:where(#nt-boot .nt-boot-mic) {
+  pointer-events: none;
+}
+:where(#nt-boot .nt-boot-mark) {
+  display: inline-block;
+  flex: none;
+}
 :where(#nt-boot[data-bare] .nt-above) {
   opacity: 0;
 }
