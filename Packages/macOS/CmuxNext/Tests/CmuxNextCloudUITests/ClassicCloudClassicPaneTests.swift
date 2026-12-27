@@ -69,6 +69,17 @@ import Testing
         #expect(ClassicCloudWindowTabs.stage(nil, of: ["work", "old"], shown: "work") { $0 } == "work")
     }
 
+    /// Usage and gauges are worded once per reading, and again in the language the person switches to.
+    @Test func wordsAreKeptUntilTheReadingOrLanguageChanges() throws {
+        let wording = ClassicCloudWording<Int, String>(), english = Bundle.main, japanese = Bundle(for: NSView.self)
+        var made = 0
+        let words: (Int, Bundle) -> String = { reading, bundle in wording.words(of: reading, in: bundle) { made += 1; return "\($0)" } }
+        try #require(english !== japanese)
+        #expect(words(1, english) == "1" && words(1, english) == "1" && made == 1)
+        #expect(words(2, english) == "2" && made == 2)
+        #expect(words(2, japanese) == "2" && made == 3)
+    }
+
     /// A link that takes a while never replaces what the person copied meanwhile.
     @Test func aLateLinkLeavesANewerCopyAlone() async throws {
         var copies = 0, copied: [String] = []
