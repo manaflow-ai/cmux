@@ -91,19 +91,50 @@ function katakanaToHiragana(text: string): string {
   return out;
 }
 
-/** Uncached fold for bulk indexing (avoids thrashing the bounded query foldCache). */
+/**
+ * Uncached fold for bulk indexing (avoids thrashing the bounded query foldCache).
+ * Skips `normalize("NFKC")` and `toLowerCase()` when every code unit is in the verified
+ * NFKC-invariant, case-invariant, ccc=0 set (ASCII, Hiragana, Katakana [ァ-ヶ], CJK Unified
+ * Ideographs U+4E00..U+9FFF, and Japanese punctuation 、。々・ー).
+ */
 export function foldUncached(text: string): string {
   const len = text.length;
   if (len === 0) return "";
-  let hasUpper = false;
+  let firstChange = -1;
   for (let i = 0; i < len; i += 1) {
     const c = text.charCodeAt(i);
-    if (c > 0x7f) {
+    if (c <= 0x7f) {
+      if (c >= 65 && c <= 90 && firstChange < 0) firstChange = i;
+    } else if (c >= 0x4e00 && c <= 0x9fff) {
+      // CJK Unified Ideographs: strictly NFKC-invariant, case-invariant, ccc=0.
+    } else if (c >= 0x3041 && c <= 0x3096) {
+      // Standard Hiragana: strictly NFKC-invariant, case-invariant, ccc=0.
+    } else if (c >= 0x30a1 && c <= 0x30f6) {
+      // Standard Katakana [ァ-ヶ]: strictly NFKC-invariant, maps directly to hiragana (c - 0x60).
+      if (firstChange < 0) firstChange = i;
+    } else if (c === 0x3001 || c === 0x3002 || c === 0x3005 || c === 0x30fb || c === 0x30fc) {
+      // 、 。 々 ・ ー: strictly NFKC-invariant, case-invariant, ccc=0.
+    } else {
       return katakanaToHiragana(text.normalize("NFKC").toLowerCase());
     }
-    if (c >= 65 && c <= 90) hasUpper = true;
   }
-  return hasUpper ? text.toLowerCase() : text;
+  if (firstChange < 0) return text;
+  let out = firstChange > 0 ? text.slice(0, firstChange) : "";
+  let chunkStart = firstChange;
+  for (let i = firstChange; i < len; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c >= 65 && c <= 90) {
+      if (i > chunkStart) out += text.slice(chunkStart, i);
+      out += String.fromCharCode(c + 32);
+      chunkStart = i + 1;
+    } else if (c >= 0x30a1 && c <= 0x30f6) {
+      if (i > chunkStart) out += text.slice(chunkStart, i);
+      out += String.fromCharCode(c - 0x60);
+      chunkStart = i + 1;
+    }
+  }
+  if (chunkStart < len) out += text.slice(chunkStart);
+  return out;
 }
 
 function addFoldedWordsSlice(str: string, start: number, end: number, out: Set<string>): void {
