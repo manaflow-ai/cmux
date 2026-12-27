@@ -163,7 +163,8 @@ public nonisolated enum MachineFileOpenRefusal: Error, Equatable, Sendable {
         switch self {
         case .noMachine(let name): String(format: Self.s("machineFileOpen.noMachine", "No machine is named “%@”."), name)
         case .unreachable(let name): String(format: Self.s("machineFileOpen.unreachable", "%@ can’t be reached right now."), name)
-        case .consent(let name): String(format: Self.s("machineFileOpen.consent", "Allow this Mac on %@ first."), name)
+        case .consent(let name): String(format: Self.s("machineFileOpen.consent", "Allow this Mac on %1$@ first: open Settings > Devices there and turn on “%2$@”."), name,
+                                                 JoinConsentStrings.title(.signedInMachines))
         case .shared(let name, let ids):
             String(format: Self.s("machineFileOpen.shared", "More than one machine is named “%1$@”. Use an id: %2$@"), name, ids.joined(separator: ", "))
         case .personOnly: Self.s("machineFileOpen.personOnly", "Only you can open another of your Macs.")

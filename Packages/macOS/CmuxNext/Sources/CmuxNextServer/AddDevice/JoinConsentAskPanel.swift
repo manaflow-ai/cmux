@@ -15,8 +15,11 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     /// Weak: the model's `present` owns this panel.
     weak var model: JoinConsentModel?
     let content: JoinConsentAskView
-    /// SECURITY: Allow answers only the person's own click on it (``CmuxDialogPersonClick``).
-    let personClick = CmuxDialogPersonClick()
+    /// SECURITY: Allow and Deny answer only the person's own click on them, and only one that begins a double-click
+    /// after the sheet showed: it comes at any time over any app, so a click aimed at what was there answers nothing.
+    let personClick = CmuxDialogPersonClick(activationDelay: { NSEvent.doubleClickInterval })
+    /// The sheet is up: only its first show starts the delay, not a redraw.
+    private var up = false
     /// Whether an event is the person's own input (the app's strict source check); with none set, none is.
     public var isPersonEvent: @MainActor (NSEvent) -> Bool {
         get { personClick.isPersonEvent }
@@ -35,19 +38,22 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
         sharingType = .none
     }
 
-    /// The sheet's own events: the person's click on Allow is read from them (``CmuxDialogPersonClick``).
+    /// The sheet's own events: the person's click on Allow or Deny is read from them (``CmuxDialogPersonClick``).
     override public func sendEvent(_ event: NSEvent) {
         dispatch(event) { super.sendEvent(event) }
     }
 
-    /// SECURITY: Allow answers here, from the person's click itself, never from the button's action: no
-    /// Accessibility press, programmatic click or key reaches a grant, inside a dispatch or out of one.
+    /// SECURITY: Allow and Deny answer here, from the person's click itself, never from the button's action: no
+    /// Accessibility press, programmatic click or key reaches a grant or a lasting No, inside a dispatch or out of one.
     func dispatch(_ event: NSEvent, _ body: () -> Void) {
         if dispatching == 0 { actionInDispatch = false }
+        let mouse = event.type != .keyDown
         dispatching += 1
-        let taken = personClick.dispatch(event, allow: { [content] in content.allow }, in: windowNumber, body)
+        clicking += mouse ? 1 : 0
+        let taken = personClick.dispatch(event, allows: { [content] in [content.allow, content.deny].compactMap(\.self) }, in: windowNumber, body)
         dispatching -= 1
-        guard taken else {
+        clicking -= mouse ? 1 : 0
+        guard let taken else {
             // A click that ended on Allow but is not the person's own, or a key that pressed Allow, grants nothing,
             // and the sheet says why (never between the halves of a click, which a rebuild would break).
             if let up = refusedClickOnAllow(event) {
@@ -59,11 +65,13 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
             return
         }
         // task-owner: one answer per click; the sheet hides at once and the write ends on its own
-        Task { [weak model] in await model?.answer(allow: true) }
+        Task { [weak model, allow = taken === content.allow] in await model?.answer(allow: allow) }
     }
 
     /// Dispatches in progress: Allow's action inside one is the click's (decided by ``dispatch(_:_:)``).
     private var dispatching = 0
+    /// Those of them that are no key press: Deny's action inside one is the click's.
+    private var clicking = 0
     /// Allow's action ran inside the dispatch now in progress.
     private var actionInDispatch = false
 
@@ -83,6 +91,14 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
         Task { [weak model] in model?.allowRefused(why: "a press of Allow that is not a click (Accessibility or a program)") }
     }
 
+    /// Deny's action. Inside a click, the click decides. Escape, an Accessibility press or a program's puts the sheet
+    /// away and answers nothing (SECURITY: none of them is known to be the person's, and Not now is kept for good).
+    func denyActionPressed() {
+        guard clicking == 0 else { return }
+        // task-owner: hides the sheet after the action returns
+        Task { [weak model] in model?.putAway() }
+    }
+
     /// SECURITY: whether `up` ends the person's own click on `button`, taken once (``CmuxDialogPersonClick``).
     func takePersonClick(on button: NSView, up: NSEvent) -> Bool {
         personClick.takePersonClick(on: button, up: up, in: windowNumber)
@@ -90,9 +106,14 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
 
     /// Shows or hides the sheet (``JoinConsentModel/present``): the cmux dialog card at the top right of the screen.
     public func setShown(_ shown: Bool) {
-        guard shown, model?.ask != nil else { return hide() }
+        guard shown, model?.ask != nil else {
+            up = false
+            return hide()
+        }
         content.rebuild()
         present(content)
+        if !up { personClick.shown() }
+        up = true
     }
 }
 
@@ -105,6 +126,7 @@ public final class JoinConsentAskView: CmuxDialogHostView {
     weak var model: JoinConsentModel?
     /// The Allow button now shown (``JoinConsentAskPanel/dispatch(_:_:)`` reads the person's click on it).
     var allow: NSControl? { card?.buttonView("allow") }
+    var deny: NSControl? { card?.buttonView("deny") }
 
     public init(model: JoinConsentModel) {
         self.model = model
@@ -117,7 +139,7 @@ public final class JoinConsentAskView: CmuxDialogHostView {
         guard let model, let ask = model.ask else { return }
         let spec = CmuxDialogSpec(
             title: JoinConsentStrings.askTitle(ask),
-            lines: [JoinConsentStrings.askQuestion(ask.surface), JoinConsentStrings.askNote],
+            lines: (ask.namesItself ? [JoinConsentStrings.askNameNote] : []) + [JoinConsentStrings.askQuestion(ask.surface), JoinConsentStrings.askNote],
             // Settings… only with Settings > Experiments > Themed Floating Prompts on (off by default, Leo's UI hold).
             buttons: (DesignSettings.shared.themedPrompts ? [CmuxDialogButton(id: "settings", title: JoinConsentStrings.settings)] : []) + [
                 CmuxDialogButton(id: "deny", title: JoinConsentStrings.decline(ask.surface), role: .cancel),
@@ -126,8 +148,8 @@ public final class JoinConsentAskView: CmuxDialogHostView {
             identifier: "cmux.joinConsentAsk.card", error: model.askError)
         let card = draw(spec) { [weak self] id in
             // SECURITY: Allow's action answers nothing (the panel reads the person's click); outside a click the
-            // sheet says why (``JoinConsentAskPanel/allowActionPressed()``). Deny takes any press.
-            if id == "deny" { self?.denyPressed() }
+            // sheet says why (``JoinConsentAskPanel/allowActionPressed()``). A click on Deny is read the same way.
+            if id == "deny" { (self?.window as? JoinConsentAskPanel)?.denyActionPressed() }
             // Settings… only shows the page: the sheet stays up and nothing is written.
             if id == "settings" { self?.model?.showSettings() }
             if id == "allow" { (self?.window as? JoinConsentAskPanel)?.allowActionPressed() }
@@ -138,7 +160,4 @@ public final class JoinConsentAskView: CmuxDialogHostView {
         // Both stay disabled while a write is in flight: no press lands over a grant still landing.
         card.setButtonsEnabled(model.writing != true)
     }
-
-    // task-owner: one answer per press; the sheet hides at once and the write ends on its own
-    private func denyPressed() { Task { [weak model] in await model?.answer(allow: false) } }
 }
