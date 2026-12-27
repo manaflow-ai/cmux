@@ -1,16 +1,16 @@
 // Records a new Cloud machine's kind in its /etc/cmux/vm-kind at create.
 //
-// The record is informational: it says which kind cmux assigned the machine
-// at create (`owner` or `team`), and nothing trusts it as a boundary (the
-// guest's work user has passwordless sudo, so any process on the machine can
-// change it; acpmux's remote sandbox no longer reads it). acpmux reads it for
-// the vmHost default (cmux-tui acpmux hub/vm_host.rs), and the app's
-// "Dedicated agent machine" switch shows only when it says `owner`. Two
-// guest-side writers exist (the devbox image's cmux-vm-kind-sync, which asks
-// /api/vm/reflection/kind, and cmux-host's record_owner_kind at a machine
-// bind), but the devbox image New Machine boots may predate both, so nothing
-// on it writes the file. This writes it from the backend, over the provider's
-// exec, right after create.
+// The record says which kind cmux assigned the machine at create (`owner` or
+// `team`). acpmux decides by it: the vmHost default (cmux-tui acpmux
+// hub/vm_host.rs), and whether a chat that came through the team hub may work
+// in the home folder (only on `owner`; no record is not `owner`). The app's
+// "Dedicated agent machine" switch shows only when it says `owner`. It is no
+// boundary against the machine itself: the guest's work user has passwordless
+// sudo, so any process there can change it. One guest-side writer exists (the
+// devbox image's cmux-vm-kind-sync, which asks /api/vm/reflection/kind), but
+// the devbox image New Machine boots may predate it, so nothing on it writes
+// the file. This writes it from the backend, over the provider's exec, right
+// after create.
 //
 // - The kind is the reflection route's (vmKind.ts resolveVmGuestKind): `owner`
 //   when owner_team_id is the creator's user id, `team` for every real team.

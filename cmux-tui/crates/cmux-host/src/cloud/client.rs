@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use super::sender::{Answer, OpRequest};
 use super::wire::{
-    BIND_FILE, BIND_UNANSWERED_FILE, BOUND_FILE, Bound, DaemonInfo, INSTALL_KEY_FILE, VM_KIND_FILE,
-    WG_KEY_FILE, parse_bind_file,
+    BIND_FILE, BIND_UNANSWERED_FILE, BOUND_FILE, Bound, DaemonInfo, INSTALL_KEY_FILE, WG_KEY_FILE,
+    parse_bind_file,
 };
 
 /// JSON HTTP operations: `(status, body)`, or a transport error.
@@ -121,9 +121,6 @@ pub trait Store {
     /// failure other than "not found".
     fn present(&self, file: &str) -> Result<bool, String>;
     fn write(&mut self, file: &str, text: &str, mode: u32) -> Result<(), String>;
-    /// Writes `file` only if no entry of that name exists, in one atomic step:
-    /// `Ok(false)` when one does, which is then left as it is.
-    fn create_new(&mut self, file: &str, text: &str, mode: u32) -> Result<bool, String>;
     fn remove(&mut self, file: &str);
 }
 
@@ -161,12 +158,6 @@ impl Store for MemoryStore {
     fn write(&mut self, file: &str, text: &str, mode: u32) -> Result<(), String> {
         self.files.insert(file.to_owned(), (text.to_owned(), mode));
         Ok(())
-    }
-    fn create_new(&mut self, file: &str, text: &str, mode: u32) -> Result<bool, String> {
-        if self.unreadable.contains(file) || self.files.contains_key(file) {
-            return Ok(false);
-        }
-        self.write(file, text, mode).map(|()| true)
     }
     fn remove(&mut self, file: &str) {
         self.files.remove(file);
@@ -415,10 +406,6 @@ pub fn bind_machine(
     if crate::identity::record(store, &bound.machine, key).is_err() {
         store.remove(crate::identity::RECEIPT);
     }
-    // Best effort: the token is spent, so a retry would be refused and lose
-    // bind.json. The agent tries again (and logs a failure) once bound and at
-    // every restart (role.rs); each try keeps a record that is already there.
-    let _ = record_owner_kind(store);
     store.remove(BIND_FILE);
     store.remove(BIND_UNANSWERED_FILE);
     BindResult::Bound(Box::new(bound), first_ticket)
@@ -477,26 +464,6 @@ fn unanswered_since(store: &dyn Store, token: &str) -> Option<u64> {
         return None;
     }
     saved.get("at")?.as_u64()
-}
-
-/// Records this machine as an owner VM ([`VM_KIND_FILE`]) when nothing has
-/// recorded its kind yet and it is not a team VM (a team enroll or binding on
-/// disk). The record is informational; acpmux no longer trusts it.
-///
-/// An existing record, whatever it holds and even if it cannot be read, is
-/// kept: the Cloud backend writes the kind it assigned at create (web
-/// services/vms/guestVmKind.ts), and the devbox's cmux-vm-kind-sync writes
-/// the kind it fetched. A check that fails for any reason but "not found"
-/// writes nothing. The write itself is a link that fails if a record appeared
-/// after the check, so a writer that lands in between is never replaced.
-pub fn record_owner_kind(store: &mut dyn Store) -> Result<(), String> {
-    use crate::team_ssh::enroll::{TEAM_BOUND_FILE, TEAM_ENROLL_FILE};
-    for file in [VM_KIND_FILE, TEAM_ENROLL_FILE, TEAM_BOUND_FILE] {
-        if store.present(file)? {
-            return Ok(());
-        }
-    }
-    store.create_new(VM_KIND_FILE, "owner\n", 0o644).map(|_| ())
 }
 
 /// Tokens through `/v1/auth/challenge` + `/v1/auth/token` (signing the

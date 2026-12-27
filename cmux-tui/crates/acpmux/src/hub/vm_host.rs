@@ -17,7 +17,8 @@
 //! - `cmuxVm`: whether the creation marker says cmux created this VM for one
 //!   owner (`/etc/cmux/vm-kind` reads `owner`, no team files root
 //!   `/srv/team`, the rule the Cloud peer bridge uses: `cmux-tui`
-//!   `remote_cli/acpmux_peer.rs` `vm_admits`). For display only.
+//!   `remote_cli/acpmux_peer.rs` `vm_admits`). The app shows it, and decisions may use it: what is
+//!   not known counts as not one owner's.
 //! - `configured`: config.json's `vmHost`; only `false` means anything.
 //!
 //! `_acpmux/vm_host {on: false}` writes `vmHost: false`; `{on: true}` removes

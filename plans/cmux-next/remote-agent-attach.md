@@ -129,7 +129,7 @@ Relay analysis (reviewed with the Cloud lane hq-84 and the chief, 2026-10-10):
   (`agent_session.team_vm_blocked`) and on a Cloud VM whose kind the daemon cannot tell
   (`agent_session.host_unverified`, fail closed), decided from the machine's own identity at each
   start (cmux-tui/src/agent_start_host.rs), never from the request. cmux-host records the kind in
-  the root-owned, world-readable `/etc/cmux/vm-kind` (`owner` at a machine bind, `team` at a team
+  the root-owned, world-readable `/etc/cmux/vm-kind` (`owner` or `team` by the Cloud backend at create, `team` at a team
   enroll and every team sync pass), because the daemon cannot read /var/lib/cmux. Owner VMs and
   plain SSH hosts stay allowed. `CMUX_AGENT_START_HOST` can only make the kind stricter (test
   seam). Not containment: a member with a shell can run an agent directly; the gate only keeps the
