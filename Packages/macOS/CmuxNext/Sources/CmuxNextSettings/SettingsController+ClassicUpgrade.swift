@@ -99,7 +99,7 @@ extension SettingsController {
                 held.insert(.stroke(stroke)); rebound.insert(row.actionID)
             }
         }
-        let applied = edits.isEmpty ? [] : try await file.setUnset(edits)
+        let applied = try await file.setUnsetAccepted(edits)
         if !applied.isEmpty { await reloadAfterWrite() }
         try await ledger.add()
         if terminalPending { marker.set(true, forKey: ClassicUpgradeDefaults.terminalAppliedKey) }

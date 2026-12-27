@@ -2930,11 +2930,11 @@ jobs:
         timeout-minutes: 5
         run: scripts/ci/cmux-tui-test-target.sh floor
 
-      # The last feat-cmux-next push's whole build, workspace crates too (read only; a miss leaves
-      # cmux-tui/target empty for the rust-cache fallback below): scripts/ci/cmux-tui-test-target.sh.
+      # A normal miss returns success and uses the fallback; a failed or interrupted restore must stop
+      # the job before Cargo can consume an unfinished target.
       - name: Restore the cargo build from the CI cache bucket
+        id: r2-restore
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
-        continue-on-error: true
         timeout-minutes: 8
         run: scripts/ci/cmux-tui-test-target.sh restore
 
@@ -2996,7 +2996,7 @@ jobs:
       # A feat-cmux-next push only, after a red test too (the compile is still good), before
       # rust-cache's post step prunes the workspace crates: at most one save an hour.
       - name: Save the cargo build to the CI cache bucket
-        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' }}
+        if: ${{ !cancelled() && steps.r2-restore.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true' }}
         continue-on-error: true
         # The upload (about 10 min) and, once a window, the acpmux build agent-pane-real-acpmux restores (about 7).
         timeout-minutes: 26

@@ -13,6 +13,7 @@ const NAMES: Record<string, string> = {
   grok: "Grok",
   kilo: "Kilo",
   kiro: "Kiro",
+  ollama: "Ollama",
   opencode: "OpenCode",
   pi: "Pi",
   qwen: "Qwen Code",

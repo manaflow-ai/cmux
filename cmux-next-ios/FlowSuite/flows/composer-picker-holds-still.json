@@ -1,0 +1,21 @@
+{
+  "id": "composer-picker-holds-still",
+  "title": "The agent chat composer's model picker, opened over the keyboard and scrolled to its last agent, stays exactly where it is while the chat streams, turns end and start, and the Mac's agent list changes; a tap outside and a pick still close it",
+  "source": [
+    "regression:89369"
+  ],
+  "kit": [
+    "CmuxMobileAgentChatTests/ChatMenusStillTests"
+  ],
+  "ui": [
+    "ComposerPickerScrollUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/StillMenuButton.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPickerMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentPickerList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MockAgentSession+PickerChurn.swift",
+    "cmux-next-ios/UITests/ComposerPickerScrollUITests.swift"
+  ]
+}
