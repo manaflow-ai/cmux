@@ -423,7 +423,7 @@ import UIKit
             #expect(!list.holdsFrameForDrop)
             #expect(list.surface.frameSerial > held, "the frame with the moved rows drawn as the hold ends")
             let slotAfter = try #require(list.engine.index(of: below).flatMap { list.engine.slotFrame($0) }).minY
-            #expect(slotAfter < slotBefore, "the rows move up for the dropped row")
+            #expect(slotAfter == slotBefore, "the rows stay in the slots the drag moved them to: nothing jumps at the drop")
             list.dropInteraction(dropping, concludeDrop: FakeDropSession(drag: session))
             for _ in 0..<3 { turn() }
         }
