@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
 /// One piece of shown text: `L.t(key, text)` when keyed, else `text`; then `args` fill its `%d`s.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -58,7 +58,7 @@ pub(crate) fn english(line: &[Piece]) -> String {
     line.iter().map(Piece::english).collect::<Vec<_>>().join(" · ")
 }
 
-pub(crate) fn handle(name: &str, raw: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, raw: RawArgs<'_>) -> Answer {
     Some(match name {
         "bar" => args::<BarArgs>(raw).and_then(|a| answer(&bar(&a))),
         "hiddenByLook" => args::<HiddenArgs>(raw).and_then(|a| answer(&hidden_by_look(&a))),
@@ -1174,6 +1174,11 @@ fn layout(a: &LayoutArgs) -> Layout {
         out.controls.push(place(&mut x, w, y));
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

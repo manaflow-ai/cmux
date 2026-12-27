@@ -14,13 +14,13 @@ use cmux_rd_proto::app_pane::{self, OfferedWindow, Query};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
         "offered" => args::<OfferedArgs>(a).and_then(|o| answer(&offered(&o))),
-        "resolve" => args::<ResolveArgs>(a).map(|r| resolve(&r)),
-        _ => return super::app_pane_follow::handle(name, a),
+        "resolve" => args::<ResolveArgs>(a).and_then(|r| answer(&resolve(&r))),
+        _ => return super::app_pane_follow::handle_raw(name, a),
     })
 }
 
@@ -119,6 +119,11 @@ fn resolve(a: &ResolveArgs) -> Value {
         Ok(window) => json!({"id": window.id}),
         Err(why) => json!({"failure": {"key": why.key(), "value": why.value()}}),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

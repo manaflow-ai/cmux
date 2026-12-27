@@ -25,14 +25,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
         "normalizedDeviceId" => {
             args::<TextArgs>(a).and_then(|t| answer(&normalized_device_id(&t.text)))
         }
-        "deviceId" => args::<DeviceIdArgs>(a).map(|d| device_id_answer(&d.text, &d.devices)),
+        "deviceId" => {
+            args::<DeviceIdArgs>(a).and_then(|d| answer(&device_id_answer(&d.text, &d.devices)))
+        }
         "missingDevice" => args::<DevicesArgs>(a).and_then(|d| answer(&missing_device(&d.devices))),
         "unlistedName" => args::<UnlistedArgs>(a)
             .and_then(|u| answer(&unlisted_name(u.device.as_ref(), &u.devices))),
@@ -515,6 +517,11 @@ struct ViewerArgs {
     pending: bool,
     #[serde(default)]
     streaming: bool,
+}
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

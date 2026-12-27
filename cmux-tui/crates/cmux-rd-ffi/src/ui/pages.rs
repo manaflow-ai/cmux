@@ -4,11 +4,10 @@
 //! answers. See `ui/mod.rs`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, raw: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, raw: RawArgs<'_>) -> Answer {
     Some(match name {
         "route" => args::<Record>(raw).and_then(|a| answer(&route(&a))),
         "parseRoute" => args::<RouteArgs>(raw).and_then(|a| answer(&parse_route(&a.route))),
@@ -459,6 +458,14 @@ fn resume_scope(a: &ResumeArgs) -> Resume {
         out.scope = Some(a.record_scope.clone());
     }
     out
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]
