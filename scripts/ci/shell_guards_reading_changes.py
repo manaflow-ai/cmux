@@ -22,15 +22,17 @@ pull request until someone ran --write by hand (Leo, 2026-10-21: "don't commit g
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/ci-guards.yml"
@@ -87,6 +89,22 @@ def needed_submodules(guard: str, root: Path = ROOT, closure: set[str] | None = 
 
 # One guard may not eat the step: a hang fails that guard, and the rest still run.
 GUARD_TIMEOUT = int(os.environ.get("SHELL_GUARD_TIMEOUT", "240"))
+# Cap parallel guard workers just like python_tests_reading_changes.py so a wide
+# selection uses the slot's cgroup-bounded CPUs without oversubscribing sibling steps.
+MAX_JOBS = 8
+
+
+def worker_jobs(requested: int | None = None) -> int:
+    """Bounded worker count for parallel shell guard execution."""
+    if requested is not None:
+        return max(1, requested)
+    raw = os.environ.get("SHELL_GUARD_JOBS", "").strip()
+    if raw:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return max(1, min(MAX_JOBS, usable_cpus()))
 
 
 def tracked(root: Path) -> set[str]:
@@ -177,6 +195,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--paths-file", default=os.environ.get("CI_PATHS_FILE"))
     parser.add_argument("--write", action="store_true", help=f"write {INPUTS} (gitignored) for a look")
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
+    parser.add_argument("--jobs", type=int, default=None,
+                        help="max parallel guard workers (default: SHELL_GUARD_JOBS or usable CPUs capped at 8)")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
@@ -192,6 +212,7 @@ def main(argv: list[str]) -> int:
     if args.list:
         return 0
     names = [guard for guard, _ in chosen]
+    jobs = worker_jobs(args.jobs)
     hint = retry_hint(files, names)
     if hint is not None:
         try:
@@ -202,13 +223,13 @@ def main(argv: list[str]) -> int:
         retry = [name for name in names if name in previous]
         if retry:
             print(f"Base retry: checking {len(retry)} previous failures first", flush=True)
-            if run_guards(retry, closures):
+            if run_guards(retry, closures, jobs=jobs):
                 print(f"Base still red. Omitted {len(names) - len(retry)} second checks.", flush=True)
                 return 1
             # Preserve the original ordering, even for guards that just recovered.
             print("Previous failures cleared. Verifying the complete selection.", flush=True)
 
-    failed = run_guards(names, closures)
+    failed = run_guards(names, closures, jobs=jobs)
     if failed and hint is not None:
         try:
             with hint.open("x") as output:
@@ -232,24 +253,143 @@ def retry_hint(files: list[str], names: list[str]) -> Path | None:
     return Path(env["RUNNER_TEMP"]) / f"shell-guard-failures-{key}"
 
 
-def run_guards(names: list[str], closures: dict[str, set[str]]) -> list[str]:
-    failed = []
-    for guard in names:
-        print(f"::group::{guard}", flush=True)
-        code = 0
-        for sub in needed_submodules(guard, ROOT, closures.get(guard)):
-            print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
-            code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
+def _run_one_captured(guard: str, log_path: Path) -> tuple[int, bool, str]:
+    """Run one shell guard with output captured to a file (never a pipe) to avoid grandchild deadlocks."""
+    timed_out = False
+    fallback_out = ""
+    with log_path.open("wb") as log:
         try:
-            if not code:
-                code = run_bounded(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+            res = run_bounded(
+                ["bash", guard],
+                cwd=ROOT,
+                timeout=GUARD_TIMEOUT,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            code = res.returncode
+            if isinstance(res.stdout, bytes):
+                fallback_out = res.stdout.decode("utf-8", errors="replace")
+            elif isinstance(res.stdout, str):
+                fallback_out = res.stdout
         except subprocess.TimeoutExpired:
-            print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
+            timed_out = True
             code = 124
-        print("::endgroup::", flush=True)
-        if code:
-            print(f"FAILED {guard} (exit {code})", flush=True)
-            failed.append(guard)
+    try:
+        output = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        output = ""
+    return code, timed_out, (output or fallback_out)
+
+
+def _emit_guard_block(
+    guard: str,
+    subs: list[str],
+    sub_results: dict[str, tuple[int, str]],
+    code: int,
+    timed_out: bool,
+    output: str,
+) -> None:
+    print(f"::group::{guard}", flush=True)
+    for sub in subs:
+        print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
+        _, sub_out = sub_results[sub]
+        if sub_out:
+            sys.stdout.write(sub_out)
+            if not sub_out.endswith("\n"):
+                sys.stdout.write("\n")
+    if output:
+        sys.stdout.write(output)
+        if not output.endswith("\n"):
+            sys.stdout.write("\n")
+    if timed_out:
+        print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
+    print("::endgroup::", flush=True)
+    if code:
+        print(f"FAILED {guard} (exit {code})", flush=True)
+
+
+def run_guards(names: list[str], closures: dict[str, set[str]], *, jobs: int | None = None) -> list[str]:
+    if not names:
+        return []
+    workers = min(worker_jobs(jobs), len(names))
+    if workers <= 1:
+        failed = []
+        for guard in names:
+            print(f"::group::{guard}", flush=True)
+            code = 0
+            for sub in needed_submodules(guard, ROOT, closures.get(guard)):
+                print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
+                code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
+            try:
+                if not code:
+                    code = run_bounded(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+            except subprocess.TimeoutExpired:
+                print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
+                code = 124
+            print("::endgroup::", flush=True)
+            if code:
+                print(f"FAILED {guard} (exit {code})", flush=True)
+                failed.append(guard)
+        return failed
+
+    # Initialize every needed submodule once serially before starting parallel
+    # guard workers so two guards never race on `git submodule update`.
+    guard_subs: dict[str, list[str]] = {}
+    unique_subs: list[str] = []
+    seen_subs: set[str] = set()
+    for guard in names:
+        subs = needed_submodules(guard, ROOT, closures.get(guard))
+        guard_subs[guard] = subs
+        for sub in subs:
+            if sub not in seen_subs:
+                seen_subs.add(sub)
+                unique_subs.append(sub)
+
+    sub_results: dict[str, tuple[int, str]] = {}
+    for sub in unique_subs:
+        proc = subprocess.run(
+            ["bash", "scripts/ci/init-submodule.sh", sub],
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        sub_results[sub] = (proc.returncode, proc.stdout or "")
+
+    failed: list[str] = []
+    done: dict[int, tuple[int, bool, str]] = {}
+    next_idx = 0
+
+    def flush_ready() -> None:
+        nonlocal next_idx
+        while next_idx in done:
+            code, timed_out, output = done.pop(next_idx)
+            guard = names[next_idx]
+            _emit_guard_block(guard, guard_subs[guard], sub_results, code, timed_out, output)
+            if code:
+                failed.append(guard)
+            next_idx += 1
+
+    with tempfile.TemporaryDirectory(prefix="shell-guards-") as tmpdir:
+        tmp = Path(tmpdir)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {}
+            for idx, guard in enumerate(names):
+                sub_code = 0
+                for sub in guard_subs[guard]:
+                    sub_code = sub_code or sub_results[sub][0]
+                if sub_code:
+                    done[idx] = (sub_code, False, "")
+                else:
+                    futures[pool.submit(_run_one_captured, guard, tmp / f"{idx}.log")] = idx
+            flush_ready()
+            for future in as_completed(futures):
+                idx = futures[future]
+                done[idx] = future.result()
+                flush_ready()
     return failed
 
 

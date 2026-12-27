@@ -48,6 +48,7 @@ class BaseRetryTests(unittest.TestCase):
             "GITHUB_WORKFLOW": "cmux-next base linux", "RUNNER_TEMP": tmp.name,
             "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "42",
             "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "linux", "GITHUB_SHA": "a" * 40,
+            "SHELL_GUARD_JOBS": "1",
         }))
         self.files = ["docs/x.md"]
         self.names = ["tests/test_a.sh", "tests/test_b.sh", "tests/test_c.sh"]
@@ -224,6 +225,128 @@ class SelectTests(unittest.TestCase):
         import ci_steps
         got = ci_steps.route(ci_steps.load(), ["scripts/install-zig-ci.sh"], pr_scope=True)
         self.assertIn("shell-guards-reading-changes", got["linux"])
+
+
+class ParallelExecutionTests(unittest.TestCase):
+    def test_parallel_runs_guards_concurrently_with_deterministic_ordered_output(self) -> None:
+        import time
+        wf = (
+            "jobs:\n  g:\n    steps:\n"
+            "      - run: bash tests/test_a.sh\n"
+            "      - run: bash tests/test_b.sh\n"
+            "      - run: bash tests/test_c.sh\n"
+            "      - run: bash tests/test_d.sh\n"
+        )
+        root = tree({
+            ".github/workflows/ci-guards.yml": wf,
+            "docs/x.md": "x\n",
+            "tests/test_a.sh": "cat docs/x.md >/dev/null\nsleep 0.35\necho A-out\n",
+            "tests/test_b.sh": "cat docs/x.md >/dev/null\necho B-err >&2\nexit 2\n",
+            "tests/test_c.sh": "cat docs/x.md >/dev/null\nsleep 0.25\necho C-out\n",
+            "tests/test_d.sh": "cat docs/x.md >/dev/null\nsleep 0.35\necho D-out\n",
+        })
+        buf = io.StringIO()
+        t0 = time.monotonic()
+        with mock.patch.object(step, "ROOT", root),                 mock.patch.object(step, "changed_paths", return_value=["docs/x.md"]),                 contextlib.redirect_stdout(buf):
+            rc = step.main(["--jobs", "4"])
+        elapsed = time.monotonic() - t0
+        out = buf.getvalue()
+        self.assertEqual(rc, 1)
+        # Sequential sleeps alone are 0.95s; 4 parallel workers should finish well under 0.85s.
+        self.assertLess(elapsed, 0.85, f"expected parallel execution, took {elapsed:.2f}s")
+        # Output blocks must appear in deterministic guard order without interleaving.
+        groups = [line for line in out.splitlines() if line.startswith("::group::")]
+        self.assertEqual(groups, [
+            "::group::tests/test_a.sh",
+            "::group::tests/test_b.sh",
+            "::group::tests/test_c.sh",
+            "::group::tests/test_d.sh",
+        ])
+        self.assertEqual(out.count("::endgroup::"), 4)
+        idx_a = out.index("::group::tests/test_a.sh")
+        idx_b = out.index("::group::tests/test_b.sh")
+        idx_c = out.index("::group::tests/test_c.sh")
+        idx_d = out.index("::group::tests/test_d.sh")
+        self.assertIn("A-out", out[idx_a:idx_b])
+        self.assertIn("B-err", out[idx_b:idx_c])
+        self.assertIn("FAILED tests/test_b.sh (exit 2)", out[idx_b:idx_c])
+        self.assertIn("C-out", out[idx_c:idx_d])
+        self.assertIn("D-out", out[idx_d:])
+
+    def test_parallel_timeout_exits_124_and_runs_remaining_guards(self) -> None:
+        wf = (
+            "jobs:\n  g:\n    steps:\n"
+            "      - run: bash tests/test_a.sh\n"
+            "      - run: bash tests/test_b.sh\n"
+        )
+        root = tree({
+            ".github/workflows/ci-guards.yml": wf,
+            "docs/x.md": "x\n",
+            "tests/test_a.sh": "cat docs/x.md >/dev/null\n",
+            "tests/test_b.sh": "cat docs/x.md >/dev/null\n",
+        })
+
+        def fake_run(cmd, **kwargs):
+            if cmd[1] == "tests/test_a.sh":
+                raise subprocess.TimeoutExpired(cmd, step.GUARD_TIMEOUT)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        buf = io.StringIO()
+        with mock.patch.object(step, "ROOT", root),                 mock.patch.object(step, "run_bounded", side_effect=fake_run),                 contextlib.redirect_stdout(buf):
+            failed = step.run_guards(["tests/test_a.sh", "tests/test_b.sh"],
+                                     {"tests/test_a.sh": {"tests/test_a.sh"}, "tests/test_b.sh": {"tests/test_b.sh"}},
+                                     jobs=2)
+        self.assertEqual(failed, ["tests/test_a.sh"])
+        out = buf.getvalue()
+        self.assertIn("tests/test_a.sh ran past", out)
+        self.assertIn("FAILED tests/test_a.sh (exit 124)", out)
+        self.assertNotIn("FAILED tests/test_b.sh", out)
+
+    def test_parallel_deduplicates_submodule_init_and_isolates_init_failure(self) -> None:
+        root = tree({
+            ".github/workflows/ci-guards.yml": WORKFLOW,
+            ".gitmodules": '[submodule "good"]\n\tpath = good\n[submodule "bad"]\n\tpath = bad\n',
+            "scripts/ci/init-submodule.sh": "exit 0\n",
+            "tests/test_a.sh": "cat good/file\n",
+            "tests/test_b.sh": "cat good/file\n",
+            "tests/test_c.sh": "cat bad/file\n",
+            "tests/test_d.sh": "true\n",
+        })
+        init_calls: list[str] = []
+        guard_calls: list[str] = []
+
+        def fake_subproc(cmd, **kwargs):
+            init_calls.append(cmd[2])
+            rc = 7 if cmd[2] == "bad" else 0
+            return subprocess.CompletedProcess(cmd, rc, stdout=f"init {cmd[2]}\n")
+
+        def fake_run(cmd, **kwargs):
+            guard_calls.append(cmd[1])
+            return subprocess.CompletedProcess(cmd, 0)
+
+        names = ["tests/test_a.sh", "tests/test_b.sh", "tests/test_c.sh", "tests/test_d.sh"]
+        closures = {n: {n} for n in names}
+        buf = io.StringIO()
+        with mock.patch.object(step, "ROOT", root),                 mock.patch.object(step.subprocess, "run", side_effect=fake_subproc),                 mock.patch.object(step, "run_bounded", side_effect=fake_run),                 contextlib.redirect_stdout(buf):
+            failed = step.run_guards(names, closures, jobs=4)
+        # Each unique submodule is initialized exactly once serially before guards run.
+        self.assertEqual(init_calls, ["good", "bad"])
+        # Guard needing failed submodule `bad` is skipped and fails with init exit code 7; others run.
+        self.assertEqual(sorted(guard_calls), ["tests/test_a.sh", "tests/test_b.sh", "tests/test_d.sh"])
+        self.assertEqual(failed, ["tests/test_c.sh"])
+        self.assertIn("FAILED tests/test_c.sh (exit 7)", buf.getvalue())
+
+    def test_worker_jobs_respects_flag_env_and_cpu_cap(self) -> None:
+        with mock.patch.object(step, "usable_cpus", return_value=32):
+            with mock.patch.dict(step.os.environ, {}, clear=False):
+                step.os.environ.pop("SHELL_GUARD_JOBS", None)
+                self.assertEqual(step.worker_jobs(), step.MAX_JOBS)
+                self.assertEqual(step.worker_jobs(3), 3)
+                self.assertEqual(step.worker_jobs(0), 1)
+            with mock.patch.dict(step.os.environ, {"SHELL_GUARD_JOBS": "5"}):
+                self.assertEqual(step.worker_jobs(), 5)
+            with mock.patch.dict(step.os.environ, {"SHELL_GUARD_JOBS": "bogus"}):
+                self.assertEqual(step.worker_jobs(), step.MAX_JOBS)
 
 
 if __name__ == "__main__":
