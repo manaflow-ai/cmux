@@ -18,6 +18,8 @@ public nonisolated struct UntrustedGitRead: Sendable {
         "--no-optional-locks", "--no-pager",
         "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
         "-c", "diff.submodule=short", "-c", "core.attributesFile=/dev/null", "-c", "diff.orderFile=/dev/null",
+        // Plain files that a commit can hold (`HEAD`, `config`, `objects`, `refs`) are no repository.
+        "-c", "safe.bareRepository=explicit",
     ]
 
     /// The arguments that list the settings naming filter drivers, for ``environment(_:blanking:)``.

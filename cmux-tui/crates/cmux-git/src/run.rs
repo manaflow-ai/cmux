@@ -473,7 +473,7 @@ fn snapshot_file() -> std::io::Result<File> {
 /// environment nor repository config makes it run a program or reach a
 /// remote: every inherited `GIT_*` variable is dropped, fsmonitor, hooks,
 /// signature checks and submodule inline diffs are off, the attributes and
-/// order files are never read, `overrides` (blanked filter drivers, from
+/// order files are never read, a bare repository is not opened, `overrides` (blanked filter drivers, from
 /// [`crate::Repository`]) are set, and every transport is refused. A diff
 /// still needs `--no-ext-diff` and `--no-textconv`. Call it before adding
 /// arguments: the settings are `-c` options, which precede the subcommand.
@@ -484,6 +484,9 @@ pub fn confine_read(command: &mut Command, overrides: &[Override]) {
             command.env_remove(name);
         }
     }
+    // A folder of plain files (`HEAD`, `config`, `objects`, `refs`), which any
+    // commit can hold, is no repository.
+    command.args(["-c", "safe.bareRepository=explicit"]);
     // `log.showSignature` would print signature checks into parsed output
     // and run the signing program.
     command.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]);
