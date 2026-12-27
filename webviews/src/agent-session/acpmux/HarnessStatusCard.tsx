@@ -3,6 +3,7 @@ import { useLiveSummary } from "./liveSummary";
 import { useEffect, useRef, useState } from "react";
 import { copyTextResult } from "./conversation/clipboard";
 import { Icon } from "./icons/Icon";
+import { intl } from "../../ui/intl";
 import { type Translate, usePaneLanguage, useT } from "./i18n";
 import type { AcpmuxSnapshot } from "./model";
 import { useEscapeToDismiss } from "./paneSurface";
@@ -44,7 +45,8 @@ function usageLabel(summary: Summary, t: Translate): string {
   const usage = compactingUsage(summary.usage, summary.usageStats, summary.contextBreakdown);
   if (!usage || usage.size <= 0 || usage.used < 0) return t("status.notReported");
   const percent = Math.round(Math.min(1, Math.max(0, usage.used / usage.size)) * 100);
-  return t("status.usage", { percent, used: usage.used.toLocaleString(), size: usage.size.toLocaleString() });
+  const num = intl.NumberFormat();
+  return t("status.usage", { percent, used: num.format(usage.used), size: num.format(usage.size) });
 }
 
 function display(value: unknown, t: Translate): string {
