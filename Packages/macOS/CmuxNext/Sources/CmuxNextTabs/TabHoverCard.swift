@@ -97,15 +97,10 @@ final class TabHoverCardController: HoverCardSource {
         #if DEBUG
         HoverCardGallery.register("tabs") { TabHoverCardGallery.cards() }
         #endif
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        source.setEventHandler { [weak self] in
-            Task { @MainActor in
-                self?.thumbnails.removeAll()
-                self?.lastReports.removeAll()
-            }
+        memoryPressure = MainQueueMemoryPressure.start { [weak self] in
+            self?.thumbnails.removeAll()
+            self?.lastReports.removeAll()
         }
-        source.activate()
-        memoryPressure = source
     }
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
@@ -334,5 +329,17 @@ extension TabHoverCardController {
     /// pane, above one at the bottom (`tabs.barPosition`, R109).
     static func placement(for position: TabBarPosition) -> HoverCardPlacement {
         position == .bottom ? .above : .below
+    }
+}
+
+private enum MainQueueMemoryPressure {
+    static func start(onPressure: @escaping @MainActor () -> Void) -> any DispatchSourceMemoryPressure {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler {
+            // main-proof: DispatchSource was created with queue: .main
+            MainActor.assumeIsolated { onPressure() }
+        }
+        source.activate()
+        return source
     }
 }

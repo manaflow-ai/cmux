@@ -151,6 +151,6 @@ extension HostBudgetVerdict {
     /// `host_pressure` from `acpmux daemon status --json`; nil when this
     /// acpmux does not report one (older daemons) or the output is not JSON.
     public static func fromDaemonStatus(_ data: Data) -> Self? {
-        (try? JSONDecoder().decode(DaemonStatus.self, from: data))?.hostPressure
+        (try? HostPressureJSONDecoder.decode(DaemonStatus.self, from: data))?.hostPressure
     }
 }
