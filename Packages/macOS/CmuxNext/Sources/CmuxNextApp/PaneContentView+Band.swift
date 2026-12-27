@@ -26,33 +26,27 @@ extension PaneContentView {
     /// Moves the strip into or out of a band after a show, a detach, a
     /// setting change or a window move. Never runs from `layout()`.
     func updateBand() {
-        let wanted = wantedBandHost
+        let wanted = wantedBandHost; var changed = bandHost !== wanted
         if let current = bandHost, current !== wanted {
             releaseBand()
             // A view another pane took keeps that pane's band (v4 review e).
-            if let view = current as? NSView, view.superview == nil || view.superview === contentHost {
-                current.onPaneHeaderBandRelease = nil
-                current.onPaneHeaderBandReattach = nil
-                current.setPaneHeaderBandHeight(0)
-            }
+            if let view = current as? NSView, view.superview == nil || view.superview === contentHost { current.onPaneHeaderBandRelease = nil; current.onPaneHeaderBandReattach = nil; current.setPaneHeaderBandHeight(0) }
             bandHost = nil
         }
         if let wanted {
-            bandHost = wanted
-            wanted.onPaneHeaderBandRelease = { [weak self] in self?.releaseBand() }
-            // Crash recovery puts the browser back in this pane: re-pin.
-            wanted.onPaneHeaderBandReattach = { [weak self] in self?.updateBand() }
-            pinBand()
+            bandHost = wanted; wanted.onPaneHeaderBandRelease = { [weak self] in self?.releaseBand() }; wanted.onPaneHeaderBandReattach = { [weak self] in self?.updateBand() } // Crash recovery puts the browser back in this pane: re-pin.
+            if pinBand() { changed = true }
         }
-        needsLayout = true
+        if changed { needsLayout = true }
     }
 
     /// Pins the strip to the band once the browser and this pane share a
     /// window (v4 note 1), opens the band at the strip's height and orders
     /// VoiceOver from the top: toolbar, strip, page (or page, strip, toolbar).
-    private func pinBand() {
+    @discardableResult
+    private func pinBand() -> Bool {
         guard bandPins.isEmpty, let host = bandHost, let view = host as? NSView, let window, view.window === window,
-              view.isDescendant(of: self) else { return }
+              view.isDescendant(of: self) else { return false }
         host.setPaneHeaderBandHeight(stripHeight)
         stripView.translatesAutoresizingMaskIntoConstraints = false
         let guide = host.paneHeaderBandGuide
@@ -67,6 +61,7 @@ extension PaneContentView {
         setAccessibilityChildren(toolbarPosition == .top
             ? host.paneHeaderAccessibilityElements + strip + host.paneContentAccessibilityElements
             : host.paneContentAccessibilityElements + strip + host.paneHeaderAccessibilityElements)
+        return true
     }
 
     /// Ends the pins (idempotent): the strip goes back to frame layout and
@@ -74,11 +69,8 @@ extension PaneContentView {
     /// is still this pane's.
     func releaseBand() {
         guard !bandPins.isEmpty else { return }
-        NSLayoutConstraint.deactivate(bandPins)
-        bandPins = []
-        stripView.translatesAutoresizingMaskIntoConstraints = true
-        toolbar?.view.translatesAutoresizingMaskIntoConstraints = true
-        setAccessibilityChildren(nil)
+        NSLayoutConstraint.deactivate(bandPins); bandPins = []
+        stripView.translatesAutoresizingMaskIntoConstraints = true; toolbar?.view.translatesAutoresizingMaskIntoConstraints = true; setAccessibilityChildren(nil)
         if let host = bandHost, let view = host as? NSView, view.superview === contentHost { host.setPaneHeaderBandHeight(0) }
         needsLayout = true
     }

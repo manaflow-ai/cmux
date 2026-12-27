@@ -229,7 +229,7 @@ extension AgentPaneView {
         guard holdsPageAway, !(drawsUnseenForHold && !movedPageWaiters.isEmpty) else { return movedPageShown() }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects()
-        pageContent.layoutSubtreeIfNeeded(); wait.move.moved(); needsLayout = true; movedPageShown()
+        pageContent.layoutSubtreeIfNeeded(); needsLayout = true; movedPageShown(); wait.move.moved() // clear cover before moving Chromium window in place
         CATransaction.commit()
     }
 }
@@ -279,5 +279,16 @@ extension AgentPaneView: PanePaintHoldUnseen {
         pageContent.layoutSubtreeIfNeeded()
         page?.chromiumWindowMoved()
         needsLayout = true
+    }
+}
+
+/// Cancels pending move-frame timers when an `AgentPaneView` is hidden without drawn parking.
+@MainActor
+public enum AgentPaneHiddenMoveCleanup {
+    public static func cancelIfPending(on view: AgentPaneView) {
+        view.chromiumMoveWait?.deadline.cancel(); view.chromiumMoveWait = nil; view.chromiumMove = nil; view.movedPageWaiters = []
+        if view.holdsPageAway, !view.drawsUnseenForHold, !view.documentCover.heldPageAway {
+            view.pageContent.frame = view.topBar.pageFrame(in: view.bounds); view.holdsPageAway = false
+        }
     }
 }

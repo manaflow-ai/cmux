@@ -119,7 +119,7 @@ final class PaneToolbar: PaneControlsRefreshing {
         let displayedModel = pane.view.nativeToolOwner.model, isFocused = pane.isFocusedInWorkspace
         let nativeEnabled = displayedModel?.tabRow.nativeToolsEnabled == true && pane.view.barPosition == .top && !pane.view.isBandActive && !pane.view.hidesStrip && pane.view.shownStripHeight > 0 && pane.view.verticalTabs == nil
         let pinned = pane.services.settings.map { PaneToolbarButtonsSetting.current($0).pinned } ?? []
-        let resolver = TabTitleResolver(services: pane.services), paneKinds = Set(pane.pane.tabs.compactMap { kind($0, isNewTabPage: resolver.isNewTabPage($0)) })
+        let resolver = TabTitleResolver(services: pane.services), paneKinds: Set<Kind> = pinned.isEmpty ? [] : Set(pane.pane.tabs.compactMap { kind($0, isNewTabPage: resolver.isNewTabPage($0)) })
         guard let key = pane.stripModel.selectedID?.rawValue else { return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused) }
         guard let tab = pane.pane.tabs.first(where: { $0.id == key }) else {
             return State(zoomed: pane.stripModel.zoomsSelected, pinned: pinned, paneKinds: paneKinds, behind: !(key.hasPrefix(LocalPageTab.prefix) || key.hasPrefix(LocalBrowserTab.prefix)), nativeOwnerID: displayedModel.map(ObjectIdentifier.init), nativeItems: displayedModel?.tabRowTools ?? [], nativeEnabled: nativeEnabled, isFocused: isFocused)

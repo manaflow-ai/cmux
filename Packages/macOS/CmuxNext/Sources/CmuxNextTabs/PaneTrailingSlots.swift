@@ -40,14 +40,23 @@ public struct PaneTrailingSlots {
     }
 
     private(set) var needs: [TabID: Need] = [:]
+    private var lastPrunedTabs: [TabItem] = []
 
     /// The selected tab's need now; tabs the pane no longer holds (`live`: its tabs) are dropped.
     public mutating func record(_ need: Need, for id: TabID, live: [TabItem]) {
+        let added = needs[id] == nil
         if needs[id] != need { needs[id] = need }
-        // O(tabs of this pane), as the strip's own layout of them: a tab replaced by another keeps the count.
+        // O(1) buffer-identity fast path: a tab switch does not mutate `model.tabs`, so skip O(N) Set allocation.
         guard needs.count > 1 else { return }
+        if !added, Self.sameBuffer(lastPrunedTabs, live) { return }
+        lastPrunedTabs = live
         let ids = Set(live.map(\.id))
         if needs.keys.contains(where: { !ids.contains($0) }) { needs = needs.filter { ids.contains($0.key) } }
+    }
+
+    private static func sameBuffer(_ a: [TabItem], _ b: [TabItem]) -> Bool {
+        guard a.count == b.count else { return false }
+        return a.withUnsafeBufferPointer { ap in b.withUnsafeBufferPointer { bp in ap.baseAddress == bp.baseAddress } }
     }
 
     /// The most any other tab of the pane takes in a row `width` wide; 0 with none (the selected tab's own is laid

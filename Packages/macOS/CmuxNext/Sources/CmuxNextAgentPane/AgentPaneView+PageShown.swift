@@ -54,7 +54,7 @@ extension AgentPaneView {
         // for then never came, and the page that showed after it was never counted (cmux#68720's hold step). Look again
         // a frame later, and ask the page for frames only once it lies in place.
         guard pageLiesInPlace else {
-            return wait.recheck.schedule(after: .milliseconds(16)) { @MainActor [weak self, wait] in
+            return wait.scheduleRecheck(for: self) { [weak self, wait] in
                 guard let self else { return wait.finish() }
                 nextFrameInPlace(wait, counted: 0)
             }
@@ -93,6 +93,21 @@ private final class PageShownWait {
         let run = body
         body = nil
         run?()
+    }
+
+    func cancel() {
+        deadline.cancel()
+        recheck.cancel()
+        body = nil
+    }
+
+    /// Cancels orphaned 60 Hz polling immediately when the tab is hidden, drawn-parked, or out of a window.
+    func scheduleRecheck(for view: AgentPaneView, _ body: @escaping @MainActor () -> Void) {
+        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.page?.isDrawnAway != true else {
+            cancel()
+            return
+        }
+        recheck.schedule(after: .milliseconds(16), body)
     }
 }
 
