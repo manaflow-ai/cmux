@@ -328,6 +328,26 @@ fn the_refusal_of_an_undo_names_each_security_setting_in_it() {
     }
 }
 
+/// The person answers a question about one undo. A change that comes before the answer makes the same request undo
+/// something else, so the refusal says at which revision it was made, and the write after the question names it.
+#[test]
+fn the_undo_the_person_said_yes_to_is_the_one_that_is_made() {
+    let rig = rig("asked", true);
+    let app = rig.app();
+    let on = |key: &str| json!({"key": key, "value": true, "origin": "app"});
+    assert_eq!(rig.send(&app, "settings.set", on(PAIRING))["ok"], true);
+    let asked = rig.send(&app, "settings.undo", json!({"origin": "user"}));
+    refused(&asked);
+    let revision = asked["error"]["details"]["revision"].clone();
+    assert!(revision.is_string(), "{asked}");
+    assert_eq!(rig.send(&app, "settings.set", on("agents.trust.autoTrust"))["ok"], true);
+    let before = rig.file();
+    let answered = json!({"origin": "app", "if_revision": revision});
+    let reply = rig.send(&app, "settings.undo", answered);
+    assert_eq!(reply["error"]["code"], "revision.conflict", "{reply}");
+    assert_eq!(rig.file(), before);
+}
+
 /// The App Store's Features tab: its switches are settings, and a page (or an agent that opened it)
 /// presses them. It shows no security setting and changes none.
 #[test]

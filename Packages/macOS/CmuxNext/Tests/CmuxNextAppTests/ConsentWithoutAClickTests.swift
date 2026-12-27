@@ -30,6 +30,55 @@ import Testing
         #expect(fake.writes == ["control true"] && model.ask == nil)
     }
 
+    /// The question any press may start, cancelled on the sheet: nothing is granted, the sheet stays, and a program
+    /// that presses on asks no second question at once.
+    @Test func aCancelledQuestionOfTheSheetGrantsNothingAndIsNotAskedAtOnce() async throws {
+        _ = NSApplication.shared
+        let fake = JoinConsentTests.Fake()
+        fake.confirm = .cancelled
+        let model = JoinConsentModel(services: fake.services())
+        await model.refresh()
+        model.refused(JoinConsentRefusal(requester: "lane-vm-3", surface: .control))
+        let panel = JoinConsentAskPanel(model: model)
+        model.present = { [weak panel] _ in panel?.content.rebuild() }
+        model.redraw = { [weak panel] in panel?.content.rebuild() }
+        panel.setShown(true)
+        defer { panel.hide() }
+        model.allowRefused(why: "a test's press")
+        for _ in 0..<5 { try await Self.pressOwner(panel.content.card) }
+        #expect(fake.confirms == ["control"], "\(fake.confirms.count) questions, one after the other")
+        #expect(fake.writes.isEmpty && !fake.record.control, "a cancelled question granted it")
+        #expect(model.ask != nil && model.askError != nil, "the sheet stays and says why")
+        fake.confirm = .confirmed
+        #expect(await model.answer(allow: true) == nil, "the person's own click does not wait")
+        #expect(fake.writes == ["control true"])
+    }
+
+    /// The same for the card of a folder.
+    @Test func aCancelledQuestionOfTheFolderCardGrantsNothingAndIsNotAskedAtOnce() async throws {
+        _ = NSApplication.shared
+        var confirms = 0, answers = 0
+        let ask = ReadGrantAsk(id: "a", kind: .trust, machine: "", name: nil, action: "trust", folder: "/Users/p/app", at: 1)
+        let model = ReadGrantAskModel(services: ReadGrantAskServices(
+            asks: { [ask] }, answer: { _, _ in answers += 1; return true }, confirmOwner: { _ in confirms += 1; return .cancelled }))
+        let panel = ReadGrantAskPanel(model: model)
+        model.present = { [weak panel] in panel?.setShown($0) }
+        model.redraw = { [weak panel] in panel?.content.rebuild() }
+        defer { panel.hide() }
+        await model.refresh()
+        model.allowRefused(why: "a test's press")
+        for _ in 0..<5 { try await Self.pressOwner(panel.content.card) }
+        #expect(confirms == 1, "\(confirms) questions, one after the other")
+        #expect(answers == 0 && model.ask != nil && model.askError != nil)
+    }
+
+    /// Presses the button that asks for Touch ID, as a program can, and lets the model finish.
+    private static func pressOwner(_ card: CmuxDialogView?) async throws {
+        let owner = try #require(card?.buttonView("owner"))
+        _ = owner.accessibilityPerformPress()
+        for _ in 0..<200 { await Task.yield() }
+    }
+
     static func space(_ window: NSWindow) throws -> NSEvent {
         try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber,
                                       context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))

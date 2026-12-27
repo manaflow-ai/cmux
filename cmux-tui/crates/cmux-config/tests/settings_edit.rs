@@ -335,3 +335,19 @@ fn an_edit_keeps_comments() {
     assert!(written.contains("\"custom\""), "{written}");
     assert!(!written.contains("panePadding"), "{written}");
 }
+
+/// A settings file can hold a member twice, and the last one counts. Taking that one away leaves no earlier copy
+/// to count in its place: the reset of an ordinary setting would turn Computer Use on.
+#[test]
+fn a_reset_wakes_no_earlier_copy() {
+    let text = r#"{"computerUse": {"mode": "fullAccess"}, "layout": {"panePadding": 9, "panePadding": 4},
+  "computerUse": {"cursorTag": true}}"#;
+    for row in ["computerUse.cursorTag", "layout.panePadding"] {
+        let applied =
+            run(&state(text), vec![edit(row, EditKind::Reset)], user()).expect("the reset applies");
+        let root = cmux_config::jsonc::parse(&applied.write.expect("the file changes")).unwrap();
+        assert!(root["computerUse"]["mode"].is_null(), "{row}: {root}");
+        let (group, name) = row.split_once('.').unwrap();
+        assert!(root[group][name].is_null(), "{row} still counts: {root}");
+    }
+}

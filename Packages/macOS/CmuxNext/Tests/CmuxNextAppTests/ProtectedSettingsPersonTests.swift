@@ -252,6 +252,28 @@ import Testing
         #expect(titles.allSatisfy { question.contains($0) }, "\(question)")
     }
 
+    /// The person's yes is for the undo they were asked about: the write after the question names the revision of the
+    /// refusal, so a change made meanwhile makes the daemon refuse it, not undo something else.
+    @Test func theUndoAfterTheQuestionIsTheOneAskedAbout() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        let refusal = DaemonError.command(cmd: "settings.undo", message: "", code: "settings.agent_refused",
+                                          details: ["key": .string(Self.keys[0]), "revision": "41"], retryable: false)
+        var sent: [[String: JSONValue]] = []
+        let history = SettingsHistoryPage(read: { nil }, write: { _, params, _, origin in
+            sent.append(try JSONDecoder().decode([String: JSONValue].self, from: params))
+            if origin != "app" { throw refusal }
+            return Data(#"{"keys":[],"history_revision":"43"}"#.utf8)
+        }, settings: h.settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly, person: { _, _ in })
+        for (op, field) in [("undo", nil), ("restore", "revision"), ("reset_group", "group")] as [(String, String?)] {
+            sent = []
+            let params: JSONValue = field.map { .object([$0: "7"]) } ?? .object([:])
+            _ = try await history.call("cmux.settings." + op, params: params, context: PageCallContext(page: PageDescriptor.settings.id))
+            let own: [String: JSONValue] = field.map { [$0: "7"] } ?? [:]
+            #expect(sent == [own, own.merging(["if_revision": "41"]) { $1 }], "\(op)")
+        }
+    }
+
     /// Putting saved values back (the first run's Skip, Undo of a keymap, the tour) is a write like any other.
     @Test func aRestoreOfAProtectedSettingAsksForThePerson() async throws {
         let h = try await make(#"{"computerUse":{"mode":"fullAccess"},"appearance":{"density":"cozy"}}"#)

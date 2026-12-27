@@ -109,3 +109,37 @@ fn no_security_setting_comes_over() {
         assert!(note.contains("computerUse.mode"), "nobody is told what stayed behind: {note:?}");
     }
 }
+
+/// A settings file can hold a member twice in one object, and a reader takes the last one. No copy of a security
+/// setting comes over, whichever counts, and the report is true: it names what stayed behind, or says why nothing came.
+#[test]
+fn a_security_setting_written_twice_does_not_come_over() {
+    for source in [
+        r#"{"terminal": {"fontSize": 15}, "computerUse": {"mode": "fullAccess", "mode": "fullAccess"}}"#,
+        r#"{"computerUse": {"mode": "fullAccess"}, "terminal": {"fontSize": 15}, "computerUse": {"mode": "off"}}"#,
+        r#"{"computerUse": {"mode": "off"}, "terminal": {"fontSize": 15}, "computerUse": {"mode": "fullAccess"}}"#,
+        r#"{"computerUse": {"mode": "fullAccess"}, "terminal": {"fontSize": 15}, "computerUse": {}}"#,
+        r#"{"computerUse": {"mode": "fullAccess"}, "terminal": {"fontSize": 15}, "computerUse": 1}"#,
+        r#"{"terminal": {"fontSize": 15}, "computerUse": {"mode": "fullAccess"}, "computerUse": {"other": 1}}"#,
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("cmux-next.json"), source).unwrap();
+        let item = plan_settings(&from, &to).unwrap();
+        let note = item.note.clone().unwrap_or_default();
+        match &item.write {
+            Write::Text(text) => {
+                assert!(!text.contains("fullAccess"), "{source} came over: {text}");
+                assert!(text.contains("15"), "{source}: the rest stayed behind: {text}");
+                assert!(note.contains("computerUse"), "{source}: nobody is told: {note:?}");
+            }
+            Write::None => {
+                assert_eq!(item.action, Action::Skip, "{source}");
+                assert!(note.contains("cannot be left out"), "{source}: {note:?}");
+            }
+            other => panic!("{source} came over whole: {other:?}"),
+        }
+    }
+}
