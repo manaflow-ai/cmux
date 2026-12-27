@@ -709,7 +709,11 @@ impl Hub {
     /// session's dedupe index is not loaded yet or because `prompt_id` may join historical
     /// records below the recent in-memory window).
     pub(super) fn prompt_dedupe_may_scan_disk(&self, session: &Session, prompt_id: &str) -> bool {
-        let guard = session.prompt_index.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = match session.prompt_index.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return true,
+        };
         let Some(index) = guard.as_ref() else {
             return true;
         };

@@ -198,4 +198,10 @@ async fn prompt_dedupe_may_scan_disk_gates_admission_parking_for_resends() {
         !hub.prompt_dedupe_may_scan_disk(&s, "p-recent"),
         "recent prompt id in the in-memory window does not scan disk"
     );
+
+    let _busy = s.prompt_index.lock().unwrap();
+    assert!(
+        hub.prompt_dedupe_may_scan_disk(&s, "p-new"),
+        "busy prompt_index mutex must report disk scan possible without blocking"
+    );
 }

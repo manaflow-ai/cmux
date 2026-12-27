@@ -80,11 +80,17 @@ impl Hub {
         }
         self.wait_adopted(session).await;
         // A chat a past capacity switch left on a smaller model runs this prompt on its own one
-        // while switching is off (`auto_resume/capacity_failover.rs`).
-        if session.read_meta(|m| m.capacity_fallback.as_ref().is_some_and(|f| !f.asked)) {
-            park_admission(session, &mut opts);
+        // while switching is off (`auto_resume/capacity_failover.rs`). Keep admission held while
+        // restoring so a concurrent prompt cannot overtake `put_back` on the fallback model.
+        if session.read_meta(|m| m.capacity_fallback.as_ref().is_some_and(|f| !f.asked))
+            && let Some(admission) = opts.admission.as_ref()
+        {
+            admission.enter("capacity_restore");
         }
         self.restore_capacity_fallback_if_off(session).await;
+        if let Some(admission) = opts.admission.as_ref() {
+            admission.enter("setup");
+        }
         // A watched Claude chat whose app still runs it takes the prompt into that app (`bridge.rs`).
         if session.read_meta(|m| m.watching.is_some()) {
             park_admission(session, &mut opts);
