@@ -20,7 +20,7 @@ const stateOf = (state?: string): WorkflowAgent["state"] =>
 
 // Node identity owns UI state. The same runId on two nodes is a resume relationship, never a
 // React key: each node can contain an agent at index 0 with a different live lifetime.
-export const workflowAgentKey = (nodeId: string, index: number): string => JSON.stringify([nodeId, index]);
+export const workflowAgentKey = (nodeId: string, index: number): string => `${nodeId.length}:${nodeId}|${index}`;
 
 export function workflowDetailRequest(
   workflow: WorkflowSummary,

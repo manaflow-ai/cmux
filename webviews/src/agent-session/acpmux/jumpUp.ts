@@ -206,10 +206,9 @@ export function keepIdle(store: IdleStore | undefined, sessionId: string | undef
   const rest = readAll(store).filter(([id]) => id !== sessionId);
   const all = entry.read || entry.mark ? [[sessionId, entry], ...rest] : rest;
   try {
-    store.setItem(IDLE_KEY, JSON.stringify(all.slice(0, IDLE_KEPT)));
-  } catch {
-    // Storage unavailable or full: the stretch lives until the page goes.
-  }
+    const raw = JSON.stringify(all.slice(0, IDLE_KEPT));
+    if (store.getItem(IDLE_KEY) !== raw) store.setItem(IDLE_KEY, raw);
+  } catch {}
 }
 
 /// Whether a place at `top` lies outside `[viewTop, viewTop + viewHeight)`, with `margin` px at the edges

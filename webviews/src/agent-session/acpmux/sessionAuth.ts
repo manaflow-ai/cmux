@@ -384,7 +384,7 @@ export function useSessionAuth(
     latestByQuery: Map<string, SessionAuth>;
   }>({ read, byKey: new Map(), latestByQuery: new Map() });
   if (answered.current.read !== read) answered.current = { read, byKey: new Map(), latestByQuery: new Map() };
-  const answerKey = JSON.stringify([key, epoch]);
+  const answerKey = `${key.length}:${key}|${epoch}`;
   const known = answered.current.byKey.get(answerKey);
   useEffect(() => {
     if (!read || !selected) return;
