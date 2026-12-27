@@ -450,7 +450,7 @@ impl Hub {
             .min()
     }
 
-    async fn stop_idle_children(&self) {
+    pub(in crate::hub) async fn stop_idle_children(&self) {
         // Shutdown owns every child from its first step: hosted ones are
         // handed off or ended there, never terminated here meanwhile.
         let _pass = self.idle_pass.lock().await;

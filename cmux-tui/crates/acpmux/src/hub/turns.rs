@@ -1225,6 +1225,54 @@ impl Hub {
         if lifted {
             child.person_turn(false).await;
         }
+        // A live child that does not know `agent_sid` (`-32002 Session not found`) would wedge
+        // every later prompt on instant 0ms failures until a manual restart. When no turn work
+        // happened yet and the turn was not stopped, detach the stale child and recover once
+        // via resume/rehydrate.
+        if let Err(e) = &result
+            && !resumed
+            && super::turn_errors::is_missing_agent_session(e)
+            && session.stops.load(Ordering::SeqCst) == stops
+            && session.cancels.load(Ordering::SeqCst) == cancels
+            && !super::stop_cause::settles(session, &turn_id)
+            && !self.shutting_down()
+            && !child.ended_on_purpose()
+        {
+            Self::drain_inbound(session).await;
+            if !self.unstored_turn_worked(session, &e.message) {
+                let error_message = e.message.clone();
+                result = Box::pin(self.recover_missing_agent_session(StaleSessionRecovery {
+                    session,
+                    child: &mut child,
+                    agent_sid: &agent_sid,
+                    error_message: &error_message,
+                    stops,
+                    cancels,
+                    control,
+                    cloud_mobile,
+                    trust_gate,
+                    device: device.as_deref(),
+                    prompt_id: &prompt_id,
+                    turn_id: &turn_id,
+                    turn_seq,
+                    client,
+                    run: &run,
+                    provenance: provenance.as_ref(),
+                    relay,
+                    person,
+                    rules_owed,
+                    confirm_team_write,
+                    team_enabled,
+                    team_messages: &team_messages,
+                    team_prompt_ids: &team_prompt_ids,
+                    pushed: &pushed,
+                    blocks: &mut blocks,
+                    told: &mut told,
+                    family_gate: &mut family_gate,
+                }))
+                .await;
+            }
+        }
         // The account behind this harness is exhausted: move the session
         // onto its fallback profile (the subrouter pool for Claude), which
         // resumes the same agent session, and run the prompt once more.
@@ -1558,6 +1606,220 @@ impl Hub {
         }
         result
     }
+
+    /// Single-attempt recovery when `session/prompt` returns `-32002 Session not found` on an
+    /// existing live child before any turn work ran: detach the stale child while keeping the
+    /// turn open, start a fresh child (which resumes the conversation or falls back to
+    /// `session/new` + rehydrate), and resend the prompt once.
+    async fn recover_missing_agent_session(
+        self: &Arc<Self>,
+        ctx: StaleSessionRecovery<'_>,
+    ) -> Result<Value, RpcError> {
+        let StaleSessionRecovery {
+            session,
+            child,
+            agent_sid,
+            error_message,
+            stops,
+            cancels,
+            control,
+            cloud_mobile,
+            trust_gate,
+            device,
+            prompt_id,
+            turn_id,
+            turn_seq,
+            client,
+            run,
+            provenance,
+            relay,
+            person,
+            rules_owed,
+            confirm_team_write,
+            team_enabled,
+            team_messages,
+            team_prompt_ids,
+            pushed,
+            blocks,
+            told,
+            family_gate,
+        } = ctx;
+        tracing::warn!(
+            session = %session.id,
+            agent_session = %agent_sid,
+            "session/prompt returned missing session ({error_message}); detaching stale child and recovering once"
+        );
+        child.retire();
+        if let Some(old) = session.child.lock().await.as_ref() {
+            old.retire();
+        }
+        self.append(
+            session,
+            "mux",
+            "stale_session_recovery",
+            json!({"agentSessionId": agent_sid, "error": error_message, "turnId": turn_id}),
+        );
+        self.hold_stalled_count(session);
+        self.detach_child_keeping_turn(session).await;
+        self.resume_before_turn();
+        self.set_status(session, NotWaiting::Running);
+        let control = session.turn().map_or(control, |t| t.control);
+        let recovered = match Box::pin(self.child_for_since(session, stops)).await {
+            Ok(child2) => Box::pin(self.check_local_subscription_child(session, &child2))
+                .await
+                .map(|()| child2),
+            Err(e) => Err(e),
+        };
+        let refusal = match &recovered {
+            Ok(_) => match self
+                .check_dispatch(
+                    session,
+                    control,
+                    cloud_mobile,
+                    trust_gate,
+                    device,
+                    prompt_id,
+                    turn_id,
+                    client,
+                    run.provenance.as_ref(),
+                )
+                .await
+            {
+                Ok(()) => match self.family_gate(session, run.provenance.as_ref()).await {
+                    Ok(hold) => {
+                        *family_gate = hold;
+                        None
+                    }
+                    Err(e) => Some(e),
+                },
+                Err(e) => Some(e),
+            },
+            Err(_) => None,
+        };
+        match (recovered, refusal) {
+            (Ok(_), Some(e)) => Err(e),
+            (Ok(child2), None) => {
+                *child = child2.clone();
+                let lifted_recovery = person && child2.person_turn(true).await;
+                let rules_owed_here = !relay && !rules_owed && control != Control::Web && {
+                    let m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+                    !m.cmux_rules_in_transcript
+                        && crate::context_inventory::append_owed_rules(
+                            m.cmux_context.as_deref(),
+                            m.spawn_argv.as_deref(),
+                            m.rules_in_session(),
+                            blocks,
+                        )
+                };
+                let rules_in_message = rules_owed || rules_owed_here;
+                if !relay
+                    && self.take_rehydrate_and_save(session)
+                    && let Some(transcript) = self.transcript(session, REPLAY_CHARS, prompt_id)
+                {
+                    blocks.insert(0, restored_transcript(session, &transcript));
+                    *told = self.forum_retell(session, pushed.clone(), blocks).await;
+                }
+                self.reset_stream(session);
+                self.set_status(session, NotWaiting::Running);
+                let result = match session.read_meta(|m| m.agent_session_id.clone()) {
+                    Some(sid2) => {
+                        let wire = agent_blocks(self, session, blocks).await.and_then(|w| {
+                            self.phone_as_app_ended(control, device).map_or(Ok(w), Err)
+                        });
+                        let stopped = session.cancels.load(Ordering::SeqCst) != cancels
+                            || session.stops.load(Ordering::SeqCst) != stops
+                            || super::stop_cause::settles(session, turn_id);
+                        let fence =
+                            family_gate.take().map(|hold| self.hold_until_written(session, hold));
+                        let _unsent = crate::agent::CutOnDrop(fence.as_ref());
+                        match wire {
+                            Err(e) => Err(e),
+                            Ok(_) if stopped => Err(stopped_before_prompt()),
+                            Ok(wire) => {
+                                let hook = super::steer_end::agent_prompt_hook(
+                                    session,
+                                    &child2,
+                                    super::prompt_sender::run_params(
+                                        &sid2,
+                                        json!(wire),
+                                        run,
+                                        provenance,
+                                        relay,
+                                    ),
+                                    turn_id,
+                                    false,
+                                    false,
+                                    fence.as_ref(),
+                                    confirm_team_write || rules_in_message,
+                                    None,
+                                    || {
+                                        if rules_in_message {
+                                            crate::context_inventory::record_rules_in_transcript(
+                                                &mut session
+                                                    .meta
+                                                    .lock()
+                                                    .unwrap_or_else(|e| e.into_inner()),
+                                                turn_seq,
+                                            );
+                                            self.save_meta(session);
+                                        }
+                                        self.mark_team_messages(session, team_messages);
+                                        if team_enabled {
+                                            self.mark_team_work(session, team_prompt_ids);
+                                        }
+                                        self.watch_stalled_turn(session, None);
+                                        self.inbox_prompt_written(session, prompt_id);
+                                        self.codex_goal_after_prompt(session, &child2, &sid2);
+                                        self.title_after_prompt(session);
+                                    },
+                                );
+                                self.unless_phone_ended(control, device, hook).await
+                            }
+                        }
+                    }
+                    None => Err(RpcError::internal("no agent session")),
+                };
+                if lifted_recovery {
+                    child2.person_turn(false).await;
+                }
+                result
+            }
+            (Err(e2), _) => {
+                self.set_status(session, NotWaiting::Running);
+                Err(e2)
+            }
+        }
+    }
+}
+
+struct StaleSessionRecovery<'a> {
+    session: &'a Arc<Session>,
+    child: &'a mut Arc<ChildAgent>,
+    agent_sid: &'a str,
+    error_message: &'a str,
+    stops: u64,
+    cancels: u64,
+    control: Control,
+    cloud_mobile: bool,
+    trust_gate: bool,
+    device: Option<&'a str>,
+    prompt_id: &'a str,
+    turn_id: &'a str,
+    turn_seq: u64,
+    client: &'a str,
+    run: &'a Arc<super::queue::PromptRun>,
+    provenance: Option<&'a Value>,
+    relay: bool,
+    person: bool,
+    rules_owed: bool,
+    confirm_team_write: bool,
+    team_enabled: bool,
+    team_messages: &'a [(String, String)],
+    team_prompt_ids: &'a [String],
+    pushed: &'a Option<String>,
+    blocks: &'a mut Vec<Value>,
+    told: &'a mut super::forum::ForumTurn,
+    family_gate: &'a mut Option<super::full_access_bound::FamilyHold>,
 }
 
 /// Clears `Session::ending` once `finish_turn` leaves, however it leaves, and wakes a shutdown
