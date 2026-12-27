@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextDaemon
 import CmuxNextHomeModel
-import CmuxNextSettings
+import CmuxNextPageContract
 @testable import CmuxNextHomeEngine
 import Testing
 
@@ -150,7 +150,7 @@ import Testing
     @Test func theHarnessPopupIsSettingsBackendMenu() async throws {
         let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: RecordingChief(writes: continuation))
-        let listed: CmuxNextSettings.JSONValue = ["defaultHarness": "claude", "harnesses": [
+        let listed: CmuxNextPageContract.JSONValue = ["defaultHarness": "claude", "harnesses": [
             "claude": ["family": "claude"], "codex-acp": ["family": "codex"], "gemini": ["family": "gemini"], "opencode": ["family": "opencode"],
         ]]
         view.listHarnesses = { listed }
@@ -160,7 +160,7 @@ import Testing
         #expect(view.harness.itemArray.dropLast().last?.isSeparatorItem == true)
         #expect(view.harness.itemArray.first?.title == "Claude Code")
         // A harness the person added to acpmux shows at the next refresh, signed in to Models or not.
-        let added: CmuxNextSettings.JSONValue = ["defaultHarness": "claude", "harnesses": [
+        let added: CmuxNextPageContract.JSONValue = ["defaultHarness": "claude", "harnesses": [
             "claude": ["family": "claude"], "claude-sr2": ["family": "claude", "source": "user-file"], "unii": ["family": "unii"],
         ]]
         view.listHarnesses = { added }

@@ -54,7 +54,7 @@ public struct ErrorRedactor {
     /// Names these rules: 16 hex digits over every pattern, replacement and key list, and
     /// ``logicRevision``. A journal line stamped with it was redacted by these rules, so opening the
     /// journal redacts it again only when the rules changed.
-    var rulesDigest: String { Self.compiled.rulesDigest }
+    package var rulesDigest: String { Self.compiled.rulesDigest }
     /// Bump when the matching code changes what ``redact(_:)`` returns without a pattern or key list
     /// changing (the patterns and lists are in ``rulesDigest`` by themselves).
     private static let logicRevision = 1
@@ -88,7 +88,7 @@ public struct ErrorRedactor {
     }
 
     /// Reference `NSRegularExpression` pipeline for non-ASCII inputs (and parity testing).
-    func redactSlowPath(_ text: String) -> String {
+    package func redactSlowPath(_ text: String) -> String {
         let compiled = Self.compiled
         guard compiled.complete, let assignmentAnchors = compiled.assignmentAnchors,
               let queryAssignments = compiled.queryAssignments else { return "<redacted>" }
