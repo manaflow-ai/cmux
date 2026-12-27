@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52178270996",
+  "recorded_at": "2026-12-27T22:24:00Z",
+  "reason": "cmux-tui fb262a7eddae changes the image's cmux-tui (pinned 23fe7693e0c2)",
+  "dry_run": false,
+  "cmux_tui": "fb262a7eddae4452b0e3d96c397fb0e259458b43",
+  "fixes": [
+    {
+      "sha": "4e8ede28c466f0a33aac59a1b65070080677a12b",
+      "mergedAt": "2026-12-27T21:32:28Z",
+      "subject": "feat(acpmux): forward account switching for moved chats (MOVED_FORWARDED) (#90232)"
+    },
+    {
+      "sha": "312c9c40a1d542e137f9610e01afd02221adf182",
+      "mergedAt": "2026-12-27T21:27:11Z",
+      "subject": "fix(acpmux): support SSH-enrolled peers in machine_ports_relay and fix machine ls hint (#90238)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-27T22:24:00Z",
+    "snapshot_id": "sh-160f5340543a47ec9dbe5f297081326a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52178270996): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fac6bcf09e5f21f96286a4c63751b489170a795c",
+    "image": "cloud-native-auto-fb262a7e-52178270996-1",
+    "revision": "ci-52178270996-1",
+    "at": "2026-12-27T22:24:00Z"
+  },
+  "rolled_back": false
+}
