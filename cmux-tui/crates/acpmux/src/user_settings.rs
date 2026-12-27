@@ -85,7 +85,7 @@ pub(crate) static PARSES: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// The file's identity and size and times: a write in place changes its size or its times, an
 /// atomic replace its inode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     len: u64,
     modified: Option<std::time::SystemTime>,
     #[cfg(unix)]
@@ -94,8 +94,15 @@ struct Stamp {
     changed: (i64, i64),
 }
 
+/// Current settings path and filesystem metadata stamp (one `stat`, no read/parse).
+pub(crate) fn file_stamp() -> (PathBuf, Option<Stamp>) {
+    let path = resolved_path();
+    let stamp = std::fs::metadata(&path).ok().map(|meta| Stamp::of(&meta));
+    (path, stamp)
+}
+
 impl Stamp {
-    fn of(meta: &std::fs::Metadata) -> Self {
+    pub(crate) fn of(meta: &std::fs::Metadata) -> Self {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Stamp {
