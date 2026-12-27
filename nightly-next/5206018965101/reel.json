@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "build": "5206018965101",
+  "notes": "notes/5206018965101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 89906,
+      "title": "cmux-next: a Classic update keeps every workspace in its group on a busy Mac",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89906/hv-0bbaac4d495b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89454,
+      "title": "cmux ssh: open the workspace where Cmd-N would",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89896,
+      "title": "Ollama: its files run acpmux's checks; offline asks for no sign-in",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89896/hv-446def23a1e7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 89895,
+      "title": "feat(ios): switch a chat to another agent's model in the same tab",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89895/hv-fcf8ec83806d-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
