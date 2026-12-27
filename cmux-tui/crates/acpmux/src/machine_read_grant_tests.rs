@@ -397,3 +397,55 @@ fn asked_path_is_the_absolute_path_a_read_names() {
     assert_eq!(asked_path("fs.read", &json!({"path": "a/b"})), None);
     assert_eq!(asked_path("fs.write", &json!({"path": "/a/b"})), None);
 }
+
+/// Another computer's trust asks: one per folder, apart from the read asks (so neither fills the
+/// other's room, and an acpmux from before them still reads the grants), shown with them.
+#[test]
+fn trust_asks_are_kept_apart_and_shown_with_the_others() {
+    let t = tree();
+    let mut store = Store::default();
+    store.ask(read_ask("a1", "vm-1", &t.other, 10), 10);
+    assert_eq!(store.ask_trust(&t.granted, 10, "t1".into()), TrustAsked::Waits);
+    assert_eq!(store.ask_trust(&t.granted, 11, "t2".into()), TrustAsked::Waits);
+    assert_eq!(store.trust_asks.len(), 1);
+    assert!(store.trust_asked(&t.granted, 12) && !store.trust_asked(&t.other, 12));
+    let shown = store.shown(12);
+    assert_eq!(shown.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["a1", "t1"]);
+    assert_eq!(serde_json::to_value(&shown[1]).unwrap()["kind"], "trust");
+    // A flood of trust asks drops no read ask, and no question that waits already: the new one is refused.
+    for i in 0..2 * MAX_ASKS as u64 {
+        let asked = store.ask_trust(Path::new(&format!("/f/{i}")), 20 + i, format!("n{i}"));
+        assert_eq!(asked == TrustAsked::Full, i + 1 >= MAX_ASKS as u64, "{i}");
+    }
+    assert_eq!((store.asks.len(), store.trust_asks.len()), (1, MAX_ASKS));
+    assert!(store.trust_asked(&t.granted, 60), "the oldest question went without an answer");
+    assert!(!store.trust_asked(Path::new(&format!("/f/{MAX_ASKS}")), 60));
+    // It makes no read grant, ends with its answer or a revoke, and expires.
+    let mut store = Store::default();
+    let _ = store.ask_trust(&t.granted, 10, "t1".into());
+    assert!(!store.trust_asked(&t.granted, 10 + ASK_TTL));
+    assert!(store.revoke("t1") && !store.trust_asked(&t.granted, 11));
+    let _ = store.ask_trust(&t.granted, 10, "t2".into());
+    assert_eq!(store.take_trust_ask("t2").unwrap().folder, t.granted);
+    assert!(store.take_trust_ask("t2").is_none() && store.grants.is_empty());
+}
+
+/// Not Now holds for that folder, and a few of them for every folder, until the time is over.
+#[test]
+fn not_now_holds_for_a_while() {
+    let mut store = Store::default();
+    let ask = |store: &mut Store, name: &str, now: u64| {
+        let _ = store.ask_trust(Path::new(name), now, format!("{name}@{now}"));
+        store.trust_asked(Path::new(name), now)
+    };
+    assert!(ask(&mut store, "/a", 10));
+    store.decline_trust("/a@10", 11);
+    assert!(!ask(&mut store, "/a", 12), "asked again at once");
+    assert!(ask(&mut store, "/b", 12), "one Not Now is about one folder");
+    store.decline_trust("/b@12", 13);
+    assert!(ask(&mut store, "/c", 14) && ask(&mut store, "/d", 14));
+    store.decline_trust("/c@14", 15);
+    assert!(!ask(&mut store, "/e", 16), "a caller that goes on asks no more");
+    assert!(store.shown(16).is_empty(), "its other questions stay on the card");
+    assert!(ask(&mut store, "/a", 16 + TRUST_QUIET));
+}

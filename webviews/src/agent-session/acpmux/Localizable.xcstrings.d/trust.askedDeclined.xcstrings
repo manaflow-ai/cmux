@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "trust.askedDeclined" : {
+      "comment" : "Agent pane: the request to trust a folder on another Mac ended there without an Allow, or a Not Now there still holds (an hour)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لم يُسمح بالمجلد على جهاز Mac الآخر. يمكنك السؤال هناك مجددًا بعد ساعة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Folder nije dozvoljen na drugom Macu. Tamo možete ponovo pitati za sat vremena."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mappen blev ikke tilladt på den anden Mac. Du kan spørge der igen om en time."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Ordner wurde auf dem anderen Mac nicht erlaubt. In einer Stunde kannst du dort erneut fragen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folder was not allowed on the other Mac. You can ask there again in an hour."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La carpeta no se permitió en el otro Mac. Puedes volver a preguntar allí en una hora."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Le dossier n’a pas été autorisé sur l’autre Mac. Vous pourrez y redemander dans une heure."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La cartella non è stata consentita sull’altro Mac. Potrai chiederlo di nuovo lì tra un’ora."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "もう一方のMacでこのフォルダは許可されませんでした。1時間後にそのMacへもう一度確認できます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ថតនេះមិនត្រូវបានអនុញ្ញាតនៅ Mac ផ្សេងទេ។ អ្នកអាចសួរនៅទីនោះម្តងទៀតក្នុងមួយម៉ោង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "다른 Mac에서 이 폴더를 허용하지 않았습니다. 한 시간 뒤에 그 Mac에 다시 요청할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mappen ble ikke tillatt på den andre Macen. Du kan spørre der igjen om en time."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Folder nie został dozwolony na drugim Macu. Możesz zapytać tam ponownie za godzinę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "A pasta não foi permitida no outro Mac. Você pode perguntar lá de novo em uma hora."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "На другом Mac эту папку не разрешили. Спросить там снова можно через час."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "โฟลเดอร์ไม่ได้รับอนุญาตที่ Mac อีกเครื่อง คุณถามที่เครื่องนั้นได้อีกครั้งในหนึ่งชั่วโมง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klasöre diğer Mac’te izin verilmedi. Orada bir saat sonra yeniden sorabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "На іншому Mac цю папку не дозволили. Запитати там знову можна через годину."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thư mục không được cho phép trên máy Mac kia. Bạn có thể hỏi lại ở đó sau một giờ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "另一台 Mac 未允许此文件夹。一小时后可以再次向那台 Mac 询问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "另一台 Mac 未允許此檔案夾。一小時後可以再次向那台 Mac 詢問。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -58,6 +58,9 @@ export function isHostRefusal(error: unknown): boolean {
 const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   "trust.pending": "error.trustPending",
   "trust.untrusted": "error.trustUntrusted",
+  // Trust for a folder on another Mac whose person chose Not Now (server/read_grant/trust_ask.rs).
+  "trust.declined": "trust.askedDeclined",
+  "trust.full": "trust.askedFull",
   // A Stop from a link that is not the chat's owner (remote_guard/cancel_owner.rs).
   "remote.session_cancel_ownership": "error.stopOwnerOnly",
   // A sub-session start (a plan build's worktree) refused at the chat's open sub-session limit

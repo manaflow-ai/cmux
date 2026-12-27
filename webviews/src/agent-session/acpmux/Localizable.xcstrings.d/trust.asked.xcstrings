@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "trust.asked" : {
+      "comment" : "Agent pane: Trust was pressed for a folder on another Mac, and the person at that Mac must allow it in the cmux app there",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "في انتظار الشخص الموجود عند جهاز Mac الآخر. افتح cmux هناك واسمح بهذا المجلد."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Čeka se osoba za drugim Macom. Otvorite cmux tamo i dozvolite ovaj folder."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Venter på personen ved den anden Mac. Åbn cmux der, og tillad denne mappe."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Warten auf die Person am anderen Mac. Öffne dort cmux und erlaube diesen Ordner."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the person at the other Mac. Open cmux there and allow this folder."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Esperando a la persona en el otro Mac. Abre cmux allí y permite esta carpeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "En attente de la personne devant l’autre Mac. Ouvrez cmux là-bas et autorisez ce dossier."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In attesa della persona sull’altro Mac. Apri cmux lì e consenti questa cartella."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "もう一方のMacでの操作を待っています。そのMacでcmuxを開き、このフォルダを許可してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "កំពុងរង់ចាំមនុស្សនៅ Mac ផ្សេង។ បើក cmux នៅទីនោះ ហើយអនុញ្ញាតថតនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "다른 Mac에서의 응답을 기다리는 중입니다. 그 Mac에서 cmux를 열고 이 폴더를 허용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Venter på personen ved den andre Macen. Åpne cmux der og tillat denne mappen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oczekiwanie na osobę przy drugim Macu. Otwórz tam cmux i zezwól na ten folder."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aguardando a pessoa no outro Mac. Abra o cmux nele e permita esta pasta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ожидание человека у другого Mac. Откройте там cmux и разрешите эту папку."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "กำลังรอผู้ใช้ที่ Mac อีกเครื่อง เปิด cmux ที่เครื่องนั้นแล้วอนุญาตโฟลเดอร์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diğer Mac’teki kişi bekleniyor. Orada cmux’u açın ve bu klasöre izin verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Очікування людини біля іншого Mac. Відкрийте там cmux і дозвольте цю папку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Đang chờ người dùng ở máy Mac kia. Mở cmux trên máy đó và cho phép thư mục này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "正在等待另一台 Mac 前的用户。请在那台 Mac 上打开 cmux 并允许此文件夹。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "正在等待另一台 Mac 前的使用者。請在那台 Mac 上打開 cmux 並允許此檔案夾。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

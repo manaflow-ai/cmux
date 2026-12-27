@@ -34,7 +34,7 @@ fn hub() -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
+    crate::as_server(Hub::new(cfg, store))
 }
 
 struct Client(mpsc::Sender<String>, mpsc::Receiver<String>, i64);
@@ -710,7 +710,7 @@ fn owner_hub() -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
+    crate::as_server(Hub::new(cfg, store))
 }
 
 fn with_via(mut p: Value, via: Option<&str>) -> Value {

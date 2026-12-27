@@ -50,7 +50,18 @@ impl Hub {
     /// Names the home folder a remote trust answer is judged against, in place of this user's
     /// (tests use their own). None: this user's again.
     pub fn set_trust_home(&self, home: Option<PathBuf>) {
-        *self.trust_home.lock_or_recover() = home;
+        self.trust_here.lock_or_recover().home = home;
+    }
+
+    /// Whether a remote trust answer is judged as on a Mac, in place of what this machine is
+    /// (tests run the Mac's rule on any machine). None: this machine again.
+    pub fn set_trust_mac(&self, mac: Option<bool>) {
+        self.trust_here.lock_or_recover().mac = mac;
+    }
+
+    /// Whether this machine answers a remote trust answer as a Mac does.
+    pub(in crate::server) fn trust_mac(&self) -> bool {
+        self.trust_here.lock_or_recover().mac.unwrap_or(cfg!(target_os = "macos"))
     }
 }
 
@@ -63,7 +74,7 @@ pub(super) fn before_roots(origin: Origin, auth: ConnAuth, params: &Value) -> bo
 }
 
 /// Whether an `acp.trust.set` from `origin`, proven by `auth`, is held to the rule.
-fn held(origin: Origin, auth: ConnAuth) -> bool {
+pub(in crate::server) fn held(origin: Origin, auth: ConnAuth) -> bool {
     origin != Origin::Local && !(origin == Origin::LocalApp && auth == ConnAuth::LocalApp)
 }
 
@@ -105,8 +116,8 @@ pub(super) async fn check(
 
 /// The home folder the rule compares with, in the filesystem's spelling (as `canonical_dir`
 /// spells the folder); None when none is known, and then the rule fails closed.
-async fn home(hub: &Hub) -> Option<PathBuf> {
-    let named = hub.trust_home.lock_or_recover().clone();
+pub(in crate::server) async fn home(hub: &Hub) -> Option<PathBuf> {
+    let named = hub.trust_here.lock_or_recover().home.clone();
     let home = named.or_else(dirs::home_dir)?;
     super::fs_spelling(&home.to_string_lossy()).await
 }

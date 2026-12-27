@@ -395,6 +395,8 @@ pub(super) async fn answer(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     if setting && reply.is_ok() {
         // A sub-session start waiting on this folder's card goes on (`hub/trust_wait.rs`).
         hub.trust_changed();
+        // The person answered here: another computer's ask for the folder is over.
+        super::read_grant::trust_ask::settle(params).await;
     }
     // A read for a chat (`sessionId`) names the agent whose level the gate takes for it
     // (`Hub::session_trust_family`), so the pane asks what the gate asks: a launcher such as

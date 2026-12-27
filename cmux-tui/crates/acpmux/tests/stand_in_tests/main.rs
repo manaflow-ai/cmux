@@ -182,3 +182,10 @@ mod web_mode_drift;
 mod web_modes_op;
 mod web_token_rotation_connections;
 mod workspace_roots;
+
+/// `hub` as a server, on each machine: a Mac asks its person about another machine's Trust, and keeps
+/// that question in the account's own ~/.acpmux (the Mac's rule: `read_grant/trust_ask_tests.rs`).
+fn as_server(hub: std::sync::Arc<acpmux::hub::Hub>) -> std::sync::Arc<acpmux::hub::Hub> {
+    hub.set_trust_mac(Some(false));
+    hub
+}

@@ -11809,6 +11809,23 @@ chat on another machine reaches the verb that way, behind its relay's
 fresh-gesture rule. A WebSocket client of acpmux still cannot
 answer (`trust.remote`). At most 8 calls run at once (`agent_session.limit`).
 
+The answer was given at another computer, so on a Mac a `trusted` answer only asks the person
+there: the daemon calls its acpmux's `_acpmux/trust_ask {cwd}`, the app there shows a card for the
+folder, and the reply is `{cwd, level: "unknown", asked: true}` with nothing recorded. With no app
+running the question waits until the person opens it. A read then has `asked: true` until that
+person answered: Allow (Touch ID or the login password) trusts the folder the card showed, so the
+next read is `trusted` (when its path leads to another folder by then, nothing is trusted and the
+ask ends); Not Now, an answer given at that Mac, or 24 h end the ask. After a Not Now a new
+`trusted` answer for the folder is refused for an hour (`data.reason: "trust.declined"`), after
+three for every folder. While 16 questions wait there, one about another folder is refused
+(`data.reason: "trust.full"`); none that waits is dropped for it. `asked` is left out on a machine that is no Mac, which has no card to
+show, and for a caller that proves itself: this Mac's own app, a phone's lane through this build's
+mobile host, the owner's own Cloud VM. There the answer is recorded as above. A Mac whose acpmux is
+from before the question refuses the answer. `app_host` proves nothing. `untrusted` and `unknown`
+are recorded at once. acpmux holds `acp.trust.set` from another machine to the same rule.
+`agent-session-prewarm`'s `trust_copied` asks the same way and answers `{accepted: false}`. A
+program that runs as this user can still set the trust in acpmux itself.
+
 `agent-session-trust-app-tab-v1` (advertised beside `agent-session-trust-v1`):
 `app_host` (as on `agent-session-start`: `install:` and 1 to 128 of letters,
 digits or `_`, `.`, `:`, `-`, else `agent_session.bad_request`) names the Mac
