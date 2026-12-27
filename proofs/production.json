@@ -1,12 +1,5 @@
 [
   {
-    "commit": "83bf2d97b125b3feb95fb4ad22f3e1572680d7b6",
-    "result": "pass",
-    "at": "2026-12-26T04:04:59Z",
-    "run": 51891945724,
-    "run_url": "https://github.com/manaflow-ai/cmux/actions/runs/51891945724"
-  },
-  {
     "commit": "f860f33161ebac44dea60e08c55a84ee8bec73b6",
     "result": "pass",
     "at": "2026-12-26T04:47:14Z",
@@ -418,5 +411,12 @@
     "at": "2026-12-26T23:48:28Z",
     "run": 52024668970,
     "run_url": "https://github.com/manaflow-ai/cmux/actions/runs/52024668970"
+  },
+  {
+    "commit": "6aca2d084070bafcfa35abc9db33d02e03f48ec0",
+    "result": "pass",
+    "at": "2026-12-27T00:05:34Z",
+    "run": 52027530192,
+    "run_url": "https://github.com/manaflow-ai/cmux/actions/runs/52027530192"
   }
 ]
