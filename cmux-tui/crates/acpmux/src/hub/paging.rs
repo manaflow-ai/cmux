@@ -777,6 +777,10 @@ impl Hub {
             // The subagent id's searcher, built once for the page, not once per line
             // (`store::Needle`).
             let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
+            // A line of a kind the filter never wants passes unparsed, as a page read back does
+            // ( below): a kinds page read forward from the start parsed the chat's every
+            // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
+            // on Leo's Mac, 2026-11-29). A line at or past  is parsed, so the read stops.
             let skip_agy = filter.skips_agy_child_tools();
             let may_match = |line: &[u8]| {
                 crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
