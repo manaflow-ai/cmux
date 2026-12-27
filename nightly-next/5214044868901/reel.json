@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "build": "5214044868901",
+  "notes": "notes/5214044868901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90103,
+      "title": "fix(webviews): place keyPart helper below imports in ModelConnectionDialog",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90103/hv-f19be122d1e8-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90070,
+      "title": "perf(webviews): wave 46 — consolidate pane-width resize listener, tear down idle harnessHealth channel, memoize viewer-prefs & bookmarks storage, passive snapshot resize",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90070/hv-183be7053545-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 89940,
+      "title": "fix(acpmux,webviews): strip leaked Antigravity <SYSTEM_MESSAGE> continuations from assistant text",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89940/hv-366f34549c8f-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90097,
+      "title": "perf(merge-drivers): Wave 1 — single-pass xcstrings scanner & verbatim fast path, single-fork forward pbxproj union, O(M) TS import & insertions merge",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89973,
+      "title": "perf(acpmux): release row/store caches on eviction, unblock trapped sessions, and evict startup-stale chats",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90092,
+      "title": "perf(cmux-acpmux-remote-wire): zero-DOM SWAR JSON scanner, fast wire dispatch, streaming Event serde, and direct FFI JSON (Wave 25B)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89990,
+      "title": "feat(acpmux,webviews): owner-forwarded peer and Cloud V3 account switching",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89990/hv-9504a24d80ba-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    }
+  ]
+}
