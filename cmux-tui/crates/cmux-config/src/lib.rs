@@ -72,6 +72,8 @@ pub mod migrations;
 pub mod notifications;
 #[cfg(feature = "full")]
 pub mod owner;
+/// The security settings of a file that something other than the person writes whole.
+pub mod person;
 #[cfg(feature = "full")]
 pub mod project;
 #[cfg(feature = "full")]

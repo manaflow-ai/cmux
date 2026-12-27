@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 import Darwin
 
 /// Whether a key or mouse event in an agent pane is the person's own input, for the pane's gesture
@@ -121,6 +122,8 @@ public struct PersonInputCheck: Sendable {
     /// The app's host marks of its agent pages (``AgentPaneHostMarks``): each agent pane gets them through
     /// ``AgentPaneShared``, the key router says its app actions to them, and this ledger's monitor gives them each scroll.
     public let hostMarks = AgentPaneHostMarks()
+    /// The app's one card that asks the person about a command's change (``CmuxPersonConfirmation``), over this ledger's check.
+    public private(set) lazy var confirmation = CmuxPersonConfirmation(isPersonEvent: { [weak self] in self?.isPerson($0) ?? false })
     private var monitor: Any?
 
     /// `sources`: the table the priming events fill (tests that pass none get their own); `actAsMe`: the

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use cmux_config::jsonc;
 use cmux_config::schema::Schema;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::plan::{Action, Category, Item, Write};
 
@@ -118,6 +118,25 @@ fn unreadable(category: Category, id: &str, source: &Path, target: &Path, why: &
     item
 }
 
+/// Takes the members that change a security setting (cmux-config `Row::needs_person`) out: another
+/// build's file is no proof of the person at this one.
+fn take_security(members: &mut Members, left: &mut Vec<String>) {
+    members.retain(|(path, _)| {
+        let row = Schema::embedded().person_row(path);
+        left.extend(row.map(|_| dotted(path)));
+        row.is_none()
+    });
+}
+
+/// The note that names the security settings that stayed behind.
+fn left_note(mut left: Vec<String>) -> Option<String> {
+    left.sort();
+    left.dedup();
+    (!left.is_empty()).then(|| {
+        format!("security settings do not come over, set them in Settings: {}", left.join(", "))
+    })
+}
+
 /// The `cmux-next.json` item, `None` when the source has none.
 pub fn plan_settings(from: &Path, to: &Path) -> Option<Item> {
     let name = cmux_config::location::NEXT_FILE_NAME;
@@ -125,33 +144,39 @@ pub fn plan_settings(from: &Path, to: &Path) -> Option<Item> {
     if !source.is_file() {
         return None;
     }
-    let Some((_, source_value)) = read_doc(&source) else {
-        return Some(unreadable(
-            Category::Settings,
-            name,
-            &source,
-            &target,
-            "the source settings file does not parse",
-        ));
+    let refused = |why| Some(unreadable(Category::Settings, name, &source, &target, why));
+    let Some((source_text, source_value)) = read_doc(&source) else {
+        return refused("the source settings file does not parse");
     };
     if !target.exists() {
-        return Some(Item::file(Category::Settings, name.into(), &source, &target, Action::Add));
+        let mut item = Item::file(Category::Settings, name.into(), &source, &target, Action::Add);
+        let left = cmux_config::person::settings(&source_value);
+        // The answer is checked: `None` when a security setting would still come over.
+        let Ok(Some(text)) = cmux_config::person::keep_settings(&json!({}), &source_text) else {
+            return refused(
+                "the source settings file has a security setting that cannot be left out",
+            );
+        };
+        if !left.is_empty() {
+            item.write = Write::Text(text);
+            item.note = left_note(left.iter().map(|(path, _)| dotted(path)).collect());
+        }
+        return Some(item);
     }
     let Some((_, target_value)) = read_doc(&target) else {
-        return Some(unreadable(
-            Category::Settings,
-            name,
-            &source,
-            &target,
-            "this build's settings file does not parse",
-        ));
+        return refused("this build's settings file does not parse");
     };
-    let (added, differing) = merge_members(&source_value, &target_value, Schema::embedded());
+    let (mut added, mut differing) =
+        merge_members(&source_value, &target_value, Schema::embedded());
+    let mut left = Vec::new();
+    take_security(&mut added, &mut left);
+    take_security(&mut differing, &mut left);
     let action =
         if added.is_empty() && differing.is_empty() { Action::Same } else { Action::Merge };
     let mut item = Item::file(Category::Settings, name.into(), &source, &target, action);
     item.added = added.iter().map(|(path, _)| dotted(path)).collect();
     item.differing = differing.iter().map(|(path, _)| dotted(path)).collect();
+    item.note = left_note(left);
     item.write = if action == Action::Same {
         Write::None
     } else {

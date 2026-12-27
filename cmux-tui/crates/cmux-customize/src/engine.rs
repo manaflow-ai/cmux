@@ -503,6 +503,7 @@ impl Customize {
                 return Err(Error::Protected(protected));
             }
         }
+        self.keep_person_settings(&live, &target_tree, &mut wanted)?;
         let mut kept_as = None;
         if live != self.current_tree(index)? {
             let tree = self.capture()?;
@@ -514,7 +515,8 @@ impl Customize {
         for (path, (bytes, exec)) in wanted.iter().filter(|(path, _)| !manifest_last(path)) {
             tree::write(&self.roots, path, bytes, *exec)?;
         }
-        for path in live.keys().filter(|path| !target_tree.contains_key(*path)) {
+        let gone = |path: &&String| !target_tree.contains_key(*path) && !wanted.contains_key(*path);
+        for path in live.keys().filter(gone) {
             tree::remove(&self.roots, path)?;
         }
         for (path, (bytes, exec)) in wanted.iter().filter(|(path, _)| manifest_last(path)) {
@@ -531,6 +533,44 @@ impl Customize {
             let _ = self.library_follow_locked(on, None, now_ms);
         }
         Ok(Restored { generation: target, kept_as, changes: changes(&live, &target_tree, None) })
+    }
+}
+
+impl Customize {
+    /// No restore changes a security setting (cmux-config `Row::needs_person`), whoever runs it: a terminal
+    /// and a timer are no proof of the person. The settings file in `wanted` gets the values the live
+    /// one has; a restore to before the file was there leaves one with only those. A live file that
+    /// does not parse has no values to keep, and the restore is how the person repairs it.
+    fn keep_person_settings(
+        &self,
+        live: &Tree,
+        target: &Tree,
+        wanted: &mut BTreeMap<String, (Vec<u8>, bool)>,
+    ) -> Result<(), Error> {
+        let removed = live.contains_key(tree::SETTINGS) && !target.contains_key(tree::SETTINGS);
+        if !removed && !wanted.contains_key(tree::SETTINGS) {
+            return Ok(());
+        }
+        let now = tree::read(&self.roots, tree::SETTINGS)?.unwrap_or_default();
+        let now = String::from_utf8_lossy(&now);
+        let now = if now.trim().is_empty() { "{}" } else { now.as_ref() };
+        let Ok(now) = cmux_config::jsonc::parse(now) else { return Ok(()) };
+        let keeps = cmux_config::person::settings(&now);
+        if removed && keeps.is_empty() {
+            return Ok(());
+        }
+        let (then, exec) = wanted.get(tree::SETTINGS).cloned().unwrap_or_default();
+        match cmux_config::person::keep_settings(&now, &String::from_utf8_lossy(&then)) {
+            Ok(Some(text)) => {
+                if text.as_bytes() != then {
+                    wanted.insert(tree::SETTINGS.to_owned(), (text.into_bytes(), exec));
+                }
+                Ok(())
+            }
+            // An earlier file that does not parse sets nothing.
+            Err(_) if keeps.is_empty() => Ok(()),
+            _ => Err(Error::Protected(keeps.iter().map(|(path, _)| path.join(".")).collect())),
+        }
     }
 }
 

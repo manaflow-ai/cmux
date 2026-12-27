@@ -236,6 +236,11 @@ fn owned(path: &[&str]) -> Vec<String> {
     path.iter().map(|part| (*part).to_owned()).collect()
 }
 
+/// Every classic key of the table and the next key it moves to.
+pub(crate) fn names() -> impl Iterator<Item = (&'static [&'static str], Vec<String>)> {
+    RENAMES.iter().map(|rename| (rename.classic, owned(rename.next)))
+}
+
 /// Whether `value` is one next's row at `path` accepts.
 fn accepted(schema: &Schema, domains: &Domains, path: &[String], value: &Value) -> bool {
     schema.row_at(path).is_some_and(|row| schema::accepts(row, value, domains).is_ok())

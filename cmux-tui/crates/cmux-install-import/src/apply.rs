@@ -91,6 +91,7 @@ pub fn render(item: &Item, options: Options) -> Result<Option<Vec<u8>>, String> 
     Ok(Some(match &item.write {
         Write::None => return Ok(None),
         Write::CopyFile => read(source)?,
+        Write::Text(text) => text.clone().into_bytes(),
         Write::CopyDisabled => {
             let bytes = read(source)?;
             let mut value: Value =

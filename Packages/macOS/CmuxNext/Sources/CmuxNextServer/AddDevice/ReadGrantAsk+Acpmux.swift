@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import LocalAuthentication
 
 /// A person-proof line to this Mac's acpmux (the app's `AcpmuxPersonLine`), for the read grant card:
@@ -51,7 +52,7 @@ extension ReadGrantAskServices {
                     return await line.call("_acpmux/read_grant_answer", ["id": id, "allow": allow]) != nil
                 } ?? false
             },
-            confirmOwner: { _ in await .deviceOwner(reason: ReadGrantAskStrings.confirmReason, authenticate) })
+            confirmOwner: { ask in await .deviceOwner(reason: ReadGrantAskStrings.confirm(ask), authenticate) })
     }
 }
 
@@ -77,16 +78,14 @@ extension ReadGrantAskModel {
     }
 
     /// Follows acpmux's consent folder, where an ask lands (`read-grants.json`): each burst of changes
-    /// there is one `read_grants_get`, never a read of the file. Event-driven, never a poll; ends with the
-    /// model (``following``).
+    /// there is one `read_grants_get`, never a read of the file; ends with the model (``following``).
     public func follow() {
         guard let folder = MachineConsentChanges.folder else { return }
-        // task-owner: the model's `following`, cancelled with it; one read per folder burst
-        following = Task { [weak self] in
-            for await _ in await MachineConsentChanges(folder: folder, files: ["read-grants.json"]).events() {
-                guard let self, !Task.isCancelled else { return }
-                await refresh()
-            }
-        }
+        let file = folder.appending(path: "read-grants.json", directoryHint: .notDirectory)
+        follow({ await MachineConsentChanges(folder: folder, files: [file.lastPathComponent]).events() },
+               waits: { await Self.written(file) })
     }
+
+    /// Whether acpmux wrote anything a card could show.
+    @concurrent private nonisolated static func written(_ file: URL) async -> Bool { FileManager.checked.fileExists(atPath: file.path) }
 }

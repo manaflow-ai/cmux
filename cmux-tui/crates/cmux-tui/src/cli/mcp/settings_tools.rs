@@ -189,6 +189,8 @@ impl SettingTool {
                 let refusal = Refusal::AgentRefused {
                     key: key.to_owned(),
                     reason: row.and_then(|row| row.agent_refusal.clone()),
+                    also: Vec::new(),
+                    revision: None,
                 };
                 let mut details = refusal.data();
                 if let Some(details) = details.as_object_mut() {

@@ -174,3 +174,27 @@ fn chat_list_and_agent_chat_list_answer_the_same_chats() {
         ["chat.changed", "agent_chat.changed"]
     );
 }
+
+/// An App Store entry can be a setting's switch. The store's page presses it, so it never changes a
+/// security setting, and says why.
+#[test]
+fn a_store_entrys_switch_changes_no_security_setting() {
+    let mux = Mux::new_for_test("apps-setting-switch", crate::SurfaceOptions::default());
+    let dir = cmux_unix_socket::short_test_dir("apps-switch");
+    let config = dir.path().join("cmux-next.json");
+    assert!(mux.start_settings_owner(crate::mux::settings::SettingsPaths {
+        config: config.clone(),
+        seed: None,
+        state_dir: Some(dir.path().to_path_buf()),
+        reader: Box::new(cmux_config::managed::FixedManagedReader::default()),
+        watch: false,
+    }));
+    let router = MuxRouter::new(&mux);
+    for key in ["labs.machineJoin", "labs.voiceRoom"] {
+        let refused = router.setting_set(key, json!(true));
+        assert!(refused.is_err(), "a store entry turned {key} on");
+    }
+    assert!(!config.exists() || !std::fs::read_to_string(&config).unwrap().contains("true"));
+    router.setting_set("worktrees.autoCleanup", json!(false)).unwrap();
+    assert!(std::fs::read_to_string(&config).unwrap().contains("autoCleanup"));
+}

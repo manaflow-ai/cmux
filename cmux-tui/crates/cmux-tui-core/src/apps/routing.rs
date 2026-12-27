@@ -160,9 +160,10 @@ impl OpRouter for MuxRouter {
         let mux = self.mux.upgrade().ok_or_else(|| {
             super::supervisor::ApiError::new("apps.setting.unavailable", "the daemon is stopping")
         })?;
-        // The person's own switch in the App Store: the store admitted only origin user.
+        // The App Store's switch: the store admitted only origin user, which is no proof of the
+        // person, so the owner refuses a security setting.
         let meta = cmux_config::WriteMeta {
-            origin: cmux_config::Origin::User,
+            origin: cmux_config::Origin::Claimed,
             idempotency_key: None,
             if_revision: None,
         };

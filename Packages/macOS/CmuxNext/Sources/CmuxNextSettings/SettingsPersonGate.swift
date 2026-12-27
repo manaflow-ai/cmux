@@ -8,11 +8,11 @@ extension SettingsSchema {
     public static var protectedChangeOwnerButton: String { SettingsText.text("protectedSetting.useOwner", "Use Touch ID or Password…") }
 
     /// The Touch ID or password question for a change to settings named `names`; macOS shows it after
-    /// "cmux is trying to". nil is every setting (Reset All Settings).
+    /// "cmux is trying to": each of them, so nothing the yes covers goes unsaid. nil is every setting (Reset All Settings).
     public static func protectedChangeReason(_ names: [String]?) -> String {
         guard let names else { return SettingsText.text("protectedSetting.resetAllReason", "reset every cmux setting, the protected ones included") }
         return String(format: SettingsText.text("protectedSetting.reason", "change the protected setting “%@”"),
-                      names.prefix(3).joined(separator: ", ") + (names.count > 3 ? ", … (\(names.count))" : ""))
+                      names.joined(separator: ", "))
     }
 }
 
@@ -66,6 +66,20 @@ public final class SettingsPersonGate {
             guard let row = SettingsSchema.descriptor(for: write.path) else { return SettingsSchema.protectedSetting(replacing: write.path) }
             return managed[row.id] == nil && write.value.map({ row.accepts($0) }) ?? true ? row : nil
         }, by: writer)
+    }
+
+    /// The paths of `saved` that a restore over `root` may write, after one question for the security settings it
+    /// changes. Their no takes those out, so the rest still goes back, and is returned to throw after it.
+    func restorable(_ saved: SettingsFileValues, over root: JSONValue) async throws -> (paths: [[String]], refused: SettingUserOnly?) {
+        let free = saved.paths.filter { !SettingsSchema.needsPersonHere($0) }
+        let guarded = saved.paths.filter { SettingsSchema.needsPersonHere($0) && root.value(at: $0) != saved.values[$0] }
+        let rows = Set(guarded.flatMap { SettingsSchema.protectedSettings(at: $0).map(\.id) })
+        do {
+            try await require(SettingsSchema.all.filter { rows.contains($0.id) }, by: .user)
+        } catch let refused as SettingUserOnly {
+            return (free, refused)
+        }
+        return (free + guarded, nil)
     }
 
     /// Runs `write` for each of `descriptors`, as the person, after one question for them all.

@@ -15,8 +15,8 @@ use crate::jsonc::{self, JsoncError};
 use crate::keypath::{RESERVED_SHORTCUT_KEYS, dotted, spelled_parts, spells};
 use crate::refusal::Refusal;
 use crate::schema::{
-    Row, accepts, normalize_backdrop, recents_of, record_recent, replaced_by_row, replaced_keys,
-    retired_keys, retired_reason,
+    Row, accepts, normalize_backdrop, recents_of, record_recent, replaced_by_row, retired_keys,
+    retired_reason,
 };
 use crate::value::{canonical, is_empty_object, value_at};
 
@@ -168,20 +168,54 @@ fn restore_text(state: &State, text: &str, meta: &WriteMeta) -> Result<String, R
         Err(error) => return Err(unreadable(error)),
     };
     if !meta.origin.is_person() || meta.origin == Origin::Claimed {
+        let mut refused = Refused::default();
         let current = &state.file_root;
         for row in &state.schema.rows {
             if value_at(current, &row.path) != value_at(&root, &row.path) {
-                check_agent(state, Some(row), &row.path, meta)?;
+                refused.note(check_agent(state, Some(row), &row.path, meta))?;
             }
         }
         let (current, earlier) = (without_rows(current, state), without_rows(&root, state));
         let mut paths = Vec::new();
         differences(&current, &earlier, &mut Vec::new(), &mut paths);
         for path in paths {
-            check_agent(state, None, &path, meta)?;
+            refused.note(check_agent(state, None, &path, meta))?;
         }
+        refused.result(state)?;
     }
     Ok(text.to_string())
+}
+
+/// The agent refusals of a write that changes many settings, as one: the person is asked about all of it
+/// at once, so the refusal names each key.
+#[derive(Default)]
+struct Refused(Option<Refusal>);
+
+impl Refused {
+    fn note(&mut self, checked: Result<(), Refusal>) -> Result<(), Refusal> {
+        match checked {
+            Err(next @ Refusal::AgentRefused { .. }) => {
+                self.0 = Some(match self.0.take() {
+                    Some(first) => first.and(next),
+                    None => next,
+                });
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
+    /// The refusal, at the revision of `state`: the person's yes is for this write and no later one.
+    fn result(self, state: &State) -> Result<(), Refusal> {
+        match self.0 {
+            None => Ok(()),
+            Some(Refusal::AgentRefused { key, reason, also, .. }) => {
+                let revision = Some(state.revision);
+                Err(Refusal::AgentRefused { key, reason, also, revision })
+            }
+            Some(other) => Err(other),
+        }
+    }
 }
 
 /// `root` without the values of schema rows (empty objects left pruned).
@@ -257,6 +291,7 @@ fn reset_group_text(state: &State, group: &str, meta: &WriteMeta) -> Result<Stri
     let managed = &state.effective.managed_keys;
     let file = &state.file_root;
     let mut text = state.source.clone();
+    let mut refused = Refused::default();
     for row in rows {
         let replaced =
             replaced_by_row(&row.path).any(|replaced| value_at(file, &replaced.old).is_some());
@@ -268,9 +303,10 @@ fn reset_group_text(state: &State, group: &str, meta: &WriteMeta) -> Result<Stri
         {
             continue;
         }
-        check_agent(state, Some(row), &row.path, meta)?;
+        refused.note(check_agent(state, Some(row), &row.path, meta))?;
         text = remove_pruning(without_replaced(text, &row.path)?, &row.path)?;
     }
+    refused.result(state)?;
     Ok(text)
 }
 
@@ -303,21 +339,15 @@ fn check_agent(
 ) -> Result<(), Refusal> {
     if meta.origin == Origin::Claimed || !meta.origin.is_person() {
         let spelled = spelled_parts(path);
-        let guarded = |row: &Row| {
-            row.needs_person()
-                || (!meta.origin.is_person() && !row.agent_settable && !row.path.starts_with(path))
+        let user_only = |row: &&Row| {
+            !row.agent_settable && !row.path.starts_with(path) && spells(&spelled, &row.key)
         };
-        let under = |row: &&Row| guarded(row) && spells(&spelled, &row.key);
-        // A name a security row replaced is that row: a file of an earlier version still sets it there.
-        let replaced = || {
-            let mut olds = replaced_keys().iter().filter(|old| spells(&spelled, &dotted(&old.old)));
-            olds.find_map(|old| state.schema.row_at(&old.row).filter(|row| row.needs_person()))
-        };
-        if let Some(row) = state.schema.rows.iter().find(under).or_else(replaced) {
-            return Err(Refusal::AgentRefused {
-                key: row.key.clone(),
-                reason: row.agent_refusal.clone(),
-            });
+        let guarded = state.schema.person_row(path).or_else(|| {
+            let mut rows = state.schema.rows.iter().filter(|_| !meta.origin.is_person());
+            rows.find(user_only)
+        });
+        if let Some(row) = guarded {
+            return Err(agent_refused(row));
         }
     }
     if meta.origin.is_person() {
@@ -325,11 +355,23 @@ fn check_agent(
     }
     match row {
         None if meta.origin != Origin::Mcp => Ok(()),
-        None => Err(Refusal::AgentRefused { key: dotted(path), reason: None }),
-        Some(row) if !row.agent_settable => {
-            Err(Refusal::AgentRefused { key: row.key.clone(), reason: row.agent_refusal.clone() })
-        }
+        None => Err(Refusal::AgentRefused {
+            key: dotted(path),
+            reason: None,
+            also: Vec::new(),
+            revision: None,
+        }),
+        Some(row) if !row.agent_settable => Err(agent_refused(row)),
         Some(_) => Ok(()),
+    }
+}
+
+fn agent_refused(row: &Row) -> Refusal {
+    Refusal::AgentRefused {
+        key: row.key.clone(),
+        reason: row.agent_refusal.clone(),
+        also: Vec::new(),
+        revision: None,
     }
 }
 
@@ -571,12 +613,15 @@ fn reset_all_text(state: &State, meta: &WriteMeta) -> Result<String, Refusal> {
         return Err(Refusal::AgentRefused {
             key: "settings.reset_all".to_string(),
             reason: Some("destructive".to_string()),
+            also: Vec::new(),
+            revision: None,
         });
     }
     writable_path(state, &Target::Key("settings".to_string()))?;
     let managed = &state.effective.managed_keys;
     let removable = |path: &[String]| managed_key_for_removal(managed, path).is_none();
     let mut text = state.source.clone();
+    let mut refused = Refused::default();
     for row in &state.schema.rows {
         if managed.contains_key(&row.key)
             || row.kept_on_reset_all
@@ -587,10 +632,11 @@ fn reset_all_text(state: &State, meta: &WriteMeta) -> Result<String, Refusal> {
         if value_at(&state.file_root, &row.path).is_some()
             || replaced_by_row(&row.path).any(|old| value_at(&state.file_root, &old.old).is_some())
         {
-            check_agent(state, Some(row), &row.path, meta)?;
+            refused.note(check_agent(state, Some(row), &row.path, meta))?;
         }
         text = remove_pruning(text, &row.path)?;
     }
+    refused.result(state)?;
     // Retired keys go too, as in Swift `resetAllSettings`: an old key a row
     // replaced would apply again behind the reset.
     for (key, _) in retired_keys() {

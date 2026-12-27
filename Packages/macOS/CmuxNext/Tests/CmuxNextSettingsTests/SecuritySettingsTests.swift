@@ -25,6 +25,15 @@ struct SecuritySettingsTests {
         #expect(SettingsSchema.needsPersonHere(path))
     }
 
+    /// The names classic gave one: the app moves them to the setting at its next launch (cmux-config
+    /// `migrations::classic`), so a write of the old name is a write of the setting.
+    @Test(arguments: [["automation", "claudeBinaryPath"], ["integrations", "claudeCode", "customClaudePath"], ["integrations"],
+                      ["browser", "interceptTerminalOpenCommandInCmuxBrowser"]])
+    func aClassicNameOfOneNeedsThePersonHere(path: [String]) {
+        #expect(SettingsSchema.needsPersonHere(path))
+        #expect(SettingsSchema.protectedSetting(replacing: path) != nil)
+    }
+
     @Test(arguments: [["appearance", "density"], ["palette", "pins"], ["history", "terminalCommands"], ["appearance"]])
     func anotherSettingDoesNot(path: [String]) {
         #expect(!SettingsSchema.needsPersonHere(path))

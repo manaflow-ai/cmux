@@ -72,6 +72,21 @@ import Testing
         #expect(!(await ImmersiveTourSettingsStore(defaults: defaults).restorePending(into: settings)), "put back once")
     }
 
+    /// The snapshot is a file any process of this user can write: only what the tour clears comes back from it.
+    @Test func aSnapshotPutsBackOnlyWhatTheTourClears() async throws {
+        let settings = try await makeSettings()
+        let own = ["appearance", "background"], other = ["computerUse", "mode"], free = ["palette", "pins"]
+        let planted = SettingsFileValues(values: [own: "desktop", other: "fullAccess", free: ["x"]], paths: [own, other, free],
+                                         presentParents: [["appearance"]])
+        let store = ImmersiveTourSettingsStore(defaults: freshDefaults())
+        #expect(store.keep(planted))
+        #expect(store.pending()?.paths == [own])
+        _ = await store.restorePending(into: settings)
+        #expect(settings.fileRoot.value(at: other) == nil)
+        #expect(settings.fileRoot.value(at: free) == nil)
+        #expect(settings.fileRoot.value(at: own) == "desktop")
+    }
+
     @Test func theKeptSnapshotReadsBackExactly() async throws {
         let snapshot = SettingsFileValues(values: [["appearance", "background"]: .string("desktop"),
                                                    ["appearance", "backgroundOpacity"]: .number(0.9)],

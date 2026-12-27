@@ -18,9 +18,11 @@ public struct ImmersiveTourSettingsStore {
     }
 
     /// The snapshot not yet written back; nil when there is none (or it cannot be read).
+    ///
+    /// SECURITY: any process of this user can write the stored one, so only what the tour itself clears comes from it.
     public func pending() -> SettingsFileValues? {
         guard let data = defaults.data(forKey: Self.key) else { return nil }
-        return try? SettingsFileValues(stored: data)
+        return try? SettingsFileValues(stored: data).restricted(to: SettingsController.pathsWritten(by: ImmersiveDemoContent.tourDemoResetPaths))
     }
 
     /// Keeps `snapshot` until ``clear()``. A snapshot already waiting is kept: it is the older one,

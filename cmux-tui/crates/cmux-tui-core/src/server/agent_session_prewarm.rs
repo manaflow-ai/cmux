@@ -25,6 +25,7 @@
 //! start. It changes no tab and binds nothing; acpmux's hidden session ends by itself when no
 //! start takes it (`pool.idleMinutes`).
 
+use super::super::agent_session_trust::{Asked, ask_here};
 use super::*;
 
 pub const AGENT_SESSION_PREWARM_CAPABILITY: &str = "agent-session-prewarm-v1";
@@ -285,6 +286,8 @@ pub(in crate::server::agent_session_attach) fn prewarm(
         Some(surface) => mux.surface_workspace_key(surface),
         None => workspace_key,
     };
+    let elsewhere =
+        super::super::agent_session_trust::answered_elsewhere(mux, client, &params.vm_kind);
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
     let worker_id = id.clone();
@@ -296,7 +299,8 @@ pub(in crate::server::agent_session_attach) fn prewarm(
             // the start then refuses (`keyed_gate`); with nothing listening, nothing is warmed.
             let answer = match AcpmuxLink::connect(&socket, |_| {}) {
                 Ok(link) => {
-                    let answer = hint(&worker_mux, &link, &params, &cwd, workspace, skip_warm);
+                    let answer =
+                        hint(&worker_mux, &link, &params, &cwd, workspace, skip_warm, elsewhere);
                     link.close();
                     answer
                 }
@@ -322,13 +326,27 @@ fn hint(
     cwd: &str,
     workspace: Option<String>,
     skip_warm: bool,
+    elsewhere: bool,
 ) -> Result<Value, Refusal> {
     // The copied folder's trust first, as `agent-session-trust` records it (its home rule held in
     // `prewarm`, on this same folder): the check below then reads it, and endpoint/unbound starts
     // still save the trust RPC even though they do not warm.
     if params.trust_copied {
-        link.call("acp.trust.set", json!({"cwd": cwd, "level": "trusted"}), PREWARM_PATIENCE)
-            .map_err(Refusal::of)?;
+        // On a Mac its person answers first: no `trusted`, so the app sends
+        // `agent-session-trust`, which says the same and lets the chat wait.
+        let asked = match elsewhere {
+            true => ask_here(link, cwd, false).map_err(Refusal::of)?,
+            false => Asked::NoCard,
+        };
+        match asked {
+            Asked::Waits => return Ok(json!({"accepted": false})),
+            // Nothing to record: the check below reads it.
+            Asked::Trusted => {}
+            Asked::NoCard => {
+                let trusted = json!({"cwd": cwd, "level": "trusted"});
+                link.call("acp.trust.set", trusted, PREWARM_PATIENCE).map_err(Refusal::of)?;
+            }
+        }
         if skip_warm {
             return Ok(json!({"accepted": false, "trusted": true}));
         }

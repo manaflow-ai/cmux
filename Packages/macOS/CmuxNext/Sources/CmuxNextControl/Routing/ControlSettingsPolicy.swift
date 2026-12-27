@@ -19,8 +19,8 @@ enum ControlSettingsPolicy {
         if sets, SettingsSchema.isRetired(path) {
             throw ControlError(code: "removed", message: String(describing: SettingRetired(key: written)))
         }
-        // Taking away the older name of a security setting changes that setting: it is asked for by its own name.
-        if !sets, let row = SettingsSchema.protectedSetting(replacing: path) { throw userOnly(row.id) }
+        // A write of the older name of a security setting changes that setting: it is asked for by its own name.
+        if let row = SettingsSchema.protectedSetting(replacing: path) { throw userOnly(row.id) }
         if let named = SettingsSchema.otherSpelling(path) {
             throw ControlError.invalidParams(String(describing: SettingMisspelled(written: written, key: named.id)))
         }

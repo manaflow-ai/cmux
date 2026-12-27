@@ -110,9 +110,50 @@ pub fn set(source: &str, path: &[String], value: &Value) -> Result<String, Jsonc
     edit::set(source, path, value)
 }
 
-/// `source` with the member at `path` removed. Unchanged when absent.
+/// `source` with the member at `path` removed, each copy of it when its object holds it more than
+/// once: the last one counts, so an earlier one left there would take its place. Unchanged when absent.
 pub fn remove(source: &str, path: &[String]) -> Result<String, JsoncError> {
-    edit::remove(source, path)
+    let mut text = source.to_owned();
+    // Each pass takes one member of a finite object out.
+    loop {
+        let next = edit::remove(&text, path)?;
+        if next == text {
+            return Ok(text);
+        }
+        text = next;
+    }
+}
+
+/// Each member that a later member of the same name in its object replaces, at any depth: its path and
+/// its value. [`parse`] does not show them.
+pub fn replaced(source: &str) -> Result<Vec<(Vec<String>, Value)>, JsoncError> {
+    let mut found = Vec::new();
+    if let Some(tree::Node::Object(root)) = tree::parse_root(source.as_bytes())? {
+        replaced_in(source, &root, &mut Vec::new(), &mut found)?;
+    }
+    Ok(found)
+}
+
+fn replaced_in(
+    source: &str,
+    object: &tree::ObjectNode,
+    path: &mut Vec<String>,
+    found: &mut Vec<(Vec<String>, Value)>,
+) -> Result<(), JsoncError> {
+    let mut later = std::collections::HashSet::new();
+    for member in object.members.iter().rev() {
+        path.push(member.key.clone());
+        if !later.insert(member.key.as_str())
+            && let Some(text) = source.get(member.value_start..member.value_end)
+        {
+            found.push((path.clone(), parse(text)?));
+        }
+        if let tree::Node::Object(child) = &member.node {
+            replaced_in(source, child, path, found)?;
+        }
+        path.pop();
+    }
+    Ok(())
 }
 
 /// The value spans of the root array's elements (keybindings.json); empty

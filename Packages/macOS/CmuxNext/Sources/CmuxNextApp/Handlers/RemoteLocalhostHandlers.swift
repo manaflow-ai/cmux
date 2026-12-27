@@ -4,7 +4,7 @@ public import CmuxNextDaemonService
 import CmuxNextRemoteView
 public import CmuxNextRemoteLocalhostService
 /// Set Workspace Localhost (`ActionRegistry.setWorkspaceLocalhost`): the App resolves the
-/// workspace and shows the approval sheet.
+/// workspace and shows the approval card.
 enum RemoteLocalhostHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
@@ -13,7 +13,7 @@ enum RemoteLocalhostHandlers {
             try services.registry.setWorkspaceLocalhost(invocation, workspace: {
                 let (model, _) = try context.workspace(invocation); return (model.id, model.displayName)
             }, machines: services.machines, refusals: (RefusalStrings.unknownLocalhostChoice, RefusalStrings.noWorkspaceToActOn, RefusalStrings.localhostChoiceNotApproved)) { workspace, choice in
-                await UserOnlySettingConfirmation.ask(.init(title: ConfirmationStrings.remoteLocalhostTitle, body: ConfirmationStrings.remoteLocalhostBody(workspace, choice), button: ConfirmationStrings.userOnlySettingButton), services: services)
+                await UserOnlySettingConfirmation.ask(UserOnlySettingConfirmation.spec(ConfirmationStrings.remoteLocalhostTitle, ConfirmationStrings.remoteLocalhostBody(workspace, choice)), reason: ConfirmationStrings.remoteLocalhostReason, services)
             }
         })
     }

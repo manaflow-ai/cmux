@@ -99,15 +99,20 @@ public final class SettingsHistoryPage: PageProvider {
 extension SettingsHistoryPage {
     /// SECURITY: one history write for the person. Only the daemon knows what an undo changes, so it goes as `user`
     /// first, which may change no security setting (cmux-tui `Origin::Claimed`); refused for one, `person` checks
-    /// that the person at this Mac makes the change, and it goes as `app`.
+    /// that the person at this Mac makes the change, and it goes as `app`, at the revision it was refused at: a
+    /// change made meanwhile makes the daemon refuse it (`revision.conflict`), so it never undoes what nobody asked about.
     private static func personWrite(_ write: @MainActor (String, Data, String, String) async throws -> Data?, _ operation: String, _ params: Data,
                                     _ key: String, person: @MainActor ([SettingDescriptor]?) async throws -> Void) async throws -> Data? {
         do {
             return try await write(operation, params, key, "user")
         } catch {
-            guard let refused = (error as? SettingUserOnly)?.key ?? SettingsFileClient.agentRefusedKey(error) else { throw error }
-            try await person(SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: refused)).map { [$0] })
-            return try await write(operation, params, key + ".person", "app")
+            guard let refused = (error as? SettingUserOnly).map({ [$0.key] }) ?? SettingsFileClient.agentRefusedKeys(error) else { throw error }
+            let rows = refused.compactMap { SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: $0)) }
+            // A key this app does not know: the person is asked about every setting.
+            try await person(rows.count == refused.count ? rows : nil)
+            var answered = try JSONDecoder().decode([String: JSONValue].self, from: params)
+            answered["if_revision"] = SettingsFileClient.agentRefusedRevision(error).map(JSONValue.string)
+            return try await write(operation, JSONEncoder().encode(answered), key + ".person", "app")
         }
     }
 
