@@ -282,6 +282,12 @@ pub(super) fn peer_switch_allowed(conn: &super::Conn, params: &Value) -> bool {
     crate::hub::vm_boundary::owner(conn.auth, control, params)
 }
 
+/// Whether `m` is an account-switch route method that `conn` may not forward to a peer.
+pub(super) fn peer_switch_blocked(conn: &super::Conn, m: &str, params: &Value) -> bool {
+    matches!(m, method::MUX_ROUTE_LIST | method::MUX_CHAT_ROUTE_SET)
+        && !peer_switch_allowed(conn, params)
+}
+
 pub(super) fn route_origin_refused() -> RpcError {
     RpcError::invalid_params(
         "routes are changed only from the local app, the unix socket, or the owner's own peer daemon, never from a remote WebSocket connection, a non-owner peer, or an agent",
@@ -334,6 +340,9 @@ pub(super) async fn handle(
                 Some(key) => {
                     let s = hub.resolve(key)?;
                     let meta = s.meta();
+                    if let Some(to) = meta.moved_to.as_ref() {
+                        return Err(crate::hub::moved_error(to));
+                    }
                     let family = hub.config.read().await.family(&meta.harness).unwrap_or_default();
                     let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").cloned();
                     let has_home = crate::route_account::has_home(&meta);
