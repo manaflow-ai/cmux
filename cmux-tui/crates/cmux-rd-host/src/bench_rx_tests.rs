@@ -43,3 +43,20 @@ fn datagrams_that_land_while_the_viewer_is_busy_keep_their_arrival_time() {
     viewer.send_to(b"up", host.local_addr().unwrap()).unwrap();
     drop(rx);
 }
+
+#[test]
+fn drop_wakes_idle_rx_thread_immediately_via_stop_pipe() -> std::io::Result<()> {
+    let viewer = UdpSocket::bind("127.0.0.1:0")?;
+    viewer.set_nonblocking(true)?;
+    let rx = RxThread::start(&viewer)?;
+    // Give the rx thread a moment to enter blocking poll(2).
+    std::thread::sleep(Duration::from_millis(5));
+    let start = std::time::Instant::now();
+    drop(rx);
+    assert!(
+        start.elapsed() < Duration::from_millis(50),
+        "drop took {:?}; stop pipe should wake poll immediately",
+        start.elapsed()
+    );
+    Ok(())
+}

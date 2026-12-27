@@ -39,6 +39,8 @@ public struct AgentPaneHeaderState: Equatable, Sendable {
     /// How the top-right icons are laid out (Debug Settings `agentChat.topRight.consolidate`), read like
     /// `sessionInfo`; the page's header/TopRightLayouts.tsx applies it.
     public var topRightLayout: AgentPaneTopRightLayout
+    /// Available move destinations observed on the header watch; nil leaves the page's current targets untouched.
+    public var moveTargets: [AgentPaneMoveTarget]?
     /// Rises with every change the App sees: a `pane.tabState` reply that reaches the page after a
     /// newer push (two channels) is older, and the page keeps the newer state.
     public var version = 0
@@ -65,21 +67,24 @@ public struct AgentPaneHeaderState: Equatable, Sendable {
             && headerControls == other.headerControls
             && headerMotion == other.headerMotion
             && headerIcons == other.headerIcons && placeData == other.placeData && evacuateData == other.evacuateData
-            && topRightLayout == other.topRightLayout
+            && topRightLayout == other.topRightLayout && moveTargets == other.moveTargets
     }
 
     var reply: [String: Any] { json.foundationObject as? [String: Any] ?? [:] }
 
     /// `pullRequest` and `workspace` are always there, `null` when there is none, so the page drops what it kept.
     var json: CmuxNextSettings.JSONValue {
-        ["pinned": .bool(pinned), "sideTabs": .bool(sideTabs), "lit": .array(lit.map(CmuxNextSettings.JSONValue.string)), "floatingChat": .bool(floatingChat),
-         "inspector": .bool(sessionInfo), "headerControls": .string(headerControls.rawValue),
-         "headerMotion": .string(headerMotion.rawValue), "headerIcons": .string(headerIcons.rawValue),
-         "topRightLayout": .string(topRightLayout.rawValue),
-         "version": CmuxNextSettings.JSONValue(version),
-         "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
-         "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
-         "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
+        var out: [String: CmuxNextSettings.JSONValue] =
+            ["pinned": .bool(pinned), "sideTabs": .bool(sideTabs), "lit": .array(lit.map(CmuxNextSettings.JSONValue.string)), "floatingChat": .bool(floatingChat),
+             "inspector": .bool(sessionInfo), "headerControls": .string(headerControls.rawValue),
+             "headerMotion": .string(headerMotion.rawValue), "headerIcons": .string(headerIcons.rawValue),
+             "topRightLayout": .string(topRightLayout.rawValue),
+             "version": CmuxNextSettings.JSONValue(version),
+             "pullRequest": pullRequest?.json ?? .null, "workspace": workspace?.json ?? .null,
+             "place": placeData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null,
+             "evacuate": evacuateData.flatMap { try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: $0) } ?? .null]
+        if let moveTargets { out["moveTargets"] = .array(moveTargets.map(\.json)) }
+        return .object(out)
     }
 }
 
@@ -114,5 +119,14 @@ extension AgentPaneHeaderState {
     @MainActor public static func push(_ state: AgentPaneHeaderState, to view: AgentPaneView) {
         let event = AgentPageEvent.headerState(state)
         view.deliver([event], scripts: ["window.cmuxAcpmuxBridge?.applyHeaderState?.(\(event.value.compactText));"])
+    }
+}
+
+extension AgentPaneMoveTarget {
+    var json: CmuxNextSettings.JSONValue {
+        var value: [String: CmuxNextSettings.JSONValue] = ["id": .string(id), "label": .string(label), "kind": .string(kind)]
+        if !status.isEmpty { value["status"] = .string(status) }
+        if let reason { value["reason"] = .string(reason) }
+        return .object(value)
     }
 }

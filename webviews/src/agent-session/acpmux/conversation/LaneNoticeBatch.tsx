@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, type ReactNode, useRef } from "react";
 import type { AcpmuxRow } from "../model";
 import { useT } from "../i18n";
 import { TranscriptActivityRow } from "./TranscriptActivityRow";
@@ -36,14 +36,18 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
   // The messages open and close with the transcript's fold (fold.ts), as a tool group's steps do; at
   // the very bottom the text above glides up with it (App.tsx `beginBottomStackFold`). Leo,
   // 2026-11-04: "how come there aren't animatiosn for expanding/collapsing tool calls anymore???"
-  const fold = useFold(open, foldPlays);
+  const { present: foldPresent, ref: foldRef } = useFold(open, foldPlays);
   const reveal = useContext(FindReveal);
   const match = reveal && (reveal.rowId === row.id || row.joined?.includes(reveal.matchRowId ?? reveal.rowId));
+  const openStateRef = useRef({ open, show });
   useLayoutEffect(() => {
-    if (!match || open) return;
-    show(true);
+    openStateRef.current = { open, show };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!match || state.open) return;
+    state.show(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Find opens only its target batch.
   }, [match, reveal]);
   const batch = row.laneNoticeBatch;
   if (!batch) return null;
@@ -118,9 +122,9 @@ export function LaneNoticeBatch({ row, renderMessage }: { row: AcpmuxRow; render
           onClick={() => show(!open)}
         />
       )}
-      {fold.present && (
+      {foldPresent && (
         <div
-          ref={fold.ref}
+          ref={foldRef}
           className="cv-fold cv-lane-batch__body"
           id={bodyId}
           aria-hidden={open ? undefined : true}
