@@ -111,9 +111,9 @@ export function watchToastAvoidance(
   });
   parts.observe(dock, { childList: true, attributes: true, attributeFilter: ["inert"] });
   observeParts();
-  view.addEventListener("resize", schedule);
+  view.addEventListener("resize", schedule, { passive: true });
   // A trackpad pinch moves where the stack shows (onVisualViewport) without a window resize.
-  view.visualViewport?.addEventListener("resize", schedule);
+  view.visualViewport?.addEventListener("resize", schedule, { passive: true });
   view.visualViewport?.addEventListener("scroll", schedule, { passive: true });
   // Cmd +/- or Interface Scale: the same CSS box sits elsewhere in the App's points.
   view.addEventListener(INTERFACE_SCALE_EVENT, schedule);
