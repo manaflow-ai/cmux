@@ -210,9 +210,7 @@ enum TabLifecycle {
         pane.close([id])
     }
 
-    /// `openBrowser` (`engine` optional: `browser.defaultEngine` when
-    /// absent, see `BrowserEngineResolver`). An explicit Chromium request
-    /// never silently becomes WebKit.
+    /// Use the default engine unless specified. Never substitute WebKit for an explicit Chromium request.
     static func newBrowser(_ ctx: AppActionContext, _ invocation: ActionInvocation, slot: NewTabSlot.Target? = nil) {
         var invocation = invocation
         let plan: BrowserOpenPlan
