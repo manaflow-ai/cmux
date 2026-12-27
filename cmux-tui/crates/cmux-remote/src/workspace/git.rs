@@ -284,7 +284,8 @@ async fn run_git(
         }
     }
     command
-        .args(["-c", "core.fsmonitor=false"])
+        // No fsmonitor and no hook of the repository.
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

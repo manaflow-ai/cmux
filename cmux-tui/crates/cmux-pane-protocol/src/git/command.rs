@@ -41,7 +41,8 @@ async fn run_git(cwd: &Path, arguments: &[&str], limit: usize) -> Result<Output,
         }
     }
     command
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "--no-optional-locks"])
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
+        .args(["-c", "core.quotePath=false", "--no-optional-locks"])
         .args(arguments)
         .current_dir(cwd)
         .stdin(Stdio::null())

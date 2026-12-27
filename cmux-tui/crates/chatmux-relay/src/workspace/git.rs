@@ -37,6 +37,8 @@ fn git_command(root: &Path, args: &[&str]) -> tokio::process::Command {
     command
         .arg("-C")
         .arg(root)
+        // No fsmonitor and no hook of the repository.
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(args)
         .env_clear()
         .envs(git_environment())
@@ -401,12 +403,9 @@ pub(super) async fn run_git_status_with_cancel_until(
     deadline: std::time::Instant,
 ) -> Result<wire::WorkspaceResultBody, Refusal> {
     let root = scope.existing_workdir()?;
-    let mut child = git_command(
-        &root,
-        &["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "-z"],
-    )
-    .spawn()
-    .map_err(|error| Refusal::failed(format!("could not run git: {error}")))?;
+    let mut child = git_command(&root, &["status", "--porcelain=v2", "--branch", "-z"])
+        .spawn()
+        .map_err(|error| Refusal::failed(format!("could not run git: {error}")))?;
     let mut process_guard = GitProcessGuard::new(&child);
     let Some(stdout) = child.stdout.take() else {
         stop_git(&mut child).await;
@@ -589,8 +588,7 @@ pub(super) async fn run_git_diff_with_cancel_until(
         return Err(Refusal::failed("invalid diff base"));
     }
     let context = op.context_lines.map(|lines| format!("-U{}", lines.clamp(0, 100)));
-    let mut args: Vec<&str> =
-        vec!["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", base];
+    let mut args: Vec<&str> = vec!["diff", "--no-ext-diff", "--no-textconv", base];
     if let Some(context) = context.as_deref() {
         args.push(context);
     }

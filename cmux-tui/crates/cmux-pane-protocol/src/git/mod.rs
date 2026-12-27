@@ -4,7 +4,7 @@
 //! The implementation sits behind [`GitBackend`] so the daemon can plug in
 //! its own git layer later. [`CommandGit`] is the built-in backend: a small
 //! bounded git runner with the same hardening as cmux-tui-core's git reads
-//! (no `GIT_*` environment, no fsmonitor, no external diff or textconv, a
+//! (no `GIT_*` environment, no fsmonitor, no hook, no external diff or textconv, a
 //! deadline). cmux-tui-core's `git_ops` are crate-private and that crate
 //! links the terminal core, so this crate does not depend on it.
 
