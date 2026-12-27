@@ -48,14 +48,16 @@ fn a_script_ends_when_the_command_is_gone() {
     assert!(out.stdout.is_empty(), "{out:?}");
 }
 
-/// A parent can start acpmux with `SIGCHLD` ignored. Then the system forgets a script when it
+/// With `SIGCHLD` ignored (a parent can start acpmux so) the system forgets a script when it
 /// ends, and its number can be another program's.
 #[test]
 fn a_script_whose_end_cannot_be_read_is_an_error() {
-    use std::os::unix::process::CommandExt as _;
     use wait_timeout::ChildExt as _;
     const INNER: &str = "ACPMUX_TEST_NO_CHILD_SIGNAL";
     if std::env::var_os(INNER).is_some() {
+        // Here and not before the start: macOS forgets it when a program starts.
+        // SAFETY: this process runs this test only.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
         let why = run_with("exit 0", b"", &|| None).expect_err("it has no status").to_string();
         assert!(why.contains("could not be read"), "{why}");
         return;
@@ -63,13 +65,6 @@ fn a_script_whose_end_cannot_be_read_is_an_error() {
     let name = "a_script_whose_end_cannot_be_read_is_an_error";
     let mut again = StdCommand::new(std::env::current_exe().unwrap());
     again.args([name, "--test-threads=1"]).env(INNER, "1").stdout(Stdio::null());
-    // SAFETY: only `signal` between fork and exec, which is async-signal-safe.
-    unsafe {
-        again.pre_exec(|| {
-            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
-            Ok(())
-        });
-    }
     let mut again = again.spawn().unwrap();
     let status = again.wait_timeout(Duration::from_secs(20)).unwrap();
     if status.is_none() {
