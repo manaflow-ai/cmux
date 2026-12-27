@@ -333,7 +333,39 @@ async fn history_read_supports_batch_seq_ranges_around_seqs_kinds_contains_and_u
         c.request(READ, json!({"sessionId": id, "fromSeq": next_from, "limit": 2})).await.unwrap();
     assert_eq!(page2["seqs"][0].as_u64().unwrap(), next_from);
 
-    // 5. Giant single record in batch mode is capped cleanly at 4 KiB with a seq pointer.
+    // 5. Explicit `seqs` pagination preserves only remaining explicit seqs (never widens to a range).
+    let seq_p1 = c
+        .request(READ, json!({"sessionId": id, "seqs": [seqs[0], seqs[1]], "limit": 1}))
+        .await
+        .unwrap();
+    assert_eq!(seq_p1["seqs"], json!([seqs[0]]));
+    assert_eq!(seq_p1["nextFromSeq"], Value::Null);
+    assert_eq!(seq_p1["nextSeqs"], json!([seqs[1]]));
+    let mut seq_next_req = seq_p1["nextParams"].clone();
+    seq_next_req.as_object_mut().unwrap().insert("sessionId".into(), json!(id));
+    let seq_p2 = c.request(READ, seq_next_req).await.unwrap();
+    assert_eq!(seq_p2["seqs"], json!([seqs[1]]));
+    assert_eq!(seq_p2["truncated"], false);
+
+    // 6. Filtered pagination preserves `kinds`, `contains`, and `limit` in `nextParams`.
+    let filt_p1 = c
+        .request(
+            READ,
+            json!({"sessionId": id, "kinds": ["turn_started"], "contains": "NEEDLE", "limit": 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filt_p1["seqs"], json!([seqs[0]]));
+    let mut filt_next_req = filt_p1["nextParams"].clone();
+    assert_eq!(filt_next_req["kinds"], json!(["turn_started"]));
+    assert_eq!(filt_next_req["contains"], json!("NEEDLE"));
+    assert_eq!(filt_next_req["limit"], json!(1));
+    filt_next_req.as_object_mut().unwrap().insert("sessionId".into(), json!(id));
+    let filt_p2 = c.request(READ, filt_next_req).await.unwrap();
+    assert_eq!(filt_p2["seqs"], json!([seqs[1]]));
+    assert_eq!(filt_p2["truncated"], false);
+
+    // 7. Giant single record in batch mode is capped cleanly at 4 KiB with a seq pointer.
     let big_batch = c
         .request(READ, json!({"sessionId": id, "fromSeq": 1, "contains": "rrrrrr"}))
         .await

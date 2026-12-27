@@ -4,7 +4,7 @@ use crate::Result;
 use crate::codec::{Blobs, Events};
 use crate::manifest::{Manifest, Segment};
 use crate::store::{Id, Store, unhex};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -68,16 +68,24 @@ impl Pack {
         self.blobs.lock().ok()?.get(&seg).cloned()
     }
 
-    fn segment_blobs(&self, seg: usize) -> Result<Arc<Blobs>> {
+    /// Decodes a segment's blobs without inserting into `self.blobs` (keeps streaming scans bounded).
+    fn decode_segment_blobs(&self, seg: usize) -> Result<Arc<Blobs>> {
         if let Some(b) = self.cached(seg) {
             return Ok(b);
         }
         let (blobs, table) =
             self.segment(seg)?.blob_chunks.as_ref().ok_or("a segment with no blobs")?;
-        let b = Arc::new(Blobs::decode(
+        Ok(Arc::new(Blobs::decode(
             self.store.get(&unhex(blobs)?)?,
             &self.store.get(&unhex(table)?)?,
-        )?);
+        )?))
+    }
+
+    fn segment_blobs(&self, seg: usize) -> Result<Arc<Blobs>> {
+        if let Some(b) = self.cached(seg) {
+            return Ok(b);
+        }
+        let b = self.decode_segment_blobs(seg)?;
         if let Ok(mut cache) = self.blobs.lock() {
             cache.insert(seg, b.clone());
         }
@@ -329,7 +337,11 @@ impl Pack {
         if from_seq > to_seq {
             return Ok(());
         }
-        let mut held: HashMap<usize, Arc<Blobs>> = HashMap::new();
+        // Bounded LRU cache of decoded blob segments: never retains the whole chat in RAM and
+        // never inserts into `self.blobs`, so a large scan with zero matches stays O(1) memory.
+        const MAX_SCAN_BLOB_SEGMENTS: usize = 4;
+        let mut held: VecDeque<(usize, Arc<Blobs>)> =
+            VecDeque::with_capacity(MAX_SCAN_BLOB_SEGMENTS);
         let mut line = Vec::new();
         for s in &self.manifest.segments {
             let Some((lo, hi)) = s.seq else {
@@ -367,9 +379,19 @@ impl Pack {
                 line.clear();
                 let mut blob = |n: u64, o: &mut Vec<u8>| {
                     let seg = self.blob_segment(n)?;
-                    let b = match held.get(&seg) {
-                        Some(b) => b,
-                        None => held.entry(seg).or_insert(self.segment_blobs(seg)?),
+                    let b = if let Some(entry) =
+                        held.iter().position(|(id, _)| *id == seg).and_then(|pos| held.remove(pos))
+                    {
+                        let arc = entry.1.clone();
+                        held.push_back(entry);
+                        arc
+                    } else {
+                        let decoded = self.decode_segment_blobs(seg)?;
+                        if held.len() >= MAX_SCAN_BLOB_SEGMENTS {
+                            held.pop_front();
+                        }
+                        held.push_back((seg, decoded.clone()));
+                        decoded
                     };
                     b.get((n - self.segment(seg)?.blob) as usize, o)
                 };
@@ -442,5 +464,46 @@ impl Pack {
     /// Reads every segment back and checks it against its hash.
     pub fn verify(&self) -> Result<()> {
         self.cat(&mut std::io::sink())
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+
+    #[test]
+    fn scan_seqs_does_not_grow_pack_blob_cache_across_many_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lines = Vec::new();
+        for seq in 1..=30u64 {
+            let payload = format!("{seq}-{}", "a".repeat(2048));
+            lines.push(format!(
+                r#"{{"seq":{seq},"at":{seq},"dir":"in","kind":"tool_call_update","msg":{{"output":"{payload}"}}}}"#
+            ));
+        }
+        let file = dir.path().join("history.ndjson");
+        std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+        let store = Store::new(dir.path().join("store"));
+        let params =
+            crate::Params { segment_bytes: 2048, blob_min: 128, ..crate::Params::default() };
+        let (manifest, _) = crate::pack(&store, "chat", &[file], &params, false).unwrap();
+        assert!(
+            manifest.segments.len() >= 8,
+            "expected >=8 segments, got {}",
+            manifest.segments.len()
+        );
+        let pack = Pack::with_manifest(&store, manifest);
+        let mut seen = 0usize;
+        pack.scan_seqs(1, 30, None, None, &mut |_seq, line| {
+            assert!(line.len() > 2048);
+            seen += 1;
+            true
+        })
+        .unwrap();
+        assert_eq!(seen, 30);
+        assert!(
+            pack.blobs.lock().unwrap().is_empty(),
+            "scan_seqs must not retain decoded blob chunks in Pack::blobs"
+        );
     }
 }

@@ -497,6 +497,35 @@ impl Hub {
                 .map_err(|e| fail(&format!("{e:#}")))?;
         }
 
+        let mut next_from_seq_out: Option<u64> = None;
+        let mut next_seqs_out: Option<Vec<u64>> = None;
+        let next_params_out: Option<Value> = collector.next_from_seq.map(|next_seq| {
+            let mut map = serde_json::Map::new();
+            if let Some(ref set) = seqs_set {
+                let rem: Vec<u64> = set.range(next_seq..).copied().collect();
+                map.insert("seqs".into(), json!(rem));
+                next_seqs_out = Some(rem);
+            } else {
+                map.insert("fromSeq".into(), json!(next_seq));
+                next_from_seq_out = Some(next_seq);
+                if to_seq < u64::MAX {
+                    map.insert("toSeq".into(), json!(to_seq));
+                }
+            }
+            if let Some(ref ks) = kinds_owned {
+                map.insert("kinds".into(), json!(ks));
+            }
+            if let Some(raw_contains) =
+                params.get("contains").and_then(Value::as_str).filter(|s| !s.is_empty())
+            {
+                map.insert("contains".into(), json!(raw_contains));
+            }
+            if params.get("limit").and_then(Value::as_u64).is_some() {
+                map.insert("limit".into(), json!(limit));
+            }
+            Value::Object(map)
+        });
+
         Ok(json!({
             "mode": "records",
             "fromSeq": from_seq,
@@ -504,7 +533,9 @@ impl Hub {
             "count": collector.returned_seqs.len(),
             "seqs": collector.returned_seqs,
             "truncated": collector.truncated,
-            "nextFromSeq": collector.next_from_seq,
+            "nextFromSeq": next_from_seq_out,
+            "nextSeqs": next_seqs_out,
+            "nextParams": next_params_out,
             "text": collector.out_text,
         }))
     }

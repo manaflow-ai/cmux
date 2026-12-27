@@ -122,7 +122,9 @@ pub(super) fn text(answer: &Value) -> String {
             answer.get("bytes").and_then(Value::as_u64).unwrap_or(0)
         ));
     }
-    if let Some(next) = answer.get("nextFromSeq").and_then(Value::as_u64) {
+    if let Some(next_params) = answer.get("nextParams").filter(|v| v.is_object()) {
+        out.push_str(&format!("\n[more matching records remain; call again with {next_params}]"));
+    } else if let Some(next) = answer.get("nextFromSeq").and_then(Value::as_u64) {
         if let Some(to) = answer.get("toSeq").and_then(Value::as_u64) {
             out.push_str(&format!(
                 "\n[more matching records remain; call again with fromSeq={next} toSeq={to}]"
@@ -168,5 +170,12 @@ mod tests {
         assert!(paged.contains("fromSeq=42"), "{paged}");
         let bounded = text(&json!({"text": "line1", "nextFromSeq": 42, "toSeq": 80}));
         assert!(bounded.contains("fromSeq=42 toSeq=80"), "{bounded}");
+        let exact_next = text(&json!({
+            "text": "line1",
+            "nextParams": {"seqs": [100, 200], "kinds": ["user_message"], "contains": "hi", "limit": 1}
+        }));
+        assert!(exact_next.contains(r#""seqs":[100,200]"#), "{exact_next}");
+        assert!(exact_next.contains(r#""kinds":["user_message"]"#), "{exact_next}");
+        assert!(exact_next.contains(r#""contains":"hi""#), "{exact_next}");
     }
 }
