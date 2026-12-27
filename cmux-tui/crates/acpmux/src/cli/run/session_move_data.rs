@@ -1009,6 +1009,13 @@ impl Data {
             )
             .await?;
         }
+        // The other machine listed its own data (`validate`): what came is looked at here.
+        if source_ssh.is_some_and(|ssh| !ssh.is_empty()) {
+            let (host, stage) = (target_ssh.to_owned(), self.stage.clone());
+            tokio::task::spawn_blocking(move || super::look::no_repository(&host, &stage))
+                .await?
+                .context("lane data")?;
+        }
         // Atomic no-replace publication keeps concurrent destination roots intact.
         output(Some(target_ssh), &install_script(target_top, &self.stage, &self.roots)?).await?;
         if let Err(e) = self.cleanup(target_ssh).await {

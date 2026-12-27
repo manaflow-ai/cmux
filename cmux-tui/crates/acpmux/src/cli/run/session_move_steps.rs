@@ -422,6 +422,18 @@ pub(super) async fn move_steps(
     }
     let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
     let readback = async {
+        // Another machine's files, all in place now. A folder the person named got none.
+        if from_peer && args.cwd.is_none() {
+            let there = record.get("cwd").and_then(Value::as_str).context("target has no cwd")?;
+            let holds = tokio::task::spawn_blocking({
+                let (host, there, checkout) =
+                    (target.ssh.clone(), there.to_owned(), checkout.is_some());
+                move || look::tell(&host, &there, checkout)
+            })
+            .await??;
+            look::hold(dst_end.client(), &holds.top, there).await?;
+            eprintln!("move: {}", holds.notice());
+        }
         let mut destination_top =
             PathBuf::from(record.get("cwd").and_then(Value::as_str).context("target has no cwd")?);
         if let Some(c) = &checkout {

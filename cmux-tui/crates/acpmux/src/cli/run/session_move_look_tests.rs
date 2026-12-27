@@ -1,0 +1,73 @@
+use super::*;
+
+fn write(p: &Path, text: &str) {
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+/// The disk decides which names are the same: asked about a folder of files, it says what git
+/// would find there, in any spelling this disk joins.
+#[test]
+fn a_repository_among_files_is_found_as_this_disk_reads_it() {
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().canonicalize().unwrap();
+    let ask = |name: &str| no_repository("", &top.join(name).to_string_lossy());
+    write(&top.join("plain/HEAD"), "only a file");
+    write(&top.join("plain/x.git/f"), "x");
+    ask("plain").unwrap();
+    write(&top.join("deep/a b/c/HEAD"), "ref: refs/heads/main\n");
+    write(&top.join("deep/a b/c/commondir"), "..");
+    let why = format!("{:#}", ask("deep").unwrap_err());
+    assert!(why.ends_with("deep/a b/c"), "{why}");
+    write(&top.join("file/.git"), "gitdir: ../elsewhere");
+    assert!(ask("file").is_err());
+    std::fs::create_dir_all(top.join("link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", top.join("link/.git")).unwrap();
+    assert!(ask("link").is_err());
+    write(&top.join("odd/HEAD"), "ref: refs/heads/main\n");
+    write(&top.join("odd/ref\u{17f}/k"), "x");
+    assert_eq!(ask("odd").is_err(), top.join("odd/refs").exists());
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let base = tempfile::tempdir().unwrap();
+    let shut = base.path().join("shut");
+    write(&shut.join("in/HEAD"), "x");
+    let mode = |m| std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0);
+    // Root reads it all the same.
+    let hidden = std::fs::read_dir(&shut).is_err();
+    let found = no_repository("", &base.path().to_string_lossy());
+    mode(0o700);
+    assert_eq!(found.is_err(), hidden, "{found:?}");
+}
+
+#[test]
+fn the_person_is_told_what_can_start_programs() {
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().canonicalize().unwrap();
+    for name in ["in/.mcp.json", "in/deep/.claude/settings.json", ".envrc", ".git/.vscode/x"] {
+        write(&top.join(name), "x");
+    }
+    write(&top.join("fixture/HEAD"), "x");
+    write(&top.join("fixture/config"), "x");
+    let there = top.join("in").to_string_lossy().into_owned();
+    let of = |checkout| {
+        let mut holds = tell("", &there, checkout).unwrap();
+        holds.runs.sort();
+        holds
+    };
+    let all = of(true);
+    assert_eq!(all.top, top.to_string_lossy());
+    assert_eq!(all.runs, [".envrc", "in/.mcp.json", "in/deep/.claude"]);
+    assert_eq!(all.repositories, ["fixture"]);
+    let said = all.notice();
+    assert!(said.contains("not trusted yet"), "{said}");
+    assert!(said.contains("can start programs: .envrc in/.mcp.json in/deep/.claude."), "{said}");
+    assert!(said.contains("before you run git there: fixture."), "{said}");
+    // A folder in no checkout is told by itself.
+    let alone = of(false);
+    assert_eq!((alone.top, alone.runs), (there, vec![".mcp.json".into(), "deep/.claude".into()]));
+}

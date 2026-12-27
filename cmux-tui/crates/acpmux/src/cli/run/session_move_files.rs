@@ -150,22 +150,14 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     Ok(Packed::Part(bytes))
 }
 
-/// The pack in [`PACK_SCRIPT`]'s answer.
+/// The pack in [`PACK_SCRIPT`]'s answer, at most [`MAX_BYTES`].
 fn answered(text: &str) -> Result<Vec<u8>> {
     use base64::Engine as _;
-    Ok(base64::engine::general_purpose::STANDARD.decode(text)?)
-}
-
-/// Prints where the folder on line 1 of stdin really is.
-const WHERE_SCRIPT: &str = r#"read -r d || exit 2; cd -- "$d" && pwd -P"#;
-
-/// Refuses `there` (a real path when the folder was made) once it is no longer that folder:
-/// uncommitted work from another machine can put a link in the place of the chat's subfolder.
-pub(crate) fn still_there(host: &str, there: &str) -> Result<()> {
-    if unpack_with(WHERE_SCRIPT, host, there, &[]).is_ok_and(|now| now == there) {
-        return Ok(());
+    // The other machine measured it; this is what it really answered.
+    if text.len() as u64 > MAX_BYTES.div_ceil(3) * 4 {
+        bail!("it answered more than the {} a move carries", super::progress::megabytes(MAX_BYTES));
     }
-    bail!("the chat's subfolder leaves its new folder: pass --cwd")
+    Ok(base64::engine::general_purpose::STANDARD.decode(text)?)
 }
 
 /// [`UNPACK_SCRIPT`] on the ssh host `host` (this machine when empty); the folder there.

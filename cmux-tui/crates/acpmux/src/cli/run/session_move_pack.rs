@@ -8,7 +8,7 @@
 //! (`UNBUNDLE_SCRIPT`), fetched into a repository made there.
 
 use anyhow::{Result, bail};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use tar::EntryType;
@@ -31,21 +31,13 @@ impl LeftOut {
         if self == &Self::default() {
             return None;
         }
-        let some = |names: &mut dyn ExactSizeIterator<Item = &String>| {
-            let more = names.len().saturating_sub(20);
-            let mut told: Vec<_> = names.take(20).map(|n| n.escape_debug().to_string()).collect();
-            if more > 0 {
-                told.push(format!("and {more} more"));
-            }
-            told.join(" ")
-        };
         let mut said = format!("this is not a complete copy of {}.", folder.display());
         if !self.repositories.is_empty() {
-            let names = some(&mut self.repositories.iter());
+            let names = some(self.repositories.iter());
             said.push_str(&format!(" Its git history and settings did not come: {names}."));
         }
         if !self.other.is_empty() {
-            let names = some(&mut self.other.iter());
+            let names = some(self.other.iter());
             said.push_str(&format!(" These are no plain files and did not come: {names}."));
         }
         said.push_str(" The original folder stays on the other machine.");
@@ -53,11 +45,27 @@ impl LeftOut {
     }
 }
 
+/// The first names, as text that no terminal reads as anything else, and how many more there are.
+pub(super) fn some<'a>(names: impl ExactSizeIterator<Item = &'a String>) -> String {
+    let more = names.len().saturating_sub(20);
+    let mut told: Vec<_> = names.take(20).map(|n| n.escape_debug().to_string()).collect();
+    if more > 0 {
+        told.push(format!("and {more} more"));
+    }
+    told.join(" ")
+}
+
 /// A name as a file system that ignores case compares it, without the characters some of them
-/// ignore in a name (git's own `.git` check does the same).
+/// ignore in a name (git's own `.git` check does the same). Through the upper case, which joins
+/// what a lower case alone keeps apart (`\u{17f}` is an `s` there, `\u{fb01}` is `fi`). The disk has the
+/// last word: `look::no_repository`.
 fn folded(name: &str) -> String {
     let ignored = |c: char| matches!(c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}');
-    name.chars().filter(|c| !ignored(*c)).flat_map(char::to_lowercase).collect()
+    name.chars()
+        .filter(|c| !ignored(*c))
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// An entry's path inside the folder, and the same [`folded`], part by part. `None`: the folder
@@ -83,14 +91,9 @@ fn inside(path: &Path) -> Result<Option<(PathBuf, Vec<String>)>> {
 struct Seen {
     links: HashSet<Vec<String>>,
     entries: HashSet<Vec<String>>,
-    /// Folder -> the parts of a repository folder it holds.
-    parts: HashMap<Vec<String>, u8>,
+    /// The folders that hold another part of a repository than its `HEAD`.
+    parts: HashSet<Vec<String>>,
 }
-
-const HEAD: u8 = 1;
-const OBJECTS: u8 = 2;
-const REFS: u8 = 4;
-const COMMON: u8 = 8;
 
 impl Seen {
     fn add(&mut self, key: &[String], link: bool) -> Result<()> {
@@ -102,29 +105,22 @@ impl Seen {
             bail!("the folder's files hold {} twice, once as a link", key.join("/"));
         }
         for (at, name) in key.iter().enumerate() {
-            let part = match name.as_str() {
-                "head" => HEAD,
-                "objects" => OBJECTS,
-                "refs" => REFS,
-                "commondir" => COMMON,
-                _ => continue,
-            };
-            *self.parts.entry(key[..at].to_vec()).or_default() |= part;
+            if matches!(name.as_str(), "config" | "objects" | "refs" | "commondir") {
+                self.parts.insert(key[..at].to_vec());
+            }
         }
         Ok(())
     }
 
     /// The folder of the repository `key` belongs to, when it is a part of one that must not
-    /// come: anything below `.git`, or the `HEAD` of a folder git takes for a repository by its
-    /// content. Without `HEAD` it is only files.
+    /// come: anything below `.git`, or a `HEAD` with any other part of a repository beside it.
+    /// Without `HEAD` it is only files.
     fn repository(&self, key: &[String]) -> Option<usize> {
         if let Some(at) = key.iter().position(|name| name == ".git") {
             return Some(at);
         }
         key.iter().enumerate().find_map(|(at, name)| {
-            let parts = self.parts.get(&key[..at]).copied().unwrap_or_default();
-            let whole = parts & COMMON != 0 || parts & (OBJECTS | REFS) == OBJECTS | REFS;
-            (name == "head" && whole).then_some(at)
+            (name == "head" && self.parts.contains(&key[..at])).then_some(at)
         })
     }
 }
@@ -185,6 +181,8 @@ pub(super) fn clean(pack: &[u8], max: u64) -> Result<(Vec<u8>, LeftOut)> {
                 out.append_data(&mut header, &path, &mut entry)?;
             }
             (EntryType::Directory, _) => {
+                // One that its owner cannot read would hide what is in it (`look`).
+                header.set_mode(entry.header().mode().unwrap_or(0) & 0o777 | 0o700);
                 header.set_size(0);
                 out.append_data(&mut header, &path, std::io::empty())?;
             }

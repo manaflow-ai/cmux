@@ -297,8 +297,10 @@ impl Hub {
             if !super::spawn::launch_requires_claude_machine_login(&meta) {
                 super::stop_condition::add_claude_args(&mut plan.args, &meta);
             }
-            // A restricted chat's folder settings and MCP servers stay off (`restricted.rs`).
-            plan.args.extend(super::restricted::claude_args(&meta));
+            // A restricted chat's folder settings and MCP servers stay off, and an untrusted
+            // folder's (`restricted.rs`).
+            let untrusted = self.folder_untrusted(&meta).await;
+            plan.args.extend(super::restricted::claude_args(&meta, untrusted));
             let (plan, mut profile) = self.remote_chain_plan(session, profile, plan).await?;
             // The continuation of a turn a move cut at a tool boundary starts this process: it
             // goes on from its own transcript, once the Stop's line is out of it

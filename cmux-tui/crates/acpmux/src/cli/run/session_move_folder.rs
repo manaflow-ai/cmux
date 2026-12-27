@@ -375,6 +375,7 @@ async fn make(
                 let (host, mut folder) = (target.ssh.clone(), folder.clone());
                 let named = args.cwd.is_some();
                 let theirs = fresh.then(|| cwd.to_path_buf());
+                let checked = source.ssh().is_some() && !named;
                 let pin = at.as_ref().map(|(r, c, _)| (r.clone(), c.clone()));
                 move || {
                     if let Some(dir) = stale {
@@ -416,6 +417,12 @@ async fn make(
                         }
                         (Folder::Plain { cwd }, None) if packed.is_some() => {
                             files::unpack_folder(&host, cwd, packed.as_deref().unwrap_or_default())
+                                .and_then(|there| {
+                                    if only_in.is_some() {
+                                        look::no_repository(&host, &there)?;
+                                    }
+                                    Ok(there)
+                                })
                         }
                         (Folder::Bundle { top, branch, subdir, .. }, Some((commit, bytes))) => {
                             let theirs = only_in.is_some();
@@ -430,6 +437,9 @@ async fn make(
                     // Its subfolder may be a link the other machine made.
                     if only_in.is_some_and(|dir| !Path::new(&there).starts_with(dir)) {
                         bail!("the chat's subfolder leaves its new folder: pass --cwd");
+                    }
+                    if checked {
+                        look::still_there(&host, &there)?;
                     }
                     Ok(there)
                 }
@@ -459,7 +469,7 @@ async fn make(
             let theirs = source.ssh().is_some();
             move || {
                 apply_carry(&host, &there, &carry)?;
-                if theirs { files::still_there(&host, &there) } else { Ok(()) }
+                if theirs { look::still_there(&host, &there) } else { Ok(()) }
             }
         })
         .await??;

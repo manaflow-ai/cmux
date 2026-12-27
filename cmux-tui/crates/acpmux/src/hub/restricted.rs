@@ -94,12 +94,27 @@ pub(crate) fn unsupported(harness: &str) -> RpcError {
     .with_data(json!({"reason": "restricted.unsupported", "harness": harness}))
 }
 
-/// The Claude Code args a restricted chat's every start gets; none for any other chat.
-pub(crate) fn claude_args(meta: &crate::store::SessionMeta) -> Vec<String> {
-    if !meta.restricted {
+/// The Claude Code args a restricted chat's every start gets, and any chat's in a folder answered
+/// Don't trust (`untrusted`): Claude Code under `-p` asks nothing before it runs what a folder
+/// ships, and the trust gate stops only the app's prompts. None for any other chat.
+pub(crate) fn claude_args(meta: &crate::store::SessionMeta, untrusted: bool) -> Vec<String> {
+    if !(meta.restricted || untrusted) {
         return Vec::new();
     }
     ["--setting-sources", "user", "--strict-mcp-config"].map(str::to_owned).into()
+}
+
+impl Hub {
+    /// Whether acpmux's own record answers Don't trust for the folder of `meta`'s chat: the
+    /// person's answer, or a move's for a folder that came from another machine
+    /// (`cli/run/session_move_look.rs`).
+    pub(super) async fn folder_untrusted(&self, meta: &crate::store::SessionMeta) -> bool {
+        let Some(paths) = self.trust_gate() else { return false };
+        let cwd = meta.cwd.to_string_lossy().into_owned();
+        tokio::task::spawn_blocking(move || crate::trust::untrusted(&paths, &cwd))
+            .await
+            .unwrap_or(false)
+    }
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

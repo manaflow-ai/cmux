@@ -68,6 +68,8 @@ mod hub;
 pub(crate) use hub::move_out;
 #[path = "session_move_link.rs"]
 mod link;
+#[path = "session_move_look.rs"]
+mod look;
 #[path = "session_move_pack.rs"]
 mod pack;
 #[path = "session_move_peer.rs"]
@@ -1068,9 +1070,10 @@ git init -q -- "$d" >/dev/null || exit 1
 git -C "$d" fetch -q --update-head-ok "$b" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' || exit 1
 if [ -z "$branch" ]; then git -C "$d" fetch -q "$b" HEAD || exit 1; fi
 # Another machine's: what its checkout would write, counted before any of it is written. A tree
-# can name itself many times over, so the count stops at the limit.
+# can name itself many times over, so the count stops at the limit. Its folders count too: a tree
+# with no file at all can still have no end.
 if [ -n "$limit" ]; then
-  git -C "$d" ls-tree -r -l "${branch:+refs/heads/}${branch:-$at}" | awk -v max="$limit" -v most="$most" '
+  git -C "$d" ls-tree -r -t -l "${branch:+refs/heads/}${branch:-$at}" | awk -v max="$limit" -v most="$most" '
     { files++; if ($4 != "-") size += $4; if (size > max || files > most) { bad = 1; exit } } END { exit bad }' \
     || { echo "its checkout is more than $((limit >> 30)) GiB or $most files" >&2; exit 6; }
 fi
@@ -1400,7 +1403,11 @@ fn prepare_folder(host: &str, folder: &Folder, at: Option<(&str, &str)>) -> Resu
 /// Makes `folder` on this machine (the target of a hub move, `hub/transfer_pull.rs`) as a move
 /// over ssh makes it there, and returns its path.
 pub(crate) fn prepare_folder_here(folder: &Folder) -> Result<String> {
-    prepare_folder("", folder, None)
+    let there = prepare_folder("", folder, None)?;
+    if matches!(folder, Folder::Worktree { .. }) {
+        look::still_there("", &there)?;
+    }
+    Ok(there)
 }
 
 /// Explain a remote folder command failure without dropping the only useful diagnostic. SSH

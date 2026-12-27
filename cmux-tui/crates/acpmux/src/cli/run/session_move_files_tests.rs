@@ -1,3 +1,4 @@
+use super::super::look::still_there;
 use super::*;
 
 fn write(p: &Path, text: &str) {

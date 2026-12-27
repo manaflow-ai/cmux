@@ -427,6 +427,12 @@ fn get_at(paths: &Paths, cwd: &str, home: Option<&Path>) -> Result<Value, Failur
     }))
 }
 
+/// Whether acpmux's record answers Don't trust for `cwd` (its own decision, its worktree's or
+/// its repository's). A record that cannot be read is no answer.
+pub fn untrusted(paths: &Paths, cwd: &str) -> bool {
+    get(paths, cwd).is_ok_and(|trust| trust["decided"] == true && trust["level"] == "untrusted")
+}
+
 /// The person's own decision for `cwd` in acpmux's record, or None: never an
 /// agent's level, and never the agent-home rule.
 pub fn person_decision(paths: &Paths, cwd: &str) -> Result<Option<Level>, Failure> {
