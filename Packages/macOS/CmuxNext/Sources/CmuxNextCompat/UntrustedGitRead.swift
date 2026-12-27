@@ -1,0 +1,76 @@
+public import Foundation
+
+/// How the app runs a `git` that only reads, in a folder whose repository the person never vouched for
+/// (a clone, an unpacked archive, a synced folder). Such a repository's own `.git/config`, hooks and
+/// attributes name programs, and `status` or `diff` would start them with nobody asking. This is the
+/// app's copy of cmux-git's `confine_read` (`cmux-tui/crates/cmux-git/src/run.rs`): no fsmonitor, no
+/// hook, no signature check, no external diff or textconv, no filter driver, no run inside a submodule
+/// and no fetch.
+///
+/// Every filter driver is blanked, the person's own ones too: git-lfs reads
+/// `lfs.extension.<name>.clean` from the repository's settings and would run it. So a file in Git LFS
+/// whose times changed and whose content did not can show as modified.
+///
+/// Not for what the person asks git to do (stage, commit, push): their hooks and filters belong there.
+public nonisolated struct UntrustedGitRead: Sendable {
+    /// Before the subcommand. `-c` settings win over every settings file and over ``environment(_:blanking:)``.
+    private static let settings = [
+        "--no-optional-locks", "--no-pager",
+        "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
+        "-c", "diff.submodule=short", "-c", "core.attributesFile=/dev/null", "-c", "diff.orderFile=/dev/null",
+    ]
+
+    /// The arguments that list the settings naming filter drivers, for ``environment(_:blanking:)``.
+    /// git exits 1 when there are none.
+    public static func filterListing(in folder: String) -> [String] {
+        ["-C", folder] + settings
+            + ["config", "--null", "--name-only", "--get-regexp", #"^filter\..*\.(clean|smudge|process|required)$"#]
+    }
+
+    /// Whether `command` reads the folder's files, so its run needs the filter drivers blanked.
+    public static func readsFiles(_ command: [String]) -> Bool {
+        command.first == "status" || command.first == "diff"
+    }
+
+    /// The arguments for `command` (a subcommand and its own arguments) in `folder`. A submodule
+    /// counts as changed only when its commit did: git looks at its files with a `git status`
+    /// inside it, under that repository's own settings.
+    public static func arguments(_ command: [String], in folder: String) -> [String] {
+        var confined = command
+        switch command.first {
+        case "status": confined.insert("--ignore-submodules=dirty", at: 1)
+        case "diff": confined.insert(contentsOf: ["--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"], at: 1)
+        default: break
+        }
+        return ["-C", folder] + settings + confined
+    }
+
+    /// `base` for a confined run, with each filter driver that `listing` (the output of
+    /// ``filterListing(in:)``) names blanked. nil when a name is not UTF-8: it cannot be
+    /// blanked, so the read must not run.
+    public static func environment(_ base: [String: String], blanking listing: String = "") -> [String: String]? {
+        guard !listing.unicodeScalars.contains("\u{FFFD}") else { return nil }
+        // Bytes, not `String` equality: git tells `é` in one scalar from `é` in two, and Swift does not.
+        let drivers = Set(listing.utf8.split(separator: 0).compactMap { key -> [UInt8]? in
+            guard key.starts(with: Array("filter.".utf8)), let dot = key.lastIndex(of: UInt8(ascii: ".")) else { return nil }
+            return Array(key[..<dot].dropFirst("filter.".utf8.count))
+        })
+        // An inherited GIT_DIR, GIT_EXTERNAL_DIFF or GIT_CONFIG_* would undo the settings here.
+        var environment = base.filter { !$0.key.hasPrefix("GIT_") }
+        environment["GIT_OPTIONAL_LOCKS"] = "0"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["GIT_NO_LAZY_FETCH"] = "1"
+        environment["GIT_ALLOW_PROTOCOL"] = ""
+        environment["LC_ALL"] = "C"
+        // Pairs and not `-c`, which ends the key at the first `=`: a driver may be named `a=b`.
+        let blanks = drivers.map { String(decoding: $0, as: UTF8.self) }.flatMap { driver in
+            [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")].map { ("filter.\(driver).\($0.0)", $0.1) }
+        }
+        environment["GIT_CONFIG_COUNT"] = String(blanks.count)
+        for (index, blank) in blanks.enumerated() {
+            environment["GIT_CONFIG_KEY_\(index)"] = blank.0
+            environment["GIT_CONFIG_VALUE_\(index)"] = blank.1
+        }
+        return environment
+    }
+}

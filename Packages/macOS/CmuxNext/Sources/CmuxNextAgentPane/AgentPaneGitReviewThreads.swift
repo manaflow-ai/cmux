@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// One review thread of the branch's pull request (cx-ncc.77.2, Codex desktop's inline PR
@@ -104,8 +105,14 @@ extension AgentPaneGitPullRequest {
     /// The files whose working copy differs from `commit` (repository-relative), nil when it can't tell.
     private static func changedSince(_ commit: String?, in folder: String) async -> Set<String>? {
         guard let commit, commit.count == 40 || commit.count == 64, commit.allSatisfy(\.isHexDigit) else { return nil }
-        let diff = await AgentPaneGitProcess.output(["-C", folder, "diff", "--no-relative", "--name-only", "--no-renames", commit, "--"],
-                                                    timeout: localTimeout)
+        // The page asks by itself, so the repository runs no program of its own here (`UntrustedGitRead`).
+        // `config` exits 1 when the settings name no filter.
+        let plain = AgentPaneGitProcess.environment()
+        let filters = await AgentPaneGitProcess.output(UntrustedGitRead.filterListing(in: folder), timeout: localTimeout)
+        guard filters.status == 0 || filters.status == 1,
+              let blanked = UntrustedGitRead.environment(plain, blanking: filters.text) else { return nil }
+        let command = ["diff", "--no-relative", "--name-only", "--no-renames", commit, "--"]
+        let diff = await AgentPaneGitProcess.output(UntrustedGitRead.arguments(command, in: folder), environment: blanked, timeout: localTimeout)
         guard diff.status == 0 else { return nil }
         return Set(diff.text.split(separator: "\n").map(String.init))
     }
