@@ -316,6 +316,66 @@ import UIKit
         #expect(list.engine.pressedID == "group.g")
     }
 
+    /// A held row a live update removes takes its lifted preview and its menu with it: the interaction ends as the row
+    /// goes, its press goes, and the release opens nothing. The menu interaction kept the removed row's card until the
+    /// finger let go (about 1.2 s after the ask in the hold probe at fd79f5a4), where the UIKit list's card went after
+    /// 0.55 s and left its slot empty for 0.5 s. A row that stays, or a touch that has ended, is left alone.
+    @Test func aHeldRowRemovedByALiveUpdateEndsItsMenuAsItGoes() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("o")
+        let other = WorkspacesListModel.rowID("n")
+        var ended: [String] = []
+        list.menuOfGoneRowEnded = { ended.append($0) }
+        var selected: [String] = []
+        list.onSelect = { selected.append($0) }
+        let interaction = UIContextMenuInteraction(delegate: list)
+        func without(_ removed: String) -> WorkspacesListModel {
+            var model = grouped()
+            model.sections = model.sections.map { ListSectionIDs(id: $0.id, items: $0.items.filter { $0 != removed }) }
+            model.items[removed] = nil
+            model.version = 2
+            return model
+        }
+
+        // Another row goes: the held one stays held.
+        list.touchBegan()
+        _ = try #require(try hold(list, interaction, on: id))
+        controller.update(model: without(other), actions: actions, animated: true, membershipKey: 0)
+        #expect(ended.isEmpty)
+        #expect(list.engine.pressedID == id)
+
+        // The held row goes mid-hold: the interaction ends, the press goes, the release opens nothing.
+        controller.update(model: without(id), actions: actions, animated: true, membershipKey: 0)
+        #expect(ended == [id])
+        #expect(list.engine.pressedID == nil)
+        let next = try #require(list.engine.lastFrame.rows.first { $0.index != nil && $0.id != "group.g" })
+        list.tapEnded(at: CGPoint(x: next.frame.midX, y: next.frame.midY))
+        #expect(selected.isEmpty, "the release of a hold whose row went opens no other row")
+
+        // The next touch is a tap again; a touch that ended leaves no held row behind.
+        controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        list.touchBegan()
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+        list.tapEnded(at: CGPoint(x: row.frame.midX, y: row.frame.midY))
+        #expect(selected == [id])
+        controller.update(model: without(id), actions: actions, animated: true, membershipKey: 0)
+        #expect(ended == [id], "no hold, nothing to end")
+
+        // Its menu showing: the menu is dismissed as the row goes.
+        controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
+        list.touchBegan()
+        let configuration = try #require(try hold(list, interaction, on: id))
+        list.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: nil)
+        let recognizers = NSObject()
+        defer { withExtendedLifetime(recognizers) {} }
+        list.menuRecognizer(ObjectIdentifier(recognizers), changedTo: .began)
+        list.menuRecognizer(ObjectIdentifier(recognizers), changedTo: .ended)
+        controller.update(model: without(id), actions: actions, animated: true, membershipKey: 0)
+        #expect(ended == [id, id], "the shown menu of a row that went is dismissed")
+    }
+
     @Test func aFingerLetGoBeforeTheLiftLetsThePressGo() throws {
         let (window, controller, actions) = mounted()
         defer { window.isHidden = true; withExtendedLifetime(controller) {} }

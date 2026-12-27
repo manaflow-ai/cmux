@@ -28,6 +28,7 @@ extension MetalListView {
     public func touchBegan() {
         menuOpenedInTouch = false
         menuRecognizersBegan = []
+        menuAskedRow = nil
     }
 
     /// The recognizers `addInteraction` gave the scroll view for the menu, watched for the moment the menu takes the
@@ -43,11 +44,13 @@ extension MetalListView {
 
     /// A menu recognizer's new state: one that recognizes without having begun (a discrete one) is the menu taking the
     /// touch. A continuous one (the one that watches the touch's length, begun as the menu is asked for) ends with the
-    /// touch, and takes nothing.
+    /// touch, and takes nothing; the hold's asked-for row is let go then (`+HeldRowGone`: a menu shown after the
+    /// release is followed by `menusShown`).
     public func menuRecognizer(_ id: ObjectIdentifier, changedTo state: UIGestureRecognizer.State) {
         switch state {
         case .began, .changed: menuRecognizersBegan.insert(id)
         case .ended where !menuRecognizersBegan.contains(id): menuOpenedInTouch = true
+        case .ended, .cancelled: menuAskedRow = nil
         default: break
         }
     }

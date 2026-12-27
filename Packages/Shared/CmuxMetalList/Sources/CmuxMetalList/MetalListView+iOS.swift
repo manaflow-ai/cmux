@@ -90,7 +90,11 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     /// A `drawWithCommit` asked for before the list had a window or a size: the next layout draws it, in the commit
     /// that first shows the list.
     public private(set) var drawsWithLayout = false
-    private lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
+    lazy var menuInteraction = UIContextMenuInteraction(delegate: self)
+    /// The row whose menu the interaction asked for in this touch, until the touch or its menu ends (`+HeldRowGone`).
+    var menuAskedRow: String?
+    /// A held row left the list and its menu or lifted preview was ended (`+HeldRowGone`; tests and probes).
+    public var menuOfGoneRowEnded: ((_ rowID: String) -> Void)?
     /// The row a system drag is lifting, and where the press was (`+SystemDrag`).
     var systemDragStart: (rowID: String, point: CGPoint)?
     /// Menu previews the system shows now, per row, and the preview views made (`+MenuPreview`).
@@ -171,6 +175,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         engine.apply(snapshot, animated: animated)
         syncScrollView()
         startLink()
+        endMenuOfGoneRow()
     }
 
     /// The rows that came, went or changed (`ListLayoutEngine.apply(_ edit:animated:options:)`), shown as a snapshot
@@ -181,6 +186,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         guard engine.apply(edit, animated: animated) else { return false }
         syncScrollView()
         startLink()
+        endMenuOfGoneRow()
         return true
     }
 
@@ -482,6 +488,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         // touch, where the UIKit row's showed at 160 to 183 ms (the parity runs at 87b4d8a9 and db0d55c8).
         onMenuHold?(id)
         guard contextMenu != nil, menuOffered?(id) ?? true else { return nil }
+        menuAskedRow = id
         if onMenuHold != nil {
             drawHoldPress()
             startHoldImages(id)

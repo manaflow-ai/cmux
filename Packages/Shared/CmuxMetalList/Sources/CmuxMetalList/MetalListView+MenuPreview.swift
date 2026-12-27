@@ -114,6 +114,7 @@ extension MetalListView {
     public func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                        willEndFor configuration: UIContextMenuConfiguration,
                                        animator: (any UIContextMenuInteractionAnimating)?) {
+        if Self.rowID(configuration.identifier) == menuAskedRow { menuAskedRow = nil }
         guard let id = Self.rowID(configuration.identifier), menusShown.contains(id) else { return }
         let done = { [weak self] in
             guard let self, self.menusShown.remove(id) != nil else { return }
