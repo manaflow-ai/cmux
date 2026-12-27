@@ -82,6 +82,7 @@ const FILTER_ROWS = 9;
 const EFFORT_SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
 const rowValue = (model: Pick<QuickModel, "family" | "id">) => `${model.family}\u0000${model.id}`;
+const creditsValue = (value: string) => `${value}\u0000credits`;
 
 /// What the composer passes the picker for its compact menu; the picker adds the models.
 export type QuickMenuExtras = Pick<
@@ -416,6 +417,12 @@ export function QuickModelMenu({
     else if (!families) menu.onModel(row.id);
     else families.onPick(row, useCredits);
   };
+  const pickValue = (choices: readonly QuickModel[], value: string) => {
+    const ordinary = choices.find((row) => valueOf(row) === value);
+    if (ordinary) return pickRow(ordinary);
+    const paid = choices.find((row) => (row.prepaidZdr || row.creditsRequired) && creditsValue(valueOf(row)) === value);
+    if (paid) pickRow(paid, true);
+  };
   const effortChoices = (model: QuickModel) => {
     const running = (!families || model.family === families.current) && model.id === current;
     // Inline effort is opt-in. Other compact-menu callers may pass a combined callback for the full picker and keep the standalone Effort submenu.
@@ -560,17 +567,15 @@ export function QuickModelMenu({
     return (
       <Fragment key={valueOf(model)}>
         {row}
-        <MenuItem
+        <MenuRadioItem
+          value={creditsValue(valueOf(model))}
+          closeOnClick
           className="acpmux-quick-item acpmux-quick-credits"
           disabled={model.disabled}
-          aria-pressed={
-            menu.draftMode === "zdr" && menu.draftModel === model.id && (!families || menu.draftFamily === model.family)
-          }
-          onSelect={() => pickRow(model, true)}
         >
           {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")}
           <span className="sr-only">{model.name}</span>
-        </MenuItem>
+        </MenuRadioItem>
       </Fragment>
     );
   };
@@ -816,7 +821,7 @@ export function QuickModelMenu({
       ? rowValue({ family: families.held.family, id: families.held.id ?? "" })
       : rowValue({ family: families.current ?? "", id: current ?? "" })
     : (current ?? "");
-  const currentValue = draftPaidCurrent ? "" : selectedValue;
+  const currentValue = draftPaidCurrent && !families?.held ? creditsValue(selectedValue) : selectedValue;
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>
@@ -868,12 +873,12 @@ export function QuickModelMenu({
       )}
       <MenuRadioGroup
         value={currentValue}
-        onValueChange={(value) => {
-          const row = rows
-            .flatMap((choice) => [choice, ...(choice.offers ?? [])])
-            .find((choice) => valueOf(choice) === value);
-          if (row) pickRow(row);
-        }}
+        onValueChange={(value) =>
+          pickValue(
+            rows.flatMap((choice) => [choice, ...(choice.offers ?? [])]),
+            value,
+          )
+        }
       >
         {(groups ?? [{ id: "", name: "", rows }]).map((group, groupIndex) => {
           const before = groups ? groups.slice(0, groupIndex).reduce((sum, prior) => sum + prior.rows.length, 0) : 0;
@@ -1020,13 +1025,7 @@ export function QuickModelMenu({
               aria-label={t("picker.moreModels")}
               data-single={shown.more.length === 1 ? "" : undefined}
             >
-              <MenuRadioGroup
-                value={currentValue}
-                onValueChange={(value) => {
-                  const row = shown.more.find((choice) => rowValue(choice) === value);
-                  if (row) pickRow(row);
-                }}
-              >
+              <MenuRadioGroup value={currentValue} onValueChange={(value) => pickValue(shown.more, value)}>
                 {shown.more.map((choice) =>
                   withEffort(
                     choice,
@@ -1121,13 +1120,7 @@ export function QuickModelMenu({
         >
           {shown && shown.more.length > 0 && (
             <>
-              <MenuRadioGroup
-                value={currentValue}
-                onValueChange={(value) => {
-                  const row = shown.more.find((choice) => rowValue(choice) === value);
-                  if (row) pickRow(row);
-                }}
-              >
+              <MenuRadioGroup value={currentValue} onValueChange={(value) => pickValue(shown.more, value)}>
                 {shown.more.map((choice) =>
                   withEffort(
                     choice,

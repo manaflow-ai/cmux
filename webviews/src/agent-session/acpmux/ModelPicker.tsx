@@ -581,7 +581,7 @@ const ModelRow = memo(function ModelRow({
         <Button
           bare
           type="button"
-          className={`h-6 max-w-[50%] flex-none truncate rounded-control border-0 bg-transparent px-1.5 text-detail text-muted hover:bg-hover hover:text-fg ${paidAction.selected ? "text-fg font-medium" : ""} ${checked ? "mr-14" : "mr-8"}`}
+          className="mr-14 h-6 max-w-[50%] flex-none truncate rounded-control border-0 bg-transparent px-1.5 text-detail text-muted hover:bg-hover hover:text-fg aria-pressed:bg-hover"
           disabled={disabled}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") event.stopPropagation();
@@ -744,6 +744,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const { catalog: _given, ...rest } = given;
   const props: ModelPickerProps = { ...useStableProps(rest), catalog: sameCatalog as ModelPickerProps["catalog"] };
   const draftMode = useCloudInferenceDraft(props.inferenceTarget);
+  // A started Cloud chat prefixes the displayed row with the agent. The draft store keys by the catalog ID.
+  const draftRowId = props.model ?? props.predictedModel;
   const {
     catalog,
     cmuxAccess,
@@ -2478,7 +2480,7 @@ export function ModelPicker(given: ModelPickerProps) {
               menu={{
                 ...quick,
                 ...(props.inferenceTarget
-                  ? { draftModel: props.inferenceTarget.model, draftMode, draftFamily: props.inferenceEntry }
+                  ? { draftModel: draftRowId, draftMode, draftFamily: props.inferenceEntry }
                   : {}),
                 // The running session's Fast and levels are the harness being left's, not the switch's.
                 ...(currentCloudUnavailable || switchingTo ? { fast: undefined } : {}),
@@ -3077,8 +3079,9 @@ export function ModelPicker(given: ModelPickerProps) {
                       const ran = model.id === props.model && !!owner?.ids.includes(harness ?? "");
                       // The checked row is what the next message runs: a held pick, else the chat's model.
                       const paidDraft =
+                        !held &&
                         draftMode === "zdr" &&
-                        model.id === props.inferenceTarget?.model &&
+                        model.id === draftRowId &&
                         owner?.id === props.inferenceEntry &&
                         !!(model.prepaidZdr || model.creditsRequired);
                       const checked = paidDraft
@@ -3119,7 +3122,7 @@ export function ModelPicker(given: ModelPickerProps) {
                             ? {
                                 paidAction: {
                                   label: `${t("cloudLimit.useCredits")} · ${t("cloudIncluded.settings.billingTagZdr")}`,
-                                  selected: draftMode === "zdr" && model.id === props.inferenceTarget?.model,
+                                  selected: paidDraft,
                                   run: () => selectModel(model, true),
                                 },
                               }
