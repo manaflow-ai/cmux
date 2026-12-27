@@ -705,10 +705,14 @@ fn pack_sweep_throttle_respects_interval_and_clears_on_forget() {
     let _session = chat(&hub, id);
     let interval = Duration::from_secs(900);
 
-    assert!(hub.pack_sweep_due(id, interval), "first sweep is always due");
-    hub.note_pack_swept(id);
-    assert!(!hub.pack_sweep_due(id, interval), "second sweep within interval is skipped");
-    assert!(hub.pack_sweep_due(id, Duration::ZERO), "zero interval (test mode) always sweeps");
+    let store = hub.pack_store(id).unwrap();
+    assert!(pack_sweep_due(store.root(), interval), "first sweep is always due");
+    note_pack_swept(store.root());
+    assert!(!pack_sweep_due(store.root(), interval), "second sweep within interval is skipped");
+    assert!(
+        pack_sweep_due(store.root(), Duration::ZERO),
+        "zero interval (test mode) always sweeps"
+    );
     hub.forget_pack_trust(id);
-    assert!(hub.pack_sweep_due(id, interval), "forget_pack_trust clears sweep throttle");
+    assert!(pack_sweep_due(store.root(), interval), "forget_pack_trust clears sweep throttle");
 }

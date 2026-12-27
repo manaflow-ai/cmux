@@ -137,11 +137,12 @@ impl Hub {
     /// Forgets the trust in chat `id`'s sealed segments, this daemon's and the kept one.
     pub(in crate::hub) fn forget_pack_trust(&self, id: &str) {
         self.pack_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
-        self.pack_swept.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         // The path only (`session_path`): `session_dir` of a fork writes its whole history into
         // it first, and a pack file is no record of the chat's.
         if let Some(chat) = self.store.session_path(id) {
-            let _ = crate::home_fs::remove_file(chat.join(PACK_DIR).join(TRUST_FILE));
+            let pack_dir = chat.join(PACK_DIR);
+            super::pack_as_it_grows::forget_pack_swept(&pack_dir);
+            let _ = crate::home_fs::remove_file(pack_dir.join(TRUST_FILE));
         }
     }
 

@@ -242,7 +242,6 @@ impl Hub {
             pack_grown: Default::default(),
             pack_grown_wake: Arc::new(Notify::new()),
             pack_checked: Default::default(),
-            pack_swept: Default::default(),
             #[cfg(test)]
             cold_segments_level: Default::default(),
             adoption_ready: tokio::sync::watch::channel(true).0,
@@ -299,7 +298,6 @@ impl Hub {
             recap_wake: Arc::new(Notify::new()),
             delta_hashes: migration_fence::DeltaHashCache::default(),
             surge_triage_due: StdMutex::new(HashMap::new()),
-            surge_triage_backoff: StdMutex::new(HashMap::new()),
             surge_triager: StdMutex::new(None),
             surge_inbox: StdMutex::new(None),
             fleet_hold: StdMutex::new(session_hold::FleetHoldCache::default()),

@@ -214,13 +214,13 @@ impl Hub {
         // The tails earlier seals encoded and this manifest no longer names (module docs).
         // Throttled to `sweep_interval()` so every 4 MiB seal does not walk all 256 chunk shard
         // dirs when `sweep_grace()` is 1 hour; also reuses `&sealed.manifest` in memory.
-        if self.pack_sweep_due(id, sweep_interval()) {
+        if pack_sweep_due(store.root(), sweep_interval()) {
             match store.sweep_unnamed_with_manifest(
                 std::time::SystemTime::now() - sweep_grace(),
                 &sealed.manifest,
             ) {
                 Ok(swept) => {
-                    self.note_pack_swept(id);
+                    note_pack_swept(store.root());
                     if swept.chunks > 0 {
                         tracing::debug!(
                             session = %id,
@@ -234,21 +234,6 @@ impl Hub {
             }
         }
         Ok(Some(sealed))
-    }
-
-    pub(in crate::hub) fn pack_sweep_due(&self, id: &str, interval: std::time::Duration) -> bool {
-        if interval.is_zero() {
-            return true;
-        }
-        let swept = self.pack_swept.lock().unwrap_or_else(|e| e.into_inner());
-        swept.get(id).is_none_or(|at| at.elapsed() >= interval)
-    }
-
-    fn note_pack_swept(&self, id: &str) {
-        self.pack_swept
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_owned(), std::time::Instant::now());
     }
 
     /// The pack in `store` extended from its last sealed segment with the records after it
@@ -304,4 +289,28 @@ pub(super) fn test_sizes() -> bool {
 #[cfg(not(test))]
 pub(super) fn test_sizes() -> bool {
     false
+}
+
+/// When each chat's pack store root was last swept for unnamed tail chunks.
+static PACK_SWEPT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+pub(super) fn pack_sweep_due(root: &Path, interval: std::time::Duration) -> bool {
+    if interval.is_zero() {
+        return true;
+    }
+    let swept = PACK_SWEPT.lock().unwrap_or_else(|e| e.into_inner());
+    swept.get(root).is_none_or(|at| at.elapsed() >= interval)
+}
+
+pub(super) fn note_pack_swept(root: &Path) {
+    PACK_SWEPT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_path_buf(), std::time::Instant::now());
+}
+
+pub(super) fn forget_pack_swept(root: &Path) {
+    PACK_SWEPT.lock().unwrap_or_else(|e| e.into_inner()).remove(root);
 }

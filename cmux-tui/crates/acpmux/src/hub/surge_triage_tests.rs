@@ -991,7 +991,7 @@ async fn backoff_persists_across_new_arrivals_and_resets_on_recovery() {
 
     // After exhausting RETRIES + 1 passes during an outage, consecutive failures are retained
     // in `surge_triage_backoff` so a new arrival does not reset backoff back to 0.
-    let after_outage = hub.surge_triage_backoff.lock().unwrap().get(&s.id).copied();
+    let after_outage = backoff_get(&hub, &s.id);
     assert_eq!(
         after_outage.map(|(n, _)| n),
         Some(RETRIES + 1),
@@ -1005,7 +1005,7 @@ async fn backoff_persists_across_new_arrivals_and_resets_on_recovery() {
     hub.schedule_surge_triage(&s);
     wait_idle(&hub, &s).await;
     assert!(
-        !hub.surge_triage_backoff.lock().unwrap().contains_key(&s.id),
+        backoff_get(&hub, &s.id).is_none(),
         "backoff state must clear once the model answers again"
     );
 }
