@@ -70,6 +70,11 @@ out="$(run_ublock)"
 [[ "$out" == *"bundled uBlock Origin from"* ]] || fail "ublock output tampering did not invalidate cache" "$out"
 grep -q "^cmux changes (2026-11-12):" "$ub_dest/SOURCE.txt" || fail "ublock SOURCE.txt was not restored"
 
+# Stray .wat or unreferenced flag dropped into dest invalidates output_sig and gets pruned again.
+printf '(module)\n' > "$ub_dest/stray.wat"
+out="$(run_ublock)"
+[[ "$out" == *"bundled uBlock Origin from"* && ! -e "$ub_dest/stray.wat" ]] || fail "ublock stray .wat did not invalidate cache" "$out"
+
 # Skip removes both $ub_dest and $ub_key; next run re-bundles cleanly.
 out="$(run_ublock env CMUX_NEXT_SKIP_UBLOCK=1)"
 [[ "$out" == *"skipped"* && ! -e "$ub_dest" && ! -e "$ub_key" ]] || fail "ublock skip did not clear dest and key" "$out"
