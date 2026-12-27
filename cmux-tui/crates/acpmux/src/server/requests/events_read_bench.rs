@@ -253,7 +253,7 @@ fn events_tail_and_cache_bench() {
         seq
     };
     let mut records = Vec::new();
-    // Mirror live cosmic-gray segment proportions (~7 MB):
+    // Mirror live production segment proportions (~7 MB):
     // ~750 ignored AGY child tools (~4.6 MB), ~260 in session/request_permission (~0.9 MB),
     // ~260 mux permission_auto (~0.9 MB), ~200 parent transcript events (~0.5 MB).
     for turn in 0..20usize {

@@ -238,7 +238,7 @@ fn find_depth1_str_field<'a>(mut rest: &'a [u8], target_key: &[u8]) -> Option<&'
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::is_ignored_child_tool_line;
     use crate::store::EventRecord;
