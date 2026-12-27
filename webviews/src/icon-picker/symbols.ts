@@ -93,7 +93,8 @@ export class SymbolRecord implements SymbolItem {
 /** The searchable items, one per name; `keywords` (aligned with `names`) join the search text. */
 export function symbolItems(names: readonly string[], keywords: readonly string[] = []): SymbolItem[] {
   const count = names.length;
-  const out = new Array<SymbolItem>(count);
+  const out: SymbolItem[] = [];
+  out.length = count;
   const hasKeywords = keywords.length > 0;
   for (let index = 0; index < count; index += 1) {
     out[index] = new SymbolRecord(index, names[index]!, hasKeywords ? (keywords[index] ?? "") : "");

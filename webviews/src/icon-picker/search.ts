@@ -387,7 +387,8 @@ function buildSearchIndex(items: readonly Searchable[]): SearchIndex {
     if (!(SYMBOL_RAW_KEYWORDS in item)) isAllSymbols = false;
   }
 
-  const foldedSymbolKeywords = isAllSymbols ? new Array<string>(n) : null;
+  const foldedSymbolKeywords: string[] | null = isAllSymbols ? [] : null;
+  if (foldedSymbolKeywords) foldedSymbolKeywords.length = n;
 
   for (let i = 0; i < n; i += 1) {
     const item = items[i]!;
@@ -619,7 +620,8 @@ function orderLinear<T extends Searchable>(
   limit: number,
 ): T[] {
   const outLen = Math.min(count, limit);
-  const out = new Array<T>(outLen);
+  const out: T[] = [];
+  out.length = outLen;
   if (count === 0) return out;
   if (count === 1 || (minPri === maxPri && minLen === maxLen)) {
     for (let i = 0; i < outLen; i += 1) out[i] = items[matchIdxBuf[i]!]!;
@@ -698,8 +700,10 @@ export function search<T extends Searchable>(
   if (tokens.length === 0) return items.slice(0, limit);
 
   const tokenCount = tokens.length;
-  const allowSub = new Array<boolean>(tokenCount);
-  const tokenLens = new Array<number>(tokenCount);
+  const allowSub: boolean[] = [];
+  allowSub.length = tokenCount;
+  const tokenLens: number[] = [];
+  tokenLens.length = tokenCount;
   for (let t = 0; t < tokenCount; t += 1) {
     const tok = tokens[t]!;
     allowSub[t] = allowSubstringMatch(tok);
@@ -724,7 +728,8 @@ export function search<T extends Searchable>(
     }
     if (scored.length > 1) scored.sort((a, b) => b.score - a.score || a.item.index - b.item.index);
     const outLen = Math.min(scored.length, limit);
-    const out = new Array<T>(outLen);
+    const out: T[] = [];
+    out.length = outLen;
     for (let i = 0; i < outLen; i += 1) out[i] = scored[i]!.item;
     return out;
   }
@@ -863,7 +868,8 @@ export function search<T extends Searchable>(
   }
 
   // Fallback comparator sort for non-ordered custom item indices or fractional boosts.
-  const scored = new Array<{ item: T; score: number }>(matchCount);
+  const scored: { item: T; score: number }[] = [];
+  scored.length = matchCount;
   for (let m = 0; m < matchCount; m += 1) {
     const item = items[matchIdxBuf[m]!]!;
     const b = hasBoost ? (boost.get(item.index) ?? 0) : 0;
@@ -878,7 +884,8 @@ export function search<T extends Searchable>(
   }
   if (scored.length > 1) scored.sort((a, b) => b.score - a.score || a.item.index - b.item.index);
   const outLen = Math.min(scored.length, limit);
-  const out = new Array<T>(outLen);
+  const out: T[] = [];
+  out.length = outLen;
   for (let i = 0; i < outLen; i += 1) out[i] = scored[i]!.item;
   return out;
 }

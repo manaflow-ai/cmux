@@ -22,6 +22,8 @@ public struct CloudMachineIO: Sendable {
     let daemonLink: CloudAPIDaemonLink?
     /// The refused calls this machine IO answered, logged once a minute per call and kind (``CloudCallRefusals``).
     let refusals = CloudCallRefusals()
+    /// Singleflight coalescer for concurrent identical `v1/read` calls sent through ``InstallHTTPTransport``.
+    let readCoalescer = InstallReadCoalescer()
 
     public init(binary: URL, cacheDirectory: URL, work: BackgroundWork, daemonLink: CloudAPIDaemonLink? = nil) {
         self.binary = binary

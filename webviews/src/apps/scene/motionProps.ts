@@ -11,6 +11,7 @@ import {
 } from "../../files-panel-motion";
 import { MOTION_EASE_OUT } from "../../motion/scale.generated";
 import { motionMode, springEasing, type MotionMode } from "../../ui/motion/motionMode";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { sceneNumber, sceneRecord } from "./sceneStyle";
 
 /** A resolved motion: a spring sampled into a `linear()` easing, or a timed curve. Milliseconds. */
@@ -91,7 +92,7 @@ export function sceneMotionEnv(
   const root = doc?.documentElement;
   const view = doc?.defaultView;
   if (root && view) {
-    const token = view.getComputedStyle(root).getPropertyValue("--agent-motion-in").trim();
+    const token = motionToken(root, "--agent-motion-in", doc);
     const value = Number.parseFloat(token);
     if (token && Number.isFinite(value) && value > 0) {
       const ms = token.endsWith("ms") ? value : value * 1000;

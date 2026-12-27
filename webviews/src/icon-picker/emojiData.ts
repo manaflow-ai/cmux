@@ -277,7 +277,8 @@ export function decodeEmojiTable(raw: RawEmojiTable): EmojiTable {
   const groups = raw.groups as EmojiGroupID[];
   const rows = raw.rows;
   const count = rows.length;
-  const records = new Array<EmojiRecord>(count);
+  const records: EmojiRecord[] = [];
+  records.length = count;
   for (let index = 0; index < count; index += 1) {
     const [emoji, group, version, nameEn, keywordsEn, nameJa, keywordsJa, codes, tones] = rows[index]!;
     records[index] = new EmojiRecord(
