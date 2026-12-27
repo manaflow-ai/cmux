@@ -146,3 +146,136 @@ fn move_targets_cloud_source_explains_why_added_machines_require_a_local_move_fi
     assert_eq!(target(&reply, "target")["status"], target(&legacy, "target")["status"]);
     assert_eq!(target(&reply, "target")["room"], target(&legacy, "target")["room"]);
 }
+
+#[test]
+fn move_targets_surfaces_paused_cloud_v3_peers_without_auto_picking_them() {
+    let paused_link = json!({
+        "name": "cloud-dev",
+        "url": "ssh://cloud-dev",
+        "connected": false,
+        "state": "offline",
+        "link": "paused",
+        "leased": true,
+        "cloudRegistryId": "vm_dev123",
+    });
+    let paused_state = json!({
+        "name": "cloud-stage",
+        "url": "ws://127.0.0.1:41001",
+        "connected": false,
+        "state": "paused",
+        "leased": true,
+    });
+    let offline_non_cloud = json!({
+        "name": "offline-mac",
+        "url": "ssh://offline-mac",
+        "connected": false,
+        "state": "offline",
+        "link": "offline",
+    });
+    let auth_failed_cloud = json!({
+        "name": "cloud-auth-bad",
+        "url": "ssh://cloud-auth-bad",
+        "connected": false,
+        "state": "offline",
+        "link": "authFailed",
+        "leased": true,
+    });
+    let non_cloud_state_paused = json!({
+        "name": "plain-paused",
+        "url": "ssh://plain-paused",
+        "connected": false,
+        "state": "paused",
+    });
+    let outdated_paused = json!({
+        "name": "cloud-old",
+        "connected": false,
+        "state": "offline",
+        "link": "paused",
+        "outdated": true,
+    });
+    let hub_paused = json!({
+        "name": "cloud-hub",
+        "connected": false,
+        "state": "offline",
+        "link": "paused",
+        "via": "hub",
+    });
+
+    let rows = [
+        peer("connected-box", 4),
+        paused_link.clone(),
+        paused_state.clone(),
+        offline_non_cloud,
+        auth_failed_cloud,
+        non_cloud_state_paused,
+        outdated_paused,
+        hub_paused,
+    ];
+    let reply = targets(&rows, None, None, None);
+    let ids: Vec<&str> =
+        reply["targets"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["auto", "cloud-dev", "cloud-stage", "connected-box"]);
+    assert_eq!(
+        reply["pick"], "connected-box",
+        "Auto picks connected machine, never paused Cloud VM"
+    );
+
+    let dev = target(&reply, "cloud-dev");
+    assert_eq!(dev["kind"], "cloud");
+    assert_eq!(dev["status"], PAUSED_CLOUD_STATUS);
+    assert_eq!(dev["paused"], true);
+    assert_eq!(dev["cloudRegistryId"], "vm_dev123");
+    assert!(dev["room"].is_null());
+    assert!(dev["reason"].is_null());
+
+    let stage = target(&reply, "cloud-stage");
+    assert_eq!(stage["kind"], "cloud");
+    assert_eq!(stage["status"], PAUSED_CLOUD_STATUS);
+    assert_eq!(stage["paused"], true);
+    assert!(stage.get("cloudRegistryId").is_none());
+    assert!(stage["reason"].is_null());
+
+    // Connected rows keep their exact shape without a spurious `paused` flag.
+    assert!(target(&reply, "connected-box").get("paused").is_none());
+
+    // When only paused Cloud V3 targets exist, Auto still stays null (strictly user-initiated wake).
+    let paused_only = targets(&[paused_link.clone()], None, None, None);
+    assert!(paused_only["pick"].is_null());
+    assert_eq!(
+        target(&paused_only, "auto")["reason"],
+        "Connect an SSH machine to move this chat automatically"
+    );
+    assert!(target(&paused_only, "cloud-dev")["reason"].is_null());
+
+    // Paused Cloud V3 source machine is excluded as a destination.
+    let self_excluded = targets(&[paused_link], Some("cloud-dev"), None, None);
+    let self_ids: Vec<&str> = self_excluded["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(self_ids, ["auto"]);
+}
+
+#[test]
+fn move_targets_paused_cloud_v3_respects_holds_and_cloud_source_rule() {
+    let paused = json!({
+        "name": "cloud-held",
+        "connected": false,
+        "state": "offline",
+        "link": "paused",
+        "leased": true,
+        "cloudRegistryId": "vm_held",
+    });
+    let mut reg = registry(&["cloud-held"]);
+    reg["machines"]["cloud-held"]["hold"] = json!("maintenance");
+    let reply = targets(&[paused.clone()], None, None, Some(&reg));
+    let entry = target(&reply, "cloud-held");
+    assert_eq!(entry["kind"], "cloud");
+    assert_eq!(entry["status"], PAUSED_CLOUD_STATUS);
+    assert!(entry["reason"].as_str().unwrap().contains("maintenance"));
+
+    let from_cloud = targets(&[paused], Some("other-cloud"), Some("cloud"), None);
+    assert_eq!(target(&from_cloud, "cloud-held")["reason"], "Move this chat to This Mac first");
+}

@@ -57,9 +57,99 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
 
     public struct PaletteReply: Decodable, Sendable {
         public var targets: [Row]
-        public struct Row: Decodable, Sendable {
-            public var id: String, label: String, status: String?, reason: String?
+        public struct Row: Decodable, Sendable, Equatable {
+            public var id: String, label: String, kind: String?, status: String?, reason: String?
+            public var paused: Bool?, cloudRegistryId: String?
+
+            public var isPausedCloudTarget: Bool {
+                paused == true || (kind == "cloud" && status?.localizedCaseInsensitiveContains("paused") == true)
+            }
+
+            public init(id: String, label: String, kind: String? = nil, status: String? = nil, reason: String? = nil,
+                        paused: Bool? = nil, cloudRegistryId: String? = nil) {
+                (self.id, self.label, self.kind, self.status, self.reason) = (id, label, kind, status, reason)
+                (self.paused, self.cloudRegistryId) = (paused, cloudRegistryId)
+            }
         }
+        public init(targets: [Row]) { self.targets = targets }
+
+        public var selectableTargets: [Row] { targets.filter { $0.reason == nil } }
+
+        public var pausedCloudRegistryIDs: [String: String?] {
+            Dictionary(
+                selectableTargets.filter(\.isPausedCloudTarget).map { ($0.id.lowercased(), $0.cloudRegistryId) },
+                uniquingKeysWith: { $0 ?? $1 }
+            )
+        }
+    }
+
+    /// Live peer link snapshot used to detect paused Cloud V3 targets before a move.
+    public struct PeerState: Equatable, Sendable {
+        public var name: String
+        public var url: String
+        public var connected: Bool
+        public var state: String?
+        public var link: String?
+        public var leased: Bool
+        public var cloudRegistryID: String?
+
+        public var isPausedCloudPeer: Bool {
+            if link == "paused" { return true }
+            if state == "paused" { return leased || cloudRegistryID != nil }
+            return false
+        }
+
+        public init(name: String, url: String = "", connected: Bool, state: String? = nil,
+                    link: String? = nil, leased: Bool = false, cloudRegistryID: String? = nil) {
+            (self.name, self.url, self.connected, self.state) = (name, url, connected, state)
+            (self.link, self.leased, self.cloudRegistryID) = (link, leased, cloudRegistryID)
+        }
+    }
+
+    /// Whether `target` names a paused Cloud V3 peer (in live `acpmux` peers or cached from
+    /// `_acpmux/move_targets`), together with its Cloud machine registry id when known.
+    public static func pausedCloudTarget(
+        named target: String,
+        peers: [PeerState],
+        cachedCloudRegistryIDs: [String: String?],
+        peerPrefix: String = "peer:"
+    ) -> (isPaused: Bool, cloudRegistryID: String?) {
+        let normalized = target.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty, normalized != "auto", normalized != "local" else { return (false, nil) }
+        let peerName = normalized.hasPrefix(peerPrefix)
+            ? String(normalized.dropFirst(peerPrefix.count))
+            : normalized
+        if let peer = peers.first(where: { $0.name.lowercased() == peerName }) {
+            if peer.isPausedCloudPeer {
+                return (true, peer.cloudRegistryID ?? cachedCloudRegistryIDs[peerName] ?? nil)
+            }
+            if peer.connected { return (false, nil) }
+        }
+        if let cached = cachedCloudRegistryIDs[peerName] {
+            return (true, cached)
+        }
+        return (false, nil)
+    }
+
+    /// Resolves the Cloud machine id to pass to `cloud.machine.connect` for a paused Cloud V3 peer.
+    /// Prefers an explicit `cloudRegistryID`, then a unique case-insensitive id or name match in
+    /// `listedMachines` (failing closed on duplicate names), then `target` itself when it already
+    /// carries a Cloud VM id prefix (`vm_` or `vm-`).
+    public static func resolveCloudMachineID(target: String, cloudRegistryID: String?,
+                                             listedMachines: [(id: String, name: String)]) -> String? {
+        if let explicit = cloudRegistryID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        let wanted = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return nil }
+        let lowered = wanted.lowercased()
+        let byID = listedMachines.filter { $0.id.lowercased() == lowered }
+        if byID.count == 1 { return byID[0].id }
+        let byName = listedMachines.filter { $0.name.lowercased() == lowered }
+        if byName.count == 1 { return byName[0].id }
+        if byName.count > 1 { return nil }
+        if lowered.hasPrefix("vm_") || lowered.hasPrefix("vm-") { return wanted }
+        return nil
     }
 
     /// Options that resolve one of the move preflight refusals. The UI asks the person once and

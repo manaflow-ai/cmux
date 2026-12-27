@@ -3,7 +3,6 @@ import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
-import CmuxNextDesign
 import Foundation
 
 extension CloudHandlers {
@@ -15,51 +14,29 @@ extension CloudHandlers {
     /// Wires chat uploads (SSH peer + local) and Move to SSH Machine (`agent.moveToMachine`).
     static func bindMove(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
-        // Files dropped or pasted into a chat of an ssh peer's acpmux go to that peer (``AgentPeerUploads``);
-        // in a chat on this Mac, files the composer can't attach are saved here (``AgentChatUploads``).
-        services.agentTabs.uploader = { [weak services] tab in
-            services.flatMap {
-                AgentPeerUploads.uploader(tab: tab, services: $0)
-                    ?? AgentChatUploads.uploader(tab: tab, services: $0)
-            }
-        }
-        services.agentTabs.uploadStager = { [weak services] tab in
-            services.flatMap {
-                AgentPeerUploads.stager(tab: tab, services: $0)
-                    ?? AgentChatUploads.stager(tab: tab, services: $0)
-            }
-        }
-        services.agentTabs.localPaths = { [weak services] tab in
-            guard let services else { return false }
-            return AgentPeerUploads.target(tab: tab, services: services) == nil
-                && services.agentTabs.gitLink?(tab)?.isLocal == true
-        }
+        services.agentTabs.uploader = { [weak services] tab in services.flatMap { AgentPeerUploads.uploader(tab: tab, services: $0) ?? AgentChatUploads.uploader(tab: tab, services: $0) } }
+        services.agentTabs.uploadStager = { [weak services] tab in services.flatMap { AgentPeerUploads.stager(tab: tab, services: $0) ?? AgentChatUploads.stager(tab: tab, services: $0) } }
+        services.agentTabs.localPaths = { [weak services] tab in services.map { AgentPeerUploads.target(tab: tab, services: $0) == nil && $0.agentTabs.gitLink?(tab)?.isLocal == true } ?? false }
         bindSSHMove(into: registry, context: context)
     }
 
-    /// Move to SSH Machine (`agent.moveToMachine`): a started chat to a machine added over SSH, between
-    /// two, or back to this Mac, through acpmux's own transfer (``SSHChatMoveRun``; Rust decides the
-    /// targets and the call). This reads the chat, runs the move, opens the chat where it went (as a
-    /// moved-in chat opens) and closes the old tab, whose chat moved away.
+    /// Move to SSH Machine (`agent.moveToMachine`): delegates Cloud V3 wake, progress toasts,
+    /// confirmation, and actionable auth formatting to ``SSHChatMoveFlow`` in `CmuxNextCloudUI`.
     static func bindSSHMove(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
-        var moveChoices: [ActionEnumCase] = []
+        var moveChoices: [ActionEnumCase] = [], pausedCloudTargets: [String: String?] = [:]
         let previousSuggestions = registry.argumentSuggestions
-        registry.argumentSuggestions = { source in
-            source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? [])
-        }
+        registry.argumentSuggestions = { source in source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? []) }
         registry.bindEffect("agent.moveToMachine") { invocation in
             guard !isAgent(invocation) else { return .refused(SSHChatMoveStrings.personOnly) }
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }
             let key = services.agentTabs.tabKey(of: tab)
             guard let acpmux = QuitAgents.environment(services), var mutableRecord = services.agentTabs.record(for: key)?.record else { return .refused(SSHChatMoveStrings.failed) }
             mutableRecord.session = mutableRecord.session ?? services.agentTabs.sessions[key]
-            let record = mutableRecord
-            let target = invocation["machine"]?.stringValue
+            let record = mutableRecord, target = invocation["machine"]?.stringValue
             let interactive = !registry.isCapturingRefusal && !invocation.viaControlSocket && invocation.origin == .user
             if target == nil && !interactive { return .refused(SSHChatMoveStrings.failed) }
-            var pinned = invocation.onMachine(key.machine)
-            pinned.target = ActionTargetRef(kind: .tab, id: key.key)
+            var pinned = invocation.onMachine(key.machine); pinned.target = ActionTargetRef(kind: .tab, id: key.key)
             let options = CloudMoveTargetRules.MoveOptions(
                 afterTurn: invocation["afterTurn"]?.boolValue == true, interrupt: invocation["interrupt"]?.boolValue == true,
                 carryChanges: invocation["carryChanges"]?.boolValue == true, leaveDirty: invocation["leaveDirty"]?.boolValue == true, dryRun: invocation["dryRun"]?.boolValue == true)
@@ -67,50 +44,60 @@ extension CloudHandlers {
             return .waiting(.externalProcess) {
                 _ = await services.devices.readDevicesIfNeeded()
                 guard let chat = CloudMoveTargets.chat(record: record, machine: key.machine, services: services) else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
-                let peers = ((try? await AcpmuxPeerList(socketPath: acpmux.socketPath).peers()) ?? []).map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url ?? "") }
+                let peerList = AcpmuxPeerList(socketPath: acpmux.socketPath)
+                let peerStates = CloudMoveTargets.peerStates((try? await peerList.peers()) ?? [])
                 if target == nil {
                     var params: [String: any Sendable] = [:]
-                    if case .success(let call) = CloudMoveTargetRules().sshMove(chat, to: "auto", peers: peers),
-                       let source = call.source { params["source"] = source }
+                    let peers = peerStates.map { CloudMoveTargetRules.Peer(name: $0.name, url: $0.url) }
+                    if case .success(let call) = CloudMoveTargetRules().sshMove(chat, to: "auto", peers: peers), let source = call.source { params["source"] = source }
                     guard let data = try? await acpmux.catalogCall("_acpmux/move_targets", params: params),
-                          let reply = await CloudMoveTargetRules().paletteReply(data) else {
-                        return ActionWorkFailure(SSHChatMoveStrings.failed)
-                    }
-                    moveChoices = reply.targets.filter { $0.reason == nil }.map {
-                        ActionEnumCase(value: $0.id, title: $0.label, subtitle: $0.status)
-                    }
-                    guard registry.ask("agent.moveToMachine", pinned, ActionArgumentAsk(argument: "machine")) else {
-                        return ActionWorkFailure(SSHChatMoveStrings.failed)
-                    }
-                    return nil
+                          let reply = await CloudMoveTargetRules().paletteReply(data) else { return ActionWorkFailure(SSHChatMoveStrings.failed) }
+                    pausedCloudTargets = reply.pausedCloudRegistryIDs
+                    moveChoices = reply.selectableTargets.map { ActionEnumCase(value: $0.id, title: $0.label, subtitle: $0.status) }
+                    return registry.ask("agent.moveToMachine", pinned, ActionArgumentAsk(argument: "machine")) ? nil : ActionWorkFailure(SSHChatMoveStrings.failed)
                 }
+                let destination = target ?? "", toastID = "chat.move.\(key.key)"
                 let run = SSHChatMoveRun(executable: acpmux.executable, environment: await SSHService.environment().merging(acpmux.childEnvironment) { $1 })
-                var outcome = await run.run(chat, to: target, peers: peers, options: options)
-                if case .needsConfirmation(let code, let dirty) = outcome {
-                    guard interactive else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
-                    let running = code == "running_turn"
-                    let buttons: [CmuxDialogButton] = running
-                        ? [.cancel(), .init(id: "now", title: SSHChatMoveStrings.moveNow, key: "m"),
-                           .init(id: "after", title: SSHChatMoveStrings.afterTurn, role: .default)]
-                        : [.cancel(), .init(id: "carry", title: SSHChatMoveStrings.carryChanges, role: .default)]
-                    let spec = CmuxDialogSpec(title: SSHChatMoveStrings.moveTitle,
-                        lines: [dirty == true ? SSHChatMoveStrings.dirty : SSHChatMoveStrings.running],
-                        buttons: buttons, identifier: "chat.move.confirm")
-                    let scope: CmuxDialogScope = services.windows.active?.window.map(CmuxDialogScope.window) ?? .app
-                    let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
-                    guard !answer.isCancel, !answer.isDismissal else { return nil }
-                    var confirmed = options
-                    confirmed.afterTurn = answer.button == "after"
-                    confirmed.interrupt = answer.button == "now"
-                    confirmed.carryChanges = dirty == true && !confirmed.leaveDirty
-                    outcome = await run.run(chat, to: target, peers: peers, options: confirmed)
-                }
-                guard case .moved(let moved) = outcome else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }
+                let result = await SSHChatMoveFlow.runSingle(
+                    toastID: toastID, target: destination, initialChat: chat, initialPeers: peerStates,
+                    cachedCloudRegistryIDs: pausedCloudTargets, options: options, interactive: interactive,
+                    window: { services.windows.active?.window }, appOps: services.cloud.appOps,
+                    readPeers: { CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []) },
+                    refreshChatAfterWake: { _ = await services.devices.readDevicesIfNeeded(); return CloudMoveTargets.chat(record: record, machine: key.machine, services: services) },
+                    runMove: { await run.run($0, to: $1, peers: $2, options: $3) }
+                )
+                if result.wokePausedTarget { pausedCloudTargets.removeValue(forKey: destination.lowercased()) }
+                if result.cancelled { return nil }
+                guard let moved = result.movedSession else { return ActionWorkFailure(result.errorMessage ?? SSHChatMoveStrings.failed) }
                 if options.dryRun { return nil }
-                guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else { return ActionWorkFailure(SSHChatMoveStrings.tabFailed) }
+                guard (try? await services.sessionTransfer.openChat(moved, title: tab.titleText)) != nil else {
+                    if interactive { SSHChatMoveFlow.closeToast(id: toastID) }
+                    return ActionWorkFailure(SSHChatMoveStrings.tabFailed)
+                }
                 try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
+                if interactive { SSHChatMoveFlow.showToast(id: toastID, message: SSHChatMoveStrings.moved(destination), working: false, tone: .success, in: services.windows.active?.window) }
                 return nil
             }
         }
+    }
+
+    /// Batch-moves started agent chats in `tabs` (workspace or pane) to `target`, waking a paused Cloud V3 target once.
+    @MainActor
+    static func moveActiveChats(in tabs: [TabModel], to target: String, services: AppServices,
+                                options: CloudMoveTargetRules.MoveOptions = .init(), interactive: Bool = true) async -> SSHChatBatchMove.Report {
+        guard let acpmux = QuitAgents.environment(services) else { return SSHChatBatchMove.Report(wakeError: SSHChatMoveStrings.failed) }
+        let entries = CloudMoveTargets.activeChats(in: tabs, services: services), peerList = AcpmuxPeerList(socketPath: acpmux.socketPath)
+        let tabsByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.item.id, $0.tab) })
+        let run = SSHChatMoveRun(executable: acpmux.executable, environment: await SSHService.environment().merging(acpmux.childEnvironment) { $1 })
+        return await SSHChatMoveFlow.runBatch(
+            items: entries.map(\.item), to: target, initialPeers: CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []),
+            options: options, interactive: interactive, window: { services.windows.active?.window }, appOps: services.cloud.appOps,
+            readPeers: { CloudMoveTargets.peerStates((try? await peerList.peers()) ?? []) },
+            runMove: { await run.run($0, to: $1, peers: $2, options: $3) },
+            onMoved: { moved in
+                guard let tab = tabsByID[moved.id], (try? await services.sessionTransfer.openChat(moved.session, title: moved.title)) != nil else { return }
+                try? await services.machines.daemon(forTab: tab).connection?.closeTabs([tab.surface], endTerminals: false, reason: .sessionEnd)
+            }
+        )
     }
 }

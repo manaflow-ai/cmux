@@ -5,8 +5,50 @@ use super::{Candidate, Work};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// Connected machines, once each and excluding the source. Non-SSH peers remain visible with an
-/// explanation because `session move` currently reaches the target daemon only through SSH.
+/// Status shown for a paused Cloud V3 machine that wakes on demand when the user selects it.
+pub(crate) const PAUSED_CLOUD_STATUS: &str = "paused · wakes on move";
+
+/// Whether `row` is a paused Cloud V3 peer that can be woken on demand when the user selects it.
+/// Outdated, hub-only, or non-paused offline/reconnecting/auth-failed peers remain excluded.
+pub(crate) fn is_paused_cloud_peer(row: &Value) -> bool {
+    if row.get("outdated").and_then(Value::as_bool) == Some(true)
+        || row.get("via").and_then(Value::as_str) == Some("hub")
+    {
+        return false;
+    }
+    let link = row.get("link").and_then(Value::as_str);
+    let state = row.get("state").and_then(Value::as_str);
+    // `MachineLink::Paused` is specifically defined for paused Cloud machines (`protocol/peer_state.rs`).
+    if link == Some("paused") {
+        return true;
+    }
+    if state == Some("paused") {
+        return is_cloud_peer(row);
+    }
+    false
+}
+
+/// Whether `row` carries explicit Cloud peer metadata (`leased`, `cloudRegistryId`,
+/// `cloudMachineId`, `vmBoundary`, or `kind == "cloud"`).
+fn is_cloud_peer(row: &Value) -> bool {
+    row.get("leased").and_then(Value::as_bool) == Some(true)
+        || row.get("vmBoundary").and_then(Value::as_bool) == Some(true)
+        || cloud_registry_id(row).is_some()
+        || row.get("kind").and_then(Value::as_str) == Some("cloud")
+}
+
+/// The Cloud machine registry id carried on `row` (`cloudRegistryId` or `cloudMachineId`), if non-empty.
+fn cloud_registry_id(row: &Value) -> Option<&str> {
+    row.get("cloudRegistryId")
+        .or_else(|| row.get("cloudMachineId"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// Connected machines and paused Cloud V3 peers, once each and excluding the source. Non-SSH peers
+/// remain visible with an explanation because `session move` currently reaches the target daemon
+/// only through SSH. Paused Cloud V3 peers remain selectable as named targets (they wake on move),
+/// while Auto only picks connected SSH machines so waking a VM is strictly user-initiated.
 /// Named SSH targets allow a busy or interactive machine; Auto follows the move's stricter filter.
 pub(crate) fn targets(
     rows: &[Value],
@@ -22,7 +64,7 @@ pub(crate) fn targets(
     let mut seen = HashSet::new();
     let mut peers: Vec<&Value> = rows
         .iter()
-        .filter(|row| super::link_down(row).is_none())
+        .filter(|row| super::link_down(row).is_none() || is_paused_cloud_peer(row))
         .filter(|row| {
             let Some(name) = row.get("name").and_then(Value::as_str).filter(|n| !n.is_empty())
             else {
@@ -35,7 +77,12 @@ pub(crate) fn targets(
     peers.sort_by_key(|row| {
         row.get("name").and_then(Value::as_str).unwrap_or_default().to_lowercase()
     });
-    let candidates: Vec<Candidate> = peers.iter().filter_map(|row| Candidate::peer(row)).collect();
+    // Only connected peers enter placement ranking so Auto never silently wakes a paused Cloud VM.
+    let candidates: Vec<Candidate> = peers
+        .iter()
+        .filter(|row| !is_paused_cloud_peer(row))
+        .filter_map(|row| Candidate::peer(row))
+        .collect();
     let verdict = super::place(&candidates, registry, Work::Agent);
     let hosts = verdict.get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
     let by_name: HashMap<&str, &Value> =
@@ -44,6 +91,7 @@ pub(crate) fn targets(
         .iter()
         .filter_map(|row| {
             let name = row.get("name")?.as_str()?;
+            let paused = is_paused_cloud_peer(row);
             let host = by_name.get(name).copied().unwrap_or(&Value::Null);
             let ssh = row
                 .get("url")
@@ -51,14 +99,35 @@ pub(crate) fn targets(
                 .is_some_and(|url| crate::hub_parts::ssh::ssh_target(url).is_ok());
             let reason = if let Some(reason) = source_reason {
                 Some(reason.to_owned())
-            } else if ssh {
+            } else if paused || ssh {
                 super::held(registry, name)
             } else {
                 Some("Moving to this machine requires an SSH connection".to_owned())
             };
-            Some(json!({"id": name, "machine": name, "label": name,
-                "kind": if ssh { "ssh" } else { "remote" }, "status": room_words(host),
-                "room": host.get("room"), "reason": reason}))
+            let kind = if paused {
+                "cloud"
+            } else if ssh {
+                "ssh"
+            } else {
+                "remote"
+            };
+            let status = if paused { PAUSED_CLOUD_STATUS.to_owned() } else { room_words(host) };
+            let mut entry = json!({
+                "id": name,
+                "machine": name,
+                "label": name,
+                "kind": kind,
+                "status": status,
+                "room": if paused { None } else { host.get("room") },
+                "reason": reason,
+            });
+            if paused && let Some(obj) = entry.as_object_mut() {
+                obj.insert("paused".to_owned(), Value::Bool(true));
+                if let Some(id) = cloud_registry_id(row) {
+                    obj.insert("cloudRegistryId".to_owned(), json!(id));
+                }
+            }
+            Some(entry)
         })
         .collect();
     let by_name: HashMap<&str, &Value> =

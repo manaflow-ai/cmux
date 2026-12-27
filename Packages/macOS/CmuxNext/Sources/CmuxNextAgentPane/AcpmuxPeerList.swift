@@ -20,15 +20,35 @@ public nonisolated struct AcpmuxPeerList: Sendable {
         public let symbol: String?
         /// The machine's AutoCloud report (`health.autoCloud`, RFD 0172); nil from a build without it.
         public let autoCloud: AutoCloud?
+        /// Folded peer link state (`connected`, `degraded`, `reconnecting`, `offline`, `paused`).
+        public let state: String?
+        /// Whole machine link state (`connected`, `paused`, `offline`, `authFailed`, ...).
+        public let link: String?
+        /// Whether this peer is a leased Cloud VM peer (`_acpmux/peer_lease`).
+        public let leased: Bool
+        /// Cloud machine registry id carried on a leased Cloud peer (`cloudRegistryId` or `cloudMachineId`).
+        public let cloudRegistryID: String?
+
+        /// Whether this peer is a paused Cloud V3 machine that wakes on user-initiated move.
+        public var isPausedCloudPeer: Bool {
+            if link == "paused" { return true }
+            if state == "paused" { return leased || cloudRegistryID != nil }
+            return false
+        }
 
         public init(name: String, connected: Bool, resources: Resources? = nil, url: String? = nil, symbol: String? = nil,
-                    autoCloud: AutoCloud? = nil) {
+                    autoCloud: AutoCloud? = nil, state: String? = nil, link: String? = nil, leased: Bool = false,
+                    cloudRegistryID: String? = nil) {
             self.name = name
             self.connected = connected
             self.resources = resources
             self.url = url
             self.symbol = symbol
             self.autoCloud = autoCloud
+            self.state = state
+            self.link = link
+            self.leased = leased
+            self.cloudRegistryID = cloudRegistryID
         }
     }
 
@@ -132,8 +152,14 @@ public nonisolated struct AcpmuxPeerList: Sendable {
             let url = (peer["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let cloud = url.map { $0.hasPrefix("ws://") || $0.hasPrefix("wss://") } ?? false
             let symbol = cloud ? nil : (peer["health"] as? [String: Any])?["deviceSymbol"] as? String
+            let state = (peer["state"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let link = (peer["link"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let leased = peer["leased"] as? Bool ?? false
+            let cloudID = ((peer["cloudRegistryId"] as? String) ?? (peer["cloudMachineId"] as? String))
+                .flatMap { $0.isEmpty ? nil : $0 }
             return Peer(name: name, connected: peer["connected"] as? Bool ?? false, resources: Resources.parse(peer["health"]),
-                        url: url, symbol: symbol.flatMap { $0.isEmpty ? nil : $0 }, autoCloud: AutoCloud.parse(peer["health"]))
+                        url: url, symbol: symbol.flatMap { $0.isEmpty ? nil : $0 }, autoCloud: AutoCloud.parse(peer["health"]),
+                        state: state, link: link, leased: leased, cloudRegistryID: cloudID)
         }
     }
 }
