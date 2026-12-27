@@ -105,6 +105,10 @@ fn a_warm_prompt_cache_keeps_the_chat_up_at_least_five_minutes() {
     assert_eq!(period_for(NextEvent::WarmCache, Duration::from_secs(120)), WARM_CACHE_IDLE);
     let long = Duration::from_secs(600);
     assert_eq!(period_for(NextEvent::WarmCache, long), long);
+    // Explicit aggressive idle overrides (< FAR_RESUME_IDLE) are never stretched.
+    let aggressive = Duration::from_secs(1);
+    assert_eq!(period_for(NextEvent::WarmCache, aggressive), aggressive);
+    assert_eq!(period_for(NextEvent::SlowResume, aggressive), aggressive);
 }
 
 #[tokio::test]

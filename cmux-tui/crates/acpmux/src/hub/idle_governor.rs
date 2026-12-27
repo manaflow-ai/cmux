@@ -70,8 +70,20 @@ pub(super) enum NextEvent {
 pub(super) fn period_for(next: NextEvent, idle: std::time::Duration) -> std::time::Duration {
     match next {
         NextEvent::BgTask => idle.max(BG_TASK_IDLE),
-        NextEvent::SlowResume => idle.max(SLOW_RESUME_IDLE),
-        NextEvent::WarmCache => idle.max(WARM_CACHE_IDLE),
+        NextEvent::SlowResume => {
+            if idle < FAR_RESUME_IDLE {
+                idle
+            } else {
+                idle.max(SLOW_RESUME_IDLE)
+            }
+        }
+        NextEvent::WarmCache => {
+            if idle < FAR_RESUME_IDLE {
+                idle
+            } else {
+                idle.max(WARM_CACHE_IDLE)
+            }
+        }
         NextEvent::FarResume => idle.min(FAR_RESUME_IDLE),
         NextEvent::Unknown => idle,
     }
@@ -96,9 +108,16 @@ pub(super) fn is_slow_cold_start_harness(meta: &crate::store::SessionMeta) -> bo
     matches_slow(family) || matches_slow(harness)
 }
 
-/// Whether `meta` reports an active prompt cache whose expiry is still in the future at `now_ms`.
+/// Whether `meta` explicitly reports an active prompt cache (`usage._meta.acpmux.cacheExpiresAt`)
+/// whose expiry is still in the future at `now_ms`. Intentionally avoids the
+/// `lastTurn.endedAt + 5m` fallback in `cold_wake::cache_expires_at` so harnesses without
+/// prompt-cache telemetry hibernate normally.
 pub(super) fn has_warm_cache(meta: &crate::store::SessionMeta, now_ms: u64) -> bool {
-    super::cold_wake::cache_expires_at(meta).is_some_and(|expires| expires > now_ms)
+    meta.usage
+        .as_ref()
+        .and_then(|u| u.pointer("/_meta/acpmux/cacheExpiresAt"))
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|expires| expires > now_ms)
 }
 
 /// What a prompt's start wakes its chat for, logged as the `woke` line's `cause`: `person` for the
