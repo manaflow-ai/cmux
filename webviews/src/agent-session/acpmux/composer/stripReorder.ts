@@ -408,7 +408,7 @@ export function useStripReorder(
       reorder(id, index);
     };
     strip.addEventListener("pointerdown", down);
-    strip.addEventListener("pointermove", move);
+    strip.addEventListener("pointermove", move, { passive: true });
     strip.addEventListener("pointerup", up);
     strip.addEventListener("pointercancel", up);
     strip.addEventListener("keydown", key);
