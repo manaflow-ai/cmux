@@ -98,6 +98,8 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
     let menuPreviewViews = NSHashTable<ListMenuPreviewView>.weakObjects()
     /// Rows whose menu shows, from its start to the end of its dismissal (`+MenuPreview`).
     var menusShown: Set<String> = []
+    /// Whether a menu opened in the finger's touch now (`+MenuTap`): its release opens no row.
+    var menuOpenedInTouch = false
     /// The dropped row the system's drop preview flies to, clear until it lands (`+SystemDrag`).
     var droppingRow: String?
     /// The last row drawn alone as an image, and the display it was drawn from (`rowImage`, `+MenuPreview`).
@@ -441,11 +443,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
 
     // MARK: Gestures
 
-    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        let point = gesture.location(in: self)
-        guard let row = engine.row(at: point) else { return }
-        if let region = engine.region(at: point)?.region.name { onRegion?(row.id, region) } else { onSelect?(row.id) }
-    }
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) { tapEnded(at: gesture.location(in: self)) }
 
     @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
         touch()
@@ -480,7 +478,7 @@ public final class MetalListView: UIView, UIScrollViewDelegate, UIGestureRecogni
         guard contextMenu != nil, menuOffered?(id) ?? true else { return nil }
         if onMenuHold != nil { startHoldImages(id) }
         return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
-            self?.contextMenu?(id)
+            self?.menuOpens(id)
         }
     }
 

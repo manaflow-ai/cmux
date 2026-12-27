@@ -335,6 +335,48 @@ import UIKit
         controller.holdPress.touchesCancelled([], with: UIEvent())
         #expect(list.engine.pressedID == nil, "the touch taken (a scroll, the system): the press goes")
     }
+
+    /// A hold whose menu opened opens no row at its release, a menu with nothing in it (its row gone in a live update
+    /// during the hold) as one with: the system settled the preview back with the finger still down, and the list's tap
+    /// recognized at the release and opened the workspace, where the UIKit list stays (the hold probe at ec2023a6).
+    @Test func aHoldWhoseMenuOpenedOpensNoRowAtItsRelease() throws {
+        let (window, controller, actions) = mounted()
+        defer { window.isHidden = true; withExtendedLifetime(controller) {} }
+        let list = try shown(controller, actions)
+        let id = WorkspacesListModel.rowID("o")
+        var selected: [String] = []
+        list.onSelect = { selected.append($0) }
+        let row = try #require(list.engine.lastFrame.rows.first { $0.id == id && $0.index != nil })
+        let point = CGPoint(x: row.frame.midX, y: row.frame.midY)
+        let interaction = UIContextMenuInteraction(delegate: list)
+
+        // A tap opens the row.
+        list.touchBegan()
+        list.tapEnded(at: point)
+        #expect(selected == [id])
+
+        // A hold whose menu opens: its release opens nothing.
+        list.touchBegan()
+        _ = try #require(try hold(list, interaction, on: id))
+        #expect(list.menuOpens(id) != nil, "the row's menu")
+        list.tapEnded(at: point)
+        #expect(selected == [id], "the menu opened in this touch")
+
+        // A hold whose menu builds nil as it opens: the preview settles back, and the release opens nothing.
+        let build = try #require(list.contextMenu)
+        list.contextMenu = { _ in nil }
+        list.touchBegan()
+        _ = try #require(try hold(list, interaction, on: id))
+        #expect(list.menuOpens(id) == nil)
+        list.tapEnded(at: point)
+        #expect(selected == [id], "a menu with nothing in it opened in this touch too")
+
+        // The next touch is a tap again.
+        list.contextMenu = build
+        list.touchBegan()
+        list.tapEnded(at: point)
+        #expect(selected == [id, id])
+    }
 }
 extension MetalListView {
     /// Row images drawn as they are asked for, waiting for the GPU (tests that read the images at once).
