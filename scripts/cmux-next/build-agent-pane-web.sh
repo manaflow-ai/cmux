@@ -261,6 +261,10 @@ if ! grep -lq 'KaTeX_Main' "$WORK"/pane/chunks/*.js; then
   echo "error: no chunk carries KaTeX's stylesheet (katexStylePlugin.mjs)" >&2
   exit 1
 fi
+if find "$WORK/pane/chunks" -maxdepth 2 \( -name '*.css' -o -name '*.css.map' \) | grep -q .; then
+  echo "error: stray chunk CSS left in $WORK/pane/chunks (agent-pane/bundle.mjs must drop .css outputs)" >&2
+  exit 1
+fi
 
 if [ "$MODE" = "--check" ]; then
   echo "agent pane web bundle builds"
