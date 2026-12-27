@@ -262,6 +262,10 @@ def _batch_git_blobs(rev: str, paths: list[str]) -> dict[str, bytes]:
     """Read all `rev:path` blobs in one `git cat-file --batch` subprocess instead of N `git show` forks."""
     if not paths:
         return {}
+    if any("\n" in path or "\r" in path for path in paths):
+        return {path: subprocess.run(
+            ["git", "show", f"{rev}:{path}"], cwd=ROOT, check=True, capture_output=True,
+        ).stdout for path in paths}
     stdin_bytes = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
     proc = subprocess.run(
         ["git", "cat-file", "--batch"],
@@ -430,7 +434,9 @@ def main() -> int:
     except (ToolDidNotRun, subprocess.CalledProcessError, OSError, ValueError) as err:
         # A tool that could not run is not this change's hole: say so, never red (an outage would red every PR).
         detail = getattr(err, "stderr", None)
-        print(f"::warning::{err}{': ' + detail.strip() if isinstance(detail, (str, bytes)) and detail else ''}")
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
+        print(f"::warning::{err}{': ' + detail.strip() if isinstance(detail, str) and detail else ''}")
         summarize([f"### {args.tool}: did not run", "", str(err)])
         return 0
 
