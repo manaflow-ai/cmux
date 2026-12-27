@@ -132,7 +132,7 @@ if [ "${1:-}" = prebuild ]; then
     SPARKLE_PREBUILD_ONLY_DIR="$prebuilt/deltas" SPARKLE_PREVIOUS_ARCHIVES_DIR="$prebuilt/bases" SPARKLE_MAXIMUM_DELTAS="$bases" \
       ./scripts/sparkle_generate_appcast.sh "$NIGHTLY_DMG_IMMUTABLE" "$CHANNEL_RELEASE_TAG" "$NIGHTLY_APPCAST"
   fi
-  if [ -n "${SPARKLE_NEW_APP_DIR:-}" ] && [ ! -f "$NIGHTLY_DMG_IMMUTABLE" ]; then
+  if [ -n "${SPARKLE_NEW_APP_DIR:-}" ]; then
     app_receipt="$(this_app_build "$SPARKLE_NEW_APP_DIR")"
     printf '%s\n' "$app_receipt" > "$prebuilt/app-done"
   else

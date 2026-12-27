@@ -79,7 +79,8 @@ case "${1:-}" in
         || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
     fi
     if [ "$TRACK" = nightly-next ] && [ -n "${CMUX_STAPLED_APP_PATH:-}" ] && [ -f "$CMUX_STAPLED_APP_PATH/Contents/CodeResources" ] \
-        && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+        && grep -q '"${1:-}" = prebuild' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null \
+        && grep -q 'app-done' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
       python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
         env SPARKLE_NEW_APP_DIR="$CMUX_STAPLED_APP_PATH" \
         bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
