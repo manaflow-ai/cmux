@@ -252,8 +252,8 @@ struct PartialLine<R> {
 }
 
 enum Retained<R> {
-    One(R),
-    Many(Vec<R>),
+    One { _retained: R },
+    Many { _retained: Vec<R> },
 }
 
 pub(crate) struct AssembledMuxLine<R> {
@@ -332,7 +332,7 @@ impl<R> MuxLineAssembler<R> {
             return Ok(Some(AssembledMuxLine {
                 lane,
                 payload,
-                _retained: Retained::One(retained),
+                _retained: Retained::One { _retained: retained },
             }));
         }
         if !self.lines.contains_key(&message) && self.lines.len() >= MAX_IN_FLIGHT_LINES {
@@ -389,7 +389,7 @@ impl<R> MuxLineAssembler<R> {
         Ok(Some(AssembledMuxLine {
             lane: line.lane,
             payload,
-            _retained: Retained::Many(line.retained),
+            _retained: Retained::Many { _retained: line.retained },
         }))
     }
 }

@@ -709,12 +709,18 @@ impl ServiceStream {
                 .await?;
             return Ok(());
         }
-        let mut remaining = payload;
-        while !remaining.is_empty() {
-            let chunk_len = remaining.len().min(MAX_FRAME_PAYLOAD);
-            let chunk = remaining.split_to(chunk_len);
+        // Copy multi-frame chunks so each frame's replay entry owns only its
+        // <= MAX_FRAME_PAYLOAD bytes instead of pinning a multi-MiB parent
+        // allocation until the final chunk is acknowledged.
+        for chunk in payload.chunks(MAX_FRAME_PAYLOAD) {
             self.endpoint
-                .send_frame(self.generation, lane, self.id, chunk, FrameFlags::empty())
+                .send_frame(
+                    self.generation,
+                    lane,
+                    self.id,
+                    Bytes::copy_from_slice(chunk),
+                    FrameFlags::empty(),
+                )
                 .await?;
         }
         Ok(())

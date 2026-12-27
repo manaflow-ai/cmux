@@ -398,6 +398,29 @@ where
     }
 }
 
+const MUX_DOWNLOAD_COALESCE_BYTES: usize = 64 * 1024;
+
+async fn write_coalesced_line<W: AsyncWrite + Unpin>(
+    slice: &[u8],
+    coalesce: &mut Vec<u8>,
+    writer: &mut W,
+) -> Result<(), BridgeError> {
+    if slice.len() > MUX_DOWNLOAD_COALESCE_BYTES {
+        if !coalesce.is_empty() {
+            writer.write_all(coalesce).await?;
+            coalesce.clear();
+        }
+        writer.write_all(slice).await?;
+    } else {
+        if coalesce.len().saturating_add(slice.len()) > MUX_DOWNLOAD_COALESCE_BYTES {
+            writer.write_all(coalesce).await?;
+            coalesce.clear();
+        }
+        coalesce.extend_from_slice(slice);
+    }
+    Ok(())
+}
+
 async fn pump_mux_client_buffered<R, W>(
     remote: Arc<ServiceStream>,
     local_reader: R,
@@ -440,7 +463,6 @@ where
         }
     };
     let download = async move {
-        const COALESCE_LIMIT_BYTES: usize = 64 * 1024;
         let mut assembler = crate::mux_codec::MuxLineAssembler::<
             Option<crate::service::StreamBudget>,
         >::with_maximum(MAX_MUX_DOWNLOAD_LINE_BYTES)
@@ -468,8 +490,8 @@ where
             // Probe for a second already-ready chunk without awaiting. Single
             // interactive replies go straight to `write_all` with zero extra
             // copy or latency; bursts of output lines coalesce into one write.
-            // Any error observed while probing is surfaced only after flushing
-            // already-assembled lines so delivery order stays exact.
+            // Any error observed while probing or assembling is surfaced only
+            // after flushing already-assembled lines so delivery order stays exact.
             let mut pending_err: Option<BridgeError> = None;
             let second = if end_stream {
                 None
@@ -513,26 +535,45 @@ where
                 match resume_order.as_mut() {
                     Some(order) => {
                         for ordered in order.admit(line.payload()) {
-                            coalesce.extend_from_slice(&ordered);
+                            write_coalesced_line(&ordered, &mut coalesce, &mut local_writer)
+                                .await?;
                         }
                     }
-                    None => coalesce.extend_from_slice(line.payload()),
+                    None => {
+                        write_coalesced_line(line.payload(), &mut coalesce, &mut local_writer)
+                            .await?;
+                    }
                 }
             }
             let mut next = second;
             while let Some(mut chunk) = next {
                 if !chunk.payload.is_empty() {
                     let budget = chunk.take_budget();
-                    if let Some(line) =
-                        assembler.push_retaining(chunk.lane, chunk.payload, budget)?
-                    {
-                        match resume_order.as_mut() {
+                    match assembler.push_retaining(chunk.lane, chunk.payload, budget) {
+                        Ok(Some(line)) => match resume_order.as_mut() {
                             Some(order) => {
                                 for ordered in order.admit(line.payload()) {
-                                    coalesce.extend_from_slice(&ordered);
+                                    write_coalesced_line(
+                                        &ordered,
+                                        &mut coalesce,
+                                        &mut local_writer,
+                                    )
+                                    .await?;
                                 }
                             }
-                            None => coalesce.extend_from_slice(line.payload()),
+                            None => {
+                                write_coalesced_line(
+                                    line.payload(),
+                                    &mut coalesce,
+                                    &mut local_writer,
+                                )
+                                .await?;
+                            }
+                        },
+                        Ok(None) => {}
+                        Err(error) => {
+                            pending_err = Some(error.into());
+                            break;
                         }
                     }
                 }
@@ -540,7 +581,7 @@ where
                     end_stream = true;
                     break;
                 }
-                if coalesce.len() >= COALESCE_LIMIT_BYTES {
+                if coalesce.len() >= MUX_DOWNLOAD_COALESCE_BYTES {
                     break;
                 }
                 next = if let Some(chunk) = initial.pop_front() {
