@@ -275,7 +275,17 @@ export function useDictation(
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
       // Esc that closes an input method's candidates is the input method's.
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       void call("dictation.cancel").catch(() => {});
