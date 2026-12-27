@@ -52,3 +52,31 @@ fn a_rectangle_outside_the_stream_reads_nothing() {
     let scale = Scale::new((2, 2), (4, 4));
     assert_eq!(scale.luma_rect(&[0; 4], 2, (3, 3, 2, 2)), None);
 }
+
+#[test]
+fn precomputed_rgb_and_luma_rect_match_per_pixel_reference() {
+    let (pw, ph) = (13, 9);
+    let (sw, sh) = (37, 25);
+    let scale = Scale::new((pw, ph), (sw, sh));
+    let rgb_src: Vec<u8> = (0..pw * ph * 3).map(|i| ((i * 37 + 11) % 256) as u8).collect();
+    let (w, h, scaled) = scale.rgb(&rgb_src);
+    assert_eq!((w, h), (sw, sh));
+    let stride = pw * 3;
+    for y in 0..sh {
+        for x in 0..sw {
+            for c in 0..3 {
+                let got = scaled.get((y * sw + x) * 3 + c).copied();
+                let want = scale.at(&rgb_src, stride, 3, x, y, c);
+                assert_eq!(got, want, "rgb mismatch at ({x}, {y}, c={c})");
+            }
+        }
+    }
+
+    let luma_src: Vec<u8> = (0..pw * ph).map(|i| ((i * 29 + 5) % 256) as u8).collect();
+    let luma_slice = luma_src.as_slice();
+    let rect = scale.luma_rect(luma_slice, pw, (3, 2, 17, 11));
+    let expected: Option<Vec<u8>> = (2..13)
+        .flat_map(|row| (3..20).map(move |col| scale.luma(luma_slice, pw, col, row)))
+        .collect();
+    assert_eq!(rect, expected);
+}
