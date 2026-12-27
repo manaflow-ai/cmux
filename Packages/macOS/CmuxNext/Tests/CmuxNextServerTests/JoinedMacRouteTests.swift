@@ -141,4 +141,14 @@ import Testing
         #expect(store.openOptions(opened: ["machine_s1"]).isEmpty)
         #expect(store.openable("joined:machine_s1") == Self.studio && store.openable("m_box") == nil && store.openable("m_gone") == nil)
     }
+
+    /// Two Macs of one name are two rows a person can tell apart.
+    @Test func thePickerTellsMacsOfOneNameApart() {
+        let store = JoinedMachineStore(service: { nil })
+        store.finishRead(["m_aaaa1111", "m_bbbb2222"].map {
+            JoinedMachine(id: $0, name: "studio", state: .online, platform: "macos", hostname: "studio.local")
+        } + [Self.studio], ticket: store.beginRead())
+        let options = store.openOptions(opened: [])
+        #expect(Set(options.map { "\($0.title) \($0.subtitle ?? "")" }).count == 3, "\(options)")
+    }
 }

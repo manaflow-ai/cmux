@@ -842,7 +842,7 @@ import Testing
         #expect(await model.set(.screen, on: false) == JoinConsentStrings.noAnswer)
     }
 
-    @Test func theRecordReadsOnlyGrantedAsOnAndTheSwitchesShowOnlyWhenJoinedAndTheLabsSwitchIsOn() async throws {
+    @Test func theRecordReadsOnlyGrantedAsOnAndTheSwitchesShowOnlyWhenJoined() async throws {
         let status = try #require(JoinStatus.parse(Data(#"{"credentialPresent":true,"machineId":"m_1","teamId":"t_1","revoked":false,"consent":{"screen":"granted"}}"#.utf8)))
         #expect(status.credentialPresent && status.machineId == "m_1")
         let words = try #require(JoinConsentRecord.parse(["consent": ["screen": "granted", "control": "none", "grantedAt": 1] as [String: Any], "lastRefusal": NSNull()]))
@@ -862,7 +862,7 @@ import Testing
         #expect((json["switches"] as? [[String: Any]])?.map { $0["on"] as? Bool } == [false, false, false], "all off by default")
         fake.enabled = false
         await model.refresh()
-        #expect(!model.shown && model.pageData() == nil)
+        #expect(model.shown, "Your other Macs needs no Labs switch (JoinConsentOtherMacsTests)")
         fake.enabled = true
         fake.status = JoinStatus(credentialPresent: false)
         await model.refresh()
