@@ -53,4 +53,20 @@ public protocol HomeLinkPreviewing: AnyObject {
     /// `preview` with the slower facts added (a terminal's lines, a file's first lines, a
     /// thumbnail); the card updates when it returns. Returns `preview` when there is nothing more.
     func details(for url: URL, preview: HomeLinkPreview) async -> HomeLinkPreview
+
+    /// Last `maxLines` non-empty lines of `text`, trimming trailing whitespace without splitting earlier scrollback.
+    public nonisolated static func tailScreenLines(_ text: String, maxLines: Int) -> [String] {
+        var out: [String] = []
+        out.reserveCapacity(maxLines)
+        var lineEnd = text.endIndex
+        while lineEnd > text.startIndex, out.count < maxLines {
+            let nl = text[..<lineEnd].lastIndex(of: "\n")
+            let lineStart = nl.map { text.index(after: $0) } ?? text.startIndex
+            if let last = text[lineStart..<lineEnd].lastIndex(where: { !$0.isWhitespace }) {
+                out.append(String(text[lineStart...last]))
+            }
+            lineEnd = nl ?? text.startIndex
+        }
+        return out.reversed()
+    }
 }

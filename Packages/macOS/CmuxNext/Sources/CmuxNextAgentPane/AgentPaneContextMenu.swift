@@ -198,8 +198,8 @@ enum AgentPaneContextMenu {
     }
 
     /// `text` as a Markdown quote, with a blank line after it for the reply.
-    static func quote(_ text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n") + "\n\n"
+    nonisolated static func quote(_ text: String) -> String {
+        var out = ""; out.reserveCapacity(text.utf8.count + 16); var start = text.startIndex; while true { let nl = text[start..<text.endIndex].firstIndex(of: "\n"); out.append("> "); out.append(contentsOf: text[start..<(nl ?? text.endIndex)]); if let nl { out.append("\n"); start = text.index(after: nl) } else { return out + "\n\n" } }
     }
 
     /// The symbols of WebKit's items the pane keeps: the catalog's Copy, Paste, Copy Image, Look Up

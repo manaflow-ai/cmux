@@ -2,28 +2,18 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import Foundation
 
-/// What New Agent Chat takes from the tab it was opened from (#16620): a
-/// terminal's cwd and selection, a page's title, URL and selection. The
-/// draft has no prose of its own, so it reads the same in every language.
-enum AgentTabSeed {
-    /// The longest selection the draft carries, in characters.
+/// What New Agent Chat takes from the tab it was opened from (#16620): terminal/page selection, title, and URL.
+nonisolated enum AgentTabSeed {
     static let selectionLimit = 8_000
-
-    /// The page's selection, read in an isolated world (the DOM selection is
-    /// shared, page globals are not).
     static let selectionScript = "String(window.getSelection ? window.getSelection() : '')"
-
     /// A terminal's selection as a fenced block, or nil without one.
     static func terminalDraft(selection: String?) -> String? {
         guard let text = trimmed(selection) else { return nil }
-        // A fence longer than any backtick run inside keeps the block whole.
         let longestRun = text.split(whereSeparator: { $0 != "`" }).map(\.count).max() ?? 0
         let fence = String(repeating: "`", count: max(3, longestRun + 1))
         return "\(fence)\n\(text)\n\(fence)\n\n"
     }
-
-    /// A page's title and URL, then its selection quoted, or nil for a page
-    /// with neither (a blank tab).
+    /// A page's title and URL, then its selection quoted, or nil for a blank tab.
     static func browserDraft(title: String?, url: URL?, selection: String?) -> String? {
         var lines: [String] = []
         let address = url.flatMap { ["http", "https", "file"].contains($0.scheme?.lowercased() ?? "") ? $0.absoluteString : nil }

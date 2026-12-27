@@ -13,8 +13,7 @@ import Foundation
 final class AndroidScreenStream {
     /// Spawns and stops adb off the main thread, in call order (a fork can take hundreds of ms).
     private let launcher = ProcessLauncher(label: "com.cmuxterm.next.android-screen", priority: .userVisible)
-    private let adb: String
-    private let serial: String
+    private let factory: AndroidScreenProcessFactory
     private var process: Process?
     private var running = false
     /// Called on the main thread with each frame, ready to enqueue.
@@ -23,8 +22,7 @@ final class AndroidScreenStream {
     var onError: (@MainActor (PhoneError) -> Void)?
 
     init(adb: String, serial: String) {
-        self.adb = adb
-        self.serial = serial
+        factory = AndroidScreenProcessFactory(adb: adb, serial: serial, launcher: launcher)
     }
 
     func start() {
@@ -41,49 +39,26 @@ final class AndroidScreenStream {
     }
 
     private func launch() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: adb)
-        process.arguments = ["-s", serial, "exec-out", "screenrecord", "--output-format=h264", "--bit-rate", "8000000", "-"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        let decoder = AndroidFrameAssembler()
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data: Data
-            switch handle.readReady() {
-            case .bytes(let ready): data = ready
-            case .retry: return
-            case .end: handle.readabilityHandler = nil; try? handle.close(); return
+        process = factory.launch(
+            onSamples: { [weak self] samples in
+                MainDelivery().run { [weak self] in
+                    guard let self else { return }
+                    for sample in samples { self.onSample?(sample.buffer) }
+                }
+            },
+            onExit: { [weak self] finished, status in
+                // task-owner: restarts screenrecord after its time limit, or reports the failure; ends at once.
+                Task { @MainActor [weak self] in self?.ended(finished, status: status) }
+            },
+            onLaunchFailure: { [weak self] failed, message in
+                Task { @MainActor [weak self] in
+                    guard let self, self.process === failed else { return }
+                    self.running = false
+                    self.process = nil
+                    self.onError?(.commandFailed(command: "adb screenrecord", status: -1, stderr: message))
+                }
             }
-            let samples = decoder.samples(from: data)
-            guard !samples.isEmpty else { return }
-            MainDelivery().run { [weak self] in
-                guard let self else { return }
-                for sample in samples { self.onSample?(sample.buffer) }
-            }
-        }
-        let reader = pipe.fileHandleForReading
-        process.terminationHandler = { [weak self] finished in
-            // screenrecord restarts every few minutes; an adb helper holding its stdout would keep one pipe per restart.
-            ChildOutputEnds.closeAfterExit(reading: [reader])
-            let status = finished.terminationStatus
-            // task-owner: restarts screenrecord after its time limit, or reports the failure; ends at once.
-            Task { @MainActor [weak self] in self?.ended(finished, status: status) }
-        }
-        self.process = process
-        // The spawn runs off main, in order with a later stop's terminate.
-        let writer = pipe.fileHandleForWriting
-        launcher.launch(process) { error in
-            // It never ran: the write end is still ours, so no end of file would ever come.
-            ChildOutputEnds.closeNow(reading: [reader], writing: [writer])
-            let message = error.localizedDescription
-            Task { @MainActor [weak self] in
-                guard let self, self.process === process else { return }
-                self.running = false
-                self.process = nil
-                self.onError?(.commandFailed(command: "adb screenrecord", status: -1, stderr: message))
-            }
-        }
+        )
     }
 
     private func ended(_ finished: Process, status: Int32) {
@@ -159,19 +134,22 @@ final class AndroidFrameAssembler: Sendable {
 
     private static func sample(_ unit: Data, format: CMVideoFormatDescription) -> CMSampleBuffer? {
         var length = UInt32(unit.count).bigEndian
-        var avcc = Data(bytes: &length, count: 4)
-        avcc.append(unit)
+        let total = 4 + unit.count
         var block: CMBlockBuffer?
-        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: avcc.count,
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: total,
                                                  blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
-                                                 dataLength: avcc.count, flags: 0, blockBufferOut: &block) == noErr,
+                                                 dataLength: total, flags: 0, blockBufferOut: &block) == noErr,
               let block,
-              avcc.withUnsafeBytes({ bytes -> OSStatus in
+              withUnsafeBytes(of: &length, { bytes -> OSStatus in
                   guard let base = bytes.baseAddress else { return -1 }
-                  return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: avcc.count)
+                  return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: 4)
+              }) == noErr,
+              unit.withUnsafeBytes({ bytes -> OSStatus in
+                  guard let base = bytes.baseAddress else { return unit.isEmpty ? noErr : -1 }
+                  return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 4, dataLength: unit.count)
               }) == noErr else { return nil }
         var sample: CMSampleBuffer?
-        var size = avcc.count
+        var size = total
         guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1,
                                         sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
                                         sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return nil }
