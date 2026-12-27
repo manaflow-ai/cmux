@@ -23,8 +23,6 @@ import {
 } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
-const keyPart = (value: string | number | undefined) =>
-  value === undefined ? "-" : `${String(value).length}:${value}`;
 import { ClaudeLoginForm } from "./ClaudeLoginForm";
 import { ClaudeSetupTokenForm, ClaudeTokenForm } from "./ClaudeSetupTokenForm";
 import { GoogleLoginForm } from "./GoogleLoginForm";
@@ -43,6 +41,9 @@ import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 /** Stacks whose first sign-in opens their own drawer from Add Provider. Antigravity keeps its own
  * form below: it installs agy first when it is missing. */
 const SIGN_IN_STACKS = new Set(["grok", "copilot"]);
+
+const keyPart = (value: string | number | undefined) =>
+  value === undefined ? "-" : `${String(value).length}:${value}`;
 
 export function ModelConnectionDialog({
   visit,
