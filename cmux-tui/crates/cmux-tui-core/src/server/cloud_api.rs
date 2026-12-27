@@ -332,10 +332,7 @@ mod calls {
     }
 
     fn owner_op_saves_ai_credential(args: &Map<String, Value>) -> bool {
-        let body = args
-            .get("body")
-            .or_else(|| args.get("body_json"))
-            .and_then(|body| match body {
+        let body = args.get("body").or_else(|| args.get("body_json")).and_then(|body| match body {
                 Value::Object(body) => Some(body.clone()),
                 Value::String(body) => serde_json::from_str(body).ok(),
                 _ => None,
