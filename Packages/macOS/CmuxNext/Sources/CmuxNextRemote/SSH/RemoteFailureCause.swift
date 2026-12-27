@@ -12,7 +12,7 @@ public nonisolated enum RemoteFailureCause: Equatable, Sendable {
     case unknown
 
     public init(_ raw: String) {
-        let fast: RemoteFailureCause? = raw.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: RemoteFailureCause? = raw.utf8.withContiguousStorageIfAvailable { buf -> RemoteFailureCause? in
             let count = buf.count
             for k in 0..<count where buf[k] >= 0x80 { return nil }
             if Self.containsStatic(buf, 0, count, "in use by another cmux daemon")
@@ -41,7 +41,7 @@ public nonisolated enum RemoteFailureCause: Equatable, Sendable {
             if allDigits { return .unknown }
             if lo == 0 && hi == count { return .cause(raw) }
             return .cause(String(decoding: buf[lo..<hi], as: UTF8.self))
-        }
+        }.flatMap { $0 }
         if let fast {
             self = fast
             return

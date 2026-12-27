@@ -14,7 +14,7 @@ struct SSHDestinationScanner: Sendable {
         guard trimmed.utf8.first != 0x2D else { throw .optionLike }
 
         // Fast pure-ASCII single-pass UTF-8 path (99.99%+ of real SSH destinations).
-        let fastResult: Result<(String?, String, Int?), SSHDestinationError>? = trimmed.utf8.withContiguousStorageIfAvailable { buf in
+        let fastResult: Result<(String?, String, Int?), SSHDestinationError>? = trimmed.utf8.withContiguousStorageIfAvailable { buf -> Result<(String?, String, Int?), SSHDestinationError>? in
             let count = buf.count
             for i in 0..<count where buf[i] >= 0x80 { return nil }
             var start = 0
@@ -89,7 +89,7 @@ struct SSHDestinationScanner: Sendable {
                 host = String(decoding: buf[hostStart..<hostEnd], as: UTF8.self)
             }
             return .success((user, host, port))
-        }
+        }.flatMap { $0 }
         if let fastResult {
             return try fastResult.get()
         }
@@ -153,7 +153,7 @@ struct SSHDestinationScanner: Sendable {
     }
 
     func displayName(host: String) -> String {
-        let fast: String? = host.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: String? = host.utf8.withContiguousStorageIfAvailable { buf -> String? in
             let count = buf.count
             var allDigitsOrDots = true
             var segStart = -1
@@ -172,7 +172,7 @@ struct SSHDestinationScanner: Sendable {
             if allDigitsOrDots || segStart < 0 { return host }
             if segStart == 0 && segEnd == count { return host }
             return String(decoding: buf[segStart..<segEnd], as: UTF8.self)
-        }
+        }.flatMap { $0 }
         if let fast { return fast }
         if host.contains(":") || host.allSatisfy({ $0.isNumber || $0 == "." }) { return host }
         return host.split(separator: ".").first.map(String.init) ?? host

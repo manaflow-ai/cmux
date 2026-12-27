@@ -68,7 +68,7 @@ struct RemoteRelayPolicyScanner: Sendable {
     }
 
     func idKind(_ key: String) -> RemoteRelayPolicy.IDKind? {
-        let fast: RemoteRelayPolicy.IDKind?? = key.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: RemoteRelayPolicy.IDKind?? = key.utf8.withContiguousStorageIfAvailable { buf -> RemoteRelayPolicy.IDKind?? in
             let count = buf.count
             for k in 0..<count where buf[k] >= 0x80 { return nil }
             let baseLen: Int
@@ -77,17 +77,17 @@ struct RemoteRelayPolicyScanner: Sendable {
             } else if count >= 3 && hasSuffixCI(buf, 0, count, "_id") {
                 baseLen = count - 3
             } else {
-                return Optional<RemoteRelayPolicy.IDKind>.none
+                return Optional<RemoteRelayPolicy.IDKind?>.some(nil)
             }
-            if matchesOrUnderscoreSuffixCI(buf, baseLen, "workspace") { return Optional<RemoteRelayPolicy.IDKind>.some(.workspace) }
+            if matchesOrUnderscoreSuffixCI(buf, baseLen, "workspace") { return Optional<RemoteRelayPolicy.IDKind?>.some(.workspace) }
             if matchesOrUnderscoreSuffixCI(buf, baseLen, "surface") || matchesOrUnderscoreSuffixCI(buf, baseLen, "terminal") {
-                return Optional<RemoteRelayPolicy.IDKind>.some(.surface)
+                return Optional<RemoteRelayPolicy.IDKind?>.some(.surface)
             }
             if matchesOrUnderscoreSuffixCI(buf, baseLen, "tab") || matchesOrUnderscoreSuffixCI(buf, baseLen, "pane") {
-                return Optional<RemoteRelayPolicy.IDKind>.some(.tab)
+                return Optional<RemoteRelayPolicy.IDKind?>.some(.tab)
             }
-            return Optional<RemoteRelayPolicy.IDKind>.none
-        }
+            return Optional<RemoteRelayPolicy.IDKind?>.some(nil)
+        }.flatMap { $0 }
         if let fast { return fast }
         let lower = key.lowercased()
         let base = lower.hasSuffix("_ids") ? String(lower.dropLast(4)) : lower.hasSuffix("_id") ? String(lower.dropLast(3)) : nil
@@ -100,7 +100,7 @@ struct RemoteRelayPolicyScanner: Sendable {
 
     func isNeverAllowed(_ method: String) -> Bool {
         let utf8Scanner = RemoteUTF8Scanner.shared
-        let fast: Bool? = method.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: Bool? = method.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
             let count = buf.count
             for k in 0..<count where buf[k] >= 0x80 { return nil }
             var hasNoun = false
@@ -118,7 +118,7 @@ struct RemoteRelayPolicyScanner: Sendable {
                 if hasNoun && hasVerb { return true }
             }
             return false
-        }
+        }.flatMap { $0 }
         if let fast { return fast }
         let words = Set(method.lowercased().split { !$0.isLetter }.map(String.init))
         if !words.isDisjoint(with: RemoteRelayPolicy.neverAllowedWords) { return true }

@@ -31,12 +31,12 @@ struct SSHLinkWireScanner: Sendable {
     /// Fast UTF-8 JSON object decoder for `SSHLinkState.decode`, falling back to `JSONSerialization` on complex inputs.
     func decodeLinkState(_ line: Data) -> SSHLinkState? {
         let fast: SSHLinkState?? = line.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return Optional<SSHLinkState>.none }
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return Optional<SSHLinkState?>.some(nil) }
             let buf = UnsafeBufferPointer(start: base, count: raw.count)
             var i = 0
             let count = buf.count
             skipJSONWS(buf, &i)
-            guard i < count && buf[i] == 0x7B else { return Optional<SSHLinkState>.none }
+            guard i < count && buf[i] == 0x7B else { return Optional<SSHLinkState?>.some(nil) }
             i += 1
             var okValue: Bool?
             var hasResult = false
@@ -47,17 +47,17 @@ struct SSHLinkWireScanner: Sendable {
             var closedOuter = false
             while i < count {
                 skipJSONWS(buf, &i)
-                guard i < count else { return Optional<SSHLinkState>.none }
+                guard i < count else { return Optional<SSHLinkState?>.some(nil) }
                 if buf[i] == 0x7D { i += 1; closedOuter = true; break }
                 if !first {
-                    guard buf[i] == 0x2C else { return Optional<SSHLinkState>.none }
+                    guard buf[i] == 0x2C else { return Optional<SSHLinkState?>.some(nil) }
                     i += 1
                     skipJSONWS(buf, &i)
                 }
                 first = false
                 guard let key = parseASCIIJSONString(buf, &i) else { return nil }
                 skipJSONWS(buf, &i)
-                guard i < count && buf[i] == 0x3A else { return Optional<SSHLinkState>.none }
+                guard i < count && buf[i] == 0x3A else { return Optional<SSHLinkState?>.some(nil) }
                 i += 1
                 skipJSONWS(buf, &i)
                 if key == "ok" {
@@ -77,17 +77,17 @@ struct SSHLinkWireScanner: Sendable {
                     var closedInner = false
                     while i < count {
                         skipJSONWS(buf, &i)
-                        guard i < count else { return Optional<SSHLinkState>.none }
+                        guard i < count else { return Optional<SSHLinkState?>.some(nil) }
                         if buf[i] == 0x7D { i += 1; closedInner = true; break }
                         if !innerFirst {
-                            guard buf[i] == 0x2C else { return Optional<SSHLinkState>.none }
+                            guard buf[i] == 0x2C else { return Optional<SSHLinkState?>.some(nil) }
                             i += 1
                             skipJSONWS(buf, &i)
                         }
                         innerFirst = false
                         guard let innerKey = parseASCIIJSONString(buf, &i) else { return nil }
                         skipJSONWS(buf, &i)
-                        guard i < count && buf[i] == 0x3A else { return Optional<SSHLinkState>.none }
+                        guard i < count && buf[i] == 0x3A else { return Optional<SSHLinkState?>.some(nil) }
                         i += 1
                         skipJSONWS(buf, &i)
                         if innerKey == "state" {
@@ -107,18 +107,18 @@ struct SSHLinkWireScanner: Sendable {
                             return nil
                         }
                     }
-                    guard closedInner else { return Optional<SSHLinkState>.none }
+                    guard closedInner else { return Optional<SSHLinkState?>.some(nil) }
                 } else if key == "error" {
                     guard parseASCIIJSONString(buf, &i) != nil else { return nil }
                 } else {
                     return nil
                 }
             }
-            guard closedOuter else { return Optional<SSHLinkState>.none }
+            guard closedOuter else { return Optional<SSHLinkState?>.some(nil) }
             skipJSONWS(buf, &i)
-            guard i == count else { return Optional<SSHLinkState>.none }
-            guard okValue == true, hasResult, let stateValue else { return Optional<SSHLinkState>.none }
-            return Optional<SSHLinkState>.some(SSHLinkState(state: stateValue, reason: reasonValue))
+            guard i == count else { return Optional<SSHLinkState?>.some(nil) }
+            guard okValue == true, hasResult, let stateValue else { return Optional<SSHLinkState?>.some(nil) }
+            return Optional<SSHLinkState?>.some(SSHLinkState(state: stateValue, reason: reasonValue))
         }
         if let fast { return fast }
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["ok"] as? Bool == true,

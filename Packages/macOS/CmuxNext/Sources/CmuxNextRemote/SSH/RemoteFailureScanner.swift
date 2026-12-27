@@ -9,7 +9,7 @@ struct RemoteFailureScanner: Sendable {
     func classify(status: Int32, stderr: String) -> SSHFailure? {
         guard status != 0 else { return nil }
         let utf8Scanner = RemoteUTF8Scanner.shared
-        let fast: SSHFailure? = stderr.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: SSHFailure? = stderr.utf8.withContiguousStorageIfAvailable { buf -> SSHFailure? in
             let count = buf.count
             var hasHostKey = false
             var firstHostKeyPrimary: (Int, Int)?
@@ -65,7 +65,7 @@ struct RemoteFailureScanner: Sendable {
             if let span = firstNetwork { return .unreachable(slice(buf, span)) }
             if let span = lastLine { return .remoteFailed(slice(buf, span)) }
             return .remoteFailed("ssh exited \(status)")
-        }
+        }.flatMap { $0 }
         if let fast { return fast }
         return classifyUnicodeFallback(status: status, stderr: stderr)
     }
@@ -78,7 +78,7 @@ struct RemoteFailureScanner: Sendable {
 
     func classifyRemoteCommand(stderr: String, reason: String) -> SSHFailure {
         let utf8Scanner = RemoteUTF8Scanner.shared
-        let fast: SSHFailure? = stderr.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: SSHFailure? = stderr.utf8.withContiguousStorageIfAvailable { buf -> SSHFailure? in
             let count = buf.count
             for k in 0..<count where buf[k] >= 0x80 { return nil }
             var spans: [(Int, Int)] = []
@@ -115,7 +115,7 @@ struct RemoteFailureScanner: Sendable {
                 sliceStart = 0
             }
             return remoteFailureFromSpans(buf, spans: said[sliceStart...]) ?? .remoteFailed(reason)
-        }
+        }.flatMap { $0 }
         if let fast { return fast }
         let lines = stderr.split(whereSeparator: \.isNewline).map(String.init)
         let named = lines.indices.filter { lines[$0].hasSuffix("; redialing") }
@@ -126,7 +126,7 @@ struct RemoteFailureScanner: Sendable {
     }
 
     func remoteCommandFailed(_ reason: String) -> Bool {
-        let fast: Bool? = reason.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: Bool? = reason.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
             let count = buf.count
             for k in 0..<count where buf[k] >= 0x80 { return nil }
             let needle: StaticString = "the ssh link ended (ssh exit "
@@ -157,7 +157,7 @@ struct RemoteFailureScanner: Sendable {
             guard i > digitStart else { return false }
             let status = Int32(value)
             return status != 0 && status != 126 && status != 127 && status != 255
-        }
+        }.flatMap { $0 }
         if let fast { return fast }
         guard let mark = reason.range(of: "the ssh link ended (ssh exit ", options: .backwards) else { return false }
         guard let status = Int32(reason[mark.upperBound...].prefix { $0.isNumber }) else { return false }
@@ -168,20 +168,20 @@ struct RemoteFailureScanner: Sendable {
         guard let output else { return error }
         let trimmed = RemoteUTF8Scanner.shared.trimASCIIWhitespacesAndNewlines(output)
         guard !trimmed.isEmpty else { return error }
-        let containsFast: Bool? = error.utf8.withContiguousStorageIfAvailable { hBuf in
-            trimmed.utf8.withContiguousStorageIfAvailable { nBuf in
+        let containsFast: Bool? = error.utf8.withContiguousStorageIfAvailable { hBuf -> Bool? in
+            trimmed.utf8.withContiguousStorageIfAvailable { nBuf -> Bool? in
                 for b in hBuf where b >= 0x80 { return nil }
                 for b in nBuf where b >= 0x80 { return nil }
                 return containsExact(hBuf, 0, hBuf.count, nBuf)
-            }
-        }
+            }.flatMap { $0 }
+        }.flatMap { $0 }
         let alreadyContained = containsFast ?? error.contains(trimmed)
         return alreadyContained ? error : error + "\n" + trimmed
     }
 
     private func remoteFailureFromRaw(_ stderr: String) -> SSHFailure? {
         let utf8Scanner = RemoteUTF8Scanner.shared
-        let fast: SSHFailure?? = stderr.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: SSHFailure?? = stderr.utf8.withContiguousStorageIfAvailable { buf -> SSHFailure?? in
             let count = buf.count
             for k in 0..<count where buf[k] >= 0x80 { return nil }
             var spans: [(Int, Int)] = []
@@ -195,7 +195,7 @@ struct RemoteFailureScanner: Sendable {
                 spans.append((lineStart, i))
             }
             return Optional<SSHFailure?>.some(remoteFailureFromSpans(buf, spans: spans[...]))
-        }
+        }.flatMap { $0 }
         if let fast { return fast }
         return remoteFailureUnicode(stderr.split(whereSeparator: \.isNewline).map(String.init))
     }

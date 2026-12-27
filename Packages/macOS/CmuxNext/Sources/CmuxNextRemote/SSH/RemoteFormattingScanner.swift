@@ -64,7 +64,7 @@ struct RemoteFormattingScanner: Sendable {
 
     func dnsLabel(_ name: String) -> String? {
         let utf8Scanner = RemoteUTF8Scanner.shared
-        let fast: String?? = name.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: String?? = name.utf8.withContiguousStorageIfAvailable { buf -> String?? in
             let count = buf.count
             if count <= 128 {
                 return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: count) { out in
@@ -87,8 +87,8 @@ struct RemoteFormattingScanner: Sendable {
                     var hi = len
                     while lo < hi && (out[lo] == 0x2D || out[lo] == 0x2E) { lo += 1 }
                     while hi > lo && (out[hi - 1] == 0x2D || out[hi - 1] == 0x2E) { hi -= 1 }
-                    if lo >= hi { return Optional<String>.none }
-                    return Optional<String>.some(String(decoding: out[lo..<hi], as: UTF8.self))
+                    if lo >= hi { return Optional<String?>.some(nil) }
+                    return Optional<String?>.some(String(decoding: out[lo..<hi], as: UTF8.self))
                 }
             }
             var out: [UInt8] = []
@@ -106,8 +106,8 @@ struct RemoteFormattingScanner: Sendable {
             var hi = out.count
             while lo < hi && (out[lo] == 0x2D || out[lo] == 0x2E) { lo += 1 }
             while hi > lo && (out[hi - 1] == 0x2D || out[hi - 1] == 0x2E) { hi -= 1 }
-            return lo < hi ? Optional<String>.some(String(decoding: out[lo..<hi], as: UTF8.self)) : Optional<String>.none
-        }
+            return lo < hi ? Optional<String?>.some(String(decoding: out[lo..<hi], as: UTF8.self)) : Optional<String?>.some(nil)
+        }.flatMap { $0 }
         if let result = fast { return result }
         var out: [UInt8] = []
         out.reserveCapacity(name.utf8.count)

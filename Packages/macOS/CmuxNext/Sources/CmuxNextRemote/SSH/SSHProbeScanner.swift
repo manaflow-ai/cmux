@@ -7,7 +7,7 @@ struct SSHProbeScanner: Sendable {
     init() {}
 
     func parsePlatform(uname: String) -> RemotePlatform? {
-        let fast: RemotePlatform?? = uname.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: RemotePlatform?? = uname.utf8.withContiguousStorageIfAvailable { buf -> RemotePlatform?? in
             let count = buf.count
             var i = 0
             while i < count {
@@ -38,14 +38,14 @@ struct SSHProbeScanner: Sendable {
                 i += 1
             }
             let w1End = i
-            guard w0End > w0Start, w1End > w1Start else { return Optional<RemotePlatform>.none }
+            guard w0End > w0Start, w1End > w1Start else { return Optional<RemotePlatform?>.some(nil) }
             let os: RemotePlatform.OS
             if matchesStatic(buf, w0Start, w0End, "Linux") {
                 os = .linux
             } else if matchesStatic(buf, w0Start, w0End, "Darwin") {
                 os = .macOS
             } else {
-                return Optional<RemotePlatform>.none
+                return Optional<RemotePlatform?>.some(nil)
             }
             let arch: RemotePlatform.Arch
             if matchesStatic(buf, w1Start, w1End, "x86_64") || matchesStatic(buf, w1Start, w1End, "amd64") {
@@ -53,10 +53,10 @@ struct SSHProbeScanner: Sendable {
             } else if matchesStatic(buf, w1Start, w1End, "aarch64") || matchesStatic(buf, w1Start, w1End, "arm64") {
                 arch = .arm64
             } else {
-                return Optional<RemotePlatform>.none
+                return Optional<RemotePlatform?>.some(nil)
             }
-            return Optional<RemotePlatform>.some(RemotePlatform(os: os, arch: arch))
-        }
+            return Optional<RemotePlatform?>.some(RemotePlatform(os: os, arch: arch))
+        }.flatMap { $0 }
         if let fast { return fast }
         let words = uname.split(whereSeparator: \.isWhitespace).map(String.init)
         guard words.count >= 2 else { return nil }
@@ -77,7 +77,7 @@ struct SSHProbeScanner: Sendable {
 
     func parseProbeReport(stdout: String) -> SSHProbeReport? {
         let utf8Scanner = RemoteUTF8Scanner.shared
-        let fast: SSHProbeReport?? = stdout.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: SSHProbeReport?? = stdout.utf8.withContiguousStorageIfAvailable { buf -> SSHProbeReport?? in
             let count = buf.count
             for i in 0..<count where buf[i] >= 0x80 { return nil }
             var spans: [(Int, Int)] = []
@@ -102,7 +102,7 @@ struct SSHProbeScanner: Sendable {
                     break
                 }
             }
-            guard startIdx >= 0 else { return Optional<SSHProbeReport>.none }
+            guard startIdx >= 0 else { return Optional<SSHProbeReport?>.some(nil) }
             var endIdx = -1
             for idx in startIdx..<spans.count {
                 let (lo, hi) = spans[idx]
@@ -111,7 +111,7 @@ struct SSHProbeScanner: Sendable {
                     break
                 }
             }
-            guard endIdx >= 0 else { return Optional<SSHProbeReport>.none }
+            guard endIdx >= 0 else { return Optional<SSHProbeReport?>.some(nil) }
             let unameSpan = spans[startIdx]
             let unameStr = String(decoding: buf[(unameSpan.0 + 17)..<unameSpan.1], as: UTF8.self)
             let platform = parsePlatform(uname: unameStr)
@@ -147,8 +147,8 @@ struct SSHProbeScanner: Sendable {
             } else {
                 binary = .unrunnable("no output")
             }
-            return Optional<SSHProbeReport>.some(SSHProbeReport(platform: platform, binary: binary))
-        }
+            return Optional<SSHProbeReport?>.some(SSHProbeReport(platform: platform, binary: binary))
+        }.flatMap { $0 }
         if let fast { return fast }
         let lines = stdout.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         guard let start = lines.lastIndex(where: { $0.hasPrefix(SSHProbeReport.unameMarker) }),
@@ -169,9 +169,9 @@ struct SSHProbeScanner: Sendable {
     }
 
     func parseRefusal(_ output: String) -> RemoteRefusal? {
-        let fast: RemoteRefusal?? = output.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: RemoteRefusal?? = output.utf8.withContiguousStorageIfAvailable { buf -> RemoteRefusal?? in
             let count = buf.count
-            guard count >= 18 else { return Optional<RemoteRefusal>.none }
+            guard count >= 18 else { return Optional<RemoteRefusal?>.some(nil) }
             var mask: UInt8 = 0
             var i = 0
             let limit = count - 18
@@ -199,18 +199,18 @@ struct SSHProbeScanner: Sendable {
                         if (i > 0 && buf[i - 1] >= 0x80) || (endPos < count && buf[endPos] >= 0x80) {
                             return nil
                         }
-                        if bit == 1 { return Optional<RemoteRefusal>.some(.protocolOlder) }
+                        if bit == 1 { return Optional<RemoteRefusal?>.some(.protocolOlder) }
                         mask |= bit
                     }
                 }
                 i += 1
             }
-            if mask == 0 { return Optional<RemoteRefusal>.none }
-            if (mask & (1 << 1)) != 0 { return Optional<RemoteRefusal>.some(.protocolNewer) }
-            if (mask & (1 << 2)) != 0 { return Optional<RemoteRefusal>.some(.wrongApp) }
-            if (mask & (1 << 3)) != 0 { return Optional<RemoteRefusal>.some(.distributionMismatch) }
-            return Optional<RemoteRefusal>.some(.buildMismatch)
-        }
+            if mask == 0 { return Optional<RemoteRefusal?>.some(nil) }
+            if (mask & (1 << 1)) != 0 { return Optional<RemoteRefusal?>.some(.protocolNewer) }
+            if (mask & (1 << 2)) != 0 { return Optional<RemoteRefusal?>.some(.wrongApp) }
+            if (mask & (1 << 3)) != 0 { return Optional<RemoteRefusal?>.some(.distributionMismatch) }
+            return Optional<RemoteRefusal?>.some(.buildMismatch)
+        }.flatMap { $0 }
         if let fast { return fast }
         return RemoteRefusal.allCases.first { output.contains("[\($0.rawValue)]") }
     }

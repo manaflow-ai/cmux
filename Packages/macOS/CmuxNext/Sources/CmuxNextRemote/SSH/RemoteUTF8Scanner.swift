@@ -105,7 +105,7 @@ struct RemoteUTF8Scanner: Sendable {
     /// Parity with `text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) }`, nil if empty.
     func firstLineTrimmed(_ text: String?) -> String? {
         guard let text, !text.isEmpty else { return nil }
-        let fast: String?? = text.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: String?? = text.utf8.withContiguousStorageIfAvailable { buf -> String?? in
             let count = buf.count
             var i = 0
             while i < count {
@@ -114,7 +114,7 @@ struct RemoteUTF8Scanner: Sendable {
                 if !isASCIINewline(b) { break }
                 i += 1
             }
-            if i == count { return Optional<String>.none }
+            if i == count { return Optional<String?>.some(nil) }
             var end = i
             while end < count {
                 let b = buf[end]
@@ -126,10 +126,10 @@ struct RemoteUTF8Scanner: Sendable {
             var hi = end
             while lo < hi && isASCIIWhitespace(buf[lo]) { lo += 1 }
             while hi > lo && isASCIIWhitespace(buf[hi - 1]) { hi -= 1 }
-            if lo == hi { return Optional<String>.none }
-            if lo == 0 && hi == count { return Optional<String>.some(text) }
-            return Optional<String>.some(String(decoding: buf[lo..<hi], as: UTF8.self))
-        }
+            if lo == hi { return Optional<String?>.some(nil) }
+            if lo == 0 && hi == count { return Optional<String?>.some(text) }
+            return Optional<String?>.some(String(decoding: buf[lo..<hi], as: UTF8.self))
+        }.flatMap { $0 }
         if let result = fast { return result }
         let line = text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) }
         return line?.isEmpty == false ? line : nil
@@ -138,7 +138,7 @@ struct RemoteUTF8Scanner: Sendable {
     /// Parity with `text.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? fallback`.
     func lastLineTrimmed(_ text: String, fallback: String) -> String {
         if text.isEmpty { return fallback }
-        let fast: String? = text.utf8.withContiguousStorageIfAvailable { buf in
+        let fast: String? = text.utf8.withContiguousStorageIfAvailable { buf -> String? in
             var end = buf.count
             while end > 0 {
                 let b = buf[end - 1]
@@ -161,7 +161,7 @@ struct RemoteUTF8Scanner: Sendable {
             if lo == hi { return "" }
             if lo == 0 && hi == buf.count { return text }
             return String(decoding: buf[lo..<hi], as: UTF8.self)
-        }
+        }.flatMap { $0 }
         if let result = fast { return result }
         return text.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? fallback
     }
