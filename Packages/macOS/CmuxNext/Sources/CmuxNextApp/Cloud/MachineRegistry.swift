@@ -164,6 +164,9 @@ final class MachineRegistry {
         return firstRemote { $0.store.workspace(id: id) != nil }.flatMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }
     }
 
+    /// ``workspace(id:)`` for a write.
+    func workspaceOwner(byPerson: Bool) -> (String) -> (WorkspaceModel, DaemonService)? { workspace(id:) }
+
     /// ``workspace(id:)`` for an observer of one workspace: a listed one comes from the indexes (no store's list is read).
     func workspace(observingID id: String) -> (WorkspaceModel, DaemonService)? {
         (local.store.workspace(indexedID: id) != nil ? local : firstRemote { $0.store.workspace(indexedID: id) != nil }).flatMap { d in d.store.workspace(indexedID: id).map { ($0, d) } } ?? workspace(id: id)

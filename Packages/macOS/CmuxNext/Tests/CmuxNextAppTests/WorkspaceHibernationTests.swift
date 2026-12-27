@@ -16,12 +16,15 @@ import Testing
         var shown: Set<String> = []
         var policy = WorkspaceHibernationPlanner.Policy(enabled: true, idleMinutes: 60)
         var hibernatedCalls: [String] = []
+        /// Whether the person asked for each flag sent to the daemons, in order.
+        var keepAwakeByPerson: [Bool] = []
 
         init(_ ids: [String]) { residents = ids.map { WorkspaceHibernationResident(workspace: $0) } }
 
         func hibernationResidents() -> [WorkspaceHibernationResident] { residents }
         func hibernationShownWorkspaces() -> Set<String> { shown }
         func hibernationPolicy() -> WorkspaceHibernationPlanner.Policy { policy }
+        func mirrorKeepAwake(_ workspaces: Set<String>, keptAwake: Bool, byPerson: Bool) { keepAwakeByPerson.append(byPerson) }
         func hibernate(workspace: String) {
             hibernatedCalls.append(workspace)
             residents.removeAll { $0.workspace == workspace } // its memory is gone
@@ -52,6 +55,14 @@ import Testing
         let hibernation = WorkspaceHibernation(host: host, keepAwake: WorkspaceKeepAwakeStore(defaults: defaults), deadline: Deadline(),
                                                now: { clock.now })
         return (hibernation, host, clock, defaults)
+    }
+
+    /// The host tells the two apart: a pass may not turn it on again where the person turned it off.
+    @Test func onlyThePersonsSwitchSendsKeepAwakeAsTheirs() {
+        let (hibernation, host, _, _) = Self.make(["a"])
+        hibernation.toggleKeepAwake("a")
+        hibernation.pass()
+        #expect(host.keepAwakeByPerson == [true, false])
     }
 
     @Test func aWorkspaceHiddenPastTheSettingHibernatesOnceAndWakesWhenShown() {
