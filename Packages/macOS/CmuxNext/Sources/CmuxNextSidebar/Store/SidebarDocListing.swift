@@ -230,6 +230,7 @@ extension SidebarDocProjection {
         var byItem: [String: SidebarNode] = [:]
         for node in section.nodes {
             let item: String? = switch node {
+            case .workspace(let workspace) where workspace.machineID != section.machine?.id: projection.placedItem(workspace, drag: drag)
             case .workspace(let workspace): drag.item(.workspace(workspace.id))
             case .group(let group): group.id.rawValue
             case .item(let listed): listed.id

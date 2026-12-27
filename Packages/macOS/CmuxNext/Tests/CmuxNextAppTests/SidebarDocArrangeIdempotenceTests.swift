@@ -122,7 +122,7 @@ import Testing
     }
     /// A remote workspace's move into this Mac's list changes no row of either machine, and the rows' pass
     /// (`SidebarRows.show(unlessShown:)`) skips a set while the arrangement is current: the row of `cmux ssh` stayed
-    /// last until some other workspace changed.
+    /// last until some other workspace changed. It draws there before the daemon confirms the move, as Cmd-N's does.
     @Test func movingARemoteWorkspaceInThisMacsListMakesTheArrangementStale() {
         let box = MachineID("ssh:tinybox"), boxSection = "sec_m_s-box"
         let remote = SidebarDocWorkspaceRef(sessionID: "s-box", workspaceID: "ws-9")
@@ -141,10 +141,12 @@ import Testing
         let raw = Self.raw() + [SidebarSection(kind: .machine(SidebarMachine(id: box, name: "tinybox", kind: .ssh)), nodes: [.workspace(row)])]
         let store = SidebarDocStore(remote: nil), model = SidebarModel()
         model.groupsByComputer = false
+        // The daemon has not confirmed the remote row's item yet (its adopt and move are on the way): only its ref names it.
         model.docDrag = SidebarDocDrag(document: store, item: { key in
-            if case let .workspace(id) = key { return "itm_" + id.rawValue.dropFirst(3) }
+            if case let .workspace(id) = key, id.rawValue != "ws-9" { return "itm_" + id.rawValue.dropFirst(3) }
             return nil
-        }, section: { $0 == .machine(.local) ? Self.machine : $0 == .machine(box) ? boxSection : nil }, begin: { _ in [:] }, drop: { _, _ in })
+        }, section: { $0 == .machine(.local) ? Self.machine : $0 == .machine(box) ? boxSection : nil }, begin: { _ in [:] }, drop: { _, _ in },
+           adoptRef: { $0.rawValue == "ws-9" ? ["session_id": "s-box", "workspace_id": "ws-9", "workspace_key": "ws-9"] : nil })
         store.shown = home
         model.setSections(raw)
         #expect(model.arrangementIsCurrent)
