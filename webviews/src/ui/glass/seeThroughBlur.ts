@@ -28,6 +28,8 @@
 // clean layout (zero forced synchronous layouts). Closing the surface removes all of it. A window
 // without those observers (a test DOM) gets nothing.
 import { type RefObject, useLayoutEffect } from "react";
+import { getMediaQuery } from "../mediaQuery";
+import { observeRootAttributes } from "../rootAttributeObserver";
 import { createSharedResizeObserver } from "../sharedResizeObserver";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE } from "./glassState";
 import { REFRACTIONS, type Refraction, refractionNamed, rimMap } from "./rimRefraction";
@@ -371,8 +373,8 @@ function canFollow(view: Window): boolean {
 
 type RootWatcher = {
   listeners: Set<() => void>;
-  observer: MutationObserver;
-  media: MediaQueryList | null;
+  stopRoot: () => void;
+  media: MediaQueryList | undefined;
   onMediaChange: () => void;
 };
 
@@ -393,16 +395,10 @@ function watchDocumentGlass(
     const notify = () => {
       for (const listener of listeners) listener();
     };
-    const observer = new view.MutationObserver(notify);
-    if (doc.documentElement) {
-      observer.observe(doc.documentElement, { attributes: true, attributeFilter: ROOT_WATCH_ATTRIBUTES });
-    }
-    const media =
-      typeof view.matchMedia === "function" ? view.matchMedia("(prefers-reduced-transparency: reduce)") : null;
-    if (media && typeof media.addEventListener === "function") {
-      media.addEventListener("change", notify);
-    }
-    watcher = { listeners, observer, media, onMediaChange: notify };
+    const stopRoot = observeRootAttributes(doc, ROOT_WATCH_ATTRIBUTES, notify);
+    const media = getMediaQuery("(prefers-reduced-transparency: reduce)", view);
+    media?.addEventListener?.("change", notify);
+    watcher = { listeners, stopRoot, media, onMediaChange: notify };
     rootWatchers.set(doc, watcher);
   }
   watcher.listeners.add(onChange);
@@ -412,10 +408,8 @@ function watchDocumentGlass(
     stop: () => {
       current.listeners.delete(onChange);
       if (current.listeners.size === 0) {
-        current.observer.disconnect();
-        if (current.media && typeof current.media.removeEventListener === "function") {
-          current.media.removeEventListener("change", current.onMediaChange);
-        }
+        current.stopRoot();
+        current.media?.removeEventListener?.("change", current.onMediaChange);
         if (rootWatchers.get(doc) === current) rootWatchers.delete(doc);
       }
     },
