@@ -441,7 +441,8 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
         "CmuxMobileAuth", "CmuxMobileModel", "CmuxMobileNotifications", "CmuxMobileRealtime", "CmuxMobileShare",
         "CmuxMobileTransport", "CmuxMobileLive", "CmuxMobileWorkspaces",
     ]
-    let linuxTests = Set(linuxModules.map { $0 + "Tests" })
+    // CmuxMobileShareTests depends on CmuxMobileShareUI (SwiftUI), which stays out of the Linux projection.
+    let linuxTests = Set(linuxModules.map { $0 + "Tests" }).subtracting(["CmuxMobileShareTests"])
     package.products.removeAll { !linuxModules.contains($0.name) }
     package.targets.removeAll { !linuxModules.contains($0.name) && !linuxTests.contains($0.name) }
     for target in package.targets {
