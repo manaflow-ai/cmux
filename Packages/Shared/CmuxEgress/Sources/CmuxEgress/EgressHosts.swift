@@ -117,6 +117,7 @@ enum EgressHosts {
         "monitoring.googleapis.com",
         "o4507547940749312.ingest.us.sentry.io",
         "objects.githubusercontent.com",
+        "ollama.com",
         "open.bigmodel.cn",
         "openaccess-api.clevelandart.org",
         "openaccess-cdn.clevelandart.org",

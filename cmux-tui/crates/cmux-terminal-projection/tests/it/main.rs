@@ -4,6 +4,10 @@
 mod golden;
 #[path = "../held_rows.rs"]
 mod held_rows;
+#[path = "../parity.rs"]
+mod parity;
+#[path = "../projection.rs"]
+mod projection;
 #[path = "../sync_delta_bytes.rs"]
 mod sync_delta_bytes;
 #[path = "../sync_parity.rs"]

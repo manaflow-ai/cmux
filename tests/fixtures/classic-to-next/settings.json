@@ -1,0 +1,10 @@
+{
+  "paneBorderColor": "#112233",
+  "onlyClassic": { "mode": "fast" },
+  "app": { "language": "ja", "newWorkspacePlacement": "end", "globalFontMagnification": 120 },
+  "sidebar": { "showBranchDirectory": false, "showProgress": false },
+  "terminal": { "fontSize": "huge", "autoResumeAgentSessions": false },
+  "notifications": { "dockBadge": false, "paneFlash": false },
+  "shortcuts": { "showModifierHoldHints": false, "bindings": { "splitBrowserRight": "cmd+opt+d" } },
+  "ui": { "calm": "still", "newWorkspace": { "icon": "plus" } }
+}
