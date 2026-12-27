@@ -89,7 +89,7 @@ fn the_daemon_refuses_the_cloud_calls_that_copy_files_or_save_a_provider_key() {
     let call = |operation: &str, args: serde_json::Value, mutation: bool| {
         let params = json!({"machine": "current", "session": "current", "api": "http://127.0.0.1:1",
             "auth": "owner", "access_token": "test-token", "team": "team_1", "args": args});
-        let mut command = command(&server.dir, None);
+        let mut command = command(&server.dir, Some(&managed));
         command.args(["--json", "--socket"]).arg(&server.socket);
         command.args(["raw", "operation", operation, "--params-json", &params.to_string()]);
         if mutation {
