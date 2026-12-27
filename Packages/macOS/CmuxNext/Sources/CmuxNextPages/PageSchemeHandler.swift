@@ -369,6 +369,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         case "webp": return "image/webp"
         case "gif": return "image/gif"
         case "ico": return "image/vnd.microsoft.icon"
+        case "woff2": return "font/woff2"
         case "ttf": return "font/ttf"
         case "otf": return "font/otf"
         case "txt": return "text/plain"

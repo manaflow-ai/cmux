@@ -65,4 +65,73 @@ struct SettingsBackdropThumbnailsTests {
         #expect(hit.data == sample)
         #expect(fetchCount == fetchesAfterFill)
     }
+
+    @Test func chatFontLoadsFromUnpackedAndDeflatedAgentPaneChunks() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("chat-fonts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let interBytes = Data([0x77, 0x4F, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00, 0xDE, 0xAD])
+        let robotoBytes = Data([0x77, 0x4F, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00, 0xBE, 0xEF])
+        let cmuxSansBytes = Data([0x77, 0x4F, 0x46, 0x32, 0x11, 0x22, 0x33, 0x44])
+        let cmuxSansCandyBytes = Data([0x77, 0x4F, 0x46, 0x32, 0x55, 0x66, 0x77, 0x88])
+
+        let interChunk = Data("var C=\"data:font/woff2;base64,\(interBytes.base64EncodedString())\";export{C as default};\n".utf8)
+        try interChunk.write(to: folder.appendingPathComponent("Inter-latin-wght-TSAU3DG7.js"))
+
+        let robotoChunk = Data("var R=\"data:font/woff2;base64,\(robotoBytes.base64EncodedString())\";export{R as default};\n".utf8)
+        let robotoDeflated = try (robotoChunk as NSData).compressed(using: .zlib) as Data
+        try robotoDeflated.write(to: folder.appendingPathComponent("Roboto-latin-wght-QMAGORMM.js.deflate"))
+
+        // Prefix disambiguation: a shorter stem must not match a longer hyphenated font name.
+        try Data("var A=\"data:font/woff2;base64,\(cmuxSansBytes.base64EncodedString())\";export{A as default};\n".utf8)
+            .write(to: folder.appendingPathComponent("cmuxSans-latin-wght-XJGSSLY6.js"))
+        try Data("var B=\"data:font/woff2;base64,\(cmuxSansCandyBytes.base64EncodedString())\";export{B as default};\n".utf8)
+            .write(to: folder.appendingPathComponent("cmuxSansCandy-latin-wght-V46AYX7M.js"))
+        // Non-WOFF2 payload must be refused.
+        try Data("var Bad=\"data:font/woff2;base64,\(Data("not-woff2".utf8).base64EncodedString())\";export{Bad as default};\n".utf8)
+            .write(to: folder.appendingPathComponent("Broken-latin-wght-AAAA1111.js"))
+
+        let source = SettingsBackdropThumbnails(
+            choices: [],
+            userImages: nil,
+            chatFonts: SettingsChatFonts { folder }
+        )
+
+        // Route check through PageSchemeHandler for cmux.settings.
+        let interURL = try #require(URL(string: "cmux-page://cmux.settings/chat-font/Inter-latin-wght.woff2"))
+        guard case let .dynamic(interReq) = PageSchemeHandler.route(for: interURL, page: .settings, root: folder) else {
+            Issue.record("chat-font/<name>.woff2 is not a dynamic resource")
+            return
+        }
+        let inter = try #require(await source.resource(for: interReq))
+        #expect(inter.mimeType == "font/woff2")
+        #expect(inter.data == interBytes)
+
+        // Packed .js.deflate chunk inflates and decodes identically.
+        let robotoURL = try #require(URL(string: "cmux-page://cmux.settings/chat-font/Roboto-latin-wght.woff2"))
+        guard case let .dynamic(robotoReq) = PageSchemeHandler.route(for: robotoURL, page: .settings, root: folder) else {
+            Issue.record("chat-font/Roboto-latin-wght.woff2 is not a dynamic resource")
+            return
+        }
+        let roboto = try #require(await source.resource(for: robotoReq))
+        #expect(roboto.mimeType == "font/woff2")
+        #expect(roboto.data == robotoBytes)
+
+        // Disambiguation & caching.
+        let sansReq = PageResourceRequest(prefix: SettingsChatFonts.prefix, path: ["cmuxSans-latin-wght.woff2"],
+                                          url: URL(string: "cmux-page://cmux.settings/chat-font/cmuxSans-latin-wght.woff2")!)
+        let candyReq = PageResourceRequest(prefix: SettingsChatFonts.prefix, path: ["cmuxSansCandy-latin-wght.woff2"],
+                                           url: URL(string: "cmux-page://cmux.settings/chat-font/cmuxSansCandy-latin-wght.woff2")!)
+        #expect(try #require(await source.resource(for: sansReq)).data == cmuxSansBytes)
+        #expect(try #require(await source.resource(for: candyReq)).data == cmuxSansCandyBytes)
+        #expect(source.cache["chat-font/Inter-latin-wght.woff2"] == interBytes)
+
+        // Security & negative checks: traversal, non-woff2 extension, invalid magic, missing font.
+        for bad in ["../Inter-latin-wght.woff2", "Inter-latin-wght.js", "Broken-latin-wght.woff2", "Missing-latin-wght.woff2", "cmuxSans.woff2"] {
+            let req = PageResourceRequest(prefix: SettingsChatFonts.prefix, path: [bad],
+                                          url: URL(string: "cmux-page://cmux.settings/chat-font/invalid")!)
+            #expect(await source.resource(for: req) == nil, "expected nil for \(bad)")
+        }
+    }
 }
