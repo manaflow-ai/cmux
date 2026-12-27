@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon

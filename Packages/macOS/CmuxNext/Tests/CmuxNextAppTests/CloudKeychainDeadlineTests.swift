@@ -1,8 +1,9 @@
-@testable import CmuxNextDaemonService
 @testable import CmuxNextCloud
 @testable import CmuxNextDaemon
 import Foundation
 import Testing
+@testable import CmuxNextApp
+
 /// A Keychain that never answers (locked, asking for its password, or stuck) no longer holds the machine list:
 /// the install key's call answers ``KeychainTimedOut`` within Rust's deadline (`cmux_keychain_bounded`), the
 /// credential relay sends Rust's refusal naming the item, and the card reads which item to unlock or allow.
