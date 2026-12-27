@@ -43,9 +43,11 @@ export function readCachedMachines(storage: CacheStorage | undefined): CachedMac
 }
 
 export function writeCachedMachines(storage: CacheStorage | undefined, value: CachedMachines): void {
+  if (!storage) return;
   try {
-    if (value.machines.length === 0) return storage?.removeItem(KEY);
-    storage?.setItem(KEY, JSON.stringify({ ...value, machines: value.machines.slice(0, CACHED_MACHINES_MAX) }));
+    if (value.machines.length === 0) return storage.removeItem(KEY);
+    const raw = JSON.stringify({ ...value, machines: value.machines.slice(0, CACHED_MACHINES_MAX) });
+    if (storage.getItem(KEY) !== raw) storage.setItem(KEY, raw);
   } catch {
     // A full or refused store: the next open waits for the owner, as before.
   }

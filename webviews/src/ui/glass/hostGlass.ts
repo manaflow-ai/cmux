@@ -52,7 +52,7 @@
 import { pageDrawsHover } from "../hoverLook";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE, LIVE_BACKGROUND_ATTRIBUTE } from "./glassState";
 import { onVisualViewport, visualViewportScale } from "../visualViewportBox";
-import { INTERFACE_SCALE_EVENT } from "../interfaceScale";
+import { onInterfaceScaleChange } from "../interfaceScale";
 import { createSharedResizeObserver } from "../sharedResizeObserver";
 import {
   attachSeeThroughBlur,
@@ -699,7 +699,7 @@ export function reportHostGlass(
   view.addEventListener("scroll", follow, { capture: true, passive: true });
   view.addEventListener("resize", follow, { passive: true });
   // Page zoom or Interface Scale change (the App's scale script ends with this event).
-  view.addEventListener(INTERFACE_SCALE_EVENT, follow);
+  const stopScale = onInterfaceScaleChange(follow, view);
   // A trackpad pinch zooms and pans the visual viewport without layout change: boxes move on screen.
   view.visualViewport?.addEventListener("resize", follow, { passive: true });
   view.visualViewport?.addEventListener("scroll", follow, { passive: true });
@@ -715,7 +715,7 @@ export function reportHostGlass(
     restyled.disconnect();
     view.removeEventListener("scroll", follow, { capture: true });
     view.removeEventListener("resize", follow);
-    view.removeEventListener(INTERFACE_SCALE_EVENT, follow);
+    stopScale();
     view.visualViewport?.removeEventListener("resize", follow);
     view.visualViewport?.removeEventListener("scroll", follow);
     doc.removeEventListener("transitionrun", follow, true);
