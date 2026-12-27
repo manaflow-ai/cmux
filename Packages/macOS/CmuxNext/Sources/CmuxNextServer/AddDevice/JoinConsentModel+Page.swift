@@ -5,11 +5,15 @@ import os
 import CmuxNextCompat
 
 extension JoinConsentModel {
-    /// The Labs switch (`labs.machineJoin`).
+    /// The Labs switch (`labs.machineJoin`): the screen and control consents, and Mac Screen's gate.
     public var enabled: Bool { services.enabled() }
 
-    /// The switches show: the Labs switch is on and this Mac holds a join credential that is not revoked.
-    public var shown: Bool { services.enabled() && status?.credentialPresent == true && status?.revoked != true }
+    /// Whether this Mac has `surface`'s switch and sheet. The person's other Macs ask to open here with that Labs
+    /// switch on or off (acpmux asks either way), so theirs always is.
+    func offers(_ surface: JoinConsentSurface) -> Bool { surface == .signedInMachines || enabled }
+
+    /// The switches show: this Mac holds a join credential that is not revoked.
+    public var shown: Bool { status?.credentialPresent == true && status?.revoked != true }
 
     /// Share This Mac's join default (Z4): whether the last join read is to `auth`'s person's own account.
     public func ownsJoin(_ auth: CloudAuth?) -> Bool { shareJoin?.isOwn(signedIn: auth) ?? false }
@@ -60,12 +64,12 @@ extension JoinConsentModel {
         let known = consentSupported == true && consent != nil && proven
         let why = consentSupported == false ? JoinConsentUnread.unsupported : unread ?? .readFailed(nil)
         let page = JoinConsentPage(
-            title: JoinConsentStrings.section, joined: JoinConsentStrings.joined(team: team, name: name), help: JoinConsentStrings.help,
-            error: lastError ?? (consentSupported == false || consent == nil || !proven ? why.pageText : nil),
+            title: JoinConsentStrings.section, joined: JoinConsentStrings.joined(team: team, name: name), help: enabled ? JoinConsentStrings.help : "",
+            error: lastError ?? (consentSupported == false || consent == nil || !proven ? why.pageText(macScreen: enabled) : nil),
             busy: writing,
             known: known,
             revokeAll: known || !proven ? nil : JoinConsentStrings.revokeAll,
-            switches: JoinConsentSurface.allCases.map {
+            switches: JoinConsentSurface.allCases.filter(offers).map {
                 JoinConsentPage.Switch(surface: $0.rawValue, title: JoinConsentStrings.title($0), help: JoinConsentStrings.switchHelp($0),
                                        keywords: JoinConsentStrings.searchWords($0), on: consent?.allows($0) == true)
             })

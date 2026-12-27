@@ -66,6 +66,10 @@ public nonisolated struct JoinConsentStrings {
     static var unread: String {
         s("devices.join.unread", "This Mac could not read what it allows, so Mac Screen is refused until it can. The switches come back when it reads again.")
     }
+    /// ``unread`` with the Labs switch off: one switch, and nothing about Mac Screen.
+    static var otherMacsUnread: String {
+        s("devices.join.otherMacsUnread", "This Mac could not read what it allows. The switch comes back when it reads again.")
+    }
     static var notRunning: String {
         s("devices.join.notRunning", "cmux's background service isn't running, so Mac Screen is refused.")
     }

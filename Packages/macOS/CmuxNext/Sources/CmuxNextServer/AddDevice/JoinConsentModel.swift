@@ -75,6 +75,8 @@ public final class JoinConsentModel {
 
     /// One read: the join status and acpmux's record.
     private struct Reading {
+        /// SECURITY: the Labs switch was on when it began; only then may Mac Screen serve on it.
+        var screens: Bool
         var status: JoinStatus?
         var consent: JoinConsentRecord?
         var supported: Bool?
@@ -104,7 +106,7 @@ public final class JoinConsentModel {
 
     /// The Labs switch turned on or off, at once and without waiting on acpmux: what was read before no
     /// longer counts, nothing is allowed until the next read (a running Mac Screen session stops when the
-    /// switch turns on), a grant still on its way is never sent, and with it off an open sheet closes.
+    /// switch turns on), a grant still on its way is never sent, and with it off a screen or control sheet closes.
     public func featureSwitched() {
         grantGate.invalidate()
         generation += 1
@@ -114,7 +116,7 @@ public final class JoinConsentModel {
         consentSupported = nil
         unread = nil
         changed()
-        if !enabled, ask != nil { dismissAsk() }
+        if let ask, !offers(ask.surface) { dismissAsk() }
     }
 
     private enum ReadKind {
@@ -135,25 +137,25 @@ public final class JoinConsentModel {
         if duringWrite, kind == .plain { askedDuringWrite = true }
         if !duringWrite { generation += 1 }
         let mine = generation
-        var reading = Reading()
-        if services.enabled() {
-            reading.status = await services.status()
-            switch await services.open() {
-            case .failed(let why):
-                reading.unread = why
-            case .line(let line):
-                reading.supported = line.supportsConsent
-                if line.supportsConsent {
-                    reading.consent = await line.read()
-                    reading.unread = reading.consent == nil ? .readFailed(line.readError) : line.notProven
-                } else {
-                    reading.unread = .unsupported
-                }
-                line.close()
+        var reading = Reading(screens: enabled)
+        if reading.screens { reading.status = await services.status() }
+        switch await services.open() {
+        case .failed(let why):
+            reading.unread = why
+        case .line(let line):
+            reading.supported = line.supportsConsent
+            if line.supportsConsent {
+                reading.consent = await line.read()
+                reading.unread = reading.consent == nil ? .readFailed(line.readError) : line.notProven
+            } else {
+                reading.unread = .unsupported
             }
-            // Every way the page is left without a record it may change says why, here and on the page.
-            if let why = reading.unread { Self.logger.error("join consent: \(why.description, privacy: .public)") }
+            line.close()
         }
+        // Labs off: a Mac acpmux says is not joined shows nothing, so its status (a process) is not read.
+        if !reading.screens, reading.consent?.consentRequired != false { reading.status = await services.status() }
+        // Every way the page is left without a record it may change says why, here and on the page.
+        if let why = reading.unread { Self.logger.error("join consent: \(why.description, privacy: .public)") }
         guard !duringWrite, mine == generation, kind == .afterWrite || !writing else { return (reading, false) }
         apply(reading)
         return (reading, true)
@@ -161,16 +163,15 @@ public final class JoinConsentModel {
 
     private func apply(_ reading: Reading) {
         status = reading.status
-        if let joined = reading.status { shareJoin = fixtureActive() ? nil : joined }
+        if reading.screens, let joined = reading.status { shareJoin = fixtureActive() ? nil : joined }
         consent = reading.consent
-        verified = reading.gating
+        verified = reading.screens ? reading.gating : nil
         consentSupported = reading.supported
         unread = reading.unread
         changed()
-        // The Labs switch went off, or the join went away or was revoked (said so, not merely unread): an
-        // open sheet can no longer allow.
-        let gone = !enabled || reading.status?.credentialPresent == false || reading.status?.revoked == true
-        if gone, ask != nil { dismissAsk() }
+        // Its Labs switch went off, the join was read as gone or revoked, or another install here answered: nothing to allow.
+        let gone = reading.status?.credentialPresent == false || reading.status?.revoked == true
+        if let ask, gone || !offers(ask.surface) || reading.gating?.answered(ask.surface) == true { dismissAsk() }
         // acpmux refused a team machine for a surface still off: the first such refusal shows the sheet.
         // One of the person's other Macs asking for a workspace shows it while that ask is unanswered
         // (acpmux keeps the answer), naming the Mac when acpmux recorded it, unless the sheet already
@@ -222,7 +223,7 @@ public final class JoinConsentModel {
         }
         // When that read fails, the switches show the record acpmux answered the write with; Mac Screen
         // still has nothing it may serve on until a read gets through.
-        if current, enabled, reading.consent == nil, let written {
+        if current, offers(surface), reading.consent == nil, let written {
             consent = written
             changed()
         }
@@ -253,10 +254,10 @@ public final class JoinConsentModel {
             return (text, nil)
         }
         if on {
-            // An on only for a joined, unrevoked Mac with the Labs switch on, as this read finds it (acpmux
+            // An on only for a joined, unrevoked Mac that offers the switch, as this read finds it (acpmux
             // checks the person itself; this keeps a grant off a Mac that shows no switches).
             let (reading, _) = await read(.writeCheck)
-            guard enabled else { return refuse(JoinConsentStrings.changedMeanwhile, "the Labs switch is off") }
+            guard offers(surface) else { return refuse(JoinConsentStrings.changedMeanwhile, "the Labs switch is off") }
             // An unread join status (the CLI failed) is not "not joined": it says only that this Mac could not confirm.
             guard let joinStatus = reading.status else { return refuse(failed, "this Mac's join status could not be read") }
             guard joinStatus.credentialPresent, !joinStatus.revoked else {
@@ -276,20 +277,20 @@ public final class JoinConsentModel {
         let line: any JoinConsentLine
         switch await services.open() {
         case .line(let opened): line = opened
-        case .failed(let why): return refuse(why.pageText, "no line to acpmux: \(why.description)")
+        case .failed(let why): return refuse(why.pageText(macScreen: enabled), "no line to acpmux: \(why.description)")
         }
         defer { line.close() }
         // SECURITY: only the person at this Mac turns a surface on (acpmux also takes a revoke only from
         // the person's connection; the page asks no gesture for one, since it narrows).
         if on, !line.isPerson {
             let why = line.notProven ?? .notProven(foreignPath: nil, why: "not the person's")
-            return refuse(why.pageText, why.description)
+            return refuse(why.pageText(macScreen: enabled), why.description)
         }
         guard line.supportsConsent else { return refuse(on ? JoinConsentStrings.unsupported : failed, JoinConsentUnread.unsupported.description) }
         // The Labs switch may have turned off (and on again) while the line opened: a grant is sent only
         // at its own generation, with the switch on and no settings load since it started. The line checks
         // the ticket once more as it writes, since either can change after this check.
-        if on, !enabled || generation != mine || services.settingsEpoch() != epoch {
+        if on, !offers(surface) || generation != mine || services.settingsEpoch() != epoch {
             return refuse(JoinConsentStrings.changedMeanwhile, "the Labs switch or the settings changed while it was asked")
         }
         guard let written = await line.set(surface, granted: on, ticket: on ? ticket : nil) else {
@@ -311,11 +312,11 @@ public final class JoinConsentModel {
     /// Only with Screen sharing granted and Full Control with Control granted too.
     public func permitsMacScreen(control: Bool) -> Bool {
         guard services.enabled() else { return true }
-        return Self.permits(Reading(status: status, consent: verified, supported: consentSupported), control: control)
+        return Self.permits(Reading(screens: true, status: status, consent: verified, supported: consentSupported), control: control)
     }
 
     private static func permits(_ reading: Reading, control: Bool) -> Bool {
-        guard reading.supported == true, let consent = reading.gating else { return false }
+        guard reading.screens, reading.supported == true, let consent = reading.gating else { return false }
         if consent.consentRequired == false { return true }
         return consent.screen && (!control || consent.control)
     }
@@ -345,13 +346,13 @@ public final class JoinConsentModel {
     }
 
     /// acpmux refused a team machine's request with `consent_required`: the first one on this Mac
-    /// shows the sheet, once. Later ones, or any while the Labs switch is off, show nothing. A
+    /// shows the sheet, once. Later ones, or a screen or control one while the Labs switch is off, show nothing. A
     /// `signedInMachines` ask is asked once by acpmux, which keeps its answer per account, so it does not
     /// take or spend this Mac's one screen-or-control ask. True when the sheet showed it.
     @discardableResult
     public func refused(_ refusal: JoinConsentRefusal) -> Bool {
         let once = refusal.surface != .signedInMachines
-        guard services.enabled(), ask == nil, !once || !services.askShown() else { return false }
+        guard offers(refusal.surface), ask == nil, !once || !services.askShown() else { return false }
         if once { services.markAskShown() }
         ask = refusal
         askError = nil
@@ -366,9 +367,9 @@ public final class JoinConsentModel {
     @discardableResult
     public func answer(allow: Bool) async -> String? {
         guard let refusal = ask, !writing else { return nil }
-        guard allow, services.enabled() else {
+        guard allow, offers(refusal.surface) else {
             dismissAsk()
-            if refusal.surface == .signedInMachines, services.enabled() { return await set(.signedInMachines, on: false) }
+            if refusal.surface == .signedInMachines { return await set(.signedInMachines, on: false) }
             return nil
         }
         if let error = await set(refusal.surface, on: true) {

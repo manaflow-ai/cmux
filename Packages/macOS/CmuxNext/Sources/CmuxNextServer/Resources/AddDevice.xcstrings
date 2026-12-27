@@ -656,6 +656,138 @@
         }
       }
     },
+    "devices.join.otherMacsUnread": {
+      "comment": "Settings > Devices, with only the Your other Macs switch there: this Mac's consent record could not be read, so the switch is off for now.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac could not read what it allows. The switch comes back when it reads again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تعذّر على هذا الـ Mac قراءة ما يسمح به. يعود المفتاح عندما يقرأ مجددًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ovaj Mac nije mogao pročitati šta dozvoljava. Prekidač se vraća kada ponovo pročita."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac kunne ikke læse, hvad den tillader. Kontakten vender tilbage, når den læser igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dieser Mac konnte nicht lesen, was er erlaubt. Der Schalter erscheint wieder, sobald er erneut lesen kann."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac no pudo leer lo que permite. El interruptor vuelve cuando lea de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ce Mac n'a pas pu lire ce qu'il autorise. L'interrupteur revient dès qu'il peut relire."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Questo Mac non è riuscito a leggere cosa consente. L'interruttore torna quando legge di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この Mac が許可している内容を読み取れませんでした。再び読み取れるとスイッチが戻ります。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac នេះមិនអាចអានអ្វីដែលវាអនុញ្ញាតបានទេ។ កុងតាក់នឹងត្រលប់មកវិញនៅពេលវាអានម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac이 허용하는 항목을 읽지 못했습니다. 다시 읽으면 스위치가 돌아옵니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Mac-en kunne ikke lese hva den tillater. Bryteren kommer tilbake når den leser igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ten Mac nie mógł odczytać, na co zezwala. Przełącznik wróci, gdy znów odczyta."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Этот Mac не смог прочитать, что он разрешает. Переключатель вернётся, когда он снова прочитает."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mac เครื่องนี้อ่านสิ่งที่อนุญาตไม่ได้ สวิตช์จะกลับมาเมื่ออ่านได้อีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac neye izin verdiğini okuyamadı. Yeniden okuduğunda anahtar geri gelir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Цей Mac не зміг прочитати, що він дозволяє. Перемикач повернеться, коли він знову прочитає."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Mac này không đọc được những gì nó cho phép. Công tắc sẽ trở lại khi nó đọc lại được."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Este Mac não conseguiu ler o que permite. A chave volta quando ele ler de novo."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac 无法读取它所允许的内容。再次读取后开关会恢复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac 無法讀取它所允許的內容。再次讀取後開關會恢復。"
+          }
+        }
+      }
+    },
     "devices.join.busy": {
       "extractionState": "manual",
       "localizations": {

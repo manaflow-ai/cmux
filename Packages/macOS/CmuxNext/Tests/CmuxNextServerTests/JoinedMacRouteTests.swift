@@ -151,4 +151,16 @@ import Testing
         let options = store.openOptions(opened: [])
         #expect(Set(options.map { "\($0.title) \($0.subtitle ?? "")" }).count == 3, "\(options)")
     }
+
+    /// Each cmux on this Mac is a joined machine of its own: none of them is another Mac to open, also when the system
+    /// now has another host name than they joined with.
+    @Test func thePickerLeavesOutEveryInstallOnThisMac() {
+        let store = JoinedMachineStore(service: { nil })
+        store.finishRead(["m_now", "m_old1", "m_old2"].map {
+            JoinedMachine(id: $0, name: "laptop", state: .online, platform: "macos", hostname: "Laptop.local")
+        } + [Self.studio], ticket: store.beginRead())
+        #expect(store.openOptions(opened: [], own: "m_now", hostName: "mac-7.lan").map(\.id) == ["joined:machine_s1"])
+        #expect(store.openOptions(opened: [], own: nil, hostName: "laptop").map(\.id) == ["joined:machine_s1"])
+        #expect(store.openOptions(opened: [], own: "m_now").first?.subtitle == "studio.local", "one Mac of its name says no id")
+    }
 }

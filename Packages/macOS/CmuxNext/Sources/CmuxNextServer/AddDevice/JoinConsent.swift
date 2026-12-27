@@ -133,6 +133,11 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
                                  signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil)
     }
 
+    /// The person answered another Mac's ask (each cmux on this Mac shows it, and acpmux keeps the one answer).
+    func answered(_ surface: JoinConsentSurface) -> Bool {
+        surface == .signedInMachines && (signedInMachines || lastRefusal == .signedInMachines && !signedInMachinesAskOpen)
+    }
+
     public func allows(_ surface: JoinConsentSurface) -> Bool {
         switch surface {
         case .screen: screen
