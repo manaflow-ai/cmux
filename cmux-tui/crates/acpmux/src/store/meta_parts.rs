@@ -20,7 +20,7 @@
 //! than its `session.json` shows the older list until the agent's next report, never loses a
 //! person's setting.
 
-use super::{SessionMeta, SharedRows, SharedValue, ToolInventory, ToolRow};
+use super::{CompactJson, SessionMeta, SharedRows, ToolInventory, ToolRow};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -71,7 +71,7 @@ fn split<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// `SessionMeta::available_commands`' `skip_serializing_if`.
-pub(crate) fn skip_commands(commands: &Option<SharedValue>) -> bool {
+pub(crate) fn skip_commands(commands: &Option<CompactJson>) -> bool {
     commands.is_none() || splitting()
 }
 
@@ -104,12 +104,12 @@ pub(crate) fn tools_without_rows<S: serde::Serializer>(
 struct PartsOut<'a> {
     fingerprint: &'a str,
     #[serde(skip_serializing_if = "no_value")]
-    available_commands: &'a Option<SharedValue>,
+    available_commands: &'a Option<CompactJson>,
     #[serde(skip_serializing_if = "none_of")]
     tool_rows: &'a [ToolRow],
 }
 
-fn no_value(value: &&Option<SharedValue>) -> bool {
+fn no_value(value: &&Option<CompactJson>) -> bool {
     value.is_none()
 }
 
@@ -122,8 +122,8 @@ fn none_of<T>(items: &&[T]) -> bool {
 struct PartsIn {
     #[serde(default)]
     fingerprint: String,
-    #[serde(default)]
-    available_commands: Option<SharedValue>,
+    #[serde(default, deserialize_with = "CompactJson::deserialize_opt_interned")]
+    available_commands: Option<CompactJson>,
     #[serde(default)]
     tool_rows: SharedRows,
 }
@@ -131,7 +131,7 @@ struct PartsIn {
 /// The fields hashed, in one order.
 #[derive(Serialize)]
 struct Hashed<'a> {
-    commands: &'a Option<SharedValue>,
+    commands: &'a Option<CompactJson>,
     rows: &'a [ToolRow],
 }
 
@@ -178,10 +178,15 @@ struct Stamp {
 }
 
 fn read_fingerprint_on_disk(dir: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct FingerprintOnly {
+        #[serde(default)]
+        fingerprint: String,
+    }
     let mut file = crate::config::private_state_file(&dir.join(PARTS_FILE)).ok()?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut file, &mut bytes).ok()?;
-    let parts: PartsIn = serde_json::from_slice(&bytes).ok()?;
+    let parts: FingerprintOnly = serde_json::from_slice(&bytes).ok()?;
     Some(parts.fingerprint)
 }
 
@@ -257,7 +262,7 @@ struct Seen {
     /// copies has this fingerprint without hashing them again: before, every save of a chat
     /// serialized its commands and tool rows (up to ~1 MB) only to hash them, the same bytes each
     /// turn (sessions-2000-attached, `write_snapshot`).
-    from: Option<(Option<SharedValue>, SharedRows)>,
+    from: Option<(Option<CompactJson>, SharedRows)>,
     used: u64,
 }
 

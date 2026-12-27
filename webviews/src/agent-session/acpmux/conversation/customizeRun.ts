@@ -202,7 +202,9 @@ function persistRun(key: string, state: RunState): void {
   const trimmed = Object.entries(current).slice(-(RUNS_CAP - 1));
   persistedRuns = Object.fromEntries([...trimmed, [key, entry]]);
   try {
-    globalThis.localStorage?.setItem(RUNS_STORAGE_KEY, JSON.stringify(persistedRuns));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(persistedRuns);
+    if (store && store.getItem(RUNS_STORAGE_KEY) !== raw) store.setItem(RUNS_STORAGE_KEY, raw);
   } catch {
     // Full or blocked storage keeps the state for this page only.
   }

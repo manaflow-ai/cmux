@@ -4,6 +4,7 @@ import { postNative } from "./native";
 import { NativeError } from "./nativeError";
 import type { AcpmuxSnapshot } from "./model";
 import { lazyChunk } from "../../lazyChunk";
+import { weakJsonKey } from "../../ui/runtimeCache";
 import {
   EMPTY_MODEL_CATALOG,
   buildPickerCatalog,
@@ -66,7 +67,9 @@ function remembered(): State {
 
 function remember(delivery: ModelCatalogDelivery): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ catalog: delivery.catalog, user: delivery.user }));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify({ catalog: delivery.catalog, user: delivery.user });
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // Storage full or off: the next launch starts on the bundled catalog.
   }
@@ -243,6 +246,16 @@ function sharedPickerCatalog(
  * for the catalog and acpmux for its harness list (profiles can change while the pane is open; a
  * push event from acpmux will replace this re-fetch later).
  */
+const optStr = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
+function configOptionsKey(options: unknown): string {
+  if (options === undefined) return "u";
+  if (options === null || typeof options !== "object") return `p:${String(options)}`;
+  return weakJsonKey(options);
+}
+export function sessionCatalogKey(session: { harness?: string; model?: string; configOptions?: unknown }): string {
+  return `${optStr(session.harness)},${optStr(session.model)},${configOptionsKey(session.configOptions)}`;
+}
+
 export function usePickerCatalog(
   acpmux: AcpmuxSnapshot["catalog"],
   session?: {
@@ -260,7 +273,7 @@ export function usePickerCatalog(
   // The session by its value: each summary update gives the same harness, model and options in new
   // objects (18 of a streamed reply's 80 renders here at 6000 rows, composer-typing.bench.ts stream
   // mode), and each rebuilt the whole picker catalog, 4-8 ms inside a tool call's 60-80 ms commit.
-  const sessionKey = session ? JSON.stringify([session.harness, session.model, session.configOptions]) : "";
+  const sessionKey = session ? sessionCatalogKey(session) : "";
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- the session's value is its key.
   const sameSession = useMemo(() => session, [sessionKey]);
   const picker = useMemo(

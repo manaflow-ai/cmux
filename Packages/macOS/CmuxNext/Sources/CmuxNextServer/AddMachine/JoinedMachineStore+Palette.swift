@@ -1,5 +1,4 @@
 public import CmuxNextActions
-public import CmuxNextPalette
 
 /// The palette's pick for Check, Rotate Credential and Revoke… on a joined machine: a machine joined
 /// through the hub, not a connected one (`paletteTargetSource` `joined` in the action catalog,

@@ -53,10 +53,16 @@ export type WhoAmI = { signedIn: false } | { signedIn: true; name: string; avata
 export type WhoAmIFetch = (shareId: string) => Promise<WhoAmI>;
 
 const ANONYMOUS: WhoAmI = { signedIn: false };
+const avatarUtf8 = new TextEncoder();
 
 /** A profile picture the page may load: an https URL of at most 1024 bytes, as the daemon bounds it. */
 export function avatarUrl(value: unknown): string | undefined {
-  if (typeof value !== "string" || new TextEncoder().encode(value).length > 1024) return undefined;
+  if (
+    typeof value !== "string" ||
+    value.length > 1024 ||
+    (value.length * 3 > 1024 && avatarUtf8.encode(value).byteLength > 1024)
+  )
+    return undefined;
   try {
     return new URL(value).protocol === "https:" ? value : undefined;
   } catch {

@@ -107,7 +107,7 @@ function clearCloudCache(): void {
   cachedCloudRaw = undefined;
   if (canUseCloudCache())
     try {
-      window.localStorage.removeItem(CLOUD_CACHE_KEY);
+      if (window.localStorage.getItem(CLOUD_CACHE_KEY) !== null) window.localStorage.removeItem(CLOUD_CACHE_KEY);
     } catch {}
 }
 

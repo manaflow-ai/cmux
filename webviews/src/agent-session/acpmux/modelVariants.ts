@@ -1,3 +1,8 @@
+function allocArray<T>(length: number): T[] {
+  const arr: T[] = [];
+  arr.length = length;
+  return arr;
+}
 // One row per model in the model menu (Lawrence 2026-10-22, an OpenCode chat's menu listing "DeepSeek
 // V4 Pro [New]", "OpenRouter/DeepSeek V4 Pro", "DeepSeek/DeepSeek V4 Pro" and more: "spacing + needs
 // search", "we should just have a standard model picker"). A harness that routes to several providers
@@ -23,7 +28,7 @@ export type ModelGroup<T> = {
 };
 
 /// Providers' names as they write them; any other is its id, capitalized.
-const PROVIDER_NAMES: Record<string, string> = {
+const PROVIDER_NAMES: Record<string, string> = Object.assign(Object.create(null), {
   anthropic: "Anthropic",
   deepseek: "DeepSeek",
   google: "Google",
@@ -39,15 +44,65 @@ const PROVIDER_NAMES: Record<string, string> = {
   together: "Together",
   xai: "xAI",
   zai: "Z.ai",
-};
+});
 
 /// A provider's name as it writes it, for its id ("opencode-go" is "OpenCode Go"); any other id
 /// capitalized.
 export function providerName(id: string): string {
-  return PROVIDER_NAMES[id.toLowerCase()] ?? (id ? id[0]!.toUpperCase() + id.slice(1) : id);
+  const direct = PROVIDER_NAMES[id];
+  if (direct !== undefined) return direct;
+  const lower = id.toLowerCase();
+  const known = PROVIDER_NAMES[lower];
+  if (known !== undefined) return known;
+  return id ? id[0]!.toUpperCase() + id.slice(1) : id;
 }
 
 const BRACKET_TAG = /\s*\[([^\]]+)\]\s*$/;
+
+function isAsciiWs(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+}
+
+/** Zero-regex fast path for `/\s*\[([^\]]+)\]\s*$/`, falling back only on non-ASCII whitespace. */
+function splitBracketTag(text: string): { name: string; tag: string | undefined } {
+  let end = text.length;
+  while (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (isAsciiWs(code)) {
+      end -= 1;
+      continue;
+    }
+    if (code >= 128) {
+      const match = BRACKET_TAG.exec(text);
+      if (!match) return { name: text, tag: undefined };
+      return { name: text.slice(0, match.index), tag: match[1] };
+    }
+    break;
+  }
+  if (end < 3 || text.charCodeAt(end - 1) !== 93) return { name: text, tag: undefined };
+  let open = end - 2;
+  while (open >= 0) {
+    const code = text.charCodeAt(open);
+    if (code === 93) return { name: text, tag: undefined };
+    if (code === 91) break;
+    open -= 1;
+  }
+  if (open < 0 || open === end - 2) return { name: text, tag: undefined };
+  const tag = text.slice(open + 1, end - 1);
+  let nameEnd = open;
+  while (nameEnd > 0) {
+    const code = text.charCodeAt(nameEnd - 1);
+    if (isAsciiWs(code)) {
+      nameEnd -= 1;
+      continue;
+    }
+    if (code >= 128) {
+      return { name: text.slice(0, open).trimEnd(), tag };
+    }
+    break;
+  }
+  return { name: text.slice(0, nameEnd), tag };
+}
 
 /// Who serves a row and what model it is: `provider` (absent for a bare id), `key` (the model's id
 /// without any provider path, which rows of one model share) and the name without a provider prefix
@@ -58,28 +113,22 @@ export function providerOf(model: VariantModel): {
   name: string;
   tag?: string;
 } {
-  const parts = model.id.split("/");
-  const id = parts.length > 1 ? parts[0]! : undefined;
+  const idStr = model.id;
+  const firstSlash = idStr.indexOf("/");
+  const rawProvider = firstSlash >= 0 ? idStr.slice(0, firstSlash) : undefined;
+  const lastSlash = firstSlash >= 0 ? idStr.lastIndexOf("/") : -1;
   const slash = model.name.lastIndexOf("/");
   const bare = slash > 0 ? model.name.slice(slash + 1).trim() : model.name.trim();
-  const tag = BRACKET_TAG.exec(bare)?.[1];
+  const { name, tag } = splitBracketTag(bare);
   // The route prefix is authoritative. Names can carry an owner ("Qwen/Coder 3")
   // that must never be shown as the provider (OpenRouter).
-  const provider = id ? providerName(id) : undefined;
-  return {
-    ...(provider ? { provider } : {}),
-    key: (parts.at(-1) ?? model.id).toLowerCase(),
-    name: bare.replace(BRACKET_TAG, ""),
-    ...(tag ? { tag } : {}),
-  };
+  const provider = rawProvider ? providerName(rawProvider) : undefined;
+  const key = (lastSlash >= 0 ? idStr.slice(lastSlash + 1) : idStr).toLowerCase();
+  const result: { provider?: string; key: string; name: string; tag?: string } = { key, name };
+  if (provider) result.provider = provider;
+  if (tag) result.tag = tag;
+  return result;
 }
-
-/// The owner a row's id names between its provider and its model ("openrouter/qwen/coder-3" is
-/// "qwen"); a "provider/model" id names none.
-const ownerOf = (id: string): string | undefined => {
-  const parts = id.toLowerCase().split("/");
-  return parts.length > 2 ? parts.slice(1, -1).join("/") : undefined;
-};
 
 /// `models` as one row per model, in order of each model's first row. Only rows that name a
 /// provider join, only rows of one owner join, and only one row per provider: two bare ids are two
@@ -90,63 +139,133 @@ const ownerOf = (id: string): string | undefined => {
 /// provider beside it. When one provider repeats a route, its offer is the available row, the running
 /// one first.
 export function groupVariants<T extends VariantModel>(models: readonly T[], current?: string): ModelGroup<T>[] {
-  const rows = models.map((model) => ({ model, ...providerOf(model), owner: ownerOf(model.id) }));
-  // Every owner each model id is named under.
-  const owners = new Map<string, Set<string>>();
-  for (const row of rows)
-    if (row.provider && row.owner) owners.set(row.key, (owners.get(row.key) ?? new Set<string>()).add(row.owner));
-  // The model a row is: its id's last part and its owner, or undefined when that cannot be told.
-  const identity = (row: (typeof rows)[number]): string | undefined => {
-    if (!row.provider) return undefined;
-    const named = owners.get(row.key) ?? new Set<string>();
-    const by = row.model.id.split("/")[0]!.toLowerCase();
-    const owner = row.owner ?? (named.size <= 1 ? ([...named][0] ?? "") : named.has(by) ? by : undefined);
-    return row.key + "\u0000" + (owner === undefined ? "provider:" + by : owner);
-  };
+  const count = models.length;
+  if (count === 0) return [];
+
+  const providers = allocArray<string | undefined>(count);
+  const providerLowers = allocArray<string>(count);
+  const keys = allocArray<string>(count);
+  const names = allocArray<string>(count);
+  const tags = allocArray<string | undefined>(count);
+  const rowOwners = allocArray<string | undefined>(count);
+  // Every owner each model key is named under: single string for the common 1-owner case, Set for 2+.
+  const owners = new Map<string, string | Set<string>>();
+
+  for (let i = 0; i < count; i += 1) {
+    const model = models[i]!;
+    const idStr = model.id;
+    const firstSlash = idStr.indexOf("/");
+    let provider: string | undefined;
+    let providerLower = "";
+    let key: string;
+    let owner: string | undefined;
+
+    if (firstSlash >= 0) {
+      const lastSlash = idStr.lastIndexOf("/");
+      const rawProvider = idStr.slice(0, firstSlash);
+      providerLower = rawProvider.toLowerCase();
+      if (rawProvider) {
+        provider = PROVIDER_NAMES[providerLower] ?? rawProvider[0]!.toUpperCase() + rawProvider.slice(1);
+      }
+      key = idStr.slice(lastSlash + 1).toLowerCase();
+      if (lastSlash > firstSlash) {
+        owner = idStr.slice(firstSlash + 1, lastSlash).toLowerCase();
+      }
+    } else {
+      key = idStr.toLowerCase();
+    }
+
+    const slash = model.name.lastIndexOf("/");
+    const bare = slash > 0 ? model.name.slice(slash + 1).trim() : model.name.trim();
+    const stripped = splitBracketTag(bare);
+
+    providers[i] = provider;
+    providerLowers[i] = providerLower;
+    keys[i] = key;
+    names[i] = stripped.name;
+    tags[i] = stripped.tag;
+    rowOwners[i] = owner;
+
+    if (provider && owner) {
+      const existing = owners.get(key);
+      if (existing === undefined) {
+        owners.set(key, owner);
+      } else if (typeof existing === "string") {
+        if (existing !== owner) owners.set(key, new Set([existing, owner]));
+      } else {
+        existing.add(owner);
+      }
+    }
+  }
+
   const groups: ModelGroup<T>[] = [];
-  const byIdentity = new Map<string, ModelGroup<T>>();
-  const byBareId = new Map<string, ModelGroup<T>>();
-  for (const row of rows) {
-    const { model, provider, name, tag } = row;
-    const offer = { model, provider: provider ?? "" };
-    const id = identity(row);
-    const bareId = id === undefined ? row.model.id : undefined;
-    const joined = id === undefined ? byBareId.get(bareId!) : byIdentity.get(id);
-    if (joined) {
+  const groupOfferProviders: string[][] = [];
+  const byIdentity = new Map<string, number>();
+  const byBareId = new Map<string, number>();
+
+  for (let i = 0; i < count; i += 1) {
+    const model = models[i]!;
+    const provider = providers[i];
+    const providerLower = providerLowers[i]!;
+    const key = keys[i]!;
+    const tag = tags[i];
+    const offer: ProviderOffer<T> = { model, provider: provider ?? "" };
+
+    let identity: string | undefined;
+    if (provider) {
+      const owner = rowOwners[i];
+      let resolved: string | undefined;
+      if (owner !== undefined) {
+        resolved = owner;
+      } else {
+        const named = owners.get(key);
+        if (named === undefined) resolved = "";
+        else if (typeof named === "string") resolved = named;
+        else resolved = named.has(providerLower) ? providerLower : undefined;
+      }
+      identity = `${key}\u0000${resolved === undefined ? `provider:${providerLower}` : resolved}`;
+    }
+
+    const joinedIdx = identity === undefined ? byBareId.get(model.id) : byIdentity.get(identity);
+    if (joinedIdx !== undefined) {
+      const joined = groups[joinedIdx]!;
+      const offerProvs = groupOfferProviders[joinedIdx]!;
       joined.count += 1;
       joined.ids.push(model.id);
-      const providerId = row.model.id.split("/")[0]!.toLowerCase();
-      const duplicateIndex = joined.offers.findIndex(
-        (each) => each.model.id.split("/")[0]!.toLowerCase() === providerId,
-      );
+      const duplicateIndex = offerProvs.indexOf(providerLower);
       if (duplicateIndex < 0) {
         joined.offers.push(offer);
+        offerProvs.push(providerLower);
       } else {
         const existing = joined.offers[duplicateIndex]!;
         const existingUnavailable = Boolean((existing.model as VariantModel & { unavailable?: unknown }).unavailable);
         const incomingUnavailable = Boolean((model as T & { unavailable?: unknown }).unavailable);
-        const existingCurrent = existing.model.id === current;
-        const incomingCurrent = model.id === current;
-        const rank = (current: boolean, unavailable: boolean) => (unavailable ? 0 : 2) + (current ? 1 : 0);
-        const existingRank = rank(existingCurrent, existingUnavailable);
-        const incomingRank = rank(incomingCurrent, incomingUnavailable);
+        const existingRank = (existingUnavailable ? 0 : 2) + (existing.model.id === current ? 1 : 0);
+        const incomingRank = (incomingUnavailable ? 0 : 2) + (model.id === current ? 1 : 0);
         if (incomingRank > existingRank) joined.offers[duplicateIndex] = offer;
       }
       if (model.id === current) joined.model = model;
       joined.tag ??= tag;
       continue;
     }
+
+    const displayName = provider ? names[i]! : splitBracketTag(model.name).name;
     const next: ModelGroup<T> = {
       model,
-      name: provider ? name : model.name.replace(BRACKET_TAG, ""),
-      ...(tag ? { tag } : {}),
+      name: displayName,
       offers: [offer],
       count: 1,
       ids: [model.id],
     };
+    if (tag) next.tag = tag;
+    const nextIdx = groups.length;
     groups.push(next);
-    if (id !== undefined && !byIdentity.has(id)) byIdentity.set(id, next);
-    if (bareId !== undefined && !byBareId.has(bareId)) byBareId.set(bareId, next);
+    groupOfferProviders.push([providerLower]);
+    if (identity !== undefined) {
+      if (!byIdentity.has(identity)) byIdentity.set(identity, nextIdx);
+    } else if (!byBareId.has(model.id)) {
+      byBareId.set(model.id, nextIdx);
+    }
   }
   return groups;
 }

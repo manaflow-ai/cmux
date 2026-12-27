@@ -2,7 +2,6 @@
 //! a fake metadata service (a local HTTP listener) and a fake session host
 //! script. Asserts the bind order from the action log, a second clone, a
 //! park, adoption after an agent restart, and a crash restart.
-#![cfg(target_os = "linux")]
 
 use std::fs;
 use std::io::{Read, Write};

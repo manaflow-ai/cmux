@@ -146,6 +146,7 @@ import os
 import posixpath
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -538,12 +539,141 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
 # The targets a dependent the change does not touch is checked with (split_targets): its production code, and its
 # examples so cargo turns dev-dependency features on as `--all-targets` does (ratchet_targets' reason).
 DEPENDENT_TARGETS = ["--lib", "--bins", "--examples"]
+# The test and bench targets of changed members, run after the unified production pass in split_targets.
+OWN_TEST_TARGETS = ["--tests", "--benches"]
+RATCHET_HANDOFF_VERSION = 1
+RATCHET_HANDOFF_JSONL = ".cmux-clippy-ratchet-handoff.jsonl"
+RATCHET_HANDOFF_STDERR = ".cmux-clippy-ratchet-handoff.stderr"
+RATCHET_HANDOFF_META = ".cmux-clippy-ratchet-handoff.meta.json"
+
+
+def ratchet_handoff_dir() -> Path | None:
+    """The target directory holding a one-shot production JSONL handoff from the clippy step to --panic-ratchet,
+    or None when CARGO_TARGET_DIR is unset or fusion is disabled via CMUX_CLIPPY_FUSE_RATCHET=0."""
+    if os.environ.get("CMUX_CLIPPY_FUSE_RATCHET", "1") == "0":
+        return None
+    target = os.environ.get("CARGO_TARGET_DIR", "")
+    return Path(target) if target else None
+
+
+def clear_ratchet_handoff(target_dir: Path | None) -> None:
+    """Remove any previous one-shot ratchet handoff files in TARGET_DIR."""
+    if target_dir is None:
+        return
+    for name in (RATCHET_HANDOFF_META, RATCHET_HANDOFF_JSONL, RATCHET_HANDOFF_STDERR):
+        try:
+            (target_dir / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def rust_tree_clean(repo: Path) -> bool:
+    """Whether cmux-tui/ has no uncommitted tracked or untracked changes (fail closed on git errors)."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=normal", "--", ROOT],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and done.stdout == ""
+
+
+def prod_handoff_spec(command: list[str], flags: list[str]) -> tuple[list[str], list[str]] | None:
+    """(packages, targets) when COMMAND is a production-only clippy JSON command whose flags match the panic ratchet,
+    else None. Only a command with no test/bench targets can hand off JSON to --panic-ratchet."""
+    if not flags or "--message-format=json" not in command or "--" not in command:
+        return None
+    if any(flag in command for flag in ("--all-targets", "--tests", "--benches")):
+        return None
+    sep = command.index("--")
+    if command[sep + 1:] != [*flags, *CAP_LINTS]:
+        return None
+    if "--lib" in command and "--bins" in command and "--examples" in command:
+        targets = ["--lib", "--bins", "--examples"]
+        first_target = command.index("--lib")
+    elif "--bins" in command and "--examples" in command and "--lib" not in command:
+        targets = ["--bins", "--examples"]
+        first_target = command.index("--bins")
+    else:
+        return None
+    if "--workspace" in command:
+        first_pkg = command.index("--workspace")
+    elif "-p" in command:
+        first_pkg = command.index("-p")
+    else:
+        return None
+    if first_target <= first_pkg or command[first_target:first_target + len(targets)] != targets:
+        return None
+    return command[first_pkg:first_target], targets
+
+
+def jsonl_build_finished_ok(path: Path) -> bool:
+    """Whether PATH ends with a Cargo `build-finished` record reporting `success: true`."""
+    finished = None
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("{") and "build-finished" in line[:48]:
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(item, dict) and item.get("reason") == "build-finished":
+                        finished = bool(item.get("success"))
+    except OSError:
+        return False
+    return finished is True
+
+
+def try_reuse_ratchet_handoff(repo: Path, target_dir: Path | None, packages: list[str], targets: list[str],
+                              flags: list[str], out: Path, cargo_log: Path) -> bool:
+    """Consume a one-shot production JSONL handoff from Pass 1 into OUT and CARGO_LOG when every invariant matches
+    EXACTLY (fail closed: any mismatch, dirty tree, HEAD change, or incomplete JSON returns False)."""
+    if target_dir is None:
+        return False
+    meta_path = target_dir / RATCHET_HANDOFF_META
+    jsonl_path = target_dir / RATCHET_HANDOFF_JSONL
+    stderr_path = target_dir / RATCHET_HANDOFF_STDERR
+    if os.environ.get("ACPMUX_TEST_SHARD"):
+        clear_ratchet_handoff(target_dir)
+        return False
+    if not meta_path.is_file():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("version") != RATCHET_HANDOFF_VERSION:
+            return False
+        head = fmt_changed.git(repo, "rev-parse", "HEAD").strip()
+        if (meta.get("head") != head
+                or meta.get("packages") != packages
+                or meta.get("targets") != targets
+                or meta.get("flags") != flags
+                or meta.get("cap_lints") != CAP_LINTS
+                or not rust_tree_clean(repo)
+                or not jsonl_path.is_file()
+                or not stderr_path.is_file()
+                or not jsonl_build_finished_ok(jsonl_path)):
+            return False
+        shutil.copyfile(jsonl_path, out)
+        shutil.copyfile(stderr_path, cargo_log)
+        return True
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    finally:
+        clear_ratchet_handoff(target_dir)
 
 
 def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
-    """COMMAND as the cargo commands to run: one, or for a `-p` run over the seeded target with the workspace-hack,
-    the members in CHANGED (and the hack) with `--all-targets`, then the other members (the dependents the change
-    does not touch) with DEPENDENT_TARGETS, each with the hack so both resolve as the seed did (module docstring).
+    """COMMAND as the cargo commands to run: one, or for a `-p` run over the seeded target with the workspace-hack
+    and untouched dependents, two:
+      1. ALL selected members (and the hack) with DEPENDENT_TARGETS (`--lib --bins --examples`), unifying
+         changed + dependents' features once and producing the exact production JSON the panic ratchet needs.
+      2. The members in CHANGED (and the hack) with OWN_TEST_TARGETS (`--tests --benches`), skipped if none of
+         the remaining members are in CHANGED.
+    Before, splitting into `[changed + hack --all-targets, users + hack --lib --bins --examples]` resolved two
+    different feature sets from the panic ratchet's `[all + hack --lib --bins --examples]`, forcing a 3rd cargo
+    clippy re-check of the whole acpmux->cmux-tui chain (~182 s on every clippy-changed run, e.g. job caa70804).
     A `--workspace` run, a run without the hack (two `-p` resolves would build shared dependencies twice), or one
     with no untouched dependent stays one command."""
     if "--workspace" in command or "--all-targets" not in command or "-p" not in command:
@@ -560,28 +690,73 @@ def split_targets(command: list[str], changed: set[str]) -> list[list[str]]:
     if not users:
         return [command]
     own = [name for name in names if name in changed]
-    dependents = [*head, *[arg for name in [*users, HACK] for arg in ("-p", name)],
-                  *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
+    prod = [*head, *[arg for name in names for arg in ("-p", name)],
+            *[arg for part in tail for arg in (DEPENDENT_TARGETS if part == "--all-targets" else [part])]]
     if not own:
-        return [dependents]
+        return [prod]
     own_args = [arg for name in [*own, *([] if HACK in own else [HACK])] for arg in ("-p", name)]
-    return [[*head, *own_args, *tail], dependents]
+    own_tests = [*head, *own_args,
+                 *[arg for part in tail for arg in (OWN_TEST_TARGETS if part == "--all-targets" else [part])]]
+    return [prod, own_tests]
 
 
 def run_split(command: list[str], changed: set[str], cwd: Path, repo: Path, text: list[str] | None = None,
-              hidden: frozenset[str] = frozenset(), soft: bool = True) -> ClippyRun:
+              hidden: frozenset[str] = frozenset(), soft: bool = True,
+              handoff_dir: Path | None = None, handoff_flags: list[str] = ()) -> ClippyRun:
     """run_clippy over split_targets(COMMAND): one result, the first failing exit code and every command's
-    diagnostics. After a command with compile errors the next is not run: its dependents build the red crate again
-    (cargo caches no failed unit) only to fail on it."""
+    diagnostics. After a command with compile errors (or a killed compiler) the next is not run: cargo caches no
+    failed unit and test targets would rebuild the failing production code only to fail again. When Part 0 is a
+    production-only pass and HANDOFF_DIR is set, stream its raw JSONL/stderr into a one-shot handoff so a following
+    --panic-ratchet reuses it with 0 cargo invocations."""
     parts = split_targets(command, changed)
     runs: list[ClippyRun] = []
     for index, part in enumerate(parts):
         if len(parts) > 1:
             print(" ".join(part), flush=True)
-        run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, text, hidden)
+        part_text: list[str] = []
+        spec = (prod_handoff_spec(part, list(handoff_flags))
+                if index == 0 and handoff_dir is not None and not os.environ.get("ACPMUX_TEST_SHARD")
+                else None)
+        if spec is not None:
+            pid = os.getpid()
+            tmp_jsonl = handoff_dir / f"{RATCHET_HANDOFF_JSONL}.tmp.{pid}"
+            tmp_stderr = handoff_dir / f"{RATCHET_HANDOFF_STDERR}.tmp.{pid}"
+            tmp_meta = handoff_dir / f"{RATCHET_HANDOFF_META}.tmp.{pid}"
+            finished: list[bool] = []
+            try:
+                handoff_dir.mkdir(parents=True, exist_ok=True)
+                with tmp_jsonl.open("w", encoding="utf-8") as jh, tmp_stderr.open("w", encoding="utf-8") as sh:
+                    run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, part_text, hidden,
+                                     jsonl_out=jh, stderr_out=sh, finished_out=finished)
+                if (run.rc == 0 and not run.lock and not run.compile_errors
+                        and finished and finished[-1] is True and rust_tree_clean(repo)):
+                    meta = {
+                        "version": RATCHET_HANDOFF_VERSION,
+                        "head": fmt_changed.git(repo, "rev-parse", "HEAD").strip(),
+                        "packages": spec[0],
+                        "targets": spec[1],
+                        "flags": list(handoff_flags),
+                        "cap_lints": list(CAP_LINTS),
+                    }
+                    tmp_meta.write_text(json.dumps(meta, sort_keys=True) + "\n", encoding="utf-8")
+                    os.replace(tmp_jsonl, handoff_dir / RATCHET_HANDOFF_JSONL)
+                    os.replace(tmp_stderr, handoff_dir / RATCHET_HANDOFF_STDERR)
+                    os.replace(tmp_meta, handoff_dir / RATCHET_HANDOFF_META)
+            except (OSError, subprocess.CalledProcessError):
+                pass
+            finally:
+                for tmp_file in (tmp_jsonl, tmp_stderr, tmp_meta):
+                    try:
+                        tmp_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        else:
+            run = run_clippy(warnings_soft(part, repo) if soft else part, cwd, repo, part_text, hidden)
+        if text is not None:
+            text.extend(part_text)
         runs.append(run)
-        if run.compile_errors and index + 1 < len(parts):
-            print("cmux-tui-clippy-changed: the changed members fail to compile; their dependents' check is not run",
+        if (run.compile_errors or (run.rc and killed_units(part_text))) and index + 1 < len(parts):
+            print("cmux-tui-clippy-changed: production targets fail to compile; test/bench check is not run",
                   flush=True)
             break
     files = [path for run in runs for path in run.red_files]
@@ -906,9 +1081,13 @@ def main(argv: list[str] | None = None) -> int:
     if len(split_targets(command, touched_members)) == 1:
         print(" ".join(command), flush=True)
     # From cmux-tui/ so rustup uses its rust-toolchain.toml pin and cargo its workspace.
+    handoff_dir = ratchet_handoff_dir()
+    if raw_target := os.environ.get("CARGO_TARGET_DIR", ""):
+        clear_ratchet_handoff(Path(raw_target))
     text: list[str] = []
     lint_started = time.monotonic()
-    result = run_split(command, touched_members, repo / ROOT, repo, text, hidden)
+    result = run_split(command, touched_members, repo / ROOT, repo, text, hidden,
+                       handoff_dir=handoff_dir, handoff_flags=flags)
     if (result.rc and not result.lock and not result.compile_errors
             and os.environ.get("CARGO_BUILD_JOBS") == "1"
             and not os.environ.get("ACPMUX_TEST_SHARD")
@@ -936,9 +1115,10 @@ def main(argv: list[str] | None = None) -> int:
         if skipped:
             report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, False)
         return KILLED_RC
-    if result.rc and not killed and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds) \
-            and autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
-        return 0
+    if result.rc and not killed and not result.lock and args.autofixed_ok and paths is not None and autofix_fits(lint_seconds):
+        clear_ratchet_handoff(handoff_dir)
+        if autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
+            return 0
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
         return 1
@@ -954,6 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
     if rc and (oops := load_isolate(repo)):
         # ci-oops fault isolation: on a pull request, an optional member (scripts/ci/oops/optional-units.json)
         # that alone fails is left out, the rest is linted again, and a CI_OOPS line asks for the follow-up.
+        clear_ratchet_handoff(handoff_dir)
         def again(argv: list[str]) -> tuple[int, str]:
             nonlocal red_files
             print(" ".join(argv), flush=True)
@@ -1271,7 +1452,8 @@ class ClippyRun(NamedTuple):
 
 
 def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None = None,
-               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None) -> ClippyRun:
+               hidden: frozenset[str] = frozenset(), env: dict[str, str] | None = None,
+               jsonl_out=None, stderr_out=None, finished_out: list[bool] | None = None) -> ClippyRun:
     """Run clippy (`--message-format=json`) with each diagnostic's rendered text and cargo's own lines
     passed to stderr as they come, and sort what it said into lints and compile errors. TEXT, when given,
     collects every raw line (ci-oops fault isolation reads cargo's `could not compile` lines from it).
@@ -1294,6 +1476,15 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
             if (line.startswith(_SKIP_CARGO_JSON_PREFIXES)
                     and '"compiler-message"' not in line
                     and line.rstrip("\r\n").endswith("}")):
+                if jsonl_out is not None:
+                    jsonl_out.write(line)
+                if finished_out is not None and "build-finished" in line[:48]:
+                    try:
+                        bf = json.loads(line)
+                    except ValueError:
+                        bf = None
+                    if isinstance(bf, dict) and bf.get("reason") == "build-finished":
+                        finished_out.append(bool(bf.get("success")))
                 continue
             try:
                 item = json.loads(line)
@@ -1301,6 +1492,8 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
                 item = None
         if not isinstance(item, dict):
             sys.stderr.write(line)
+            if stderr_out is not None:
+                stderr_out.write(line)
             if (path := red_file(line)) and path not in files_set:
                 files_set.add(path)
                 files.append(path)
@@ -1309,6 +1502,10 @@ def run_clippy(command: list[str], cwd: Path, repo: Path, text: list[str] | None
             if CARGO_ERROR.match(line) and not ERROR_SUMMARY.match(line[len("error: "):]):
                 compile_errors += 1
             continue
+        if jsonl_out is not None:
+            jsonl_out.write(line)
+        if finished_out is not None and item.get("reason") == "build-finished":
+            finished_out.append(bool(item.get("success")))
         if item.get("reason") != "compiler-message":
             continue
         message = item.get("message") or {}
@@ -1734,24 +1931,27 @@ def panic_ratchet(repo: Path, packages: list[str], has_lib: bool, scope: str, ou
     judge = [sys.executable, str(ratchet), "--repo", str(repo), "--clippy-json", str(out),
              "--cargo-log", str(cargo_log)]
     print(f"cmux-tui-clippy-changed: panic ratchet on {scope}", flush=True)
-    print(" ".join(command), flush=True)
-    stderr_lines: list[str] = []
-    with out.open("w", encoding="utf-8") as handle, cargo_log.open("w", encoding="utf-8") as log:
-        process = subprocess.Popen(command, cwd=repo / ROOT, stdout=handle, stderr=subprocess.PIPE,
-                                   text=True, errors="replace")
-        assert process.stderr is not None
-        lock = None
-        for line in process.stderr:
-            sys.stderr.write(line)
-            log.write(line)
-            stderr_lines.append(line)
-            lock = lock or stale_lock(line, repo)
-        sys.stderr.flush()
-        cargo_rc = process.wait()
-    if cargo_rc and (killed := killed_units(stderr_lines)):
-        print(f"::error title=cmux-tui panic ratchet::the compiler was killed ({killed[0]}) on "
-              f"{', '.join(killed[1:]) or 'a unit'} for {scope}: the runner ran out of memory, not a code error.")
-        return KILLED_RC
+    lock = None
+    if try_reuse_ratchet_handoff(repo, ratchet_handoff_dir(), packages, targets, flags, out, cargo_log):
+        print("cmux-tui-clippy-changed: reusing production clippy JSON from the clippy step (0s cargo)", flush=True)
+    else:
+        print(" ".join(command), flush=True)
+        stderr_lines: list[str] = []
+        with out.open("w", encoding="utf-8") as handle, cargo_log.open("w", encoding="utf-8") as log:
+            process = subprocess.Popen(command, cwd=repo / ROOT, stdout=handle, stderr=subprocess.PIPE,
+                                       text=True, errors="replace")
+            assert process.stderr is not None
+            for line in process.stderr:
+                sys.stderr.write(line)
+                log.write(line)
+                stderr_lines.append(line)
+                lock = lock or stale_lock(line, repo)
+            sys.stderr.flush()
+            cargo_rc = process.wait()
+        if cargo_rc and (killed := killed_units(stderr_lines)):
+            print(f"::error title=cmux-tui panic ratchet::the compiler was killed ({killed[0]}) on "
+                  f"{', '.join(killed[1:]) or 'a unit'} for {scope}: the runner ran out of memory, not a code error.")
+            return KILLED_RC
     if only is not None:
         keep_packages(out, only)
     # The ratchet refuses a run with no build-finished success line, so a failed build is red there.

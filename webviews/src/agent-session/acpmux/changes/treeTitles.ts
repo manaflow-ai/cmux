@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // Long names in the changes tree and the diff tab's files tree: clipped at the right edge with a fade (no ellipsis, no middle
 // truncation that keeps the extension), the +N -M counts always whole, and on hover or keyboard
@@ -6,6 +7,7 @@ import { observeElementResize } from "../../../ui/sharedResizeObserver";
 // section, and this layer measures which names are clipped (one read pass, then one write pass,
 // after each change of rows) and runs the marquee on the hovered or focused one.
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_SPRINGS, springCurve } from "../../../files-panel-motion";
 import { marqueeKeyframes, marqueeTiming, titleFade, titleFadeMask } from "../../../ui/titleFade";
 import { tunableValue } from "../../../experiments/tunable";
@@ -56,7 +58,7 @@ export const TREE_TITLE_CSS = /* css */ `
 /** The marquee is ambient: it never holds a gallery step (gallery/frame/experimentRunner.ts). */
 const MARQUEE_ID = "cmux-ambient:marquee";
 
-const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = () => prefersReducedMotion();
 
 /** Fades and scrolls the clipped names of the tree inside `container`. Returns the cleanup. */
 export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: number }): () => void {
@@ -122,7 +124,13 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
       }
     }
   };
+  const doc = host.ownerDocument;
+  let pending = false;
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = requestAnimationFrame(measure);
   };
 
@@ -215,8 +223,21 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);
   shadow.addEventListener("focusout", onFocusOut);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
   schedule();
   return () => {
+    stopVisibility();
     mutations.disconnect();
     stopResize();
     stopMotion();

@@ -51,7 +51,9 @@ export function dismissAsk(sessionId: string | undefined, key: string): Readonly
   const chats = Object.entries(stored).slice(-(CHATS_CAP - 1));
   memory = Object.fromEntries([...chats, [sessionId, keys]]);
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(memory));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(memory);
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // A full or blocked store keeps the dismissal for this page only.
   }
@@ -107,7 +109,9 @@ export function answerClaim(key: string): AnswerClaim | undefined {
 export function claimAnswer(key: string, text: string, at = Date.now()): void {
   claims = [...readClaims().filter((c) => c.key !== key), { key, text, at }].slice(-CLAIMS_CAP);
   try {
-    globalThis.localStorage?.setItem(CLAIMS_KEY, JSON.stringify(claims));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(claims);
+    if (store && store.getItem(CLAIMS_KEY) !== raw) store.setItem(CLAIMS_KEY, raw);
   } catch {
     // A full or blocked store keeps the claim for this page only.
   }

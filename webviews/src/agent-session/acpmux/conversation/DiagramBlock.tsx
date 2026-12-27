@@ -18,6 +18,7 @@ import {
   renderMermaid,
   renderVega,
 } from "../../../pages/markdown/diagrams";
+import { sharedXMLSerializer } from "../../../ui/domParser";
 import { useT } from "../i18n";
 import { useViewportReach } from "../useNearViewport";
 import { postNative } from "../native";
@@ -33,6 +34,25 @@ import { Check, Expand, SaveTray } from "./icons";
 import { useUnsettledHeight } from "./unsettledHeights";
 const libraries = new DiagramLibraries((name) => new URL(`__lib/${name}.js`, document.baseURI).href);
 
+function runSaveDiagram(text: string, mode: string): Promise<"saved" | "cancelled" | "unavailable"> {
+  try {
+    return Promise.resolve(postNative<boolean>("pane.saveFile", { text, suggestedName: mode, kind: "svg" })).then(
+      (done) => (done === true ? "saved" : "cancelled"),
+      () => "unavailable",
+    );
+  } catch {
+    return Promise.resolve("unavailable");
+  }
+}
+
+function runCopyDiagram(text: string): Promise<void> {
+  try {
+    return Promise.resolve(copyText(text)).catch(() => undefined);
+  } catch {
+    return Promise.resolve();
+  }
+}
+
 export function DiagramBlock({ lang, code, actions }: { lang: string; code: string; actions?: ReactNode }) {
   const t = useT();
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
@@ -44,17 +64,19 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   const [failure, setFailure] = useState<{ reason: string | null }>();
   const [saved, setSaved] = useState(false);
   const mounted = useRef(true);
+  const saveGeneration = useRef(0);
+  const savingRef = useRef(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      saveGeneration.current += 1;
+      savingRef.current = false;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
     };
   }, []);
-  useEffect(() => {
-    if (!saved) return;
-    const timer = window.setTimeout(() => setSaved(false), COPIED_MS);
-    return () => window.clearTimeout(timer);
-  }, [saved]);
   const [drawn, setDrawn] = useState(false);
   const [viewerSvg, setViewerSvg] = useState<SVGSVGElement | null>(null);
   const language = lang.toLowerCase();
@@ -72,6 +94,10 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
     const target = chart.current;
     if (!near || !target) return;
     let live = true;
+    saveGeneration.current += 1;
+    savingRef.current = false;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = undefined;
     setFailure(undefined);
     setDrawn(false);
     setSaved(false);
@@ -105,16 +131,33 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   };
 
   const saveSvg = () => {
+    if (savingRef.current) return;
     const svg = chart.current?.querySelector("svg");
     if (!svg) return;
-    const text = new XMLSerializer().serializeToString(svg);
+    savingRef.current = true;
+    const id = ++saveGeneration.current;
+    const text = sharedXMLSerializer().serializeToString(svg);
     // The host's save panel (`pane.saveFile`, as the side panel's Save); a host that has none, or
     // failed to write, is as good as none: copy the SVG instead.
-    void postNative<boolean>("pane.saveFile", { text, suggestedName: mode, kind: "svg" })
-      .then((done) => {
-        if (mounted.current) setSaved(done === true);
-      })
-      .catch(() => void copyText(text));
+    void runSaveDiagram(text, mode).then((outcome) => {
+      if (saveGeneration.current !== id) return;
+      savingRef.current = false;
+      if (!mounted.current) return;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
+      if (outcome === "saved") {
+        setSaved(true);
+        const handle = setTimeout(() => {
+          if (saveTimer.current !== handle) return;
+          saveTimer.current = undefined;
+          if (mounted.current) setSaved(false);
+        }, COPIED_MS);
+        saveTimer.current = handle;
+      } else {
+        setSaved(false);
+      }
+      if (outcome === "unavailable") void runCopyDiagram(text);
+    });
   };
 
   return (
@@ -168,6 +211,7 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
         data-zoomable={canInteract ? "" : undefined}
         onClick={(event) => {
           if (!canInteract) return;
+          if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
           if ((event.target as Element | null)?.closest("a, button")) return;
           if (event.currentTarget.ownerDocument.defaultView?.getSelection()?.toString().trim()) return;
           openViewer();
