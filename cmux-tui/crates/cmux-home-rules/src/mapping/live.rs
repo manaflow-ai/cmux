@@ -240,6 +240,10 @@ pub enum Frame {
     Unknown,
 }
 
+const KIND_STEP_DELTA: &str = "step.delta";
+const KIND_RUN_ACTIVITY: &str = "run.activity";
+const KIND_RUN_LIVE: &str = "run.live";
+
 fn decode_frame_from_map<E: serde::de::Error>(
     fields: serde_json::Map<String, Value>,
 ) -> Result<Frame, E> {
@@ -252,9 +256,11 @@ fn decode_frame_from_map<E: serde::de::Error>(
     };
     let value = Value::Object(fields);
     Ok(match kind.as_deref() {
-        Some("step.delta") => Frame::Delta(serde_json::from_value(value).map_err(E::custom)?),
-        Some("run.activity") => Frame::Activity(serde_json::from_value(value).map_err(E::custom)?),
-        Some("run.live") => Frame::Snapshot(serde_json::from_value(value).map_err(E::custom)?),
+        Some(KIND_STEP_DELTA) => Frame::Delta(serde_json::from_value(value).map_err(E::custom)?),
+        Some(KIND_RUN_ACTIVITY) => {
+            Frame::Activity(serde_json::from_value(value).map_err(E::custom)?)
+        }
+        Some(KIND_RUN_LIVE) => Frame::Snapshot(serde_json::from_value(value).map_err(E::custom)?),
         _ => Frame::Unknown,
     })
 }
@@ -278,7 +284,7 @@ impl<'de> serde::de::Visitor<'de> for FrameVisitor {
             let first_val = map.next_value::<Value>()?;
             if let Some(kind) = first_val.as_str() {
                 match kind {
-                    "step.delta" => {
+                    KIND_STEP_DELTA => {
                         let mut conversation: Option<String> = None;
                         let mut run: Option<String> = None;
                         let mut step: Option<String> = None;
@@ -289,6 +295,7 @@ impl<'de> serde::de::Visitor<'de> for FrameVisitor {
                         let mut author: Option<String> = None;
                         while let Some(k) = map.next_key::<Cow<'de, str>>()? {
                             match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
                                 "conversation" => conversation = Some(map.next_value()?),
                                 "run" => run = Some(map.next_value()?),
                                 "step" => step = Some(map.next_value()?),
@@ -314,7 +321,7 @@ impl<'de> serde::de::Visitor<'de> for FrameVisitor {
                             author,
                         }));
                     }
-                    "run.activity" => {
+                    KIND_RUN_ACTIVITY => {
                         let mut conversation: Option<String> = None;
                         let mut run: Option<String> = None;
                         let mut line: Option<String> = None;
@@ -323,6 +330,7 @@ impl<'de> serde::de::Visitor<'de> for FrameVisitor {
                         let mut author: Option<String> = None;
                         while let Some(k) = map.next_key::<Cow<'de, str>>()? {
                             match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
                                 "conversation" => conversation = Some(map.next_value()?),
                                 "run" => run = Some(map.next_value()?),
                                 "line" => line = Some(map.next_value()?),
@@ -344,11 +352,12 @@ impl<'de> serde::de::Visitor<'de> for FrameVisitor {
                             author,
                         }));
                     }
-                    "run.live" => {
+                    KIND_RUN_LIVE => {
                         let mut conversation: Option<String> = None;
                         let mut runs: Option<Vec<LiveRun>> = None;
                         while let Some(k) = map.next_key::<Cow<'de, str>>()? {
                             match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
                                 "conversation" => conversation = Some(map.next_value()?),
                                 "runs" => runs = Some(map.next_value()?),
                                 _ => {
@@ -363,13 +372,15 @@ impl<'de> serde::de::Visitor<'de> for FrameVisitor {
                         }));
                     }
                     _ => {
-                        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            if k.as_ref() == "type" {
+                                return Err(A::Error::duplicate_field("type"));
+                            }
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
                         return Ok(Frame::Unknown);
                     }
                 }
-            }
-            if !first_val.is_null() {
-                return Err(A::Error::custom("a frame type that is not a string"));
             }
             let mut fields = serde_json::Map::new();
             fields.insert(first_key.into_owned(), first_val);
@@ -890,6 +901,15 @@ mod tests {
         assert!(matches!(unknown, Frame::Unknown));
 
         assert!(serde_json::from_str::<Frame>(r#"{"type":123}"#).is_err());
+        // Repeated `type` keys are rejected on typed decode rather than silently ignoring the second tag.
+        assert!(serde_json::from_str::<Frame>(
+            r#"{"type":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":1,"text":"hi","type":"run.live","runs":[]}"#,
+        )
+        .is_err());
+        assert!(serde_json::from_str::<Frame>(
+            r#"{"type":"future.event","type":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":1,"text":"hi"}"#,
+        )
+        .is_err());
         Ok(())
     }
 }

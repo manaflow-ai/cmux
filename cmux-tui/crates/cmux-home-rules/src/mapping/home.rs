@@ -330,11 +330,11 @@ pub fn read_pairs<'de, D: Deserializer<'de>, V: serde::de::DeserializeOwned>(
             self,
             mut map: A,
         ) -> Result<Self::Value, A::Error> {
-            let mut out = Vec::with_capacity(map.size_hint().unwrap_or(0));
+            let mut entries = std::collections::BTreeMap::new();
             while let Some((key, value)) = map.next_entry::<String, V>()? {
-                out.push((key, value));
+                entries.insert(key, value);
             }
-            Ok(out)
+            Ok(entries.into_iter().collect())
         }
     }
 
@@ -395,8 +395,8 @@ mod tests {
     -> Result<(), serde_json::Error> {
         let arr: Wrapper = serde_json::from_str(r#"{"pairs":["a",1,"b",2]}"#)?;
         assert_eq!(arr.pairs, vec![("a".into(), 1), ("b".into(), 2)]);
-        let obj: Wrapper = serde_json::from_str(r#"{"pairs":{"x":10,"y":20}}"#)?;
-        assert_eq!(obj.pairs, vec![("x".into(), 10), ("y".into(), 20)]);
+        let obj: Wrapper = serde_json::from_str(r#"{"pairs":{"y":20,"x":10,"y":30}}"#)?;
+        assert_eq!(obj.pairs, vec![("x".into(), 10), ("y".into(), 30)]);
         let null: Wrapper = serde_json::from_str(r#"{"pairs":null}"#)?;
         assert!(null.pairs.is_empty());
         assert!(serde_json::from_str::<Wrapper>(r#"{"pairs":["a",1,"orphan"]}"#).is_err());

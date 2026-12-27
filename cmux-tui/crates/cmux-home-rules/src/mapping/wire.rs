@@ -181,120 +181,122 @@ impl<'de> serde::de::Visitor<'de> for PartVisitor {
         };
         if first_key.as_ref() == "type" {
             let first_val = map.next_value::<Value>()?;
-            let Some(kind) = first_val.as_str() else {
-                return Err(A::Error::custom("a part without a type"));
-            };
-            match kind {
-                "text" => {
-                    let mut text: Option<String> = None;
-                    let mut runs: Option<Vec<TextRun>> = None;
-                    while let Some(k) = map.next_key::<Cow<'de, str>>()? {
-                        match k.as_ref() {
-                            "text" => text = Some(map.next_value()?),
-                            "runs" => runs = map.next_value()?,
-                            _ => {
-                                let _ = map.next_value::<IgnoredAny>()?;
+            if let Some(kind) = first_val.as_str() {
+                match kind {
+                    "text" => {
+                        let mut text: Option<String> = None;
+                        let mut runs: Option<Vec<TextRun>> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "text" => text = Some(map.next_value()?),
+                                "runs" => runs = map.next_value()?,
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
                             }
                         }
+                        let text = text.ok_or_else(|| A::Error::missing_field("text"))?;
+                        return Ok(Part::Text { text, runs: runs.unwrap_or_default() });
                     }
-                    let text = text.ok_or_else(|| A::Error::missing_field("text"))?;
-                    return Ok(Part::Text { text, runs: runs.unwrap_or_default() });
-                }
-                "work" => {
-                    let mut session: Option<String> = None;
-                    let mut host: Option<String> = None;
-                    let mut status: Option<String> = None;
-                    let mut preview: Option<String> = None;
-                    while let Some(k) = map.next_key::<Cow<'de, str>>()? {
-                        match k.as_ref() {
-                            "session" => session = Some(map.next_value()?),
-                            "host" => host = map.next_value()?,
-                            "status" => status = Some(map.next_value()?),
-                            "preview" => preview = map.next_value()?,
-                            _ => {
-                                let _ = map.next_value::<IgnoredAny>()?;
+                    "work" => {
+                        let mut session: Option<String> = None;
+                        let mut host: Option<String> = None;
+                        let mut status: Option<String> = None;
+                        let mut preview: Option<String> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "session" => session = Some(map.next_value()?),
+                                "host" => host = map.next_value()?,
+                                "status" => status = Some(map.next_value()?),
+                                "preview" => preview = map.next_value()?,
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
                             }
                         }
+                        return Ok(Part::Work {
+                            session: session.ok_or_else(|| A::Error::missing_field("session"))?,
+                            host,
+                            status: status.ok_or_else(|| A::Error::missing_field("status"))?,
+                            preview,
+                        });
                     }
-                    return Ok(Part::Work {
-                        session: session.ok_or_else(|| A::Error::missing_field("session"))?,
-                        host,
-                        status: status.ok_or_else(|| A::Error::missing_field("status"))?,
-                        preview,
-                    });
-                }
-                "attachment" => {
-                    let mut hash: Option<String> = None;
-                    let mut name: Option<String> = None;
-                    let mut mime_type: Option<String> = None;
-                    let mut byte_count: Option<i64> = None;
-                    let mut width: Option<i64> = None;
-                    let mut height: Option<i64> = None;
-                    let mut duration_ms: Option<i64> = None;
-                    let mut poster: Option<DerivedImage> = None;
-                    let mut preview: Option<DerivedImage> = None;
-                    while let Some(k) = map.next_key::<Cow<'de, str>>()? {
-                        match k.as_ref() {
-                            "hash" => hash = Some(map.next_value()?),
-                            "name" => name = Some(map.next_value()?),
-                            "mime_type" => mime_type = Some(map.next_value()?),
-                            "byte_count" => byte_count = Some(map.next_value()?),
-                            "width" => width = map.next_value()?,
-                            "height" => height = map.next_value()?,
-                            "duration_ms" => duration_ms = map.next_value()?,
-                            "poster" => poster = map.next_value()?,
-                            "preview" => preview = map.next_value()?,
-                            _ => {
-                                let _ = map.next_value::<IgnoredAny>()?;
+                    "attachment" => {
+                        let mut hash: Option<String> = None;
+                        let mut name: Option<String> = None;
+                        let mut mime_type: Option<String> = None;
+                        let mut byte_count: Option<i64> = None;
+                        let mut width: Option<i64> = None;
+                        let mut height: Option<i64> = None;
+                        let mut duration_ms: Option<i64> = None;
+                        let mut poster: Option<DerivedImage> = None;
+                        let mut preview: Option<DerivedImage> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "hash" => hash = Some(map.next_value()?),
+                                "name" => name = Some(map.next_value()?),
+                                "mime_type" => mime_type = Some(map.next_value()?),
+                                "byte_count" => byte_count = Some(map.next_value()?),
+                                "width" => width = map.next_value()?,
+                                "height" => height = map.next_value()?,
+                                "duration_ms" => duration_ms = map.next_value()?,
+                                "poster" => poster = map.next_value()?,
+                                "preview" => preview = map.next_value()?,
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
                             }
                         }
+                        return Ok(Part::Attachment(Attachment {
+                            hash: hash.ok_or_else(|| A::Error::missing_field("hash"))?,
+                            name: name.ok_or_else(|| A::Error::missing_field("name"))?,
+                            mime_type: mime_type
+                                .ok_or_else(|| A::Error::missing_field("mime_type"))?,
+                            byte_count: byte_count
+                                .ok_or_else(|| A::Error::missing_field("byte_count"))?,
+                            width,
+                            height,
+                            duration_ms,
+                            poster,
+                            preview,
+                        }));
                     }
-                    return Ok(Part::Attachment(Attachment {
-                        hash: hash.ok_or_else(|| A::Error::missing_field("hash"))?,
-                        name: name.ok_or_else(|| A::Error::missing_field("name"))?,
-                        mime_type: mime_type.ok_or_else(|| A::Error::missing_field("mime_type"))?,
-                        byte_count: byte_count
-                            .ok_or_else(|| A::Error::missing_field("byte_count"))?,
-                        width,
-                        height,
-                        duration_ms,
-                        poster,
-                        preview,
-                    }));
-                }
-                "link_preview" => {
-                    let mut url: Option<String> = None;
-                    let mut title: Option<String> = None;
-                    let mut site: Option<String> = None;
-                    let mut image: Option<DerivedImage> = None;
-                    while let Some(k) = map.next_key::<Cow<'de, str>>()? {
-                        match k.as_ref() {
-                            "url" => url = Some(map.next_value()?),
-                            "title" => title = map.next_value()?,
-                            "site" => site = map.next_value()?,
-                            "image" => image = map.next_value()?,
-                            _ => {
-                                let _ = map.next_value::<IgnoredAny>()?;
+                    "link_preview" => {
+                        let mut url: Option<String> = None;
+                        let mut title: Option<String> = None;
+                        let mut site: Option<String> = None;
+                        let mut image: Option<DerivedImage> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "url" => url = Some(map.next_value()?),
+                                "title" => title = map.next_value()?,
+                                "site" => site = map.next_value()?,
+                                "image" => image = map.next_value()?,
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
                             }
                         }
+                        return Ok(Part::LinkPreview(LinkPreview {
+                            url: url.ok_or_else(|| A::Error::missing_field("url"))?,
+                            title,
+                            site,
+                            image,
+                        }));
                     }
-                    return Ok(Part::LinkPreview(LinkPreview {
-                        url: url.ok_or_else(|| A::Error::missing_field("url"))?,
-                        title,
-                        site,
-                        image,
-                    }));
-                }
-                _ => {
-                    let kind = kind.to_owned();
-                    let mut fields = Map::new();
-                    fields.insert(first_key.into_owned(), first_val);
-                    while let Some((k, v)) = map.next_entry::<String, Value>()? {
-                        fields.insert(k, v);
-                    }
-                    return Ok(Part::Unknown { kind, payload: Value::Object(fields) });
+                    _ => {}
                 }
             }
+            let mut fields = Map::new();
+            fields.insert(first_key.into_owned(), first_val);
+            while let Some((k, v)) = map.next_entry::<String, Value>()? {
+                fields.insert(k, v);
+            }
+            return decode_part_from_map(fields);
         }
         // Fallback when `type` is not the first JSON key.
         let mut fields = Map::new();
@@ -589,7 +591,7 @@ mod tests {
             Part::Text { text: "plain".into(), runs: Vec::new() },
             Part::Work {
                 session: "s1".into(),
-                host: Some("cmux25".into()),
+                host: Some("worker-1".into()),
                 status: "running".into(),
                 preview: Some("building".into()),
             },
@@ -636,6 +638,41 @@ mod tests {
                 payload: json!({"extra": 9, "type": "custom_card"}),
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_type_key_rejects_typed_and_matches_value_path_in_history_page()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dup_part =
+            r#"{"type":"text","text":"hello","type":"link_preview","url":"https://example.com"}"#;
+        assert!(serde_json::from_str::<Part>(dup_part).is_err());
+
+        let req_bytes = format!(
+            r#"{{"page":{{"messages":[{{"id":"m1","conversation":"c1","seq":1,"client_msg_id":"cm1","author":"u1","parts":[{dup_part}],"created_at":"2026-01-01T00:00:00Z"}}],"threads":[]}}}}"#,
+        );
+        let from_bytes: Value = serde_json::from_slice(&crate::ops::call_json(
+            "mapping.historyPage",
+            req_bytes.as_bytes(),
+        )?)?;
+        let req_value: Value = serde_json::from_str(&req_bytes)?;
+        let from_value = crate::ops::call("mapping.historyPage", &req_value)?;
+        assert_eq!(from_bytes, from_value);
+        // Verify the resolved part is LinkPreview (last `type` wins), not Text.
+        let part_json = from_bytes
+            .get("messages")
+            .and_then(|m| m.get(0))
+            .and_then(|m| m.get("parts"))
+            .and_then(|p| p.get(0));
+        assert!(
+            part_json.and_then(|p| p.get("linkPreview")).is_some(),
+            "expected linkPreview part, got {part_json:?}"
+        );
+
+        // Unknown first `type` overridden by a later known `type` also resolves last-value-wins.
+        let dup_unknown: Part =
+            serde_json::from_str(r#"{"type":"future_widget","text":"later","type":"text"}"#)?;
+        assert_eq!(dup_unknown, Part::Text { text: "later".into(), runs: Vec::new() });
         Ok(())
     }
 }
