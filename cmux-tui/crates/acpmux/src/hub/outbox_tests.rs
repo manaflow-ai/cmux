@@ -802,7 +802,7 @@ fn settled_closed_deliveries_strip_heavy_payloads_while_preserving_contracts() {
     // 1. Delivered & closed: prompt, proof, relay_post stripped; promptId, status & dedupe kept.
     let mut delivered = sized(1, State::Queued);
     delivered.proof = Some(Proof {
-        records: vec![json!({"seq": 1, "kind": "inbox", "msg": {"text": "huge"}})],
+        records: vec![json!({"seq": 1, "kind": "inbox", "msg": {"text": "huge"}})].into(),
         link: (1, 1),
         incarnation: String::new(),
         since: 0,
@@ -821,7 +821,7 @@ fn settled_closed_deliveries_strip_heavy_payloads_while_preserving_contracts() {
     // 2. Failed non-watch: bounce channel receives full prompt text BEFORE stripping in outbox.
     let mut fail_d = sized(2, State::Queued);
     fail_d.proof = Some(Proof {
-        records: vec![json!({"seq": 2, "kind": "inbox"})],
+        records: vec![json!({"seq": 2, "kind": "inbox"})].into(),
         link: (1, 1),
         incarnation: String::new(),
         since: 0,
@@ -854,7 +854,7 @@ fn settled_closed_deliveries_strip_heavy_payloads_while_preserving_contracts() {
     // 4. Open-on-peer delivery keeps both prompt and proof until closed.
     let mut open = sized(4, State::Queued);
     open.proof = Some(Proof {
-        records: vec![json!({"seq": 4, "kind": "queued"})],
+        records: vec![json!({"seq": 4, "kind": "queued"})].into(),
         link: (1, 1),
         incarnation: String::new(),
         since: 0,
@@ -872,7 +872,7 @@ fn settled_closed_deliveries_strip_heavy_payloads_while_preserving_contracts() {
     let (dir2, path2) = temp_outbox();
     let mut legacy = sized(5, State::Delivered);
     legacy.proof = Some(Proof {
-        records: vec![json!({"seq": 5, "kind": "inbox"})],
+        records: vec![json!({"seq": 5, "kind": "inbox"})].into(),
         link: (1, 1),
         incarnation: String::new(),
         since: 0,
@@ -888,4 +888,114 @@ fn settled_closed_deliveries_strip_heavy_payloads_while_preserving_contracts() {
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn proof_records_compress_in_memory_and_preserve_exact_json_disk_format() {
+    let payload = "long-repeated-prompt-record-body ".repeat(80);
+    let records = vec![
+        json!({"seq": 10, "kind": "queued", "msg": {"promptId": "p-1", "text": payload}}),
+        json!({"seq": 11, "kind": "turn_started", "msg": {"promptId": "p-1", "turnId": "t-1"}}),
+        json!({"seq": 12, "kind": "turn_result", "msg": {"promptId": "p-1", "status": "completed", "summary": payload}}),
+    ];
+    let raw_json = serde_json::to_vec(&records).unwrap();
+    let proof = Proof {
+        records: ProofRecords::from_vec(records.clone()),
+        link: (2, 7),
+        incarnation: "inc-1".into(),
+        since: 10,
+    };
+
+    // Stored representation must be significantly smaller than raw JSON (and avoid Value trees).
+    assert!(
+        proof.records.stored_bytes() * 4 < raw_json.len(),
+        "expected zstd compression of proof records ({} vs raw {})",
+        proof.records.stored_bytes(),
+        raw_json.len()
+    );
+    assert_eq!(proof.records.to_vec(), records);
+
+    // Wire/disk serialization produces a standard JSON array (compatible with older daemons).
+    let serialized = serde_json::to_string(&proof).unwrap();
+    let as_value: Value = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(as_value["records"], Value::Array(records.clone()));
+    assert_eq!(serde_json::to_value(&proof).unwrap(), as_value);
+
+    // Roundtrip via both JSON string and serde_json::Value preserves equality & compression.
+    let from_str: Proof = serde_json::from_str(&serialized).unwrap();
+    let from_val: Proof = serde_json::from_value(as_value).unwrap();
+    assert_eq!(from_str, proof);
+    assert_eq!(from_val, proof);
+    assert!(from_str.records.stored_bytes() * 4 < raw_json.len());
+
+    // Empty record arrays store zero heap bytes and roundtrip cleanly.
+    let empty = Proof {
+        records: ProofRecords::default(),
+        link: (1, 0),
+        incarnation: String::new(),
+        since: 0,
+    };
+    assert!(empty.records.is_empty());
+    assert_eq!(empty.records.stored_bytes(), 0);
+    let empty_json = serde_json::to_string(&empty).unwrap();
+    let empty_back: Proof = serde_json::from_str(&empty_json).unwrap();
+    assert_eq!(empty_back, empty);
+    assert_eq!(empty_back.records.stored_bytes(), 0);
+
+    // Outbox snapshot + reopen roundtrips compressed proofs transparently.
+    let (dir, path) = temp_outbox();
+    let outbox = Outbox::default();
+    outbox.open(&path);
+    let mut open = delivery(99);
+    open.state = State::Delivered;
+    open.open_on_peer = true;
+    open.proof = Some(proof.clone());
+    outbox.add(open).unwrap();
+
+    let reopened = Outbox::default();
+    reopened.open(&path);
+    let loaded = reopened.get("d-99").unwrap();
+    assert_eq!(loaded.proof.as_ref(), Some(&proof));
+    assert_eq!(loaded.proof.as_ref().unwrap().records.to_vec(), records);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pretty_printed_multiline_proof_compacts_to_single_line_for_outbox_journal() {
+    let pretty_proof = r#"{
+        "records": [
+            {
+                "seq": 21,
+                "kind": "queued",
+                "msg": { "promptId": "p-ml", "text": "hello\nworld" }
+            }
+        ],
+        "link": [1, 2],
+        "since": 21
+    }"#;
+    let proof: Proof = serde_json::from_str(pretty_proof).unwrap();
+    let encoded = serde_json::to_string(&proof).unwrap();
+    assert!(
+        !encoded.as_bytes().iter().any(|&b| b == b'\n' || b == b'\r'),
+        "serialized proof must be single-line for JSONL outbox.journal: {encoded}"
+    );
+
+    let (dir, path) = temp_outbox();
+    let outbox = Outbox::default();
+    outbox.open(&path);
+    // Seed a snapshot first so subsequent additions write to `outbox.journal` (JSONL).
+    outbox.add(delivery(1)).unwrap();
+    let mut open = delivery(2);
+    open.state = State::Delivered;
+    open.open_on_peer = true;
+    open.proof = Some(proof.clone());
+    outbox.add(open).unwrap();
+
+    // Reopen reads snapshot + JSONL journal cleanly without splitting the journal line.
+    let reopened = Outbox::default();
+    reopened.open(&path);
+    let loaded = reopened.get("d-2").unwrap();
+    assert_eq!(loaded.proof.as_ref(), Some(&proof));
+    assert_eq!(loaded.proof.as_ref().unwrap().records.to_vec().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }

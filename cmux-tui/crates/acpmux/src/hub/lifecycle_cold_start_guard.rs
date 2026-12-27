@@ -160,4 +160,66 @@ impl Hub {
             }
         }
     }
+
+    /// Explains a cold-start RPC error (`initialize`, `session/resume`, `session/load`, or
+    /// `session/new`) and types it as a refused connection key, missing/expired sign-in, or
+    /// ended macOS login session when applicable (hq#11225).
+    ///
+    /// Also checks nested `data.details` / `data.message` (where adapters such as `codex-acp`
+    /// place provider auth errors under `"Internal error"`). Returns `(error, is_auth_failure)`.
+    pub(super) async fn classify_start_auth_failure(
+        &self,
+        session: &Session,
+        harness: &str,
+        error: RpcError,
+    ) -> (RpcError, bool) {
+        let mut e = Self::explain_start_failure(session, error).await;
+        let key_provider = session
+            .credential
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(crate::agent_credentials::AgentCredential::key_provider);
+        let try_type = |err: &mut RpcError| -> (bool, bool) {
+            if key_provider.is_some_and(|p| crate::recovery::start_connection_key(err, p)) {
+                return (true, false);
+            }
+            if crate::recovery::start_sign_in(err, harness) {
+                return (false, true);
+            }
+            (false, false)
+        };
+        let (mut key_refused, mut typed_sign_in) = try_type(&mut e);
+        if !key_refused
+            && !typed_sign_in
+            && let Some(cause) = nested_error_cause(&e)
+        {
+            let mut probe = e.clone();
+            probe.message = cause;
+            let (probe_key, probe_sign_in) = try_type(&mut probe);
+            if probe_key || probe_sign_in {
+                e = probe;
+                key_refused = probe_key;
+                typed_sign_in = probe_sign_in;
+            }
+        }
+        if key_refused {
+            return (e, true);
+        }
+        let login_ended = Self::retype_if_login_ended(session, &mut e, typed_sign_in).await;
+        if typed_sign_in && !login_ended {
+            self.record_start_refusal(harness, e.message.clone()).await;
+        }
+        (e, typed_sign_in || login_ended)
+    }
+}
+
+fn nested_error_cause(error: &RpcError) -> Option<String> {
+    let detail = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("details").or_else(|| data.get("message")))
+        .and_then(Value::as_str)
+        .filter(|detail| !detail.is_empty())?;
+    if error.message.contains(detail) { None } else { Some(format!("{}: {detail}", error.message)) }
 }

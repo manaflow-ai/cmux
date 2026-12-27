@@ -116,6 +116,13 @@ impl Hub {
         self.watch_transfers();
         // Every log is read: a person's prompt no longer resumes pairs ahead of their logs.
         self.logs_ready.send_replace(true);
+        // Spawn (if cold boot had 0 live children) and wake the idle reaper immediately so
+        // startup-stale sessions leave memory now rather than waiting out `after` (`hub/evict.rs`).
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.wake_idle_reaper();
+        } else {
+            self.idle_wake.notify_one();
+        }
         self.forget_pair_peers();
         tracing::info!(
             "loaded the chat logs of {} sessions in {} ms",

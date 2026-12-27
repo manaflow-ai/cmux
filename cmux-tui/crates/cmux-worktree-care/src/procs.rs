@@ -51,18 +51,33 @@ pub fn claude_sessions(config_dirs: &[PathBuf]) -> Result<Vec<Process>, String> 
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(format!("{}: {error}", sessions.display())),
         };
-        let (mut records, mut read) = (0, 0);
+        let (mut records, mut read) = (0usize, 0usize);
+        let mut stack = [0u8; 4096];
+        let mut overflow = Vec::new();
         for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            let fname = entry.file_name();
+            let raw = fname.as_encoded_bytes();
+            if raw.len() <= 5 || !raw.ends_with(b".json") {
                 continue;
             }
-            records += 1;
+            records = records.saturating_add(1);
             // A record being written reads as not JSON yet; its session
             // registers again on its next update.
-            let Ok(bytes) = std::fs::read(&path) else { continue };
-            let Ok(session) = serde_json::from_slice::<ClaudeSession>(&bytes) else { continue };
-            read += 1;
+            let Ok(mut file) = std::fs::File::open(entry.path()) else { continue };
+            let slice: &[u8] = match std::io::Read::read(&mut file, &mut stack) {
+                Ok(n) if n < stack.len() => stack.get(..n).unwrap_or(&[]),
+                Ok(n) => {
+                    overflow.clear();
+                    overflow.extend_from_slice(stack.get(..n).unwrap_or(&[]));
+                    if std::io::Read::read_to_end(&mut file, &mut overflow).is_err() {
+                        continue;
+                    }
+                    &overflow
+                }
+                Err(_) => continue,
+            };
+            let Ok(session) = serde_json::from_slice::<ClaudeSession>(slice) else { continue };
+            read = read.saturating_add(1);
             if runs(session.pid) {
                 found.push(Process {
                     pid: session.pid,

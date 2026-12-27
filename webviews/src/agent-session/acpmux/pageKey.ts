@@ -11,6 +11,9 @@
 // (the one-time Cloud hint's claim, cloudChatHintModel.ts) reads `pageIsKey` and `watchPageKey`,
 // and adds no focus or visibility listener of its own.
 
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
+
 const watchers = new WeakMap<Document, Set<() => void>>();
 
 /// Whether `doc`'s page is the key one now (a page with no `installPageKey` counts as key).
@@ -38,20 +41,21 @@ export function installPageKey(doc: Document = document): () => void {
     else root.dataset.pageInactive = "";
     for (const run of watchers.get(doc) ?? []) run();
   };
-  const check = () => set(doc.visibilityState !== "hidden" && doc.hasFocus());
+  const check = () => set(!isPageHidden(doc) && doc.hasFocus());
   const key = () => set(true);
+  const onFocus = () => set(!isPageHidden(doc));
   const away = () => set(false);
   check();
-  view.addEventListener("focus", key);
+  view.addEventListener("focus", onFocus);
   view.addEventListener("blur", away);
-  doc.addEventListener("visibilitychange", check);
+  const stopVisibility = subscribePageVisibilityWake(check, doc);
   doc.addEventListener("pointerdown", key, true);
   // ui-allow: a key press only marks the page key; it handles no key.
   doc.addEventListener("keydown", key, true);
   return () => {
-    view.removeEventListener("focus", key);
+    view.removeEventListener("focus", onFocus);
     view.removeEventListener("blur", away);
-    doc.removeEventListener("visibilitychange", check);
+    stopVisibility();
     doc.removeEventListener("pointerdown", key, true);
     doc.removeEventListener("keydown", key, true);
     delete root.dataset.pageInactive;

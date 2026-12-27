@@ -1,5 +1,6 @@
 import { isEffortOption } from "./heldOptions";
 import { HOOK_RUN, hookRunOf } from "./conversation/hookRun";
+import { stripLeakedSystemMessage } from "./conversation/leakedSystemMessage";
 import type { InspectorHistory } from "./InspectorTiming";
 import type { BrowserWorkspaces } from "./browser/workspaces";
 import { noteWireFrame } from "./hiddenRebuild";
@@ -407,6 +408,7 @@ import { permissionFromMessage } from "./direct/permissions";
 import { HIDDEN_SEALED_PAGES_MAX_BYTES, SealedPages, type SealedPageAsk } from "./direct/sealedPages";
 import { trimTurnRenderCacheForHidden } from "./conversation/turnRenderCache";
 import { trimWholeParsesForHidden } from "./conversation/incrementalMarkdown";
+import { trimConversationCachesForHidden } from "./conversation/hiddenStringCache";
 import { trimReplyImageCacheForHidden } from "./chips/replyImageModel";
 import { trimTextLinksCacheForHidden } from "./chips/paths";
 import { trimReplyFoldersCacheForHidden } from "./chips/replyFolders";
@@ -1128,6 +1130,7 @@ const FORK_REQUEST_FEATURE = "forkRequestId";
 const SECRET_GONE = ["no secret request with that id", "the agent stopped waiting"];
 /// Forks a subagent's context (`subagentId`, hub/fork.rs); else no fork on its chips.
 export const SUBAGENT_FORK_CAPABILITY = "acp.session.fork.subagent.v1";
+export const PEER_ACCOUNT_SWITCH_CAPABILITY = "peer-account-switch-v1";
 /// Turn before/after page shots (`_acpmux/turn_shots`, hub/turn_shots.rs).
 const TURN_SHOTS_CAPABILITY = "turn-shots-v1";
 /// Holds prompts for a down machine (`_meta.acpmux.waitForLink`, `_acpmux/prompt_held`);
@@ -2025,6 +2028,7 @@ export class AcpmuxDirectClient {
   /// Chunks appended to each reply row (seq + text), so `turn_result.errorChunkSeqs` can hide
   /// echoed harness error chunks without dropping earlier legitimate reply text.
   private replyChunks = new Map<string, Array<{ seq: number; text: string }>>();
+  private rawReplyText = new Map<string, string>();
   private chunkSeqRow = new Map<number, string>();
   private suppressedErrorChunkSeqs = new Set<number>();
   private streamingActivity?: string;
@@ -3442,6 +3446,7 @@ export class AcpmuxDirectClient {
     this.lastNamedReply = undefined;
     this.replyChunkSeq.clear();
     this.replyChunks.clear();
+    this.rawReplyText.clear();
     this.chunkSeqRow.clear();
     this.suppressedErrorChunkSeqs.clear();
     this.streamingActivity = undefined;
@@ -5338,10 +5343,8 @@ export class AcpmuxDirectClient {
   /// Pauses speculative off-chat work immediately on hide and releases V8 caches once the tab
   /// remains hidden past `HIDDEN_TRIM_DELAY_MS`, keeping the active chat untouched.
   private trimHiddenMemory(): void {
-    if (this.warmIdle) {
-      this.warmIdle();
-      this.warmIdle = undefined;
-    }
+    this.warmIdle?.();
+    this.warmIdle = undefined;
     if (this.readAheadTimer !== undefined) {
       clearTimeout(this.readAheadTimer);
       this.readAheadTimer = undefined;
@@ -5360,6 +5363,7 @@ export class AcpmuxDirectClient {
       trimTailCacheForHidden(this.selectedSessionId);
       trimTurnRenderCacheForHidden();
       trimWholeParsesForHidden();
+      trimConversationCachesForHidden();
       trimReplyImageCacheForHidden();
       trimTextLinksCacheForHidden();
       trimReplyFoldersCacheForHidden();
@@ -8654,6 +8658,7 @@ export class AcpmuxDirectClient {
         this.replyChunkSeq.delete(rowId);
         for (const chunk of this.replyChunks.get(rowId) ?? []) this.chunkSeqRow.delete(chunk.seq);
         this.replyChunks.delete(rowId);
+        this.rawReplyText.delete(rowId);
         this.supersededRowIds.delete(rowId);
         this.runChangeRows.delete(rowId);
         this.compactionHeardAt.delete(rowId);
@@ -9811,6 +9816,7 @@ export class AcpmuxDirectClient {
     if (frozenBefore === undefined) {
       this.replyChunkSeq.clear();
       this.replyChunks.clear();
+      this.rawReplyText.clear();
       this.chunkSeqRow.clear();
       this.suppressedErrorChunkSeqs.clear();
     } else {
@@ -9818,8 +9824,14 @@ export class AcpmuxDirectClient {
       for (const [row, chunks] of this.replyChunks) {
         const kept = chunks.filter((chunk) => chunk.seq < frozenBefore);
         for (const chunk of chunks) if (chunk.seq >= frozenBefore) this.chunkSeqRow.delete(chunk.seq);
-        if (kept.length === 0) this.replyChunks.delete(row);
-        else if (kept.length !== chunks.length) this.replyChunks.set(row, kept);
+        if (kept.length === 0) {
+          this.replyChunks.delete(row);
+          this.rawReplyText.delete(row);
+          this.supersededRowIds.delete(row);
+        } else if (kept.length !== chunks.length) {
+          this.replyChunks.set(row, kept);
+          this.rawReplyText.set(row, kept.map((chunk) => chunk.text).join(""));
+        }
       }
       for (const seq of this.suppressedErrorChunkSeqs)
         if (seq >= frozenBefore) this.suppressedErrorChunkSeqs.delete(seq);
@@ -11888,6 +11900,12 @@ export class AcpmuxDirectClient {
       const messageTurnStartedAtMs = existing?.turnStartedAtMs ?? this.turnStartedAtMs;
       // Text after tool calls is a new segment; the next tool call opens a new fold.
       this.streamingActivity = undefined;
+      const rawText = `${this.rawReplyText.get(id) ?? existing?.text ?? ""}${text}`;
+      this.rawReplyText.set(id, rawText);
+      const cleanedText = stripLeakedSystemMessage(rawText);
+      const trimmed = cleanedText.length < rawText.length;
+      if (rawText.length > 0 && cleanedText === "") this.supersededRowIds.add(id);
+      else if (cleanedText !== "") this.supersededRowIds.delete(id);
       this.rows.set(id, {
         id,
         version: (existing?.version ?? 0) + 1,
@@ -11895,7 +11913,8 @@ export class AcpmuxDirectClient {
         kind: "assistant",
         ...(messageTurnStartedAtMs !== undefined && { turnStartedAtMs: messageTurnStartedAtMs }),
         ...(existing?.modelCalls && { modelCalls: existing.modelCalls }),
-        text: `${existing?.text ?? ""}${text}`,
+        text: cleanedText,
+        ...(trimmed && { trimmed: true }),
         ...((assistantPhase ?? existing?.assistantPhase) && {
           assistantPhase: assistantPhase ?? existing?.assistantPhase,
         }),
@@ -13198,6 +13217,7 @@ export class AcpmuxDirectClient {
       ...(summary?.peer && this.clockOffset !== undefined ? { clockOffsetMs: this.clockOffset } : {}),
       canFork: this.canFork,
       ...(this.canFork && this.capabilities?.has(SUBAGENT_FORK_CAPABILITY) ? { canForkSubagent: true as const } : {}),
+      ...(this.capabilities?.has(PEER_ACCOUNT_SWITCH_CAPABILITY) ? { canSwitchPeerAccount: true as const } : {}),
       ...(this.features.has(SIDE_CHAT_FEATURE) ? { sideChatOnMachine: true as const } : {}),
       canHandoff: this.handoffSupported,
       handoff: this.handoff.state,
@@ -14839,7 +14859,7 @@ export class AcpmuxDirectClient {
     ];
     const current = () => generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     for (const entry of wanted) {
-      const key = JSON.stringify([generation, entry.id, entry.turnId, entry.listedRevision, entry.prompt]);
+      const key = `${generation}|${entry.id.length}:${entry.id}|${entry.turnId == null ? "-" : `s${entry.turnId.length}:${entry.turnId}`}|${entry.listedRevision ?? "-"}|${entry.prompt.length}:${entry.prompt}`;
       if ((this.queueTextReads.get(key) ?? 0) > Date.now()) continue;
       this.queueTextReads.set(key, Infinity);
       void this.request("_acpmux/queue_get", { sessionId, promptId: entry.id })
@@ -19597,6 +19617,14 @@ export class AcpmuxDirectClient {
       const page = this.rows.get(from);
       const kept = this.rows.get(into);
       if (held.has(from) || !held.has(into) || page?.kind !== "assistant" || kept?.kind !== "assistant") continue;
+      const joinedRaw = `${this.rawReplyText.get(from) ?? page.text ?? ""}${this.rawReplyText.get(into) ?? kept.text ?? ""}`;
+      this.rawReplyText.set(into, joinedRaw);
+      this.rawReplyText.delete(from);
+      this.supersededRowIds.delete(from);
+      const cleanedJoined = stripLeakedSystemMessage(joinedRaw);
+      const trimmed = cleanedJoined.length < joinedRaw.length;
+      if (joinedRaw.length > 0 && cleanedJoined === "") this.supersededRowIds.add(into);
+      else if (cleanedJoined !== "") this.supersededRowIds.delete(into);
       this.rows.set(into, {
         ...kept,
         version: kept.version + 1,
@@ -19604,7 +19632,8 @@ export class AcpmuxDirectClient {
         ...((page.turnStartedAtMs ?? kept.turnStartedAtMs) !== undefined && {
           turnStartedAtMs: page.turnStartedAtMs ?? kept.turnStartedAtMs,
         }),
-        text: `${page.text ?? ""}${kept.text ?? ""}`,
+        text: cleanedJoined,
+        trimmed: trimmed ? true : undefined,
       });
       this.rows.mergeChanges(from, into, this.rows.orderOf(from));
       this.rows.delete(from);
@@ -19647,6 +19676,7 @@ export class AcpmuxDirectClient {
         this.rows.delete(rowId);
         this.replyChunkSeq.delete(rowId);
         this.replyChunks.delete(rowId);
+        this.rawReplyText.delete(rowId);
         if (this.lastReplyRow === rowId) this.lastReplyRow = undefined;
         if (this.streamingAssistant === rowId) {
           this.streamingAssistant = undefined;
@@ -19663,12 +19693,18 @@ export class AcpmuxDirectClient {
         }
       } else {
         this.replyChunks.set(rowId, remaining);
+        const rawText = remaining.map((chunk) => chunk.text).join("");
+        this.rawReplyText.set(rowId, rawText);
+        const cleanedText = stripLeakedSystemMessage(rawText);
+        if (rawText.length > 0 && cleanedText === "") this.supersededRowIds.add(rowId);
+        else if (cleanedText !== "") this.supersededRowIds.delete(rowId);
         const existing = this.rows.get(rowId);
         if (existing?.kind === "assistant") {
           this.rows.set(rowId, {
             ...existing,
             version: existing.version + 1,
-            text: remaining.map((chunk) => chunk.text).join(""),
+            text: cleanedText,
+            trimmed: true,
             streaming: false,
           });
         }

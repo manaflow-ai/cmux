@@ -89,7 +89,9 @@ export class HarnessCatalogCache {
       );
     this.memory = { catalog: merged, at };
     try {
-      this.storage()?.setItem(HARNESS_CATALOG_STORAGE_KEY, JSON.stringify(this.memory));
+      const store = this.storage();
+      const raw = JSON.stringify(this.memory);
+      if (store && store.getItem(HARNESS_CATALOG_STORAGE_KEY) !== raw) store.setItem(HARNESS_CATALOG_STORAGE_KEY, raw);
     } catch {
       // Private windows and blocked storage keep the catalog for this page only.
     }

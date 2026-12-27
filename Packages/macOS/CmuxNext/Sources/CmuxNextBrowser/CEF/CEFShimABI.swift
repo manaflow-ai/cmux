@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -23,7 +24,7 @@ nonisolated enum CEFShimABI {
 
     /// 64 lowercase hex digits, as `shasum -a 256` prints them.
     static func identity(of header: Data) -> String {
-        SHA256.hash(data: header).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: header))
     }
 
     static func short(_ identity: String) -> String {

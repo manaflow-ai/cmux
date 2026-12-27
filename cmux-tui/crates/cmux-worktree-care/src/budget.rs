@@ -153,7 +153,7 @@ fn slope(samples: &[Sample], start: u64, end: u64, min_span_ms: u64) -> Option<f
     }
     let points: Vec<(f64, f64)> = window
         .iter()
-        .map(|s| ((s.at_ms - first.at_ms) as f64 / HOUR_MS as f64, s.used as f64))
+        .map(|s| (s.at_ms.saturating_sub(first.at_ms) as f64 / HOUR_MS as f64, s.used as f64))
         .collect();
     let n = points.len() as f64;
     let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
@@ -239,7 +239,7 @@ impl Drop for GivingWay {
 
 /// Makes the pass now running give way while `gives_way` is true; ends when the guard drops.
 pub fn give_way_while(gives_way: impl Fn() -> bool + Send + Sync + 'static) -> GivingWay {
-    give_way_until(gives_way, std::time::Instant::now() + crate::pass::BUDGET)
+    give_way_until(gives_way, crate::inventory_fs::deadline_after(crate::pass::BUDGET))
 }
 
 fn give_way_until(
@@ -283,7 +283,7 @@ fn wait_while(
             return naps;
         }
         std::thread::sleep(nap.min(left));
-        naps += 1;
+        naps = naps.saturating_add(1);
     }
 }
 

@@ -65,7 +65,7 @@ export function setDetail(conversation: string, level: ChatDetail): void {
     const keys = Object.keys(map);
     for (const key of keys.slice(0, Math.max(0, keys.length - LIMIT))) delete map[key];
     const raw = JSON.stringify(map);
-    window.localStorage.setItem(STORAGE_KEY, raw);
+    if (window.localStorage.getItem(STORAGE_KEY) !== raw) window.localStorage.setItem(STORAGE_KEY, raw);
     storedCache = { raw, map };
     // The new map wins; the old key is no longer needed.
     window.localStorage.removeItem(LEGACY_PREFIX + conversation);
