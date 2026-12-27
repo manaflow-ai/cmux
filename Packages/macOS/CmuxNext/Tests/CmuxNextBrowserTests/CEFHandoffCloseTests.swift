@@ -49,6 +49,36 @@ import Testing
         #expect(ShimLog.tryCloses == 0)
     }
 
+    /// A side copy's sign-in callback, whose scheme another app registers: a redirect, a script or a link of the sign-in
+    /// tab, a second one, one from a tab or a new window that is not the sign-in's, one after the tab closed. macOS is
+    /// never asked for an app.
+    @Test func aCallbackInAnotherAppsSchemeNeverLeavesThisApp() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let page = "https://cmux.example/handler/native-sign-in", right = "other-cmux://auth-callback?s=1", wrong = "other-cmux://auth-callback?s=2"
+        var judged = 0, looked: [URL] = []
+        rig.apps.appFor = { looked.append($0); return nil }
+        rig.apps.signInCallback = { url, pages in
+            judged += 1
+            return pages.map(\.absoluteString) == [page] && url.absoluteString == right
+        }
+        rig.apps.noteFlowPage(try #require(URL(string: page)))
+        let tab = try rig.committedTab(at: page)
+        func go(_ url: String, gesture: Bool, browser: Int32 = Rig.browser) { rig.runtime.handle(.externalURL(browser: browser, url: url, userGesture: gesture)) }
+
+        for gesture in [false, true] { go(wrong, gesture: gesture); go("other-cmux://integration/complete", gesture: gesture) }
+        go(right, gesture: false, browser: Rig.browser + 1) // a new window's browser with no tab here
+        #expect(judged == 4 && rig.routed.isEmpty && rig.intents.closes == 0, "a refused one leaves the tab open")
+
+        go(right, gesture: false)
+        #expect(rig.routed.map(\.absoluteString) == [right] && rig.intents.closes == 1)
+        go(right, gesture: false)
+        tab.close()
+        go(right, gesture: false)
+        #expect(rig.routed.count == 1 && rig.intents.closes == 1, "a second or a late one finishes nothing")
+        #expect(looked.isEmpty, "macOS was asked who opens \(looked)")
+    }
+
     // MARK: Rig (as CEFPageClosingGroundTests')
 
     @MainActor final class Intents: BrowserTabDelegate {
@@ -68,14 +98,15 @@ import Testing
         let intents = Intents()
         var routed: [URL] = []
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
-        private let apps = BrowserExternalApps.shared
-        private let saved: (schemes: Set<String>, route: (@MainActor (URL) -> Void)?, handoff: (@MainActor (URL) -> Bool)?, closes: (@MainActor (URL?) -> Bool)?)
+        let apps = BrowserExternalApps.shared
+        private let saved: (schemes: Set<String>, route: (@MainActor (URL) -> Void)?, handoff: (@MainActor (URL) -> Bool)?, closes: (@MainActor (URL?) -> Bool)?,
+                            callback: (@MainActor (URL, [URL]) -> Bool?)?, app: @MainActor (URL) -> URL?)
 
         init() throws {
             ShimLog.tryCloses = 0
             root = FileManager.default.temporaryDirectory.appending(path: "cef-handoff-close-\(UUID().uuidString)", directoryHint: .isDirectory)
             runtime = CEFRuntime(shim: try ShimLog.library(), storage: CEFProfileStorage(root: root))
-            saved = (apps.ownSchemes, apps.openOwnURL, apps.isOwnHandoff, apps.closesHandoffTab)
+            saved = (apps.ownSchemes, apps.openOwnURL, apps.isOwnHandoff, apps.closesHandoffTab, apps.signInCallback, apps.appFor)
             apps.ownSchemes = ["cmux-test"]
             apps.openOwnURL = { [weak self] in self?.routed.append($0) }
             apps.isOwnHandoff = { $0.host == "integration" }
@@ -104,6 +135,8 @@ import Testing
             apps.openOwnURL = saved.route
             apps.isOwnHandoff = saved.handoff
             apps.closesHandoffTab = saved.closes
+            apps.signInCallback = saved.callback
+            apps.appFor = saved.app
             window.contentView?.subviews.forEach { $0.removeFromSuperview() }
             window.closeAfterTest()
             try? FileManager.default.removeItem(at: root)

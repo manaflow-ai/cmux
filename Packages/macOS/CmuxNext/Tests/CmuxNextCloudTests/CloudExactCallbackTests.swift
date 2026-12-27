@@ -18,7 +18,15 @@ struct CloudExactCallbackTests {
         }
     }
 
-    /// Without a sign-in in progress no tab finishes one, and another link is not judged at all.
+    /// A side copy registers its own scheme, not the one it signs in with: its page may not open in the default browser.
+    @Test func onlyABuildThatRegistersTheSchemeGetsTheAnswerFromMacOS() {
+        func info(_ schemes: [String]) -> [String: Any] { ["CFBundleURLTypes": [["CFBundleURLSchemes": ["https"]], ["CFBundleURLSchemes": schemes]]] }
+        #expect(configuration.callbackComesBack(info: info([configuration.callbackScheme.uppercased()])))
+        #expect(!configuration.callbackComesBack(info: info([configuration.callbackScheme + "-side-x"])))
+        #expect(!configuration.callbackComesBack(info: nil))
+    }
+
+    /// Without a sign-in in progress no tab finishes one; any link in the sign-in scheme is refused, another scheme's is not judged.
     @Test func noSignInTakesNoCallback() throws {
         let name = "CloudExactCallbackTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -26,6 +34,9 @@ struct CloudExactCallbackTests {
         let auth = CloudAuth(configuration: configuration, environment: [:], defaults: defaults, captureFixture: true)
         let page = try #require(URL(string: "https://cmux.example/handler/native-sign-in"))
         #expect(auth.acceptsTabCallback(configuration.callbackURL, from: [page]) == false)
+        for link in ["://integration/complete", "://auth-callback/more", ":auth-callback", "://auth-callback.example"] {
+            #expect(auth.acceptsTabCallback(try #require(URL(string: configuration.callbackScheme + link)), from: [page]) == false, "\(link)")
+        }
         #expect(auth.acceptsTabCallback(try #require(URL(string: "slack://open")), from: [page]) == nil)
     }
 }
