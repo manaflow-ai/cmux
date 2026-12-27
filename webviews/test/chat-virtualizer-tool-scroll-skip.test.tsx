@@ -246,6 +246,37 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
     const scope = globalThis as Record<string, unknown>;
     const { ResizeObserver, observers } = resizeObservers();
     Object.defineProperty(dom.window, "ResizeObserver", { configurable: true, value: ResizeObserver });
+    let rafSeq = 0;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const requestFrame = (cb: FrameRequestCallback) => {
+      const id = ++rafSeq;
+      rafQueue.set(id, cb);
+      return id;
+    };
+    const cancelFrame = (id: number) => {
+      rafQueue.delete(id);
+    };
+    dom.window.requestAnimationFrame = requestFrame;
+    dom.window.cancelAnimationFrame = cancelFrame;
+
+    // Intercept timers inside the harness so scroll-end debounces and post-paint refines settle
+    // deterministically with zero wall-clock sleeps (passes check:fixed-waits).
+    let timerSeq = 0;
+    const pendingTimers = new Map<number, () => void>();
+    const realSetTimeout = globalThis.setTimeout;
+    const scheduleTimer = ((cb: TimerHandler, _ms?: number, ...args: unknown[]) => {
+      const id = ++timerSeq;
+      pendingTimers.set(id, () => {
+        if (typeof cb === "function") cb(...args);
+      });
+      return id;
+    }) as unknown as typeof setTimeout;
+    const cancelTimer = ((id: number) => {
+      pendingTimers.delete(id);
+    }) as unknown as typeof clearTimeout;
+    dom.window.setTimeout = scheduleTimer;
+    dom.window.clearTimeout = cancelTimer;
+
     const replacements: Record<string, unknown> = {
       window: dom.window,
       document: dom.window.document,
@@ -263,8 +294,10 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
       },
       ResizeObserver,
       getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
-      requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
-      cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+      requestAnimationFrame: requestFrame,
+      cancelAnimationFrame: cancelFrame,
+      setTimeout: scheduleTimer,
+      clearTimeout: cancelTimer,
       IS_REACT_ACT_ENVIRONMENT: true,
     };
     for (const key of Object.getOwnPropertyNames(dom.window)) {
@@ -318,10 +351,23 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
       });
     };
 
+    const settle = async () => {
+      for (let pass = 0; pass < 8; pass += 1) {
+        const frames = [...rafQueue.entries()];
+        rafQueue.clear();
+        const timers = [...pendingTimers.entries()];
+        pendingTimers.clear();
+        if (frames.length === 0 && timers.length === 0) break;
+        await act(async () => {
+          for (const [, cb] of frames) cb(performance.now());
+          for (const [, cb] of timers) cb();
+          await new Promise<void>((resolve) => realSetTimeout(resolve, 0));
+        });
+      }
+    };
+
     await render(initialRows);
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
-    });
+    await settle();
 
     const scroller = stage.querySelector<HTMLDivElement>(".acpmux-scroll")!;
     expect(scroller).not.toBeNull();
@@ -333,11 +379,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
       scroller,
       observers,
       render,
-      settle: async (ms = 40) => {
-        await act(async () => {
-          await new Promise((r) => setTimeout(r, ms));
-        });
-      },
+      settle,
       cleanup: async () => {
         await act(async () => {
           root.unmount();
@@ -365,7 +407,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
         scroller.scrollTop = midTop;
         scroller.dispatchEvent(new h.dom.window.Event("scroll"));
       });
-      await h.settle(200);
+      await h.settle();
       expect(scroller.querySelector(`[data-row-id="r-5"]`) === null).toBe(true);
 
       const visibleBefore = [...scroller.querySelectorAll<HTMLElement>("article.acpmux-row")].find((node) => {
@@ -384,7 +426,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
       const nextRows = rows.slice();
       nextRows[5] = makeActivityRow("r-5", 6, 2);
       await render(nextRows);
-      await h.settle(40);
+      await h.settle();
 
       const screenYAfter = startOf(anchorId) - scroller.scrollTop;
       // The anchor row must stay at the exact same visual screen Y (0px double-shift drift!).
@@ -412,7 +454,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
         scroller.scrollTop = 900;
         scroller.dispatchEvent(new h.dom.window.Event("scroll"));
       });
-      await h.settle(200);
+      await h.settle();
       expect(scroller.querySelector(`[data-row-id="r-18"]`) !== null).toBe(true);
 
       // 2. Scroll down to the bottom so r-18 unmounts (offscreen).
@@ -421,7 +463,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
         scroller.scrollTop = scroller.scrollHeight;
         scroller.dispatchEvent(new h.dom.window.Event("scroll"));
       });
-      await h.settle(200);
+      await h.settle();
       expect(scroller.querySelector(`[data-row-id="r-18"]`) === null).toBe(true);
 
       // 3. While r-18 is offscreen, r-18 recalculates (1 -> 6 calls, real DOM height 360px)
@@ -431,7 +473,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
       nextRows[18] = makeActivityRow("r-18", 6, 2);
       nextRows.push(makeReplyRow("r-60", "New tail reply", 1));
       await render(nextRows);
-      await h.settle(40);
+      await h.settle();
 
       // 4. Step upward until right before r-18 enters overscan, settle, then trackpad-scroll up
       //    so r-18 enters overscan above the viewport while isScrolling=true.
@@ -442,7 +484,7 @@ describe("TanStackTranscript offscreen tool-call recalculation and trackpad scro
           scroller.scrollTop = probeTop;
           scroller.dispatchEvent(new h.dom.window.Event("scroll"));
         });
-        await h.settle(200);
+        await h.settle();
         const firstIdx = Number(
           scroller.querySelector<HTMLElement>("article.acpmux-row")?.getAttribute("data-index") ?? "999",
         );
