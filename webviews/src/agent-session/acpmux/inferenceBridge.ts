@@ -1,11 +1,38 @@
 // Status is a read-only account operation. In particular, a local picker does not need to create a Cloud
 // session, reserve a click, or have the Cloud machine feature enabled. Older hosts still use the bridge.
 import { releaseFlagOn } from "../../experiments/releaseFlags";
-import { cloudInferenceOf, type InferenceBridge } from "./cloudV2Inference";
-import { type InferenceTiers, zdrTrialOf } from "./inferenceConsent";
+import {
+  cloudInference,
+  cloudInferenceOf,
+  type ConsentAsk,
+  type IncludedOffer,
+  type InferenceBridge,
+} from "./cloudV2Inference";
+import { consentView, type InferenceTiers, zdrTrialOf } from "./inferenceConsent";
+import { openModelSettings } from "./links";
 import { postNative } from "./native";
 
 type Native = <T>(method: string, params: Record<string, unknown>) => Promise<T>;
+
+// Read on the click. Even the current model may need a new agreement after revocation.
+export function awaitsModelConsent(model: Pick<IncludedOffer, "inferenceMode">): boolean {
+  return model.inferenceMode === "free" && cloudInference.get()?.retention?.active !== true;
+}
+
+// The pane redeems consent tickets on cloud-v2. On a Mac without that harness,
+// Settings can record the person's choice directly. Don't carry a pick or send
+// across that page change. Members who need an admin still get the explainer.
+export function requestModelConsent({
+  localWithoutBridge,
+  ...ask
+}: Omit<ConsentAsk, "tiers"> & { localWithoutBridge: boolean }) {
+  if (localWithoutBridge) {
+    const view = consentView(cloudInference.get());
+    if (!view.show) return;
+    if (view.canAgree) return openModelSettings();
+  }
+  void cloudInference.askConsent(ask);
+}
 
 function needsVerification(tiers: InferenceTiers): boolean {
   const { included, retention } = tiers;

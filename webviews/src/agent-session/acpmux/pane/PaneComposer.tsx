@@ -12,6 +12,8 @@ import {
   useCloudInference,
   useCloudInferenceKnown,
 } from "../cloudV2Inference";
+import { cloudV2On } from "../cloudV2";
+import { requestModelConsent } from "../inferenceBridge";
 import { IncludedZdrHint } from "../IncludedZdrHint";
 import { includedZdrHint } from "../includedZdrHintModel";
 import { CloudLimitActions } from "../CloudLimitActions";
@@ -508,7 +510,6 @@ export function drawPaneComposer({
   targetSignInHealth,
   harnessHealth,
   healthHarness,
-  recheckHealth,
   harnessUpdated,
   setUpdateOffer,
   setSignInNoticeVisible,
@@ -1252,7 +1253,7 @@ export function drawPaneComposer({
               // The typed prompt stays here. Its thread's protected history must never become a shared request.
               if ((trialEnded || localConsent()) && !heldFork(snapshot.sessionId) && !cloudPicked && !sandboxing) {
                 if (trialEnded) void cloudInference.refresh(true);
-                else void cloudInference.askConsent();
+                else requestModelConsent({ localWithoutBridge: !cloudV2On(snapshot.catalog) });
                 return false;
               }
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder

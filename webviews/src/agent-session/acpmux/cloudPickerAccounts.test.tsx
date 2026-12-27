@@ -27,7 +27,8 @@ const { chipProbe } = await importWithDom(() => import("./chipProbe"));
 const { resetStartModesForTests } = await importWithDom(() => import("./startMode"));
 const { clearCloudModePick } = await importWithDom(() => import("./cloudModePick"));
 const { cloudInference } = await importWithDom(() => import("./cloudV2Inference"));
-const { settingsLink } = await importWithDom(() => import("./links"));
+const { linkScheme, setLinkScheme, settingsLink } = await importWithDom(() => import("./links"));
+const { requestModelConsent } = await importWithDom(() => import("./inferenceBridge"));
 const { sessionEntry } = await importWithDom(() => import("./sessionList"));
 
 let dom: JSDOM | undefined;
@@ -689,12 +690,7 @@ test.each(["legacy", "missing", "cloud", "signed out", "off", "cloud off", "peer
   },
 );
 
-test.each(["draft", "started", "settings", "dialog"])("the local cmux tab gates Free on consent before the Particle pick (%s)", async (chatState) => {
-  root = createRoot(installDom());
-  const draft = chatState !== "started";
-  const needsConsent = chatState === "settings" || chatState === "dialog";
-  const target = { place: "local" as const, agent: "claude", model: particle };
-  const changed: unknown[] = [];
+function captureSettingsLinks() {
   const links: string[] = [];
   document.addEventListener("click", (event) => {
     const link = (event.target as Element).closest("a");
@@ -702,6 +698,38 @@ test.each(["draft", "started", "settings", "dialog"])("the local cmux tab gates 
     event.preventDefault();
     links.push(link.href);
   });
+  return links;
+}
+
+test("a held send opens this Mac build's Settings only for a current offer and never replays", () => {
+  installDom();
+  const links = captureSettingsLinks();
+  const previous = linkScheme();
+  const sent: unknown[] = [];
+  const ask = () => requestModelConsent({ localWithoutBridge: true, onAgreed: (tiers) => sent.push(tiers) });
+  try {
+    setLinkScheme("cmux-particle-test");
+    cloudInference.hear({ "cmux.cloud": { inference: { state: "unavailable" } } });
+    ask();
+    expect(links).toEqual([]);
+    cloudInference.hear({ "cmux.cloud": { inference: sharedStatus(false) } });
+    ask();
+    expect(links).toEqual(["cmux-particle-test://settings/models"]);
+    expect(cloudInference.consent()).toBeUndefined();
+    cloudInference.hear({ "cmux.cloud": { inference: sharedStatus(true) } });
+    expect(sent).toEqual([]);
+  } finally {
+    setLinkScheme(previous);
+  }
+});
+
+test.each(["draft", "started", "settings", "dialog", "member"])("local cmux gates Free (%s)", async (chatState) => {
+  root = createRoot(installDom());
+  const draft = chatState !== "started";
+  const needsConsent = chatState !== "draft" && chatState !== "started";
+  const target = { place: "local" as const, agent: "claude", model: particle };
+  const changed: unknown[] = [];
+  const links = captureSettingsLinks();
   const snapshot: AcpmuxSnapshot = {
     ...chat(false),
     catalog: [
@@ -721,7 +749,11 @@ test.each(["draft", "started", "settings", "dialog"])("the local cmux tab gates 
   };
   try {
     cloudInference.clearDraftModes();
-    cloudInference.hear({ "cmux.cloud": { inference: sharedStatus(!needsConsent) } });
+    const status = sharedStatus(!needsConsent);
+    if (chatState === "member") {
+      status.retention = { ...status.retention!, team_required: true, team_enabled: false, can_manage_team: false };
+    }
+    cloudInference.hear({ "cmux.cloud": { inference: status } });
     await act(async () => {
       root!.render(
         <ComposerPickers
@@ -752,9 +784,34 @@ test.each(["draft", "started", "settings", "dialog"])("the local cmux tab gates 
 
     if (needsConsent) {
       expect(links).toEqual(chatState === "settings" ? [settingsLink("models")] : []);
-      expect(Boolean(cloudInference.consent())).toBe(chatState === "dialog");
+      expect(Boolean(cloudInference.consent())).toBe(chatState !== "settings");
       expect(cloudInference.draftModeFor(target)).toBeUndefined();
       expect(changed).toEqual([]);
+      if (chatState === "settings") {
+        // The compact picker stays open after a row click.
+        const chip = document.querySelector<HTMLElement>(".acpmux-model-name")!;
+        await act(async () => chip.click());
+        // Reopen right away without a cross-page storage event. Read the new
+        // status even though the pre-Settings answer is only milliseconds old.
+        const requests: string[] = [];
+        cloudInference.connect({
+          ticket: async () => undefined,
+          ask: async (value) => {
+            requests.push(value);
+            return { "cmux.cloud": { inference: sharedStatus(true) } };
+          },
+        });
+        await act(async () => chip.click());
+        expect(requests).toEqual(["status"]);
+        expect(changed).toEqual([]);
+        expect(cloudInference.draftModeFor(target)).toBeUndefined();
+        await act(async () => document.querySelector<HTMLElement>('[role="tab"][aria-label="cmux"]')!.click());
+        const fresh = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+        await act(async () => fresh.find((option) => option.textContent?.includes("Particle-1"))!.click());
+        expect(changed).toEqual([["harness", "cmux", particle, "free"]]);
+        expect(links).toHaveLength(1);
+        return;
+      }
       // A setting changed in another page is not a second click on a model.
       await act(async () => {
         cloudInference.closeConsent();
@@ -768,6 +825,7 @@ test.each(["draft", "started", "settings", "dialog"])("the local cmux tab gates 
     expect(changed).toEqual([draft ? ["harness", "cmux", particle, "free"] : ["model", particle, "free"]]);
     expect(cloudInference.draftModeFor({ ...target, place: "cloud" })).toBeUndefined();
   } finally {
+    cloudInference.connect(undefined);
     cloudInference.closeConsent();
     await teardown();
     cloudInference.clearDraftModes();

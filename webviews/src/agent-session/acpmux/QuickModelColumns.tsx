@@ -33,6 +33,7 @@ import {
   useAccountLabels,
 } from "../../pages/shared/accountLabels";
 import { SearchIcon } from "./ComposerPickers";
+import { awaitsModelConsent } from "./inferenceBridge";
 import { useSignIn } from "./signIn";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
 import { isDefaultChoice, modelIdName } from "./defaultChoice";
@@ -1326,7 +1327,7 @@ function Columns({
     });
   };
   /// Lands `model` at once with a level and Fast set exactly (never copied from a searched row). The menu stays open, showing any harness setup progress.
-  const hold = (model: QuickModel, choice: { effort?: string; fast?: boolean }) => {
+  const hold = (model: QuickModel, choice: { effort?: string; fast?: boolean }, markPending = true) => {
     if (model.disabled) return;
     const base = withoutChoice(model);
     const pick: Pending = {
@@ -1338,7 +1339,7 @@ function Columns({
       },
       viaSearch: !!query,
     };
-    setPending(pick);
+    if (markPending) setPending(pick);
     if (pick.viaSearch && menu.search) menu.search.pick(pick.model);
     else menu.families.onPick(pick.model);
   };
@@ -1369,6 +1370,12 @@ function Columns({
         }
       : { effort: next.picked?.effort, fast: !!next.picked?.fast };
     const same = (lands === undefined || lands === now.effort) && next.fast === now.fast;
+    // Forward the press even for the current row, but keep the checkmark on
+    // the actual pick until the composer accepts the shared-data route.
+    if (awaitsModelConsent(target)) {
+      hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) }, false);
+      return;
+    }
     if (runs(target) && byHand) {
       if (same) return;
       setHeld({ ...rowHeld, key: keyOf(row), ...(lands ? { effort: lands } : {}), fast: next.fast });

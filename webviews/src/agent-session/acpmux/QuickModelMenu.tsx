@@ -27,6 +27,7 @@ import {
   type MergedPickerAccountGroup,
 } from "./chatAccounts";
 import { openModelSettings } from "./links";
+import { awaitsModelConsent } from "./inferenceBridge";
 import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from "./pickerOpeners";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
@@ -409,7 +410,16 @@ export function QuickModelMenu({
     const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
     const row = carried ? { ...withFast, effort: carried } : withFast;
     // With another harness's model held, the running row is a pick again: it drops the hold.
-    if (running && !row.effort && !row.fast && !families?.held && !useCredits && !row.prepaidZdr) return;
+    if (
+      running &&
+      !row.effort &&
+      !row.fast &&
+      !families?.held &&
+      !useCredits &&
+      !row.prepaidZdr &&
+      !awaitsModelConsent(row)
+    )
+      return;
     if (query && search) search.pick(row, useCredits);
     else if (!families && (row.inferenceMode || row.creditsRequired || row.prepaidZdr))
       menu.onInferencePick?.(row, useCredits);

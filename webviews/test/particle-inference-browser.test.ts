@@ -121,6 +121,53 @@ await requireBrowserLane("particle-inference-browser.test.ts", async () => {
     return page;
   }
 
+  test("without the Cloud bridge, local consent opens Settings and never replays the pick", async () => {
+    const page = await picker("local-free");
+    const account = await page.evaluateHandle(async () => {
+      const url = "/src/agent-session/acpmux/cloudV2Inference.ts";
+      const { cloudInference }: typeof import("../src/agent-session/acpmux/cloudV2Inference") = await import(
+        /* @vite-ignore */ url
+      );
+      const current = cloudInference.get();
+      if (!current?.retention) throw new Error("No gallery inference status");
+      const links: string[] = [];
+      window.addEventListener("click", (event) => {
+        const link = (event.target as Element).closest("a");
+        if (!link) return;
+        event.preventDefault();
+        links.push(link.href);
+      });
+      cloudInference.clearDraftModes();
+      cloudInference.hear({
+        "cmux.cloud": {
+          inference: { ...current, retention: { ...current.retention, active: false, consented_at: null } },
+        },
+      });
+      return {
+        agreeInSettings: () => cloudInference.hear({ "cmux.cloud": { inference: current } }),
+        read: () => ({
+          links,
+          asking: Boolean(cloudInference.consent()),
+          pinned: cloudInference.draftModeFor({ place: "local", agent: "claude", model: "moonshotai/kimi-k3.1-pro" }),
+        }),
+      };
+    });
+    // Pick a different model from the current Particle-1 so an accidental switch is observable.
+    const rows = page.locator('.acpmux-cols-list[role="listbox"] .acpmux-cols-row[role="option"]');
+    await rows.filter({ hasText: "Kimi K3.1 Pro" }).click();
+    const held = { links: ["cmux://settings/models"], asking: false, pinned: undefined };
+    expect(await account.evaluate((state) => state.read())).toEqual(held);
+    expect(await rows.first().getAttribute("aria-selected")).toBe("true");
+    // The current model may also need consent, for example after a revocation.
+    await rows.first().click();
+    held.links.push("cmux://settings/models");
+    expect(await account.evaluate((state) => state.read())).toEqual(held);
+    expect(await account.evaluate((state) => state.agreeInSettings())).toBe(true);
+    expect(await account.evaluate((state) => state.read())).toEqual(held);
+    expect(await rows.first().getAttribute("aria-selected")).toBe("true");
+    await page.close();
+  });
+
   test("free local and Cloud pickers expose all Particle models with non-ZDR labels", async () => {
     for (const variant of ["local-free", "cloud-free"]) {
       const page = await picker(variant);

@@ -75,6 +75,7 @@ import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { callNative } from "./callNative";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { postNative } from "./native";
+import { requestModelConsent } from "./inferenceBridge";
 import { postNativePaneToast } from "./paneToasts";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
@@ -2049,7 +2050,8 @@ export function ComposerPickers({
     }
     if (selectedOffer.tier === "retained" && !includedTiers?.retention?.active) {
       if (includedNeedsConsent(includedTiers, selectedOffer)) {
-        void cloudInference.askConsent({
+        requestModelConsent({
+          localWithoutBridge: local && !v2,
           onAgreed: (fresh) => {
             const next = includedOfferFor(includedOffers(fresh), selectedOffer.agent, selectedOffer.model);
             if (
@@ -2116,7 +2118,11 @@ export function ComposerPickers({
           effort={currentEffort}
           recents={recents}
           onPickerOpen={() => {
-            if ((onThisMac && !onCloud) || (v2 && (onCloud || v2Chat))) void cloudInference.refreshIfOlder(15_000);
+            if ((onThisMac && !onCloud) || (v2 && (onCloud || v2Chat))) {
+              // Settings may have just recorded consent in a separate storage partition.
+              const awaitingSettings = !v2 && includedTiers?.retention?.active === false;
+              void cloudInference.refreshIfOlder(awaitingSettings ? 0 : 15_000);
+            }
           }}
           onLand={(pickedModel, _effort, inferenceMode, useCredits) =>
             applyPick(pickerHarness, pickedModel, () => land(pickedModel), undefined, inferenceMode, useCredits)
