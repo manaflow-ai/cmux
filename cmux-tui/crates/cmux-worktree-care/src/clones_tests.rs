@@ -33,6 +33,20 @@ fn a_pushed_clean_clone_has_nothing_to_keep() {
     assert_eq!(archive(&clone, &store, 1).unwrap(), None);
 }
 
+/// A clean-up pass looks at a clone nobody opened: no program its settings name may run for that,
+/// and a changed file still keeps it.
+#[test]
+fn looking_for_work_runs_no_filter_of_the_clone() {
+    let (base, clone) = clone_pair("clone-filter");
+    let marker = base.join("ran");
+    std::fs::write(clone.join(".git/info/attributes"), "* filter=planted\n").unwrap();
+    let program = format!("touch '{}'; cat", marker.display());
+    git(&clone, &["config", "filter.planted.clean", &program]);
+    std::fs::write(clone.join("a"), "2").unwrap();
+    assert!(work(&clone).is_err());
+    assert!(!marker.exists(), "a program the clone names ran");
+}
+
 #[test]
 fn local_commits_are_bundled_and_verified_before_anything_goes() {
     let (base, clone) = clone_pair("clone-unpushed");
