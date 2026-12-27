@@ -74,8 +74,11 @@ const readStored = (key: string): number | undefined => {
 };
 const writeStored = (key: string, value: number | undefined) => {
   try {
-    if (value === undefined) globalThis.localStorage?.removeItem(key);
-    else globalThis.localStorage?.setItem(key, String(value));
+    const store = globalThis.localStorage;
+    const raw = value === undefined ? null : String(value);
+    if (!store || store.getItem(key) === raw) return;
+    if (raw === null) store.removeItem(key);
+    else store.setItem(key, raw);
   } catch {
     // A page without storage keeps the width until it unloads.
   }
