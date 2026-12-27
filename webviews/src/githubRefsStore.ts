@@ -165,7 +165,11 @@ function scheduleSave() {
     saveTimer = undefined;
     const saved = answer(instance().gr_export());
     const store = storage();
-    if (saved && store && store.getItem(SAVED) !== saved) store.setItem(SAVED, saved);
+    if (saved && store) {
+      try {
+        if (store.getItem(SAVED) !== saved) store.setItem(SAVED, saved);
+      } catch {}
+    }
   }, SAVE_AFTER_MS);
 }
 

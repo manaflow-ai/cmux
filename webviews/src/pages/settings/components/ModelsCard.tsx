@@ -66,7 +66,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
   const recoverySession = family === "claude" && machine ? search.recoverySession : undefined;
-  const request = `${focus == null ? "-" : `s${focus.length}:${focus}`}|${family == null ? "-" : `s${family.length}:${family}`}|${open == null ? "-" : `s${open.length}:${open}`}|${fromSend ? "T" : "F"}|${machine == null ? "-" : `s${machine.length}:${machine}`}|${environment == null ? "-" : `s${environment.length}:${environment}`}|${recoverySession == null ? "-" : `s${recoverySession.length}:${recoverySession}`}|${machineName == null ? "-" : `s${machineName.length}:${machineName}`}`;
+  const request = JSON.stringify([focus, family, open, fromSend, machine, environment, recoverySession, machineName]);
   const add = cloud ? CLOUD_MODELS_ADD_FOCUS : MODELS_ADD_FOCUS;
   const addFocus = focus?.startsWith(add + ".") ? focus.slice(add.length + 1).split(".", 1)[0] : undefined;
 

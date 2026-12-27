@@ -46,7 +46,7 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
       };
       drive();
       // A resized stage (the gallery's width switch) drives again, to the same state at the new size.
-      doc.defaultView?.addEventListener("resize", drive, { passive: true });
+      doc.defaultView?.addEventListener("resize", drive);
       stop = () => {
         doc.defaultView?.removeEventListener("resize", drive);
         picker.stop();

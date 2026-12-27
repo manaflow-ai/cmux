@@ -195,7 +195,7 @@ export function watchLiveComposer(doc: Document = document): () => void {
     ask();
   });
   observer.observe(root, { subtree: true, childList: true, characterData: true });
-  view.addEventListener("resize", ask, { passive: true });
+  view.addEventListener("resize", ask);
   // If React already mounted the composer on render 1, carve the live hole immediately without waiting a frame.
   if (!fitLiveComposer(doc)) ask();
   return () => {
