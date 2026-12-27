@@ -135,6 +135,38 @@ export function motionToken(
   return value;
 }
 
+/// Reads multiple custom properties on `node` with at most one `getComputedStyle(node)` call
+/// across all cache-missed names, caching each result under the same epoch/key as `motionToken`.
+export function motionTokens(
+  node: Element,
+  tokenNames: readonly string[],
+  doc: Document | null | undefined = node.ownerDocument,
+): string[] {
+  const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
+  if (!state) {
+    const style = doc?.defaultView?.getComputedStyle(node);
+    return tokenNames.map((n) => style?.getPropertyValue(n).trim() ?? "");
+  }
+  const key = keyOf(node, doc!);
+  let names = kept.get(node);
+  const out: string[] = [];
+  let style: CSSStyleDeclaration | null | undefined;
+  for (let i = 0; i < tokenNames.length; i += 1) {
+    const name = tokenNames[i]!;
+    const known = names?.get(name);
+    if (known && known.epoch === state.epoch && known.key === key) {
+      out.push(known.value);
+      continue;
+    }
+    if (style === undefined) style = doc?.defaultView?.getComputedStyle(node) ?? null;
+    const value = style?.getPropertyValue(name).trim() ?? "";
+    if (!names) kept.set(node, (names = new Map()));
+    names.set(name, { epoch: state.epoch, key, value });
+    out.push(value);
+  }
+  return out;
+}
+
 function warmNow(): void {
   for (const [node, names] of warm) {
     if (!node.isConnected) warm.delete(node);
