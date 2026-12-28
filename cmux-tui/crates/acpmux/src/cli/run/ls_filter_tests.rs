@@ -159,3 +159,44 @@ fn sort_sessions_by_name_falls_back_past_null_and_breaks_ties_by_updated_desc() 
         rows.iter().map(|v| v.get("sessionId").and_then(Value::as_str).unwrap_or("")).collect();
     assert_eq!(ids, vec!["a-fallback", "sid-handle", "sid-new", "sid-old"]);
 }
+
+#[test]
+fn query_matches_across_name_id_peer_cwd_harness_and_tags() {
+    let row = json!({
+        "sessionId": "sid-99",
+        "name": "Wave-Worker",
+        "peer": "host-a",
+        "cwd": "/work/cmux-infra",
+        "harness": "claude",
+        "tags": {"area": "ergonomics", "wave": 11}
+    });
+    assert!(query_matches(&row, None));
+    assert!(query_matches(&row, Some("")));
+    assert!(query_matches(&row, Some("wave-worker")));
+    assert!(query_matches(&row, Some("sid-99")));
+    assert!(query_matches(&row, Some("HOST-A")));
+    assert!(query_matches(&row, Some("cmux-infra")));
+    assert!(query_matches(&row, Some("CLAUDE")));
+    assert!(query_matches(&row, Some("ergonomics")));
+    assert!(query_matches(&row, Some("area")));
+    assert!(query_matches(&row, Some("11")));
+    assert!(!query_matches(&row, Some("nonexistent")));
+}
+
+#[test]
+fn parses_ls_query_grep_and_count_and_rejects_conflicts() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let q = Cli::try_parse_from(["acpmux", "ls", "--grep", "ergonomics", "--count"])?;
+    let Some(Command::Ls(args)) = q.command else {
+        anyhow::bail!("expected Ls");
+    };
+    assert_eq!(args.query.as_deref(), Some("ergonomics"));
+    assert!(args.count);
+
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "-q"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "--sort", "name"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--query", "foo", "--leads"]).is_err());
+    Ok(())
+}

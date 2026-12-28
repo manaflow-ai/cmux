@@ -170,12 +170,12 @@ pub(crate) fn sanitize_terminal_text(input: &str) -> String {
                         }
                     }
                 }
-                // OSC / DCS / SOS / PM / APC: terminated by BEL (0x07) or ST (ESC '\')
+                // OSC / DCS / SOS / PM / APC: terminated by BEL (0x07), ST (ESC '\'), or C1 ST (U+009C)
                 Some(']' | 'P' | 'X' | '^' | '_') => {
                     chars.next();
                     let mut prev_esc = false;
                     for c in chars.by_ref() {
-                        if c == '\x07' || (prev_esc && c == '\\') {
+                        if c == '\x07' || c == '\u{009c}' || (prev_esc && c == '\\') {
                             break;
                         }
                         prev_esc = c == '\x1b';
@@ -195,6 +195,17 @@ pub(crate) fn sanitize_terminal_text(input: &str) -> String {
                 if ('@'..='~').contains(&c) {
                     break;
                 }
+            }
+            continue;
+        }
+        // C1 OSC / DCS / SOS / PM / APC (U+009D / U+0090 / U+0098 / U+009E / U+009F)
+        if matches!(ch, '\u{009d}' | '\u{0090}' | '\u{0098}' | '\u{009e}' | '\u{009f}') {
+            let mut prev_esc = false;
+            for c in chars.by_ref() {
+                if c == '\x07' || c == '\u{009c}' || (prev_esc && c == '\\') {
+                    break;
+                }
+                prev_esc = c == '\x1b';
             }
             continue;
         }
