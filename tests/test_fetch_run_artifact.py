@@ -67,7 +67,7 @@ class Fake:
         self.blob_requests: list[str] = []
         self.url_mints = 0
         self.service_calls: list = []
-        self.lock = threading.Lock()
+        self.lock = threading.Lock(); self._stop = threading.Event()
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -127,7 +127,7 @@ class Fake:
                     if hang:
                         self.wfile.write(data[: len(data) // 2])
                         self.wfile.flush()
-                        time.sleep(3)  # sleep-ok: a server stalled mid-body, the stall the fetch must cut
+                        fake._stop.wait(3)
                         self.close_connection = True
                         return
                     self.wfile.write(data)
@@ -142,7 +142,7 @@ class Fake:
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def close(self):
-        self.server.shutdown()
+        self._stop.set(); self.server.shutdown()
         self.server.server_close()
 
 
@@ -174,14 +174,14 @@ class FetchRunArtifact(unittest.TestCase):
                     exc = None
                     try:
                         fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
-                                  parts=8, stall=1.0, attempts=1, budget=10.0)
+                                  parts=8, stall=0.4, attempts=1, budget=10.0)
                     except fra.Failed as err:
                         exc = err
                     return name, {"exc": exc, "elapsed": time.monotonic() - started}
                 if name == "stops_short":
                     fake.stall_once.update({size, 2 * size, 3 * size})
                     fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
-                              parts=4, stall=1.0, attempts=1, budget=20.0)
+                              parts=4, stall=0.4, attempts=1, budget=20.0)
                     return name, {
                         "signed_app": (dest / "signed-app.tar").read_bytes(),
                         "blob_requests": list(fake.blob_requests),
@@ -189,7 +189,7 @@ class FetchRunArtifact(unittest.TestCase):
                 if name == "stalled_range":
                     fake.stall_once.add(size)
                     fra.fetch(fra.Api(fake.base + "/", TOKEN, https_only=False), "art", dest,
-                              parts=8, stall=1.0, attempts=3, budget=30.0)
+                              parts=8, stall=0.4, attempts=3, budget=30.0)
                     return name, {
                         "signed_app": (dest / "signed-app.tar").read_bytes(),
                         "blob_requests": list(fake.blob_requests),

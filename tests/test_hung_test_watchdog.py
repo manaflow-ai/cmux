@@ -377,30 +377,30 @@ class WatchdogProcessTests(unittest.TestCase):
             # Start the two longest sleep-based cases first so they overlap completely with the rest.
             cls._prepare_case(
                 base_dir, "stall_clock",
-                "--stall-seconds", "1", "--sample-seconds", "0",
+                "--stall-seconds", "0.4", "--sample-seconds", "0",
                 command=fake_test_command("""
                     import time
                     print("[1/3] Compiling CmuxTerminal A.swift")
-                    time.sleep(1.5)
+                    time.sleep(0.55)
                     print("[2/3] Linking CmuxTerminalPackageTests")
-                    time.sleep(1.5)
-                    print("Build complete! (3.00s)")
+                    time.sleep(0.55)
+                    print("Build complete! (1.10s)")
                     for index in range(4):
                         print(f"◇ Test t{index}() started.")
-                        time.sleep(0.6)
-                        print(f"✔ Test t{index}() passed after 0.6 seconds.")
-                    print("✔ Test run with 4 tests in 1 suite passed after 2.4 seconds.")
+                        time.sleep(0.2)
+                        print(f"✔ Test t{index}() passed after 0.2 seconds.")
+                    print("✔ Test run with 4 tests in 1 suite passed after 0.8 seconds.")
                 """),
             ),
             cls._prepare_case(
                 base_dir, "steady_output",
-                "--silence-seconds", "3",
+                "--silence-seconds", "1.0",
                 command=fake_test_command("""
                     import time
                     for index in range(8):
                         print(f"◇ Test t{index}() started.")
-                        time.sleep(0.5)
-                        print(f"✔ Test t{index}() passed after 0.5 seconds.")
+                        time.sleep(0.2)
+                        print(f"✔ Test t{index}() passed after 0.2 seconds.")
                 """),
             ),
             cls._prepare_case(
@@ -420,7 +420,7 @@ class WatchdogProcessTests(unittest.TestCase):
             ),
             cls._prepare_case(
                 base_dir, "block_buffered",
-                "--silence-seconds", "1", "--sample-seconds", "0",
+                "--silence-seconds", "0.5", "--sample-seconds", "0",
                 command=[sys.executable, "-c", textwrap.dedent("""
                     import os, signal
                     print(f"stdout is a tty: {os.isatty(1)}")
@@ -432,7 +432,7 @@ class WatchdogProcessTests(unittest.TestCase):
             ),
             cls._prepare_case(
                 base_dir, "helper_pg",
-                "--silence-seconds", "1",
+                "--silence-seconds", "0.5",
                 command=fake_test_command(f"""
                     import signal, subprocess
                     child = subprocess.Popen([{str(helper_bin)!r}, "600"], start_new_session=True)
@@ -494,7 +494,7 @@ class WatchdogProcessTests(unittest.TestCase):
             ),
             cls._prepare_case(
                 base_dir, "outside_runner",
-                "--silence-seconds", "1", "--sample-also", "sim-runner-xctest",
+                "--silence-seconds", "0.5", "--sample-also", "sim-runner-xctest",
                 command=fake_test_command("""
                     import signal
                     print("◇ Test stuck() started.")
@@ -622,7 +622,7 @@ class WatchdogProcessTests(unittest.TestCase):
         # window starts at spawn, so it also absorbs interpreter startup on a
         # loaded host.
         self.assertEqual(completed.returncode, 0, completed.stdout)
-        self.assertEqual(completed.stdout.count(" passed after 0.5 seconds."), 8)
+        self.assertEqual(completed.stdout.count(" passed after 0.2 seconds."), 8)
         self.assertNotIn("::error", completed.stdout)
 
     def test_exit_status_and_output_pass_through_and_log_is_written(self) -> None:

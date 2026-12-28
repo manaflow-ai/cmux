@@ -116,7 +116,7 @@ if args[:1] == [hung] and os.path.exists(os.path.join(home, "restarted")):
     sys.stderr.write("stub: waiting on the daemon\n"); sys.stderr.flush()
     time.sleep(30)
 if mode == "slowturn" and args[:1] == ["new"]:
-    time.sleep(3)
+    time.sleep(0.8)
 if mode == "turnlost" and args[:1] == ["new"]:
     sys.stderr.write("turn timed out\n"); sys.exit(3)
 if mode == "stall":
@@ -153,7 +153,7 @@ class AcpmuxSoakTests(unittest.TestCase):
             env = dict(os.environ, STUB_MODE=mode, CMUX_SOCKET_PATH="/nowhere", ACPMUX_HOME="/nowhere")
             out = tmp / "out"
             done = subprocess.run([sys.executable, "-I", str(SOAK), "--acpmux", str(stub), "--out", str(out),
-                                   "--chats", "2", "--rounds", "1", "--load", "0", "--call-seconds", "2"],
+                                   "--chats", "2", "--rounds", "1", "--load", "0", "--call-seconds", "0.5"],
                                   env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
             report_json = (out / "report.json").read_text()
             return tmp, done.returncode, report_json, out, done.stderr
@@ -396,7 +396,7 @@ class SlowCaptureTests(unittest.TestCase):
                 mock.patch.object(module.Soak, "_capture", slow_capture), \
                 mock.patch.object(module, "terminate_tree", kill), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            status = module.soak(str(stub), out, call_seconds=2, **kwargs)
+            status = module.soak(str(stub), out, call_seconds=0.35, **kwargs)
         report = json.loads((out / "report.json").read_text())
         self.assertEqual(len(ended), 1, "one capture per soak")
         return status, report, kills, ended[0]
@@ -404,7 +404,7 @@ class SlowCaptureTests(unittest.TestCase):
     def test_a_load_phase_hang_whose_capture_outlasts_the_joins_still_fails(self) -> None:
         # The cancel hangs 2 s into the load phase and its capture takes 12 s: the phase ends at 3 s and its
         # joins give up at 10. Recorded only after the capture, this hang came out a pass.
-        status, report, _, _ = self.run_soak("cancelhang", 12, chats=2, rounds=1, load=3)
+        status, report, _, _ = self.run_soak("cancelhang", 5.8, chats=2, rounds=1, load=0.4)
         self.assertEqual(status, 1, report)
         self.assertEqual(report["verdict"], "stall")
         hang = next(h for h in report["hangs"] if h["call"].startswith("session cancel "))
@@ -412,7 +412,7 @@ class SlowCaptureTests(unittest.TestCase):
         self.assertEqual(report["capture"]["error"], "slowed by the test")
 
     def test_calls_that_hang_together_are_held_until_the_capture_ends(self) -> None:
-        status, report, kills, capture_ended = self.run_soak("sendhang", 4, chats=3, rounds=1, load=0)
+        status, report, kills, capture_ended = self.run_soak("sendhang", 0.9, chats=3, rounds=1, load=0)
         self.assertEqual(status, 1, report)
         self.assertGreaterEqual(len([h for h in report["hangs"] if h["call"].startswith("send ")]), 3, report)
         self.assertTrue(kills, "the hung clients were killed")
