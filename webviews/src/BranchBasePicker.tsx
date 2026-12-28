@@ -331,11 +331,13 @@ export function BranchBasePicker({
         return;
       }
       const rect = button.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) return;
       // Scrolling the list inside the popover reaches this capture listener too: the same place
       // keeps the same style object, so the popover and its rows do not render again for it.
-      const next = computePopoverStyle(rect);
-      setPopoverStyle((previous) => (previous && samePopoverStyle(previous, next) ? previous : next));
+      setPopoverStyle((previous) => {
+        if (previous && rect.width === 0 && rect.height === 0) return previous;
+        const next = computePopoverStyle(rect);
+        return previous && samePopoverStyle(previous, next) ? previous : next;
+      });
     };
     let frame = 0;
     const scheduleReposition = () => {
