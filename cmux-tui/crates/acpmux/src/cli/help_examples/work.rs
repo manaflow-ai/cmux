@@ -239,12 +239,53 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[("Make a GitHub account gh's active one", "acpmux account switch github:alice")],
     ),
     ("account remove", &[("Remove an account's route", "acpmux account remove claude-2")]),
-    ("account list", &[("Every account as JSON", "acpmux --json account list")]),
+    (
+        "account list",
+        &[
+            ("Every account as JSON", "acpmux --json account list"),
+            ("Accounts on a connected peer", "acpmux account list --peer leo-home"),
+        ],
+    ),
     (
         "account readiness",
         &[
             ("Which of GitHub, Codex and Claude still need a sign-in", "acpmux account readiness"),
+            ("Readiness on a connected peer", "acpmux account readiness --peer leo-home"),
             ("The same as JSON, for a script", "acpmux --json account readiness"),
+        ],
+    ),
+    (
+        "account usage",
+        &[
+            ("5-hour and weekly plan usage for every signed-in account", "acpmux account usage"),
+            (
+                "Plan usage for one account on a peer",
+                "acpmux account usage codex-login --peer leo-home",
+            ),
+            (
+                "Last kept usage numbers on a peer without a live refresh",
+                "acpmux account usage --peer leo-home --kept-only",
+            ),
+        ],
+    ),
+    (
+        "accounts",
+        &[
+            ("List configured accounts across Claude, Codex, and Antigravity", "acpmux accounts"),
+            ("Include 5-hour and weekly usage numbers", "acpmux accounts --usage"),
+        ],
+    ),
+    (
+        "switch-account",
+        &[
+            (
+                "Switch a chat onto another account route",
+                "acpmux switch-account my-chat --to codex-2",
+            ),
+            (
+                "Switch a peer chat onto the peer's default account",
+                "acpmux switch-account leo-home/my-chat --to default",
+            ),
         ],
     ),
     (
