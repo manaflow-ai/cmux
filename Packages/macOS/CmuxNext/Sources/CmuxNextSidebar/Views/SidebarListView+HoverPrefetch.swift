@@ -7,23 +7,44 @@ import AppKit
 /// times or counts. O(1) per hovered row: the row's workspace comes from `workspaces`.
 extension SidebarListView {
     func clearHovered(_ view: SidebarRowView) {
-        scrollHoverGeneration &+= 1; scrollHoverForward.cancel(); hoveredKey = nil; view.clearHoverImmediately(); forwardHover(nil)
+        scrollHoverGeneration &+= 1; scrollHoverForward.cancel(); hoveredKey = nil; hoveredBlockWorkspace = nil; view.clearHoverImmediately(); forwardHover(nil)
     }
 
     func forwardHover(_ key: SidebarRowKey?) {
-        var workspace: WorkspaceID?
-        if case let .workspace(id)? = key { workspace = id }
+        let workspace: WorkspaceID? = switch key {
+        case .workspace(let id)?: id
+        case .block?: hoveredBlockWorkspace
+        default: nil
+        }
+        forwardWorkspaceHover(workspace)
+    }
+
+    /// Forwards a hovered workspace target (from a list row, a pinned block item, or the Needs You tray)
+    /// to both `onHoverWorkspace` and `onHoverTab` (resolving focused tab across both list and pinned blocks).
+    func forwardWorkspaceHover(_ workspace: WorkspaceID?) {
         onHoverWorkspace?(workspace)
         guard let onHoverTab else { return }
-        let tab = workspace.flatMap { workspaces[$0]?.focusedTab }
+        let tab = workspace.flatMap { workspaces[$0]?.focusedTab ?? hoverCardRow($0)?.focusedTab }
         hoverTabSent = tab
         onHoverTab(tab)
     }
 
-    /// After a reload: the hovered row's workspace may show another tab now (a tab switched or
-    /// opened in it), which is the chat its click opens; report it when it changed.
+    /// After a reload: the hovered row's workspace (listed or pinned) may have disappeared or switched
+    /// its focused tab in place; clear a vanished pinned workspace or re-report the changed tab.
     func refreshHoverTab() {
-        guard onHoverTab != nil, case let .workspace(id)? = hoveredKey, workspaces[id]?.focusedTab != hoverTabSent else { return }
+        let hoveredWorkspace: WorkspaceID? = switch hoveredKey {
+        case .workspace(let id)?: id
+        case .block?: hoveredBlockWorkspace
+        default: nil
+        }
+        guard let hoveredWorkspace else { return }
+        let current = workspaces[hoveredWorkspace] ?? hoverCardRow(hoveredWorkspace)
+        if current == nil {
+            if case .block? = hoveredKey { hoveredBlockWorkspace = nil }
+            forwardWorkspaceHover(nil)
+            return
+        }
+        guard onHoverTab != nil, current?.focusedTab != hoverTabSent else { return }
         forwardHover(hoveredKey)
     }
 

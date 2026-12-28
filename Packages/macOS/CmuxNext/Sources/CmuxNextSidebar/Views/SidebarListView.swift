@@ -249,6 +249,8 @@ final class SidebarListView: NSView {
     /// The tab the pointer's row was last reported as, so a reload that changes that row's focused
     /// tab in place reports it again (`refreshHoverTab`).
     var hoverTabSent: TabID?
+    /// The pinned workspace under the pointer when `hoveredKey` is a `.block` row (nil off every pinned pill).
+    var hoveredBlockWorkspace: WorkspaceID?
     /// How long a scroll rests before the row it left under a still pointer is forwarded
     /// (`onHoverTab`, `onHoverWorkspace`). A scroll moves the hover to a new row almost every frame,
     /// and each forward is cross-process work (a `chat.prefetch` script into the chat page on screen,
@@ -477,7 +479,9 @@ final class SidebarListView: NSView {
         guard drag == nil, let window else { return setHovered(nil) }
         let point = convert(windowPoint ?? window.convertPoint(fromScreen: hoverCards.currentPointer()), from: nil)
         guard visibleRect.contains(point) else { return setHovered(nil) }
-        setHovered(hoverHit(at: point)?.key)
+        let key = hoverHit(at: point)?.key
+        let blockWorkspace: WorkspaceID? = if case .block? = key { self.blockWorkspace(at: point) } else { nil }
+        setHovered(key, blockWorkspace: blockWorkspace)
     }
     /// The row the pointer at `point` hovers (`SidebarLayout.hoverRow`). The
     /// hover pill sits inside the drawn fill: `Metrics.space1` in from its top
@@ -503,13 +507,16 @@ final class SidebarListView: NSView {
     func clickHit(at point: CGPoint) -> SidebarRow? {
         hoverHit(at: point) ?? displayed.row(at: point.y)
     }
-    func setHovered(_ key: SidebarRowKey?) {
-        guard key != hoveredKey else { return }
-        if let hoveredKey, let view = rowViews[hoveredKey] { setHover(false, on: view) }
+    func setHovered(_ key: SidebarRowKey?, blockWorkspace: WorkspaceID? = nil) {
+        let nextBlock: WorkspaceID? = if case .block? = key { blockWorkspace } else { nil }
+        guard key != hoveredKey || nextBlock != hoveredBlockWorkspace else { return }
+        let keyChanged = key != hoveredKey
+        if keyChanged, let hoveredKey, let view = rowViews[hoveredKey] { setHover(false, on: view) }
         hoveredKey = key
-        if let key, let view = rowViews[key] { setHover(true, on: view) }
+        hoveredBlockWorkspace = nextBlock
+        if keyChanged, let key, let view = rowViews[key] { setHover(true, on: view) }
         // A pointer over a group header may open its editor next: its page is made now, not at launch.
-        if case .group? = key { groupEditor.prepareSurface() }
+        if keyChanged, case .group? = key { groupEditor.prepareSurface() }
         scrollHoverGeneration &+= 1
         guard hoverFollowsScroll else {
             scrollHoverForward.cancel()

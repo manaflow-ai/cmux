@@ -12,9 +12,12 @@ final class SidebarNeedsYouTrayView: NSView {
     static let shownItems = 3
     /// Goes to a session: an item, or the first finished unread one.
     var onOpen: ((WorkspaceID) -> Void)?
+    /// The workspace the pointer currently hovers in the tray (nil on leave or when hidden/removed).
+    var onHover: ((WorkspaceID?) -> Void)?
     /// Answers a waiting item's pending tool permission (by its request id): allow once (true) or deny.
     var onAnswer: ((WorkspaceID, String, Bool) -> Void)?
     private(set) var tray = SidebarNeedsYou()
+    private(set) var hoveredID: WorkspaceID?
     /// The workspaces whose waiting session the App can answer from here, each with its pending
     /// request's id (``SidebarView/showAnswerable(_:)``).
     private(set) var answerable: [WorkspaceID: String] = [:]
@@ -68,13 +71,20 @@ final class SidebarNeedsYouTrayView: NSView {
         count.setString(String(tray.items.count))
         count.isHidden = tray.items.isEmpty
         countFill.isHidden = tray.items.isEmpty
+        var activeIDs = Set<WorkspaceID>()
         for (n, row) in rows.enumerated() {
             let item = n < tray.items.count ? tray.items[n] : nil
             row.isHidden = item == nil
-            guard let item else { continue }
+            guard let item else {
+                row.onClick = nil
+                row.onHover = nil
+                continue
+            }
+            activeIDs.insert(item.id)
             row.configure(title: item.title, reason: Strings.needsYouReason(item), detail: item.path.joined(separator: " › "),
                           failed: item.reason == .failed)
             row.onClick = { [weak self] in self?.onOpen?(item.id) }
+            row.onHover = { [weak self] hovering in self?.noteHover(item.id, hovering: hovering) }
             row.setAccessibilityLabel([item.title, Strings.needsYouReason(item), item.path.joined(separator: ", ")]
                 .filter { !$0.isEmpty }.joined(separator: ", "))
         }
@@ -84,10 +94,23 @@ final class SidebarNeedsYouTrayView: NSView {
         footnote.setAccessibilityLabel(footnoteText)
         // The line goes to the first session the tray has no room for, else to the first finished unread one.
         let next = tray.items.count > Self.shownItems ? tray.items[Self.shownItems].id : tray.firstUnread
+        if let next, !footnote.isHidden { activeIDs.insert(next) }
         footnote.onClick = next.map { first in { [weak self] in self?.onOpen?(first) } }
+        footnote.onHover = (!footnote.isHidden ? next : nil).map { first in { [weak self] hovering in self?.noteHover(first, hovering: hovering) } }
+        if let hoveredID, tray.isEmpty || !activeIDs.contains(hoveredID) {
+            self.hoveredID = nil
+            onHover?(nil)
+        }
         setAccessibilityLabel(Strings.needsYouSummary(blocked: tray.items.count, unread: tray.unread))
         tint()
         needsLayout = true
+    }
+
+    func noteHover(_ id: WorkspaceID, hovering: Bool) {
+        let next: WorkspaceID? = hovering ? id : (hoveredID == id ? nil : hoveredID)
+        guard next != hoveredID else { return }
+        hoveredID = next
+        onHover?(next)
     }
 
     /// Allow and Deny on each shown waiting item the App can answer; none on the others.
@@ -168,6 +191,8 @@ final class SidebarNeedsYouTrayView: NSView {
 /// An answerable line shows Allow and Deny where the reason was, and takes the keyboard focus for y and n.
 final class SidebarNeedsYouTrayLine: NSView {
     var onClick: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+    private var pointerHover: PointerHover?
     /// Set while the line's session can be answered from here: Allow (true) or Deny.
     var onAnswer: ((Bool) -> Void)? {
         didSet {
@@ -198,6 +223,7 @@ final class SidebarNeedsYouTrayLine: NSView {
         detail.lineBreakMode = .byTruncatingTail
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+        pointerHover = PointerHover(self) { [weak self] hovering in self?.onHover?(hovering) }
     }
 
     @available(*, unavailable)

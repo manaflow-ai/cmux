@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextNotifications
+import CmuxNextSidebar
 import Observation
 
 /// The notifications panel (`showNotifications`, ⌘I): the daemon's
@@ -28,6 +29,10 @@ final class NotificationsPanelController {
         card.list.open = { [weak self] row in self?.perform("notificationOpen", row) }
         card.list.dismiss = { [weak self] row in self?.perform("notificationDismiss", row) }
         card.list.rowMenu = { [weak self] row in self?.menu(for: row) ?? NSMenu() }
+        card.list.hover = { [weak self] row in
+            self?.hoveredRow = row
+            self?.syncPrewarm()
+        }
         cardView = card
         return card
     }
@@ -36,6 +41,8 @@ final class NotificationsPanelController {
     /// Whether the open panel has its first ledger reply.
     private var loaded = false
     private var selection = NotificationsPanelSelection()
+    private var hoveredRow: NotificationsPanelRow?
+    private var lastPrewarmedTarget: (WorkspaceID?, String?) = (nil, nil)
     private var watch: Task<Void, Never>?
     /// Bumped per reload, so a slow reply never replaces a newer one.
     private var generation = 0
@@ -87,6 +94,8 @@ final class NotificationsPanelController {
         watch?.cancel()
         watch = nil
         rows = []
+        hoveredRow = nil
+        clearPrewarm()
         guard let panel, isShown else { return }
         panel.onResignKey = nil
         if restoringKey, panel.isKeyWindow, let parent = panel.parent, parent.isVisible { parent.makeKey() }
@@ -174,12 +183,35 @@ final class NotificationsPanelController {
     private func render() {
         let height = card.show(rows, loaded: loaded, now: Date())
         card.select(selection.id)
+        syncPrewarm()
         guard let panel, panel.isVisible else { return }
         let top = panel.frame.maxY
         let frame = NSRect(x: panel.frame.minX, y: top - height, width: NotificationsPanelView.width, height: height)
         guard frame != panel.frame else { return }
         panel.setFrame(frame, display: true)
         motion.resized(panel)
+    }
+
+    // MARK: Prewarm
+
+    private func syncPrewarm() {
+        let targetRow = hoveredRow ?? selection.index(in: rows).map { rows[$0] }
+        let located = targetRow?.surface.flatMap { context.services.notifications.locate(surface: $0, in: context.daemon.store) }
+        let workspace = located.map { WorkspaceID($0.workspace.id) }
+        let tab = located?.tab.id
+        guard workspace != lastPrewarmedTarget.0 || tab != lastPrewarmedTarget.1 else { return }
+        lastPrewarmedTarget = (workspace, tab)
+        guard let sidebar = context.services.windows.active?.sidebar else { return }
+        sidebar.noteHoverWorkspace(workspace)
+        sidebar.noteHoverTab(tab)
+    }
+
+    private func clearPrewarm() {
+        guard lastPrewarmedTarget.0 != nil || lastPrewarmedTarget.1 != nil else { return }
+        lastPrewarmedTarget = (nil, nil)
+        guard let sidebar = context.services.windows.active?.sidebar else { return }
+        sidebar.noteHoverWorkspace(nil)
+        sidebar.noteHoverTab(nil)
     }
 
     // MARK: Actions
@@ -222,6 +254,7 @@ final class NotificationsPanelController {
         case 125, 126:
             selection.move(by: event.keyCode == 125 ? 1 : -1, in: rows)
             card.select(selection.id)
+            syncPrewarm()
         case 36, 76:
             guard let selected else { return false }
             perform("notificationOpen", selected)
