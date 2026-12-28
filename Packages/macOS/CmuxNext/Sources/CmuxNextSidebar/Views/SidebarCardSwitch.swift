@@ -9,6 +9,10 @@ final class SidebarCardSwitch: NSView {
     private let control = NSSwitch()
     /// Runs when the person flips the switch.
     var onFlip: (() -> Void)?
+    private var cachedTitleTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    var measureTitleTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     init() {
         super.init(frame: .zero)
@@ -50,7 +54,12 @@ final class SidebarCardSwitch: NSView {
 
     /// The title's width in its font, plus a point each side so it never truncates.
     private var titleWidth: CGFloat {
-        ceil((label.stringValue as NSString).size(withAttributes: [.font: label.font ?? Typography.cardBody]).width) + 2
+        let text = label.stringValue
+        let font = label.font ?? Typography.cardBody
+        if let cached = cachedTitleTextWidth, cached.text == text, cached.font == font { return cached.width + 2 }
+        let measured = measureTitleTextWidth(text, font)
+        cachedTitleTextWidth = (text, font, measured)
+        return measured + 2
     }
 
     override var fittingSize: NSSize {
