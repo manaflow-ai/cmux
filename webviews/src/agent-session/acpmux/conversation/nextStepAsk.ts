@@ -233,15 +233,20 @@ export function answerOf(question: string, reply: string): string {
   if (!question || !QUOTE_PREFIX_RE.test(reply)) return reply;
   const lines = reply.split("\n");
   let end = 0;
-  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) end += 1;
-  const quoted = lines
-    .slice(0, end)
-    .map((line) => line.replace(/^\s{0,3}> ?/, ""))
-    .join("\n")
-    .trim();
+  let quoted = "";
+  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) {
+    const stripped = lines[end]!.replace(/^\s{0,3}> ?/, "");
+    quoted = end === 0 ? stripped : `${quoted}\n${stripped}`;
+    end += 1;
+  }
+  quoted = quoted.trim();
   const asked = question.trim();
   if (quoted !== asked && !quoted.endsWith(`: ${asked}`)) return reply;
-  return lines.slice(end).join("\n").trim();
+  let rest = "";
+  for (let i = end; i < lines.length; i += 1) {
+    rest = i === end ? lines[i]! : `${rest}\n${lines[i]!}`;
+  }
+  return rest.trim();
 }
 
 /// What a one-line preview of a prompt shows when the prompt answers an ask (`answerPrompt`: the
@@ -255,13 +260,17 @@ export function answerPreview(text: string): { answer: string; question: string 
   if (!QUOTE_PREFIX_RE.test(text)) return undefined;
   const lines = text.split("\n");
   let end = 0;
-  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) end += 1;
-  const answer = lines.slice(end).join("\n").trim();
-  const question = lines
-    .slice(0, end)
-    .map((line) => line.replace(/^\s{0,3}> ?/, "").trim())
-    .filter(Boolean)
-    .join(" ");
+  let question = "";
+  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) {
+    const part = lines[end]!.replace(/^\s{0,3}> ?/, "").trim();
+    if (part) question = question ? `${question} ${part}` : part;
+    end += 1;
+  }
+  let answer = "";
+  for (let i = end; i < lines.length; i += 1) {
+    answer = i === end ? lines[i]! : `${answer}\n${lines[i]!}`;
+  }
+  answer = answer.trim();
   return answer && question ? { answer, question } : undefined;
 }
 
