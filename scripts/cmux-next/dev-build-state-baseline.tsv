@@ -89,7 +89,7 @@ cmux-tui/crates/cmux-host/src/cloud/vault_file.rs	1	a Cloud machine's file (cmux
 cmux-tui/crates/cmux-host/src/gitlab_cli.rs	1	the host's git-host tokens (cmux host on a Cloud machine or the Mac's one server), not a build's state
 cmux-tui/crates/cmux-remote/src/secrets/files.rs	1	a Cloud or SSH machine's file (written there over SSH or read by acpmux on that machine), not this Mac's state
 cmux-tui/crates/cmux-server-core/src/layout.rs	1	the user-mode server (cmux host run, ~/.config/cmux/server.json): one per Mac, a DEV build never registers it (ServerLaunchAgent)
-cmux-tui/crates/cmux-tui-core/src/apps/local_reload.rs	2	an inline test module's temporary home, not product state
+cmux-tui/crates/cmux-tui-apps/src/apps/local_reload.rs	2	an inline test module's temporary home, not product state
 cmux-tui/crates/cmux-tui-util/src/user_settings.rs	2	its default only: a DEV build's launch sets the variable that names its own file (BuildStatePaths.environment)
 cmux-tui/crates/cmux-tui/src/claude_wrapper.rs	2	read-only input of the Cloud Claude launcher: agent-auth.sh selects this isolated profile across builds, so refusal must be read there; the second site is a temporary test fixture, never a build's state
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share.rs	1	an input of this Mac read by every build on purpose: the team build cache URL (app-share.json) the HQ menu bar app writes once per Mac, never written by a build

@@ -229,7 +229,7 @@ import CmuxPagePushBound
     public var requestHarnessEnable: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
     /// The current socket's request ids (relay-owned, mapped back on the reply).
     var requestIds: AcpmuxRequestIds?
-    private(set) var socketPath: String?; private var hostWebModes: (@Sendable (String?, String?, String?) async -> AcpmuxWebModes?)?
+    private(set) var socketPath: String?; var hostStatusCall: AcpmuxStatusClient.StatusCaller?; let fallbackStatusPool = AcpmuxStatusPool()
     /// Told at each connect whether the pane runs on another cmux install's acpmux (its allows
     /// are refused here: the pane says so).
     public var onOtherInstall: (@MainActor (Bool) -> Void)?
@@ -374,7 +374,7 @@ import CmuxPagePushBound
         self.ledger = PagePushLedger(bounds: limits.pushBounds)
         self.gestures = gestures
         self.pacerStorage = pacer ?? AgentPaneNextTurnPacer()
-        webModes = AcpmuxStatusClient.webModesReader(socketPath: { [weak self] in self?.socketPath }, hostReader: { [weak self] in self?.hostWebModes })
+        webModes = AcpmuxStatusClient.webModesReader(socketPath: { [weak self] in self?.socketPath }, caller: { [weak self] in self?.hostStatusCall }, fallback: fallbackStatusPool)
         markUnread = { [weak self] session in
             guard let path = self?.socketPath else { throw AcpmuxStatusClient.Failure.closed }
             try await AcpmuxStatusClient.markUnread(socketPath: path, sessionId: session)
@@ -407,7 +407,7 @@ import CmuxPagePushBound
         // A reconnect drops every ticket of the old connection but the person's own send tickets.
         gestures.carrySendTickets(to: id)
         localAppToken = connection.localAppToken
-        socketPath = connection.socketPath; hostWebModes = connection.webModesReader
+        socketPath = connection.socketPath; hostStatusCall = connection.statusCall
         remoteApprovals = connection.remote?.approvals
         remoteHostID = connection.remote?.hostID
         remoteWire = connection.remote != nil

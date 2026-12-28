@@ -5,25 +5,27 @@ use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use base64::Engine as _;
 use ghostty_vt_sys as sys;
 
 use crate::formatter_options::{
     FormatterScreenExtra, FormatterTerminalExtra, FormatterTerminalOptions,
 };
 use crate::kitty::{
-    self, KITTY_INFLIGHT_REPLAY_MAX_BYTES, KittyGraphicsSnapshot, KittyImage, KittyImageAlias,
-    KittyInFlightTracker, KittyPlacement, KittyPlacementAnchor, KittyReplaySnapshot,
-    MAX_KITTY_IMAGE_BYTES, MAX_KITTY_IMAGES, MAX_KITTY_PLACEMENTS,
+    self, KITTY_INFLIGHT_REPLAY_MAX_BYTES, KittyGraphicsSnapshot, KittyImageAlias,
+    KittyInFlightTracker, MAX_KITTY_IMAGE_BYTES, MAX_KITTY_IMAGES, MAX_KITTY_PLACEMENTS,
 };
 use crate::mouse::{MouseModeProbe, MouseModeSignature, MouseWireFormat};
-use crate::render::{
-    Cell, CellWidth, CursorShape, GridCellReader, read_grid_ref_cell, terminal_palette,
-};
+#[cfg(test)]
+use crate::render::read_grid_ref_cell;
+use crate::render::{Cell, CellWidth, CursorShape, GridCellReader, terminal_palette};
 use crate::{Error, Result, check};
 
 pub(crate) mod byte_scan;
 mod fast_write;
+mod kitty_replay_plan;
+use kitty_replay_plan::{KittyReplayRowIndex, ReplayRowRange, ReplayText};
+mod selection;
+mod vt_replay;
 
 mod resize_rules;
 
@@ -384,7 +386,7 @@ impl Drop for TrackedScreenPoint {
 impl Scrollbar {
     /// Whether the viewport is scrolled away from the live bottom.
     pub fn scrolled_back(&self) -> bool {
-        self.offset + self.len < self.total
+        self.offset.saturating_add(self.len) < self.total
     }
 }
 
@@ -420,6 +422,8 @@ pub struct Terminal {
     /// A resize may have put off a prompt clear the replay must show run
     /// (`settled_replay`); false once a snapshot showed none waits.
     prompt_clear_may_wait: bool,
+    /// Monotonic counter bumped whenever the host replaces the default palette.
+    default_palette_gen: u64,
 }
 
 enum PendingSequenceReplay<'a> {
@@ -443,11 +447,12 @@ fn parse_protocol_decimal(bytes: &[u8], max: u16) -> Option<u16> {
         return None;
     }
     let mut value = 0_u16;
-    for byte in bytes {
-        if !byte.is_ascii_digit() {
+    for &byte in bytes {
+        let digit = byte.checked_sub(b'0')?;
+        if digit > 9 {
             return None;
         }
-        value = value.checked_mul(10)?.checked_add(u16::from(byte - b'0'))?;
+        value = value.checked_mul(10)?.checked_add(u16::from(digit))?;
         if value > max {
             return None;
         }
@@ -456,11 +461,11 @@ fn parse_protocol_decimal(bytes: &[u8], max: u16) -> Option<u16> {
 }
 
 fn trim_ascii_spaces(mut bytes: &[u8]) -> &[u8] {
-    while bytes.first() == Some(&b' ') {
-        bytes = &bytes[1..];
+    while let Some(rest) = bytes.strip_prefix(b" ") {
+        bytes = rest;
     }
-    while bytes.last() == Some(&b' ') {
-        bytes = &bytes[..bytes.len() - 1];
+    while let Some(rest) = bytes.strip_suffix(b" ") {
+        bytes = rest;
     }
     bytes
 }
@@ -551,6 +556,7 @@ impl Terminal {
             history_markers: Default::default(),
             empty_kitty_probe_filter: EmptyKittyProbeFilter,
             prompt_clear_may_wait: false,
+            default_palette_gen: 1,
         };
         // SAFETY: `hooks` is heap-pinned for the terminal's lifetime and
         // Drop uninstalls the trampolines before the Box is freed.
@@ -570,6 +576,10 @@ impl Terminal {
 
     pub(crate) fn instance_id(&self) -> u64 {
         self.instance_id
+    }
+
+    pub(crate) fn default_palette_gen(&self) -> u64 {
+        self.default_palette_gen
     }
 
     /// Monotonic token for retained-history row contents and coordinates.
@@ -778,7 +788,7 @@ impl Terminal {
 
     /// Whether a PTY has an active OSC 4 override for this palette index.
     pub fn palette_overridden(&self, index: u8) -> bool {
-        self.palette_override.active[index as usize]
+        self.palette_override.active.get(usize::from(index)).copied().unwrap_or(false)
     }
 
     /// Monotonic revision for PTY-authored palette or special-color changes.
@@ -874,6 +884,7 @@ impl Terminal {
                 palette.as_ptr().cast(),
             );
         }
+        self.default_palette_gen = self.default_palette_gen.wrapping_add(1);
     }
 
     /// Set the cursor defaults used until an application overrides them with
@@ -979,7 +990,10 @@ impl Terminal {
             .get_palette(sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)
             .map(|effective| {
                 std::array::from_fn(|index| {
-                    self.color_overrides.palette_authored(index).then(|| effective[index].into())
+                    self.color_overrides
+                        .palette_authored(index)
+                        .then(|| effective.get(index).copied().map(Rgb::from))
+                        .flatten()
                 })
             })
             .unwrap_or([None; 256]);
@@ -1022,7 +1036,7 @@ impl Terminal {
 
     fn active_logical_line_start_row(&self, mut y: u16) -> Option<u16> {
         while y > 0 && self.active_row_wrap_continuation(y)? {
-            y -= 1;
+            y = y.saturating_sub(1);
         }
         Some(y)
     }
@@ -1153,10 +1167,12 @@ impl Terminal {
     ) -> Result<()> {
         let kitty_state = kitty_state.validate_for_replay(bytes.len())?;
         self.set_kitty_graphics_limits(kitty_state.limits)?;
-        let cursor_offset = kitty_state.replay_cursor_offset as usize;
-        self.vt_write(&bytes[..cursor_offset]);
+        let cursor_offset =
+            usize::try_from(kitty_state.replay_cursor_offset).unwrap_or(bytes.len());
+        let (before, after) = bytes.split_at_checked(cursor_offset).ok_or(Error::InvalidValue)?;
+        self.vt_write(before);
         self.set_kitty_image_id_cursors(kitty_state.replay_next_image_ids)?;
-        self.vt_write(&bytes[cursor_offset..]);
+        self.vt_write(after);
         // Protocol-v1/v2 peers cannot carry the replay sidecar. Their safe
         // compatibility state disables graphics, so aliases for discarded
         // replay images must also be discarded.
@@ -1273,7 +1289,8 @@ impl Terminal {
     ///
     /// The completed prefix and current command share this one limit.
     pub fn set_kitty_inflight_storage_limit(&mut self, bytes: u64) {
-        let bounded = bytes.min(KITTY_INFLIGHT_REPLAY_MAX_BYTES as u64) as usize;
+        let bounded = usize::try_from(bytes.min(KITTY_INFLIGHT_REPLAY_MAX_BYTES as u64))
+            .unwrap_or(KITTY_INFLIGHT_REPLAY_MAX_BYTES);
         self.kitty_inflight.set_max_bytes(bounded);
     }
 
@@ -1717,897 +1734,12 @@ impl Terminal {
         Some(Scrollbar { total: raw.total, offset: raw.offset, len: raw.len })
     }
 
-    /// Track one cell in full-screen coordinates. The anchor continues to
-    /// identify that cell as history grows or older rows are pruned.
-    pub fn track_screen_point(&mut self, x: u16, y: u32) -> Result<TrackedScreenPoint> {
-        let point = sys::GhosttyPoint {
-            tag: sys::GHOSTTY_POINT_TAG_SCREEN,
-            value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x, y } },
-        };
-        let mut raw: sys::GhosttyTrackedGridRef = ptr::null_mut();
-        check(unsafe { sys::ghostty_terminal_grid_ref_track(self.raw, point, &mut raw) })?;
-        if raw.is_null() {
-            return Err(Error::NoValue);
-        }
-        Ok(TrackedScreenPoint { raw, terminal_instance_id: self.instance_id })
-    }
-
-    /// Resolve an anchor into the current full-screen coordinate space.
-    /// `None` means its row was pruned or belongs to a replaced terminal.
-    pub fn tracked_screen_point(&self, point: &TrackedScreenPoint) -> Option<(u16, u32)> {
-        if point.terminal_instance_id != self.instance_id || point.raw.is_null() {
-            return None;
-        }
-        let mut coordinate = sys::GhosttyPointCoordinate::default();
-        (unsafe {
-            sys::ghostty_tracked_grid_ref_point(
-                point.raw,
-                sys::GHOSTTY_POINT_TAG_SCREEN,
-                &mut coordinate,
-            )
-        } == sys::GHOSTTY_SUCCESS)
-            .then_some((coordinate.x, coordinate.y))
-    }
-
-    /// Move an existing anchor to a new full-screen coordinate.
-    pub fn set_tracked_screen_point(
-        &mut self,
-        tracked: &mut TrackedScreenPoint,
-        x: u16,
-        y: u32,
-    ) -> Result<()> {
-        if tracked.terminal_instance_id != self.instance_id || tracked.raw.is_null() {
-            return Err(Error::InvalidValue);
-        }
-        let point = sys::GhosttyPoint {
-            tag: sys::GHOSTTY_POINT_TAG_SCREEN,
-            value: sys::GhosttyPointValue { coordinate: sys::GhosttyPointCoordinate { x, y } },
-        };
-        check(unsafe { sys::ghostty_tracked_grid_ref_set(tracked.raw, self.raw, point) })
-    }
-
-    /// Move a screen selection point from a wide grapheme continuation cell
-    /// to the grapheme's lead cell. Ghostty represents a wide grapheme that
-    /// wraps at the right edge as a spacer head on one row and a wide lead on
-    /// the next row. The spacer head has no text of its own, so semantic
-    /// selection must address the lead cell.
-    pub fn normalize_selection_point_screen(
-        &self,
-        point: SelectionPoint,
-    ) -> Option<SelectionPoint> {
-        let width = self.cell_width_screen(point)?;
-        match width {
-            CellWidth::SpacerTail if point.column > 0 => {
-                let leading = SelectionPoint { column: point.column - 1, ..point };
-                (self.cell_width_screen(leading) == Some(CellWidth::Wide)).then_some(leading)
-            }
-            CellWidth::SpacerHead => {
-                let leading = SelectionPoint { column: 0, row: point.row.checked_add(1)? };
-                (self.cell_width_screen(leading) == Some(CellWidth::Wide)).then_some(leading)
-            }
-            _ => Some(point),
-        }
-    }
-
-    fn cell_width_screen(&self, point: SelectionPoint) -> Option<CellWidth> {
-        let grid_ref =
-            self.grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, point.column, u64::from(point.row))?;
-        let mut raw = sys::GhosttyCell::default();
-        check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
-        Some(crate::render::cell_width(raw))
-    }
-
-    /// Select the word containing an absolute screen coordinate using
-    /// Ghostty's configured word-boundary rules.
-    pub fn select_word_screen(&self, point: SelectionPoint) -> Result<Option<SelectionRange>> {
-        let grid_ref = self
-            .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, point.column, u64::from(point.row))
-            .ok_or(Error::InvalidValue)?;
-        let options = sys::GhosttyTerminalSelectWordOptions {
-            size: size_of::<sys::GhosttyTerminalSelectWordOptions>(),
-            ref_: grid_ref,
-            boundary_codepoints: ptr::null(),
-            boundary_codepoints_len: 0,
-        };
-        let mut selection = sys::GhosttySelection { ..Default::default() };
-        let result =
-            unsafe { sys::ghostty_terminal_select_word(self.raw, &options, &mut selection) };
-        if result == sys::GHOSTTY_NO_VALUE {
-            return Ok(None);
-        }
-        check(result)?;
-        self.selection_range(&selection).map(Some)
-    }
-
-    /// Select the nearest word between two absolute screen coordinates.
-    /// This is useful while dragging because it skips whitespace and other
-    /// empty cells without inventing boundaries in the UI layer.
-    pub fn select_word_between_screen(
-        &self,
-        start: SelectionPoint,
-        end: SelectionPoint,
-    ) -> Result<Option<SelectionRange>> {
-        let start_ref = self
-            .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, start.column, u64::from(start.row))
-            .ok_or(Error::InvalidValue)?;
-        let end_ref = self
-            .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, end.column, u64::from(end.row))
-            .ok_or(Error::InvalidValue)?;
-        let options = sys::GhosttyTerminalSelectWordBetweenOptions {
-            size: size_of::<sys::GhosttyTerminalSelectWordBetweenOptions>(),
-            start: start_ref,
-            end: end_ref,
-            boundary_codepoints: ptr::null(),
-            boundary_codepoints_len: 0,
-        };
-        let mut selection = sys::GhosttySelection { ..Default::default() };
-        let result = unsafe {
-            sys::ghostty_terminal_select_word_between(self.raw, &options, &mut selection)
-        };
-        if result == sys::GHOSTTY_NO_VALUE {
-            return Ok(None);
-        }
-        check(result)?;
-        self.selection_range(&selection).map(Some)
-    }
-
-    /// Select the logical line containing an absolute screen coordinate.
-    pub fn select_line_screen(&self, point: SelectionPoint) -> Result<Option<SelectionRange>> {
-        self.select_line_screen_with_whitespace(point, ptr::null(), 0)
-    }
-
-    /// Select a logical line without trimming its leading or trailing cells.
-    /// This is used only as the blank-line fallback for a triple-click drag.
-    pub fn select_line_screen_untrimmed(
-        &self,
-        point: SelectionPoint,
-    ) -> Result<Option<SelectionRange>> {
-        // A non-null pointer with a zero length tells Ghostty to use an
-        // explicitly empty whitespace set instead of its default trim set.
-        const EMPTY_WHITESPACE: u32 = 0;
-        let selection = self.select_line_screen_with_whitespace(point, &EMPTY_WHITESPACE, 0)?;
-        if selection.is_some() {
-            return Ok(selection);
-        }
-
-        // Ghostty still returns no value when every cell lacks text. The
-        // validated blank row remains a selectable line for a line-wise drag.
-        let Some(last_column) = self.cols().checked_sub(1) else { return Ok(None) };
-        Ok(Some(SelectionRange {
-            start: SelectionPoint { column: 0, row: point.row },
-            end: SelectionPoint { column: last_column, row: point.row },
-        }))
-    }
-
-    fn select_line_screen_with_whitespace(
-        &self,
-        point: SelectionPoint,
-        whitespace: *const u32,
-        whitespace_len: usize,
-    ) -> Result<Option<SelectionRange>> {
-        let grid_ref = self
-            .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, point.column, u64::from(point.row))
-            .ok_or(Error::InvalidValue)?;
-        let options = sys::GhosttyTerminalSelectLineOptions {
-            size: size_of::<sys::GhosttyTerminalSelectLineOptions>(),
-            ref_: grid_ref,
-            whitespace,
-            whitespace_len,
-            semantic_prompt_boundary: true,
-        };
-        let mut selection = sys::GhosttySelection { ..Default::default() };
-        let result =
-            unsafe { sys::ghostty_terminal_select_line(self.raw, &options, &mut selection) };
-        if result == sys::GHOSTTY_NO_VALUE {
-            return Ok(None);
-        }
-        check(result)?;
-        self.selection_range(&selection).map(Some)
-    }
-
-    fn selection_range(&self, selection: &sys::GhosttySelection) -> Result<SelectionRange> {
-        Ok(SelectionRange {
-            start: self.selection_point(&selection.start)?,
-            end: self.selection_point(&selection.end)?,
-        })
-    }
-
-    fn selection_point(&self, grid_ref: &sys::GhosttyGridRef) -> Result<SelectionPoint> {
-        let mut coordinate = sys::GhosttyPointCoordinate::default();
-        check(unsafe {
-            sys::ghostty_terminal_point_from_grid_ref(
-                self.raw,
-                grid_ref,
-                sys::GHOSTTY_POINT_TAG_SCREEN,
-                &mut coordinate,
-            )
-        })?;
-        Ok(SelectionPoint { column: coordinate.x, row: coordinate.y })
-    }
-
-    /// Plain text of a selection range given in viewport coordinates
-    /// (inclusive). Returns `None` when either endpoint is out of bounds.
-    pub fn selection_text(&mut self, start: (u16, u16), end: (u16, u16)) -> Option<String> {
-        self.selection_text_with_tag(
-            sys::GHOSTTY_POINT_TAG_VIEWPORT,
-            (start.0, start.1 as u64),
-            (end.0, end.1 as u64),
-        )
-    }
-
-    /// Plain-text dump of the currently rendered viewport.
-    ///
-    /// This uses the terminal formatter's read-only selection path rather
-    /// than `RenderState::update`, so callers can inspect the viewport
-    /// without clearing dirty flags needed by a concurrent renderer.
-    pub fn viewport_text(&mut self) -> Result<String> {
-        let cols = self.cols();
-        let rows = self.rows();
-        if cols == 0 || rows == 0 {
-            return Ok(String::new());
-        }
-        self.selection_text_with_tag_options(
-            sys::GHOSTTY_POINT_TAG_VIEWPORT,
-            (0, 0),
-            (cols.saturating_sub(1), rows.saturating_sub(1) as u64),
-            false,
-            true,
-        )
-        .ok_or(Error::InvalidValue)
-    }
-
-    /// Plain text of a selection range given in absolute screen
-    /// coordinates (scrollbar offset + viewport row), inclusive.
-    /// Clamps the end row when scrollback has trimmed rows after the
-    /// selection was captured.
-    pub fn selection_text_absolute(
-        &mut self,
-        start: (u16, u64),
-        end: (u16, u64),
-    ) -> Option<String> {
-        let sb = self.scrollbar()?;
-        let last_row = sb.total.checked_sub(1)?;
-        if start.1 > last_row {
-            return None;
-        }
-        let end = (end.0, end.1.min(last_row));
-        if (end.1, end.0) < (start.1, start.0) {
-            return None;
-        }
-        self.selection_text_with_tag(sys::GHOSTTY_POINT_TAG_SCREEN, start, end)
-    }
-
-    fn selection_text_with_tag(
-        &mut self,
-        tag: sys::GhosttyPointTag,
-        start: (u16, u64),
-        end: (u16, u64),
-    ) -> Option<String> {
-        self.selection_text_with_tag_options(tag, start, end, true, true)
-    }
-
-    fn selection_text_with_tag_options(
-        &mut self,
-        tag: sys::GhosttyPointTag,
-        start: (u16, u64),
-        end: (u16, u64),
-        unwrap_lines: bool,
-        trim: bool,
-    ) -> Option<String> {
-        let selection = sys::GhosttySelection {
-            start: self.grid_ref(tag, start.0, start.1)?,
-            end: self.grid_ref(tag, end.0, end.1)?,
-            rectangle: false,
-        };
-        let opts = FormatterTerminalOptions {
-            emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
-            unwrap: unwrap_lines,
-            trim,
-            extra: FormatterTerminalExtra { ..Default::default() },
-            selection: &selection,
-        };
-        let bytes = self.format(opts).ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    /// Plain-text dump of the active screen's full page list, INCLUDING
-    /// scrollback. For the rendered viewport only, use [`Self::viewport_text`].
-    pub fn plain_text(&mut self) -> Result<String> {
-        let opts = FormatterTerminalOptions {
-            emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
-            unwrap: false,
-            trim: true,
-            extra: FormatterTerminalExtra { ..Default::default() },
-            selection: ptr::null(),
-        };
-        Ok(String::from_utf8_lossy(&self.format(opts)?).into_owned())
-    }
-
-    /// Bounded plain text of the active screen and its retained history.
-    /// `None` means the formatter would exceed `max_bytes`; it never builds
-    /// an unbounded output buffer first.
-    pub fn plain_text_bounded(&mut self, max_bytes: usize) -> Result<Option<String>> {
-        let opts = FormatterTerminalOptions {
-            emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
-            unwrap: false,
-            trim: true,
-            extra: FormatterTerminalExtra { ..Default::default() },
-            selection: ptr::null(),
-        };
-        Ok(self
-            .format_bounded(opts, max_bytes)?
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-    }
-
-    /// Replay of the terminal's current state.
-    ///
-    /// Feeding `bytes` into a fresh terminal of the same size and restoring
-    /// `kitty_image_aliases` reproduces
-    /// the screen contents, styles, cursor, modes, palette, keyboard
-    /// state, charsets, tabstops, and title. This is the attach primitive: a new
-    /// frontend replays this, then follows the live pty stream.
-    pub fn vt_replay(&mut self) -> Result<VtReplay> {
-        self.vt_replay_bounded(usize::MAX)
-    }
-
-    /// Byte-only compatibility replay. This discards Kitty number aliases.
-    pub fn vt_replay_bytes(&mut self) -> Result<Vec<u8>> {
-        Ok(self.vt_replay()?.into_self_contained_bytes())
-    }
-
-    /// Reject replay state that cannot fit under `max_bytes` regardless of
-    /// text or completed graphics truncation. Callers can use this before a
-    /// destructive geometry change, then build the full replay afterward.
-    pub fn preflight_vt_replay_bounded(&self, max_bytes: usize) -> Result<()> {
-        let (inflight, pending) = self.replay_inflight_and_pending(max_bytes)?;
-        let pending = pending.as_slice();
-        let suffix_len = self.replay_state_suffix().len();
-        if inflight
-            .len()
-            .checked_add(suffix_len)
-            .and_then(|total| total.checked_add(pending.len()))
-            .is_none_or(|total| total > max_bytes)
-        {
-            return Err(Error::OutOfSpace);
-        }
-        Ok(())
-    }
-
-    /// The completed Kitty upload chunks a replay restores, and the
-    /// incomplete sequence it hands back separately. The generic pending
-    /// bytes already contain any partial Kitty command; a Kitty command past
-    /// their budget comes from the Kitty tracker instead.
-    fn replay_inflight_and_pending(&self, max_bytes: usize) -> Result<(Vec<u8>, Vec<u8>)> {
-        // Always ask the Kitty tracker, so its per-surface upload budget
-        // applies whichever tracker supplies the partial command.
-        let (inflight, kitty_partial) =
-            self.kitty_inflight.replay_prefix_and_partial_checked(max_bytes)?;
-        let pending = match self.pending_sequence_replay() {
-            Some(PendingSequenceReplay::Bytes(pending)) => pending.to_vec(),
-            Some(PendingSequenceReplay::KittyCommand) => kitty_partial,
-            Some(PendingSequenceReplay::None) | None => Vec::new(),
-        };
-        Ok((inflight, pending))
-    }
-
-    /// VT replay bounded to `max_bytes`, retaining the newest complete rows.
-    ///
-    /// Formatting begins with a recent row window derived from the budget. A
-    /// fitting window grows geometrically up to the complete history, while an
-    /// oversized window shrinks until the active screen fits. This preserves
-    /// full history when it fits without first scanning unbounded scrollback.
-    /// A pathological screen whose newest row alone exceeds the budget falls
-    /// back to a terminal reset so callers can still attach and receive live
-    /// output instead of entering a permanent overflow loop.
-    pub fn vt_replay_bounded(&mut self, max_bytes: usize) -> Result<VtReplay> {
-        self.vt_replay_bounded_with_palette(max_bytes, true)
-    }
-
-    /// Tests: [`Self::vt_replay_bounded_with_palette`] with the second text
-    /// layout always run, as before the one-pass reuse, as the reference.
-    #[cfg(test)]
-    pub(crate) fn vt_replay_bounded_two_pass_for_test(
-        &mut self,
-        max_bytes: usize,
-        include_palette: bool,
-    ) -> Result<VtReplay> {
-        FORCE_TWO_PASS.with(|force| force.set(true));
-        let replay = self.vt_replay_bounded_with_palette(max_bytes, include_palette);
-        FORCE_TWO_PASS.with(|force| force.set(false));
-        replay
-    }
-
-    /// Theme-portable replay for process-separated renderers.
-    ///
-    /// This reproduces cells, styles, modes, cursor, history, and Kitty
-    /// graphics but omits terminal palette/default-color OSC state. Pair it
-    /// with a sparse [`TerminalColorOverrides`] snapshot so the receiving
-    /// renderer keeps its own Ghostty theme for every color the application
-    /// did not set. This byte-only compatibility API discards Kitty number
-    /// aliases.
-    pub fn vt_replay_bounded_theme_portable(&mut self, max_bytes: usize) -> Result<Vec<u8>> {
-        Ok(self
-            .vt_replay_bounded_theme_portable_with_aliases(max_bytes)?
-            .into_self_contained_bytes())
-    }
-
-    /// Theme-portable replay retaining aliases for the Kitty images admitted
-    /// by the bounded replay plan.
-    pub fn vt_replay_bounded_theme_portable_with_aliases(
-        &mut self,
-        max_bytes: usize,
-    ) -> Result<VtReplay> {
-        self.vt_replay_bounded_with_palette(max_bytes, false)
-    }
-
-    /// [`Self::vt_replay_bounded_theme_portable_with_aliases`] that keeps at
-    /// most `max_history_rows` rows of scrollback above the active area: the
-    /// latest screen first, for a viewer that fetches older rows later. The
-    /// active area itself always comes whole, and so do the rows of the
-    /// visible Kitty images' anchors.
-    /// `history_rows_omitted` says how many older rows were left out (0: the
-    /// replay holds the whole history).
-    pub fn vt_replay_tail_theme_portable_with_aliases(
-        &mut self,
-        max_bytes: usize,
-        max_history_rows: u64,
-    ) -> Result<VtReplayTail> {
-        self.vt_replay_bounded_tail(max_bytes, false, Some(max_history_rows))
-    }
-
-    /// Bytes appended after the formatted replay for state Ghostty's VT
-    /// formatter does not emit.
-    fn replay_state_suffix(&self) -> Vec<u8> {
-        let mut suffix = self.mouse_format_replay_suffix();
-        suffix.extend_from_slice(&self.title_replay_suffix());
-        suffix
-    }
-
-    /// OSC 2 that restores the title. The formatter emits OSC 7 for the
-    /// working directory but never the title, so without this every mirror
-    /// rebuilt from a replay (attach, resync, host resize) loses the title an
-    /// application set. Control characters cannot appear inside an OSC
-    /// payload, so they are replaced with spaces.
-    fn title_replay_suffix(&self) -> Vec<u8> {
-        let Some(title) = self.title() else {
-            return Vec::new();
-        };
-        let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        format!("\x1b]2;{title}\x1b\\").into_bytes()
-    }
-
-    /// Correction bytes appended to a serialized replay so the replayed
-    /// terminal ends with the same ACTIVE extended mouse coordinate format as
-    /// this one. The formatter emits mode flags in numeric order (1005, 1006,
-    /// 1015, 1016), so whenever more than one format flag is set, or the
-    /// flags alone would replay a different format than the last-set-wins
-    /// value, the suffix resets the non-active format flags and re-asserts
-    /// the active selector last. Replays therefore carry only the active
-    /// selector; the inactive flags are deliberately dropped because they
-    /// have no encoding semantics.
-    fn mouse_format_replay_suffix(&self) -> Vec<u8> {
-        const FORMAT_MODES: [(u16, MouseWireFormat); 4] = [
-            (1005, MouseWireFormat::Utf8),
-            (1006, MouseWireFormat::Sgr),
-            (1015, MouseWireFormat::Urxvt),
-            (1016, MouseWireFormat::SgrPixels),
-        ];
-        let active = self.active_mouse_format;
-        let set_modes: Vec<(u16, MouseWireFormat)> =
-            FORMAT_MODES.into_iter().filter(|(mode, _)| self.mode(*mode, false)).collect();
-        // What a numeric-order flag dump would leave active: the highest
-        // numbered set format flag.
-        let dump_would_activate =
-            set_modes.last().map(|(_, format)| *format).unwrap_or(MouseWireFormat::X10);
-        if set_modes.len() <= 1 && dump_would_activate == active {
-            return Vec::new();
-        }
-        let mut suffix = Vec::new();
-        for (mode, format) in &set_modes {
-            if *format != active {
-                suffix.extend_from_slice(format!("\x1b[?{mode}l").as_bytes());
-            }
-        }
-        if let Some(mode) = active.dec_mode() {
-            suffix.extend_from_slice(format!("\x1b[?{mode}h").as_bytes());
-        }
-        suffix
-    }
-
-    fn vt_replay_bounded_with_palette(
-        &mut self,
-        max_bytes: usize,
-        include_palette: bool,
-    ) -> Result<VtReplay> {
-        self.vt_replay_bounded_tail(max_bytes, include_palette, None).map(|tail| tail.replay)
-    }
-
-    fn vt_replay_bounded_tail(
-        &mut self,
-        max_bytes: usize,
-        include_palette: bool,
-        max_history_rows: Option<u64>,
-    ) -> Result<VtReplayTail> {
-        let (inflight, pending) = self.replay_inflight_and_pending(max_bytes)?;
-        let state_suffix = self.replay_state_suffix();
-        let remaining = max_bytes
-            .checked_sub(inflight.len())
-            .and_then(|remaining| remaining.checked_sub(state_suffix.len()))
-            .and_then(|remaining| remaining.checked_sub(pending.len()))
-            .ok_or(Error::OutOfSpace)?;
-        let mut pixel_cache = std::mem::take(&mut self.kitty_replay_pixel_cache.0);
-        let snapshot = kitty::snapshot_for_replay(self, &mut pixel_cache, true);
-        self.kitty_replay_pixel_cache.0 = pixel_cache;
-        let snapshot = snapshot?;
-        let catalog =
-            KittyReplayCatalog::new(&snapshot, self.cell_pixel_size(), self.rows().max(1));
-
-        let active_start = self.scrollbar().map(|scrollbar| {
-            let viewport_start = scrollbar.total.saturating_sub(scrollbar.len);
-            let visible_start = catalog.visible_anchor_start().unwrap_or(viewport_start);
-            viewport_start.min(visible_start)
-        });
-        // While a resize's prompt clear waits for the shell, the text comes
-        // from a copy that has run it, so a byte mirror matches this
-        // terminal after the shell's redraw (`settled_replay`).
-        let settled = self.settled_prompt_copy();
-        let active_text = self.with_replay_grid(settled.as_ref(), |term| {
-            term.vt_replay_text_layout_bounded(
-                remaining,
-                catalog.placement_rows(),
-                active_start,
-                include_palette,
-                max_history_rows,
-            )
-        })?;
-        let visible_cost =
-            active_text.range.map(|range| catalog.visible_cost(range, remaining)).unwrap_or(0);
-
-        let text_budget = remaining.saturating_sub(visible_cost);
-        // With no visible image to make room for, the budget is the one the
-        // text was just laid out with, and the layout (a read of the screen
-        // with the same arguments) is the same: no second formatter pass.
-        #[cfg(test)]
-        let reuse = text_budget == remaining && !FORCE_TWO_PASS.with(std::cell::Cell::get);
-        #[cfg(not(test))]
-        let reuse = text_budget == remaining;
-        let text = if reuse {
-            active_text
-        } else {
-            self.with_replay_grid(settled.as_ref(), |term| {
-                term.vt_replay_text_layout_bounded(
-                    text_budget,
-                    catalog.placement_rows(),
-                    active_start,
-                    include_palette,
-                    max_history_rows,
-                )
-            })?
-        };
-        let history_rows_omitted = text.range.map_or(0, |range| range.start);
-        let graphics_budget = remaining.saturating_sub(text.bytes.len());
-        let graphics = catalog.plan(text.range, graphics_budget, false);
-        let reset_before_images = text.range.is_none();
-        let interleaved = text.interleave(&graphics.placements).ok_or(Error::OutOfSpace)?;
-
-        let total = graphics
-            .image_bytes
-            .len()
-            .checked_add(interleaved.len())
-            .and_then(|total| total.checked_add(inflight.len()))
-            .and_then(|total| total.checked_add(state_suffix.len()))
-            .and_then(|total| total.checked_add(pending.len()))
-            .ok_or(Error::OutOfSpace)?;
-        if total > max_bytes || graphics.total_len > graphics_budget {
-            return Err(Error::OutOfSpace);
-        }
-        // Under an alternate screen, the primary screen and its history go
-        // first, in what the alternate replay left (`alternate_replay`). Not
-        // before a reset, which would clear them.
-        let primary = if reset_before_images {
-            None
-        } else {
-            self.primary_under_alternate_replay(
-                max_bytes - total,
-                include_palette,
-                max_history_rows,
-            )
-        }
-        .unwrap_or_default();
-        let mut bytes = Vec::with_capacity(total + primary.len());
-        bytes.extend_from_slice(&primary);
-        if reset_before_images {
-            bytes.extend_from_slice(&interleaved);
-            bytes.extend_from_slice(&graphics.image_bytes);
-        } else {
-            bytes.extend_from_slice(&graphics.image_bytes);
-            bytes.extend_from_slice(&interleaved);
-        }
-        // State the formatter cannot express: the active mouse coordinate
-        // format and the OSC 0/2 title.
-        bytes.extend_from_slice(&state_suffix);
-        let replay_cursor_offset = u32::try_from(bytes.len()).map_err(|_| Error::OutOfSpace)?;
-        bytes.extend_from_slice(&inflight);
-        let replay = VtReplay {
-            bytes,
-            kitty_image_aliases: graphics.aliases,
-            kitty_state: self.kitty_replay_state(replay_cursor_offset)?,
-            pending_sequence: pending,
-        };
-        Ok(VtReplayTail { replay, history_rows_omitted })
-    }
-
-    /// Bounded byte-only compatibility replay. This discards Kitty aliases.
-    pub fn vt_replay_bounded_bytes(&mut self, max_bytes: usize) -> Result<Vec<u8>> {
-        Ok(self.vt_replay_bounded(max_bytes)?.into_self_contained_bytes())
-    }
-
-    fn vt_replay_text_layout_bounded(
-        &mut self,
-        max_bytes: usize,
-        placement_rows: &KittyReplayRowIndex,
-        minimum_start: Option<u64>,
-        include_palette: bool,
-        max_history_rows: Option<u64>,
-    ) -> Result<ReplayText> {
-        #[cfg(test)]
-        REPLAY_TEXT_LAYOUTS.with(|count| count.set(count.get() + 1));
-        let Some(scrollbar) = self.scrollbar() else {
-            return Ok(ReplayText::minimal(max_bytes));
-        };
-        if scrollbar.total == 0 {
-            return Ok(ReplayText::minimal(max_bytes));
-        }
-
-        let screen_rows = scrollbar.len.min(scrollbar.total).max(1);
-        let minimum_start = minimum_start
-            .unwrap_or_else(|| scrollbar.total.saturating_sub(screen_rows))
-            .min(scrollbar.total - 1);
-        let minimum_rows = scrollbar.total.saturating_sub(minimum_start).max(screen_rows);
-        // The newest rows a tail replay may hold: the screen and its history
-        // allowance, never fewer than the rows that must come whole.
-        let limit = max_history_rows
-            .map_or(scrollbar.total, |history| {
-                screen_rows.saturating_add(history).max(minimum_rows)
-            })
-            .min(scrollbar.total);
-        let mut tail_rows =
-            vt_replay_row_window(scrollbar.total, screen_rows, self.cols(), max_bytes)
-                .max(minimum_rows)
-                .min(limit);
-        let mut best = None;
-        let mut failed_start = None;
-
-        loop {
-            let range = ReplayRowRange {
-                start: scrollbar.total.saturating_sub(tail_rows),
-                end: scrollbar.total - 1,
-            };
-            if let Some(replay) = self.vt_replay_text_range_bounded(
-                range,
-                placement_rows,
-                max_bytes,
-                include_palette,
-            )? {
-                if tail_rows == limit {
-                    return Ok(replay);
-                }
-                if let Some(failed_start) = failed_start {
-                    return self.vt_replay_text_at_oldest_fitting_anchor(
-                        replay,
-                        failed_start,
-                        placement_rows,
-                        max_bytes,
-                        include_palette,
-                    );
-                }
-                best = Some(replay);
-                let next = tail_rows.saturating_mul(2).min(limit);
-                if next == tail_rows {
-                    break;
-                }
-                tail_rows = next;
-                continue;
-            }
-            failed_start = Some(range.start);
-            if let Some(replay) = best {
-                return self.vt_replay_text_at_oldest_fitting_anchor(
-                    replay,
-                    range.start,
-                    placement_rows,
-                    max_bytes,
-                    include_palette,
-                );
-            }
-            if tail_rows <= minimum_rows {
-                break;
-            }
-            let next = minimum_rows.max(tail_rows / 2);
-            if next == tail_rows {
-                break;
-            }
-            tail_rows = next;
-        }
-
-        Ok(ReplayText::minimal(max_bytes))
-    }
-
-    fn vt_replay_text_at_oldest_fitting_anchor(
-        &mut self,
-        mut best: ReplayText,
-        failed_start: u64,
-        placement_rows: &KittyReplayRowIndex,
-        max_bytes: usize,
-        include_palette: bool,
-    ) -> Result<ReplayText> {
-        let Some(best_range) = best.range else {
-            return Ok(best);
-        };
-        let candidates = placement_rows
-            .anchors
-            .range(failed_start..best_range.start)
-            .copied()
-            .collect::<Vec<_>>();
-        let mut low = 0;
-        let mut high = candidates.len();
-        while low < high {
-            let middle = low + (high - low) / 2;
-            let range = ReplayRowRange { start: candidates[middle], end: best_range.end };
-            if let Some(replay) = self.vt_replay_text_range_bounded(
-                range,
-                placement_rows,
-                max_bytes,
-                include_palette,
-            )? {
-                best = replay;
-                high = middle;
-            } else {
-                low = middle + 1;
-            }
-        }
-        Ok(best)
-    }
-
-    fn screen_selection(&self, start_row: u64, end_row: u64) -> Result<sys::GhosttySelection> {
-        let cols = self.cols();
-        if cols == 0 || start_row > end_row {
-            return Err(Error::InvalidValue);
-        }
-        Ok(sys::GhosttySelection {
-            start: self
-                .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, 0, start_row)
-                .ok_or(Error::InvalidValue)?,
-            end: self
-                .grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, cols.saturating_sub(1), end_row)
-                .ok_or(Error::InvalidValue)?,
-            rectangle: false,
-        })
-    }
-
-    fn cursor_position_escape(&mut self) -> Result<Option<Vec<u8>>> {
-        let Some((x, y)) = self.cursor_position() else { return Ok(None) };
-        // With DECOM on, the ghostty-next formatter already emits the cursor,
-        // including a pending wrap. An appended CUP would reinterpret
-        // active-area coordinates relative to the scrolling region, and a
-        // reprint of the cursor cell would land before the cursor moved.
-        if self.mode(6, false) {
-            return Ok(None);
-        }
-        if !self.get::<bool>(sys::GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP).unwrap_or(false) {
-            return Ok(Some(
-                format!("\x1b[{};{}H", u32::from(y) + 1, u32::from(x) + 1).into_bytes(),
-            ));
-        }
-
-        // No standard cursor-positioning sequence can restore pending wrap:
-        // CUP clears it. Reprint the authoritative cursor cell last instead.
-        // The one-cell formatter includes a wide cell's lead grapheme, then
-        // restores active cursor state without moving the cursor again.
-        let cursor_ref = self
-            .grid_ref(sys::GHOSTTY_POINT_TAG_ACTIVE, x, u64::from(y))
-            .ok_or(Error::InvalidValue)?;
-        let palette = terminal_palette(self.raw, sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE)?;
-        let mut grapheme = Vec::new();
-        let cursor_cell = read_grid_ref_cell(&cursor_ref, &palette, &mut grapheme)?;
-        let start_x = if cursor_cell.width == CellWidth::SpacerTail {
-            x.checked_sub(1).ok_or(Error::InvalidValue)?
-        } else {
-            x
-        };
-        let selection = sys::GhosttySelection {
-            start: self
-                .grid_ref(sys::GHOSTTY_POINT_TAG_ACTIVE, start_x, u64::from(y))
-                .ok_or(Error::InvalidValue)?,
-            end: cursor_ref,
-            rectangle: false,
-        };
-        let opts = FormatterTerminalOptions {
-            emit: sys::GHOSTTY_FORMATTER_FORMAT_VT,
-            unwrap: false,
-            trim: false,
-            extra: FormatterTerminalExtra {
-                palette: false,
-                modes: false,
-                scrolling_region: false,
-                tabstops: false,
-                pwd: false,
-                keyboard: false,
-                screen: FormatterScreenExtra {
-                    cursor: false,
-                    style: true,
-                    hyperlink: true,
-                    protection: true,
-                    kitty_keyboard: true,
-                    charsets: true,
-                },
-            },
-            selection: &selection,
-        };
-        let mut suffix =
-            format!("\x1b[{};{}H", u32::from(y) + 1, u32::from(start_x) + 1).into_bytes();
-        suffix.extend_from_slice(&self.format(opts)?);
-        Ok(Some(suffix))
-    }
-
-    fn vt_replay_segment_options(
-        selection: &sys::GhosttySelection,
-        first: bool,
-        last: bool,
-        include_palette: bool,
-        unwrap_soft_wrap: bool,
-    ) -> FormatterTerminalOptions {
-        let mut options =
-            Self::vt_replay_options(Some(selection), include_palette, unwrap_soft_wrap);
-        options.extra.palette = include_palette && first;
-        options.extra.modes = first;
-        options.extra.scrolling_region = last;
-        options.extra.tabstops = last;
-        options.extra.pwd = last;
-        options.extra.keyboard = last;
-        options.extra.screen.cursor = last;
-        options.extra.screen.style = last;
-        options.extra.screen.hyperlink = last;
-        options.extra.screen.protection = last;
-        options.extra.screen.kitty_keyboard = last;
-        options.extra.screen.charsets = last;
-        options
-    }
-
-    fn vt_replay_options(
-        selection: Option<&sys::GhosttySelection>,
-        include_palette: bool,
-        unwrap_soft_wrap: bool,
-    ) -> FormatterTerminalOptions {
-        FormatterTerminalOptions {
-            emit: sys::GHOSTTY_FORMATTER_FORMAT_VT,
-            unwrap: unwrap_soft_wrap,
-            trim: false,
-            extra: FormatterTerminalExtra {
-                palette: include_palette,
-                modes: true,
-                scrolling_region: true,
-                tabstops: true,
-                pwd: true,
-                keyboard: true,
-                screen: FormatterScreenExtra {
-                    cursor: true,
-                    style: true,
-                    hyperlink: true,
-                    protection: true,
-                    kitty_keyboard: true,
-                    charsets: true,
-                },
-            },
-            selection: selection.map_or(ptr::null(), |value| value),
-        }
-    }
-
     fn cell_pixel_size(&self) -> (u32, u32) {
         let cols = u32::from(self.cols().max(1));
         let rows = u32::from(self.rows().max(1));
         let width = self.get::<u32>(sys::GHOSTTY_TERMINAL_DATA_WIDTH_PX).unwrap_or(cols);
         let height = self.get::<u32>(sys::GHOSTTY_TERMINAL_DATA_HEIGHT_PX).unwrap_or(rows);
-        ((width / cols).max(1), (height / rows).max(1))
+        (width.checked_div(cols).unwrap_or(1).max(1), height.checked_div(rows).unwrap_or(1).max(1))
     }
 
     fn grid_ref(&self, tag: sys::GhosttyPointTag, x: u16, y: u64) -> Option<sys::GhosttyGridRef> {
@@ -2719,566 +1851,6 @@ fn configure_kitty_graphics(raw: sys::GhosttyTerminal) -> Result<()> {
         )
     })?;
     Ok(())
-}
-
-fn minimal_vt_replay(max_bytes: usize) -> Vec<u8> {
-    const RESET: &[u8] = b"\x1bc";
-    if max_bytes >= RESET.len() { RESET.to_vec() } else { Vec::new() }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ReplayRowRange {
-    start: u64,
-    end: u64,
-}
-
-#[derive(Default)]
-struct KittyReplayRowIndex {
-    anchors: BTreeSet<u64>,
-    // Merged inclusive spans avoid expanding attacker-controlled `grid_rows`
-    // into one entry per occupied cell.
-    occupied_spans: Vec<ReplayRowRange>,
-}
-
-impl KittyReplayRowIndex {
-    fn insert(&mut self, row: u64, grid_rows: u32) {
-        self.anchors.insert(row);
-        self.occupied_spans.push(ReplayRowRange {
-            start: row,
-            end: row.saturating_add(u64::from(grid_rows.max(1)) - 1),
-        });
-    }
-
-    fn finish(mut self) -> Self {
-        self.occupied_spans.sort_by_key(|span| (span.start, span.end));
-        let mut merged = Vec::<ReplayRowRange>::with_capacity(self.occupied_spans.len());
-        for span in self.occupied_spans.drain(..) {
-            if let Some(previous) = merged.last_mut()
-                && span.start <= previous.end.saturating_add(1)
-            {
-                previous.end = previous.end.max(span.end);
-            } else {
-                merged.push(span);
-            }
-        }
-        self.occupied_spans = merged;
-        self
-    }
-
-    fn overlaps(&self, row: u64) -> bool {
-        let insertion = self.occupied_spans.partition_point(|span| span.start <= row);
-        insertion > 0 && self.occupied_spans[insertion - 1].end >= row
-    }
-}
-
-struct ReplayText {
-    bytes: Vec<u8>,
-    range: Option<ReplayRowRange>,
-    insertion_offsets: BTreeMap<u64, usize>,
-}
-
-impl ReplayText {
-    fn minimal(max_bytes: usize) -> Self {
-        Self {
-            bytes: minimal_vt_replay(max_bytes),
-            range: None,
-            insertion_offsets: BTreeMap::new(),
-        }
-    }
-
-    fn interleave(self, placements: &BTreeMap<u64, Vec<Vec<u8>>>) -> Option<Vec<u8>> {
-        let placement_bytes = placements
-            .values()
-            .flatten()
-            .try_fold(0usize, |total, command| total.checked_add(command.len()))?;
-        let mut bytes = Vec::with_capacity(self.bytes.len().checked_add(placement_bytes)?);
-        let mut copied = 0;
-        for (row, offset) in self.insertion_offsets {
-            if offset < copied || offset > self.bytes.len() {
-                return None;
-            }
-            bytes.extend_from_slice(&self.bytes[copied..offset]);
-            if let Some(commands) = placements.get(&row) {
-                for command in commands {
-                    bytes.extend_from_slice(command);
-                }
-            }
-            copied = offset;
-        }
-        bytes.extend_from_slice(&self.bytes[copied..]);
-        Some(bytes)
-    }
-}
-
-struct KittyReplayPlacement<'a> {
-    placement: &'a KittyPlacement,
-    anchor: KittyPlacementAnchor,
-}
-
-struct KittyReplayImage<'a> {
-    image: &'a KittyImage,
-    transmission_len: usize,
-    placements: Vec<KittyReplayPlacement<'a>>,
-}
-
-struct KittyReplayCatalog<'a> {
-    images: Vec<KittyReplayImage<'a>>,
-    placement_rows: KittyReplayRowIndex,
-    cell_pixels: (u32, u32),
-    terminal_rows: u16,
-}
-
-struct KittyReplayCandidate {
-    image_index: usize,
-    visible: bool,
-    cost: usize,
-    placements: Vec<(u64, Vec<u8>)>,
-}
-
-struct KittyReplayPlan {
-    image_bytes: Vec<u8>,
-    placements: BTreeMap<u64, Vec<Vec<u8>>>,
-    aliases: Vec<KittyImageAlias>,
-    total_len: usize,
-}
-
-impl<'a> KittyReplayCatalog<'a> {
-    fn new(snapshot: &'a KittyReplaySnapshot, cell_pixels: (u32, u32), terminal_rows: u16) -> Self {
-        let mut placements_by_image = HashMap::<u32, Vec<KittyReplayPlacement<'a>>>::new();
-        let mut placement_rows = KittyReplayRowIndex::default();
-        for placement in &snapshot.graphics.placements {
-            let Some(anchor) = snapshot.anchors.get(&placement.key).copied() else {
-                continue;
-            };
-            placement_rows.insert(u64::from(anchor.row), placement.grid_rows);
-            placements_by_image
-                .entry(placement.image_id)
-                .or_default()
-                .push(KittyReplayPlacement { placement, anchor });
-        }
-
-        let mut images = snapshot.graphics.images.iter().collect::<Vec<_>>();
-        images.sort_by_key(|image| (image.generation, image.id));
-        let images = images
-            .into_iter()
-            .filter_map(|image| {
-                Some(KittyReplayImage {
-                    image,
-                    transmission_len: kitty_replay_image_len(image)?,
-                    placements: placements_by_image.remove(&image.id).unwrap_or_default(),
-                })
-            })
-            .collect();
-        Self { images, placement_rows: placement_rows.finish(), cell_pixels, terminal_rows }
-    }
-
-    fn visible_anchor_start(&self) -> Option<u64> {
-        self.images
-            .iter()
-            .flat_map(|image| &image.placements)
-            .filter(|placement| placement.placement.viewport_visible)
-            .map(|placement| u64::from(placement.anchor.row))
-            .min()
-    }
-
-    fn placement_rows(&self) -> &KittyReplayRowIndex {
-        &self.placement_rows
-    }
-
-    fn visible_cost(&self, range: ReplayRowRange, max_bytes: usize) -> usize {
-        self.plan_internal(Some(range), max_bytes, true, false).total_len
-    }
-
-    fn plan(
-        &self,
-        range: Option<ReplayRowRange>,
-        max_bytes: usize,
-        visible_only: bool,
-    ) -> KittyReplayPlan {
-        self.plan_internal(range, max_bytes, visible_only, true)
-    }
-
-    fn plan_internal(
-        &self,
-        range: Option<ReplayRowRange>,
-        max_bytes: usize,
-        visible_only: bool,
-        encode_images: bool,
-    ) -> KittyReplayPlan {
-        let mut candidates = Vec::with_capacity(self.images.len());
-        for (image_index, image) in self.images.iter().enumerate() {
-            let mut visible = false;
-            let mut placements = Vec::new();
-            if let Some(range) = range {
-                for replay_placement in &image.placements {
-                    let row = u64::from(replay_placement.anchor.row);
-                    let end = row
-                        .saturating_add(u64::from(replay_placement.placement.grid_rows.max(1)) - 1);
-                    if end < range.start || row > range.end {
-                        continue;
-                    }
-                    let Some(command) = kitty_replay_placement_at(
-                        replay_placement.placement,
-                        replay_placement.anchor,
-                        range.start,
-                        self.terminal_rows,
-                        self.cell_pixels,
-                    ) else {
-                        continue;
-                    };
-                    visible |= replay_placement.placement.viewport_visible;
-                    placements.push((row.max(range.start), command));
-                }
-            }
-            let Some(cost) =
-                placements.iter().try_fold(image.transmission_len, |total, (_, command)| {
-                    total.checked_add(command.len())
-                })
-            else {
-                continue;
-            };
-            candidates.push(KittyReplayCandidate { image_index, visible, cost, placements });
-        }
-
-        let mut admitted = vec![false; candidates.len()];
-        let mut total_len = 0usize;
-        for require_visible in [true, false] {
-            if visible_only && !require_visible {
-                break;
-            }
-            for (index, candidate) in candidates.iter().enumerate() {
-                if candidate.visible != require_visible {
-                    continue;
-                }
-                let Some(next) = total_len.checked_add(candidate.cost) else {
-                    continue;
-                };
-                if next > max_bytes {
-                    continue;
-                }
-                admitted[index] = true;
-                total_len = next;
-            }
-        }
-
-        let mut numbered_history_counts = HashMap::<u32, (usize, usize)>::new();
-        for image in &self.images {
-            if image.image.number != 0 {
-                numbered_history_counts.entry(image.image.number).or_default().0 += 1;
-            }
-        }
-        for (candidate, is_admitted) in candidates.iter().zip(&admitted) {
-            let image = &self.images[candidate.image_index];
-            if *is_admitted && image.image.number != 0 {
-                numbered_history_counts.entry(image.image.number).or_default().1 += 1;
-            }
-        }
-
-        let mut image_bytes = Vec::new();
-        let mut placements = BTreeMap::<u64, Vec<Vec<u8>>>::new();
-        let mut aliases = Vec::new();
-        for (candidate, admitted) in candidates.into_iter().zip(admitted) {
-            if !admitted {
-                continue;
-            }
-            let image = &self.images[candidate.image_index];
-            if encode_images {
-                append_kitty_replay_image(&mut image_bytes, image.image);
-            }
-            for (row, command) in candidate.placements {
-                placements.entry(row).or_default().push(command);
-            }
-            if image.image.number != 0
-                && numbered_history_counts
-                    .get(&image.image.number)
-                    .is_some_and(|(total, admitted)| total == admitted)
-            {
-                aliases.push(KittyImageAlias {
-                    image_id: image.image.id,
-                    image_number: image.image.number,
-                });
-            }
-        }
-        KittyReplayPlan { image_bytes, placements, aliases, total_len }
-    }
-}
-
-fn kitty_replay_image_len(image: &KittyImage) -> Option<usize> {
-    if image.data.is_empty() {
-        return Some(0);
-    }
-    let encoded_len = image.data.len().checked_add(2)?.checked_div(3)?.checked_mul(4)?;
-    let chunks = image.data.len().div_ceil(KITTY_REPLAY_RAW_CHUNK);
-    let first_header = format!(
-        "\x1b_Ga=t,t=d,f={},i={},s={},v={},q=2,m=0;",
-        image.format.kitty_protocol_value(),
-        image.id,
-        image.width,
-        image.height
-    )
-    .len();
-    let continuation_header = b"\x1b_Gq=2,m=0;".len();
-    encoded_len
-        .checked_add(first_header)?
-        .checked_add(2)?
-        .checked_add((chunks - 1).checked_mul(continuation_header.checked_add(2)?)?)
-}
-
-fn append_kitty_replay_image(bytes: &mut Vec<u8>, image: &KittyImage) {
-    if image.data.is_empty() {
-        return;
-    }
-    let mut payload = [0_u8; KITTY_REPLAY_CHUNK];
-    for (index, chunk) in image.data.chunks(KITTY_REPLAY_RAW_CHUNK).enumerate() {
-        let more = usize::from((index + 1) * KITTY_REPLAY_RAW_CHUNK < image.data.len());
-        if index == 0 {
-            bytes.extend_from_slice(
-                format!(
-                    "\x1b_Ga=t,t=d,f={},i={},s={},v={},q=2,m={more};",
-                    image.format.kitty_protocol_value(),
-                    image.id,
-                    image.width,
-                    image.height
-                )
-                .as_bytes(),
-            );
-        } else {
-            bytes.extend_from_slice(format!("\x1b_Gq=2,m={more};").as_bytes());
-        }
-        let engine = &base64::engine::general_purpose::STANDARD;
-        match engine.encode_slice(chunk, &mut payload) {
-            Ok(encoded) => bytes.extend_from_slice(&payload[..encoded]),
-            // KITTY_REPLAY_CHUNK holds the base64 of a full raw chunk
-            // (checked at compile time), so this allocating path never runs.
-            Err(_) => bytes.extend_from_slice(engine.encode(chunk).as_bytes()),
-        }
-        bytes.extend_from_slice(b"\x1b\\");
-    }
-}
-
-fn kitty_replay_placement_at(
-    placement: &KittyPlacement,
-    anchor: KittyPlacementAnchor,
-    replay_start_row: u64,
-    terminal_rows: u16,
-    cell_pixels: (u32, u32),
-) -> Option<Vec<u8>> {
-    // The interleaved row break or final replay suffix positions the cursor
-    // after this command. DECSC/DECRC would overwrite the application's one
-    // saved-cursor slot while providing no additional replay state.
-    let anchor_row = u64::from(anchor.row);
-    if anchor_row >= replay_start_row {
-        if placement.pixel_width == 0
-            || placement.pixel_height == 0
-            || placement.source_width == 0
-            || placement.source_height == 0
-        {
-            return None;
-        }
-        let row = (anchor_row - replay_start_row)
-            .min(u64::from(terminal_rows.saturating_sub(1)))
-            .saturating_add(1);
-        let col = u32::from(anchor.col).saturating_add(1);
-        let placement_id = if placement.is_internal { 0 } else { placement.placement_id };
-        let mut command = format!(
-            "\x1b[{row};{col}H\x1b_Ga=p,i={},p={},x={},y={},w={},h={},X={},Y={}",
-            placement.image_id,
-            placement_id,
-            placement.source_x,
-            placement.source_y,
-            placement.source_width,
-            placement.source_height,
-            placement.x_offset,
-            placement.y_offset,
-        );
-        if placement.columns > 0 {
-            command.push_str(&format!(",c={}", placement.columns));
-        }
-        if placement.rows > 0 {
-            command.push_str(&format!(",r={}", placement.rows));
-        }
-        command.push_str(&format!(",z={},C=1,q=2;\x1b\\", placement.z));
-        return Some(command.into_bytes());
-    }
-    let relative_row = i64::try_from(replay_start_row - anchor_row).ok()?.checked_neg()?;
-    kitty_replay_placement_from_origin(placement, i64::from(anchor.col), relative_row, cell_pixels)
-}
-
-fn kitty_replay_placement_from_origin(
-    placement: &KittyPlacement,
-    viewport_col: i64,
-    viewport_row: i64,
-    cell_pixels: (u32, u32),
-) -> Option<Vec<u8>> {
-    if placement.pixel_width == 0
-        || placement.pixel_height == 0
-        || placement.source_width == 0
-        || placement.source_height == 0
-    {
-        return None;
-    }
-
-    let cell_width = cell_pixels.0.max(1);
-    let cell_height = cell_pixels.1.max(1);
-    let image_left = viewport_col
-        .saturating_mul(i64::from(cell_width))
-        .saturating_add(i64::from(placement.x_offset));
-    let image_top = viewport_row
-        .saturating_mul(i64::from(cell_height))
-        .saturating_add(i64::from(placement.y_offset));
-    let image_right = image_left.saturating_add(i64::from(placement.pixel_width));
-    let image_bottom = image_top.saturating_add(i64::from(placement.pixel_height));
-    let visible_left = image_left.max(0);
-    let visible_top = image_top.max(0);
-    let mut visible_width = image_right.saturating_sub(visible_left);
-    let mut visible_height = image_bottom.saturating_sub(visible_top);
-    if visible_width <= 0 || visible_height <= 0 {
-        return None;
-    }
-    if placement.columns > 0 {
-        visible_width -= visible_width % i64::from(cell_width);
-    }
-    if placement.rows > 0 {
-        visible_height -= visible_height % i64::from(cell_height);
-    }
-    if visible_width <= 0 || visible_height <= 0 {
-        return None;
-    }
-
-    let source_left = replay_proportional_boundary(
-        placement.source_width,
-        u32::try_from(visible_left.saturating_sub(image_left)).ok()?,
-        placement.pixel_width,
-    );
-    let source_right = replay_proportional_boundary(
-        placement.source_width,
-        u32::try_from(visible_left.saturating_add(visible_width).saturating_sub(image_left))
-            .ok()?,
-        placement.pixel_width,
-    );
-    let source_top = replay_proportional_boundary(
-        placement.source_height,
-        u32::try_from(visible_top.saturating_sub(image_top)).ok()?,
-        placement.pixel_height,
-    );
-    let source_bottom = replay_proportional_boundary(
-        placement.source_height,
-        u32::try_from(visible_top.saturating_add(visible_height).saturating_sub(image_top)).ok()?,
-        placement.pixel_height,
-    );
-    let source_x = placement.source_x.saturating_add(source_left);
-    let source_y = placement.source_y.saturating_add(source_top);
-    let mut source_width = source_right.saturating_sub(source_left);
-    let mut source_height = source_bottom.saturating_sub(source_top);
-    if source_width == 0 || source_height == 0 {
-        return None;
-    }
-
-    let columns = if placement.columns > 0 {
-        Some(u32::try_from(visible_width).ok()?.checked_div(cell_width)?)
-    } else {
-        None
-    };
-    let rows = if placement.rows > 0 {
-        Some(u32::try_from(visible_height).ok()?.checked_div(cell_height)?)
-    } else {
-        None
-    };
-    if columns.is_some_and(|columns| columns == 0) || rows.is_some_and(|rows| rows == 0) {
-        return None;
-    }
-    if columns.is_some() && rows.is_none() {
-        source_height = replay_fit_inferred_source_dimension(
-            columns?.saturating_mul(cell_width),
-            source_width,
-            source_height,
-            u32::try_from(visible_height).ok()?,
-        );
-    } else if columns.is_none() && rows.is_some() {
-        source_width = replay_fit_inferred_source_dimension(
-            rows?.saturating_mul(cell_height),
-            source_height,
-            source_width,
-            u32::try_from(visible_width).ok()?,
-        );
-    } else if columns.is_none() && rows.is_none() {
-        source_width = source_width.min(u32::try_from(visible_width).ok()?);
-        source_height = source_height.min(u32::try_from(visible_height).ok()?);
-    }
-    if source_width == 0 || source_height == 0 {
-        return None;
-    }
-
-    let col = u32::try_from(visible_left).ok()?.checked_div(cell_width)?.saturating_add(1);
-    let row = u32::try_from(visible_top).ok()?.checked_div(cell_height)?.saturating_add(1);
-    let x_offset = u32::try_from(visible_left).ok()? % cell_width;
-    let y_offset = u32::try_from(visible_top).ok()? % cell_height;
-    let placement_id = if placement.is_internal { 0 } else { placement.placement_id };
-    let mut command = format!(
-        "\x1b[{row};{col}H\x1b_Ga=p,i={},p={},x={source_x},y={source_y},w={source_width},h={source_height},X={x_offset},Y={y_offset}",
-        placement.image_id, placement_id
-    );
-    if let Some(columns) = columns {
-        command.push_str(&format!(",c={columns}"));
-    }
-    if let Some(rows) = rows {
-        command.push_str(&format!(",r={rows}"));
-    }
-    command.push_str(&format!(",z={},C=1,q=2;\x1b\\", placement.z));
-    Some(command.into_bytes())
-}
-
-fn replay_proportional_boundary(
-    source_pixels: u32,
-    output_pixels: u32,
-    rendered_pixels: u32,
-) -> u32 {
-    if rendered_pixels == 0 {
-        return 0;
-    }
-    u32::try_from(
-        u128::from(source_pixels) * u128::from(output_pixels) / u128::from(rendered_pixels),
-    )
-    .unwrap_or(source_pixels)
-    .min(source_pixels)
-}
-
-fn replay_rounded_ratio(value: u32, numerator: u32, denominator: u32) -> Option<u32> {
-    if denominator == 0 {
-        return None;
-    }
-    u32::try_from(
-        (u128::from(value) * u128::from(numerator) + u128::from(denominator) / 2)
-            / u128::from(denominator),
-    )
-    .ok()
-}
-
-fn replay_fit_inferred_source_dimension(
-    explicit_pixels: u32,
-    fixed_source: u32,
-    inferred_source: u32,
-    maximum_pixels: u32,
-) -> u32 {
-    let mut low = 0;
-    let mut high = inferred_source;
-    while low < high {
-        let candidate = low + (high - low).div_ceil(2);
-        if replay_rounded_ratio(explicit_pixels, candidate, fixed_source)
-            .is_some_and(|pixels| pixels <= maximum_pixels)
-        {
-            low = candidate;
-        } else {
-            high = candidate - 1;
-        }
-    }
-    low
-}
-
-fn vt_replay_row_window(total_rows: u64, screen_rows: u64, cols: u16, max_bytes: usize) -> u64 {
-    let estimated_row_bytes = u64::from(cols.max(1)) * VT_REPLAY_ESTIMATED_BYTES_PER_CELL;
-    let budget_rows = u64::try_from(max_bytes).unwrap_or(u64::MAX) / estimated_row_bytes;
-    budget_rows.max(screen_rows).min(total_rows)
 }
 
 impl Drop for Terminal {

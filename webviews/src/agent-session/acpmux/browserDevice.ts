@@ -1,5 +1,6 @@
 // Browser bootstrap only. Native bridge and development hosts never enter this path.
 // Credentials live for this page, not in URLs, host config, storage or the ACP inspector.
+import { utf8Encoder } from "../../ui/utf8";
 import type { RawRequest } from "./protocol/client";
 import { tokenProtocols } from "./direct/hostConfig";
 
@@ -14,6 +15,7 @@ export type BrowserDeviceIdentity = {
   enrolling?: Promise<string>;
 };
 
+const deviceUtf8 = utf8Encoder;
 let identity: BrowserDeviceIdentity | undefined;
 let generation = 0;
 // The hub's refusal outlives the dropped socket, until the next sign-in or sign-out.
@@ -177,7 +179,7 @@ async function deviceProof(request: RawRequest, credential: string, key: CryptoK
   const { machineId, nonce, binding } = challenge ?? {};
   if (typeof machineId !== "string" || typeof nonce !== "string" || typeof binding !== "string")
     throw browserDeviceError("device.unauthorized");
-  const message = new TextEncoder().encode(`cmux-device-hello/v1\n${machineId}\n${nonce}\n${binding}`);
+  const message = deviceUtf8.encode(`cmux-device-hello/v1\n${machineId}\n${nonce}\n${binding}`);
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, message);
   return { credential, nonce, signature: base64url(signature) };
 }

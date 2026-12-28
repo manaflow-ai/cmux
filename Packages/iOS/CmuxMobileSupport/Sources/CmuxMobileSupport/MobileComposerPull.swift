@@ -59,7 +59,11 @@ public final class MobileComposerPull: NSObject {
     ///   - bar: the composer bar (or its container) a pull starts on.
     ///   - paddingView: the view whose `keyboardLayoutGuide.keyboardDismissPadding` the screen sets.
     public init(bar: UIView, paddingView: UIView) {
-        let driver = PullDriverScrollView(frame: bar.bounds)
+        // Host the invisible driver in `paddingView` (always a plain UIView) rather than `bar`:
+        // callers such as `TerminalViewController` pass a `UIHostingController.view` as `bar`, and
+        // UIKit warns when a subview is inserted directly into a `UIHostingController.view`. Its
+        // pan recognizer still lives on `bar`, so downward pulls on the bar drive interactive dismissal.
+        let driver = PullDriverScrollView(frame: paddingView.bounds)
         self.driver = driver
         self.paddingView = paddingView
         super.init()
@@ -76,7 +80,7 @@ public final class MobileComposerPull: NSObject {
         // Takes no touch of its own: only the pan, which lives on the bar.
         driver.isUserInteractionEnabled = false
         driver.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        bar.insertSubview(driver, at: 0)
+        paddingView.insertSubview(driver, at: 0)
         bar.addGestureRecognizer(driver.panGestureRecognizer)
         driver.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
     }
@@ -119,9 +123,26 @@ public final class MobileComposerPull: NSObject {
     }
 }
 
-private final class PullDriverScrollView: UIScrollView {
+private final class PullDriverScrollView: UIScrollView, UIGestureRecognizerDelegate {
     weak var bar: UIView?
     weak var pull: MobileComposerPull?
+
+    /// A long draft already at its top has nothing left to scroll down to, so a downward swipe on
+    /// it belongs to the interactive keyboard dismissal (`gestureRecognizerShouldBegin` returns
+    /// true there, and false whenever the draft can still scroll down or the drag is upward or
+    /// sideways). Making a descendant text view's pan require this pan to fail prevents the text
+    /// view from winning the gesture to rubber-band at its top edge while still letting it scroll
+    /// immediately whenever `gestureRecognizerShouldBegin` returns false.
+    @objc func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer === panGestureRecognizer, let bar else { return false }
+        guard let text = otherGestureRecognizer.view as? UITextView,
+              otherGestureRecognizer === text.panGestureRecognizer,
+              text.isDescendant(of: bar) else { return false }
+        return true
+    }
 
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard recognizer === panGestureRecognizer else { return super.gestureRecognizerShouldBegin(recognizer) }

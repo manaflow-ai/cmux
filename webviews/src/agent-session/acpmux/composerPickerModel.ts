@@ -66,6 +66,7 @@ export function rememberCombo(recents: Combo[], combo: Combo): Combo[] {
   try {
     const raw = JSON.stringify(next);
     if (localStorage.getItem(RECENTS_KEY) !== raw) localStorage.setItem(RECENTS_KEY, raw);
+    cachedRecents = { raw, list: next };
   } catch {
     // Private windows and blocked storage keep the list for this page only.
   }

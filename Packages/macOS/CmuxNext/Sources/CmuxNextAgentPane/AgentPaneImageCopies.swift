@@ -63,7 +63,7 @@ nonisolated enum AgentPaneImageCopies {
 
     /// The first 8 hex digits of `data`'s SHA-256.
     static func shortHash(_ data: Data) -> String {
-        SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: data).prefix(4))
     }
 
     /// Writes `src`'s copy into `folder` (once per image) and returns its file. An SVG is written
@@ -215,7 +215,7 @@ extension AgentPaneImageCopies {
     /// reads plain XML only. The folder is named by 16 bytes of the path's hash, so no two paths share it.
     nonisolated static func handedOut(_ file: URL, in folder: URL) -> URL {
         guard !file.hasDirectoryPath, file.pathExtension.lowercased() == "svg" else { return file }
-        let hash = SHA256.hash(data: Data(file.path.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let hash = HexEncoding.lowercase(SHA256.hash(data: Data(file.path.utf8)).prefix(16))
         return folder.appendingPathComponent(hash, isDirectory: true).appendingPathComponent(file.lastPathComponent, isDirectory: false)
     }
 

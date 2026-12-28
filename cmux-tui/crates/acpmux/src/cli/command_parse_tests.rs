@@ -95,3 +95,87 @@ mod fanout_ok_tests {
         assert!(crate::server::script_fanout::fanout_ok(&on));
     }
 }
+
+mod account_switch_cli_parse_tests {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn accounts_parses_family_usage_cached_session_and_json() {
+        let cli = Cli::try_parse_from([
+            "acpmux",
+            "accounts",
+            "--family",
+            "antigravity",
+            "--usage",
+            "--cached",
+            "--session",
+            "leo-home/s-1",
+            "--json",
+        ])
+        .unwrap();
+        assert!(cli.json);
+        match cli.command {
+            Some(Command::Accounts(args)) => {
+                assert_eq!(args.family.as_deref(), Some("antigravity"));
+                assert!(args.usage);
+                assert!(args.cached);
+                assert_eq!(args.session.as_deref(), Some("leo-home/s-1"));
+            }
+            _ => panic!("unexpected command"),
+        }
+        assert!(Cli::try_parse_from(["acpmux", "accounts", "--cached"]).is_err());
+    }
+
+    #[test]
+    fn switch_account_parses_single_batch_replace_tab_and_wake_flags() {
+        let cli = Cli::try_parse_from([
+            "acpmux",
+            "switch-account",
+            "s-1",
+            "s-2",
+            "--to",
+            "work@cmux.dev",
+            "--replace-tab",
+            "--wake",
+            "--wake-prompt",
+            "Keep going",
+            "--from",
+            "personal@cmux.dev",
+            "--pane",
+            "pane_9",
+            "--only-quota-blocked",
+            "--after-turn",
+            "--json",
+        ])
+        .unwrap();
+        assert!(cli.json);
+        match cli.command {
+            Some(Command::SwitchAccount(args)) => {
+                assert_eq!(args.sessions, vec!["s-1", "s-2"]);
+                assert_eq!(args.to, "work@cmux.dev");
+                assert!(args.replace_tab);
+                assert!(args.wake);
+                assert_eq!(args.wake_prompt.as_deref(), Some("Keep going"));
+                assert_eq!(args.from.as_deref(), Some("personal@cmux.dev"));
+                assert_eq!(args.pane.as_deref(), Some("pane_9"));
+                assert!(args.only_quota_blocked);
+                assert!(args.after_turn);
+            }
+            _ => panic!("unexpected command"),
+        }
+        assert!(Cli::try_parse_from(["acpmux", "switch-account", "s-1"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "acpmux",
+                "switch-account",
+                "s-1",
+                "--to",
+                "work@cmux.dev",
+                "--wake-prompt",
+                "hi"
+            ])
+            .is_err()
+        );
+    }
+}

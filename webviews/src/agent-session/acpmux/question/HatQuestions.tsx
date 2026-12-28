@@ -98,11 +98,15 @@ function HatQuestionsView({
   const drawn = questions.length > 0 ? questions : kept;
   // The question shown, by id, so a list that changes around it keeps it.
   const [shownId, setShownId] = useState<string | undefined>(drawn[0]?.id);
-  const order = useRef<readonly string[]>(drawn.map((question) => question.id));
-  const index = keepShown(drawn, shownId, order.current);
+  const [order, setOrder] = useState<readonly string[]>(() => drawn.map((question) => question.id));
+  const index = keepShown(drawn, shownId, order);
   const shown = drawn[index];
   useLayoutEffect(() => {
-    order.current = drawn.map((question) => question.id);
+    setOrder((prev) =>
+      prev.length === drawn.length && drawn.every((question, at) => prev[at] === question.id)
+        ? prev
+        : drawn.map((question) => question.id),
+    );
     if (shown && shown.id !== shownId) setShownId(shown.id);
   }, [drawn, shown, shownId]);
   const [direction, setDirection] = useState<"next" | "previous">("next");

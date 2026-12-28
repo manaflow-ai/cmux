@@ -35,6 +35,13 @@ fn an_older_target_is_unasked_and_a_refusal_keeps_the_daemons_code() {
         )),
         Some("transfer.auth")
     );
+    assert_eq!(
+        refusal_code(&daemon(
+            -32000,
+            "transfer.signed_out: Antigravity is not signed in on leo-home"
+        )),
+        Some("transfer.signed_out")
+    );
     assert_eq!(refusal_code(&daemon(-32000, "transfer.harnessed: no")), None);
     assert_eq!(refusal_code(&anyhow!("ssh failed")), None);
 }

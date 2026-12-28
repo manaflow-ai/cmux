@@ -20,9 +20,12 @@ export function useFindKeyboard(
 ): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const meta = event.metaKey || event.ctrlKey;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) {
+        return;
+      }
+      const primary = event.metaKey !== event.ctrlKey;
       const key = event.key.toLowerCase();
-      if (meta && !event.shiftKey && !event.altKey && key === "f") {
+      if (primary && !event.shiftKey && !event.altKey && key === "f") {
         event.preventDefault();
         dispatch({ type: "request-find" });
         return;
@@ -31,7 +34,7 @@ export function useFindKeyboard(
       if (!bridge.open) {
         return;
       }
-      if (meta && !event.altKey && key === "g") {
+      if (primary && !event.altKey && key === "g") {
         event.preventDefault();
         if (event.shiftKey) {
           bridge.controller.goToPrevious();
@@ -40,11 +43,12 @@ export function useFindKeyboard(
         }
         return;
       }
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
         // Only close when the key belongs to the viewer or the find bar;
         // other overlays (file search, options menu) own their own Escape.
         const target = event.target;
         if (target instanceof Element && target.closest("#viewer, #diff-find-bar") != null) {
+          event.preventDefault();
           bridge.controller.closeFind();
         }
       }

@@ -478,13 +478,12 @@ public final class UpdaterService {
                 return true
             }
             stagedBuild = { [weak controller] in controller?.stagedUpdate?.versionString }
-            availableBuild = { [weak controller] in
-                guard case .updateAvailable(let available)? = controller?.model.state else { return nil }
-                return available.appcastItem.versionString
+            availableBuild = { [weak controller] in if case .updateAvailable(let a)? = controller?.model.state { a.appcastItem.versionString } else { nil } }
+            tipCheck.availableIsDelta = { [weak controller] in
+                if case .updateAvailable(let available)? = controller?.model.state { available.appcastItem.isDeltaUpdate } else { nil }
             }
             dismissAvailable = { [weak controller] in
-                guard case .updateAvailable(let available)? = controller?.model.state, !available.reply.isConsumed else { return }
-                available.reply(.dismiss)
+                if case .updateAvailable(let available)? = controller?.model.state, !available.reply.isConsumed { available.reply(.dismiss) }
             }
         }
         restorePinnedTestFeed()

@@ -4,6 +4,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { localImagePreview } from "../composer/imagePool";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { dataUrlSha256 } from "./sha256";
 import { withAttachmentRetries } from "../../../pages/shared/attachmentRetry";
 
@@ -16,8 +17,35 @@ export type ImageEntry = { src: string; size?: ImageSize; decoded?: boolean; thu
 /// Sent images by acpmux id, most recently drawn last, within a count and a total data URL length.
 const MAX_ENTRIES = 128;
 const MAX_CHARS = 48_000_000;
+/// Hidden-tab budget for sent image data URLs (matches `replyImageModel.ts`); measured `sizes` stay
+/// warm so returning to the tab never shifts layout while shedding up to ~46 MB of base64 strings.
+export const HIDDEN_SENT_IMAGE_MAX_ENTRIES = 8;
+export const HIDDEN_SENT_IMAGE_MAX_CHARS = 2_000_000;
 const entries = new Map<string, ImageEntry>();
 let entryChars = 0;
+
+/// Evicts oldest cached sent-image data URLs past the hidden budget while preserving `sizes` and `drawn`.
+export function trimSentImageCacheForHidden(
+  maxEntries = HIDDEN_SENT_IMAGE_MAX_ENTRIES,
+  maxChars = HIDDEN_SENT_IMAGE_MAX_CHARS,
+): number {
+  let evicted = 0;
+  while (entries.size > 0 && (entries.size > maxEntries || entryChars > maxChars)) {
+    const oldest = entries.entries().next().value;
+    if (oldest === undefined) break;
+    entries.delete(oldest[0]);
+    entryChars = Math.max(0, entryChars - oldest[1].src.length);
+    evicted += 1;
+  }
+  return evicted;
+}
+
+/// Current sent-image data URL cache occupancy (tests & benchmarks).
+export function sentImageCacheStats(): { entries: number; chars: number } {
+  return { entries: entries.size, chars: entryChars };
+}
+
+registerHiddenCacheTrimmer(() => trimSentImageCacheForHidden());
 /// Reads in flight, so two bubbles showing one image ask acpmux once.
 const reading = new Map<string, Promise<ImageEntry | undefined>>();
 // A sent file's existing worker job supplies its thumbnail even if the bubble mounts mid-decode.

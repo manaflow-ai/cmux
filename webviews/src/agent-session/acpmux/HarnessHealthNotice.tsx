@@ -109,7 +109,9 @@ function HarnessHealthNoticeView({
   const offerKey = offering ? key : undefined;
   const actions = useRef<{ start(reply?: Promise<unknown>): void; skip(): void }>({ start: () => {}, skip: () => {} });
   const offerOut = useRef(onOffer);
-  offerOut.current = onOffer;
+  useLayoutEffect(() => {
+    offerOut.current = onOffer;
+  }, [onOffer]);
   const offerId = health?.id;
   const offerVersion = health?.version ?? "";
   const offerLatest = health?.latest ?? "";
@@ -136,58 +138,64 @@ function HarnessHealthNoticeView({
     onSignInVisible?.(signInVisible);
   }, [onSignInVisible, signInVisible]);
   useLayoutEffect(() => () => onSignInVisible?.(false), [onSignInVisible]);
-  if (!health || health.id !== harness) return null;
-  if (!(kind || state) || !key || key === dismissed) return null;
-  const run = (text: string) => open({ kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
-  const id = health.id;
+  const activeId = health && health.id === harness ? health.id : undefined;
+  const activeKey = activeId && (kind || state) && key && key !== dismissed ? key : undefined;
   // The updater's own words are Details; none is no Details, never a stand-in sentence there.
-  const failed = (error: string) => setProgress({ key, phase: "failed", error });
+  const failed = (targetKey: string, error: string) => setProgress({ key: targetKey, phase: "failed", error });
   // `reply`: an update the model menus' Update all already asked of the host, for this agent.
-  const startUpdate = (reply?: Promise<unknown>) => {
-    setProgress({ key, phase: "updating" });
-    (reply ?? native("harness.update", { id })).then(
+  const startUpdateFor = (targetId: string, targetKey: string, reply?: Promise<unknown>) => {
+    setProgress({ key: targetKey, phase: "updating" });
+    (reply ?? native("harness.update", { id: targetId })).then(
       (value) => {
         const reply = record(value);
         const version = updatedVersion(reply, offerVersion);
         if (version)
           setProgress({
-            key,
+            key: targetKey,
             phase: "updated",
             version,
           });
-        else failed(typeof reply.error === "string" ? reply.error.trim() : "");
+        else failed(targetKey, typeof reply.error === "string" ? reply.error.trim() : "");
       },
-      (error: unknown) => failed(message(error)),
+      (error: unknown) => failed(targetKey, message(error)),
     );
   };
+  useLayoutEffect(() => {
+    if (!activeId || !activeKey) return;
+    actions.current = {
+      start: (reply?: Promise<unknown>) => startUpdateFor(activeId, activeKey, reply),
+      skip: () => {
+        skip(activeId, offerLatest);
+        setDismissed(activeKey);
+      },
+    };
+  });
+  if (!health || health.id !== harness || !activeKey) return null;
+  const id = health.id;
+  const run = (text: string) => open({ kind: "terminal", text, ...(cwd ? { cwd } : {}), run: true });
+  const startUpdate = (reply?: Promise<unknown>) => startUpdateFor(id, activeKey, reply);
   const restart = (version: string) => {
-    setProgress({ key, phase: "updated", version, restarting: true });
+    setProgress({ key: activeKey, phase: "updated", version, restarting: true });
     native("harness.restart", {}).then(
       (value) => {
         const reply = record(value);
         const later = typeof reply.after_turn === "number" ? reply.after_turn : 0;
         if (typeof reply.failed === "number" && reply.failed > 0) {
           const error = typeof reply.error === "string" ? reply.error.trim() : "";
-          setProgress({ key, phase: "updated", version, error, restartFailed: true });
+          setProgress({ key: activeKey, phase: "updated", version, error, restartFailed: true });
           return;
         }
         if (later > 0) {
-          setProgress({ key, phase: "waiting", version });
+          setProgress({ key: activeKey, phase: "waiting", version });
           return;
         }
-        setDismissed(key);
+        setDismissed(activeKey);
         setProgress(undefined);
         onUpdated?.();
       },
-      (error: unknown) => setProgress({ key, phase: "updated", version, error: message(error), restartFailed: true }),
+      (error: unknown) =>
+        setProgress({ key: activeKey, phase: "updated", version, error: message(error), restartFailed: true }),
     );
-  };
-  actions.current = {
-    start: startUpdate,
-    skip: () => {
-      skip(id, offerLatest);
-      setDismissed(key);
-    },
   };
   if (offering || !turn.shown) return null;
   const updating = state?.phase === "updating";

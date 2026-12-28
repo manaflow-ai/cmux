@@ -99,7 +99,18 @@ function subscribe(listener: () => void) {
 /// the composer's Escape (stop the turn) waits for the next press.
 let escapeOn = false;
 function onEscape(event: KeyboardEvent) {
-  if (event.key !== "Escape" || event.isComposing || speaking === undefined) return;
+  if (
+    event.key !== "Escape" ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    speaking === undefined
+  )
+    return;
   event.preventDefault();
   event.stopImmediatePropagation();
   stopReadingAloud();

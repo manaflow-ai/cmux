@@ -27,9 +27,7 @@ public struct SSHLinkState: Equatable, Sendable {
 
     /// Decodes one answer line (`{"ok":true,"result":{"state":…,"reason":…}}`); nil for anything else.
     public static func decode(_ line: Data) -> SSHLinkState? {
-        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["ok"] as? Bool == true,
-              let result = object["result"] as? [String: Any], let state = result["state"] as? String else { return nil }
-        return SSHLinkState(state: state, reason: result["reason"] as? String)
+        SSHLinkWireScanner.shared.decodeLinkState(line)
     }
 }
 
@@ -141,8 +139,11 @@ public struct SSHLinkAdmin: Sendable {
             let count = chunk.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { break }
+            if let rel = chunk[..<count].firstIndex(of: 0x0A) {
+                answer.append(contentsOf: chunk[..<rel])
+                return answer
+            }
             answer.append(contentsOf: chunk[..<count])
-            if let newline = answer.firstIndex(of: 0x0A) { return Data(answer[..<newline]) }
         }
         return answer.isEmpty ? nil : answer
     }

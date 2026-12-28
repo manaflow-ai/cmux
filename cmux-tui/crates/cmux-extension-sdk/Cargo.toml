@@ -1,5 +1,6 @@
 [package]
 name = "cmux-extension-sdk"
+autotests = false
 version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -22,3 +23,7 @@ cmux-customize.workspace = true
 [build-dependencies]
 cmux-customize.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

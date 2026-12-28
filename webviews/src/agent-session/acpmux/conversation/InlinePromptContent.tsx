@@ -1,4 +1,4 @@
-import { Fragment, memo, useContext, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type { PromptContentPart, PromptImage } from "../model";
 import { FileAttachment } from "../FileAttachment";
 import { attachmentPath } from "../fileAttachmentModel";
@@ -51,38 +51,6 @@ export const InlinePromptContent = memo(function InlinePromptContent({
     (part) => part.kind === "pasted" || (part.kind === "text" && part.text.trim() !== ""),
   );
   const firstTyped = body[firstWords]?.kind === "text" ? firstWords : -1;
-  return (
-    <PromptText
-      rowId={rowId}
-      messageAt={messageAt}
-      // What the fold measures: the words the bubble draws, from the same join.
-      text={bodyText(body)}
-      // What Find searches (chatFind.ts `drawnPromptText`, the same text): those words and each text
-      // file's body behind its chip, so a match there opens the fold even past a huge prompt's head.
-      findText={findBodyText(body)}
-      show={show}
-      huge={hasHugeTypedPart(body)}
-    >
-      {(open, head, collapsed) => (
-        <span className="cv-user__inline-content" data-inline-content="true">
-          {/* A huge prompt collapsed draws only its head (PromptText.tsx): the clamp hides the rest. */}
-          {(head ? headParts(body, HUGE_PROMPT_HEAD_CHARS, typedText) : body).map((part, index, shown) => {
-            // The body is one text between attachments; a paste apart from it is a block of its own
-            // lines, and an attachment drawn between two runs stands in their join. Two text parts
-            // side by side (a huge body's head) read as the recorded text does, a newline between.
-            const separator = index > 0 && part.kind === "text" && shown[index - 1]!.kind === "text" ? "\n" : null;
-            return (
-              <Fragment key={index}>
-                {separator}
-                {renderPart(part, index, collapsed, open)}
-              </Fragment>
-            );
-          })}
-        </span>
-      )}
-    </PromptText>
-  );
-
   function renderPart(part: PromptContentPart, index: number, collapsed: boolean, open: () => void): ReactNode {
     if (part.kind === "text")
       return (
@@ -126,6 +94,38 @@ export const InlinePromptContent = memo(function InlinePromptContent({
       );
     return renderFile?.(part) ?? <PromptFile key={`${part.kind}-${part.id ?? part.name}-${index}`} part={part} />;
   }
+
+  return (
+    <PromptText
+      rowId={rowId}
+      messageAt={messageAt}
+      // What the fold measures: the words the bubble draws, from the same join.
+      text={bodyText(body)}
+      // What Find searches (chatFind.ts `drawnPromptText`, the same text): those words and each text
+      // file's body behind its chip, so a match there opens the fold even past a huge prompt's head.
+      findText={findBodyText(body)}
+      show={show}
+      huge={hasHugeTypedPart(body)}
+    >
+      {(open, head, collapsed) => (
+        <span className="cv-user__inline-content" data-inline-content="true">
+          {/* A huge prompt collapsed draws only its head (PromptText.tsx): the clamp hides the rest. */}
+          {(head ? headParts(body, HUGE_PROMPT_HEAD_CHARS, typedText) : body).map((part, index, shown) => {
+            // The body is one text between attachments; a paste apart from it is a block of its own
+            // lines, and an attachment drawn between two runs stands in their join. Two text parts
+            // side by side (a huge body's head) read as the recorded text does, a newline between.
+            const separator = index > 0 && part.kind === "text" && shown[index - 1]!.kind === "text" ? "\n" : null;
+            return (
+              <Fragment key={index}>
+                {separator}
+                {renderPart(part, index, collapsed, open)}
+              </Fragment>
+            );
+          })}
+        </span>
+      )}
+    </PromptText>
+  );
 });
 
 /** A sent file, document or recording in a prompt's order (the bubble's text, or the strip view's
@@ -178,12 +178,16 @@ function PromptTextFile({
   const reveal = useContext(FindReveal);
   const needle = reveal && reveal.rowId === rowId ? reveal.needle : "";
   const hit = Boolean(needle && foldFind(text).includes(needle));
+  const openStateRef = useRef({ open, collapsed, onOpen, setOpen });
   useLayoutEffect(() => {
-    if (!hit || (open && !collapsed)) return;
-    if (collapsed) onOpen();
-    setOpen(true);
+    openStateRef.current = { open, collapsed, onOpen, setOpen };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!hit || (state.open && !state.collapsed)) return;
+    if (state.collapsed) state.onOpen();
+    state.setOpen(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
   return (
     <>

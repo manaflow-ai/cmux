@@ -1,7 +1,9 @@
 // Mission control's grid (model.ts): a scroller of session tiles that mounts only the rows near the
 // viewport, between a sized stage that keeps the scroll bar true. Each tile reads its own entry, never
 // the list, so a change to one session re-renders one tile.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
@@ -113,21 +115,66 @@ export function MissionControl({
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node) return;
+    const doc = node.ownerDocument;
     let frame = 0;
+    let pending = false;
+    const readViewport = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return null;
+      }
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      if (width <= 0 || height <= 0) return null;
+      return { width, height, top: node.scrollTop };
+    };
+    const applyViewport = (next: { width: number; height: number; top: number }) => {
+      setViewport((last) =>
+        next.width === last.width && next.height === last.height && next.top === last.top ? last : next,
+      );
+    };
     const measure = () => {
       frame = 0;
-      setViewport((last) => {
-        const next = { width: node.clientWidth, height: node.clientHeight, top: node.scrollTop };
-        return next.width === last.width && next.height === last.height && next.top === last.top ? last : next;
-      });
+      const next = readViewport();
+      if (next) applyViewport(next);
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (!frame) frame = requestAnimationFrame(measure);
     };
+    // Phase 1 reads viewport dimensions cleanly; Phase 2 commits via flushSync before paint so
+    // the tile grid never paints 1 frame at stale columns/widths on pane split, close, or resize.
+    const onResize = (): (() => void) | undefined => {
+      const next = readViewport();
+      if (!next) return;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      return () => {
+        flushSync(() => applyViewport(next));
+      };
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        measure();
+      }
+    }, doc);
     measure();
     node.addEventListener("scroll", schedule, { passive: true });
-    const stopResize = observeElementResize(node, schedule);
+    const stopResize = observeElementResize(node, onResize);
     return () => {
+      stopVisibility();
       node.removeEventListener("scroll", schedule);
       stopResize();
       if (frame) cancelAnimationFrame(frame);

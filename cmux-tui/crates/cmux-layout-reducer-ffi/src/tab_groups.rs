@@ -4,6 +4,7 @@
 //! (`apply`).
 
 use crate::ERR_INVALID;
+use crate::json_out::{OutputSlice, write_json, write_obj};
 use cmux_window_rules::tabs::groups::{self, Group, Intent, Strip, Tab};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashSet};
@@ -48,19 +49,22 @@ fn parse<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
     serde_json::from_slice(request).map_err(|_| ERR_INVALID)
 }
 
-pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
-    let reply = match operation {
+pub(crate) fn respond_into(
+    operation: &[u8],
+    request: &[u8],
+    out: &mut OutputSlice<'_>,
+) -> Result<(), i32> {
+    match operation {
         b"tab_groups_normalized" => {
             let request: Normalized = parse(request)?;
-            serde_json::to_value(groups::normalized(&request.tabs, &request.groups))
+            write_json(out, &groups::normalized(&request.tabs, &request.groups))
         }
         b"tab_groups_layout" => {
             let request: Layout = parse(request)?;
-            serde_json::to_value(groups::layout_items(
-                &request.tabs,
-                &request.groups,
-                request.selected.as_deref(),
-            ))
+            write_json(
+                out,
+                &groups::layout_items(&request.tabs, &request.groups, request.selected.as_deref()),
+            )
         }
         b"tab_groups_selection_after_collapsing" | b"tab_groups_selection_before_collapsing" => {
             let request: Collapsing = parse(request)?;
@@ -75,14 +79,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 &request.collapsed,
                 request.selected.as_deref(),
             );
-            Ok(serde_json::json!({ "selected": selected }))
+            write_obj!(out, { "selected" => selected })
         }
         b"tab_groups_apply" => {
             let request: Apply = parse(request)?;
-            serde_json::to_value(request.strip.apply(&request.intent))
+            write_json(out, &request.strip.apply(&request.intent))
         }
-        _ => return Err(ERR_INVALID),
+        _ => Err(ERR_INVALID),
     }
-    .map_err(|_| ERR_INVALID)?;
-    serde_json::to_vec(&reply).map_err(|_| ERR_INVALID)
 }

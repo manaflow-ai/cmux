@@ -16,6 +16,7 @@ mod clipboard_ffi;
 mod h264;
 mod input;
 mod input_ffi;
+mod json_scan;
 mod line_reader_ffi;
 mod mp4;
 mod rb_client_ffi;
