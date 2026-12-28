@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52407649943",
+  "recorded_at": "2026-12-28T23:46:27Z",
+  "reason": "cmux-tui bd80bf4ac921 changes the image's cmux-tui (pinned b73fdc5fe11c)",
+  "dry_run": false,
+  "cmux_tui": "bd80bf4ac921e80573613154cb7b297ed3e870b6",
+  "fixes": [
+    {
+      "sha": "bd80bf4ac921e80573613154cb7b297ed3e870b6",
+      "mergedAt": "2026-12-28T23:11:55Z",
+      "subject": "perf(cmux-browser-sync): stack LUT RecoveryKey display/parse, in-place AEAD open/seal, O(N+M) sorted outgoing/merge, zero-clone sync_once & direct HttpTransport serde (Wave 75) (#90735)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T23:46:27Z",
+    "snapshot_id": "sh-2903b8ebf1a14cf69cfd5bcc34d68c19",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52407649943): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8ad48e7cff292be66f5f0d4325228aca1a62216e",
+    "image": "cloud-native-auto-bd80bf4a-52407649943-1",
+    "revision": "ci-52407649943-1",
+    "at": "2026-12-28T23:46:27Z"
+  },
+  "rolled_back": false
+}
