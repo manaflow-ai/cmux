@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesign
+import CmuxNextPageContract
 import CmuxNextPages
 import WebKit
 
@@ -35,13 +36,13 @@ extension AgentPaneView {
                                                                                 permission: snapshot.target.permissionID),
                   context == boundContext,
                   context.isQuestion, let witness = self.model.transport.gestures.questionReturnWitness,
-                  let reply = try? JSONSerialization.jsonObject(with: Data(snapshot.replyJSON.utf8)) as? [String: Any],
-                  let option = reply["optionId"] as? String,
-                  let answers = reply["answers"] as? [String: Any] else {
+                  case .object(let reply)? = try? JSONValue.parse(Data(snapshot.replyJSON.utf8)),
+                  let option = reply["optionId"]?.stringValue,
+                  let answers = reply["answers"]?.foundationObject as? [String: Any] else {
                 self.model.transport.rejectQuestionKeyReply(connection: connection, requestID: requestID, target: snapshot.target)
                 return
             }
-            let annotations = reply["annotations"] as? [String: Any]
+            let annotations = reply["annotations"]?.foundationObject as? [String: Any]
             var params: [String: Any] = ["sessionId": snapshot.target.sessionID, "permissionId": snapshot.target.permissionID,
                                           "optionId": option, "answers": answers]
             if let annotations { params["annotations"] = annotations }

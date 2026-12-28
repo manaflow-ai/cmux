@@ -1,3 +1,4 @@
+import CmuxNextPageContract
 import Foundation
 
 extension AgentPaneModel {
@@ -18,7 +19,7 @@ extension AgentPaneModel {
     /// The page's reply for a failed git read: the failure's code, origin,
     /// details and retryable under the localized text.
     static func gitFailure(_ failure: AgentPaneGitFailure, message: String = gitFailedMessage) -> [String: Any] {
-        let details = failure.details.flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) }
+        let details = failure.details.flatMap { (try? JSONValue.parse($0))?.foundationObject }
         return AgentPaneReply.failure(
             code: failure.code, message: message, details: details,
             retryable: failure.retryable, origin: failure.origin.rawValue)

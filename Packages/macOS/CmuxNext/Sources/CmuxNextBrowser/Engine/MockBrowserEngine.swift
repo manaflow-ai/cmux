@@ -268,13 +268,9 @@ public final class MockBrowserTab: BrowserTab {
     public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
         commands.append(.find(text, direction))
         guard !text.isEmpty else { return .none }
-        let options: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
-        var count = 0
-        var range = pageText.startIndex..<pageText.endIndex
-        while let found = pageText.range(of: text, options: options, range: range) {
-            count += 1
-            range = found.upperBound..<pageText.endIndex
-        }
+        let haystack = caseSensitive ? pageText : pageText.lowercased()
+        let needle = caseSensitive ? text : text.lowercased()
+        let count = haystack.ranges(of: needle).count
         return BrowserFindResult(matchFound: count > 0, matchCount: count)
     }
 
