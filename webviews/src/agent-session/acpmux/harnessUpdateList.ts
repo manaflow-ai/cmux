@@ -125,7 +125,8 @@ export function useHarnessUpdateList({
     if (stored) {
       setMemorySkipped((now) => {
         if (!(id in now)) return now;
-        const { [id]: _, ...rest } = now;
+        const rest = { ...now };
+        delete rest[id];
         return rest;
       });
     } else {
