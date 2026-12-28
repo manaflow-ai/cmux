@@ -749,15 +749,9 @@ impl<R: Reducer> StreamMirror<R> {
         if !self.held.iter().any(|h| seq >= h.sequence) {
             return;
         }
-        let mut ready = Vec::new();
-        let mut idx = 0;
-        while idx < self.held.len() {
-            if self.held.get(idx).is_some_and(|h| seq >= h.sequence) {
-                ready.push(self.held.remove(idx));
-            } else {
-                idx += 1;
-            }
-        }
+        let (ready, wait): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.held).into_iter().partition(|h| seq >= h.sequence);
+        self.held = wait;
         for h in ready {
             self.settle(&h.idempotency_key, h.ok);
         }

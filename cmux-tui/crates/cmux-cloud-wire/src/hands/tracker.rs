@@ -8,7 +8,7 @@
 //! - A request a read no longer lists, and that arrived before the read
 //!   began, ended while the socket was away: it settles with no outcome.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{HandApproval, HandOutcome, HandSummary};
 
@@ -31,8 +31,8 @@ pub struct Tracker {
     pending: BTreeMap<String, (HandApproval, u64)>,
     /// When each request ended here.
     ended: BTreeMap<String, u64>,
-    /// Earliest timestamp in `ended`, so `settle` prunes expired keys without scanning when fresh.
-    oldest_ended: Option<u64>,
+    /// `(ended_at, key)` index so expiry visits only expired entries (`O(k log N)`).
+    ended_by_time: BTreeSet<(u64, String)>,
 }
 
 impl Tracker {
@@ -77,18 +77,34 @@ impl Tracker {
     }
 
     fn prune_ended(&mut self, now: u64) {
-        if !self.oldest_ended.is_some_and(|oldest| now.saturating_sub(oldest) >= ENDED_KEEP_MS) {
-            return;
+        while let Some((at, _)) = self.ended_by_time.first() {
+            if now.saturating_sub(*at) < ENDED_KEEP_MS {
+                break;
+            }
+            if let Some((expired_at, expired_key)) = self.ended_by_time.pop_first()
+                && self.ended.get(&expired_key).copied() == Some(expired_at)
+            {
+                self.ended.remove(&expired_key);
+            }
         }
-        self.ended.retain(|_, at| now.saturating_sub(*at) < ENDED_KEEP_MS);
-        self.oldest_ended = self.ended.values().copied().min();
     }
 
     /// A request ended. The key is remembered even when it was not waiting here.
     pub fn settle(&mut self, key: &str, outcome: Option<HandOutcome>, now: u64) -> Option<Change> {
         self.prune_ended(now);
-        self.ended.insert(key.to_owned(), now);
-        self.oldest_ended = Some(self.oldest_ended.map_or(now, |oldest| oldest.min(now)));
+        if let Some(slot) = self.ended.get_mut(key) {
+            let old_at = *slot;
+            if old_at != now {
+                *slot = now;
+                let owned = key.to_owned();
+                self.ended_by_time.remove(&(old_at, owned.clone()));
+                self.ended_by_time.insert((now, owned));
+            }
+        } else {
+            let owned = key.to_owned();
+            self.ended.insert(owned.clone(), now);
+            self.ended_by_time.insert((now, owned));
+        }
         let (approval, _) = self.pending.remove(key)?;
         Some(Change::Settled { approval, outcome })
     }
@@ -113,7 +129,7 @@ impl Tracker {
     /// A list read that began at `began` listed `listed`.
     pub fn refreshed(&mut self, began: u64, listed: Vec<HandApproval>, now: u64) -> Vec<Change> {
         let mut changes = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for approval in listed {
             if self.ended.contains_key(&approval.key) {
                 continue;
