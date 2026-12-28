@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52298969913",
+  "recorded_at": "2026-12-28T13:04:01Z",
+  "reason": "cmux-tui b06ff03fa7be changes the image's cmux-tui (pinned 33720a7e3928)",
+  "dry_run": false,
+  "cmux_tui": "b06ff03fa7bebba1e1d30200613657514a0a9c60",
+  "fixes": [
+    {
+      "sha": "b06ff03fa7bebba1e1d30200613657514a0a9c60",
+      "mergedAt": "2026-12-28T12:07:16Z",
+      "subject": "perf(cmux-agent-pane-policy): zero-alloc PR rollup outcomes, single-pass supersession/checks, and zero-alloc frame/reply hot paths (#90531)"
+    },
+    {
+      "sha": "001022a53529b336e9ec633fee94907386fb5459",
+      "mergedAt": "2026-12-28T12:01:40Z",
+      "subject": "perf(bundle): de-monomorphize tokio::time::timeout via cmux_deadline::timeout (~-500 KiB/arch) (#90577)"
+    },
+    {
+      "sha": "45dc8e882e2d211f57b43d6a9f6f7c7b08dd604e",
+      "mergedAt": "2026-12-28T03:56:00-08:00",
+      "subject": "perf(cmux-mobile-core): O(N) top-K catch-up plan, single-buffer cursor encode/decode, and zero-stat ReadStore eviction (#90578)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T13:04:01Z",
+    "snapshot_id": "sh-f71213b3135346a684ad45782d1889ee",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52298969913): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f87dd651ac381d313f65ef35ea0ed1d813d10f6b",
+    "image": "cloud-native-auto-b06ff03f-52298969913-1",
+    "revision": "ci-52298969913-1",
+    "at": "2026-12-28T13:04:01Z"
+  },
+  "rolled_back": false
+}
