@@ -10,7 +10,14 @@ server_pid=""
 cleanup() { [[ -z "$server_pid" ]] || kill "$server_pid" 2>/dev/null || true; rm -rf "$TMP"; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
-python3 -I "$ROOT/tests/test_ci_toolchain_r2_keys.py"
+python3 -I "$ROOT/tests/test_ci_toolchain_r2_keys.py" >"$TMP/keys.log" 2>&1 &
+pid_keys=$!
+if [[ "$(uname -s)" != Linux ]]; then
+  wait "$pid_keys" || { cat "$TMP/keys.log" >&2; exit 1; }
+  echo "SKIP toolchain-r2 (Linux only)"; exit 0
+fi
+python3 -I "$ROOT/tests/check_toolchain_r2_wiring.py" >"$TMP/wiring.log" 2>&1 &
+pid_wiring=$!
 [[ "$(uname -s)" == Linux ]] || { echo "SKIP toolchain-r2 (Linux only)"; exit 0; }
 case "$(uname -m)" in x86_64) na=x64 ba=x64 triple=x86_64-unknown-linux-gnu ;; aarch64) na=arm64 ba=aarch64 triple=aarch64-unknown-linux-gnu ;; *) echo "SKIP"; exit 0 ;; esac
 ns="Linux-X64"
@@ -53,9 +60,15 @@ unset RUNNER_ENVIRONMENT TOOLCHAIN_R2_ALL
 # no real rustup on this PATH: the restore must bring its own
 export PATH="/usr/bin:/bin"; command -v rustup >/dev/null 2>&1 && fail "this machine has rustup on /usr/bin; the test needs it absent"
 
+
+# Run Node/Bun and Rust restore suites concurrently against the shared threaded HTTP server (Bash 3.2 compatible).
+(
+  set -euo pipefail
+  export HOME="$TMP/home-nb" RUNNER_TOOL_CACHE="$TMP/tool-nb"
+  mkdir -p "$HOME"
 # node: a hit lands in the tool cache with .complete, and setup-node's version check passes.
 out="$(bash "$SCRIPT" restore node 9.9.9)"
-[[ -f "$TMP/tool/node/9.9.9/$na.complete" && "$("$TMP/tool/node/9.9.9/$na/bin/node" --version)" == v9.9.9 ]] || fail "node not restored: $out"
+[[ -f "$RUNNER_TOOL_CACHE/node/9.9.9/$na.complete" && "$("$RUNNER_TOOL_CACHE/node/9.9.9/$na/bin/node" --version)" == v9.9.9 ]] || fail "node not restored: $out"
 grep -q "sha256 matches the pin" <<<"$out" || fail "node restore did not say it verified: $out"
 out="$(bash "$SCRIPT" restore node 9.9.9)"; grep -q "is in the tool cache" <<<"$out" || fail "second node restore refetched: $out"
 
@@ -65,9 +78,9 @@ bash "$SCRIPT" restore bun 8.8.8 >/dev/null
 
 # A copy that does not match its pin is discarded and nothing is installed.
 echo tampered > "$TMP/o/$nname/$nname"; tar -czf "$bucket/toolchain-$nname-${nsum:0:16}.tar.gz" -C "$TMP/o/$nname" .
-rm -rf "$TMP/tool"
+rm -rf "$RUNNER_TOOL_CACHE"
 out="$(bash "$SCRIPT" restore node 9.9.9)" || fail "a bad copy failed the step"
-[[ ! -e "$TMP/tool/node/9.9.9/$na.complete" ]] || fail "a copy that does not match its pin was installed"
+[[ ! -e "$RUNNER_TOOL_CACHE/node/9.9.9/$na.complete" ]] || fail "a copy that does not match its pin was installed"
 grep -q "does not match its pin" <<<"$out" || fail "a bad copy did not say so: $out"
 
 # A version with no pin, a miss, an unreachable bucket and an empty URL leave the installer to run, exit 0.
@@ -77,11 +90,23 @@ TOOLCHAIN_R2_URL="http://127.0.0.1:1" bash "$SCRIPT" restore node 9.9.9 >/dev/nu
 TOOLCHAIN_R2_URL='' bash "$SCRIPT" restore node 9.9.9 | grep -q "no cache URL" || fail "an empty URL did not turn it off"
 
 # A GitHub-hosted runner (neither Freestyle nor self-hosted): nothing happens.
-rm -rf "$TMP/tool"
+rm -rf "$RUNNER_TOOL_CACHE"
 RUNNER_NAME=GitHub-Actions-1 RUNNER_ENVIRONMENT=github-hosted bash "$SCRIPT" restore node 9.9.9 \
   | grep -q "not a Freestyle or self-hosted runner" || fail "a hosted runner was touched"
-[[ ! -e "$TMP/tool" ]] || fail "a hosted runner got a node"
+[[ ! -e "$RUNNER_TOOL_CACHE" ]] || fail "a hosted runner got a node"
 
+# seed refuses without write credentials once the bucket lacks the key; exits at once when it holds it.
+if env -u AWS_ACCESS_KEY_ID RUNNER_ARCH=ARM64 bash "$SCRIPT" seed node 9.9.9 2>/dev/null; then fail "seed ran without credentials"; fi
+bash "$SCRIPT" seed node 9.9.9 2>/dev/null && fail "seed without credentials passed" || true
+AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x CI_CACHE_R2_ENDPOINT=x CI_CACHE_R2_BUCKET=x bash "$SCRIPT" seed node 9.9.9 | grep -q "already holds" || fail "seed did not see the held key"
+
+) >"$TMP/nb.log" 2>&1 &
+pid_nb=$!
+
+(
+  set -euo pipefail
+  export HOME="$TMP/home-rust" RUNNER_TOOL_CACHE="$TMP/tool-rust"
+  mkdir -p "$HOME"
 # rust: the toolchain and its update hash go into RUSTUP_HOME and rustup arrives when none is installed.
 export RUSTUP_HOME="$TMP/rustup"
 out="$(bash "$SCRIPT" restore rust "$TMP/rust-toolchain.toml")"
@@ -151,11 +176,25 @@ out="$(bash "$SCRIPT" restore rust "$TMP/rust-toolchain.toml")"
 grep -q "not replacing it" <<<"$out" || fail "existing partial image was not preserved: $out"
 unset TOOLCHAIN_R2_RUST_TARGETS
 
-# seed refuses without write credentials once the bucket lacks the key; exits at once when it holds it.
-if env -u AWS_ACCESS_KEY_ID RUNNER_ARCH=ARM64 bash "$SCRIPT" seed node 9.9.9 2>/dev/null; then fail "seed ran without credentials"; fi
-bash "$SCRIPT" seed node 9.9.9 2>/dev/null && fail "seed without credentials passed" || true
-AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x CI_CACHE_R2_ENDPOINT=x CI_CACHE_R2_BUCKET=x bash "$SCRIPT" seed node 9.9.9 | grep -q "already holds" || fail "seed did not see the held key"
+) >"$TMP/rust.log" 2>&1 &
+pid_rust=$!
 
-# The real pins file covers every exact Node and Bun version the workflows set up, and the wiring is in place.
-python3 -I "$ROOT/tests/check_toolchain_r2_wiring.py" || fail "toolchain wiring"
+bg_fail=0
+for spec in \
+  "keys:$pid_keys:$TMP/keys.log" \
+  "wiring:$pid_wiring:$TMP/wiring.log" \
+  "node-bun:$pid_nb:$TMP/nb.log" \
+  "rust:$pid_rust:$TMP/rust.log"
+do
+  label="${spec%%:*}"
+  rest="${spec#*:}"
+  pid="${rest%%:*}"
+  log_path="${rest#*:}"
+  if ! wait "$pid"; then
+    bg_fail=1
+    echo "FAIL: toolchain-r2 group $label failed:" >&2
+    [[ -s "$log_path" ]] && cat "$log_path" >&2
+  fi
+done
+[[ "$bg_fail" == 0 ]] || exit 1
 echo "PASS toolchain-r2"

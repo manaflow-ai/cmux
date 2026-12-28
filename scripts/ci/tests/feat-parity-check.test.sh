@@ -7,9 +7,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"  # drops inherited GIT_DIR/GIT_CONFIG redirects; turns off background maintenance
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 SCRIPT="$ROOT/scripts/ci/feat-parity-check.sh"
-TMP=$(mktemp -d); git_fixture_trap_exit 'rm -rf "$TMP"'
+BASE_TMP=$(mktemp -d); git_fixture_trap_exit 'rm -rf "$BASE_TMP"'
 fail() { echo "FAIL: $*"; exit 1; }
+calls() { cat "$TMP/calls" 2>/dev/null || true; }
 python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"; exit 0; }
+init_stub_bin() {
+  TMP="$1"
+  mkdir -p "$TMP"
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
@@ -39,6 +43,12 @@ chmod +x "$TMP/bin/"*
 # Linked after the chmod: chmod follows a symlink, so `chmod +x $TMP/bin/*` reached the runner's own python3 and
 # failed "Operation not permitted" wherever that file is not the runner user's (cmux#75908 put the link first).
 ln -s "$(command -v python3)" "$TMP/bin/python3"
+}
+
+# Run the 4 independent fixture groups concurrently (Bash 3.2 compatible; no wait -n).
+(
+  set -euo pipefail
+  init_stub_bin "$BASE_TMP/g1"
 # A checkout with every input the modes read.
 W="$TMP/work"
 mkdir -p "$W/.github/workflows" "$W/Packages/Shared/Port/Tests" "$W/Packages/Shared/NoTests" "$W/.github/scripts" "$W/crates/ws" "$W/crates/pinned" "$W/crates/off" "$W/cmux-tui" "$W/scripts/cmux-next" "$W/web/scripts"
@@ -276,6 +286,15 @@ for mode in clippy-changed react-doctor; do
   grep -q 'base: cannot fetch' < <(printf '%s\n' "$out") || fail "$mode did not say BASE is missing: $out"
   [[ ! -s "$TMP/calls" ]] || fail "$mode ran tools with no BASE: $(calls)"
 done
+ARGS=(deploy)
+run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
+[[ -z "$(calls)" ]] || fail "tools ran for a refused request: $(calls)"
+) >"$BASE_TMP/g1.log" 2>&1 &
+pid_g1=$!
+
+(
+  set -euo pipefail
+  init_stub_bin "$BASE_TMP/g2"
 # BASE is the base tip; the comparison point is where HEAD meets it, even in a pool worker's depth-1 checkout of HEAD.
 # cmux#53262 (2026-11-24): merge-base found nothing at depth 1, BASE itself stood in, and the panic ratchet charged
 # the branch for a file the base rewrote 20 commits after the branch was cut.
@@ -322,6 +341,12 @@ checkout_tree=$(git -C "$O" rev-parse "${checkout_commit}^{tree}")
 [[ "$(git -C "$O" rev-parse "$checkout_commit^1" "$checkout_commit^2")" == "$tip"$'\n'"$head" ]] || fail "wrong land-gate merge parents: $out"
 [[ "$out" == *"land-gate checkout: commit=$checkout_commit tree=$checkout_tree parents=$tip $head"$'\n'* ]] || fail "incorrect land-gate checkout identity: $out"
 
+) >"$BASE_TMP/g2.log" 2>&1 &
+pid_g2=$!
+
+(
+  set -euo pipefail
+  init_stub_bin "$BASE_TMP/g3"
 # clippy-changed: a red clippy step (a compile or manifest red; lints never fail it) already makes the check red,
 # so the panic ratchet, which would lint HEAD and the base again, does not run; a green clippy step runs it.
 C="$TMP/clippy"
@@ -517,9 +542,6 @@ rm -f "$C/.build/cmux-tui-clippy-target/.cmux-clippy-workspace-seed" "$C/.build/
 out=$( (cd "$C" && env -i PATH="$TMP/membin:$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k   CLIPPY_SEED_SKIP=1 RUSTC_WRAPPER=/opt/kache/kache   CARGO_GROUPS_CGROUP_ROOT="$TMP/cg" CARGO_GROUPS_PROC_CGROUP="$TMP/proc-cgroup" CARGO_GROUPS_MEMINFO="$TMP/meminfo"   /bin/bash "$SCRIPT" compile-rust "$cbase") 2>&1) || fail "compile-rust without workspace-hack failed: $out"
 grep -q '^clippy-changed incremental=0 jobs=2 wrapper=/opt/kache/kache stamps=clippy-seed/clippy-seed/0 seed=0 scope=0 --repo --base --lints-on-changed-lines$' "$TMP/calls"   || fail "compile-rust synthesized seed marker without cmux-workspace-hack: $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
-ARGS=(deploy)
-run CMUX_CI_STEP_KEY=k >/dev/null && fail "accepted an unknown mode"
-[[ -z "$(calls)" ]] || fail "tools ran for a refused request: $(calls)"
 # A shallow cut early in a long list of commits is a cut (2026-12-25: `grep -q` under pipefail read it as none).
 seq -f 'commit-%.0f' 1 20000 >"$TMP/revs"; echo commit-1 >"$TMP/cut"; echo elsewhere >"$TMP/no-cut"
 unobstructed() ( # SHALLOW_FILE N_BASES
@@ -532,6 +554,12 @@ for n in 1 2; do
   ! unobstructed "$TMP/cut" "$n" || fail "a shallow cut above $n merge base(s) was missed"
   unobstructed "$TMP/no-cut" "$n" || fail "a cut outside the range blocked $n merge base(s)"
 done
+) >"$BASE_TMP/g3.log" 2>&1 &
+pid_g3=$!
+
+(
+  set -euo pipefail
+  init_stub_bin "$BASE_TMP/g4"
 # Pre-seed no-op fast-exit: when cmux-tui/Cargo.toml exists and cmux-tui-clippy-changed.py supports --size-out
 # and reports no cmux-tui workspace package changed (with an empty/absent size file), both compile-rust and
 # clippy-changed skip ghostty-next, pinned go, clippy-base-seed restore, and clippy-base-seed verdict.
@@ -593,4 +621,25 @@ grep -q '^noop-seed restore' "$TMP/calls" || fail "compile-rust with changed wor
 grep -q 'full run' < <(printf '%s\n' "$out") || fail "compile-rust with changed workspace package did not run full clippy: $out"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"
 
+) >"$BASE_TMP/g4.log" 2>&1 &
+pid_g4=$!
+
+bg_fail=0
+for spec in \
+  "work:$pid_g1:$BASE_TMP/g1.log" \
+  "origin-land-gates:$pid_g2:$BASE_TMP/g2.log" \
+  "clippy-compile:$pid_g3:$BASE_TMP/g3.log" \
+  "preseed-noop:$pid_g4:$BASE_TMP/g4.log"
+do
+  label="${spec%%:*}"
+  rest="${spec#*:}"
+  pid="${rest%%:*}"
+  log_path="${rest#*:}"
+  if ! wait "$pid"; then
+    bg_fail=1
+    echo "FAIL: feat-parity-check group $label failed:" >&2
+    [[ -s "$log_path" ]] && cat "$log_path" >&2
+  fi
+done
+[[ "$bg_fail" == 0 ]] || exit 1
 printf 'feat-parity-check tests: ok\n'
