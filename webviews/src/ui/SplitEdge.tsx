@@ -17,6 +17,7 @@ import { declareMove } from "../layout/motionContract";
 import { RESIZE_HANDLE_PROPS } from "../scrollers";
 import "./SplitEdge.css";
 import { watchPress } from "./pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** How long a one-off split resize (a pane opening or closing beside another, a double-click reset) is
  *  declared: the frames that lay it out and the judge's read of them, with room for slow frames. Ending
@@ -107,9 +108,12 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
         side: "left" | "right";
         value: number;
         frame: number;
+        pendingApply: boolean;
         moved: boolean;
+        doc: Document;
         /** Ends the drag's resize declaration (`split edge drag`). */
         undeclare: () => void;
+        stopVisibility: () => void;
       }
     | undefined
   >(undefined);
@@ -136,7 +140,8 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
       stopPress.current?.();
       stopPress.current = undefined;
       if (drag.current) {
-        cancelAnimationFrame(drag.current.frame);
+        drag.current.stopVisibility();
+        if (drag.current.frame) cancelAnimationFrame(drag.current.frame);
         drag.current.undeclare();
         drag.current = undefined;
         delete document.documentElement.dataset.splitResizing;
@@ -145,11 +150,32 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the edge's place and key are fixed for its life
   }, [storageKey, property]);
+  const scheduleApply = (state: NonNullable<typeof drag.current>) => {
+    if (isPageHidden(state.doc)) {
+      state.pendingApply = true;
+      return;
+    }
+    if (!state.frame) {
+      state.frame = requestAnimationFrame(() => {
+        state.frame = 0;
+        if (drag.current !== state) return;
+        if (isPageHidden(state.doc)) {
+          state.pendingApply = true;
+          return;
+        }
+        state.pendingApply = false;
+        apply(state.value);
+      });
+    }
+  };
   const end = () => {
     stopPress.current = undefined;
     const state = drag.current;
     if (!state) return;
-    cancelAnimationFrame(state.frame);
+    state.stopVisibility();
+    if (state.frame) cancelAnimationFrame(state.frame);
+    state.frame = 0;
+    state.pendingApply = false;
     state.undeclare();
     // A press that never moved (half of a double-click) changes and saves nothing.
     if (state.moved) {
@@ -181,15 +207,42 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
         const physical = side === "start" ? (rtl ? "right" : "left") : side === "end" ? (rtl ? "left" : "right") : side;
         // Every box beside the edge moves on every frame of the drag: the split's resize, declared
         // while it runs (schemas/layout-motion/contract.json `resize`, #46599).
+        const doc = event.currentTarget.ownerDocument;
         const undeclare = declareMove({ event: "resize", scope: "all", by: "split edge drag" });
-        drag.current = { pane: rect, side: physical, value: 0, frame: 0, moved: false, undeclare };
+        const nextDrag: NonNullable<typeof drag.current> = {
+          pane: rect,
+          side: physical,
+          value: 0,
+          frame: 0,
+          pendingApply: false,
+          moved: false,
+          doc,
+          undeclare,
+          stopVisibility: () => {},
+        };
+        if (typeof doc.addEventListener === "function") {
+          nextDrag.stopVisibility = onPageVisibilityChange((hidden) => {
+            if (drag.current !== nextDrag) return;
+            if (hidden) {
+              if (nextDrag.frame) {
+                cancelAnimationFrame(nextDrag.frame);
+                nextDrag.frame = 0;
+                nextDrag.pendingApply = true;
+              }
+            } else if (nextDrag.pendingApply && nextDrag.moved) {
+              nextDrag.pendingApply = false;
+              scheduleApply(nextDrag);
+            }
+          }, doc);
+        }
+        drag.current = nextDrag;
         pane.dataset.splitResizing = "";
         // The page's too: the resize cursor holds over the other pane and its frames while dragging.
         document.documentElement.dataset.splitResizing = "";
         // Its pointerup, pointercancel or lost capture, and also the window's blur or a move with no
         // button down (released over another window, where the page hears nothing).
         stopPress.current?.();
-        stopPress.current = watchPress(event.currentTarget.ownerDocument, { pointerId: event.pointerId, end });
+        stopPress.current = watchPress(doc, { pointerId: event.pointerId, end });
       }}
       onPointerMove={(event) => {
         const state = drag.current;
@@ -197,11 +250,7 @@ export function SplitEdge({ side, property, storageKey, unit = "px", min, max, o
         state.value = splitEdgeWidth(state.side, event.clientX, state.pane, unit, window.innerWidth, min, max);
         state.moved = true;
         // One write a frame, however many moves the pointer sends.
-        if (!state.frame)
-          state.frame = requestAnimationFrame(() => {
-            state.frame = 0;
-            apply(state.value);
-          });
+        scheduleApply(state);
       }}
       onDoubleClick={() => {
         declareSplitResize("split edge reset");

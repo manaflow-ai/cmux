@@ -202,8 +202,10 @@ export function resetAnswerClaims(): void {
 /// row behind a running turn). Undefined for any other prompt. Read from the claims, so a reload
 /// still reads it. Leo, 2026-11-17, on the queue row that showed "> Claude Code: [physical] Plug
 /// your iPhone...": "after i click the behaviour is very weird".
+const QUOTE_LEAD_RE = /^\s{0,3}>/;
+
 export function claimedReply(prompt: string): string | undefined {
-  if (!/^\s{0,3}>/.test(prompt)) return undefined;
+  if (!QUOTE_LEAD_RE.test(prompt)) return undefined;
   const all = readClaims();
   for (let index = all.length - 1; index >= 0; index -= 1) {
     const { key, text } = all[index]!;
