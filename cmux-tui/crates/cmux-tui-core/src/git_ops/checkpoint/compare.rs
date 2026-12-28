@@ -53,7 +53,9 @@ pub(super) fn diff(
     };
     let (from_object, from_complete) = load(from_id)?;
     let to_object = to_id.map(load).transpose()?;
-    if let Some(value) = diff::continuation(&target.repository, &request.fields, OPERATION)? {
+    if let Some(value) = diff::continuation(&target.repository, &request.fields, OPERATION)
+        .map_err(super::super::git_err)?
+    {
         return Ok(value);
     }
     let hooks = store.hooks();
@@ -71,7 +73,8 @@ pub(super) fn diff(
                 &request.fields,
                 OPERATION,
                 from_complete && *to_complete,
-            )?;
+            )
+            .map_err(super::super::git_err)?;
             (value, *to_complete)
         }
         None => {
@@ -84,7 +87,8 @@ pub(super) fn diff(
                 &request.fields,
                 OPERATION,
                 from_complete && live_complete,
-            )?;
+            )
+            .map_err(super::super::git_err)?;
             (value, live_complete)
         }
     };
@@ -113,12 +117,14 @@ fn files_tree(
     let run = |index: Option<&std::path::Path>, arguments: &[&str], stdin: &[u8]| {
         let arguments = arguments.iter().map(OsStr::new).collect::<Vec<_>>();
         git.run(index, &arguments, stdin, Bound::Deadline(TREE_DEADLINE), 64 * 1024 * 1024)
-            .map_err(|failure| scan::git(OPERATION, &failure))
+            .map_err(|failure| super::super::git_err(scan::git(OPERATION, &failure)))
     };
     run(Some(&index), &["read-tree", worktree.as_str()], &[])?;
     let listed = run(None, &["ls-tree", "-r", "-z", "--full-tree", untracked.as_str()], &[])?;
     if listed.truncated {
-        return Err(failed(OPERATION, "budget_exceeded", "the checkpoint lists too many files"));
+        return Err(
+            failed(OPERATION, "budget_exceeded", "the checkpoint lists too many files").into()
+        );
     }
     if !listed.stdout.is_empty() {
         run(Some(&index), &["update-index", "-z", "--index-info"], &listed.stdout)?;
@@ -126,7 +132,7 @@ fn files_tree(
     let tree = run(Some(&index), &["write-tree"], &[])?;
     let tree = String::from_utf8_lossy(&tree.stdout).trim().to_string();
     if tree.is_empty() {
-        return Err(failed(OPERATION, "git_failed", "git printed no tree"));
+        return Err(super::super::git_err(failed(OPERATION, "git_failed", "git printed no tree")));
     }
     Ok(tree)
 }
@@ -157,6 +163,7 @@ fn live_files(
         &request,
         &stamp,
         OPERATION,
-    )?;
+    )
+    .map_err(super::super::git_err)?;
     Ok((captured.object_id, captured.complete))
 }
