@@ -29,7 +29,8 @@ pub struct Shortcut {
 
 impl Shortcut {
     pub fn new(key: &str, modifiers: u64) -> Self {
-        Self { key: key.to_lowercase(), modifiers: modifiers & RELEVANT }
+        let key = if key.is_ascii() { key.to_ascii_lowercase() } else { key.to_lowercase() };
+        Self { key, modifiers: modifiers & RELEVANT }
     }
 
     /// The key with Command, as `Shortcut(key)` makes it.
@@ -140,10 +141,78 @@ pub fn chrome_reserved() -> &'static BTreeSet<Shortcut> {
     })
 }
 
+/// Zero-allocation exact match against [`chrome_reserved`].
+fn is_chrome_reserved_key(key: &str, modifiers: u64) -> bool {
+    const CS: u64 = COMMAND | SHIFT;
+    const CO: u64 = COMMAND | OPTION;
+    const CSO: u64 = COMMAND | SHIFT | OPTION;
+    const CTRL_S: u64 = CONTROL | SHIFT;
+
+    if key.len() == 1 {
+        let Some(&byte) = key.as_bytes().first() else {
+            return false;
+        };
+        let lower = byte.to_ascii_lowercase();
+        return match modifiers {
+            COMMAND => matches!(
+                lower,
+                b'[' | b']'
+                    | b'r'
+                    | b'.'
+                    | b'l'
+                    | b't'
+                    | b'w'
+                    | b'n'
+                    | b'f'
+                    | b'g'
+                    | b'e'
+                    | b'd'
+                    | b'y'
+                    | b'p'
+                    | b's'
+                    | b'o'
+                    | b'='
+                    | b'+'
+                    | b'-'
+                    | b'0'..=b'9' | b'a' | b'c' | b'v' | b'x' | b'z'
+            ),
+            CS => matches!(
+                lower,
+                b'r' | b't' | b'w' | b'n' | b'g' | b'd' | b'b' | b'j' | b']' | b'[' | b'z' | b'v'
+            ),
+            CO => matches!(lower, b'b' | b'u' | b'i' | b'j' | b'c'),
+            CSO => lower == b'v',
+            CONTROL | CTRL_S => lower == b'\t',
+            _ => false,
+        };
+    }
+
+    match modifiers {
+        COMMAND | CO => key == LEFT_ARROW || key == RIGHT_ARROW,
+        CONTROL => key == PAGE_UP || key == PAGE_DOWN,
+        _ => false,
+    }
+}
+
+fn eq_lowercased(raw: &str, target: &str) -> bool {
+    if raw.is_ascii() {
+        raw.len() == target.len()
+            && raw.bytes().zip(target.bytes()).all(|(a, b)| a.to_ascii_lowercase() == b)
+    } else {
+        raw.to_lowercase() == target
+    }
+}
+
 /// Whether `key` is a chord in [`chrome_reserved`].
 pub fn is_chrome_chord(key: &TypedKey) -> bool {
-    let reserved = chrome_reserved();
-    key.shortcuts().iter().any(|shortcut| reserved.contains(shortcut))
+    if !key.is_key_down {
+        return false;
+    }
+    let mods = key.flags & RELEVANT;
+    if mods == 0 {
+        return false;
+    }
+    key.keys.iter().any(|k| is_chrome_reserved_key(k, mods))
 }
 
 /// The actions whose chords act only in a browser context.
@@ -159,8 +228,13 @@ pub struct BrowserOnlyChords {
 
 /// Whether `key` is the effective chord of a browser-only action.
 pub fn is_browser_only_chord(key: &TypedKey, chords: &BrowserOnlyChords) -> bool {
-    let typed = key.shortcuts();
-    [&chords.back, &chords.forward].into_iter().flatten().any(|chord| typed.contains(chord))
+    if !key.is_key_down {
+        return false;
+    }
+    let mods = key.flags & RELEVANT;
+    [chords.back.as_ref(), chords.forward.as_ref()].into_iter().flatten().any(|chord| {
+        chord.modifiers == mods && key.keys.iter().any(|k| eq_lowercased(k, &chord.key))
+    })
 }
 
 #[cfg(test)]

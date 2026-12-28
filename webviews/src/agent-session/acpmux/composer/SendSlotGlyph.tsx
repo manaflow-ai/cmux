@@ -67,6 +67,28 @@ export function SendSlotGlyph(props: {
   return <SlotGlyphDrawn key={props.glyph} {...props} />;
 }
 
+function recordSlotShown(
+  memory: SlotMemory,
+  scope: string | undefined,
+  glyph: SlotGlyph,
+  state: SlotState | undefined,
+) {
+  noteScope(memory, scope);
+  memory.glyph = glyph;
+  if (state) memory.state = state;
+  else delete memory.state;
+  delete memory.left;
+  delete memory.leftAt;
+}
+
+function recordSlotLeft(memory: SlotMemory, glyph: SlotGlyph) {
+  if (memory.glyph !== glyph) return;
+  delete memory.glyph;
+  memory.left = glyph;
+  delete memory.state;
+  memory.leftAt = now();
+}
+
 function SlotGlyphDrawn({
   glyph,
   memory,
@@ -91,20 +113,12 @@ function SlotGlyphDrawn({
   });
   useLayoutEffect(() => {
     if (!memory) return;
-    noteScope(memory, scope);
-    memory.glyph = glyph;
-    if (state) memory.state = state;
-    else delete memory.state;
-    delete memory.left;
-    delete memory.leftAt;
+    recordSlotShown(memory, scope, glyph, state);
   }, [memory, scope, glyph, state]);
   useLayoutEffect(
     () => () => {
-      if (!memory || memory.glyph !== glyph) return;
-      delete memory.glyph;
-      memory.left = glyph;
-      delete memory.state;
-      memory.leftAt = now();
+      if (!memory) return;
+      recordSlotLeft(memory, glyph);
     },
     [memory, glyph],
   );
@@ -275,7 +289,9 @@ function PathMorph({
 }) {
   const stroke = useRef<SVGPathElement>(null);
   const end = useRef(onEnd);
-  end.current = onEnd;
+  useLayoutEffect(() => {
+    end.current = onEnd;
+  }, [onEnd]);
   useLayoutEffect(() => {
     const node = stroke.current;
     if (!node) return;

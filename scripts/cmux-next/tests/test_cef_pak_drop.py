@@ -355,6 +355,76 @@ def test_webui_path_prefixes_drop_dead_components_while_keeping_shared_and_kept_
     assert "AI composebox component" in found and "New Tab searchbox component" in found
 
 
+def macho_with_named_table(strings, maps, named_rows):
+    """Minimal 64-bit Mach-O with both {ptr, id} WebUI maps and {id, pad, ptr} GRIT name rows."""
+    blob, offsets = b"", {}
+    for s in strings:
+        offsets[s] = len(blob)
+        blob += s.encode() + b"\0"
+    const = bytearray()
+    for run in maps:
+        for path, rid in run:
+            const += struct.pack("<QiI", (1 << 40) | (0x1000 + offsets[path]), rid, 0)
+        const += b"\0" * 40
+    for rid, name in named_rows:
+        const += struct.pack("<IIQ", rid, 0, (1 << 40) | (0x1000 + offsets[name]))
+    header = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 1, 72 + 2 * 80, 0, 0)
+    cmd = struct.pack("<II16sQQQQIIII", 0x19, 72 + 2 * 80, b"__DATA_CONST", 0, 0, 0, 0, 0, 0, 2, 0)
+    s1 = struct.pack("<16s16sQQIIIIIIII", b"__cstring", b"__DATA_CONST", 0x1000, len(blob), 0x1000, 0, 0, 0, 0, 0, 0, 0)
+    s2 = struct.pack("<16s16sQQIIIIIIII", b"__const", b"__DATA_CONST", 0x8000, len(const), 0x8000, 0, 0, 0, 0, 0, 0, 0)
+    out = bytearray(0x8000 + len(const))
+    out[:len(header) + len(cmd) + len(s1) + len(s2)] = header + cmd + s1 + s2
+    out[0x1000:0x1000 + len(blob)] = blob
+    out[0x8000:0x8000 + len(const)] = const
+    return bytes(out)
+
+
+def test_drops_tracing_named_resources_and_chrome_internal_webui_pages():
+    # Verifies header/binary-named chrome://tracing resources (IDR_TRACING_ABOUT_TRACING_{HTML,JS}),
+    # dead Chrome internal WebUI maps (traces_internals, omnibox, bluetooth_internals, web_app_settings),
+    # and cr_components/app_management/ are dropped while preserving kept pages, native images,
+    # and unrelated binary-named entries (chrome_track_event_extension_descriptor).
+    traces = [("traces_internals.html", 60001), ("traces.js", 60002)]
+    omnibox = [("aim_eligibility.html", 60010), ("logs.html", 60011), ("ml/ml.html", 60012), ("omnibox.html", 60013)]
+    app_settings = [("web_app_settings.html", 60020), ("app.js", 60021)]
+    shared_res = [
+        ("cr_components/app_management/app_management.mojom-webui.js", 60030),
+        ("cr_components/color_change_listener/colors.js", 60031),
+    ]
+    kept_discards = [("discards.html", 60040), ("discards.js", 60041)]
+    named_rows = [
+        (60050, "chrome_track_event_extension_descriptor"),
+        (60051, "IDR_TRACING_ABOUT_TRACING_HTML"),
+        (60052, "IDR_TRACING_ABOUT_TRACING_JS"),
+    ]
+    maps = [traces, omnibox, app_settings, shared_res, kept_discards]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    source = pak([
+        (60001, b"<traces>"), (60002, b"traces()"),
+        (60010, b"<aim>"), (60011, b"<logs>"), (60012, b"<ml>"), (60013, b"<omnibox>"),
+        (60020, b"<app-settings>"), (60021, b"app()"),
+        (60030, b"appMgmt()"), (60031, b"colors()"),
+        (60040, b"<discards>"), (60041, b"discards()"),
+        (60050, b"proto-descriptor"),
+        (60051, b"<html>about_tracing</html>"),
+        (60052, b"// about_tracing.js"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER + "#define IDR_TRACING_ABOUT_TRACING_HTML 60051\n")
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (60001, 60002, 60010, 60011, 60012, 60013, 60020, 60021, 60030, 60051, 60052):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (60031, 60040, 60041, 60050):
+            assert kept_id in after, (kept_id, sorted(after))
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:
