@@ -336,5 +336,44 @@ class AppSymbolMapTest(unittest.TestCase):
             self.assertEqual(function_at(table, 0x1240), ("$s11CmuxNextApp15MachineRegistryC13remoteDaemonsvg", 0x40))
 
 
+    def test_cmxsym3_tuned_lzma2_filters_and_apple_libcompression(self):
+        import ctypes
+        import importlib.util
+        import sys
+
+        spec = importlib.util.spec_from_file_location("_write_app_symbol_map", str(STRIP.with_name('write-app-symbol-map.py')))
+        self.assertIsNotNone(spec)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # Adaptive dictionary sizing: 4 KiB floor, power-of-two scaling, 32 MiB cap.
+        self.assertEqual(mod.lzma2_filters(0)[0]["dict_size"], 4096)
+        self.assertEqual(mod.lzma2_filters(200)[0]["dict_size"], 4096)
+        self.assertEqual(mod.lzma2_filters(4097)[0]["dict_size"], 8192)
+        self.assertEqual(mod.lzma2_filters(30 * 1024 * 1024)[0]["dict_size"], 32 * 1024 * 1024)
+        self.assertEqual(mod.lzma2_filters(80 * 1024 * 1024)[0]["dict_size"], 32 * 1024 * 1024)
+        self.assertEqual(
+            (mod.lzma2_filters(1024)[0]["lc"], mod.lzma2_filters(1024)[0]["lp"], mod.lzma2_filters(1024)[0]["pb"]),
+            (4, 0, 0),
+        )
+
+        # Verify Apple libcompression COMPRESSION_LZMA decodes tuned CMXSYM3 streams on macOS.
+        symbols = [(0x1000 + i * 16, f"$s11CmuxNextApp10ControllerC6method{i:04d}yyF") for i in range(500)] + [(0x9000, "")]
+        packed = mod.payload(symbols, 3)
+        expected = lzma.decompress(packed)
+        if sys.platform == "darwin":
+            lib = ctypes.CDLL("/usr/lib/libcompression.dylib")
+            lib.compression_decode_buffer.argtypes = [
+                ctypes.c_void_p, ctypes.c_size_t,
+                ctypes.c_void_p, ctypes.c_size_t,
+                ctypes.c_void_p, ctypes.c_int,
+            ]
+            lib.compression_decode_buffer.restype = ctypes.c_size_t
+            dst = ctypes.create_string_buffer(len(expected) + 1024)
+            written = lib.compression_decode_buffer(dst, len(dst), packed, len(packed), None, 0x306)
+            self.assertEqual(written, len(expected))
+            self.assertEqual(dst.raw[:written], expected)
+
+
 if __name__ == "__main__":
     unittest.main()
