@@ -572,6 +572,45 @@ export function reconcileMatchIndex(
   return initialMatchIndex(matches, fallbackAnchorRowIndex);
 }
 
+function createChatFindCaches() {
+  let matchesCache: FindMatchesCache | undefined;
+  let settledMatch: { needle: string; epoch: number; match: FindMatch } | undefined;
+  return {
+    find(drawn: readonly AcpmuxRow[], query: string, attachmentView: Parameters<typeof findMatchesIncremental>[3]) {
+      const result = findMatchesIncremental(drawn, query, matchesCache, attachmentView);
+      matchesCache = result.cache;
+      return result.matches;
+    },
+    resolveCurrent(
+      open: boolean,
+      matches: readonly FindMatch[],
+      drawn: readonly AcpmuxRow[],
+      anchor: FindViewportAnchor | null,
+      shownRows: readonly AcpmuxRow[] | undefined,
+      stepped: { needle: string; epoch: number; match: FindMatch } | null,
+      settledNeedle: string,
+      epoch: number,
+    ): number {
+      if (!open || matches.length === 0) {
+        settledMatch = undefined;
+        return 0;
+      }
+      const preferred =
+        stepped && stepped.needle === settledNeedle && stepped.epoch === epoch
+          ? stepped.match
+          : settledMatch && settledMatch.needle === settledNeedle && settledMatch.epoch === epoch
+            ? settledMatch.match
+            : undefined;
+      const index = preferred
+        ? reconcileMatchIndex(matches, preferred, resolveAnchorRowIndex(drawn, anchor, shownRows))
+        : initialMatchIndex(matches, resolveAnchorRowIndex(drawn, anchor, shownRows));
+      const chosen = matches[index];
+      settledMatch = chosen ? { needle: settledNeedle, epoch, match: chosen } : undefined;
+      return index;
+    },
+  };
+}
+
 /** The find state of a transcript of `rows`. */
 export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOptions): ChatFind {
   const [open, setOpen] = useState(false);
@@ -580,8 +619,7 @@ export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOpt
   const [anchor, setAnchor] = useState<FindViewportAnchor | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [stepped, setStepped] = useState<{ needle: string; epoch: number; match: FindMatch } | null>(null);
-  const matchesCache = useRef<FindMatchesCache | undefined>(undefined);
-  const settledMatchRef = useRef<{ needle: string; epoch: number; match: FindMatch } | undefined>(undefined);
+  const [findCaches] = useState(createChatFindCaches);
   const openRef = useRef(open);
   const queryRef = useRef(query);
   const readAnchorRef = useRef(options?.readAnchor);
@@ -634,31 +672,13 @@ export function useChatFind(rows: readonly AcpmuxRow[], options?: UseChatFindOpt
     // While Find is open the pane draws every output update (ChatFindScope.tsx); a running
     // command's output from before it opened is in liveToolOutput.ts, not `rows`.
     const drawn = rowsDrawnNow(rows);
-    const result = findMatchesIncremental(drawn, deferredQuery, matchesCache.current, attachmentView);
-    matchesCache.current = result.cache;
-    return { rows: drawn, matches: result.matches };
-  }, [open, rows, deferredQuery, attachmentView]);
+    return { rows: drawn, matches: findCaches.find(drawn, deferredQuery, attachmentView) };
+  }, [open, rows, deferredQuery, attachmentView, findCaches]);
   const matches = searchState.matches;
-  const current = useMemo(() => {
-    if (!open || matches.length === 0) {
-      settledMatchRef.current = undefined;
-      return 0;
-    }
-    const preferred =
-      stepped && stepped.needle === settledNeedle && stepped.epoch === epoch
-        ? stepped.match
-        : settledMatchRef.current &&
-            settledMatchRef.current.needle === settledNeedle &&
-            settledMatchRef.current.epoch === epoch
-          ? settledMatchRef.current.match
-          : undefined;
-    const index = preferred
-      ? reconcileMatchIndex(matches, preferred, resolveAnchorRowIndex(searchState.rows, anchor, shownRows))
-      : initialMatchIndex(matches, resolveAnchorRowIndex(searchState.rows, anchor, shownRows));
-    const chosen = matches[index];
-    settledMatchRef.current = chosen ? { needle: settledNeedle, epoch, match: chosen } : undefined;
-    return index;
-  }, [open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch]);
+  const current = useMemo(
+    () => findCaches.resolveCurrent(open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch),
+    [findCaches, open, matches, searchState.rows, anchor, shownRows, stepped, settledNeedle, epoch],
+  );
   const count = matches.length;
   // Where focus was when the bar opened, so closing it puts the reader back there.
   const opener = useRef<HTMLElement | null>(null);
@@ -801,11 +821,14 @@ export const revealsItem = (reveal: FindRevealTarget, item: AcpmuxActivity): boo
 export function useFindReveal(items: readonly AcpmuxActivity[], open: () => void) {
   const reveal = useContext(FindReveal);
   const hit = Boolean(reveal && items.some((item) => revealsItem(reveal, item)));
+  const openRef = useRef(open);
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
   useLayoutEffect(() => {
     if (!hit) return;
-    open();
+    openRef.current();
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
 }
 

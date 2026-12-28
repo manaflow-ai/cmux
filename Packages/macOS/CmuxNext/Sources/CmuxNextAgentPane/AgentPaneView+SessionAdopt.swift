@@ -104,10 +104,8 @@ extension AgentPaneView {
     /// adopted after its handshake (a prewarmed spare): it keeps its Session Info by that tab from here
     /// (`acpmux-pane-tab`, sessionInfoState.ts). A page with no handshake yet gets it with its handshake.
     func announceTab() {
-        guard model.hasHandshake, let tab = model.tabKey(),
-              let data = try? JSONSerialization.data(withJSONObject: ["tab": tab], options: [.withoutEscapingSlashes]),
-              let json = String(data: data, encoding: .utf8) else { return }
-        evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-pane-tab', {detail: \(json)}))")
+        guard model.hasHandshake, let tab = model.tabKey() else { return }
+        evaluateScript(paneTabAnnouncementScript(tab))
     }
 
     /// Lays the page outside the window now, before the pane shows this view, and back in place in
@@ -134,4 +132,18 @@ extension AgentPaneScrollAnchor {
         if let seq { object["seq"] = .number(Double(seq)) }
         return object
     }
+}
+
+private nonisolated let paneTabAnnouncementPrefix = Array(
+    #"window.dispatchEvent(new CustomEvent('acpmux-pane-tab', {detail: {"tab":"#.utf8
+)
+private nonisolated let paneTabAnnouncementSuffix = Array("}}))".utf8)
+
+private nonisolated func paneTabAnnouncementScript(_ tab: String) -> String {
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(paneTabAnnouncementPrefix.count + tab.utf8.count + paneTabAnnouncementSuffix.count + 2)
+    bytes.append(contentsOf: paneTabAnnouncementPrefix)
+    JSONCoders.appendJSONString(tab, to: &bytes, escapeLineSeparators: true)
+    bytes.append(contentsOf: paneTabAnnouncementSuffix)
+    return String(decoding: bytes, as: UTF8.self)
 }

@@ -99,6 +99,15 @@ pub(in crate::server) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
+    if m == method::MUX_ACCOUNT_READINESS && params.get("peer").is_some() {
+        return crate::server::accounts::peer::forward(hub, conn, m, params, false).await;
+    }
+    if m == method::MUX_ACCOUNT_READINESS
+        && conn.origin == crate::server::Origin::Peer
+        && !crate::server::accounts::peer::peer_allowed(conn, params)
+    {
+        return Err(crate::server::accounts::peer::origin_refused());
+    }
     if METHODS.contains(&m) {
         if !super::allowed(conn.origin, conn.auth, params) {
             return Err(super::refused());

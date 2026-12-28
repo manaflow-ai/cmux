@@ -122,21 +122,57 @@ final class MobileHostApproverSync {
         credentials.disconnected()
     }
 
+    private nonisolated static let initializeFrame = Data(
+        #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-iphone-approvers","version":"1"},"clientCapabilities":{}}}"#.utf8
+    ) + Data([0x0A])
+
+    /// One reply line decoded off the main actor on the socket queue.
+    private nonisolated struct IncomingReply: Sendable {
+        let id: Int
+        let challenge: (nonce: String, connection: String)?
+        let person: Bool
+        let hasError: Bool
+        let errorMessage: String?
+        let count: Int
+        let credentials: MobileHostPhoneCredentials.DecodedReply
+
+        static func decode(_ data: Data) -> IncomingReply? {
+            guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = (message["id"] as? NSNumber)?.intValue else { return nil }
+            let result = message["result"] as? [String: Any]
+            let error = message["error"] as? [String: Any]
+            let meta = (result?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
+            let rawChallenge = meta?["personChallenge"] as? [String: Any]
+            let challenge: (String, String)? = if let nonce = rawChallenge?["nonce"] as? String,
+                                                  let connectionID = rawChallenge?["connection"] as? String {
+                (nonce, connectionID)
+            } else { nil }
+            return IncomingReply(
+                id: id,
+                challenge: challenge,
+                person: result?["person"] as? Bool == true,
+                hasError: error != nil,
+                errorMessage: error?["message"].map { String(describing: $0) },
+                count: (result?["count"] as? NSNumber)?.intValue ?? -1,
+                credentials: MobileHostPhoneCredentials.DecodedReply(id: id, message: message)
+            )
+        }
+    }
+
     private func connect() {
         reconnect = nil
         guard FileManager.default.fileExists(atPath: environment.socketPath) else { return scheduleReconnect() }
         let line = AcpmuxCheckedLine(environment: environment)
         connection = line
         proven = false
-        let batch = MainActorLineBatch<Data> { [weak self] drain in
+        let batch = MainActorLineBatch<IncomingReply> { [weak self] drain in
             guard let self, self.connection === line else { return }
-            for data in drain.values { handle(data, on: line); if connection !== line { return } }
+            for reply in drain.values { handle(reply, on: line); if connection !== line { return } }
             if drain.overflowed || drain.closed { line.cancel(); lost(line) }
         }
-        line.start(send: Self.frame(id: 1, method: "initialize", params: [
-            "protocolVersion": 1, "clientInfo": ["name": "cmux-next-iphone-approvers", "version": "1"],
-            "clientCapabilities": [String: Any](),
-        ]), onLine: { batch.submit($0) }, onClose: { batch.close() })
+        line.start(send: Self.initializeFrame,
+                   onLine: { if let decoded = IncomingReply.decode($0) { batch.submit(decoded) } },
+                   onClose: { batch.close() })
     }
 
     private static func frame(id: Int, method: String, params: [String: Any]) -> Data {
@@ -146,23 +182,19 @@ final class MobileHostApproverSync {
         return data
     }
 
-    private func handle(_ data: Data, on line: AcpmuxCheckedLine) {
-        guard connection === line,
-              let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let id = (message["id"] as? NSNumber)?.intValue else { return }
-        switch id {
+    private func handle(_ reply: IncomingReply, on line: AcpmuxCheckedLine) {
+        guard connection === line else { return }
+        switch reply.id {
         case 1:
-            let meta = ((message["result"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-            let challenge = meta?["personChallenge"] as? [String: Any]
-            guard let nonce = challenge?["nonce"] as? String, let connectionID = challenge?["connection"] as? String,
-                  let proof = line.personProof(nonce: nonce, connection: connectionID) else {
+            guard let challenge = reply.challenge,
+                  let proof = line.personProof(nonce: challenge.nonce, connection: challenge.connection) else {
                 logger.error("no person challenge or no key for this daemon; retrying")
                 line.cancel()
                 return lost(line)
             }
             line.send(Self.frame(id: 2, method: "_acpmux/person_prove", params: ["proof": proof]))
         case 2:
-            guard (message["result"] as? [String: Any])?["person"] as? Bool == true else {
+            guard reply.person else {
                 logger.error("acpmux refused the person proof; retrying")
                 line.cancel()
                 return lost(line)
@@ -173,20 +205,18 @@ final class MobileHostApproverSync {
             run(credentials.connected(ids: &nextID))
             send()
         default:
-            if let requests = credentials.reply(id: id, message, ids: &nextID) {
+            if let requests = credentials.reply(reply.credentials, ids: &nextID) {
                 guard credentials.refused else { return run(requests) }
-                let error = message["error"] as? [String: Any]
-                logger.error("acpmux refused a phone credential request: \(String(describing: error?["message"]), privacy: .public); retrying")
+                logger.error("acpmux refused a phone credential request: \(String(describing: reply.errorMessage), privacy: .public); retrying")
                 // A new connection retries it, after the backoff.
                 run([])
                 line.cancel()
                 return lost(line)
             }
-            if let error = message["error"] as? [String: Any] {
-                logger.error("acpmux refused a person update: \(String(describing: error["message"]), privacy: .public)")
+            if reply.hasError {
+                logger.error("acpmux refused a person update: \(String(describing: reply.errorMessage), privacy: .public)")
             } else {
-                let count = ((message["result"] as? [String: Any])?["count"] as? NSNumber)?.intValue ?? -1
-                logger.info("acpmux took \(count, privacy: .public) approvers or workspace folders")
+                logger.info("acpmux took \(reply.count, privacy: .public) approvers or workspace folders")
             }
         }
     }

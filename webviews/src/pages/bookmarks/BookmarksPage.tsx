@@ -63,6 +63,7 @@ const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 function plain(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
   return !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
@@ -213,7 +214,7 @@ export function BookmarksPage({
   };
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (plain(event) && event.key === "Escape" && snap.text) {
+    if (plain(event) && !event.shiftKey && event.key === "Escape" && snap.text) {
       store.setText("");
       event.preventDefault();
       return;

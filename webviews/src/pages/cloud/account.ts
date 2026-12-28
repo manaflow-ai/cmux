@@ -178,20 +178,22 @@ export class AccountReader {
   }
 
   /** Reads the plan again (usage moved). A failure keeps the plan the page has. */
-  async readPlan(session: number): Promise<void> {
-    if (!this.client || this.host.get().unavailable.includes(CloudOps.planGet)) return;
+  async readPlan(session: number): Promise<boolean> {
+    if (!this.client || this.host.get().unavailable.includes(CloudOps.planGet)) return false;
     try {
       const before = this.host.get().plan;
       const plan = await this.client.call<CloudPlan>(CloudOps.planGet, {});
-      if (session !== this.host.session()) return;
+      if (session !== this.host.session()) return false;
       // A plan refusal the new plan lifts (an upgrade, a cap reset, a machine gone) is no longer true.
       const refusal = this.host.get().refusal;
       const lifted = refusal !== undefined && planLifts(refusal, before, plan);
       this.host.set({ plan, planFailed: false, ...(lifted ? { refusal: undefined } : {}) });
+      return true;
     } catch {
       // The plan shown stays; the next change or page open reads it again. Without one, the
       // storefront reads it again on its own (Storefront.tsx, useAutoRetry).
       if (session === this.host.session() && !this.host.get().plan) this.host.set({ planFailed: true });
+      return false;
     }
   }
 
