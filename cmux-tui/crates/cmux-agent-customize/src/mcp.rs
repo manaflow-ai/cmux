@@ -229,7 +229,11 @@ pub fn apply(
 /// Masks the value after a flag that names a secret (`--api-key X`, `--token=X`) and the value
 /// of a `NAME=value` argument whose name does.
 pub fn mask_args(args: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(args.len());
+    mask_arg_iter(args.iter().map(String::as_str), args.len())
+}
+
+fn mask_arg_iter<'a>(args: impl Iterator<Item = &'a str>, cap: usize) -> Vec<String> {
+    let mut out = Vec::with_capacity(cap);
     let mut mask_next = false;
     for arg in args {
         if mask_next {
@@ -240,86 +244,153 @@ pub fn mask_args(args: &[String]) -> Vec<String> {
         if let Some((key, _)) = arg.split_once('=')
             && secret_name(key)
         {
-            out.push(format!("{key}={MASK}"));
+            let mut s = String::with_capacity(key.len().saturating_add(1 + MASK.len()));
+            s.push_str(key);
+            s.push('=');
+            s.push_str(MASK);
+            out.push(s);
             continue;
         }
         if arg.starts_with('-') && secret_name(arg) {
             mask_next = true;
         }
-        out.push(arg.clone());
+        out.push(arg.to_owned());
     }
     out
 }
 
+#[inline]
+fn starts_with_ignore_ascii_case(hay: &[u8], needle: &[u8]) -> bool {
+    hay.get(..needle.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle))
+}
+
 fn secret_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    [
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "api-key",
-        "api_key",
-        "apikey",
-        "auth",
-        "bearer",
-        "credential",
-        "private-key",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
+    let bytes = name.as_bytes();
+    if bytes.len() < 4 {
+        return false;
+    }
+    for (i, &b) in bytes.iter().enumerate() {
+        let tail = bytes.get(i..).unwrap_or_default();
+        let matched = match b.to_ascii_lowercase() {
+            b't' => starts_with_ignore_ascii_case(tail, b"token"),
+            b's' => starts_with_ignore_ascii_case(tail, b"secret"),
+            b'p' => {
+                starts_with_ignore_ascii_case(tail, b"password")
+                    || starts_with_ignore_ascii_case(tail, b"passwd")
+                    || starts_with_ignore_ascii_case(tail, b"private-key")
+            }
+            b'a' => {
+                starts_with_ignore_ascii_case(tail, b"auth")
+                    || starts_with_ignore_ascii_case(tail, b"api-key")
+                    || starts_with_ignore_ascii_case(tail, b"api_key")
+                    || starts_with_ignore_ascii_case(tail, b"apikey")
+            }
+            b'b' => starts_with_ignore_ascii_case(tail, b"bearer"),
+            b'c' => starts_with_ignore_ascii_case(tail, b"credential"),
+            _ => false,
+        };
+        if matched {
+            return true;
+        }
+    }
+    false
 }
 
 /// The URL without its password (`https://user:pw@host` → `https://user:*****@host`) and without
 /// query values that look secret.
 pub fn mask_url(url: &str) -> String {
-    let mut out = url.to_owned();
-    if let Some((scheme, rest)) = url.split_once("://") {
-        // The authority runs to the first `/`, `?` or `#`; the userinfo is what precedes its last `@`.
+    let authority_split = url.split_once("://").and_then(|(scheme, rest)| {
         let (authority, tail) = match rest.find(['/', '?', '#']) {
             Some(end) => (rest.get(..end).unwrap_or(rest), rest.get(end..).unwrap_or("")),
             None => (rest, ""),
         };
-        if let Some((userinfo, host)) = authority.rsplit_once('@') {
-            let masked = match userinfo.split_once(':') {
-                Some((user, _)) => format!("{user}:{MASK}"),
-                None => MASK.to_owned(),
-            };
-            out = format!("{scheme}://{masked}@{host}{tail}");
-        }
+        authority.rsplit_once('@').map(|(userinfo, host)| (scheme, userinfo, host, tail))
+    });
+
+    let query_tail = authority_split.map_or(url, |(_, _, _, tail)| tail);
+    let has_secret_query = query_tail.split_once('?').is_some_and(|(_, query)| {
+        query.split('&').any(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(key, _)| secret_name(key) || key.eq_ignore_ascii_case("key"))
+        })
+    });
+
+    if authority_split.is_none() && !has_secret_query {
+        return url.to_owned();
     }
-    if let Some(query_start) = out.find('?') {
-        let (head, query) = out.split_at(query_start + 1);
-        let masked: Vec<String> = query
-            .split('&')
-            .map(|pair| match pair.split_once('=') {
+
+    let mut out = String::with_capacity(url.len().saturating_add(16));
+    let remaining = if let Some((scheme, userinfo, host, tail)) = authority_split {
+        out.push_str(scheme);
+        out.push_str("://");
+        match userinfo.split_once(':') {
+            Some((user, _)) => {
+                out.push_str(user);
+                out.push(':');
+                out.push_str(MASK);
+            }
+            None => out.push_str(MASK),
+        }
+        out.push('@');
+        out.push_str(host);
+        tail
+    } else {
+        url
+    };
+
+    if has_secret_query && let Some((head, query)) = remaining.split_once('?') {
+        out.push_str(head);
+        out.push('?');
+        for (idx, pair) in query.split('&').enumerate() {
+            if idx > 0 {
+                out.push('&');
+            }
+            match pair.split_once('=') {
                 Some((key, _)) if secret_name(key) || key.eq_ignore_ascii_case("key") => {
-                    format!("{key}={MASK}")
+                    out.push_str(key);
+                    out.push('=');
+                    out.push_str(MASK);
                 }
-                _ => pair.to_owned(),
-            })
-            .collect();
-        out = format!("{head}{}", masked.join("&"));
+                _ => out.push_str(pair),
+            }
+        }
+    } else {
+        out.push_str(remaining);
     }
     out
 }
 
 /// Marks every server but the one that runs, for each name: the first scope in `order` wins.
 fn mark_shadowed(servers: &mut [Server], order: &[Scope]) {
+    if servers.len() <= 1 {
+        if let Some(first) = servers.first_mut() {
+            first.shadowed = false;
+        }
+        return;
+    }
     let rank = |scope: Scope| order.iter().position(|s| *s == scope).unwrap_or(order.len());
     // Per name: the index of the server that runs and its scope's rank.
-    let mut winner: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    for (index, server) in servers.iter().enumerate() {
-        let server_rank = rank(server.scope);
-        match winner.get(&server.name) {
-            Some(&(_, best_rank)) if best_rank <= server_rank => {}
-            _ => {
-                winner.insert(server.name.clone(), (index, server_rank));
+    let mut winners = vec![false; servers.len()];
+    {
+        let mut winner: std::collections::HashMap<&str, (usize, usize)> =
+            std::collections::HashMap::with_capacity(servers.len());
+        for (index, server) in servers.iter().enumerate() {
+            let server_rank = rank(server.scope);
+            match winner.get(server.name.as_str()) {
+                Some(&(_, best_rank)) if best_rank <= server_rank => {}
+                _ => {
+                    winner.insert(server.name.as_str(), (index, server_rank));
+                }
+            }
+        }
+        for &(best, _) in winner.values() {
+            if let Some(slot) = winners.get_mut(best) {
+                *slot = true;
             }
         }
     }
-    for (index, server) in servers.iter_mut().enumerate() {
-        server.shadowed = winner.get(&server.name).map(|&(best, _)| best) != Some(index);
+    for (server, is_winner) in servers.iter_mut().zip(winners) {
+        server.shadowed = !is_winner;
     }
 }
 
@@ -366,7 +437,7 @@ mod claude {
     }
 
     fn server(name: &str, entry: &Json, scope: Scope, file: &Path) -> Server {
-        let url = entry.get("url").and_then(Json::as_str).map(str::to_owned);
+        let url = entry.get("url").and_then(Json::as_str);
         let transport = match entry.get("type").and_then(Json::as_str) {
             Some("http") | Some("streamable-http") | Some("streamable_http") => "http",
             Some("sse") => "sse",
@@ -380,14 +451,19 @@ mod claude {
                 .map(|pairs| pairs.iter().map(|(k, _)| k.clone()).collect())
                 .unwrap_or_default()
         };
+        let args = entry
+            .get("args")
+            .and_then(Json::as_array)
+            .map(|items| mask_arg_iter(items.iter().filter_map(Json::as_str), items.len()))
+            .unwrap_or_default();
         Server {
             agent: "claude",
             name: name.to_owned(),
             scope,
             transport: transport.to_owned(),
             command: entry.get("command").and_then(Json::as_str).map(str::to_owned),
-            args: mask_args(&entry.get("args").map(Json::strings).unwrap_or_default()),
-            url: url.as_deref().map(mask_url),
+            args,
+            url: url.map(mask_url),
             enabled: true,
             approval: None,
             env: names("env"),
@@ -405,6 +481,288 @@ mod claude {
         disabled_json: BTreeSet<String>,
         enabled_json: BTreeSet<String>,
         enable_all: bool,
+    }
+
+    /// Streaming reader for settings.json switch keys only, skipping unrelated top-level sections.
+    fn read_settings_switches(path: &Path, out: &mut Switches, problems: &mut Vec<String>) {
+        let Ok(text) = std::fs::read_to_string(path) else { return };
+        struct SwitchVisitor<'a>(&'a mut Switches);
+        impl<'de> serde::de::Visitor<'de> for SwitchVisitor<'_> {
+            type Value = ();
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_str<E>(self, _: &str) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_unit<E>(self) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_none<E>(self) -> Result<(), E> {
+                Ok(())
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(())
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+                struct StrListVisitor;
+                impl<'de> serde::de::Visitor<'de> for StrListVisitor {
+                    type Value = Vec<String>;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("any JSON value")
+                    }
+                    fn visit_bool<E>(self, _: bool) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_i64<E>(self, _: i64) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_u64<E>(self, _: u64) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_f64<E>(self, _: f64) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_str<E>(self, _: &str) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_unit<E>(self) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_none<E>(self) -> Result<Vec<String>, E> {
+                        Ok(Vec::new())
+                    }
+                    fn visit_map<M: serde::de::MapAccess<'de>>(
+                        self,
+                        mut m: M,
+                    ) -> Result<Vec<String>, M::Error> {
+                        while m
+                            .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                            .is_some()
+                        {}
+                        Ok(Vec::new())
+                    }
+                    fn visit_seq<S: serde::de::SeqAccess<'de>>(
+                        self,
+                        mut s: S,
+                    ) -> Result<Vec<String>, S::Error> {
+                        let mut list = Vec::new();
+                        struct OptStr;
+                        impl<'de> serde::de::DeserializeSeed<'de> for OptStr {
+                            type Value = Option<String>;
+                            fn deserialize<D: serde::de::Deserializer<'de>>(
+                                self,
+                                d: D,
+                            ) -> Result<Self::Value, D::Error> {
+                                struct V;
+                                impl<'de> serde::de::Visitor<'de> for V {
+                                    type Value = Option<String>;
+                                    fn expecting(
+                                        &self,
+                                        f: &mut std::fmt::Formatter<'_>,
+                                    ) -> std::fmt::Result {
+                                        f.write_str("any JSON value")
+                                    }
+                                    fn visit_str<E>(self, v: &str) -> Result<Option<String>, E> {
+                                        Ok(Some(v.to_owned()))
+                                    }
+                                    fn visit_string<E>(
+                                        self,
+                                        v: String,
+                                    ) -> Result<Option<String>, E>
+                                    {
+                                        Ok(Some(v))
+                                    }
+                                    fn visit_bool<E>(self, _: bool) -> Result<Option<String>, E> {
+                                        Ok(None)
+                                    }
+                                    fn visit_i64<E>(self, _: i64) -> Result<Option<String>, E> {
+                                        Ok(None)
+                                    }
+                                    fn visit_u64<E>(self, _: u64) -> Result<Option<String>, E> {
+                                        Ok(None)
+                                    }
+                                    fn visit_f64<E>(self, _: f64) -> Result<Option<String>, E> {
+                                        Ok(None)
+                                    }
+                                    fn visit_unit<E>(self) -> Result<Option<String>, E> {
+                                        Ok(None)
+                                    }
+                                    fn visit_none<E>(self) -> Result<Option<String>, E> {
+                                        Ok(None)
+                                    }
+                                    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                                        self,
+                                        mut a: A,
+                                    ) -> Result<Option<String>, A::Error>
+                                    {
+                                        while a.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                                        }
+                                        Ok(None)
+                                    }
+                                    fn visit_map<A: serde::de::MapAccess<'de>>(
+                                        self,
+                                        mut a: A,
+                                    ) -> Result<Option<String>, A::Error>
+                                    {
+                                        while a.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                                        Ok(None)
+                                    }
+                                }
+                                d.deserialize_any(V)
+                            }
+                        }
+                        while let Some(item) = s.next_element_seed(OptStr)? {
+                            if let Some(val) = item {
+                                list.push(val);
+                            }
+                        }
+                        Ok(list)
+                    }
+                }
+                struct StrListSeed;
+                impl<'de> serde::de::DeserializeSeed<'de> for StrListSeed {
+                    type Value = Vec<String>;
+                    fn deserialize<D: serde::de::Deserializer<'de>>(
+                        self,
+                        d: D,
+                    ) -> Result<Vec<String>, D::Error> {
+                        d.deserialize_any(StrListVisitor)
+                    }
+                }
+                struct OptBoolSeed;
+                impl<'de> serde::de::DeserializeSeed<'de> for OptBoolSeed {
+                    type Value = Option<bool>;
+                    fn deserialize<D: serde::de::Deserializer<'de>>(
+                        self,
+                        d: D,
+                    ) -> Result<Option<bool>, D::Error> {
+                        struct V;
+                        impl<'de> serde::de::Visitor<'de> for V {
+                            type Value = Option<bool>;
+                            fn expecting(
+                                &self,
+                                f: &mut std::fmt::Formatter<'_>,
+                            ) -> std::fmt::Result {
+                                f.write_str("any JSON value")
+                            }
+                            fn visit_bool<E>(self, v: bool) -> Result<Option<bool>, E> {
+                                Ok(Some(v))
+                            }
+                            fn visit_i64<E>(self, _: i64) -> Result<Option<bool>, E> {
+                                Ok(None)
+                            }
+                            fn visit_u64<E>(self, _: u64) -> Result<Option<bool>, E> {
+                                Ok(None)
+                            }
+                            fn visit_f64<E>(self, _: f64) -> Result<Option<bool>, E> {
+                                Ok(None)
+                            }
+                            fn visit_str<E>(self, _: &str) -> Result<Option<bool>, E> {
+                                Ok(None)
+                            }
+                            fn visit_unit<E>(self) -> Result<Option<bool>, E> {
+                                Ok(None)
+                            }
+                            fn visit_none<E>(self) -> Result<Option<bool>, E> {
+                                Ok(None)
+                            }
+                            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                                self,
+                                mut a: A,
+                            ) -> Result<Option<bool>, A::Error> {
+                                while a.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                                Ok(None)
+                            }
+                            fn visit_map<A: serde::de::MapAccess<'de>>(
+                                self,
+                                mut a: A,
+                            ) -> Result<Option<bool>, A::Error> {
+                                while a
+                                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                                    .is_some()
+                                {}
+                                Ok(None)
+                            }
+                        }
+                        d.deserialize_any(V)
+                    }
+                }
+                struct BorrowedKey<'a>(std::borrow::Cow<'a, str>);
+                impl<'de> serde::Deserialize<'de> for BorrowedKey<'de> {
+                    fn deserialize<D: serde::de::Deserializer<'de>>(
+                        d: D,
+                    ) -> Result<Self, D::Error> {
+                        struct V;
+                        impl<'de> serde::de::Visitor<'de> for V {
+                            type Value = BorrowedKey<'de>;
+                            fn expecting(
+                                &self,
+                                f: &mut std::fmt::Formatter<'_>,
+                            ) -> std::fmt::Result {
+                                f.write_str("a JSON key")
+                            }
+                            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                                Ok(BorrowedKey(std::borrow::Cow::Borrowed(v)))
+                            }
+                            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                                Ok(BorrowedKey(std::borrow::Cow::Owned(v.to_owned())))
+                            }
+                            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                                Ok(BorrowedKey(std::borrow::Cow::Owned(v)))
+                            }
+                        }
+                        d.deserialize_str(V)
+                    }
+                }
+                let mut disabled_json: Option<Vec<String>> = None;
+                let mut enabled_json: Option<Vec<String>> = None;
+                let mut enable_all: Option<bool> = None;
+                while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.as_ref() {
+                        "disabledMcpjsonServers" => {
+                            disabled_json = Some(map.next_value_seed(StrListSeed)?);
+                        }
+                        "enabledMcpjsonServers" => {
+                            enabled_json = Some(map.next_value_seed(StrListSeed)?);
+                        }
+                        "enableAllProjectMcpServers" => {
+                            enable_all = map.next_value_seed(OptBoolSeed)?;
+                        }
+                        _ => {
+                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                if let Some(items) = disabled_json {
+                    self.0.disabled_json.extend(items);
+                }
+                if let Some(items) = enabled_json {
+                    self.0.enabled_json.extend(items);
+                }
+                self.0.enable_all |= enable_all.unwrap_or(false);
+                Ok(())
+            }
+        }
+        let mut de = serde_json::Deserializer::from_str(&text);
+        let parsed = serde::de::Deserializer::deserialize_any(&mut de, SwitchVisitor(out))
+            .and_then(|()| de.end());
+        if let Err(error) = parsed {
+            problems.push(format!("{}: {error}", path.display()));
+        }
     }
 
     fn switches(
@@ -442,9 +800,7 @@ mod claude {
             settings.push(project.join(".claude").join("settings.local.json"));
         }
         for file in settings {
-            if let Some(json) = read_json(&file, problems) {
-                absorb(&json, false);
-            }
+            read_settings_switches(&file, &mut out, problems);
         }
         out
     }

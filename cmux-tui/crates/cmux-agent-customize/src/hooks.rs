@@ -311,33 +311,154 @@ fn claude_file_for(paths: &AgentPaths, scope: Scope) -> anyhow::Result<PathBuf> 
         })
 }
 
+#[derive(Default)]
+struct ClaudeHooksView {
+    disable_all_hooks: bool,
+    enabled_plugins: Vec<(String, bool)>,
+    hooks: Option<OJson>,
+}
+
+/// Streaming reader for Claude settings files: extracts only `disableAllHooks`, `enabledPlugins`,
+/// and `hooks`, skipping unrelated top-level keys (env, mcpServers, permissions, etc.).
+fn read_claude_hooks_view(path: &Path) -> anyhow::Result<Option<ClaudeHooksView>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    if text.trim().is_empty() {
+        return Ok(Some(ClaudeHooksView::default()));
+    }
+    struct ViewVisitor;
+    impl<'de> serde::de::Visitor<'de> for ViewVisitor {
+        type Value = ClaudeHooksView;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_unit<E>(self) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_none<E>(self) -> Result<ClaudeHooksView, E> {
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<ClaudeHooksView, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(ClaudeHooksView::default())
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<ClaudeHooksView, A::Error> {
+            struct BorrowedKey<'a>(std::borrow::Cow<'a, str>);
+            impl<'de> serde::Deserialize<'de> for BorrowedKey<'de> {
+                fn deserialize<D: serde::de::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                    struct V;
+                    impl<'de> serde::de::Visitor<'de> for V {
+                        type Value = BorrowedKey<'de>;
+                        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                            f.write_str("a JSON key")
+                        }
+                        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                            Ok(BorrowedKey(std::borrow::Cow::Borrowed(v)))
+                        }
+                        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                            Ok(BorrowedKey(std::borrow::Cow::Owned(v.to_owned())))
+                        }
+                        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                            Ok(BorrowedKey(std::borrow::Cow::Owned(v)))
+                        }
+                    }
+                    d.deserialize_str(V)
+                }
+            }
+            let mut view = ClaudeHooksView::default();
+            while let Some(BorrowedKey(key)) = map.next_key::<BorrowedKey<'de>>()? {
+                match key.as_ref() {
+                    "disableAllHooks" => {
+                        let val: OJson = map.next_value()?;
+                        view.disable_all_hooks = val.as_bool() == Some(true);
+                    }
+                    "enabledPlugins" => {
+                        let val: OJson = map.next_value()?;
+                        view.enabled_plugins.clear();
+                        if let Some(plugins) = val.as_object() {
+                            view.enabled_plugins.reserve(plugins.len());
+                            for (name, on) in plugins {
+                                view.enabled_plugins
+                                    .push((name.clone(), on.as_bool().unwrap_or(false)));
+                            }
+                        }
+                    }
+                    "hooks" => {
+                        view.hooks = Some(map.next_value()?);
+                    }
+                    _ => {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+            }
+            Ok(view)
+        }
+    }
+    let mut de = serde_json::Deserializer::from_str(&text);
+    let view = serde::de::Deserializer::deserialize_any(&mut de, ViewVisitor)
+        .and_then(|v| {
+            de.end()?;
+            Ok(v)
+        })
+        .with_context(|| format!("parsing {}", path.display()))?;
+    Ok(Some(view))
+}
+
 fn list_claude(paths: &AgentPaths, hooks: &mut Vec<HookEntry>, files: &mut Vec<SourceFile>) {
     let mut enabled_plugins: IndexMap<String, bool> = IndexMap::new();
-    for (scope, path) in claude_files(paths) {
+    let claude_list = claude_files(paths);
+    for (scope, path) in &claude_list {
         let mut source = SourceFile {
             agent: Agent::Claude,
-            scope,
+            scope: *scope,
             path: path.clone(),
-            exists: path.exists(),
+            exists: false,
             hooks: 0,
             error: None,
             disable_all_hooks: false,
         };
-        match read_json(&path) {
-            Ok(Some(root)) => {
-                source.disable_all_hooks =
-                    root.get("disableAllHooks").and_then(OJson::as_bool) == Some(true);
-                if let Some(plugins) = root.get("enabledPlugins").and_then(OJson::as_object) {
-                    for (name, on) in plugins {
-                        enabled_plugins.insert(name.clone(), on.as_bool().unwrap_or(false));
-                    }
+        match read_claude_hooks_view(path) {
+            Ok(Some(view)) => {
+                source.exists = true;
+                source.disable_all_hooks = view.disable_all_hooks;
+                for (name, on) in view.enabled_plugins {
+                    enabled_plugins.insert(name, on);
                 }
-                let before = hooks.len();
-                collect_json_hooks(&root, Agent::Claude, scope, &path, None, hooks);
-                source.hooks = hooks.len() - before;
+                if let Some(hooks_val) = view.hooks {
+                    let before = hooks.len();
+                    collect_hooks_object(&hooks_val, Agent::Claude, *scope, path, None, hooks);
+                    source.hooks = hooks.len().saturating_sub(before);
+                }
             }
             Ok(None) => {}
-            Err(error) => source.error = Some(format!("{error:#}")),
+            Err(error) => {
+                source.exists = path.exists();
+                source.error = Some(format!("{error:#}"));
+            }
         }
         files.push(source);
     }
@@ -356,7 +477,7 @@ fn list_claude(paths: &AgentPaths, hooks: &mut Vec<HookEntry>, files: &mut Vec<S
                     continue;
                 };
                 // Only entries whose home file is one this listing covers.
-                if !claude_files(paths).iter().any(|(_, path)| *path == file) {
+                if !claude_list.iter().any(|(_, path)| *path == file) {
                     continue;
                 }
                 let Some(event) = record.get("event").and_then(OJson::as_str) else { continue };
@@ -693,7 +814,19 @@ fn collect_json_hooks(
     plugin: Option<&str>,
     hooks: &mut Vec<HookEntry>,
 ) {
-    let Some(events) = root.get("hooks").and_then(OJson::as_object) else { return };
+    let Some(hooks_val) = root.get("hooks") else { return };
+    collect_hooks_object(hooks_val, agent, scope, path, plugin, hooks);
+}
+
+fn collect_hooks_object(
+    hooks_val: &OJson,
+    agent: Agent,
+    scope: Scope,
+    path: &Path,
+    plugin: Option<&str>,
+    hooks: &mut Vec<HookEntry>,
+) {
+    let Some(events) = hooks_val.as_object() else { return };
     for (event, groups) in events {
         let Some(groups) = groups.as_array() else { continue };
         for (group_index, group) in groups.iter().enumerate() {
@@ -756,12 +889,13 @@ fn handler_entry(
     }
 }
 
-fn identity_hash(hook: &HookEntry) -> String {
+fn identity_digest(hook: &HookEntry) -> [u8; 5] {
     let mut hasher = sha2::Sha256::new();
+    let file_str = hook.file.to_string_lossy();
     for part in [
         hook.agent.as_str(),
         hook.scope.as_str(),
-        &hook.file.to_string_lossy(),
+        file_str.as_ref(),
         &hook.event,
         hook.matcher.as_deref().unwrap_or(""),
         &hook.kind,
@@ -771,16 +905,33 @@ fn identity_hash(hook: &HookEntry) -> String {
         hasher.update([0]);
     }
     let digest = hasher.finalize();
-    digest.iter().take(5).map(|byte| format!("{byte:02x}")).collect()
+    let mut prefix = [0u8; 5];
+    if let Some(src) = digest.get(..5) {
+        prefix.copy_from_slice(src);
+    }
+    prefix
 }
 
 fn assign_ids(hooks: &mut [HookEntry]) {
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    use std::fmt::Write as _;
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut seen: HashMap<(&'static str, [u8; 5]), usize> = HashMap::with_capacity(hooks.len());
     for hook in hooks.iter_mut() {
-        let base = format!("{}-{}", hook.agent.as_str(), identity_hash(hook));
-        let count = seen.entry(base.clone()).or_default();
-        hook.id = if *count == 0 { base } else { format!("{base}-{count}") };
-        *count += 1;
+        let digest = identity_digest(hook);
+        let agent_str = hook.agent.as_str();
+        let count = seen.entry((agent_str, digest)).or_default();
+        let mut id = String::with_capacity(agent_str.len().saturating_add(16));
+        id.push_str(agent_str);
+        id.push('-');
+        for byte in digest {
+            id.push(HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0') as char);
+            id.push(HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0') as char);
+        }
+        if *count > 0 {
+            let _ = write!(id, "-{}", *count);
+        }
+        hook.id = id;
+        *count = count.saturating_add(1);
     }
 }
 
