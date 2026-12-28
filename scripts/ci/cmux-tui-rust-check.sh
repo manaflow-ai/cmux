@@ -1076,8 +1076,25 @@ channel_daemon_test_setup() {
   fi
 }
 channel_daemon_tests() {
-  local status=0
+  local status=0 crates_state="" plan=""
+  channel_daemon_tests_ran=0
+  channel_daemon_tests_reused=0
+  channel_daemon_members_ran=()
   channel_daemon_members || return $?
+  # Reuse per-crate cmux_next_ passes already stored in StepResults (matching ci/steps.toml's
+  # cmux-next-daemon-tests). Any planning error or CI_STEP_RESULTS=off falls back fail-closed to all crates.
+  if [[ -f ../scripts/ci/crate_results.py && "${CI_STEP_RESULTS:-}" != off ]]; then
+    crates_state="$(mktemp "${TMPDIR:-/tmp}/channel-crates.XXXXXX")"
+    plan="$(python3 ../scripts/ci/crate_results.py plan "$crates_state" -- "${channel_members[@]}" || true)"
+    if [[ "$plan" == REUSED_ALL ]]; then
+      echo "cmux_next_ test members: every one reused; nothing to run" | tee "$channel_out/daemon-tests.txt"
+      channel_daemon_tests_reused=1
+      rm -f "$crates_state"
+      return 0
+    elif [[ -n "$plan" ]]; then
+      read -r -a channel_members < <(printf '%s\n' "$plan")
+    fi
+  fi
   channel_daemon_test_setup
   # acpmux refuses a state directory with an ancestor owned by another user (config.rs
   # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
@@ -1085,7 +1102,9 @@ channel_daemon_tests() {
   # "state path ancestor owned by another user": 12 of 24 channel rolls red on 2026-12-08 and the marker stood
   # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
   local tests_tmp
-  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || return 3
+  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || { rm -f "$crates_state"; return 3; }
+  channel_daemon_tests_ran=1
+  channel_daemon_members_ran=("${channel_members[@]}")
   (
     export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
     export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
@@ -1099,9 +1118,17 @@ channel_daemon_tests() {
       export MAKEFLAGS="$channel_jobserver_flag" CARGO_MAKEFLAGS="$channel_jobserver_flag"
     fi
     TMPDIR="$tests_tmp" cargo test ${channel_test_profile_args[@]+"${channel_test_profile_args[@]}"} \
-      "${channel_members[@]}" "${channel_test_acpmux_config[@]}" --locked cmux_next_
+      "${channel_members[@]}" "${channel_test_acpmux_config[@]}" --no-fail-fast --locked cmux_next_
   ) 2>&1 | tee "$channel_out/daemon-tests.txt" || status=${PIPESTATUS[0]}
   rm -rf "$tests_tmp"
+  if [[ -n "$crates_state" && -f "$crates_state" ]]; then
+    if grep -q -- '--status' ../scripts/ci/crate_results.py 2>/dev/null; then
+      python3 ../scripts/ci/crate_results.py post "$crates_state" --status "$status" --log "$channel_out/daemon-tests.txt" || true
+    elif [[ "$status" -eq 0 ]]; then
+      python3 ../scripts/ci/crate_results.py post "$crates_state" || true
+    fi
+    rm -f "$crates_state"
+  fi
   return "$status"
 }
 channel_build_acpmux() {
@@ -1179,8 +1206,16 @@ PY
 }
 channel_prune_targets() {
   local list features cargo_build=(cargo build)
+  local -a prune_members=()
   channel_daemon_test_setup
-  if [[ -d "$channel_test_deps_dir" ]] && channel_daemon_members 2>/dev/null; then
+  if [[ "${channel_daemon_tests_ran:-1}" -eq 1 && -d "$channel_test_deps_dir" ]]; then
+    if ((${#channel_daemon_members_ran[@]})); then
+      prune_members=("${channel_daemon_members_ran[@]}")
+    elif channel_daemon_members 2>/dev/null; then
+      prune_members=("${channel_members[@]}")
+    fi
+  fi
+  if ((${#prune_members[@]})); then
     list="$(mktemp "${TMPDIR:-/tmp}/channel-debug-artifacts.XXXXXX")"
     if (
       export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
@@ -1191,7 +1226,7 @@ channel_prune_targets() {
       if [[ -n "$channel_test_shard" ]]; then export ACPMUX_TEST_SHARD="$channel_test_shard"; else unset ACPMUX_TEST_SHARD; fi
       if [[ -n "$channel_test_rustflags" ]]; then export RUSTFLAGS="$channel_test_rustflags"; fi
       cargo test ${channel_test_profile_args[@]+"${channel_test_profile_args[@]}"} \
-        "${channel_members[@]}" "${channel_test_acpmux_config[@]}" --locked --no-run --message-format=json
+        "${prune_members[@]}" "${channel_test_acpmux_config[@]}" --locked --no-run --message-format=json
     ) >"$list" 2>/dev/null; then
       channel_prune_deps_dir "$channel_test_deps_dir" "$list" prefix-only
     fi
@@ -1216,9 +1251,9 @@ channel_prune_targets() {
   fi
 }
 channel_candidate() {
-  python3 - "$root" "$channel_out" "$channel_triple" <<'PY'
+  python3 - "$root" "$channel_out" "$channel_triple" "${channel_daemon_tests_reused:-0}" <<'PY'
 import hashlib, json, os, re, subprocess, sys, time
-root, out, triple = sys.argv[1:4]
+root, out, triple, reused_flag = sys.argv[1:5]
 commit = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
 key = subprocess.check_output([sys.executable, os.path.join(root, "scripts/ci/cmux_tui_tree_key.py"), commit],
                               cwd=root, text=True).strip()
@@ -1231,7 +1266,8 @@ for line in open(os.path.join(out, "daemon-tests.txt"), errors="replace"):
         passed += int(m.group(1)); failed += int(m.group(2))
 doc = {"schema": "cmux-channel-candidate/v1", "channel": "feat-cmux-next", "commit": commit, "key": key,
        "binaries": {"acpmux": {triple: {"sha256": digest, "size": os.path.getsize(binary)}}},
-       "tests": {"filter": "cmux_next_", "passed": passed, "failed": failed},
+       "tests": {"filter": "cmux_next_", "passed": passed, "failed": failed,
+                 **({"reused_all": True} if reused_flag == "1" else {})},
        "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 open(os.path.join(out, "candidate.json"), "w").write(json.dumps(doc, indent=1) + "\n")
 print("channel candidate:", json.dumps(doc))

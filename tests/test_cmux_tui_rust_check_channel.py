@@ -167,5 +167,101 @@ print("test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         self.assertIn('CMUX_TUI_BUILD_COMMIT="$(git -C "$root" rev-parse HEAD)"', body)
 
 
+
+    def test_channel_daemon_tests_reuses_crate_results_and_skips_prune_compile(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("channel_daemon_test_setup() {")
+        end = src.index("\nchannel_build_acpmux() {", start)
+        fn_src = src[start:end]
+        p_start = src.index("channel_prune_deps_dir() {")
+        p_end = src.index("\nchannel_candidate() {", p_start)
+        prune_src = src[p_start:p_end]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            target_dir = root / "target"
+            (target_dir / "fast-test/deps").mkdir(parents=True)
+            (root / "cmux-tui/Cargo.toml").write_text("[profile.fast-test]\ninherits = \"dev\"\n", encoding="utf-8")
+
+            cargo_calls = root / "cargo-calls.txt"
+            fake_cargo = root / "bin/cargo"
+            fake_cargo.write_text(
+                f"#!/usr/bin/env bash\necho \"$*\" >> {cargo_calls}\n"
+                "echo 'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n",
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            post_log = root / "post-calls.json"
+            fake_cr = root / "scripts/ci/crate_results.py"
+            fake_cr.write_text(
+                "import json, os, pathlib, sys\n"
+                "# supports --status\n"
+                "mode = sys.argv[1]\n"
+                "state = pathlib.Path(sys.argv[2])\n"
+                "if mode == 'plan':\n"
+                "    state.write_text('{}')\n"
+                "    print(os.environ['FAKE_PLAN'])\n"
+                "elif mode == 'post':\n"
+                f"    pathlib.Path({str(post_log)!r}).write_text(json.dumps(sys.argv[1:]))\n",
+                encoding="utf-8",
+            )
+
+            base_env = os.environ.copy()
+            base_env["PATH"] = f"{root / 'bin'}:{base_env.get('PATH', '')}"
+            base_env["CARGO_TARGET_DIR"] = str(target_dir)
+
+            # Case 1: REUSED_ALL skips cargo test AND skips cargo test --no-run in channel_prune_targets.
+            env1 = dict(base_env, FAKE_PLAN="REUSED_ALL")
+            runner = (
+                f'set -euo pipefail\ncd "{root / "cmux-tui"}"\n'
+                f'root="{root}"\nchannel_out="{out_dir}"\nchannel_triple=x86_64-unknown-linux-musl\n'
+                f'channel_musl_target="{root / "musl"}"\nchannel_build_rc=1\n'
+                "channel_daemon_members() { channel_members=(-p acpmux -p cmux-config --lib); }\n"
+                + fn_src + "\n" + prune_src
+                + "\nchannel_daemon_tests\nchannel_prune_targets\n"
+                + 'printf "ran=%s reused=%s\\n" "$channel_daemon_tests_ran" "$channel_daemon_tests_reused"\n'
+            )
+            res1 = subprocess.run(["bash", "-c", runner], env=env1, capture_output=True, text=True, check=False)
+            self.assertEqual(res1.returncode, 0, res1.stdout + res1.stderr)
+            self.assertIn("ran=0 reused=1", res1.stdout)
+            self.assertIn("every one reused", (out_dir / "daemon-tests.txt").read_text(encoding="utf-8"))
+            self.assertFalse(cargo_calls.exists(), "REUSED_ALL must not invoke cargo at all")
+
+            # Case 2: partial hit runs ONLY missed crate and posts status + log.
+            env2 = dict(base_env, FAKE_PLAN="-p cmux-config --lib")
+            res2 = subprocess.run(["bash", "-c", runner], env=env2, capture_output=True, text=True, check=False)
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            self.assertIn("ran=1 reused=0", res2.stdout)
+            calls = cargo_calls.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(calls), 2, calls)
+            self.assertIn("-p cmux-config --lib", calls[0])
+            self.assertNotIn("-p acpmux", calls[0])
+            self.assertIn("--no-fail-fast", calls[0])
+            self.assertIn("-p cmux-config --lib", calls[1])
+            self.assertIn("--no-run", calls[1])
+            posted = json.loads(post_log.read_text(encoding="utf-8"))
+            self.assertEqual(posted[0], "post")
+            self.assertIn("--status", posted)
+            self.assertIn("0", posted)
+            self.assertIn("--log", posted)
+
+            # Case 3: CI_STEP_RESULTS=off bypasses crate_results.py and runs all members.
+            cargo_calls.unlink()
+            post_log.unlink()
+            env3 = dict(base_env, FAKE_PLAN="REUSED_ALL", CI_STEP_RESULTS="off")
+            res3 = subprocess.run(["bash", "-c", runner], env=env3, capture_output=True, text=True, check=False)
+            self.assertEqual(res3.returncode, 0, res3.stdout + res3.stderr)
+            self.assertIn("ran=1 reused=0", res3.stdout)
+            calls3 = cargo_calls.read_text(encoding="utf-8").splitlines()
+            self.assertIn("-p acpmux -p cmux-config --lib", calls3[0])
+            self.assertFalse(post_log.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
