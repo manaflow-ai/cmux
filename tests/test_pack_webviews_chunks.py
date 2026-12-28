@@ -428,7 +428,7 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertEqual((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes(), blob_before)
 
 
-    def test_pack_app_resources_uses_xz_for_macos_viewers_and_keeps_pages_shared_deflate(self) -> None:
+    def test_pack_app_resources_uses_xz_for_macos_viewers_and_pages_shared(self) -> None:
         res = Path(self.tmp.name) / "app-resources-xz"
         ap_root = res / "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane"
         ap_chunks = ap_root / "chunks"
@@ -485,12 +485,15 @@ class PackWebviewsChunksTests(unittest.TestCase):
             self.assertIn(tiny_name, parsed)
             self.assertNotIn(tiny_name + b".xz", parsed)
 
-        # pages/__shared stays strictly raw-DEFLATE (no .xz keys).
+        # pages/__shared upgrades large entries to <name>.xz and keeps small entries raw-DEFLATE.
         shared_parsed = self.pack._parse_deflate_archive((shared / self.pack.ARCHIVE_NAME).read_bytes())
         assert shared_parsed is not None
-        self.assertIn(b"page-big.js", shared_parsed)
-        self.assertNotIn(b"page-big.js.xz", shared_parsed)
-        self.assertEqual(zlib.decompress(shared_parsed[b"page-big.js"], -15), big_chunk)
+        self.assertIn(b"page-big.js.xz", shared_parsed)
+        self.assertNotIn(b"page-big.js", shared_parsed)
+        self.assertEqual(lzma.decompress(shared_parsed[b"page-big.js.xz"]), big_chunk)
+        self.assertIn(b"page-small.js", shared_parsed)
+        self.assertNotIn(b"page-small.js.xz", shared_parsed)
+        self.assertEqual(zlib.decompress(shared_parsed[b"page-small.js"], -15), b"export const s = 1;\n")
 
         # Incremental rebuild where a previously XZ chunk shrinks to tiny removes the stale .xz key.
         (ap_chunks / "shiki-big.js").write_bytes(b"export const shrunk = 1;\n")
