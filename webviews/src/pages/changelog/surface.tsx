@@ -216,7 +216,7 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   // notes come (they load as the update stages, before any hover).
   const settled = () => kind === "ready" || spans === null || spans.settled;
   let reported = "";
-  const report = () => {
+  const prepareReport = (): (() => void) | undefined => {
     if (kind === "updated") {
       // Nothing to show yet: the host keeps the card undrawn, not drawn and then emptied.
       if (latest === null && reported === "") return;
@@ -249,10 +249,18 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     const cap = style ? Number.parseFloat(style.getPropertyValue("--wn-pop-max")) : Number.NaN;
     const height = Math.ceil(Number.isFinite(cap) ? Math.min(whole, cap) : whole);
     const width = pop?.classList.contains("wn-pop-brief") ? Math.ceil(pop.getBoundingClientRect().width) : 0;
+    // Ignore hidden 0-height collapse once a positive height has been reported.
+    if (height <= 0 && reported !== "" && !reported.startsWith("0x")) return;
     const key = `${height}x${width}`;
     if (key === reported) return;
-    reported = key;
-    call(SurfaceOps.size, { height, width });
+    return () => {
+      if (key === reported) return;
+      reported = key;
+      call(SurfaceOps.size, { height, width });
+    };
+  };
+  const report = () => {
+    prepareReport()?.();
   };
   root.ownerDocument?.defaultView?.addEventListener("languagechange", () => {
     const next = createStrings(table);
@@ -262,7 +270,7 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   });
   const observed = new Map<Element, () => void>();
   const observeEl = (el: Element) => {
-    if (!observed.has(el)) observed.set(el, observeElementResize(el, report));
+    if (!observed.has(el)) observed.set(el, observeElementResize(el, prepareReport));
   };
   observeEl(root);
   const observeCard = () => {
