@@ -606,7 +606,6 @@ pub(super) async fn call_search(daemon: &Arc<Client>, session: &str, args: &Valu
     let Some(query) = arg(args, "query") else {
         return error_result("query is required".to_owned());
     };
-    let has_name = args.get("name").is_some_and(|v| !v.is_null());
     let has_names = args.get("names").is_some_and(|v| !v.is_null());
     if has_names {
         let names = match parse_targets(args) {
@@ -663,18 +662,15 @@ pub(super) async fn call_search(daemon: &Arc<Client>, session: &str, args: &Valu
         }
         return pack_batch_results(&names, rows, MAX_BATCH_BYTES);
     }
-    let id = if has_name {
-        match arg(args, "name") {
-            Some(name) => match crate::cli::run::resolve_id(daemon, name).await {
-                Ok(id) => id,
-                Err(e) => return refusal(e),
-            },
-            None => return error_result("name must be a non-empty string".to_owned()),
+    let id = match arg(args, "name") {
+        Some(name) => match crate::cli::run::resolve_id(daemon, name).await {
+            Ok(id) => id,
+            Err(e) => return refusal(e),
+        },
+        None if session.is_empty() => {
+            return error_result("this server runs in no acpmux chat: name a session".to_owned());
         }
-    } else if session.is_empty() {
-        return error_result("this server runs in no acpmux chat: name a session".to_owned());
-    } else {
-        session.to_owned()
+        None => session.to_owned(),
     };
     let params = json!({
         "sessionId": id,

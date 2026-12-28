@@ -348,6 +348,18 @@ async fn batch_search_queries_multiple_sessions_and_isolates_errors() {
     assert_eq!(sessions[2]["sessionId"], b);
     assert_eq!(sessions[2]["hits"].as_array().unwrap().len(), 0, "{r}");
 
+    // Empty or whitespace-only optional `name` continues to search the caller's own session.
+    for blank in ["", "   "] {
+        let own = super::super::search_tool(
+            &client,
+            &a,
+            &json!({"query": "alpha-needle", "name": blank, "role": "user"}),
+        )
+        .await;
+        assert_eq!(own["isError"], false, "{own}");
+        assert_eq!(own["structuredContent"]["hits"].as_array().unwrap().len(), 1, "{own}");
+    }
+
     // Passing both `name` and `names` returns an explicit error.
     let both = super::super::search_tool(
         &client,
