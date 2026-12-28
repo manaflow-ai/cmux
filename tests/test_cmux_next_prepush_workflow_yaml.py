@@ -18,9 +18,12 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
+import atexit
 import importlib.util
+import shutil
 import sys
 import os
+import tempfile
 import unittest
 from pathlib import Path
 import multiprocessing
@@ -65,8 +68,37 @@ QUOTED = NIGHTLY.format(description=f'"{DESCRIPTION}"')
 CHANGED = QUOTED.replace("echo ok", "echo still ok")
 
 
+_WORKFLOW_BASE: list[tuple[Path, str, str, int]] = []
+
+
+def _cleanup_workflow_base() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, creator_pid in list(_WORKFLOW_BASE):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_workflow_base)
+
+
+def _fast_copy(source, destination):
+    """Hardlink immutable script/object files; clone-copy small mutable metadata."""
+    s = str(source)
+    if (
+        "/objects/" in s
+        or "/scripts/" in s
+        or ("/cmux-git-hooks/" in s and not s.endswith(("/install.lock", "/.in-use")))
+    ):
+        try:
+            os.link(source, destination)
+            return destination
+        except OSError:
+            pass
+    return gate_tests.clone_copy(source, destination)
+
+
 class WorkflowYamlPushTests(unittest.TestCase):
-    setUp = _fixture["setUp"]
+    _gate_setUp = _fixture["setUp"]
     copy_sources = _fixture["copy_sources"]
     git = _fixture["git"]
     write = _fixture["write"]
@@ -76,12 +108,49 @@ class WorkflowYamlPushTests(unittest.TestCase):
     remote_head = _fixture["remote_head"]
     remote_head_of = _fixture["remote_head_of"]
 
-    def base_with_workflow(self):
-        """origin/feat-cmux-next carries a nightly.yml that parses."""
+    def _build_workflow_base(self):
         self.write(WORKFLOW, QUOTED)
         self.commit("a nightly workflow that parses")
         self.git("push", "--quiet", "--no-verify", "origin", "feat-cmux-next")
         self.git("fetch", "--quiet", "origin")
+
+    def setUp(self):
+        if not _WORKFLOW_BASE or not _WORKFLOW_BASE[0][0].is_dir():
+            self._gate_setUp()
+            self.env["CMUX_PREPUSH_QUEUE_DIR"] = str(self.root)
+            self._build_workflow_base()
+            base_dir = Path(tempfile.mkdtemp(prefix="cmux-prepush-wfyaml-base-"))
+            for name in (self.repo.name, self.origin.name):
+                shutil.copytree(self.root / name, base_dir / name, symlinks=True, copy_function=gate_tests.clone_copy)
+            _WORKFLOW_BASE[:] = [(base_dir, str(self.root), str(self.root.resolve()), os.getpid())]
+            self._has_base_workflow = True
+            return
+        self.temporary = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.repo = self.root / "repository"
+        self.origin = self.root / "origin.git"
+        self.global_config = self.root / "gitconfig"
+        self.global_config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n"
+                                      + git_fixture_env.CONFIG_FILE_OPT_OUT)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("GIT_") and key not in gate_tests.AGENT_VARS}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
+                        HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(gate_tests.TOOLS),
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0",
+                        CMUX_PREPUSH_QUEUE_DIR=str(self.root))
+        git_fixture_env.without_auto_maintenance(self.env)
+        base_dir, old_raw, old_real, _ = _WORKFLOW_BASE[0]
+        for name in (self.repo.name, self.origin.name):
+            shutil.copytree(base_dir / name, self.root / name, symlinks=True, copy_function=_fast_copy)
+        gate_tests._relocate_git_metadata(self.repo, old_raw, old_real, self.root)
+        self._has_base_workflow = True
+
+    def base_with_workflow(self):
+        """origin/feat-cmux-next carries a nightly.yml that parses."""
+        if getattr(self, "_has_base_workflow", False):
+            return
+        self._build_workflow_base()
 
     def assert_refused(self, result, before, ref):
         output = result.stdout + result.stderr

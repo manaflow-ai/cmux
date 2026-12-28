@@ -27,7 +27,7 @@ WORKFLOW = ROOT / ".github/workflows/auto-resume-nightly-notarization.yml"
 
 class NightlyNotarizationPollLoopTests(unittest.TestCase):
     def test_recovery_is_resolved_once_before_status_polling(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         poll_steps = workflow["jobs"]["poll"]["steps"]
         poll_run = next(step["run"] for step in poll_steps if step.get("id") == "poll")
 
@@ -50,7 +50,7 @@ class NightlyNotarizationPollLoopTests(unittest.TestCase):
         self.assertIn('if [ "$pending" = false ]; then', poll_run)
 
     def test_preflight_uses_metadata_only_when_all_variants_exist(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         check = workflow["jobs"]["preflight"]["steps"][0]["run"]
         program = re.search(r'<<\'PY\' > "\$RUNNER_TEMP/artifact-check"\n(.*?)\nPY', check, re.S).group(1)
         variants = ("arm64", "x86_64", "universal")
@@ -74,7 +74,7 @@ class NightlyNotarizationPollLoopTests(unittest.TestCase):
                     self.assertEqual(outputs["metadata_only"], str(metadata_only).lower())
 
     def test_metadata_and_retained_full_artifacts_reach_polling(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         steps = workflow["jobs"]["poll"]["steps"]
         download_run = next(step["run"] for step in steps if step.get("name") == "Download exact polling inputs")
         poll_run = next(step["run"] for step in steps if step.get("id") == "poll")
@@ -137,7 +137,7 @@ shutil.copytree(pathlib.Path(os.environ['ARTIFACTS']) / name, destination)
                     self.assertEqual(len(list(recovered.glob("*.dmg"))), 0 if metadata_only else 1)
 
     def test_staple_job_keeps_final_exact_artifact_resolution(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         staple_steps = workflow["jobs"]["wait-and-staple"]["steps"]
         resolve_run = next(
             step["run"] for step in staple_steps if step.get("name") == "Resolve manifest and verify exact DMG"

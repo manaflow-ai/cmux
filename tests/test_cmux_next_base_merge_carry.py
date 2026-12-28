@@ -247,7 +247,7 @@ class Workflow(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.doc = yaml.safe_load(WORKFLOW.read_text())
+        cls.doc = yaml.load(WORKFLOW.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         cls.route_job = cls.doc["jobs"]["path_route"]
         cls.step = next(step for step in cls.route_job["steps"] if step.get("id") == "route")
 
@@ -272,7 +272,7 @@ class Workflow(unittest.TestCase):
     def test_every_mac_tier_job_is_gated_on_a_carried_output(self):
         jobs = self.doc["jobs"]
         for job in ("fast-tier", "generated-files", "daemon-test", "swift-test", "swift-canary"):
-            text = yaml.safe_dump(jobs[job])
+            text = yaml.dump(jobs[job], Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper))
             # A job that runs only on the feat-cmux-next push (fast-tier since cmux#72420: pull requests compile no
             # Mac app on our machines) never meets a carried tier: a push runs every tier.
             push_only = "&& ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next')))" in str(jobs[job].get("if", ""))

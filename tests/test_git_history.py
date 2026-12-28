@@ -8,9 +8,11 @@ no script or test under scripts/ or tests/ retries on a ".lock" substring of an 
 
 from __future__ import annotations
 
+import atexit
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -45,25 +47,64 @@ def _git(cwd: Path, *args: str) -> str:
                           env=git_fixture_env.fixture_env(), stdin=subprocess.DEVNULL).stdout.strip()
 
 
+_SHALLOW_TEMPLATE: list[tuple[Path, str, str, str, int]] = []
+
+
+def _cleanup_shallow_template() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, _, creator_pid in list(_SHALLOW_TEMPLATE):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_shallow_template)
+
+
+def _ensure_shallow_template() -> tuple[Path, str, str, str]:
+    if _SHALLOW_TEMPLATE and _SHALLOW_TEMPLATE[0][0].is_dir():
+        base_dir, a, b, old_origin, _ = _SHALLOW_TEMPLATE[0]
+        return base_dir, a, b, old_origin
+    base_dir = Path(tempfile.mkdtemp(prefix="cmux-git-history-base-"))
+    origin = git_fixture_env.init_repo(base_dir / "origin", "-b", "main")
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    shas = []
+    for name in ("a", "b", "c"):
+        (origin / name).write_text(name)
+        _git(origin, "add", name)
+        _git(origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name)
+        shas.append(_git(origin, "rev-parse", "HEAD"))
+    a, b, _ = shas
+    clone = git_fixture_env.clone_repo(f"file://{origin}", base_dir / "clone", "--depth", "1")
+    assert _git(clone, "rev-parse", "--is-shallow-repository") == "true"
+    assert not git_history.has_commit(clone, b, depth=2)
+    _SHALLOW_TEMPLATE[:] = [(base_dir, a, b, str(origin), os.getpid())]
+    return base_dir, a, b, str(origin)
+
+
+def _copy_repo_file(src: str, dst: str) -> str:
+    if "/objects/" in src:
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
+
+
 class ShallowClone(unittest.TestCase):
     """An origin with commits A <- B <- C and a depth-1 clone of C: B and its parent A are missing."""
 
     def setUp(self) -> None:
+        base_dir, self.a, self.b, old_origin = _ensure_shallow_template()
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        origin = git_fixture_env.init_repo(root / "origin", "-b", "main")
-        _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-        shas = []
-        for name in ("a", "b", "c"):
-            (origin / name).write_text(name)
-            _git(origin, "add", name)
-            _git(origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name)
-            shas.append(_git(origin, "rev-parse", "HEAD"))
-        self.a, self.b, _ = shas
-        self.clone = git_fixture_env.clone_repo(f"file://{origin}", root / "clone", "--depth", "1")
-        self.assertEqual(_git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
-        self.assertFalse(git_history.has_commit(self.clone, self.b, depth=2))
+        origin = root / "origin"
+        self.clone = root / "clone"
+        shutil.copytree(base_dir / "origin", origin, symlinks=True, copy_function=_copy_repo_file)
+        shutil.copytree(base_dir / "clone", self.clone, symlinks=True, copy_function=_copy_repo_file)
+        cfg = self.clone / ".git" / "config"
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace(old_origin, str(origin)), encoding="utf-8")
 
     def count_fetches(self, stderr: str | None = None) -> list[list[str]]:
         """The `git fetch`es made; with `stderr`, each fails with it (exit 128) instead of running git.
@@ -110,22 +151,24 @@ class ShallowClone(unittest.TestCase):
         self.assertTrue(git_history.has_commit(self.clone, self.a))
 
     def test_a_git_lock_held_by_another_process_is_retried_not_needs_history(self) -> None:
-        shallow_lock = Path(_git(self.clone, "rev-parse", "--path-format=absolute", "--git-dir")) / "shallow.lock"
-        shallow_lock.write_text("")  # what another `git fetch` into this clone holds while it runs
-        timer = threading.Timer(0.7, shallow_lock.unlink)
-        timer.start()
-        self.addCleanup(timer.cancel)
+        self.hold_shallow_lock(0.7)
         self.assertIsNone(git_history.missing_history(self.clone, [self.b], depth=2))
 
     def hold_shallow_lock(self, seconds: float | None) -> None:
         shallow_lock = Path(_git(self.clone, "rev-parse", "--path-format=absolute", "--git-dir")) / "shallow.lock"
         shallow_lock.write_text("")  # what another `git fetch` into this clone holds while it runs
-        if seconds is None:
-            self.addCleanup(shallow_lock.unlink, missing_ok=True)
-            return
-        timer = threading.Timer(seconds, shallow_lock.unlink)
-        timer.start()
-        self.addCleanup(timer.cancel)
+        self.addCleanup(shallow_lock.unlink, missing_ok=True)
+        now = [0.0]
+
+        def sleep(pause: float) -> None:
+            now[0] += pause
+            if seconds is not None and now[0] >= seconds:
+                shallow_lock.unlink(missing_ok=True)
+
+        clock = types.SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+        patch = unittest.mock.patch.object(git_history, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_a_git_lock_held_past_four_quick_retries_is_still_waited_out(self) -> None:
         # cmux#41434 review: four retries (3 s in all) and a slow concurrent fetch came back as "needs history".
@@ -429,6 +472,7 @@ def _run_parallel_main(priority_classes=(), serial_methods=()):
     total_xfail = 0
     total_xpass = 0
 
+    _ensure_shallow_template()
     ctx = multiprocessing.get_context("fork")
     pool = ctx.Pool(processes=workers)
     try:

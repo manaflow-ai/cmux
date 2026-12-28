@@ -19,10 +19,13 @@ _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
+import atexit
 import importlib.util
 import multiprocessing
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -117,8 +120,37 @@ TAIL = """  report:
 """
 
 
+_TWINS_BASE: list[tuple[Path, str, str, int]] = []
+
+
+def _cleanup_twins_base() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, creator_pid in list(_TWINS_BASE):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_twins_base)
+
+
+def _fast_copy(source, destination):
+    """Hardlink immutable script/object files; clone-copy small mutable metadata."""
+    s = str(source)
+    if (
+        "/objects/" in s
+        or "/scripts/" in s
+        or ("/cmux-git-hooks/" in s and not s.endswith(("/install.lock", "/.in-use")))
+    ):
+        try:
+            os.link(source, destination)
+            return destination
+        except OSError:
+            pass
+    return gate_tests.clone_copy(source, destination)
+
+
 class MainTwinPushTests(unittest.TestCase):
-    setUp = _fixture["setUp"]
+    _gate_setUp = _fixture["setUp"]
     copy_sources = _fixture["copy_sources"]
     git = _fixture["git"]
     write = _fixture["write"]
@@ -127,8 +159,7 @@ class MainTwinPushTests(unittest.TestCase):
     push_ref = _fixture["push_ref"]
     remote_head = _fixture["remote_head"]
 
-    def base_with_twins(self, feat=FEAT, main=MAIN):
-        """origin/feat-cmux-next and origin/main each carry their copy of the journey workflow."""
+    def _build_twins(self, feat=FEAT, main=MAIN):
         self.write(WORKFLOW, feat)
         self.commit("feat-cmux-next's journey workflow")
         self.git("push", "--quiet", "--no-verify", "origin", "feat-cmux-next")
@@ -138,6 +169,56 @@ class MainTwinPushTests(unittest.TestCase):
         self.assertEqual(self.push_ref("main", "--no-verify").returncode, 0)
         self.git("checkout", "--quiet", "feat-cmux-next")
         self.git("fetch", "--quiet", "origin")
+
+    def setUp(self):
+        if not _TWINS_BASE or not _TWINS_BASE[0][0].is_dir():
+            self._gate_setUp()
+            self.env["CMUX_PREPUSH_QUEUE_DIR"] = str(self.root)
+            self._build_twins(FEAT, MAIN)
+            base_dir = Path(tempfile.mkdtemp(prefix="cmux-prepush-twins-base-"))
+            for name in (self.repo.name, self.origin.name):
+                shutil.copytree(self.root / name, base_dir / name, symlinks=True, copy_function=gate_tests.clone_copy)
+            _TWINS_BASE[:] = [(base_dir, str(self.root), str(self.root.resolve()), os.getpid())]
+            self._has_default_twins = True
+            return
+        self.temporary = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.repo = self.root / "repository"
+        self.origin = self.root / "origin.git"
+        self.global_config = self.root / "gitconfig"
+        self.global_config.write_text("[user]\n\tname = Fixture\n\temail = fixture@example.com\n"
+                                      + git_fixture_env.CONFIG_FILE_OPT_OUT)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith("GIT_") and key not in gate_tests.AGENT_VARS}
+        self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(self.global_config),
+                        HOME=str(self.root), CMUX_LINT_TOOLS_DIR=str(gate_tests.TOOLS),
+                        CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0",
+                        CMUX_PREPUSH_QUEUE_DIR=str(self.root))
+        git_fixture_env.without_auto_maintenance(self.env)
+        base_dir, old_raw, old_real, _ = _TWINS_BASE[0]
+        for name in (self.repo.name, self.origin.name):
+            shutil.copytree(base_dir / name, self.root / name, symlinks=True, copy_function=_fast_copy)
+        gate_tests._relocate_git_metadata(self.repo, old_raw, old_real, self.root)
+        self._has_default_twins = True
+
+    def base_with_twins(self, feat=FEAT, main=MAIN):
+        """origin/feat-cmux-next and origin/main each carry their copy of the journey workflow."""
+        if feat == FEAT and main == MAIN and getattr(self, "_has_default_twins", False):
+            return
+        base = gate_tests._BASE_FIXTURES.get(type(self).copy_sources)
+        if base is not None and base[0].is_dir():
+            shutil.rmtree(self.repo, ignore_errors=True)
+            shutil.rmtree(self.origin, ignore_errors=True)
+            base_dir, old_raw, old_real, _ = base
+            for name in (self.repo.name, self.origin.name):
+                shutil.copytree(base_dir / name, self.root / name, symlinks=True, copy_function=_fast_copy)
+            gate_tests._relocate_git_metadata(self.repo, old_raw, old_real, self.root)
+        else:
+            self._gate_setUp()
+            self.env["CMUX_PREPUSH_QUEUE_DIR"] = str(self.root)
+        self._has_default_twins = False
+        self._build_twins(feat=feat, main=main)
 
     def test_a_job_change_main_lacks_is_refused_and_names_the_twin_pr_to_open(self):
         self.base_with_twins()

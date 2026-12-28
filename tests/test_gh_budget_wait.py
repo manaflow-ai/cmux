@@ -525,7 +525,7 @@ fi
         h = self.harness(refusals=1, real_sleep=True, GH_BUDGET_WAIT_MAX_SECONDS="30")
         with self.assertRaises(subprocess.TimeoutExpired):
             subprocess.run([str(h.shim), "api", "repos/o/r"], env=h.env, capture_output=True,
-                           text=True, timeout=3)
+                           text=True, timeout=0.8)
         self.assertEqual(h.waited(), 30)
 
     def test_an_unwritable_ledger_stops_the_wait(self) -> None:
