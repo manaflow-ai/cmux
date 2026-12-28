@@ -70,22 +70,22 @@ fn closed_and_waiting_summary_predicates_handle_multi_status() {
 }
 
 #[test]
-fn quiet_session_key_formats_local_remote_and_unnamed_rows() {
-    assert_eq!(quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-1"})), "worker-1");
+fn quiet_session_key_emits_unambiguous_session_ids() {
+    assert_eq!(quiet_session_key(&json!({"name": "review", "sessionId": "sid-1"})), "sid-1");
     assert_eq!(quiet_session_key(&json!({"name": "", "sessionId": "sid-2"})), "sid-2");
     assert_eq!(
-        quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-3", "peer": "host-a"})),
-        "host-a/worker-1"
+        quiet_session_key(&json!({"name": "review", "sessionId": "sid-3", "peer": "host-a"})),
+        "host-a/sid-3"
     );
     assert_eq!(
         quiet_session_key(
-            &json!({"name": "host-a/worker-1", "sessionId": "sid-4", "peer": "host-a"})
+            &json!({"name": "review", "sessionId": "host-a/sid-4", "peer": "host-a"})
         ),
-        "host-a/worker-1"
+        "host-a/sid-4"
     );
     let rendered = render_quiet(&[
-        json!({"name": "a", "sessionId": "1"}),
-        json!({"sessionId": "2", "peer": "mac2"}),
+        json!({"name": "review", "sessionId": "sid-1"}),
+        json!({"name": "review", "sessionId": "sid-2", "peer": "host-a"}),
     ]);
-    assert_eq!(rendered, "a\nmac2/2\n");
+    assert_eq!(rendered, "sid-1\nhost-a/sid-2\n");
 }
