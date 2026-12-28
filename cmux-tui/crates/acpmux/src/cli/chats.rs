@@ -16,6 +16,7 @@
 //!   A plan that needs a folder fails with exit 2 and the reason; the home
 //!   folder is never a fallback.
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -237,7 +238,7 @@ pub fn resolve_blocking(
     if let Some(home) = home {
         crate::config::set_home_override(home);
     }
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on_erased(async {
         let client = crate::daemon::connect(true).await?;
         resolve(&client, key, cwd, &[]).await
     })

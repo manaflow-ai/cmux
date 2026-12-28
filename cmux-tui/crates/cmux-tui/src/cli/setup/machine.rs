@@ -28,6 +28,7 @@
 //! the peer both ways (`--reverse`) and runs a doctor, as JSON-lines steps;
 //! once it lands this task moves to `enroll` and `reverse` reports it.
 
+use crate::block_on::BlockOnErased as _;
 use std::process::{Command, Stdio};
 
 use acpmux::peer::{SSH_PEER_PORT, ssh_target};
@@ -326,7 +327,7 @@ fn peers() -> Result<Peers, Refusal> {
         .enable_all()
         .build()
         .map_err(|error| Refusal::Failed(format!("cmux: setup machine: {error}")))?;
-    let live = runtime.block_on(async {
+    let live = runtime.block_on_erased(async {
         let client = acpmux::deliver::connect().await.ok()?;
         Some(client.request("_acpmux/peers", json!({})).await)
     });

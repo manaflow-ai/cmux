@@ -7,6 +7,7 @@
 //! `remote-link` only attaches to it and never starts a second owner there:
 //! a down daemon is an error the client shows as unreachable.
 
+use crate::block_on::BlockOnErased as _;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ pub(super) fn check_binding(
     let Some(mux) = explicit else { return Ok(stream) };
     let (_, _, admin) = crate::remote_runtime::daemon_paths(session, state_root)?;
     stream.set_nonblocking(true)?;
-    let result: anyhow::Result<_> = super::tokio_runtime()?.block_on(async {
+    let result: anyhow::Result<_> = super::tokio_runtime()?.block_on_erased(async {
         let stream = tokio::net::UnixStream::from_std(stream)?;
         tokio::time::timeout(
             std::time::Duration::from_secs(5),
