@@ -24,20 +24,6 @@ import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
 
-class LastModeHolder {
-  sessionId: string | undefined;
-  mode: string | undefined;
-
-  constructor(sessionId: string | undefined, mode: string | undefined) {
-    this.sessionId = sessionId;
-    this.mode = mode;
-  }
-
-  commit(sessionId: string | undefined, mode: string | undefined): void {
-    this.sessionId = sessionId;
-    this.mode = mode;
-  }
-}
 import { modelChipFallback } from "./agents";
 import { chipFace as faceFor } from "./chipFace";
 import {
@@ -3480,5 +3466,20 @@ function setupView(setup: HarnessSetup, t: ReturnType<typeof useT>): { strip: Qu
         chip: text,
       };
     }
+  }
+}
+
+class LastModeHolder {
+  sessionId: string | undefined;
+  mode: string | undefined;
+
+  constructor(sessionId: string | undefined, mode: string | undefined) {
+    this.sessionId = sessionId;
+    this.mode = mode;
+  }
+
+  commit(sessionId: string | undefined, mode: string | undefined): void {
+    this.sessionId = sessionId;
+    this.mode = mode;
   }
 }
