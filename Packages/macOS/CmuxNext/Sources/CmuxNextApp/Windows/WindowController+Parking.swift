@@ -25,15 +25,12 @@ extension WindowController {
               let screen = workspace.screens.first(where: \.isActive) ?? workspace.screens.first else { return [] }
         var chosen: [String: String] = [:]
         if let kept { for pane in kept.panes.values { if let key = pane.currentTabKey { chosen[pane.paneKey] = key } } }
-        let panes = screen.panes.map { pane in
-            // The parked pane's tab, else this window's remembered tab of the pane, else the daemon's default:
-            // the order a show resolves it in.
-            let remembered = state.selection.selection(in: pane.id).flatMap { tab in pane.tabs.contains { $0.id == tab } ? tab : nil }
-            let fallback = pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id
-            return HoverWakePanes.Pane(id: pane.id, selected: chosen[pane.id] ?? remembered ?? fallback)
-        }
-        let zoomed = screen.zoomedPane.flatMap { handle in screen.panes.first { $0.handle == handle }?.id }
-        return HoverWakePanes(panes, zoomed: zoomed).shownTabs()
+        return shownTabs(in: screen, chosen: chosen)
+    }
+    /// The tabs `screen` draws when shown: parked/remembered live tab or default per pane, zoomed pane alone when zoomed.
+    private func shownTabs(in screen: ScreenModel, chosen: [String: String] = [:], limit: Int = 8) -> [String] {
+        let panes = screen.panes.map { pane in HoverWakePanes.Pane(id: pane.id, selected: chosen[pane.id] ?? state.selection.selection(in: pane.id).flatMap { tab in pane.tabs.contains { $0.id == tab } ? tab : nil } ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id)) }
+        return HoverWakePanes(panes, zoomed: screen.zoomedPane.flatMap { handle in screen.panes.first { $0.handle == handle }?.id }).shownTabs(limit: limit)
     }
 
     /// The window's half of the warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md): a premounted view is built as the
@@ -60,7 +57,7 @@ extension WindowController {
               workspaceTabs: { [weak self] id in self?.shownTabsIfSelected(id) ?? [] },
               screenTabs: { [weak self] screen in
                   guard let self, let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }
-                  return model.panes.compactMap { pane in state.selection.selection(in: pane.id) ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id) }
+                  return shownTabs(in: model, limit: model.panes.count)
               },
               dropAttach: { [weak self] key in self?.services.cache.attachAhead.drop(key) ?? false },
               attachTab: { [weak self] key in self.flatMap { w in (w.services.machines.local.store.tab(id: key) != nil ? w.services.machines.local : w.services.machines.firstRemote { $0.store.tab(id: key) != nil }).flatMap { d in d.store.tab(id: key).map { w.services.cache.attachAhead($0, daemon: d, visible: false) } } } ?? false })

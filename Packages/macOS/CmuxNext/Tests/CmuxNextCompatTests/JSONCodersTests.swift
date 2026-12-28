@@ -221,5 +221,10 @@ nonisolated struct JSONCodersTests {
         var deep: Any = ["leaf": 1]
         for _ in 0..<70 { deep = ["n": deep] }
         #expect(JSONCoders.jsonData(foundation: deep, fragmentsAllowed: false) == nil)
+
+        let raw = Data(#"{"width":390,"chromium_calls":[{"method":"Emulation.setDeviceMetricsOverride","params":{"width":390}}],"mode":"device"}"#.utf8)
+        #expect(JSONCoders.rawJSONContainerField("chromium_calls", in: raw) == #"[{"method":"Emulation.setDeviceMetricsOverride","params":{"width":390}}]"#)
+        #expect(JSONCoders.rawJSONContainerField("width", in: raw) == nil)
+        #expect(JSONCoders.rawJSONContainerField("missing", in: raw) == nil)
     }
 }

@@ -93,3 +93,14 @@ fn format_hits_renders_daemon_snippet_field() {
     assert!(rendered.contains("Greptile confidence 5/5"), "{rendered}");
     assert_eq!(format_hits(&[]), "no message holds every word");
 }
+
+#[test]
+fn parses_dash_stdin_session_flag_for_search() -> Result<()> {
+    let parsed = Cli::try_parse_from(["acpmux", "search", "-s", "-", "greptile", "score"])?;
+    let Some(Command::Search(args)) = parsed.command else {
+        bail!("expected Search");
+    };
+    assert_eq!(args.sessions, vec!["-"]);
+    assert_eq!(args.query, vec!["greptile", "score"]);
+    Ok(())
+}

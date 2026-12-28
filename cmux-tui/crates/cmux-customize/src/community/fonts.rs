@@ -69,8 +69,11 @@ pub fn is_font_path(path: &str) -> bool {
 /// or `fonts/LICENSE*` (any case).
 pub fn is_license_path(path: &str) -> bool {
     plain_name(path).is_some_and(|name| {
-        let lower = name.to_ascii_lowercase();
-        lower == "ofl.txt" || lower.starts_with("license")
+        name.eq_ignore_ascii_case("ofl.txt")
+            || name
+                .as_bytes()
+                .get(.."license".len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(b"license"))
     })
 }
 
@@ -196,7 +199,10 @@ fn faces(root: &serde_json::Map<String, Value>) -> Vec<(Vec<String>, String, Val
                     face_path.push(face.clone());
                     out.push((face_path, face.clone(), value.clone()));
                 }
-            } else if font_faces::SETTING_KEY.starts_with(&format!("{here}.")) {
+            } else if font_faces::SETTING_KEY
+                .strip_prefix(&here)
+                .is_some_and(|rest| rest.starts_with('.'))
+            {
                 walk(inner, &key_path, &here, out);
             }
         }
