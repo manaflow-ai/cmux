@@ -68,7 +68,7 @@ pub(crate) async fn says_not_logged_in(program: &str, env: &BTreeMap<String, Str
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let Ok(Ok(out)) = tokio::time::timeout(STATUS_TIMEOUT, cmd.output()).await else {
+    let Ok(Ok(out)) = crate::timeout(STATUS_TIMEOUT, cmd.output()).await else {
         return false;
     };
     let text =

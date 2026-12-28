@@ -36,7 +36,7 @@ pub(super) async fn read_credential_command(
             return Err(credential_source_error("command stdout was unavailable"));
         }
     };
-    let result = tokio::time::timeout(source.timeout, async {
+    let result = crate::timeout(source.timeout, async {
         let output = match read_limited_credential(stdout).await {
             Ok(output) => output,
             // An oversized or unreadable answer still names what stderr said.

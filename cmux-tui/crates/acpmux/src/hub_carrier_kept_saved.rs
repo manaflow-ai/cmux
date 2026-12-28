@@ -191,7 +191,7 @@ impl HubCarrier {
             return false;
         }
         let why = match self.open_kept(daemon, lane, path).await {
-            Ok((mux, said, _)) => match tokio::time::timeout(self.timings.handshake, said).await {
+            Ok((mux, said, _)) => match crate::timeout(self.timings.handshake, said).await {
                 Ok(Ok(Ok(()))) => {
                     self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
                     kept.live = Some(mux);

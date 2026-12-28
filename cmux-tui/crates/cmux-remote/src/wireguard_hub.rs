@@ -285,7 +285,7 @@ enum Served {
 /// Whether the tunnel's driver is gone, or leaves a question of one turn unanswered for `within`.
 /// A tunnel without a session (this Mac offline, the peer away) still answers, and is not lost.
 async fn driver_lost(net: &WgNet, within: Duration) -> bool {
-    !matches!(tokio::time::timeout(within, net.time_since_last_handshake()).await, Ok(Ok(_)))
+    !matches!(crate::timeout(within, net.time_since_last_handshake()).await, Ok(Ok(_)))
 }
 
 /// One SOCKS5 exchange, then a bidirectional copy until either side closes.
@@ -295,7 +295,7 @@ async fn serve_connection(
     token: Option<&HubClientToken>,
     timing: HubTiming,
 ) -> Result<Served, socks::SocksError> {
-    let greeted = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+    let greeted = crate::timeout(HANDSHAKE_TIMEOUT, async {
         let greeting =
             socks::server_greet(&mut stream, token.map(HubClientToken::as_bytes), true).await?;
         if greeting == socks::Greeting::Refused {
@@ -330,12 +330,12 @@ async fn serve_connection(
     // a hub slot; cancel here instead of waiting out the TCP SYN timeout.
     let mut premature = [0; 1];
     let connected = tokio::select! {
-        result = tokio::time::timeout(timing.connect, net.connect(target)) => match result {
+        result = crate::timeout(timing.connect, net.connect(target)) => match result {
             Ok(result) => result,
             Err(_) => {
                 // Bounded too: a stuck driver answers this no more than it did the connect.
                 let asked = net.time_since_last_handshake();
-                let answer = tokio::time::timeout(timing.driver_answer, asked).await;
+                let answer = crate::timeout(timing.driver_answer, asked).await;
                 let last_handshake = answer.ok().and_then(Result::ok).flatten();
                 // The client may have left by now.
                 let reply = connect_timeout_reply(last_handshake);

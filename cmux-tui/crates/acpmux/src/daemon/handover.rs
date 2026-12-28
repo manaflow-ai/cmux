@@ -77,7 +77,7 @@ pub(super) async fn wait(home: &Path, socket: &Path) -> Option<Started> {
             let client = crate::client::Client::connect(socket).await.ok()?;
             client.request(crate::rpc::method::MUX_STATUS, json!({})).await.ok()
         };
-        if let Ok(Some(status)) = tokio::time::timeout(probe_bound, probe).await {
+        if let Ok(Some(status)) = crate::timeout(probe_bound, probe).await {
             // ACPMUX_SOCKET may name another home's daemon. Its endpoint is
             // not this launch's winner, even though it answers.
             if status.get("home").and_then(Value::as_str).map(Path::new) != Some(home)
@@ -210,7 +210,7 @@ where
         release.await;
         true
     };
-    tokio::time::timeout(budget, run).await.unwrap_or(false)
+    crate::timeout(budget, run).await.unwrap_or(false)
 }
 
 /// One ask of the daemon at `socket`: `_acpmux/shutdown` with its agents kept, once its status

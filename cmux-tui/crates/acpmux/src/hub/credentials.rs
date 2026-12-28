@@ -457,7 +457,7 @@ impl Hub {
             {
                 return Ok(());
             }
-            if tokio::time::timeout_at(deadline, set).await.is_err() {
+            if crate::timeout_at(deadline, set).await.is_err() {
                 return self.start_with_nothing_carried(session).await;
             }
         }
@@ -515,7 +515,7 @@ impl Hub {
                 ));
             }
             waited = true;
-            let _ = tokio::time::timeout(crate::codex_device_sign_in::POLL, set).await;
+            let _ = crate::timeout(crate::codex_device_sign_in::POLL, set).await;
         }
     }
 

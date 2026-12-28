@@ -366,7 +366,7 @@ impl Hub {
         tasks.writer = Some(tokio::spawn(async move {
             while let Some(mut line) = lines_rx.recv().await {
                 line.push('\n');
-                match tokio::time::timeout(WRITE_TIMEOUT, write.write_all(line.as_bytes())).await {
+                match crate::timeout(WRITE_TIMEOUT, write.write_all(line.as_bytes())).await {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) | Err(_) => return,
                 }

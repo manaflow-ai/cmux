@@ -145,12 +145,12 @@ pub(crate) async fn refuse_handshake(
         link = %link.description(),
         "refused a remote handshake"
     );
-    let _ = tokio::time::timeout(HANDSHAKE_TEARDOWN_TIMEOUT, async {
+    let _ = crate::timeout(HANDSHAKE_TEARDOWN_TIMEOUT, async {
         if link.send(refusal.encode()).await.is_err() || !drain {
             return;
         }
         while let Ok(Some(_)) = link.receive().await {}
     })
     .await;
-    let _ = tokio::time::timeout(HANDSHAKE_TEARDOWN_TIMEOUT, link.close()).await;
+    let _ = crate::timeout(HANDSHAKE_TEARDOWN_TIMEOUT, link.close()).await;
 }

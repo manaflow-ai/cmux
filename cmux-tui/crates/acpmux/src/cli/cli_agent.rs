@@ -491,7 +491,7 @@ async fn run_prompt(
             exited = &mut exit_rx, if status.is_none() && options.tty => {
                 status = Some(exited);
                 while let Ok(Some(line)) =
-                    tokio::time::timeout(TTY_DRAIN, lines.recv()).await
+                    crate::timeout(TTY_DRAIN, lines.recv()).await
                 {
                     if let Some(text) = filter.push(&line) {
                         chunk(text);

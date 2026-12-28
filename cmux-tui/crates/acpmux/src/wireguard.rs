@@ -392,7 +392,7 @@ impl Transport {
         self.stop.send_replace(true);
         let bridge = self.bridge.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         if let Some(mut bridge) = bridge
-            && tokio::time::timeout_at(deadline, &mut bridge).await.is_err()
+            && crate::timeout_at(deadline, &mut bridge).await.is_err()
         {
             tracing::warn!("WireGuard bridges did not finish before the shutdown deadline");
             bridge.abort();
@@ -436,10 +436,9 @@ pub(crate) async fn resolve_peer(
     peer: &StaticPeer,
     public_key: [u8; 32],
 ) -> Result<WgPeer> {
-    let endpoints =
-        tokio::time::timeout(CONNECT_BOUND, tokio::net::lookup_host(peer.endpoint.as_str()))
-            .await
-            .context("WireGuard endpoint lookup timed out")??;
+    let endpoints = crate::timeout(CONNECT_BOUND, tokio::net::lookup_host(peer.endpoint.as_str()))
+        .await
+        .context("WireGuard endpoint lookup timed out")??;
     // Every address the name resolves to is a path: the mesh probes
     // each one and the path selector picks (LAN before routed).
     let mut usable: Vec<SocketAddr> = Vec::new();
@@ -497,7 +496,7 @@ async fn bridge(mut listener: WgMeshListener, target: SocketAddr, mut stop: watc
                 // authenticated mesh peer; a failed connect drops just that stream.
                 let stop = stop.clone();
                 connections.spawn(async move {
-                    let Ok(Ok(local)) = tokio::time::timeout(CONNECT_BOUND, TcpStream::connect(target)).await
+                    let Ok(Ok(local)) = crate::timeout(CONNECT_BOUND, TcpStream::connect(target)).await
                         else { return };
                     let _ = local.set_nodelay(true);
                     // This is the authenticated WS listener, never the local RPC socket.

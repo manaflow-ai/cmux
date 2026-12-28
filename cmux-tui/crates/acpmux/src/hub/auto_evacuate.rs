@@ -70,13 +70,12 @@ impl Mover for SessionMove {
             let client = crate::client::Client::connect_without_caller(&socket)
                 .await
                 .map_err(|e| format!("this daemon's socket: {e:#}"))?;
-            let moved =
-                tokio::time::timeout(MOVE_BOUND, crate::cli::run::move_auto(&client, id, false))
-                    .await
-                    .map_err(|_| {
-                        format!("the move took longer than {} min", MOVE_BOUND.as_secs() / 60)
-                    })?
-                    .map_err(|e| format!("{e:#}"))?;
+            let moved = crate::timeout(MOVE_BOUND, crate::cli::run::move_auto(&client, id, false))
+                .await
+                .map_err(|_| {
+                    format!("the move took longer than {} min", MOVE_BOUND.as_secs() / 60)
+                })?
+                .map_err(|e| format!("{e:#}"))?;
             Ok(moved.host)
         })
     }

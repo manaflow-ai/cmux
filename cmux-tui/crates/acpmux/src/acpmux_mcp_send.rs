@@ -471,7 +471,7 @@ where
     if tokio::time::Instant::now() >= deadline {
         return Err(format!("send budget expired before {phase}"));
     }
-    tokio::time::timeout_at(deadline, work)
+    crate::timeout_at(deadline, work)
         .await
         .map_err(|_| format!("send budget expired during {phase}"))?
 }
@@ -715,14 +715,11 @@ pub(super) async fn aliases(
                 if tokio::time::Instant::now() >= deadline {
                     return (name, None, true);
                 }
-                let id = tokio::time::timeout_at(
-                    deadline,
-                    crate::resolve::control_route(&daemon, &name),
-                )
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .and_then(|(id, current)| current.then_some(id));
+                let id = crate::timeout_at(deadline, crate::resolve::control_route(&daemon, &name))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|(id, current)| current.then_some(id));
                 (name, id, false)
             }
             .boxed()
@@ -1017,7 +1014,7 @@ where
     let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
     let delivery = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default();
     let ask = json!({"deliveryId": delivery, "waitMs": wait_ms});
-    tokio::time::timeout_at(deadline, read(ask)).await.ok().and_then(Result::ok).unwrap_or(queued)
+    crate::timeout_at(deadline, read(ask)).await.ok().and_then(Result::ok).unwrap_or(queued)
 }
 
 /// Read a queued message's delivery progress within the shared deadline; its row.

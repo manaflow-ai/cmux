@@ -53,7 +53,7 @@ impl Hub {
                 return Err(folder_missing(&meta));
             }
             let read = tokio::task::spawn_blocking(move || origin_of(&cwd, &GitState::read(&cwd)));
-            if let Ok(Ok(Some(found))) = tokio::time::timeout(Duration::from_secs(2), read).await {
+            if let Ok(Ok(Some(found))) = crate::timeout(Duration::from_secs(2), read).await {
                 session.meta.lock().unwrap_or_else(|e| e.into_inner()).worktree = found;
                 self.save_meta(session);
             }

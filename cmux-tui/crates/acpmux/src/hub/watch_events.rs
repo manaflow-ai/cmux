@@ -272,7 +272,7 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                 .and_then(|f| hub.events_page(&local.id, 0, Some(u64::MAX), 1, None, true, &f).ok())
                 .map(|p| p.events.first().map(|e| e.seq))
         } else if let Some((peer, id)) = &linked {
-            match tokio::time::timeout(
+            match crate::timeout(
                 std::time::Duration::from_millis(250),
                 peer.request(method::MUX_EVENTS, newest_turn_page(id)),
             )
@@ -310,7 +310,7 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
         let events: Vec<crate::store::EventRecord> = if let Ok(local) = hub.resolve(key) {
             hub.events(&local.id, c.seq, 256).map_err(|e| RpcError::internal(e.to_string()))?
         } else if let Some((peer, id)) = linked {
-            let answer = tokio::time::timeout(
+            let answer = crate::timeout(
                 std::time::Duration::from_millis(250),
                 peer.request(method::MUX_EVENTS, remote_page(&id, c.seq, w.match_text.as_deref())),
             )

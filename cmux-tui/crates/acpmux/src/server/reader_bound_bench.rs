@@ -75,7 +75,7 @@ async fn stopped_reader(hub: &Arc<crate::hub::Hub>, id: &str) -> Reader {
         .await
         .unwrap();
     let mut lines = BufReader::new(rd).lines();
-    tokio::time::timeout(Duration::from_secs(30), async {
+    crate::timeout(Duration::from_secs(30), async {
         while let Some(line) = lines.next_line().await.unwrap() {
             let reply: Value = serde_json::from_str(&line).unwrap_or_default();
             if reply["id"] == 2 {

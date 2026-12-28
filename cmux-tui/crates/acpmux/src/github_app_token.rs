@@ -260,7 +260,7 @@ async fn keyring_works() -> bool {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .status();
-    matches!(tokio::time::timeout(KEYRING_TIMEOUT, status).await, Ok(Ok(s)) if s.success())
+    matches!(crate::timeout(KEYRING_TIMEOUT, status).await, Ok(Ok(s)) if s.success())
 }
 
 /// What request `r` asks of the App: its action's set, or a `token`'s own (checked against

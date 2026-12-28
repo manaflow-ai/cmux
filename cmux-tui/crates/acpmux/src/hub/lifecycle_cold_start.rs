@@ -16,7 +16,7 @@ impl Hub {
         let Some(child) = child else {
             return Some(crate::cpu_class::HarnessSeen::NotStarted);
         };
-        tokio::time::timeout(std::time::Duration::from_secs(1), child.harness_seen()).await.ok()
+        crate::timeout(std::time::Duration::from_secs(1), child.harness_seen()).await.ok()
     }
 
     /// Its starting harness, as a deadline error says it (`cpu_class::HarnessSeen`).

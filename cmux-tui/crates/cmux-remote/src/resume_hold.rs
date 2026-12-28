@@ -83,7 +83,7 @@ impl Unshaken {
 
 async fn read_handshake<T: AsyncRead + Unpin>(io: &mut T) -> Result<(Token, u64), Unshaken> {
     let mut buf = [0u8; HANDSHAKE_BYTES];
-    tokio::time::timeout(HANDSHAKE_WAIT, io.read_exact(&mut buf))
+    crate::timeout(HANDSHAKE_WAIT, io.read_exact(&mut buf))
         .await
         .map_err(|_| Unshaken::refused("the resume handshake was not answered in time"))?
         .map_err(|e| Unshaken::broke(format!("the resume handshake broke: {e}")))?;
@@ -141,7 +141,7 @@ where
     loop {
         let next = match unopened {
             // A caller's dial may hang with no bound of its own (the ssh ProxyCommand's has none).
-            Some(at) if token.is_none() => tokio::time::timeout_at(at + OPEN_AGAIN, connect())
+            Some(at) if token.is_none() => crate::timeout_at(at + OPEN_AGAIN, connect())
                 .await
                 .unwrap_or_else(|_| {
                     Err(format!(
@@ -349,7 +349,7 @@ impl<L: AsyncRead + AsyncWrite + Send + 'static> Parking<L> {
             if self.pipes().get(&token).is_none_or(|p| p.runs != run) {
                 return;
             }
-            if tokio::time::timeout_at(deadline, taken).await.is_err() {
+            if crate::timeout_at(deadline, taken).await.is_err() {
                 let mut pipes = self.pipes();
                 if pipes.get(&token).is_some_and(|p| p.runs == run) {
                     pipes.remove(&token);

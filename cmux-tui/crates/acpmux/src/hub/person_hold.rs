@@ -197,7 +197,7 @@ impl Hub {
         let answer = match triager {
             Some(triager) => {
                 let run = tokio::task::spawn_blocking(move || triager(text));
-                match tokio::time::timeout(TRIAGE_TIMEOUT, run).await {
+                match crate::timeout(TRIAGE_TIMEOUT, run).await {
                     Ok(Ok(verdict)) => return verdict,
                     Ok(Err(e)) => return Err(e.to_string()),
                     Err(_) => return Err("timed out".into()),
@@ -211,7 +211,7 @@ impl Hub {
                     TRIAGE_TIMEOUT,
                     super::complete::ModelFallback::HarnessDefault,
                 );
-                match tokio::time::timeout(TRIAGE_TIMEOUT + Duration::from_secs(1), call).await {
+                match crate::timeout(TRIAGE_TIMEOUT + Duration::from_secs(1), call).await {
                     Ok(Ok(answer)) => answer,
                     Ok(Err(e)) => return Err(e.reason().to_owned()),
                     Err(_) => return Err("timed out".into()),

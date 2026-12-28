@@ -290,12 +290,12 @@ async fn run(sudo: &Path, ask: &Ask, password: Zeroizing<String>) -> Value {
         )
     });
     let mut left_running = false;
-    let status = match tokio::time::timeout(ask.timeout, child.wait()).await {
+    let status = match crate::timeout(ask.timeout, child.wait()).await {
         Ok(status) => Some(status),
         Err(_) => {
             // SIGTERM to the group: sudo relays it to the command, which runs as root.
             signal_group(pid, SIG_TERM);
-            let _ = tokio::time::timeout(TERM_GRACE, child.wait()).await;
+            let _ = crate::timeout(TERM_GRACE, child.wait()).await;
             // Then SIGKILL to the whole group: sudo and every process of the group this daemon
             // may signal. A root process that ignored SIGTERM is past what a user's daemon can
             // kill; the agent is told so. Only while the group is there: a group id frees with
@@ -308,7 +308,7 @@ async fn run(sudo: &Path, ask: &Ask, password: Zeroizing<String>) -> Value {
             None
         }
     };
-    let (out, err) = match tokio::time::timeout(TERM_GRACE, &mut reads).await {
+    let (out, err) = match crate::timeout(TERM_GRACE, &mut reads).await {
         Ok(Ok(read)) => read,
         timed_out => {
             // A process left holding the pipes keeps the reads open: end them here, so neither
@@ -519,10 +519,9 @@ async fn may_skip_password(sudo: &Path, command: &str) -> bool {
     let Ok(mut child) = probe.spawn() else { return false };
     let listing = read_capped(child.stdout.take(), LISTING_BYTES);
     // timeout: a `sudo -l` that never ends counts as no rule; kill_on_drop ends it.
-    let Ok((status, (listing, cut))) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(child.wait(), listing)
-    })
-    .await
+    let Ok((status, (listing, cut))) =
+        crate::timeout(Duration::from_secs(10), async { tokio::join!(child.wait(), listing) })
+            .await
     else {
         return false;
     };
@@ -612,7 +611,7 @@ async fn forget_timestamp(sudo: &Path) {
         .stderr(std::process::Stdio::null())
         .status();
     // timeout: best-effort cleanup; a stuck `sudo -k` must not hold the command's answer.
-    let _ = tokio::time::timeout(Duration::from_secs(10), forget).await;
+    let _ = crate::timeout(Duration::from_secs(10), forget).await;
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

@@ -395,7 +395,7 @@ async fn one(
     );
     // A move the target turns away (an older build refusing a guarded move, say) answers within
     // moments: that reason is this pick's answer. A long move stays `moving`.
-    if !wait && let Ok(Ok(Err(reason))) = tokio::time::timeout(EARLY_REFUSAL, early_rx).await {
+    if !wait && let Ok(Ok(Err(reason))) = crate::timeout(EARLY_REFUSAL, early_rx).await {
         return refused(&id, &current, reason);
     }
     chat(&id, plan.state, &current, &left, None)
@@ -620,7 +620,7 @@ async fn resume_one(hub: &Arc<Hub>, mut p: Pending) {
 async fn saved_peers_up(hub: &Arc<Hub>) {
     const LIMIT: Duration = Duration::from_secs(15);
     let deadline = tokio::time::Instant::now() + LIMIT;
-    let _ = tokio::time::timeout(Duration::from_secs(3), hub.wait_local_ready()).await;
+    let _ = crate::timeout(Duration::from_secs(3), hub.wait_local_ready()).await;
     let wanted: Vec<String> = hub.config.read().await.peers.keys().cloned().collect();
     loop {
         let have = hub.peers();
@@ -650,7 +650,7 @@ async fn between_turns(
         }
         waited = true;
         cancel.stop()?;
-        let _ = tokio::time::timeout(Duration::from_millis(500), cancel.wake.notified()).await;
+        let _ = crate::timeout(Duration::from_millis(500), cancel.wake.notified()).await;
     }
     cancel.stop()?;
     if waited {
@@ -810,7 +810,7 @@ pub(super) async fn move_for_wake(
     let move_id = uuid::Uuid::now_v7().to_string();
     let was = hub.place_mode_of(session);
     move_line(hub, session, to, None, WAKE_WHY, &move_id, &was);
-    let outcome = match tokio::time::timeout(limit, session_move(&id, to, None, None)).await {
+    let outcome = match crate::timeout(limit, session_move(&id, to, None, None)).await {
         Ok(outcome) => outcome,
         Err(_) => Err(format!("the move ran past {}s", limit.as_secs())),
     };

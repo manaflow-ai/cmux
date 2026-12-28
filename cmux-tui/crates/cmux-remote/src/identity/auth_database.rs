@@ -296,7 +296,7 @@ impl AuthDatabase {
             if let Some(pending) = self.pending_snapshot().await {
                 return Ok(pending);
             }
-            if tokio::time::timeout_at(deadline, notified.as_mut()).await.is_err() {
+            if crate::timeout_at(deadline, notified.as_mut()).await.is_err() {
                 return self.pending_snapshot().await.ok_or(IdentityError::Timeout);
             }
         }
@@ -868,7 +868,7 @@ impl ServerAuthenticator for AuthDatabase {
                 let mut cleanup =
                     PendingDecisionCleanup::new(&self.state, invitation_id.clone(), pending_token);
                 self.pending_changed.notify_waiters();
-                let result = match tokio::time::timeout(APPROVAL_TIMEOUT, decision_rx).await {
+                let result = match crate::timeout(APPROVAL_TIMEOUT, decision_rx).await {
                     Ok(Ok(result)) => result,
                     Ok(Err(_)) => Err("enrollment approval channel closed".into()),
                     Err(_) => Err("enrollment approval timed out".into()),

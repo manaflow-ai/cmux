@@ -234,7 +234,7 @@ impl Movable {
     /// Waits for the capture to end. A loop that does not take it up within [`BEGIN_WITHIN`] loses
     /// it: the connection reads on and ends as it did before captures.
     pub(crate) async fn resumed(&self) {
-        let waited = tokio::time::timeout(BEGIN_WITHIN, self.resume.notified()).await;
+        let waited = crate::timeout(BEGIN_WITHIN, self.resume.notified()).await;
         if waited.is_err()
             && self
                 .state

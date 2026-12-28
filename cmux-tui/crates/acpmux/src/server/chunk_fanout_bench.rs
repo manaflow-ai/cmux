@@ -46,7 +46,7 @@ async fn attached(
     input.send(Message::request(1, method::INITIALIZE, hello).to_line()).await.unwrap();
     let attach = json!({"sessionId": "chat-bench", "eventStream": true});
     input.send(Message::request(2, method::MUX_ATTACH, attach).to_line()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
+    crate::timeout(Duration::from_secs(60), async {
         loop {
             let reply: Value = serde_json::from_str(&outgoing.recv().await.unwrap()).unwrap();
             if reply["id"] == 2 {
@@ -89,7 +89,7 @@ async fn chunk_fanout_event_streams() {
         let mut compact = 0;
         for client in &mut clients {
             let mut got = 0;
-            tokio::time::timeout(Duration::from_secs(300), async {
+            crate::timeout(Duration::from_secs(300), async {
                 while got < CHUNKS {
                     let line = client.recv().await.unwrap();
                     if line.contains(method::MUX_CHUNK) {

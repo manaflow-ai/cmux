@@ -342,8 +342,7 @@ impl Client {
         loop {
             let (mut stream, _) =
                 listener.accept().await.map_err(|e| Failure::new("listener", e.to_string()))?;
-            let Ok(Some(target)) =
-                tokio::time::timeout(REQUEST_WAIT, read_target(&mut stream)).await
+            let Ok(Some(target)) = crate::timeout(REQUEST_WAIT, read_target(&mut stream)).await
             else {
                 let _ = respond(&mut stream, "400 Bad Request", "Bad request.").await;
                 continue;

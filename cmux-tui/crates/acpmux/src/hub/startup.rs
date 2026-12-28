@@ -236,7 +236,7 @@ impl Hub {
         &self,
         wait: std::time::Duration,
     ) -> Result<(), crate::rpc::RpcError> {
-        if tokio::time::timeout(wait, self.wait_spawn_ready()).await.is_ok() {
+        if crate::timeout(wait, self.wait_spawn_ready()).await.is_ok() {
             return Ok(());
         }
         let phase = self.loading_status()["phase"].as_str().unwrap_or("unknown").to_owned();

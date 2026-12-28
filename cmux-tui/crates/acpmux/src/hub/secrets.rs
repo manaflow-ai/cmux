@@ -315,7 +315,7 @@ impl Hub {
         self.append(session, "mux", kind.request, record);
         let prev = session.status();
         self.set_waiting(session, kind.wait);
-        let answer = tokio::time::timeout(ttl, rx).await.ok().and_then(Result::ok);
+        let answer = crate::timeout(ttl, rx).await.ok().and_then(Result::ok);
         // A cancelled or expired card is gone from the pane as well.
         self.secrets.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&secret_id);
         let outcome = match answer {
@@ -634,7 +634,7 @@ impl Hub {
                 tokio::join!(read_capped(stdout, cap), read_capped(stderr, cap), child.wait());
             status.map(|status| (out, err, status))
         };
-        let result = match tokio::time::timeout(RUN_TIMEOUT, run).await {
+        let result = match crate::timeout(RUN_TIMEOUT, run).await {
             Err(_) => {
                 #[cfg(unix)]
                 if let Some(pid) = group.and_then(|p| i32::try_from(p).ok()) {

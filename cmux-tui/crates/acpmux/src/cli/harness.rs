@@ -1154,7 +1154,7 @@ async fn run_short(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(limit, cmd.output())
+    let out = crate::timeout(limit, cmd.output())
         .await
         .map_err(|_| format!("did not finish in {} s", limit.as_secs()))?
         .map_err(|e| e.to_string())?;
@@ -1278,7 +1278,7 @@ async fn acp_steps(
                 }
             }
             // timeout: reap after SIGKILL to the group; a killed child exits at once, 5 s only bounds a stuck reap.
-            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            let _ = crate::timeout(Duration::from_secs(5), child.wait()).await;
             drain.abort();
             return;
         }
@@ -1309,8 +1309,8 @@ async fn acp_steps(
             libc::killpg(pid as libc::pid_t, libc::SIGKILL);
         }
     }
-    let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-    if tokio::time::timeout(Duration::from_secs(2), &mut drain).await.is_err() {
+    let _ = crate::timeout(Duration::from_secs(5), child.wait()).await;
+    if crate::timeout(Duration::from_secs(2), &mut drain).await.is_err() {
         drain.abort();
     }
     let text = stderr_tail.lock().map(|t| t.text()).unwrap_or_default();
