@@ -19,7 +19,19 @@ public nonisolated struct TerminalCommitLink: Sendable {
     /// Whether `text` reads as a commit hash: 7 to 40 lowercase hex digits with a letter among
     /// them (a run of digits is a number).
     public static func isHash(_ text: String) -> Bool {
-        (7...40).contains(text.count) && text.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
+        let fast: Bool? = text.utf8.withContiguousStorageIfAvailable { buf -> Bool in
+            let n = buf.count
+            guard n >= 7 && n <= 40 else { return false }
+            var hasLetter = false
+            for b in buf {
+                if (b &- 0x30) < 10 { continue }
+                if (b &- 0x61) < 6 { hasLetter = true; continue }
+                return false
+            }
+            return hasLetter
+        }
+        if let fast { return fast }
+        return (7...40).contains(text.count) && text.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
             && text.contains(where: \.isLetter)
     }
 
@@ -34,6 +46,17 @@ public nonisolated struct TerminalCommitLink: Sendable {
 
     /// `/commit/` (GitHub, Gitea, Codeberg), `/-/commit/` (GitLab), `/commits/` (Bitbucket).
     public static func commitPath(host: String) -> String {
+        if let fast: String = host.utf8.withContiguousStorageIfAvailable({ buf in
+            let n = buf.count
+            if BrowserUTF8FastPaths.equalsLowerASCII(buf, start: 0, end: n, "bitbucket.org") { return "/commits/" }
+            if BrowserUTF8FastPaths.equalsLowerASCII(buf, start: 0, end: n, "gitlab.com")
+                || BrowserUTF8FastPaths.hasPrefixLowerASCII(buf, start: 0, end: n, "gitlab.") {
+                return "/-/commit/"
+            }
+            return "/commit/"
+        }) {
+            return fast
+        }
         let host = host.lowercased()
         if host == "bitbucket.org" { return "/commits/" }
         if host == "gitlab.com" || host.hasPrefix("gitlab.") { return "/-/commit/" }
@@ -46,6 +69,7 @@ public nonisolated struct TerminalCommitLink: Sendable {
     /// is its transport's, so its page is plain `https`. Nil for a local path or a remote with no
     /// owner and name.
     public static func webBase(remote: String) -> URL? {
+        if let fast = fastASCIIWebBase(remote: remote) { return fast }
         var text = remote.trimmingCharacters(in: .whitespaces)
         var host: String, path: String
         var scheme = "https", port = ""
@@ -100,12 +124,12 @@ public nonisolated struct TerminalCommitLink: Sendable {
                     } else {
                         guard let text = try? String(contentsOf: dotGit, encoding: .utf8),
                               let line = text.split(whereSeparator: \.isNewline).first, line.hasPrefix("gitdir:") else { return nil }
-                        let target = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+                        let target = BrowserUTF8FastPaths.trimHorizontalWhitespace(String(line.dropFirst("gitdir:".count)))
                         git = URL(fileURLWithPath: target, isDirectory: true, relativeTo: folder).standardizedFileURL
                     }
                     common = git
                     if let shared = try? String(contentsOf: git.appendingPathComponent("commondir"), encoding: .utf8) {
-                        common = URL(fileURLWithPath: shared.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true,
+                        common = URL(fileURLWithPath: BrowserUTF8FastPaths.trimWhitespace(shared), isDirectory: true,
                                      relativeTo: git).standardizedFileURL
                     }
                     return
@@ -123,12 +147,12 @@ public nonisolated struct TerminalCommitLink: Sendable {
             var remotes: [(name: String, url: String)] = []
             var section: String?
             for raw in config.split(whereSeparator: \.isNewline) {
-                let line = raw.trimmingCharacters(in: .whitespaces)
+                let line = BrowserUTF8FastPaths.trimHorizontalWhitespace(String(raw))
                 if line.hasPrefix("[") {
                     section = line.hasPrefix("[remote \"") && line.hasSuffix("\"]")
                         ? String(line.dropFirst("[remote \"".count).dropLast(2)) : nil
                 } else if let section, let equals = line.firstIndex(of: "="),
-                          line[..<equals].trimmingCharacters(in: .whitespaces).lowercased() == "url" {
+                          BrowserUTF8FastPaths.equalsLowerASCII(BrowserUTF8FastPaths.trimHorizontalWhitespace(String(line[..<equals])), "url") {
                     remotes.append((section, Self.configValue(line[line.index(after: equals)...])))
                 }
             }
@@ -140,25 +164,26 @@ public nonisolated struct TerminalCommitLink: Sendable {
         /// inside them), and a `#` or `;` outside quotes starting a comment.
         static func configValue(_ raw: Substring) -> String {
             var value = "", quoted = false, escaped = false
-            for character in raw.trimmingCharacters(in: .whitespaces) {
+            for character in BrowserUTF8FastPaths.trimHorizontalWhitespace(String(raw)) {
                 if escaped { value.append(character); escaped = false; continue }
                 switch character {
                 case "\\": escaped = true
                 case "\"": quoted.toggle()
-                case "#" where !quoted, ";" where !quoted: return value.trimmingCharacters(in: .whitespaces)
+                case "#" where !quoted, ";" where !quoted: return BrowserUTF8FastPaths.trimHorizontalWhitespace(value)
                 default: value.append(character)
                 }
             }
-            return value.trimmingCharacters(in: .whitespaces)
+            return BrowserUTF8FastPaths.trimHorizontalWhitespace(value)
         }
 
-        /// The one full object name starting with `prefix`, from the loose objects and the pack
-        /// indexes (and their alternates); nil for none or more than one.
+        /// The unique full hash starting with `prefix` in the repository's object store, or nil.
         func object(_ prefix: String, fileManager: FileManager) -> String? {
-            var stores = [common.appendingPathComponent("objects", isDirectory: true)]
+            var stores = [common.appendingPathComponent("objects")]
             if let alternates = try? String(contentsOf: stores[0].appendingPathComponent("info/alternates"), encoding: .utf8) {
-                stores += alternates.split(whereSeparator: \.isNewline).prefix(8).map {
-                    URL(fileURLWithPath: String($0), isDirectory: true, relativeTo: stores[0]).standardizedFileURL
+                for raw in alternates.split(whereSeparator: \.isNewline) {
+                    let line = BrowserUTF8FastPaths.trimHorizontalWhitespace(String(raw))
+                    guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+                    stores.append(URL(fileURLWithPath: line, isDirectory: true, relativeTo: stores[0]).standardizedFileURL)
                 }
             }
             var found = Set<String>()
@@ -186,58 +211,80 @@ public nonisolated struct TerminalCommitLink: Sendable {
         let count: Int
 
         init?(_ data: Data) {
-            guard data.count >= 8 + 1024, data.prefix(8) == Data([0xFF, 0x74, 0x4F, 0x63, 0, 0, 0, 2]) else { return nil }
-            self.data = data
-            count = Int(Self.uint32(data, at: 8 + 255 * 4))
-            guard data.count >= 8 + 1024 + count * 20 else { return nil }
-            // Every bucket's end within the names, never before the last one's: a damaged index
-            // would otherwise send the search past the end of the file.
-            var previous = 0
-            for bucket in 0..<256 {
-                let end = Int(Self.uint32(data, at: 8 + bucket * 4))
-                guard end >= previous, end <= count else { return nil }
-                previous = end
+            let validCount: Int? = data.withUnsafeBytes { raw -> Int? in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                guard bytes.count >= 8 + 1024,
+                      bytes[0] == 0xFF, bytes[1] == 0x74, bytes[2] == 0x4F, bytes[3] == 0x63,
+                      bytes[4] == 0, bytes[5] == 0, bytes[6] == 0, bytes[7] == 2 else { return nil }
+                let total = Int(Self.uint32(bytes, at: 8 + 255 * 4))
+                guard bytes.count >= 8 + 1024 + total * 20 else { return nil }
+                // Every bucket's end within the names, never before the last one's: a damaged index
+                // would otherwise send the search past the end of the file.
+                var previous = 0
+                for bucket in 0..<256 {
+                    let end = Int(Self.uint32(bytes, at: 8 + bucket * 4))
+                    guard end >= previous, end <= total else { return nil }
+                    previous = end
+                }
+                return total
             }
+            guard let validCount else { return nil }
+            self.data = data
+            self.count = validCount
         }
 
         /// Up to `limit` names that start with the hex `prefix`.
         func names(withPrefix prefix: String, limit: Int) -> [String] {
-            let nibbles = prefix.compactMap { $0.hexDigitValue.map(UInt8.init) }
-            guard nibbles.count == prefix.count, nibbles.count >= 2 else { return [] }
-            let first = Int(nibbles[0] << 4 | nibbles[1])
-            var low = first == 0 ? 0 : Int(Self.uint32(data, at: 8 + (first - 1) * 4))
-            var high = Int(Self.uint32(data, at: 8 + first * 4))
-            // The first name not below the prefix (padded with zero nibbles).
-            while low < high {
-                let middle = (low + high) / 2
-                if compare(middle, nibbles) < 0 { low = middle + 1 } else { high = middle }
+            var nibbles: [UInt8] = []
+            nibbles.reserveCapacity(prefix.utf8.count)
+            for b in prefix.utf8 {
+                guard let v = BrowserUTF8FastPaths.hexValue(b) else { return [] }
+                nibbles.append(v)
             }
-            var names: [String] = []
-            var index = low
-            while index < count, names.count < limit, compare(index, nibbles) == 0 {
-                names.append(name(index))
-                index += 1
+            guard nibbles.count >= 2 else { return [] }
+            return data.withUnsafeBytes { raw -> [String] in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                let first = Int(nibbles[0] << 4 | nibbles[1])
+                var low = first == 0 ? 0 : Int(Self.uint32(bytes, at: 8 + (first - 1) * 4))
+                var high = Int(Self.uint32(bytes, at: 8 + first * 4))
+                // The first name not below the prefix (padded with zero nibbles).
+                while low < high {
+                    let middle = (low + high) >> 1
+                    if Self.compare(bytes, index: middle, nibbles: nibbles) < 0 { low = middle + 1 } else { high = middle }
+                }
+                var names: [String] = []
+                var index = low
+                while index < count, names.count < limit, Self.compare(bytes, index: index, nibbles: nibbles) == 0 {
+                    names.append(Self.name(bytes, index: index))
+                    index += 1
+                }
+                return names
             }
-            return names
         }
 
         /// The name at `index` against the prefix: negative below it, zero starting with it.
-        private func compare(_ index: Int, _ nibbles: [UInt8]) -> Int {
-            let base = data.startIndex + 8 + 1024 + index * 20
-            for (position, nibble) in nibbles.enumerated() {
-                let byte = data[base + position / 2]
-                let value = position.isMultiple(of: 2) ? byte >> 4 : byte & 0x0F
-                if value != nibble { return value < nibble ? -1 : 1 }
+        @inline(__always)
+        private static func compare(_ bytes: UnsafeBufferPointer<UInt8>, index: Int, nibbles: [UInt8]) -> Int {
+            let base = 8 + 1024 + index * 20
+            for position in 0..<nibbles.count {
+                let byte = bytes[base + (position >> 1)]
+                let value = (position & 1) == 0 ? (byte >> 4) : (byte & 0x0F)
+                let target = nibbles[position]
+                if value != target { return value < target ? -1 : 1 }
             }
             return 0
         }
 
-        private static let hexDigits = Array("0123456789abcdef".utf8)
+        private static let hexDigits: [UInt8] = [
+            0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+            0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+        ]
 
-        private func name(_ index: Int) -> String {
-            let base = data.startIndex + 8 + 1024 + index * 20
+        private static func name(_ bytes: UnsafeBufferPointer<UInt8>, index: Int) -> String {
+            let base = 8 + 1024 + index * 20
             return String(unsafeUninitializedCapacity: 40) { buffer in
-                for (offset, byte) in data[base..<base + 20].enumerated() {
+                for offset in 0..<20 {
+                    let byte = bytes[base + offset]
                     buffer[offset * 2] = Self.hexDigits[Int(byte >> 4)]
                     buffer[offset * 2 + 1] = Self.hexDigits[Int(byte & 0x0F)]
                 }
@@ -245,9 +292,12 @@ public nonisolated struct TerminalCommitLink: Sendable {
             }
         }
 
-        private static func uint32(_ data: Data, at offset: Int) -> UInt32 {
-            let base = data.startIndex + offset
-            return data[base..<base + 4].reduce(0) { $0 << 8 | UInt32($1) }
+        @inline(__always)
+        private static func uint32(_ bytes: UnsafeBufferPointer<UInt8>, at offset: Int) -> UInt32 {
+            (UInt32(bytes[offset]) << 24)
+                | (UInt32(bytes[offset + 1]) << 16)
+                | (UInt32(bytes[offset + 2]) << 8)
+                | UInt32(bytes[offset + 3])
         }
     }
 }
