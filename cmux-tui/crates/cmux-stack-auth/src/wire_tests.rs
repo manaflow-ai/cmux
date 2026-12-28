@@ -57,3 +57,43 @@ fn a_session_debug_line_has_no_token() {
     assert!(!line.contains("tok-"), "{line}");
     assert!(line.contains("<redacted>"));
 }
+
+#[test]
+fn redacted_endpoint_and_form_preserve_edge_cases() {
+    // Non-ASCII segment is redacted as ID even when short.
+    assert_eq!(redacted_endpoint("/api/v1/café/users"), "/api/v1/ID/users");
+    // Fragment truncation matches query truncation.
+    assert_eq!(redacted_endpoint("/api/v1/users#section"), "/api/v1/users");
+    // Exact 200-char cap across segment boundaries.
+    let long_id_path =
+        "/".to_owned() + &(0..120).map(|i| format!("USR{i}")).collect::<Vec<_>>().join("/");
+    let redacted = redacted_endpoint(&long_id_path);
+    assert_eq!(redacted.chars().count(), 200);
+    assert!(redacted.starts_with("/ID/ID/ID"));
+    // Empty and multi-pair form encoding.
+    assert_eq!(form(&[]), "");
+    assert_eq!(
+        form(&[("k", "plain_123-_.~"), ("q", "a+b=c&d%e")]),
+        "k=plain_123-_.~&q=a%2Bb%3Dc%26d%25e"
+    );
+    // Case-insensitive BodyKind content-type matching.
+    assert_eq!(BodyKind::classify(Some("APPLICATION/PROBLEM+JSON"), b"plain"), BodyKind::Json);
+    assert_eq!(BodyKind::classify(Some("Text/Html; charset=utf-8"), b"{"), BodyKind::Html);
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn hexclave_header_str_prefers_hexclave_falls_back_to_stack_and_handles_long_suffix() {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-stack-known-error", reqwest::header::HeaderValue::from_static("legacy_err"));
+    assert_eq!(hexclave_header_str(&headers, "known-error"), Some("legacy_err"));
+    headers.insert("x-hexclave-known-error", reqwest::header::HeaderValue::from_static("new_err"));
+    assert_eq!(hexclave_header_str(&headers, "known-error"), Some("new_err"));
+
+    let long_suffix = "a".repeat(70);
+    let long_name = format!("x-stack-{long_suffix}");
+    if let Ok(name) = reqwest::header::HeaderName::from_bytes(long_name.as_bytes()) {
+        headers.insert(name, reqwest::header::HeaderValue::from_static("long_val"));
+        assert_eq!(hexclave_header_str(&headers, &long_suffix), Some("long_val"));
+    }
+}
