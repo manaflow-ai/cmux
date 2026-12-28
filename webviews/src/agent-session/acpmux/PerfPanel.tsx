@@ -101,6 +101,16 @@ export function PerfPanel({
   const [busy, setBusy] = useState(false);
   /// Where the read loop starts: set with each status answer.
   const startAfter = useRef(0);
+  const mountedRef = useRef(true);
+  const togglingRef = useRef(false);
+  const copyingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   /// The switch's answer: the tab and the page's reporter follow it, and a watch just turned on is
   /// read from its start (its count restarts).
@@ -165,6 +175,8 @@ export function PerfPanel({
   }, [on, send, reporter]);
 
   const toggle = async (next: boolean) => {
+    if (togglingRef.current) return;
+    togglingRef.current = true;
     setBusy(true);
     setNotice(undefined);
     // No `finally`: the React Compiler cannot memoize a try with one (react-doctor react-hooks-js/todo).
@@ -172,26 +184,34 @@ export function PerfPanel({
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     );
+    togglingRef.current = false;
+    if (!mountedRef.current) return;
     setBusy(false);
     if ("error" in answer) setNotice(t("inspector.perfFailed", { message: errorText(answer.error) }));
     else apply(answer.value);
   };
 
   const copyDiagnosis = async () => {
+    if (copyingRef.current) return;
+    copyingRef.current = true;
     setNotice(undefined);
-    let snapshot: unknown;
-    try {
-      snapshot = await send({ op: "snapshot" });
-    } catch (error) {
-      setNotice(t("inspector.perfFailed", { message: errorText(error) }));
+    const snapshotResult = await send({ op: "snapshot" }).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    );
+    if ("error" in snapshotResult) {
+      copyingRef.current = false;
+      if (mountedRef.current) setNotice(t("inspector.perfFailed", { message: errorText(snapshotResult.error) }));
       return;
     }
     const text = JSON.stringify(
-      { type: "cmux-perf-diagnosis", copiedAt: new Date().toISOString(), snapshot, page: page() },
+      { type: "cmux-perf-diagnosis", copiedAt: new Date().toISOString(), snapshot: snapshotResult.value, page: page() },
       null,
       2,
     );
-    setNotice((await copy(text)) ? t("inspector.perfCopied") : t("inspector.copyFailed"));
+    const copied = await copy(text).catch(() => false);
+    copyingRef.current = false;
+    if (mountedRef.current) setNotice(copied ? t("inspector.perfCopied") : t("inspector.copyFailed"));
   };
 
   const notes = notesOf(events);
