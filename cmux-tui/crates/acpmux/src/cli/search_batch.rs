@@ -97,21 +97,27 @@ pub(crate) fn search_batch_item(query: &str, res: Result<Value, String>) -> Valu
     }
 }
 
-fn print_hits(hits: &[Value]) {
+pub(crate) fn format_hits(hits: &[Value]) -> String {
     if hits.is_empty() {
-        println!("no message holds every word");
-        return;
+        return "no message holds every word".to_owned();
     }
-    println!("{:<8} {:<5} {:<9} TEXT", "SEQ", "AGE", "ROLE");
+    let mut lines = vec![format!("{:<8} {:<5} {:<9} TEXT", "SEQ", "AGE", "ROLE")];
     for h in hits {
-        println!(
+        let snippet =
+            h.get("snippet").or_else(|| h.get("text")).and_then(Value::as_str).unwrap_or("");
+        lines.push(format!(
             "{:<8} {:<5} {:<9} {}",
             h.get("seq").and_then(Value::as_u64).unwrap_or(0),
             h.get("at").and_then(Value::as_u64).map(age).unwrap_or_else(|| "-".into()),
             h.get("role").and_then(Value::as_str).unwrap_or("-"),
-            h.get("text").and_then(Value::as_str).unwrap_or(""),
-        );
+            snippet,
+        ));
     }
+    lines.join("\n")
+}
+
+fn print_hits(hits: &[Value]) {
+    println!("{}", format_hits(hits));
 }
 
 /// Dispatch `acpmux search`: cross-session when `--session` is omitted, targeted single- or

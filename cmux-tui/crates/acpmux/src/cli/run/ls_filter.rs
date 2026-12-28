@@ -131,8 +131,8 @@ pub struct LsArgs {
     /// prompt); the daemon reads each chat's usage first.
     #[arg(long, short)]
     pub(super) wide: bool,
-    /// Print only one session key per line (`name` or `id`, prefixed with `peer/` for remote rows)
-    /// for scripting/piping into `acpmux last`, `acpmux info`, or `acpmux search -s`.
+    /// Print only one exact session id per line (`sessionId`, or `peer/sessionId` for remote rows)
+    /// for unambiguous scripting/piping into `acpmux last`, `acpmux info`, or `acpmux search -s`.
     #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads", "archived"])]
     pub(super) quiet: bool,
     /// Only the leaders: each live session other live sessions report to (their tag
@@ -224,21 +224,21 @@ pub(super) fn is_live(row: &Value) -> bool {
     row["status"].as_str() != Some("closed")
 }
 
-/// Script-friendly session key for `acpmux ls -q/--quiet`: `name` (falling back to `sessionId`),
-/// prefixed with `peer/` for remote sessions so every line works directly in `acpmux last`/`info`.
+/// Unambiguous session key for `acpmux ls -q/--quiet`: `sessionId` (prefixed with `peer/` for
+/// remote sessions) so duplicate session names across hosts or machines never cause ambiguity in
+/// downstream `acpmux last`, `acpmux info`, or `acpmux search -s` commands.
 pub(super) fn quiet_session_key(row: &Value) -> String {
-    let base = row
-        .get("name")
+    let id = row
+        .get("sessionId")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| row.get("sessionId").and_then(Value::as_str))
         .unwrap_or("");
     match row.get("peer").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()) {
-        Some(peer) if !base.is_empty() && !base.starts_with(&format!("{peer}/")) => {
-            format!("{peer}/{base}")
+        Some(peer) if !id.is_empty() && !id.starts_with(&format!("{peer}/")) => {
+            format!("{peer}/{id}")
         }
-        _ => base.to_owned(),
+        _ => id.to_owned(),
     }
 }
 

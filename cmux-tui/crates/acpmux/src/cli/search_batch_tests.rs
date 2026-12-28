@@ -79,3 +79,17 @@ fn builds_params_and_formats_batch_items() {
 fn rejects_role_without_session() {
     assert!(Cli::try_parse_from(["acpmux", "search", "--role", "user", "hello"]).is_err());
 }
+
+#[test]
+fn format_hits_renders_daemon_snippet_field() {
+    let rendered = format_hits(&[json!({
+        "seq": 42,
+        "at": 1,
+        "role": "assistant",
+        "snippet": "Greptile confidence 5/5"
+    })]);
+    assert!(rendered.contains("42"), "{rendered}");
+    assert!(rendered.contains("assistant"), "{rendered}");
+    assert!(rendered.contains("Greptile confidence 5/5"), "{rendered}");
+    assert_eq!(format_hits(&[]), "no message holds every word");
+}
