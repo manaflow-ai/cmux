@@ -212,13 +212,13 @@ import Testing
         panel.setShown(true)
         defer { panel.hide() }
         // With no window server connection (a test step over SSH) the panel has no number and no capture runs.
-        guard panel.windowNumber > 0 else { return }
-        let id = CGWindowID(panel.windowNumber)
-        // The window server takes the new window in its own time.
+        guard let id = CGWindowID(exactly: panel.windowNumber), id > 0 else { return }
         for _ in 0..<40 where !CaptureExcludedWindows().windowIDs.contains(id) { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(CaptureExcludedWindows().windowIDs.contains(id), "left out of cmux's captures")
+        let left = CaptureExcludedWindows().windowIDs.contains(id), info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]])?.first
+        #expect(info?[kCGWindowIsOnscreen as String] as? Bool == true, "the window server never showed it: \(info.map { "\($0)" } ?? "not listed"), panel visible \(panel.isVisible)")
+        #expect(info == nil || info?[kCGWindowSharingState as String] as? Int == 0, "SHARING STATE \(info?[kCGWindowSharingState as String] ?? "none given"): a capture may show the sheet")
+        #expect(left, "left out of cmux's captures")
     }
-
     /// The sheet's Allow refuses a click that is not the person's own (a remote driver's posted click) and a
     /// press through its action (Accessibility): nothing is granted, and the sheet says why instead of
     /// doing nothing. The gate is unchanged: the person's own click still grants.

@@ -130,6 +130,8 @@ public nonisolated struct JoinConsentStrings {
     static var askNote: String { s("devices.join.ask.note", "You can change this later in Settings > Devices.") }
     /// Allow and Deny take only a click; the switch in Settings is the way for a person who uses none.
     static var askMouseNote: String { s("devices.join.ask.mouseNote", "Without a mouse, use Settings > Devices.") }
+    /// Not now that was not kept: the sheet stays up.
+    static var notNowNotSaved: String { s("devices.join.ask.notNowNotSaved", "Not saved: this Mac could not store your answer. Try again.") }
     static var deny: String { s("devices.join.ask.deny", "Deny") }
     /// The sheet's decline: Not now for a workspace ask (it is answered once), Deny otherwise.
     static func decline(_ surface: JoinConsentSurface) -> String {

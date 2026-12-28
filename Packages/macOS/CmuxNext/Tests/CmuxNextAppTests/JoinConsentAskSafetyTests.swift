@@ -197,11 +197,51 @@ import Testing
         #expect(model.ask == nil, "only cmux coming to the front shows it")
         await model.cameForward(at: start + .seconds(10 * 60))
         #expect(model.ask?.requester == "studio-mini")
-        // The person's Not now is final, also when acpmux did not take it.
-        fake.takes = false
+        // The person's Not now is final.
         _ = await model.answer(allow: false)
         await model.cameForward(at: start + .seconds(3600))
         #expect(model.ask == nil && fake.writes == ["signedInMachines false"])
+    }
+
+    /// A Not now that was not kept never looks as if it was: the sheet stays up and says so. A second one that is not
+    /// kept either puts the sheet away with no answer, so a broken acpmux never leaves it up, and the ask comes back.
+    @Test(arguments: ["read", "line", "set"]) func aNotNowThatIsNotKeptSaysSo(fails: String) async {
+        let fake = asked(account: "user_1")
+        let base = fake.services()
+        let broken = Counter()
+        let model = JoinConsentModel(services: JoinConsentServices(
+            status: base.status, openLine: { broken.value == 1 && fails == "line" ? nil : await base.openLine() }, enabled: base.enabled,
+            confirmOwner: base.confirmOwner, askShown: base.askShown, markAskShown: base.markAskShown))
+        await model.refresh()
+        broken.value = 1
+        fake.readFails = fails == "read"
+        fake.takes = fails != "set"
+        #expect(await model.answer(allow: false) != nil)
+        #expect(model.ask != nil && model.askError == JoinConsentStrings.notNowNotSaved)
+        let start = ContinuousClock.now
+        #expect(await model.answer(allow: false) != nil)
+        #expect(model.ask == nil)
+        broken.value = 0
+        (fake.readFails, fake.takes) = (false, true)
+        await model.cameForward(at: start + .seconds(11 * 60))
+        #expect(model.ask != nil, "it was never answered")
+        #expect(await model.answer(allow: false) == nil)
+        #expect(model.ask == nil && model.askError == nil && fake.record.signedInMachines == false)
+    }
+
+    /// An account that can't be read is no proof of the one that was asked, for Allow too.
+    @Test func anUnreadAccountGrantsNothing() async {
+        let fake = asked()
+        let base = fake.services()
+        let model = JoinConsentModel(services: JoinConsentServices(
+            status: base.status, openLine: base.openLine, enabled: base.enabled,
+            confirmOwner: { surface in
+                fake.readFails = true
+                return await base.confirmOwner(surface)
+            }, askShown: base.askShown, markAskShown: base.markAskShown))
+        await model.refresh()
+        #expect(await model.answer(allow: true) != nil)
+        #expect(fake.confirms.count == 1 && fake.writes.isEmpty && model.ask != nil)
     }
 
     /// Not now is kept for good, so it too is only for the account that was asked. Turning the switch off always goes through.
