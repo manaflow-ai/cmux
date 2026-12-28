@@ -119,6 +119,7 @@ extension VerticalTabListView {
         drag = nil
         guard let row = listLayout.row(at: content) else {
             press = nil
+            dragGuard.remove()
             return
         }
         switch row.kind {
@@ -142,6 +143,7 @@ extension VerticalTabListView {
         case .separator:
             press = nil
         }
+        if press != nil { dragGuard.install() } else { dragGuard.remove() }
         needsDisplay = true
     }
 
@@ -199,6 +201,7 @@ extension VerticalTabListView {
         let dragged = drag
         press = nil
         drag = nil
+        dragGuard.remove()
         defer {
             updateHover(at: point)
             collapseIfPointerLeft()
@@ -224,6 +227,17 @@ extension VerticalTabListView {
                 model.clearMultiSelection()
             }
         }
+    }
+
+    /// Cancels an active press or drag without moving tabs, restoring hover and hover-expansion.
+    func cancelDrag() {
+        dragGuard.remove()
+        guard press != nil || drag != nil else { return }
+        press = nil
+        drag = nil
+        clearHover()
+        collapseIfPointerLeft()
+        needsDisplay = true
     }
 
     /// The drop: the strip's intents for the slot (`VerticalTabDrop`).

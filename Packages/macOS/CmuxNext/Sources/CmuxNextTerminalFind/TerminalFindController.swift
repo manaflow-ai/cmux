@@ -62,6 +62,8 @@ public final class TerminalFindController {
     @ObservationIgnored var searchGeneration = 0
     /// The daemon could not serve a search (too old): Ghostty's screen search takes over.
     @ObservationIgnored var historyUnavailable = false
+    /// History search fell back to Ghostty's screen needle for a match the mirror could not select.
+    @ObservationIgnored var usedFallbackNeedle = false
 
     /// - Parameter target: The terminal to search; set later when it
     ///   needs this controller to exist first.
@@ -136,6 +138,7 @@ public final class TerminalFindController {
     public func close(restoringFocus: Bool = true) {
         guard isPresented else { return }
         isPresented = false
+        usedFallbackNeedle = false
         resetResults()
         target?.endSearch()
         guard restoringFocus, let target else { return }
@@ -165,7 +168,7 @@ public final class TerminalFindController {
 
     /// Ghostty's match count for the current needle (nil when the search stopped).
     public func receiveTotal(_ total: Int?) {
-        guard !searchesHistory else { return } // the daemon's count is the one shown
+        guard isPresented, !query.isEmpty, !searchesHistory else { return } // the daemon's count is the one shown
         self.total = total
         guard let total, total > 0 else {
             // A new needle restarts the count at zero; a reveal sent for
@@ -173,7 +176,7 @@ public final class TerminalFindController {
             revealSent = false
             return
         }
-        guard isPresented, revealPending, !revealSent, selected == nil else { return }
+        guard revealPending, !revealSent, selected == nil else { return }
         // Select the first match so the count reads "1 of N" and Ghostty
         // scrolls it into view, even when it is up in scrollback.
         revealSent = true
@@ -182,7 +185,7 @@ public final class TerminalFindController {
 
     /// Ghostty's selected match index (nil when none is selected).
     public func receiveSelected(_ selected: Int?) {
-        guard !searchesHistory else { return }
+        guard isPresented, !query.isEmpty, !searchesHistory else { return }
         self.selected = selected
         guard selected != nil else { return }
         revealPending = false
@@ -191,8 +194,14 @@ public final class TerminalFindController {
 
     func search(_ text: String) {
         resetResults()
+        if text.isEmpty {
+            usedFallbackNeedle = false
+            target?.setSearchNeedle("")
+            if let target, !target.isSelectionPinned { target.clearSelection() }
+            return
+        }
         if historyActive { return searchHistory() }
-        revealPending = !text.isEmpty
+        revealPending = true
         target?.setSearchNeedle(text)
     }
 

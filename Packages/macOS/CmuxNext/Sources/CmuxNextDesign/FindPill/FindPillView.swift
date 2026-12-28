@@ -351,8 +351,9 @@ public final class FindPillView: NSView {
     @objc private func wholeWordClicked() { onWholeWordChange?(wholeWord) }
     @objc private func regexClicked() { onRegexChange?(regex) }
 
-    /// The field's Return, Shift-Return and Escape; false for any other editing command.
-    func handleFieldCommand(_ selector: Selector, shift: Bool) -> Bool {
+    /// The field's Return, Shift-Return and Escape; false during IME composition or for other commands.
+    func handleFieldCommand(_ selector: Selector, shift: Bool, hasMarkedText: Bool = false) -> Bool {
+        guard !hasMarkedText else { return false }
         switch selector {
         case #selector(NSResponder.insertNewline(_:)): perform(shift ? .previous : .next)
         case #selector(NSResponder.cancelOperation(_:)): perform(.close)
@@ -378,7 +379,7 @@ extension FindPillView: NSTextFieldDelegate {
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        handleFieldCommand(selector, shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+        handleFieldCommand(selector, shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true, hasMarkedText: textView.hasMarkedText())
     }
 }
 

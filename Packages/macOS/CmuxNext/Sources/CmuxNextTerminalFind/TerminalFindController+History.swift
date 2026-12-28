@@ -72,6 +72,13 @@ extension TerminalFindController {
         guard generation == searchGeneration else { return }
         total = matches.count
         isSearching = false
+        if matches.isEmpty {
+            if usedFallbackNeedle {
+                usedFallbackNeedle = false
+                target?.setSearchNeedle("")
+            }
+            if let target, !target.isSelectionPinned { target.clearSelection() }
+        }
     }
 
     /// Moves to the next (older) or previous (newer) match, wrapping once every page is in.
@@ -94,7 +101,13 @@ extension TerminalFindController {
         selected = index
         revealPending = false
         let match = matches[index]
-        if target?.revealHistoryMatch(match, columns: columns) != true {
+        if target?.revealHistoryMatch(match, columns: columns) == true {
+            if usedFallbackNeedle {
+                usedFallbackNeedle = false
+                target?.setSearchNeedle("")
+            }
+        } else {
+            usedFallbackNeedle = true
             target?.setSearchNeedle(match.text)
             target?.navigateSearch(.next)
         }
