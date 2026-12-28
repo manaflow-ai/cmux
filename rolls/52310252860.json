@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52310252860",
+  "recorded_at": "2026-12-28T14:09:35Z",
+  "reason": "cmux-tui ae2e9c5b041a changes the image's cmux-tui (pinned 0b8840a23a6b)",
+  "dry_run": false,
+  "cmux_tui": "ae2e9c5b041a9402728e1a8539df5f828448348a",
+  "fixes": [
+    {
+      "sha": "e6b49a6c6afaa9fbb467f80e402650e9de25d869",
+      "mergedAt": "2026-12-28T13:36:55Z",
+      "subject": "Revert \"perf(bundle): replace 515 KiB psl crate with 38 KiB zstd PublicSuffixList.dat (~-477 KiB/arch) (#90432)\" (#90600)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T14:09:35Z",
+    "snapshot_id": "sh-a5425f4faba840b0a66ed5c4b82a3630",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52310252860): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ca0da4d405c6688bcc42ab20fd227f203410f1cc",
+    "image": "cloud-native-auto-ae2e9c5b-52310252860-1",
+    "revision": "ci-52310252860-1",
+    "at": "2026-12-28T14:09:35Z"
+  },
+  "rolled_back": false
+}
