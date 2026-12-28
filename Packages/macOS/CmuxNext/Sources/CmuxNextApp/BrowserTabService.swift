@@ -119,7 +119,7 @@ final class BrowserTabService {
     private var incognitoURLs: [SurfaceKey: String] = [:]; var onIncognitoStartURLStored: @MainActor (String) -> Void = { _ in }
     /// Surfaces created in this process (`open`): pages the user asked for
     /// now, as opposed to tabs restored from the daemon.
-    var openedSurfaces: Set<SurfaceKey> = []
+    let openedTabs = OpenedTabs()
     /// A split's tab is opened here before the reply names it: its page starts at once (``ChromiumNewTabNow``), not after a history read.
     private let openingSplits = OpeningSplits()
     /// Surfaces whose engine someone asked for (`BrowserEngineChoice.pinned`), in memory only.
@@ -232,7 +232,7 @@ final class BrowserTabService {
     /// Whether `tab` was created in this process (`open`), not restored.
     /// A stand-in tab (`PaneBrowserTabOpener.openStandIn`) is opened here by definition.
     func wasOpenedHere(_ tab: TabModel) -> Bool {
-        ProvisionalTab.isProvisional(surface: tab.surface) || openedSurfaces.contains(key(daemonForTab(tab), tab.surface))
+        ProvisionalTab.isProvisional(surface: tab.surface) || openedTabs.holds(tab.surface, on: daemonForTab(tab))
             || openingSplits.holds(tab.surface, on: daemonForTab(tab))
     }
 
@@ -339,7 +339,7 @@ final class BrowserTabService {
     /// The app opened the tab on `surface` with `choice` (also a new workspace's first tab, made by its create).
     func opened(_ choice: BrowserEngineChoice, _ surface: SurfaceID, on daemon: DaemonService) {
         let key = key(daemon, surface)
-        openedSurfaces.insert(key)
+        openedTabs.note(surface, on: daemon)
         if choice.pinned { pinnedEngines.insert(key) }
         if let reason = choice.fallback {
             fallbacks.record(reason, source: choice.inherited ? .recordedTab : .newTab, machine: daemon.machineID, surface: surface)

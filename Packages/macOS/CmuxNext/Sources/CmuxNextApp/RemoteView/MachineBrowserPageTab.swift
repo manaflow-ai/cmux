@@ -6,9 +6,8 @@ import CmuxNextIcons
 import Foundation
 import Observation
 
-/// The page of a `MachineBrowserRecord` tab while the machine's browser is
-/// not ready (cx-2cob slice 1): why, the address the person typed (it
-/// waits) and Open Locally Instead (slice 1a); no Retry: it checks again by itself while shown (``AutoRetry``).
+/// The page of a `MachineBrowserRecord` tab while the machine's browser is not ready (cx-2cob slice 1): why, the address the
+/// person typed (it waits) and Open Locally Instead (slice 1a); no Retry: it checks again by itself while shown (``AutoRetry``).
 @MainActor
 @Observable
 final class MachineBrowserPageTab: BrowserTab {
@@ -27,18 +26,20 @@ final class MachineBrowserPageTab: BrowserTab {
     @ObservationIgnored private let openLocallyHandler: @MainActor (URL?) -> Void
     /// Starts the machine's browser (each check, and once at creation); unset: a check only rereads the state.
     @ObservationIgnored var onStart: (@MainActor () -> Void)?
+    /// On another of the person's Macs a browser starts only when they ask, once each time: a failed start is not tried again.
+    @ObservationIgnored var startsWhenAsked = false
+    /// The person asked for this page (Reload, Load Page, Open on <machine>) and its browser did not start since.
+    @ObservationIgnored var asked = false
     /// A start in progress or its failure, over the machine's state.
     @ObservationIgnored var phase: MachineBrowserState? {
         didSet { settle() }
     }
     @ObservationIgnored private let retry = AutoRetry(owner: "machineBrowserPage")
-    /// The address the person typed (or the record's first page): it opens
-    /// when the machine's browser is ready, or here with Open Locally Instead.
+    /// The address the person typed (or the record's first page): opens when that browser is ready, or here with Open Locally Instead.
     private(set) var queuedURL: URL?
 
     var contentView: NSView { view }
-    /// The message shown (debug socket).
-    var messageText: String { view.messageText }
+    var messageText: String { view.messageText } // debug socket
 
     init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, record: MachineBrowserRecord,
          state: @escaping @MainActor () -> MachineBrowserState, openLocally: @escaping @MainActor (URL?) -> Void) {
@@ -54,11 +55,11 @@ final class MachineBrowserPageTab: BrowserTab {
         self.state = tabState
         view = MachineBrowserStateView()
         view.onOpenLocally = { [weak self] in self?.openLocally() }
-        retry.setAttempt { [weak self] in self?.reload() }
+        retry.setAttempt { [weak self] in self?.check() }
         settle()
     }
 
-    private var isStarting: Bool {
+    var isStarting: Bool {
         guard case .starting = phase else { return false }
         return true
     }
@@ -68,14 +69,17 @@ final class MachineBrowserPageTab: BrowserTab {
 
     /// The omnibar: a web address waits for the machine's browser.
     func load(_ url: URL) {
-        guard !MachineBrowserRecord.matches(url) else { return reload() }
+        guard !MachineBrowserRecord.matches(url) else { return check() }
         queuedURL = url
         state.url = url
         draw()
     }
 
-    /// Reload and each automatic check: checks the machine again and starts its browser when it can.
     func reload() {
+        asked = true; check()
+    }
+    /// Reload, a changed record and each automatic check: checks the machine again and starts its browser when it can.
+    private func check() {
         if let onStart, !isStarting { onStart() } else { settle() }
     }
     /// Shows the state and arms the next check while not ready and shown (``retry``).
@@ -84,6 +88,7 @@ final class MachineBrowserPageTab: BrowserTab {
         case .ready: retry.succeeded()
         case .starting: break
         case .unavailable: retry.stop() // for good
+        case .failed where startsWhenAsked: retry.stop() // until the next click
         case .notConnected, .notInstalled, .tooOld, .failed: retry.failed()
         }
         draw()
@@ -91,7 +96,7 @@ final class MachineBrowserPageTab: BrowserTab {
     /// A failed start reads as starting until the quiet bound.
     private func draw() {
         let shown = phase ?? currentState()
-        if case let .failed(name, _) = shown, !retry.showsNotice { return view.show(.starting(name), queued: queuedURL) }
+        if case let .failed(name, _) = shown, !startsWhenAsked, !retry.showsNotice { return view.show(.starting(name), queued: queuedURL) }
         view.show(shown, queued: queuedURL)
     }
     func goBack() {}

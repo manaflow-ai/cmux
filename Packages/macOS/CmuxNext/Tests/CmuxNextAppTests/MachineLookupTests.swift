@@ -44,9 +44,10 @@ struct MachineLookupTests {
         "Hibernation/BrowserHibernation+Restore": 1,
         "NewTab/NewTabSparePool": 1,
         "Notifications/NotificationCenterService": 1,
+        "Remote/RemoteTerminalService": 8,
         "Remote/SSHService": 6,
         "RemoteView/MachineBrowserHosts": 1,
-        "RemoteView/MachineBrowserPages": 7,
+        "RemoteView/MachineBrowserPages": 11,
         "Server/ServerReachService": 5,
         "SidebarBridge": 2,
         "TabContentCache": 6,
@@ -82,7 +83,7 @@ struct MachineLookupTests {
         Onboarding/ExternalOpenController Onboarding/OnboardingService Pages/Diff/DiffPageService Pages/Files/FilePageService
         Pages/PageFactory+Settings PaletteSourcesBridge PaneBrowserTabOpener PaneContentView PaneController Pins/PinCommands+Workspaces
         Pins/PinCommands Pins/PinnedPage Remote/MachineRowActions Remote/RemoteTerminalService+Moves Remote/RemoteTerminalService+NewTerminal
-        Remote/RemoteTerminalService Remote/SidebarBridge+SSH RemoteLocalhost/ChatMachineSignInTab RightSidebar/MachineSectionRow+App
+        Remote/SidebarBridge+SSH RemoteLocalhost/ChatMachineSignInTab RightSidebar/MachineSectionRow+App
         Screens/ScreenDragSession Server/ServerReachControl Settings/SettingsWindowService SidebarBridge+Intents SidebarBridge+Personal
         SidebarBridge+PinnedItems SidebarContextMenus SidebarDaemonReorder SidebarSections/SidebarDocWiring SidebarSections/SidebarPriorityFeed
         SidebarWorkspacePins Stash/StashAppHost Stash/StashHandlers TabSearch/AppServices+RevealTab TerminalHooks TerminalHostDelegate

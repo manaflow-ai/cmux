@@ -3,18 +3,12 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// What a remote-terminal tab shows while its terminal's session is not
-/// attached (plans/cmux-next/data-model.md 1.4): the machine, its state,
-/// Connect when the user can start it, and the last screen the home
-/// session saved. Never drops the reference.
+/// attached (plans/cmux-next/data-model.md 1.4): the machine, its state, Connect when the user can
+/// start it, and the last screen the home session saved. Never drops the reference.
 final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
-    enum State: Equatable {
-        /// The session is connecting (or its terminal is being attached).
-        case reconnecting
-        /// The session is known but not connected; Connect retries it.
-        case offline
-        /// This Mac never connected the session.
-        case unknown
-    }
+    /// The session is connecting (or its terminal is being attached); known but not connected (Connect retries it); never
+    /// connected on this Mac; or another of the person's Macs, whose tree does not name the terminal (Connect asks it once).
+    enum State: Equatable { case reconnecting, offline, unknown, waits }
 
     private let icon = NSImageView()
     private let status = ChromeLabel(labelWithString: "")
@@ -25,8 +19,7 @@ final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
     private(set) var machine = ""
     var onConnect: (() -> Void)?
 
-    /// The glyph drawn (tests).
-    var glyph: NSImage? { icon.image }
+    var glyph: NSImage? { icon.image } // tests
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -93,8 +86,9 @@ final class RemoteTerminalPlaceholderView: NSView, PaneCommitMotionPicture {
         case .reconnecting: ""
         case .offline: RemoteStrings.placeholderOffline(machine)
         case .unknown: RemoteStrings.placeholderUnknown(machine)
+        case .waits: RemoteStrings.placeholderWaits(machine)
         }
-        connect.isHidden = state != .offline || onConnect == nil
+        connect.isHidden = (state != .offline && state != .waits) || onConnect == nil
         setSnapshot(snapshot)
         status.isHidden = state == .reconnecting
         setAccessibilityLabel(state == .reconnecting ? machine : status.stringValue)
