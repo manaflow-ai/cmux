@@ -79,6 +79,7 @@ fn server(name: &str, entry: &Json, scope: Scope, file: &Path) -> Server {
 }
 
 /// The project-server switches from `~/.claude.json`'s folder entry and the settings files.
+#[derive(Default)]
 pub(super) struct Switches {
     pub(super) disabled_servers: BTreeSet<String>,
     pub(super) disabled_json: BTreeSet<String>,

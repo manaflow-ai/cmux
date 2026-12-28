@@ -83,3 +83,26 @@ fn fast_path_matches_yaml_loader_across_edge_cases() {
         assert_eq!(parse(doc), parse_yaml(block), "parity mismatch for:\n{doc}");
     }
 }
+
+#[test]
+fn fast_path_matches_yaml_for_unicode_whitespace_and_boolean_tools() {
+    let cases = [
+        "---\nname: skill-nbsp\u{00a0}\ndescription: \u{00a0}desc\u{00a0}\n---\n",
+        "---\nname: agent\ntools:\n  - true\n  - false\n  - Read\u{00a0}\n  - Edit\n---\n",
+        "---\nname: agent-2\ntools:\n  - \u{00a0}\n  - Read\n---\n",
+    ];
+    for doc in cases {
+        let block = doc
+            .strip_prefix("---\n")
+            .and_then(|s| s.strip_suffix("---\n"))
+            .expect("frontmatter block");
+        let got = parse(doc);
+        let want = parse_yaml(block);
+        assert_eq!(got, want, "mismatch for {doc:?}");
+    }
+    let nbsp = parse("---\nname: skill-nbsp\u{00a0}\ndescription: ok\n---\n").expect("parsed");
+    assert_eq!(nbsp.name.as_deref(), Some("skill-nbsp"));
+    let bool_tools = parse("---\nname: a\ntools:\n  - true\n  - false\n  - Read\u{00a0}\n---\n")
+        .expect("parsed");
+    assert_eq!(bool_tools.tools, vec!["Read"]);
+}

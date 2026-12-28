@@ -291,12 +291,15 @@ fn parse_fast(block: &str) -> Option<Frontmatter> {
                 let item_part = next.get(spaces..)?;
                 let item = item_part.strip_prefix("- ")?;
                 let trimmed = item.trim_matches(' ');
-                if !is_safe_plain_scalar(trimmed) {
+                if !is_safe_plain_scalar(trimmed) || matches!(trimmed, "true" | "false") {
                     return None;
                 }
                 let Some((_, tail)) = next_line(rest) else { break };
                 rest = tail;
-                out.tools.push(trimmed.to_owned());
+                let cleaned = trimmed.trim();
+                if !cleaned.is_empty() {
+                    out.tools.push(cleaned.to_owned());
+                }
             }
             if saw_indented && key != "tools" {
                 return None;
@@ -315,7 +318,7 @@ fn parse_fast(block: &str) -> Option<Frontmatter> {
         let parsed = if let Some(quoted) = parse_simple_quoted(val) {
             quoted
         } else if is_safe_plain_scalar(val) {
-            val
+            val.trim()
         } else {
             return None;
         };

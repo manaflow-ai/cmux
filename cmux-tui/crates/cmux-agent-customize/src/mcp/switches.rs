@@ -266,10 +266,42 @@ pub(super) fn read_settings_switches(path: &Path, out: &mut Switches, problems: 
             Ok(())
         }
     }
+    let mut file_switches = Switches::default();
     let mut de = serde_json::Deserializer::from_str(&text);
-    let parsed = serde::de::Deserializer::deserialize_any(&mut de, SwitchVisitor(out))
-        .and_then(|()| de.end());
-    if let Err(error) = parsed {
-        problems.push(format!("{}: {error}", path.display()));
+    let parsed =
+        serde::de::Deserializer::deserialize_any(&mut de, SwitchVisitor(&mut file_switches))
+            .and_then(|()| de.end());
+    match parsed {
+        Ok(()) => {
+            out.disabled_json.extend(file_switches.disabled_json);
+            out.enabled_json.extend(file_switches.enabled_json);
+            out.enable_all |= file_switches.enable_all;
+        }
+        Err(error) => {
+            problems.push(format!("{}: {error}", path.display()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trailing_text_discards_settings_switches() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"enableAllProjectMcpServers":true,"enabledMcpjsonServers":["a"],"disabledMcpjsonServers":["b"]} // comment"#,
+        )
+        .expect("write");
+        let mut out = Switches::default();
+        let mut problems = Vec::new();
+        read_settings_switches(&path, &mut out, &mut problems);
+        assert_eq!(problems.len(), 1, "expected parse problem for trailing text");
+        assert!(!out.enable_all);
+        assert!(out.enabled_json.is_empty());
+        assert!(out.disabled_json.is_empty());
     }
 }
