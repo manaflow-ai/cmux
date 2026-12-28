@@ -90,8 +90,7 @@ enum DebugChatOpenTrace {
             });
             """
         guard let text = try? await view.callPageScript(script) as? String,
-              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
-              let value = JSON(foundation: object) else { return .null }
+              let value = await JSON.parseOffMain(text) else { return .null }
         return value
     }
 
