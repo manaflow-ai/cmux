@@ -34,8 +34,9 @@ extension WorkspacesMetalController {
     /// The hold's press on row `id` (nil: the hold lifted or ended, its press let go). It comes as the menu's ask does
     /// (`MetalListView.onMenuHold`), the menu built only as it opens: another press showing (a group header's tap fill)
     /// is let go as it takes over; the row's own press is kept. An open swipe and a drag are left as
-    /// they are; at the end only the hold's own press is let go.
-    func menuHold(_ id: String?) {
+    /// they are; at the end only the hold's own press is let go. `warmsAhead`: the row's warm ahead (`pressBegan`) runs
+    /// here; the touch delay's press runs it after its commit is sent (`pressDue`).
+    func menuHold(_ id: String?, warmsAhead: Bool = true) {
         guard let id else {
             guard let held = holdPress.rowID else { return }
             holdPress.rowID = nil
@@ -55,6 +56,11 @@ extension WorkspacesMetalController {
         #endif
         pressedID = id
         showPress(id)
+        if warmsAhead { warmAhead(id, item) }
+    }
+
+    /// The row's warm ahead (`WorkspacesList.rowPressBegan`: its terminal's attach starts).
+    private func warmAhead(_ id: String, _ item: WorkspacesListItem) {
         #if DEBUG
         WorkspacesMetalDragHoldProbe.shared.timed("pressBegan") { metal?.pressBegan(id, item) }
         #else
@@ -66,15 +72,20 @@ extension WorkspacesMetalController {
     /// press shows now, drawn in this turn's commit, as the UIKit list's cell highlights when its scroll view hands the
     /// cell the delayed touch. The menu's ask comes 8 to 25 ms after that moment and found the row plain: the Metal gray
     /// showed 2 to 39 ms after the UIKit row's in every drag and menu clip at fd79f5a4. `point`: in the scroll view.
+    /// The row's warm ahead runs once the press is sent: run before it (the press probe at d503670f), the attach held
+    /// the press 3 ms longer on a row's first hold (5.3 ms from the deadline to the flush, 2.0 ms on later holds).
     func pressDue(at point: CGPoint) {
         guard let list, list.contextMenu != nil, !list.scrollView.isDragging,
               let row = list.engine.row(at: list.convert(point, from: list.scrollView)) else { return }
-        menuHold(row.id)
-        guard holdPress.rowID == row.id else { return }
+        // Begun by the menu's ask already, its warm ahead ran there.
+        let begins = holdPress.rowID != row.id || pressedID != row.id
+        menuHold(row.id, warmsAhead: false)
+        guard holdPress.rowID == row.id, let item = items[row.id] else { return }
         // The pressed image goes up in a commit of its own, as a cell's highlight does; the press's frame, which waits
         // for the GPU in its transaction, takes it down as it shows (`MetalListView.standInPressImage`).
         list.standInPressImage(row.id, backdrop: CmuxMobileTheme.standard.colors.bg.uiColor)
         list.drawWithCommit(waitsForDrawable: false)
+        if begins { warmAhead(row.id, item) }
     }
 
     /// The finger has stayed on a row past a tap's length (`WorkspacesMetalHoldPress.prepareDelay`): the row's images,
