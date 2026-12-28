@@ -206,7 +206,10 @@ function RunElsewherePanel({
   const { plan, machine, send } = run;
   const tree = plan.tree;
   const startingRef = useRef(false);
-  const update = (patch: Partial<typeof run>) => runs.store.set(toolCallId, { ...run, ...patch });
+  const update = (patch: Partial<typeof run>) => {
+    if (run.starting || startingRef.current) return;
+    runs.store.set(toolCallId, { ...run, ...patch });
+  };
   const close = () => {
     startingRef.current = false;
     runs.store.set(toolCallId, undefined);
@@ -299,7 +302,7 @@ function RunElsewherePanel({
                 name={`run-elsewhere-${toolCallId}`}
                 value={m.name}
                 checked={m.name === machine}
-                disabled={!m.ok}
+                disabled={!m.ok || Boolean(run.starting)}
                 onChange={() => update({ machine: m.name })}
               />
               <Icon name="machine.remote" size={CHIP_ICON} row fit />
@@ -334,6 +337,7 @@ function RunElsewherePanel({
                     type="checkbox"
                     aria-label={f.path}
                     checked={sendSet?.has(f.path) ?? false}
+                    disabled={Boolean(run.starting)}
                     onChange={(event) =>
                       update({
                         send: event.target.checked ? [...send, f.path] : send.filter((p) => p !== f.path),

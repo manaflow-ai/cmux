@@ -32,12 +32,18 @@ function deferred<T>() {
 
 const PLAN: RunPlan = {
   eligible: true,
-  machines: [{ name: "big-box", cpus: 32, memoryGb: 64 }],
+  machines: [
+    { name: "big-box", ok: true, cpus: 32, memoryGb: 64 },
+    { name: "bigger-box", ok: true, cpus: 64, memoryGb: 128 },
+  ],
   tree: {
     origin: "git@github.com:org/repo.git",
     base: "abcdef1234567890",
     prefix: "",
-    files: [{ path: "src/app.ts", bytes: 120, secret: false }],
+    files: [
+      { path: "src/app.ts", bytes: 120, secret: false },
+      { path: ".env", bytes: 40, secret: true },
+    ],
     untracked: [],
     untrackedTotal: 0,
     patchBytes: 120,
@@ -212,5 +218,55 @@ describe("RunElsewhere chip/panel key guards and start lifecycle", () => {
       await Promise.resolve();
     });
     expect(store.get("tc-2")).toBeUndefined();
+  });
+
+  test("panel locks machine and secret controls while starting so an in-flight start always transitions to running", async () => {
+    const store = new RunElsewhereStore();
+    const startReq = deferred<{ id: string }>();
+    const runs: RunElsewhere = {
+      store,
+      client: {
+        plan: async () => PLAN,
+        start: () => startReq.promise,
+        output: async () => ({ data: "", nextByte: 0, state: "running" }),
+        stop: async () => undefined,
+      },
+    };
+    store.set("tc-3", { phase: "choosing", plan: PLAN, machine: "big-box", send: [] });
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <StrictMode>
+          <RunElsewhereContext.Provider value={runs}>
+            <RunElsewhereBelow toolCallId="tc-3" command="cargo build" />
+          </RunElsewhereContext.Provider>
+        </StrictMode>,
+      );
+    });
+
+    const form = container.querySelector<HTMLFormElement>("form.cv-run-elsewhere")!;
+    await act(async () => {
+      form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    const secondRadio = container.querySelector<HTMLInputElement>('input[type="radio"][value="bigger-box"]')!;
+    const secretBox = container.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label=".env"]')!;
+    expect(secondRadio.disabled).toBe(true);
+    expect(secretBox.disabled).toBe(true);
+
+    // Attempting to fire change events while starting must not mutate state or drop the in-flight run.
+    await act(async () => {
+      secondRadio.dispatchEvent(new window.Event("change", { bubbles: true }));
+      secretBox.dispatchEvent(new window.Event("change", { bubbles: true }));
+    });
+
+    await act(async () => {
+      startReq.resolve({ id: "task-3" });
+      await Promise.resolve();
+    });
+    expect(store.get("tc-3")).toMatchObject({ phase: "running", machine: "big-box", taskId: "task-3" });
   });
 });
