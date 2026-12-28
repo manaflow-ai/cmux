@@ -555,7 +555,7 @@ mod tests {
         let mut writer = client.try_clone().unwrap();
         let writing = std::thread::Builder::new()
             .name("parked-after-writer".into())
-            .spawn_erased(move || {
+            .spawn(move || {
                 writer.write_all(&sent).unwrap();
                 writer.shutdown(std::net::Shutdown::Write).unwrap();
             })
