@@ -110,7 +110,7 @@ pub(super) async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value,
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(bound, command.output())
+    let out = crate::timeout(bound, command.output())
         .await
         .map_err(|_| format!("session move ran past {}s", bound.as_secs()))?
         .map_err(|e| e.to_string())?;

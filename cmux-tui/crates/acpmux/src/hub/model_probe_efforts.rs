@@ -328,8 +328,7 @@ async fn walk(
             crate::rpc::method::SESSION_SET_CONFIG_OPTION,
             json!({"sessionId": session, "configId": "model", "value": model}),
         );
-        let Ok(Ok(answer)) = tokio::time::timeout_at(until.min(now + STEP_TIMEOUT), asked).await
-        else {
+        let Ok(Ok(answer)) = crate::timeout_at(until.min(now + STEP_TIMEOUT), asked).await else {
             continue;
         };
         let Some(answered) = answer.get("configOptions").and_then(Value::as_array) else {
@@ -379,7 +378,7 @@ pub(super) async fn cursor_catalog(
     child: &crate::agent::ChildAgent,
 ) -> (HashMap<String, Vec<String>>, HashMap<String, bool>) {
     let asked = child.request("cursor/list_available_models", json!({}));
-    let Ok(Ok(answer)) = tokio::time::timeout(STEP_TIMEOUT, asked).await else {
+    let Ok(Ok(answer)) = crate::timeout(STEP_TIMEOUT, asked).await else {
         return Default::default();
     };
     parse_cursor_catalog(&answer)

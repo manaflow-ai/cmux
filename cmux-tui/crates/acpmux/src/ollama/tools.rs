@@ -549,7 +549,7 @@ async fn run_command(command: &str, cwd: &Path, most: Duration, room: usize) -> 
     drop(ends);
     if !all_read {
         // timeout: a process that left the command's group can hold its pipes for good.
-        let _ = tokio::time::timeout(Duration::from_secs(2), read).await;
+        let _ = crate::timeout(Duration::from_secs(2), read).await;
     }
     let text = output.lock().unwrap_or_else(PoisonError::into_inner).text();
     let ended = match status {

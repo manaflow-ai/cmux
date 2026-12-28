@@ -104,7 +104,7 @@ where
             }
             _ => return answer,
         }
-        if !matches!(tokio::time::timeout_at(quiet.end(), changed.changed()).await, Ok(Ok(()))) {
+        if !matches!(crate::timeout_at(quiet.end(), changed.changed()).await, Ok(Ok(()))) {
             return answer;
         }
     }

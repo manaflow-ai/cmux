@@ -123,7 +123,7 @@ pub async fn deliver(pid: u32, socket: &Path, frames: &str) -> Option<Result<(),
         });
         entry.wake.notify_one();
     }
-    match tokio::time::timeout(RELAY_ANSWER, rx).await {
+    match crate::timeout(RELAY_ANSWER, rx).await {
         Ok(Ok(result)) => Some(result),
         Ok(Err(_)) => {
             Some(Err("the session's inbox relay ended before it wrote the message".into()))

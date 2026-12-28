@@ -398,7 +398,7 @@ impl Hub {
         let (init, new_result) = match outcome {
             Ok(v) => v,
             Err(e) => {
-                let _ = tokio::time::timeout(END_GRACE, child.terminate(END_GRACE)).await;
+                let _ = crate::timeout(END_GRACE, child.terminate(END_GRACE)).await;
                 end_pooled_host(&record).await;
                 return Err(e);
             }
@@ -682,7 +682,7 @@ pub(in crate::hub) async fn end_pooled(p: Pooled) {
     if p.parked {
         signal_harness(&p.record, libc::SIGCONT);
     }
-    let _ = tokio::time::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
+    let _ = crate::timeout(END_GRACE, p.child.terminate(END_GRACE)).await;
     end_pooled_host_only(&p.record).await;
     // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
     crate::mcp_gateway::pooled_ended(
