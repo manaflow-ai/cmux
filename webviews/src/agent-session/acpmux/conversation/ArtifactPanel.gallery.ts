@@ -95,12 +95,11 @@ const counterChat = chat(
   ]),
 );
 const counterVersion = (index: number) => ({
-  note: `Interactive HTML revision ${index + 1} of 3; Run explicitly enables scripts.`,
+  note: `Interactive HTML revision ${index + 1} of 3; runs live in the sandboxed preview frame.`,
   snapshot: counterChat,
   play: async (ctx: PlayContext) => {
     await open(ctx);
     for (let step = 0; step < index; step++) await ctx.click({ role: "button", name: "Next version" });
-    await ctx.click({ role: "button", name: "Run" });
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-frame"));
   },
 });
@@ -152,7 +151,7 @@ const editVariants = {
     play: async (ctx: PlayContext) => {
       await expand(ctx);
       await open(ctx);
-      await ctx.click({ role: "button", name: "Run" });
+      await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-frame"));
     },
   },
   "edit-snippet": {
@@ -297,7 +296,7 @@ export default agentPaneEntry({
           play: async (ctx: PlayContext) => {
             await ctx.click({ role: "button", name: "Worked for 42s" });
             await open(ctx);
-            await ctx.click({ role: "button", name: "Run" });
+            await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-frame"));
           },
         },
       ]),
@@ -321,11 +320,11 @@ export default agentPaneEntry({
       ),
       play: async (ctx) => {
         await open(ctx);
-        await ctx.click({ role: "button", name: "Run" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-frame"));
       },
     },
     jsx: {
-      note: "Offline React hooks in an isolated JSX artifact, after Run.",
+      note: "Offline React hooks running live in an isolated JSX artifact.",
       snapshot: reply(
         "Build a React counter",
         fence(
@@ -335,7 +334,6 @@ export default agentPaneEntry({
       ),
       play: async (ctx) => {
         await open(ctx);
-        await ctx.click({ role: "button", name: "Run" });
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-frame"));
       },
     },

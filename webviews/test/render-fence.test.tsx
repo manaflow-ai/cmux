@@ -29,8 +29,15 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
+  // Every card is in view (RenderCard.tsx useInView): a render card frames its page only near the reader.
   IntersectionObserver: class {
-    observe() {}
+    callback: (entries: Array<{ isIntersecting: boolean }>) => void;
+    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+      this.callback = callback;
+    }
+    observe() {
+      this.callback([{ isIntersecting: true }]);
+    }
     unobserve() {}
     disconnect() {}
   },
@@ -76,17 +83,18 @@ async function draw(markdown: string, streaming = false, open?: (artifact: unkno
   );
 }
 
-test("a closed cmux-render fence draws as a render card named by its page's title", async () => {
+test("a closed cmux-render fence draws as a live render card named by its page's title", async () => {
   await draw(REPLY);
   const card = host.querySelector(".acpmux-render-card");
   expect(card).not.toBeNull();
   expect(card!.querySelector(".acpmux-render-card-title")?.textContent).toBe("Desk clamp");
-  // Nothing runs until the reader presses Run, as for a render tool call.
-  expect(host.querySelector("iframe")).toBeNull();
-  act(() => button("Run")!.click());
+  // Starts live immediately in the sandboxed offline frame without requiring a Run click.
+  expect(button("Run")).toBeUndefined();
   const frame = host.querySelector("iframe")!;
   expect(frame.getAttribute("src")).toBe("cmux-agent://render/artifact");
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("allow")).toBe("");
+  expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
   // The prose around the fence still draws.
   expect(host.textContent).toContain("Run it to turn the model.");
 });
