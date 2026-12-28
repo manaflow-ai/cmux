@@ -35,7 +35,11 @@ public nonisolated struct TestProcess: Sendable {
     ///   injection into an app (`XCInjectBundle`, `XCInjectBundleInto`, libXCTest in `DYLD_INSERT_LIBRARIES`);
     /// - cmux's own marker, `CMUX_TEST_PROCESS=1`, and a UI test's `CMUX_UI_TEST_*` variables.
     public var matches: Bool {
-        Self.runners.contains(processName)
+        #if os(Linux)
+        // SwiftPM runs the generated test binary directly on Linux.
+        if processName.hasSuffix("PackageTests.xctest") { return true }
+        #endif
+        return Self.runners.contains(processName)
             || Self.xcTestVariables.contains { environment[$0] != nil }
             || environment["DYLD_INSERT_LIBRARIES"]?.contains("libXCTest") == true
             || environment["CMUX_TEST_PROCESS"] == "1"

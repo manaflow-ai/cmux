@@ -1,4 +1,7 @@
 public import Foundation
+#if os(Linux)
+import CoreFoundation
+#endif
 
 private protocol OptionalAnyBox {
     nonisolated var unwrappedAny: Any? { get }
@@ -251,8 +254,11 @@ public nonisolated extension JSONCoders {
         if runtimeType == UInt8.self, let n = value as? UInt8 { appendUInt64(UInt64(n), to: &bytes); return true }
         if let s = value as? String { appendJSONString(s, to: &bytes, escapeLineSeparators: escapeLineSeparators); return true }
         if let number = value as? NSNumber {
-            #if canImport(Darwin)
+            // Corelibs Foundation can report the same ObjC type for a boolean and a signed byte.
+            #if canImport(Darwin) || os(Linux)
             if CFGetTypeID(number) == CFBooleanGetTypeID() { bytes.append(contentsOf: number.boolValue ? trueBytes : falseBytes); return true }
+            #endif
+            #if canImport(Darwin)
             if CFGetTypeID(number) == CFNumberGetTypeID(), !CFNumberIsFloatType(number) {
                 if number.objCType.pointee == 81 { appendUInt64(number.uint64Value, to: &bytes) } else { appendInt64(number.int64Value, to: &bytes) }
                 return true
