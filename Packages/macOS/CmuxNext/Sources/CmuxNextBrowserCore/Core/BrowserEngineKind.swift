@@ -1,11 +1,7 @@
+public import CmuxNextCompat
 import Foundation
 
-/// The engine that renders a tab. Fixed at tab creation; "reopen in other
-/// engine" creates a new tab with the same URL.
-public nonisolated enum BrowserEngineKind: String, Hashable, Sendable, Codable, CaseIterable {
-    case webkit
-    case cef
-}
+public typealias BrowserEngineKind = CmuxNextCompat.BrowserEngineKind
 
 /// How an engine puts pixels on screen. Callers use this, never the engine
 /// kind, to decide whether glass or overlays may sit above the content.

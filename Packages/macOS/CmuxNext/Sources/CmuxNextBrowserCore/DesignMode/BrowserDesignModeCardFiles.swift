@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// A design mode card as files, for a composer that takes files (the Chief's Home composer): the

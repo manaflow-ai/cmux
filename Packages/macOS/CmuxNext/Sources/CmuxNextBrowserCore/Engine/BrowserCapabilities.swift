@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Features an engine supports. Callers branch on capabilities, never on
