@@ -51,7 +51,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "chevron.up.chevron.down",
         surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "organize", 4).label(t("Localizable", "menu.group.toggleCollapsed", "Collapse/Expand Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "organize", 4).label(&t("Localizable", "menu.group.toggleCollapsed", "Collapse/Expand Group"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group toggle-collapse",
         ..Action::DEFAULT
@@ -118,7 +118,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color"],
         category: "workspace",
         symbol: "paintpalette",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 2).style("submenu").label(t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 2).style("submenu").label(&t("Localizable", "argument.color", "Color"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::COLOR],
         targets: &["workspace-group"],
         cli_name: "workspace-group set-color",
@@ -273,7 +273,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "textformat",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 320).folder("move").label(t("Localizable", "menu.group.sortByName", "Sort by Name"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 320).folder("move").label(&t("Localizable", "menu.group.sortByName", "Sort by Name"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group sort-by-name",
         ..Action::DEFAULT
@@ -286,7 +286,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "clock",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 321).folder("move").label(t("Localizable", "menu.group.sortByLastUsed", "Sort by Last Used"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 321).folder("move").label(&t("Localizable", "menu.group.sortByLastUsed", "Sort by Last Used"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group sort-by-last-used",
         ..Action::DEFAULT
@@ -299,7 +299,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "folder",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 322).folder("move").label(t("Localizable", "menu.group.sortByDirectory", "Sort by Directory"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 322).folder("move").label(&t("Localizable", "menu.group.sortByDirectory", "Sort by Directory"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group sort-by-directory",
         ..Action::DEFAULT
@@ -312,7 +312,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "arrow.up.arrow.down",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 319).style("choices").folder("move").label(t("Localizable", "menu.group.sortOrder", "Sort Order"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 319).style("choices").folder("move").label(&t("Localizable", "menu.group.sortOrder", "Sort Order"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::SORT],
         targets: &["workspace-group"],
         cli_name: "workspace-group set-sort",
@@ -325,7 +325,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "window"],
         category: "workspace",
         symbol: "macwindow.and.cursorarrow",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 311).folder("move").label(t("Localizable", "menu.object.moveToWindow", "Move to Window…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 311).folder("move").label(&t("Localizable", "menu.object.moveToWindow", "Move to Window…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::WINDOW],
         targets: &["workspace-group"],
         cli_name: "workspace-group move-to-window",
@@ -338,7 +338,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "remove"],
         category: "workspace",
         symbol: "xmark.square",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 501).label(t("Localizable", "menu.group.closeAll", "Close All in Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 501).label(&t("Localizable", "menu.group.closeAll", "Close All in Group"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group close-workspaces",
@@ -380,7 +380,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "move", "window"],
         category: "workspace",
         symbol: "macwindow.badge.plus",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 310).folder("move").label(t("Localizable", "menu.object.moveToNewWindow", "Move to New Window"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "move", 310).folder("move").label(&t("Localizable", "menu.object.moveToNewWindow", "Move to New Window"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group move-to-new-window",
         ..Action::DEFAULT
@@ -393,7 +393,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "circle.slash",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 100).parent("workspaceGroup.setColor").label(t("Localizable", "menu.object.removeColor", "Remove Color"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 100).parent("workspaceGroup.setColor").label(&t("Localizable", "menu.object.removeColor", "Remove Color"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group clear-color",
         ..Action::DEFAULT
@@ -405,7 +405,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "grey"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 0).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 0).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.grey", "Grey"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-grey",
         ..Action::DEFAULT
@@ -417,7 +417,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "blue"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 1).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 1).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.blue", "Blue"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-blue",
         ..Action::DEFAULT
@@ -429,7 +429,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "red"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 2).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 2).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.red", "Red"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-red",
         ..Action::DEFAULT
@@ -441,7 +441,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "yellow"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 3).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 3).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.yellow", "Yellow"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-yellow",
         ..Action::DEFAULT
@@ -453,7 +453,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "green"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 4).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 4).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.green", "Green"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-green",
         ..Action::DEFAULT
@@ -465,7 +465,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "pink"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 5).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 5).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.pink", "Pink"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-pink",
         ..Action::DEFAULT
@@ -477,7 +477,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "purple"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 6).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 6).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.purple", "Purple"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-purple",
         ..Action::DEFAULT
@@ -489,7 +489,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "cyan"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 7).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 7).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.cyan", "Cyan"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-cyan",
         ..Action::DEFAULT
@@ -501,7 +501,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "color", "orange"],
         category: "workspace",
         symbol: "circle.fill",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 8).parent("workspaceGroup.setColor").label(t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 8).parent("workspaceGroup.setColor").label(&t("Localizable", "argument.value.orange", "Orange"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group color-orange",
         ..Action::DEFAULT

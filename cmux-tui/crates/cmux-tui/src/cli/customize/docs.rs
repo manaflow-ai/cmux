@@ -289,7 +289,7 @@ it owns bare keys in any focus but a text field\n",
             continue;
         }
         let mut keys: Vec<String> = action.default_shortcut.iter().map(key_text).collect();
-        if let Some(chord) = &action.default_chord {
+        if let Some(chord) = action.default_chord {
             keys.push(format!("{} {}", key_text(&chord.first), key_text(&chord.second)));
         }
         text.push_str(&format!("- `{}`: {}", action.id, action.title.en));
