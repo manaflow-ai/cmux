@@ -173,11 +173,12 @@ fn asking(source: Option<&str>) -> bool {
 const COMMAND_ENV: &str = "ACPMUX_TITLE_COMMAND";
 const DEFAULT_MODEL: &str = "haiku";
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// The title model's share of a title's time: a one-shot fails fast on a refused model
-/// (`recipes::CLAUDE_ONE_SHOT_MAX_RETRIES`), so most of this is a slow start's.
-const FIRST_TIMEOUT: Duration = Duration::from_secs(12);
-/// The chat's own model's, when the title model failed.
-const FALLBACK_TIMEOUT: Duration = Duration::from_secs(15);
+/// A title has one deadline, [`TIMEOUT`], as before; the title model gets half of it. A one-shot
+/// fails fast on a refused model (`recipes::CLAUDE_ONE_SHOT_MAX_RETRIES`), so the chat's own model
+/// (the fallback) gets what is left, never more than the whole title was given.
+fn first_attempt_timeout() -> Duration {
+    TIMEOUT / 2
+}
 
 /// The model a title is asked of when the title model (`title_model`, None: the configured or
 /// default small one) failed: the chat's own model, which just served its turn. None when the
@@ -681,7 +682,7 @@ impl Hub {
                 "prompt": request,
                 "harness": harness,
                 "maxTokens": 16,
-                "timeoutMs": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                "timeoutMs": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX).max(1),
             });
             if let Some(model) = model {
                 params.set("model", json!(model));
@@ -689,7 +690,10 @@ impl Hub {
             params
         };
         let mut reply = self
-            .complete(crate::server::Origin::Local, &params(model.as_deref(), FIRST_TIMEOUT))
+            .complete(
+                crate::server::Origin::Local,
+                &params(model.as_deref(), first_attempt_timeout()),
+            )
             .await;
         // The title model failed (its provider refused it, the account is signed out of it, it
         // timed out): the chat's own model just ran a turn on this harness, so it answers. Without
@@ -701,7 +705,10 @@ impl Hub {
         {
             tracing::info!(harness, "chat title: the title model failed, asking the chat's model");
             reply = self
-                .complete(crate::server::Origin::Local, &params(Some(&fallback), FALLBACK_TIMEOUT))
+                .complete(
+                    crate::server::Origin::Local,
+                    &params(Some(&fallback), TIMEOUT.saturating_sub(started.elapsed())),
+                )
                 .await;
         }
         let Ok(result) = reply else {
