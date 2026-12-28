@@ -27,7 +27,7 @@ export function Unavailable({ t }: { t: (key: string) => string }) {
 /** Calls `onKey` for plain Return (and Escape when given); chords never act (model.ts `plain`). */
 export function plainKeys(onReturn: () => void, onEscape?: () => void) {
   return (event: KeyboardEvent) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey) return;
     if (event.key === "Enter") onReturn();
     else if (event.key === "Escape" && onEscape) onEscape();
     else return;
