@@ -28,7 +28,7 @@ extension CloudHandlers {
             return (ActionID(rawValue: target.action), ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine))
         }
         services.agentTabs.moveAgentToMachine = { [weak registry] tab, machine in guard let registry, let (id, inv) = moveAction(tab, machine) else { return false }; return registry.perform(id, invocation: inv) }
-        services.agentTabs.moveAgentToMachineAsync = { [weak registry] tab, machine in guard let registry, let (id, inv) = moveAction(tab, machine) else { return .notRun }; let (ran, awaited, failure) = await registry.performAwaitingWork(id, invocation: inv); return !ran ? .notRun : failure.map { $0.notice(title: nil).map(AgentPaneMoveOutcome.refused) ?? .notRun } ?? (awaited ? .completed : .started) }
+        services.agentTabs.moveAgentToMachineAsync = { [weak registry] tab, machine in guard let registry, let (id, inv) = moveAction(tab, machine) else { return .notRun }; return await AgentPaneMoveOutcome.perform(on: registry, id: id, invocation: inv) }
         bindSSHMove(into: registry, context: context)
     }
 

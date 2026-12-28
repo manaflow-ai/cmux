@@ -1,3 +1,4 @@
+public import CmuxNextActions
 import Foundation
 
 /// Outcome of an async `pane.moveToMachine` request: awaited to completion, accepted/started without
@@ -7,6 +8,21 @@ public enum AgentPaneMoveOutcome: Equatable, Sendable {
     case started
     case refused(String)
     case notRun
+
+    /// Performs `id` with `invocation` on `registry`, capturing and awaiting any async work its
+    /// handler started, and maps the result to a safe `AgentPaneMoveOutcome`.
+    @MainActor
+    public static func perform(on registry: ActionRegistry, id: ActionID, invocation: ActionInvocation) async -> Self {
+        var ran = false
+        let work = registry.capturingWork { ran = registry.perform(id, invocation: invocation) }
+        guard ran else { return .notRun }
+        for task in work {
+            if let failure = await task.value {
+                return failure.notice(title: nil).map(Self.refused) ?? .notRun
+            }
+        }
+        return work.isEmpty ? .started : .completed
+    }
 
     @MainActor
     static func respond(machineID: String, session: String, newTab: Bool, header: AgentPaneHeaderHooks?,
