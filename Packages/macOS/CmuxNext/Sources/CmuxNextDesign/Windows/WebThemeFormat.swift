@@ -124,7 +124,7 @@ nonisolated enum WebThemeFormat {
                 end &-= 1
                 buf[end] = 0x2D // '-'
             }
-            return String(decoding: UnsafeBufferPointer(start: buf.baseAddress!.advanced(by: end), count: 24 &- end), as: UTF8.self)
+            return String(decoding: UnsafeBufferPointer(rebasing: buf[end..<24]), as: UTF8.self)
         }
     }
 
@@ -174,7 +174,7 @@ nonisolated enum WebThemeFormat {
             out[0] = 0x22
             var pos = 1
             if backslashCount == 0 {
-                out.baseAddress!.advanced(by: pos).update(from: buf.baseAddress!.advanced(by: start), count: sliceLen)
+                if let outBase = out.baseAddress, let srcBase = buf.baseAddress { outBase.advanced(by: pos).update(from: srcBase.advanced(by: start), count: sliceLen) }
                 pos &+= sliceLen
             } else {
                 for j in start..<end {
@@ -188,7 +188,7 @@ nonisolated enum WebThemeFormat {
                 }
             }
             systemUIStackBytes.withUnsafeBufferPointer { sb in
-                out.baseAddress!.advanced(by: pos).update(from: sb.baseAddress!, count: stackLen)
+                if let outBase = out.baseAddress, let sbBase = sb.baseAddress { outBase.advanced(by: pos).update(from: sbBase, count: stackLen) }
             }
             return String(decoding: UnsafeBufferPointer(start: out.baseAddress, count: total), as: UTF8.self)
         }

@@ -125,7 +125,7 @@ nonisolated enum WebThemeJSON {
                     let key = WebThemeFormat.paletteKeys[i]
                     appendJSONString(key, to: &out)
                     out.append(0x3A)
-                    appendJSONString(map[key]!, to: &out)
+                    appendJSONString(map[key] ?? "", to: &out)
                 }
                 out.append(0x7D)
                 return
