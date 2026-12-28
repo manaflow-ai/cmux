@@ -9,6 +9,8 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use std::fmt;
 
+use crate::ojson::{push_spaces, write_json_str};
+
 /// A JSON object's members in file order, each value as its original text.
 pub(crate) struct Members(pub(crate) Vec<(String, Box<RawValue>)>);
 
@@ -21,10 +23,13 @@ impl<'de> serde::Deserialize<'de> for Members {
                 f.write_str("a JSON object")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Members, A::Error> {
-                let mut members: Vec<(String, Box<RawValue>)> = Vec::new();
+                let mut members: Vec<(String, Box<RawValue>)> =
+                    Vec::with_capacity(map.size_hint().unwrap_or(0));
                 while let Some((key, value)) = map.next_entry::<String, Box<RawValue>>()? {
                     // A repeated key: the last one wins, as in every JSON reader the CLIs use.
-                    members.retain(|(existing, _)| *existing != key);
+                    if let Some(pos) = members.iter().position(|(existing, _)| *existing == key) {
+                        members.remove(pos);
+                    }
                     members.push((key, value));
                 }
                 Ok(Members(members))
@@ -68,16 +73,31 @@ impl Members {
         if self.0.is_empty() {
             return "{}".to_owned();
         }
-        let pad = " ".repeat(indent + 2);
-        let lines: Vec<String> = self
+        let inner_indent = indent.saturating_add(2);
+        let est: usize = self
             .0
             .iter()
-            .map(|(key, value)| {
-                let key = serde_json::to_string(key).unwrap_or_default();
-                format!("{pad}{key}: {}", value.get())
+            .map(|(k, v)| {
+                inner_indent.saturating_add(k.len()).saturating_add(v.get().len()).saturating_add(6)
             })
-            .collect();
-        format!("{{\n{}\n{}}}", lines.join(",\n"), " ".repeat(indent))
+            .sum::<usize>()
+            .saturating_add(indent)
+            .saturating_add(4);
+        let mut out = String::with_capacity(est);
+        out.push_str("{\n");
+        for (idx, (key, value)) in self.0.iter().enumerate() {
+            if idx > 0 {
+                out.push_str(",\n");
+            }
+            push_spaces(&mut out, inner_indent);
+            write_json_str(&mut out, key);
+            out.push_str(": ");
+            out.push_str(value.get());
+        }
+        out.push('\n');
+        push_spaces(&mut out, indent);
+        out.push('}');
+        out
     }
 }
 
