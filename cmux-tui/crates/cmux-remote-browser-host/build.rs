@@ -35,6 +35,7 @@ fn main() {
     sources(&cef.join("libcef_dll"), &mut wrapper);
     // CEF's own wrapper: its headers warn by the thousand under -Wall
     // -Wextra, so this build is quiet and sees CEF through -isystem.
+    let is_release = std::env::var("PROFILE").as_deref() == Ok("release");
     let mut wrapper_build = cc::Build::new();
     wrapper_build
         .cpp(true)
@@ -45,9 +46,16 @@ fn main() {
         .flag("-fno-exceptions")
         .flag("-fno-rtti")
         .flag("-fobjc-arc")
+        .flag("-fvisibility=hidden")
+        .flag("-fvisibility-inlines-hidden")
         .flag("-mmacosx-version-min=12.0")
         .flag("-Wno-undefined-var-template")
         .files(wrapper);
+    if is_release {
+        // Match scripts/cmux-next/build-cef-shim.sh (-Oz -DNDEBUG): strips CEF wrapper
+        // DCHECKs and absolute build-host __FILE__ paths from the shipped helper binary.
+        wrapper_build.define("NDEBUG", None).opt_level_str("z");
+    }
     wrapper_build.compile("cmux_cef_wrapper");
     // Our shim: CEF headers as system headers (quiet), our code under -Wall
     // -Werror.
@@ -61,10 +69,19 @@ fn main() {
         .flag("-fno-exceptions")
         .flag("-fno-rtti")
         .flag("-fobjc-arc")
+        .flag("-fvisibility=hidden")
+        .flag("-fvisibility-inlines-hidden")
         .flag("-mmacosx-version-min=12.0")
         .file("csrc/rb_shim.mm");
+    if is_release {
+        shim.define("NDEBUG", None).opt_level_str("z");
+    }
     shim.compile("cmux_rb_shim");
     for framework in ["Cocoa", "AppKit", "IOSurface", "CoreGraphics"] {
         println!("cargo:rustc-link-lib=framework={framework}");
+    }
+    if is_release {
+        println!("cargo:rustc-link-arg-bin=cmux-remote-browser-host=-Wl,-dead_strip");
+        println!("cargo:rustc-link-arg-bin=cmux-remote-browser-host=-Wl,-no_exported_symbols");
     }
 }
