@@ -859,7 +859,7 @@ import Testing
         #expect(model.shown)
         let page = try #require(model.pageData())
         let json = try #require(try JSONSerialization.jsonObject(with: page) as? [String: Any])
-        #expect(json["joined"] as? String == "Joined to Example Team as studio")
+        #expect(json["joined"] as? String == "Joined to Example Team as studio · …m_1")
         #expect((json["switches"] as? [[String: Any]])?.map { $0["on"] as? Bool } == [false, false, false], "all off by default")
         fake.enabled = false
         await model.refresh()

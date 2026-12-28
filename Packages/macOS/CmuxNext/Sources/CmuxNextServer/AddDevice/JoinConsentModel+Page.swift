@@ -57,6 +57,12 @@ extension JoinConsentModel {
         guard shown, let status else { return nil }
         let team = status.teamName ?? status.teamId ?? ""
         let name = status.name ?? status.machineId ?? ""
+        // This Mac and each other one by the end of its id, as the machine picker names them on the other Macs.
+        let machines = services.machines()
+        let own = status.ownMachineID.map { " · " + JoinedMachine.idEnd($0, among: JoinedMachine.liveIDs(machines)) } ?? ""
+        let macs = machines.filter { $0.opensAsMac && $0.id != status.ownMachineID }.map {
+            JoinConsentPage.Mac(id: $0.id, name: $0.shownName, detail: $0.which(among: machines, here: status.machineIdsHere))
+        }
         // Read but not the person's: the switches show what acpmux holds, and none can change, off included
         // (acpmux takes a revoke only from the person too), so no Turn All Off either.
         var proven = true
@@ -64,7 +70,7 @@ extension JoinConsentModel {
         let known = consentSupported == true && consent != nil && proven
         let why = consentSupported == false ? JoinConsentUnread.unsupported : unread ?? .readFailed(nil)
         let page = JoinConsentPage(
-            title: JoinConsentStrings.section, joined: JoinConsentStrings.joined(team: team, name: name), help: enabled ? JoinConsentStrings.help : "",
+            title: JoinConsentStrings.section, joined: JoinConsentStrings.joined(team: team, name: name) + own, help: enabled ? JoinConsentStrings.help : "",
             error: lastError ?? (consentSupported == false || consent == nil || !proven ? why.pageText(macScreen: enabled) : nil),
             busy: writing,
             known: known,
@@ -72,7 +78,8 @@ extension JoinConsentModel {
             switches: JoinConsentSurface.allCases.filter(offers).map {
                 JoinConsentPage.Switch(surface: $0.rawValue, title: JoinConsentStrings.title($0), help: JoinConsentStrings.switchHelp($0),
                                        keywords: JoinConsentStrings.searchWords($0), on: consent?.allows($0) == true)
-            })
+            },
+            macsTitle: JoinConsentStrings.title(.signedInMachines), macs: macs)
         return try? JSONCoders.encodeSnakeCase(page)
     }
 }
@@ -87,6 +94,11 @@ private nonisolated struct JoinConsentPage: Encodable {
         var on: Bool
     }
 
+    /// Another of the person's joined Macs.
+    struct Mac: Encodable {
+        var id, name, detail: String
+    }
+
     var title, joined, help: String
     var error: String?
     /// A write is in flight: the page disables the switches.
@@ -98,4 +110,6 @@ private nonisolated struct JoinConsentPage: Encodable {
     /// while it is known.
     var revokeAll: String?
     var switches: [Switch]
+    var macsTitle: String
+    var macs: [Mac]
 }

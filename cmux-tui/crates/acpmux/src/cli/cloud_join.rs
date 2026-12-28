@@ -42,8 +42,8 @@ pub use crate::machine_record::{
     require_consent, require_joined_consent, signed_in_machines_granted,
 };
 use crate::machine_record::{
-    CREDENTIAL_FILE, CopyState, consent_home, copied_here, copy_state, load, other_box,
-    settle_evidence, state_dir,
+    CREDENTIAL_FILE, CopyState, consent_home, copied_here, copy_state, installs_here, load,
+    other_box, settle_evidence, state_dir,
 };
 pub(crate) use crate::machine_record::{
     HeldLock, consent_status, is_consent_surface, machine_credential, machine_user_id,
@@ -793,7 +793,7 @@ pub async fn status(hub: Option<String>, json_out: bool) -> Result<()> {
     let mut out = json!({"credentialPresent": !record.credential.is_empty() && !cloned, "machineId": record.machine_id, "teamId": record.team_id, "hubOrigin": record.hub_origin, "hubReachable": false, "lastHeartbeat": record.last_heartbeat, "revoked": record.revoked, "wgPublicKey": wg_public_key, "consent": load_consent(), "credentialStore":"file", "credentialPath":credential_path(), "credentialMode":if record.credential.is_empty() || cloned { None } else { Some("0600") }, "daemonRunning":running, "meshRelayConfigured":mesh_relay_configured(), "userId": record.user_id, "build": crate::hub::build(), "channel":null});
     out["joinIncomplete"] = json!(pending_origin.is_some());
     // The copy's own answer: its credential is the original box's and is never sent from here.
-    out["cloned"] = json!(cloned);
+    (out["cloned"], out["machineIdsHere"]) = (json!(cloned), json!(installs_here::ids()));
     if cloned {
         out["hint"] = json!(CLONED_HINT);
     }

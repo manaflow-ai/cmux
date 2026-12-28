@@ -118,10 +118,12 @@ import Observation
         if connected.contains(where: { $0.id == wanted }) { return .connected(wanted) }
         let bare = wanted.hasPrefix("joined:") ? String(wanted.dropFirst("joined:".count)) : wanted
         if let machine = joined.first(where: { $0.id == bare }) { return session(machine) }
-        let folded = wanted.lowercased()
+        // As the rows show them: a name that only hides a character is the same name.
+        let plain = { (name: String) in (JoinConsentRefusal.plainName(name) ?? name).lowercased() }
+        let folded = plain(wanted)
         // A Mac with an open session is in both lists: it counts once, by its joined id.
-        var found = joined.filter { $0.name.lowercased() == folded }.map { (id: $0.id, reach: session($0)) }
-        for machine in connected where machine.name?.lowercased() == folded && !found.contains(where: { $0.reach == .connected(machine.id) }) {
+        var found = joined.filter { plain($0.name) == folded }.map { (id: $0.id, reach: session($0)) }
+        for machine in connected where machine.name.map(plain) == folded && !found.contains(where: { $0.reach == .connected(machine.id) }) {
             found.append((machine.id, .connected(machine.id)))
         }
         return found.count > 1 ? .shared(found.map(\.id)) : found.first?.reach ?? .unknown

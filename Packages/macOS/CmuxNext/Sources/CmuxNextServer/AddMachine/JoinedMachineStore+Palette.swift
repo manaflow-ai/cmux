@@ -28,26 +28,17 @@ extension JoinedMachineStore {
     }
 
     /// The person's online Macs with no session here yet (`opened`: the joined ids that have one), as the machine
-    /// picker lists them: by row id, named for what the pick does ("Open Studio"). This Mac is left out by its joined id
-    /// (`own`), never by its host name, which another Mac can have too; only while that id is not read does the host name
-    /// (`hostName`) stand in. Rows of one name, or of this Mac's host name, say the end of their id too.
-    public func openOptions(opened: Set<String>, own: String? = nil, hostName: String? = nil) -> [PaletteTargetOption] {
-        let here = Set([hostName, machines.first { $0.id == own }?.hostname].compactMap { $0.map(Self.shortHost) }.filter { !$0.isEmpty })
-        let namedAsHere = { (mac: JoinedMachine) in mac.hostname.map { here.contains(Self.shortHost($0)) } ?? false }
-        let macs = machines.filter {
-            $0.isMac && $0.opensOverHub && !opened.contains($0.id) && (own == nil ? !namedAsHere($0) : $0.id != own)
+    /// picker lists them: by row id, named for what the pick does ("Open Studio"), each saying which Mac it is
+    /// (``JoinedMachine/which(among:here:)``). This Mac is left out by its joined id (`status`, as acpmux reads its join),
+    /// never by its host name, which another Mac can have too; only until that is read does `hostName` stand in.
+    public func openOptions(opened: Set<String>, status: JoinStatus? = nil, hostName: String = "") -> [PaletteTargetOption] {
+        let own = status?.ownMachineID, here = status == nil ? Self.shortHost(hostName) : ""
+        return machines.filter {
+            $0.isMac && $0.opensOverHub && !opened.contains($0.id) && $0.id != own && (here.isEmpty || Self.shortHost($0.hostname ?? "") != here)
+        }.map { mac in
+            PaletteTargetOption(id: JoinedMachine.healthID(mac.id), title: mac.openTitle, subtitle: mac.which(among: machines, here: status?.machineIdsHere ?? []),
+                                symbol: "laptopcomputer")
         }
-        let named = Dictionary(grouping: macs) { $0.name.lowercased() }
-        return macs.map { mac in
-            let one = named[mac.name.lowercased()]?.count == 1 && !namedAsHere(mac)
-            let subtitle = one ? mac.hostname : [mac.hostname, "…" + mac.id.suffix(6)].compactMap(\.self).joined(separator: " · ")
-            return PaletteTargetOption(id: JoinedMachine.healthID(mac.id), title: mac.openTitle, subtitle: subtitle, symbol: "laptopcomputer")
-        }
-    }
-
-    /// ``openOptions(opened:own:hostName:)`` for this Mac as acpmux reads its join.
-    public func openOptions(opened: Set<String>, status: JoinStatus?, hostName: String) -> [PaletteTargetOption] {
-        openOptions(opened: opened, own: status?.machineId, hostName: hostName)
     }
 
     private nonisolated static func shortHost(_ name: String) -> String { name.lowercased().split(separator: ".").first.map(String.init) ?? "" }

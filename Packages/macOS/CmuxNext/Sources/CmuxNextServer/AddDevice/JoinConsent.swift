@@ -50,6 +50,9 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
         self.machineIdsHere = machineIdsHere
     }
 
+    /// This Mac's own joined id. Nil for a join moved here from another Mac, whose id is that Mac's.
+    public var ownMachineID: String? { credentialPresent ? machineId : nil }
+
     private enum Keys: String, CodingKey { case credentialPresent, machineId, teamId, teamName, name, revoked, userId, hubReachable, machineIdsHere }
 
     public init(from decoder: any Decoder) throws {
@@ -62,7 +65,7 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
         revoked = try c.decodeIfPresent(Bool.self, forKey: .revoked) ?? false
         userId = try c.decodeIfPresent(String.self, forKey: .userId)
         hubReachable = try c.decodeIfPresent(Bool.self, forKey: .hubReachable) ?? false
-        machineIdsHere = []
+        machineIdsHere = try c.decodeIfPresent([String].self, forKey: .machineIdsHere) ?? []
     }
 
     /// This Mac is joined to `person`'s own account: a credential the hub answered for on this read and did

@@ -119,8 +119,26 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
 }
 
 extension JoinedMachine {
-    /// The end of its id, which tells machines of one name apart.
-    public static func idEnd(_ id: String, among ids: [String] = []) -> String { "…" + id.suffix(6) }
+    /// The end of its id, which tells machines of one name apart: six characters, more while another of `ids` ends the same.
+    public nonisolated static func idEnd(_ id: String, among ids: [String] = []) -> String {
+        var length = 6
+        while length < id.count, ids.contains(where: { $0 != id && $0.hasSuffix(id.suffix(length)) }) { length += 1 }
+        return "…" + id.suffix(length)
+    }
+
+    /// Its name as one plain line (the machine picks it itself), or the end of its id when nothing of it shows.
+    public nonisolated var shownName: String { JoinConsentRefusal.plainName(name) ?? Self.idEnd(id) }
+
+    /// Which machine this is, for a row: the end of its id first (the hub's, no machine picks its own), then "On this Mac"
+    /// for one of `here` (``JoinStatus/machineIdsHere``), then the host name it reports, with only a host name's
+    /// characters so it never reads as cmux's words. `machines` are the account's: the end differs from every live one.
+    public nonisolated func which(among machines: [JoinedMachine], here: [String]) -> String {
+        let host = (hostname ?? "").filter { $0.isLetter || $0.isNumber || ".-_".contains($0) }.prefix(64)
+        return [Self.idEnd(id, among: Self.liveIDs(machines)), here.contains(id) ? AddMachineStrings.onThisMac : nil, host.isEmpty ? nil : String(host)]
+            .compactMap(\.self).joined(separator: " · ")
+    }
+
+    nonisolated static func liveIDs(_ machines: [JoinedMachine]) -> [String] { machines.filter { $0.state != .revoked }.map(\.id) }
 
     /// Whether it reported a Mac at join.
     public nonisolated var isMac: Bool { ["macos", "darwin"].contains(platform?.lowercased() ?? "") }

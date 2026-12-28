@@ -92,7 +92,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
     /// The person's Macs with no session here yet, for the machine picker and the palette; this Mac is left out.
     static func openableMacs(_ services: AppServices) -> [PaletteTargetOption] {
         services.joinedMachines.openOptions(opened: Set(services.serverReach.signedIn.joinedByMachine.values),
-                                            own: services.joinConsent.status?.machineId, hostName: ownHostName)
+                                            status: services.joinConsent.status, hostName: ownHostName)
     }
 
     private static var ownHostName: String {

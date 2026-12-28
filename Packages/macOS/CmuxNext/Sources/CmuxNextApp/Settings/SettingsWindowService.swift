@@ -69,7 +69,7 @@ final class SettingsWindowService: InternalPageProvider {
         // task-owner: one read of the device list per opening (Settings > Devices)
         Task { [devices = services.devices] in await devices.refresh() }
         // task-owner: one read of this Mac's join status per opening (its consent switches)
-        Task { [join = services.joinConsent] in await join.refresh() }
+        Task { [join = services.joinConsent, joined = services.joinedMachines] in await join.refresh(); await joined.refresh() }
         if services.cloud.isSignedIn { billingUsage.prewarm() }
         let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
         let place = setting.flatMap(SettingsPageAnchor.init(key:))

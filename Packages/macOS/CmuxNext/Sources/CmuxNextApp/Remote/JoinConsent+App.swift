@@ -92,7 +92,7 @@ extension JoinConsentModel {
     /// it again each time the app comes forward (AppDelegate), so a refusal acpmux recorded meanwhile shows
     /// the sheet.
     static func app(_ services: AppServices) -> JoinConsentModel {
-        let model = JoinConsentModel(services: .app(services))
+        var gate = JoinConsentServices.app(services); gate.machines = { [weak services] in services?.joinedMachines.machines ?? [] }; let model = JoinConsentModel(services: gate)
         #if DEBUG
         model.fixtureActive = { [fixtures = services.debugFixtures] in fixtures.joinStatus != nil }
         #endif

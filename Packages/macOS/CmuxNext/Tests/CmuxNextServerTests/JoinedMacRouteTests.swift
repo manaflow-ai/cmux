@@ -159,11 +159,11 @@ import Testing
         store.finishRead([("m_now", "laptop"), ("m_other1", "desk")].map {
             JoinedMachine(id: $0.0, name: $0.1, state: .online, platform: "macos", hostname: "MacBook-Pro.local")
         } + [Self.studio], ticket: store.beginRead())
-        let options = store.openOptions(opened: [], own: "m_now", hostName: "macbook-pro.lan")
+        let options = store.openOptions(opened: [], status: JoinStatus(credentialPresent: true, machineId: "m_now"), hostName: "macbook-pro.lan")
         #expect(options.map(\.id).sorted() == ["joined:m_other1", "joined:machine_s1"])
         #expect(options.first { $0.id == "joined:m_other1" }?.subtitle?.contains("other1") == true, "it says which one it is")
         #expect(options.first { $0.id == "joined:machine_s1" }?.subtitle?.contains("studio.local") == true)
         // While this Mac's own id is not read, its host name stands in, so it never offers itself.
-        #expect(store.openOptions(opened: [], own: nil, hostName: "macbook-pro").map(\.id) == ["joined:machine_s1"])
+        #expect(store.openOptions(opened: [], hostName: "macbook-pro").map(\.id) == ["joined:machine_s1"])
     }
 }
