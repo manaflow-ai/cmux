@@ -11,7 +11,7 @@ import Testing
 @MainActor @Suite(.serialized) struct JoinConsentAskSafetyTests {
     typealias Fake = JoinConsentTests.Fake
 
-    private func asked(from: String = "studio-mini", account: String? = nil) -> Fake {
+    func asked(from: String = "studio-mini", account: String? = nil) -> Fake {
         let fake = Fake()
         fake.enabled = false
         fake.record = JoinConsentRecord(lastRefusal: .signedInMachines, consentRequired: true, lastRefusalFrom: from,
@@ -94,7 +94,14 @@ import Testing
         #expect(sheet.model.ask == nil, "the same ask comes back at once")
         fake.record.lastRefusalAt = 3000
         await sheet.model.refresh()
-        #expect(sheet.model.ask != nil, "a new one shows")
+        #expect(sheet.model.ask == nil, "a new one brings the sheet back before its time")
+        fake.enabled = true
+        fake.record.lastRefusal = .control
+        await sheet.model.refresh()
+        #expect(sheet.model.ask == nil && !fake.askShown, "another surface's does too")
+        fake.record.lastRefusal = .signedInMachines
+        await sheet.model.cameForward(at: .now + .seconds(10 * 60))
+        #expect(sheet.model.ask != nil, "shown again after its time")
     }
 
     /// The name is the other machine's own word: one plain line, and the sheet says so.
@@ -242,6 +249,7 @@ import Testing
         await model.refresh()
         #expect(await model.answer(allow: true) != nil)
         #expect(fake.confirms.count == 1 && fake.writes.isEmpty && model.ask != nil)
+        #expect(model.askError != nil && model.askError != JoinConsentStrings.onFailed, "Touch ID did confirm the person")
     }
 
     /// Not now is kept for good, so it too is only for the account that was asked. Turning the switch off always goes through.
@@ -262,7 +270,7 @@ import Testing
     }
 
     /// Counts join status reads (each starts a process and asks the hub).
-    private func counting(_ fake: Fake, status: @escaping @MainActor (Int) -> JoinStatus?) -> (JoinConsentModel, () -> Int) {
+    func counting(_ fake: Fake, status: @escaping @MainActor (Int) -> JoinStatus?) -> (JoinConsentModel, () -> Int) {
         let base = fake.services()
         let count = Counter()
         let model = JoinConsentModel(services: JoinConsentServices(
@@ -270,7 +278,7 @@ import Testing
             confirmOwner: base.confirmOwner, askShown: base.askShown, markAskShown: base.markAskShown))
         return (model, { count.value })
     }
-    private final class Counter { var value = 0 }
+    final class Counter { var value = 0 }
 
     /// With the Labs switch off a run of changes in the folder is few reads, and the last change still counts.
     @Test(.timeLimit(.minutes(1))) func aRunOfChangesReadsSeldomAndNeverLosesTheLast() async throws {
