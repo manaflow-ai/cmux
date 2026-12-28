@@ -137,9 +137,11 @@ const makeReply = (id: string, text: string, version = 1): AcpmuxRow => ({
 });
 
 const flushFrames = async () => {
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 40));
-  });
+  for (let i = 0; i < 3; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
 };
 
 const assertNoRowOverlap = (stage: HTMLElement, heights: Map<string, number | undefined>) => {
@@ -260,7 +262,7 @@ test("unparking a released tab after a row grew from 32px to 950px never overlap
     // Hide the tab so useHiddenRelease releases its rows after one task.
     await act(async () => {
       setVisibility("hidden");
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await flushFrames();
     expect(stage.querySelector("[data-rows-released]")).not.toBeNull();
@@ -341,7 +343,7 @@ test("returning to a parked-drawn tab where a row grew while hidden never overla
     (dom.window as unknown as { __cmuxDrawnAway?: { away?: boolean } }).__cmuxDrawnAway = { away: true };
     await act(async () => {
       setVisibility("hidden");
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await flushFrames();
     expect(stage.querySelector("[data-rows-released]")).toBeNull();
