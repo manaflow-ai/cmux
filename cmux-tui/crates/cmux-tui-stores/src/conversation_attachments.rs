@@ -807,7 +807,7 @@ impl ConversationStore {
             (None, Some(preview)) => (Some("preview"), Some(preview)),
             (None, None) => (None, None),
         };
-        let now_ms = crate::workspace_registry::unix_epoch_ms()?;
+        let now_ms = crate::sqlite_open::unix_epoch_ms()?;
         self.connection.execute(
             "INSERT INTO attachment_record(conversation, hash, mime_type, byte_count,
                  derived_variant, derived_hash, derived_mime_type, derived_byte_count,
@@ -904,7 +904,7 @@ impl ConversationStore {
     /// bytes no record names any more. Bounded per call.
     fn sweep_unreferenced(&mut self) -> anyhow::Result<()> {
         let cutoff =
-            crate::workspace_registry::unix_epoch_ms()?.saturating_sub(UNREFERENCED_GRACE_MS);
+            crate::sqlite_open::unix_epoch_ms()?.saturating_sub(UNREFERENCED_GRACE_MS);
         let mut statement = self.connection.prepare(
             "SELECT conversation, hash, derived_hash FROM attachment_record AS record
              WHERE created_at_ms < ?1 AND NOT EXISTS (

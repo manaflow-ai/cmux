@@ -1,5 +1,47 @@
 // Persistent workspace-state reset, fingerprint, and checked-delete helpers.
-use super::*;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use anyhow::Context;
+use sha2::{Digest, Sha256};
+
+use crate::platform;
+use crate::sqlite_open::{
+    RESET_DIR_HEAD, RESET_DIR_TAIL, SESSION_WRITER_LOCK_FILE, new_uuid_v4,
+    session_storage_component,
+};
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 100_000;
+#[cfg(any(test, feature = "test-support"))]
+pub const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 64;
+#[cfg(not(any(test, feature = "test-support")))]
+pub const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(any(test, feature = "test-support"))]
+pub const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 2 * 1024 * 1024;
+#[cfg(not(any(test, feature = "test-support")))]
+pub const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
+#[cfg(any(test, feature = "test-support"))]
+pub const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 1024;
+
+#[cfg(any(test, feature = "test-support"))]
+pub static RESET_RENAME_SYNC_FAILURE_ROOT: std::sync::Mutex<Option<PathBuf>> =
+    std::sync::Mutex::new(None);
+#[cfg(any(test, feature = "test-support"))]
+pub static RESET_DELETE_AFTER_MANIFEST_FILE: std::sync::Mutex<Option<(PathBuf, PathBuf)>> =
+    std::sync::Mutex::new(None);
+#[cfg(any(test, feature = "test-support"))]
+pub static RESET_DELETE_AFTER_CHILD_VERIFY_FILE: std::sync::Mutex<Option<PathBuf>> =
+    std::sync::Mutex::new(None);
+#[cfg(any(test, feature = "test-support"))]
+pub static RESET_UNSUPPORTED_CHECKED_DELETION_ROOT: std::sync::Mutex<Option<PathBuf>> =
+    std::sync::Mutex::new(None);
+#[cfg(any(test, feature = "test-support"))]
+pub static RESET_RECREATE_SESSION_DIR_AFTER_STAGING: std::sync::Mutex<Option<PathBuf>> =
+    std::sync::Mutex::new(None);
+
 
 pub(super) fn persistent_session_state_dir(root: &Path, session_name: &str) -> PathBuf {
     platform::normalize_filesystem_path(root.join(session_storage_component(session_name)))
@@ -213,7 +255,7 @@ pub(super) fn sync_private_reset_rename(
     candidate: &Path,
     label: &str,
 ) -> anyhow::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let mut failure_root = RESET_RENAME_SYNC_FAILURE_ROOT.lock().unwrap();
         if failure_root.as_deref() == Some(root) {
@@ -575,7 +617,7 @@ pub(super) fn remove_reset_dir_all(
     if manifest.fingerprint != expected_fingerprint {
         anyhow::bail!("reset path changed during reset: {}", path.display());
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let mut injected_file = RESET_DELETE_AFTER_MANIFEST_FILE.lock().unwrap();
         if injected_file.as_ref().is_some_and(|(target, _)| target == path) {
@@ -656,7 +698,7 @@ pub(super) fn remove_reset_dir_children_from_handle(
             expected_entries,
             ignored_root_child,
         )?;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         inject_reset_delete_child_replacement(&child_display)?;
         let staged_child = stage_reset_child_for_deletion(
             directory.as_raw_fd(),
@@ -759,7 +801,7 @@ pub(super) fn inject_reset_delete_child_replacement(path: &Path) -> anyhow::Resu
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn inject_reset_recreated_session_dir_after_staging(path: &Path) -> anyhow::Result<()> {
     let mut injected = RESET_RECREATE_SESSION_DIR_AFTER_STAGING.lock().unwrap();
     let Some(session_dir) = injected.take() else {
@@ -1405,7 +1447,7 @@ pub(super) fn remove_reset_dir_all(
 }
 
 pub(super) fn ensure_checked_reset_deletion_supported(root: &Path) -> anyhow::Result<()> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let mut unsupported_root = RESET_UNSUPPORTED_CHECKED_DELETION_ROOT.lock().unwrap();
         if unsupported_root.as_deref() == Some(root) {

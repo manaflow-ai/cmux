@@ -17,8 +17,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 const STORES: &[(&str, &str, i64)] = &[
     (
         "workspace_registry",
-        crate::workspace_registry::WORKSPACE_REGISTRY_FILE,
-        crate::workspace_registry::SCHEMA_VERSION,
+        crate::sqlite_open::WORKSPACE_REGISTRY_FILE,
+        crate::sqlite_open::WORKSPACE_REGISTRY_SCHEMA_VERSION,
     ),
     (
         "conversation_store",
@@ -286,7 +286,7 @@ fn changed_since(session: &Path, since_ms: u64) -> bool {
 /// changes no time of a store file. So each pass that starts at the first
 /// folder reads each folder of this form, with no look at a time.
 fn in_reset(session: &Path) -> bool {
-    use crate::workspace_registry::{RESET_DIR_HEAD, RESET_DIR_TAIL};
+    use crate::sqlite_open::{RESET_DIR_HEAD, RESET_DIR_TAIL};
     session
         .file_name()
         .and_then(OsStr::to_str)

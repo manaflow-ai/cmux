@@ -356,7 +356,7 @@ impl ConversationStore {
                 // The agent rate gap is a wait, not a refusal: it waits out
                 // the gap and goes then.
                 if reason == Reject::AgentRate.code() {
-                    let later = crate::workspace_registry::unix_epoch_ms()?
+                    let later = crate::sqlite_open::unix_epoch_ms()?
                         .saturating_add(cmux_conversation::MIN_AGENT_GAP_MS);
                     self.connection.execute(
                         "UPDATE scheduled_message SET send_at_ms = ?2 WHERE id = ?1",

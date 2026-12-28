@@ -309,7 +309,7 @@ impl Drop for SyncerOwner {
 /// `CMUX_TUI_DEBUG_SLOW_DURABLE_COMMIT_MS` seam. A later
 /// `PRAGMA wal_autocheckpoint` on the connection would replace its WAL hook.
 pub(crate) fn attach_store(connection: &Connection, database_path: &Path) -> WalDurability {
-    let delay = super::registry_connection::slow_durable_commit_delay();
+    let delay = slow_durable_commit_delay();
     WalDurability::attach(connection, database_path, delay, true)
 }
 
@@ -648,7 +648,7 @@ fn run(shared: &Shared) {
 /// back.
 fn checkpoint(shared: &Shared, checkpointer: &mut Option<Connection>) -> bool {
     if checkpointer.is_none() {
-        *checkpointer = super::open_registry_database_with_flags(
+        *checkpointer = crate::sqlite_open::open_registry_database_with_flags(
             &shared.database_path,
             rusqlite::OpenFlags::default(),
         )
@@ -812,3 +812,36 @@ fn drive_sync(file: &File, full: bool) -> std::io::Result<()> {
 #[cfg(test)]
 #[path = "wal_durability_tests.rs"]
 mod tests;
+
+/// Debug seam (`CMUX_TUI_DEBUG_SLOW_DURABLE_COMMIT_MS=N`): sleep `N` ms
+/// before fsyncing the WAL, so a test can see that no reply waits for disk.
+pub fn slow_durable_commit_delay() -> Option<std::time::Duration> {
+    static DELAY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+    *DELAY.get_or_init(|| {
+        std::env::var("CMUX_TUI_DEBUG_SLOW_DURABLE_COMMIT_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|ms| *ms > 0)
+            .map(std::time::Duration::from_millis)
+    })
+}
+
+/// Resets the WAL of `connection`'s database to zero bytes after a delete.
+pub fn truncate_wal_after_delete(
+    connection: &Connection,
+    restore: std::time::Duration,
+) -> anyhow::Result<bool> {
+    connection.busy_timeout(std::time::Duration::ZERO)?;
+    let result =
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0));
+    connection.busy_timeout(restore)?;
+    match result {
+        Ok(busy) => Ok(busy == 0),
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.code == rusqlite::ErrorCode::DatabaseBusy =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
+}

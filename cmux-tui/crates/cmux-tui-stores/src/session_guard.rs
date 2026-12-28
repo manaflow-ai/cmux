@@ -4,7 +4,7 @@
 //! serializes guard-file creation and replacement, while leases provide the
 //! lock identity checks needed by reset and host adoption.
 
-use super::session_storage_component;
+use crate::sqlite_open::session_storage_component;
 use crate::platform;
 use anyhow::Context;
 use cmux_file_lock::{FileLock, Kind, LockError};
@@ -228,7 +228,7 @@ pub(crate) fn stored_terminal_references(
     component: &str,
 ) -> anyhow::Result<Option<std::collections::HashSet<String>>> {
     let database = platform::normalize_filesystem_path(
-        root.join(component).join(super::WORKSPACE_REGISTRY_FILE),
+        root.join(component).join(crate::sqlite_open::WORKSPACE_REGISTRY_FILE),
     );
     match fs::symlink_metadata(&database) {
         Ok(_) => {}
@@ -237,7 +237,7 @@ pub(crate) fn stored_terminal_references(
             return Err(error).with_context(|| format!("stat {}", database.display()));
         }
     }
-    let connection = super::open_registry_database_read_only(&database)
+    let connection = crate::sqlite_open::open_registry_database_read_only(&database)
         .with_context(|| format!("open {}", database.display()))?;
     connection.busy_timeout(std::time::Duration::from_millis(500))?;
     let mut statement = connection
@@ -267,7 +267,7 @@ pub(crate) fn session_guard_components(root: &Path) -> Vec<String> {
 }
 
 /// The guard file stem of `session` ([`session_storage_component`]).
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, feature = "test-support"))]
 pub(crate) fn session_guard_component(session: &str) -> String {
     session_storage_component(session)
 }

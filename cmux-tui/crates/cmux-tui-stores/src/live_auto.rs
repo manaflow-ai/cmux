@@ -27,14 +27,13 @@ mod tests;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use notify::{EventKind, RecursiveMode, Watcher as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::Mux;
 use route::{Action, Dispatch, Live, Saved};
 use rules::{FfiClosure, Rules, Status};
 
@@ -537,7 +536,7 @@ fn store_state(dir: &Path, state: &StateFile) {
 
 // ---------------------------------------------------------------- the router
 
-type Emit = Arc<dyn Fn(Value) + Send + Sync>;
+pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
 #[derive(Default)]
 struct Stats {
@@ -590,13 +589,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// At daemon start: keeps the bus to emit on, and watches again every
 /// checkout this socket's daemon watched (rust-live may just have swapped
 /// it), reporting the receipts that came while no daemon ran.
-pub fn resume(mux: &Arc<Mux>, socket: &Path) {
-    let weak: Weak<Mux> = Arc::downgrade(mux);
-    let emit: Emit = Arc::new(move |payload: Value| {
-        if let Some(mux) = weak.upgrade() {
-            mux.emit(crate::MuxEvent::SwapDone(Arc::new(payload)));
-        }
-    });
+pub fn resume_with_emitter(socket: &Path, emit: Emit) {
     let trees = {
         let mut router = lock(router());
         router.emit = Some(emit);

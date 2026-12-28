@@ -149,11 +149,11 @@ impl ConversationStore {
         let connection = match directory {
             Some(directory) => {
                 let path = directory.join(CONVERSATIONS_FILE);
-                let connection = crate::workspace_registry::open_registry_database(&path)
+                let connection = crate::sqlite_open::open_registry_database(&path)
                     .with_context(|| format!("open conversation store {}", path.display()))?;
                 crate::platform::restrict_file(&path)
                     .with_context(|| format!("restrict conversation store {}", path.display()))?;
-                crate::workspace_registry::wal_durability::attach_store(&connection, &path);
+                crate::wal_durability::attach_store(&connection, &path);
                 connection
             }
             None => Connection::open_in_memory()?,
@@ -293,7 +293,7 @@ impl ConversationStore {
             .connection
             .execute("DELETE FROM agent_token WHERE participant = ?1", params![participant])?;
         if removed > 0 {
-            crate::workspace_registry::truncate_wal_after_delete(
+            crate::wal_durability::truncate_wal_after_delete(
                 &self.connection,
                 std::time::Duration::from_secs(5),
             )?;
@@ -361,7 +361,7 @@ impl ConversationStore {
         validate_idempotency_key(idempotency_key)?;
         let fingerprint =
             fingerprint(&json!({"actor": actor, "title": title, "participants": participants}))?;
-        let now_ms = crate::workspace_registry::unix_epoch_ms()?;
+        let now_ms = crate::sqlite_open::unix_epoch_ms()?;
         let id = new_id("conv_", now_ms)?;
         let now = format_rfc3339_millis(now_ms);
         let transaction =
@@ -497,7 +497,7 @@ fn apply_op_in(
 ) -> anyhow::Result<OpOutcome> {
     validate_idempotency_key(idempotency_key)?;
     let fingerprint = fingerprint(&json!({"actor": actor, "op": spill::ledger_op(op,original)}))?;
-    let now_ms = crate::workspace_registry::unix_epoch_ms()?;
+    let now_ms = crate::sqlite_open::unix_epoch_ms()?;
     let new_message_id = if op.is_send() { new_id("msg_", now_ms)? } else { String::new() };
     let now = format_rfc3339_millis(now_ms);
     let head = load_head(transaction, conversation)?

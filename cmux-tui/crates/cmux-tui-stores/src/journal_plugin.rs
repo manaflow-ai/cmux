@@ -179,7 +179,7 @@ impl JournalPluginOptions {
             "journal plugin id is reserved for the built-in agent hook producer"
         );
         anyhow::ensure!(
-            self.id != crate::shell_history::SHELL_PRODUCER_ID,
+            self.id != crate::SHELL_PRODUCER_ID,
             "journal plugin id is reserved for the built-in shell producer"
         );
         let Some(executable) = self.command.first() else {

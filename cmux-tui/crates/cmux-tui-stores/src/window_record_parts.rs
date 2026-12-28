@@ -38,7 +38,12 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
-use super::window_record_store::MAX_RECORD_BYTES;
+/// Owner of the records migrated from the `windows` projection until an app
+/// adopts them. Reserved: no request may put under it.
+pub const PLACEHOLDER_INSTALL_ID: &str = "install_unadopted";
+/// The largest record body, in serialized JSON bytes.
+pub const MAX_RECORD_BYTES: usize = 1024 * 1024;
+
 
 /// The head field that marks a record in parts; its value is
 /// [`PARTS_FORMAT_VERSION`].
@@ -338,7 +343,7 @@ pub(crate) fn split_whole_records(connection: &Connection) -> anyhow::Result<usi
                AND install_id <> ?1",
         )?;
         statement
-            .query_map([super::window_record_store::PLACEHOLDER_INSTALL_ID], |row| {
+            .query_map([PLACEHOLDER_INSTALL_ID], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
             })?
             .collect::<Result<Vec<_>, _>>()?
