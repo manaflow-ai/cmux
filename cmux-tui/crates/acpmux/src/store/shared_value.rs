@@ -92,11 +92,6 @@ impl SharedValue {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    #[cfg(test)]
-    pub(crate) fn downgrade(&self) -> Weak<Value> {
-        Arc::downgrade(&self.0)
-    }
-
     /// Detach an array only when an element actually needs an edit.
     pub(crate) fn update_matching(
         &mut self,

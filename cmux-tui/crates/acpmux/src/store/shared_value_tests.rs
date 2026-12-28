@@ -474,3 +474,26 @@ fn compact_json_canonicalizes_non_canonical_escapes_and_numbers() {
         assert_eq!(parsed.as_str(), canonical.as_str(), "exact bytes for {raw}");
     }
 }
+
+#[test]
+fn compact_json_canonicalizes_non_canonical_floats_and_overflow_ints() {
+    for raw in [
+        r#"{"cost":0.000001}"#,
+        r#"{"cost":0.0000001}"#,
+        r#"{"big":10000000000000000.0}"#,
+        r#"{"rounded":1.0000000000000000001}"#,
+        r#"{"rounded":0.3000000000000000444}"#,
+        r#"{"u64_over":18446744073709551616}"#,
+        r#"{"i64_under":-9223372036854775809}"#,
+        r#"{"neg_zero":-0}"#,
+        r#"{"canon_sci":1e-6}"#,
+        r#"{"canon_neg_zero":-0.0}"#,
+    ] {
+        let cj: CompactJson = serde_json::from_str(raw).unwrap();
+        let val: Value = serde_json::from_str(raw).unwrap();
+        let expected = serde_json::to_string(&val).unwrap();
+        assert_eq!(cj.as_str(), expected, "mismatch for {raw}");
+    }
+    let huge = format!("{{\"x\":{}}}", "9".repeat(400));
+    assert!(serde_json::from_str::<CompactJson>(&huge).is_err());
+}

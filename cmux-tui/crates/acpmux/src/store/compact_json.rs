@@ -147,28 +147,20 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
                 }
                 i += 1;
             }
-            b'e' | b'E' => {
-                // Scientific notation outside strings (`true`/`false` contain lowercase `e`, so
-                // only reject when preceded by a digit).
-                if i > 0 && bytes[i - 1].is_ascii_digit() {
-                    return false;
+            b'-' | b'0'..=b'9' => {
+                let start = i;
+                let mut is_float = false;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'0'..=b'9' | b'-' | b'+' => i += 1,
+                        b'.' | b'e' | b'E' => {
+                            is_float = true;
+                            i += 1;
+                        }
+                        _ => break,
+                    }
                 }
-                i += 1;
-            }
-            b'-' => {
-                // Integer `-0` canonicalizes to `0`; allow `-0.` floats.
-                if bytes.get(i + 1) == Some(&b'0') && bytes.get(i + 2) != Some(&b'.') {
-                    return false;
-                }
-                i += 1;
-            }
-            b'.' => {
-                i += 1;
-                let frac_start = i;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    i += 1;
-                }
-                if i - frac_start >= 2 && bytes[i - 1] == b'0' {
+                if !is_canonical_number(&text[start..i], is_float) {
                     return false;
                 }
             }
@@ -178,6 +170,30 @@ pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
         }
     }
     depth == 0
+}
+
+fn is_canonical_number(raw: &str, is_float: bool) -> bool {
+    let bytes = raw.as_bytes();
+    if is_float {
+        let Ok(v) = raw.parse::<f64>() else {
+            return false;
+        };
+        if !v.is_finite() {
+            return false;
+        }
+        let mut buf = [0u8; 32];
+        let mut cur = std::io::Cursor::new(&mut buf[..]);
+        if serde_json::to_writer(&mut cur, &v).is_err() {
+            return false;
+        }
+        let len = cur.position() as usize;
+        &buf[..len] == bytes
+    } else if bytes[0] == b'-' {
+        // Integer `-0` canonicalizes to `-0.0` in serde_json; reject `-0`, leading zeros, and i64 overflow.
+        !(bytes.len() > 1 && bytes[1] == b'0') && raw.parse::<i64>().is_ok()
+    } else {
+        !(bytes.len() > 1 && bytes[0] == b'0') && raw.parse::<u64>().is_ok()
+    }
 }
 
 fn value_to_raw(value: &Value) -> Box<RawValue> {
