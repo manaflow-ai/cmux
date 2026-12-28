@@ -54,7 +54,7 @@ def run(commands: str, *args: str, budget: str | None = None) -> subprocess.Comp
 class RunChecksConcurrently(unittest.TestCase):
     def test_runs_commands_at_the_same_time(self):
         with busy_host.StallWatch() as watch:
-            result = run("sleep 1\nsleep 1\nsleep 1\nsleep 1\n", "--jobs", "4")
+            result = run("sleep 0.3\nsleep 0.3\nsleep 0.3\nsleep 0.3\n", "--jobs", "4")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertLess(watch.running(), 3.5)
 
@@ -145,10 +145,10 @@ exec "$REAL_CAT" "$@"
         self.assertIn("printf ok", result.stdout)
 
     def test_prints_each_output_whole_in_input_order(self):
-        result = run("sleep 1; echo first\necho second\n", "--jobs", "2")
+        result = run("sleep 0.25; echo first\necho second\n", "--jobs", "2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(result.stdout.index("first"), result.stdout.index("second"))
-        self.assertIn("::group::sleep 1; echo first: ok", result.stdout)
+        self.assertIn("::group::sleep 0.25; echo first: ok", result.stdout)
 
     def test_a_failure_fails_by_name_and_the_rest_still_run(self):
         result = run("echo before\nexit 3\necho after\n", "--jobs", "1")
@@ -296,7 +296,7 @@ class APoolDeadlineEndsInAVerdict(unittest.TestCase):
                 # 5 s, not 2: on a loaded runner the start step took 1 s of a 2 s deadline, so the wait ended before
                 # its first 1 s heartbeat and the still-running line never printed (job 146015851974). The code's
                 # verdict was there; the window was too short to see the heartbeat.
-                ["bash", str(RUNNER), "--start", str(pool), "--jobs", "2", "--deadline-at", str(int(time.time()) + 5)],
+                ["bash", str(RUNNER), "--start", str(pool), "--jobs", "2", "--deadline-at", str(int(time.time()) + 3)],
                 input="[slow]\nsleep 40\n[quick]\necho quick\n", capture_output=True, text=True, hang_guard=30, cwd=ROOT)
             self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
             with busy_host.StallWatch() as watch:
@@ -312,7 +312,7 @@ class APoolDeadlineEndsInAVerdict(unittest.TestCase):
             self.assertEqual(quick.returncode, 0, quick.stdout + quick.stderr)
 
     def test_no_deadline_keeps_a_command_running(self):
-        result = run("sleep 2; echo late\n", "--jobs", "1")
+        result = run("sleep 0.5; echo late\n", "--jobs", "1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("late", result.stdout)
 

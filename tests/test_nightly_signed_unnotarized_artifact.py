@@ -25,7 +25,7 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 
 
 def steps() -> list[dict]:
-    return yaml.safe_load(WORKFLOW.read_text())["jobs"]["build-sign-notarize-nightly"]["steps"]
+    return yaml.load(WORKFLOW.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]["build-sign-notarize-nightly"]["steps"]
 
 
 def index(name: str) -> int:

@@ -522,7 +522,7 @@ class WriteFeedTests(FeedWriteCase):
         recheck = run_recheck(200, (200,), source="own", attempt=2)
         self.assertEqual(recheck.returncode, 0, recheck.stderr)
 
-        job = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["publish-nightly"]
+        job = yaml.load((ROOT / ".github/workflows/nightly.yml").read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]["publish-nightly"]
         values = {"needs.decide.outputs.should_publish": "true", "needs.decide.outputs.track": "nightly-next",
                   "steps.recheck.outputs.already_published": recheck.output.get("already_published", ""),
                   "steps.gate.outputs.refused": ""}
@@ -883,7 +883,7 @@ class CompiledSourceMigrationTests(unittest.TestCase):
 
 class PublicationBoundaryTests(unittest.TestCase):
     def test_source_refusal_reaches_every_followup_and_handoff_uses_written_bytes(self) -> None:
-        jobs = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]
+        jobs = yaml.load((ROOT / ".github/workflows/nightly.yml").read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))["jobs"]
         publish = jobs["publish-nightly"]
         self.assertIn("steps.upload_next_appcasts.outputs.publication_refused == 'true'", publish["outputs"]["refused"])
         for name in ("publish-nightly-next-github", "generate-nightly-deltas", "republish-nightly-deltas",

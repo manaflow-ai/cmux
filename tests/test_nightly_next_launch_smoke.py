@@ -960,11 +960,11 @@ class GateScriptTests(unittest.TestCase):
             (["crash", "daemon-down"], {}),
             (["seeded-daemon-down", "daemon-down"], {}),
             (["crash", "seeded-crash"], {}),
-            (["cut-daemon-down", "cut-daemon-down"], {"attempt_seconds": "2"}),
-            (["cut-daemon-down", "daemon-down"], {"attempt_seconds": "2"}),
-            (["cut-daemon-down", "pass"], {"attempt_seconds": "2"}),
-            (["cut-daemon-down", "cut-no-home"], {"attempt_seconds": "2"}),
-            (["cut-daemon-down", "hang"], {"attempt_seconds": "2"}),
+            (["cut-daemon-down", "cut-daemon-down"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "daemon-down"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "pass"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "cut-no-home"], {"attempt_seconds": "1"}),
+            (["cut-daemon-down", "hang"], {"attempt_seconds": "1"}),
             (["daemon-silent"], {}),
             (["seeded-daemon-silent"], {}),
             (["daemon-unasked"], {}),
@@ -991,29 +991,29 @@ class GateScriptTests(unittest.TestCase):
             (["crash", "cannot-run"], {}),
             (["seeded-no-home", "pass"], {"stale": cls._STALE_NO_HOME}),
             (["seeded-no-home", "seeded-crash"], {"stale": cls._STALE_NO_HOME}),
-            (["hang"], {"attempt_seconds": "2"}),
-            (["cut-crash", "cut-crash"], {"attempt_seconds": "2"}),
-            (["cut-crash", "seeded-crash"], {"attempt_seconds": "2"}),
-            (["crash", "cut-crash"], {"attempt_seconds": "2"}),
-            (["cut-crash", "pass"], {"attempt_seconds": "2"}),
-            (["cut-crash", "cannot-run"], {"attempt_seconds": "2"}),
-            (["cut-crash", "hang"], {"attempt_seconds": "2"}),
-            (["cut-crash", "cut-no-home"], {"attempt_seconds": "2"}),
-            (["seeded-crash", "hang"], {"attempt_seconds": "2"}),
-            (["cut-no-home", "crash"], {"attempt_seconds": "2"}),
-            (["hang", "crash"], {"attempt_seconds": "2"}),
-            (["stubborn", "crash"], {"attempt_seconds": "2"}),
+            (["hang"], {"attempt_seconds": "1"}),
+            (["cut-crash", "cut-crash"], {"attempt_seconds": "1"}),
+            (["cut-crash", "seeded-crash"], {"attempt_seconds": "1"}),
+            (["crash", "cut-crash"], {"attempt_seconds": "1"}),
+            (["cut-crash", "pass"], {"attempt_seconds": "1"}),
+            (["cut-crash", "cannot-run"], {"attempt_seconds": "1"}),
+            (["cut-crash", "hang"], {"attempt_seconds": "1"}),
+            (["cut-crash", "cut-no-home"], {"attempt_seconds": "1"}),
+            (["seeded-crash", "hang"], {"attempt_seconds": "1"}),
+            (["cut-no-home", "crash"], {"attempt_seconds": "1"}),
+            (["hang", "crash"], {"attempt_seconds": "1"}),
+            (["stubborn", "crash"], {"attempt_seconds": "1"}),
             (["stubborn", "stubborn"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_CRASH}),
             (["stubborn"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_CRASH}),
             (["crash", "crash"], {"stale_folder": True}),
-            (["cut-crash", "cut-crash"], {"attempt_seconds": "2", "stale": cls._STALE_OLD_PASS}),
+            (["cut-crash", "cut-crash"], {"attempt_seconds": "1", "stale": cls._STALE_OLD_PASS}),
             (["stubborn"], {"attempt_seconds": "1"}),
             (["seeded-no-home"], {"soak": 0, "mounted": True,
-                                  "soak_code": "import sys, time; time.sleep(1); print('soak-evidence'); sys.exit(0)\n"}),
+                                  "soak_code": "import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit(0)\n"}),
             (["seeded-no-home"], {"soak": 1, "mounted": True,
-                                  "soak_code": "import sys, time; time.sleep(1); print('soak-evidence'); sys.exit(1)\n"}),
+                                  "soak_code": "import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit(1)\n"}),
             (["seeded-no-home"], {"soak": 3, "mounted": True,
-                                  "soak_code": "import sys, time; time.sleep(1); print('soak-evidence'); sys.exit(3)\n"}),
+                                  "soak_code": "import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit(3)\n"}),
             (["seeded-no-home"], {"mounted": True, "soak_wait": "1",
                                   "soak_code": "import time; time.sleep(50)  # past the wait\n"}),
         )
@@ -1182,14 +1182,14 @@ class GateScriptTests(unittest.TestCase):
     def test_a_daemon_that_a_cut_attempt_saw_down_holds_as_a_cut_crash_holds(self) -> None:
         # The gate reads a cut attempt with --daemon too (its `attempt` call): without it a cut attempt whose report
         # says `daemon_down` ends the check, and a build with a dead daemon and slow evidence is published.
-        status, output, _ = self.run_gate(["cut-daemon-down", "cut-daemon-down"], attempt_seconds="2")
+        status, output, _ = self.run_gate(["cut-daemon-down", "cut-daemon-down"], attempt_seconds="1")
         self.assertEqual(status, 1, output)
         self.assertIn("launch smoke attempt 2: exit 124", output)
         self.assertIn("the app's daemon was not connected after launch from a fresh home on both attempts", output)
-        status, output, _ = self.run_gate(["cut-daemon-down", "daemon-down"], attempt_seconds="2")
+        status, output, _ = self.run_gate(["cut-daemon-down", "daemon-down"], attempt_seconds="1")
         self.assertEqual(status, 1, output)
         for plan in (["cut-daemon-down", "pass"], ["cut-daemon-down", "cut-no-home"], ["cut-daemon-down", "hang"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 0, (plan, output))
             self.assertIn("launch smoke attempt 2: exit", output, plan)
 
@@ -1302,7 +1302,7 @@ class GateScriptTests(unittest.TestCase):
             with self.subTest(code=code):
                 status, output, _ = self.run_gate(
                     ["seeded-no-home"], soak=code, mounted=True,
-                    soak_code=f"import sys, time; time.sleep(1); print('soak-evidence'); sys.exit({code})\n")
+                    soak_code=f"import sys, time; time.sleep(0.2); print('soak-evidence'); sys.exit({code})\n")
                 self.assertEqual(status, 0, output)  # said, never held
                 warning = next(line for line in output.splitlines() if line.startswith("::warning"))
                 for text in (warning, self.summary):
@@ -1333,35 +1333,35 @@ class GateScriptTests(unittest.TestCase):
                 self.assertNotIn("stale crash", self.summary)
 
     def test_a_hung_attempt_is_stopped_with_sigterm_so_the_harness_cleans_up(self) -> None:
-        status, output, cleaned = self.run_gate(["hang"], attempt_seconds="2")
+        status, output, cleaned = self.run_gate(["hang"], attempt_seconds="1")
         self.assertEqual(status, 0, output)
         self.assertTrue(cleaned, "the harness got SIGTERM and ran its cleanup")
-        self.assertIn("still running after 2s", output)
+        self.assertIn("still running after 1s", output)
         self.assertIn("::warning", output)
 
     def test_a_crash_that_both_cut_attempts_saw_holds_the_build(self) -> None:
         # The hole: an attempt that is cut after the harness saw the app end was cannot-run, so the gate made no
         # second attempt and the build was published. Now it is a crash of that attempt, as its report says.
-        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="2")
+        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="1")
         self.assertEqual(status, 1, output)
-        self.assertIn("launch smoke attempt 1: still running after 2s, stopped", output)
+        self.assertIn("launch smoke attempt 1: still running after 1s, stopped", output)
         self.assertIn("launch smoke attempt 2: exit 124", output)
         self.assertIn("from a seeded home (imported-cookie sync on) on both attempts", output)
         self.assertIn("not published", output)
         self.assertIn("### Launch smoke: crash", self.summary)
         for plan in (["cut-crash", "seeded-crash"], ["crash", "cut-crash"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 1, (plan, output))
 
     def test_one_cut_crash_or_a_cut_with_no_crash_never_holds_the_build(self) -> None:
         for plan in (["cut-crash", "pass"], ["cut-crash", "cannot-run"], ["cut-crash", "hang"],
                      ["cut-crash", "cut-no-home"], ["seeded-crash", "hang"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 0, (plan, output))
             self.assertIn("launch smoke attempt 2: exit", output, plan)
         # A cut with no crash in its report ends the check, as before: no second attempt.
         for plan in (["cut-no-home", "crash"], ["hang", "crash"], ["stubborn", "crash"]):
-            status, output, _ = self.run_gate(plan, attempt_seconds="2")
+            status, output, _ = self.run_gate(plan, attempt_seconds="1")
             self.assertEqual(status, 0, (plan, output))
             self.assertNotIn("launch smoke attempt 2", output, plan)
             self.assertIn("::warning", output, plan)
@@ -1384,7 +1384,7 @@ class GateScriptTests(unittest.TestCase):
         self.assertNotIn("launch smoke attempt 1: exit", output)
         self.assertIn("### Launch smoke: cannot-run", self.summary)
         # A report that this attempt wrote is still read, in a folder that had an old one.
-        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="2", stale={"verdict": "pass", "pid": 9})
+        status, output, _ = self.run_gate(["cut-crash", "cut-crash"], attempt_seconds="1", stale={"verdict": "pass", "pid": 9})
         self.assertEqual(status, 1, output)
 
     def test_a_harness_that_ignores_sigterm_is_killed_and_never_holds_the_build(self) -> None:

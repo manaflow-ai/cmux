@@ -135,7 +135,7 @@ class StepReceiptTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import yaml
-        cls.steps = yaml.load(cls.WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"][cls.JOB]["steps"]
+        cls.steps = yaml.load(cls.WORKFLOW.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"][cls.JOB]["steps"]
         cls.ids = [step.get("id", "") for step in cls.steps]
         cls.checks = rik.step_checks(cls.JOB)
 

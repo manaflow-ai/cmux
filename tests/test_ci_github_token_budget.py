@@ -287,7 +287,7 @@ class Repository(unittest.TestCase):
         found = [g for g, commands in groups.items() if any("github_token_budget_lint.py" in c for c in commands)]
         self.assertEqual(len(found), 1, found)
         self.assertIn("python3 tests/test_ci_github_token_budget.py", groups[found[0]])
-        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "cmux-next.yml").read_text(encoding="utf-8"))
+        workflow = yaml.load((ROOT / ".github" / "workflows" / "cmux-next.yml").read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         waits = [s for s in workflow["jobs"]["checks"]["steps"]
                  if re.search(rf"run-checks-concurrently\.sh --wait \S+ {re.escape(found[0])}\s*$", str(s.get("run", "")))]
         self.assertEqual(len(waits), 1, found[0])
