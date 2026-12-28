@@ -1,7 +1,4 @@
-import CmuxNextCloud
-import CmuxNextFeedClient
-import Foundation
-import Observation
+import CmuxNextCloud; import CmuxNextCompat; import CmuxNextFeedClient; import Foundation; import Observation
 
 /// This Mac's install principal for the feed handoff (plans/cmux-next/
 /// feed.md 9.1 rule 4): FeedDO takes `feed.adopt` only from an install, so the
@@ -21,12 +18,8 @@ final class FeedInstallPrincipal {
     @ObservationIgnored private let configuration: CloudConfiguration
     @ObservationIgnored private var refreshing: Task<Void, Never>?
 
-    init(identity: MacInstallIdentity, baseURL: URL, configuration: CloudConfiguration,
-         machineIO: @escaping () -> CloudMachineIO?) {
-        self.identity = identity
-        self.baseURL = baseURL
-        self.machineIO = machineIO
-        self.configuration = configuration
+    init(identity: MacInstallIdentity, baseURL: URL, configuration: CloudConfiguration, machineIO: @escaping () -> CloudMachineIO?) {
+        self.identity = identity; self.baseURL = baseURL; self.machineIO = machineIO; self.configuration = configuration
     }
 
     /// Mints (or reuses) an install token and records its install id; a
@@ -77,15 +70,50 @@ final class FeedInstallPrincipal {
         return (context, FeedApproveProofCheck.keys(from: value))
     }
 
+    private nonisolated struct TokenClaims: Decodable { let inst: String? }
+    private nonisolated static let b64URLTable: [UInt8] = {
+        var t = [UInt8](repeating: 0xFF, count: 256)
+        for i in 0..<26 { t[0x41 + i] = UInt8(i); t[0x61 + i] = UInt8(26 + i) }; for i in 0..<10 { t[0x30 + i] = UInt8(52 + i) }
+        t[0x2B] = 62; t[0x2D] = 62; t[0x2F] = 63; t[0x5F] = 63; return t
+    }()
     /// The `inst` claim of an install token (the owner's install id).
     nonisolated static func install(ofToken token: String) -> String? {
-        let parts = token.split(separator: ".")
-        guard parts.count == 3 else { return nil }
-        var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
-        guard let data = Data(base64Encoded: payload),
-              let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let install = claims["inst"] as? String, !install.isEmpty else { return nil }
+        var copy = token
+        let fast: (Bool, Data?) = copy.withUTF8 { b in
+            var parts = 0, p1s = 0, p1e = 0, i = 0; var orByte: UInt8 = 0
+            while i < b.count {
+                while i < b.count && b[i] == 0x2E { i &+= 1 }; if i >= b.count { break }
+                let s = i; while i < b.count && b[i] != 0x2E { orByte |= b[i]; i &+= 1 }; parts &+= 1
+                if parts == 2 { p1s = s; p1e = i } else if parts > 3 { return ((orByte & 0x80) == 0, nil) }
+            }
+            let len = p1e &- p1s, rem = len & 3
+            if (orByte & 0x80) != 0 { return (false, nil) }; guard parts == 3, len > 0, rem != 1 else { return (true, nil) }
+            for j in p1s..<p1e where b[j] == 0x3D { return (false, nil) }
+            let quads = len &>> 2, tbl = b64URLTable; var out = Data(count: quads * 3 + (rem == 2 ? 1 : (rem == 3 ? 2 : 0)))
+            let ok = out.withUnsafeMutableBytes { dst -> Bool in
+                var s = p1s, d = 0
+                for _ in 0..<quads {
+                    let c0 = tbl[Int(b[s])], c1 = tbl[Int(b[s &+ 1])], c2 = tbl[Int(b[s &+ 2])], c3 = tbl[Int(b[s &+ 3])]
+                    if ((c0 | c1 | c2 | c3) & 0xC0) != 0 { return false }
+                    dst[d] = (c0 &<< 2) | (c1 &>> 4); dst[d &+ 1] = (c1 &<< 4) | (c2 &>> 2); dst[d &+ 2] = (c2 &<< 6) | c3; s &+= 4; d &+= 3
+                }
+                if rem >= 2 {
+                    let c0 = tbl[Int(b[s])], c1 = tbl[Int(b[s &+ 1])]; if ((c0 | c1) & 0xC0) != 0 { return false }
+                    dst[d] = (c0 &<< 2) | (c1 &>> 4)
+                    if rem == 3 { let c2 = tbl[Int(b[s &+ 2])]; if (c2 & 0xC0) != 0 { return false }; dst[d &+ 1] = (c1 &<< 4) | (c2 &>> 2) }
+                }
+                return true
+            }
+            return (true, ok ? out : nil)
+        }
+        let data: Data
+        if fast.0 { guard let d = fast.1 else { return nil }; data = d } else {
+            let parts = token.split(separator: "."); guard parts.count == 3 else { return nil }
+            var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+            guard let d = Data(base64Encoded: payload) else { return nil }; data = d
+        }
+        guard let install = (try? JSONCoders.decode(TokenClaims.self, from: data))?.inst, !install.isEmpty else { return nil }
         return install
     }
 }
