@@ -2,6 +2,7 @@
 //! arguments, relay tickets for a new invitation, and the admin socket's replies.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EnrollAdminAction {
@@ -270,7 +271,7 @@ pub(super) fn run_enroll(
             session_id: parsed.positionals[1].clone(),
         },
     };
-    let mut response = tokio_runtime()?.block_on(call_admin(&admin_socket, &request))?;
+    let mut response = tokio_runtime()?.block_on_erased(call_admin(&admin_socket, &request))?;
     if parsed.action == EnrollAdminAction::Create {
         let via = parsed.via_machine.clone().or_else(local_hub_route);
         carry_hub_route(&mut response, via.as_deref())?;
@@ -557,7 +558,7 @@ pub(super) fn run_known_daemons(args: &[String]) -> anyhow::Result<()> {
         .join("client");
     let store = ClientIdentityStore::load_or_create(client_root)?;
     if let KnownDaemonsAction::Forget(fingerprint) = parsed.action {
-        let forgotten = tokio_runtime()?.block_on(store.forget_daemon(&fingerprint))?;
+        let forgotten = tokio_runtime()?.block_on_erased(store.forget_daemon(&fingerprint))?;
         if !forgotten {
             return Err(anyhow!(messages.known_daemon_not_known(&fingerprint)));
         }
@@ -574,7 +575,7 @@ pub(super) fn run_known_daemons(args: &[String]) -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    let daemons = tokio_runtime()?.block_on(store.known_daemons());
+    let daemons = tokio_runtime()?.block_on_erased(store.known_daemons());
     if parsed.json {
         println!("{}", serde_json::to_string_pretty(&daemons)?);
         return Ok(());

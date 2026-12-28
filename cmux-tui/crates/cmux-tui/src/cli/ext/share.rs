@@ -12,6 +12,7 @@
 //! (the packer's macros run code). The repository must hold its built main script, which
 //! `ext share` checks before printing a link.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -439,7 +440,7 @@ pub(super) fn run_search(query: Option<&str>, json_out: bool) -> i32 {
         .enable_all()
         .build()
         .map_err(|err| err.to_string())
-        .and_then(|runtime| runtime.block_on(search(query)));
+        .and_then(|runtime| runtime.block_on_erased(search(query)));
     let answer = match answer {
         Ok(answer) => answer,
         Err(message) => {

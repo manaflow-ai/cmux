@@ -16,7 +16,7 @@
 //! `schemas/deeplinks/web-routes.json` holds the vectors; the web host's reader
 //! (`webviews/src/web-host/route.ts`) runs the ones that are paths.
 
-use crate::agent_link::{self, decode, is_harness, is_id, is_machine};
+use crate::agent_link::{self, decode, decode_cow, is_harness, is_id, is_machine, normalize_query};
 
 /// The machine a route names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,21 +98,62 @@ impl Route {
     /// route with no machine is the `/deeplink/agent` page's; a workspace with none has no path.
     pub fn path(&self) -> Option<String> {
         match self {
-            Route::Agent { machine: Some(m), harness, session, message } => Some(format!(
-                "/m/{}/agent/{harness}/{session}{}",
-                m.segment(),
-                message.as_ref().map(|v| format!("?message={v}")).unwrap_or_default()
-            )),
-            Route::Agent { machine: None, harness, session, message } => Some(format!(
-                "/deeplink/agent?harness={harness}&session={session}{}",
-                message.as_ref().map(|v| format!("&message={v}")).unwrap_or_default()
-            )),
+            Route::Agent { machine: Some(m), harness, session, message } => {
+                let seg = m.segment();
+                let cap = "/m/".len()
+                    + seg.len()
+                    + "/agent/".len()
+                    + harness.len()
+                    + 1
+                    + session.len()
+                    + message.as_ref().map_or(0, |v| "?message=".len() + v.len());
+                let mut out = String::with_capacity(cap);
+                out.push_str("/m/");
+                out.push_str(seg);
+                out.push_str("/agent/");
+                out.push_str(harness);
+                out.push('/');
+                out.push_str(session);
+                if let Some(v) = message {
+                    out.push_str("?message=");
+                    out.push_str(v);
+                }
+                Some(out)
+            }
+            Route::Agent { machine: None, harness, session, message } => {
+                let cap = "/deeplink/agent?harness=".len()
+                    + harness.len()
+                    + "&session=".len()
+                    + session.len()
+                    + message.as_ref().map_or(0, |v| "&message=".len() + v.len());
+                let mut out = String::with_capacity(cap);
+                out.push_str("/deeplink/agent?harness=");
+                out.push_str(harness);
+                out.push_str("&session=");
+                out.push_str(session);
+                if let Some(v) = message {
+                    out.push_str("&message=");
+                    out.push_str(v);
+                }
+                Some(out)
+            }
             Route::Workspace { machine: Some(m), workspace } => {
-                Some(format!("/m/{}/ws/{workspace}", m.segment()))
+                let seg = m.segment();
+                let mut out =
+                    String::with_capacity("/m/".len() + seg.len() + "/ws/".len() + workspace.len());
+                out.push_str("/m/");
+                out.push_str(seg);
+                out.push_str("/ws/");
+                out.push_str(workspace);
+                Some(out)
             }
             Route::Workspace { machine: None, .. } => None,
         }
     }
+}
+
+fn has_url_terminator(s: &str) -> bool {
+    s.bytes().any(|b| matches!(b, b')' | b'>' | b']' | b'"' | b'\'' | b'`'))
 }
 
 /// The route `address` names: a web client path (`/m/...`, `/deeplink/agent?...`) or a whole
@@ -137,19 +178,28 @@ pub fn parse(address: &str) -> Result<Route, RouteError> {
     if !is_scheme(scheme) {
         return Err(RouteError::NotARoute);
     }
-    if rest.starts_with("agent/") || rest == "agent" || rest.starts_with("agent?") {
-        // The agent link's reader takes the release scheme; every build's link reads the same.
+    if rest == "agent" {
+        return agent(Some(agent_link::parse_native_rest("")));
+    }
+    if let Some(after) = rest.strip_prefix("agent/") {
+        if !has_url_terminator(after) {
+            return agent(Some(agent_link::parse_native_rest(after)));
+        }
         return agent(agent_link::find(&format!("cmux://{rest}")));
     }
-    let (path, query) = split_query(rest);
-    match path.split('/').collect::<Vec<_>>().as_slice() {
-        ["workspace", id] => {
-            let workspace = decode(id).filter(|v| is_workspace(v)).ok_or(RouteError::Workspace)?;
-            let machine = single(query, "machine", &is_machine).map(Machine::Id);
-            Ok(Route::Workspace { machine, workspace })
-        }
-        _ => Err(RouteError::NotARoute),
+    if rest.starts_with("agent?") {
+        // `cmux://agent?...` without a slash never matches the native link grammar.
+        return Err(RouteError::NotARoute);
     }
+    let (path, query) = split_query(rest);
+    if let Some(("workspace", id)) = path.split_once('/')
+        && !id.contains('/')
+    {
+        let workspace = decode(id).filter(|v| is_workspace(v)).ok_or(RouteError::Workspace)?;
+        let machine = single(query, "machine", &is_machine).map(Machine::Id);
+        return Ok(Route::Workspace { machine, workspace });
+    }
+    Err(RouteError::NotARoute)
 }
 
 /// Longer than any address cmux writes: a pasted wall of text is never read as one.
@@ -159,22 +209,28 @@ fn parse_path(address: &str) -> Result<Route, RouteError> {
     let (path, query) = split_query(address);
     let path = path.strip_suffix('/').filter(|p| !p.is_empty()).unwrap_or(path);
     if path == "/deeplink/agent" {
+        if !has_url_terminator(query) {
+            return agent(Some(agent_link::parse_web_query(query)));
+        }
         return agent(agent_link::find(&format!("https://cmux.com/deeplink/agent?{query}")));
     }
-    let segments: Vec<&str> = path.split('/').skip(1).collect();
-    let (machine, rest) = match segments.as_slice() {
-        ["m", machine, rest @ ..] => (machine_segment(machine)?, rest),
-        _ => return Err(RouteError::NotARoute),
+    let mut segs = path.split('/').skip(1);
+    if segs.next() != Some("m") {
+        return Err(RouteError::NotARoute);
+    }
+    let Some(machine_raw) = segs.next() else {
+        return Err(RouteError::NotARoute);
     };
-    match rest {
-        ["agent", harness, session] => {
+    let machine = machine_segment(machine_raw)?;
+    match (segs.next(), segs.next(), segs.next(), segs.next()) {
+        (Some("agent"), Some(harness), Some(session), None) => {
             let harness = decode(harness).filter(|v| is_harness(v)).ok_or(RouteError::Harness)?;
             let session =
                 decode(session).filter(|v| is_id(v, 256, ":")).ok_or(RouteError::Session)?;
             let message = single(query, "message", &|v| is_id(v, 200, ""));
             Ok(Route::Agent { machine: Some(machine), harness, session, message })
         }
-        ["ws", workspace] => {
+        (Some("ws"), Some(workspace), None, None) => {
             let workspace =
                 decode(workspace).filter(|v| is_workspace(v)).ok_or(RouteError::Workspace)?;
             Ok(Route::Workspace { machine: Some(machine), workspace })
@@ -211,18 +267,21 @@ fn split_query(rest: &str) -> (&str, &str) {
 
 /// The one value of `key` in `query` when it is there once and `ok` takes it.
 fn single(query: &str, key: &str, ok: &dyn Fn(&str) -> bool) -> Option<String> {
-    let mut values = query
-        .replace("&amp;", "&")
-        .split('&')
-        .filter_map(|pair| {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            (decode(k).as_deref() == Some(key)).then(|| decode(v))
-        })
-        .collect::<Vec<_>>();
-    if values.len() != 1 {
+    if query.is_empty() {
         return None;
     }
-    values.pop().flatten().filter(|v| ok(v))
+    let normalized = normalize_query(query);
+    let mut found: Option<Option<String>> = None;
+    for pair in normalized.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if decode_cow(k).as_deref() == Some(key) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(decode(v));
+        }
+    }
+    found.flatten().filter(|v| ok(v))
 }
 
 /// `cmux` or a build's `cmux-<tag>` scheme.

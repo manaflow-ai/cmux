@@ -4,6 +4,8 @@
 //! run here too, so this reader cannot drift from the page or the app. `acpmux resolve`
 //! (`hub/locate.rs`) finds the session a link names.
 
+use std::borrow::Cow;
+
 /// What a link names. `session` is the harness's own session id (Claude's, Codex's), which
 /// acpmux keeps as a session's `agentSessionId`; the rest are hints.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -23,17 +25,35 @@ impl AgentLink {
         if !is_harness(&self.harness) || !is_id(&self.session, 256, ":") {
             return None;
         }
-        let mut url =
-            format!("https://cmux.com{WEB_PATH}?harness={}&session={}", self.harness, self.session);
-        let hints = [
-            ("host", &self.host, is_id(self.host.as_deref().unwrap_or_default(), 64, "")),
-            ("name", &self.name, is_id(self.name.as_deref().unwrap_or_default(), 64, "")),
-            ("message", &self.message, is_id(self.message.as_deref().unwrap_or_default(), 200, "")),
-            ("machine", &self.machine, is_machine(self.machine.as_deref().unwrap_or_default())),
-        ];
-        for (key, value, ok) in hints {
-            if let (Some(value), true) = (value, ok) {
-                url.push_str(&format!("&{key}={value}"));
+        let host = self.host.as_deref().filter(|v| is_id(v, 64, ""));
+        let name = self.name.as_deref().filter(|v| is_id(v, 64, ""));
+        let message = self.message.as_deref().filter(|v| is_id(v, 200, ""));
+        let machine = self.machine.as_deref().filter(|v| is_machine(v));
+        let cap = "https://cmux.com".len()
+            + WEB_PATH.len()
+            + "?harness=".len()
+            + self.harness.len()
+            + "&session=".len()
+            + self.session.len()
+            + host.map_or(0, |v| "&host=".len() + v.len())
+            + name.map_or(0, |v| "&name=".len() + v.len())
+            + message.map_or(0, |v| "&message=".len() + v.len())
+            + machine.map_or(0, |v| "&machine=".len() + v.len());
+        let mut url = String::with_capacity(cap);
+        url.push_str("https://cmux.com");
+        url.push_str(WEB_PATH);
+        url.push_str("?harness=");
+        url.push_str(&self.harness);
+        url.push_str("&session=");
+        url.push_str(&self.session);
+        for (key, value) in
+            [("host", host), ("name", name), ("message", message), ("machine", machine)]
+        {
+            if let Some(value) = value {
+                url.push('&');
+                url.push_str(key);
+                url.push('=');
+                url.push_str(value);
             }
         }
         Some(url)
@@ -61,46 +81,142 @@ static NATIVE: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::
     regex::Regex::new(&format!(r"(?:^|[{END}(<\[])cmux://agent(?:/([^{END}]*))?(?:$|[{END}])")).ok()
 });
 
+#[derive(Default)]
+enum Slot<T> {
+    #[default]
+    Missing,
+    One(T),
+    Duplicate,
+}
+
+impl<T> Slot<T> {
+    fn push(&mut self, value: T) {
+        match self {
+            Slot::Missing => *self = Slot::One(value),
+            Slot::One(_) | Slot::Duplicate => *self = Slot::Duplicate,
+        }
+    }
+
+    fn into_hint(self, ok: impl Fn(&str) -> bool) -> Option<String>
+    where
+        T: Into<Option<String>>,
+    {
+        match self {
+            Slot::One(v) => v.into().filter(|s| ok(s)),
+            Slot::Missing | Slot::Duplicate => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct QueryFields {
+    harness: Slot<Option<String>>,
+    session: Slot<Option<String>>,
+    host: Slot<Option<String>>,
+    name: Slot<Option<String>>,
+    message: Slot<Option<String>>,
+    machine: Slot<Option<String>>,
+}
+
+pub(crate) fn normalize_query(query: &str) -> Cow<'_, str> {
+    if query.contains("&amp;") {
+        Cow::Owned(query.replace("&amp;", "&"))
+    } else {
+        Cow::Borrowed(query)
+    }
+}
+
+fn parse_query_fields(query: &str) -> QueryFields {
+    let mut fields = QueryFields::default();
+    if query.is_empty() {
+        return fields;
+    }
+    let normalized = normalize_query(query);
+    for pair in normalized.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let Some(key) = decode_cow(k) else { continue };
+        match key.as_ref() {
+            "harness" => fields.harness.push(decode(v)),
+            "session" => fields.session.push(decode(v)),
+            "host" => fields.host.push(decode(v)),
+            "name" => fields.name.push(decode(v)),
+            "message" => fields.message.push(decode(v)),
+            "machine" => fields.machine.push(decode(v)),
+            _ => {}
+        }
+    }
+    fields
+}
+
 /// The link in `text`, which may be the bare URL or a line that carries one (a PR footer's
 /// markdown `[my-vm](https://...)`). None when `text` holds no agent link (a URL on another
 /// host or path, a session name); an error naming what is wrong when it holds one that names no
 /// session.
 pub fn find(text: &str) -> Option<Result<AgentLink, String>> {
-    if let Some(found) = NATIVE.as_ref().and_then(|re| re.captures(text)) {
+    if text.contains("cmux://agent")
+        && let Some(found) = NATIVE.as_ref().and_then(|re| re.captures(text))
+    {
         let rest = found.get(1).map_or("", |m| m.as_str());
-        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let mut segments = path.split('/');
-        let (harness, session) = (segments.next().unwrap_or(""), segments.next());
-        if segments.next().is_some() {
-            return Some(Err(format!("cmux://agent/{path} has more than <harness>/<session>")));
-        }
-        let required =
-            [("harness", Some(harness)), ("session", session)].map(|(k, v)| (k, v.map(decode)));
-        return Some(build(required, query));
+        return Some(parse_native_rest(rest));
+    }
+    if !text.contains("cmux.com") {
+        return None;
     }
     let query = WEB.as_ref()?.captures(text)?.get(1).map_or("", |m| m.as_str());
-    let named = |key: &str| pairs(query).into_iter().filter(|(k, _)| k == key).collect::<Vec<_>>();
-    let mut required: [(&str, Option<Option<String>>); 2] = [("harness", None), ("session", None)];
-    for (key, slot) in required.iter_mut() {
-        let key: &str = key;
-        let mut values = named(key);
-        if values.len() > 1 {
-            return Some(Err(format!("the link names {key} more than once")));
-        }
-        *slot = values.pop().map(|(_, v)| v);
+    Some(parse_web_query(query))
+}
+
+/// Parses everything after `cmux://agent/` (or empty when the link was bare `cmux://agent`).
+pub(crate) fn parse_native_rest(rest: &str) -> Result<AgentLink, String> {
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let mut segments = path.split('/');
+    let (harness, session) = (segments.next().unwrap_or(""), segments.next());
+    if segments.next().is_some() {
+        return Err(format!("cmux://agent/{path} has more than <harness>/<session>"));
     }
-    Some(build(required, query))
+    let fields = parse_query_fields(query);
+    build_from_parts(Some(decode(harness)), session.map(decode), fields)
+}
+
+/// Parses the query string of a `https://cmux.com/deeplink/agent?...` link.
+pub(crate) fn parse_web_query(query: &str) -> Result<AgentLink, String> {
+    let fields = parse_query_fields(query);
+    let harness = match fields.harness {
+        Slot::Missing => None,
+        Slot::One(v) => Some(v),
+        Slot::Duplicate => return Err("the link names harness more than once".into()),
+    };
+    let session = match fields.session {
+        Slot::Missing => None,
+        Slot::One(v) => Some(v),
+        Slot::Duplicate => return Err("the link names session more than once".into()),
+    };
+    build_from_parts(
+        harness,
+        session,
+        QueryFields { harness: Slot::Missing, session: Slot::Missing, ..fields },
+    )
 }
 
 /// The query of the web link in `text` (empty when it has none), whatever it names: an opaque
 /// `id=` link (`opaque_agent_id.rs`) is read from it. None when `text` holds no web agent link.
 pub fn web_query(text: &str) -> Option<&str> {
+    if !text.contains("cmux.com") {
+        return None;
+    }
     Some(WEB.as_ref()?.captures(text)?.get(1).map_or("", |m| m.as_str()))
 }
 
-fn build(required: [(&str, Option<Option<String>>); 2], query: &str) -> Result<AgentLink, String> {
+fn build_from_parts(
+    harness: Option<Option<String>>,
+    session: Option<Option<String>>,
+    hints: QueryFields,
+) -> Result<AgentLink, String> {
     let mut link = AgentLink::default();
-    for (key, value) in required {
+    for (key, value) in [("harness", harness), ("session", session)] {
         let value = match value {
             None | Some(None) => return Err(format!("the link names no {key}")),
             Some(Some(v)) if v.is_empty() => return Err(format!("the link names no {key}")),
@@ -110,44 +226,31 @@ fn build(required: [(&str, Option<Option<String>>); 2], query: &str) -> Result<A
         if !ok {
             return Err(format!("the link's {key} {value:?} is not a {key} id"));
         }
-        if key == "harness" { link.harness = value } else { link.session = value }
+        if key == "harness" {
+            link.harness = value;
+        } else {
+            link.session = value;
+        }
     }
     // Optional hints: a repeated, empty or unusable one names nothing (the schema's rule).
-    let seen = pairs(query);
-    let hint = |key: &str, ok: &dyn Fn(&str) -> bool| -> Option<String> {
-        let mut values = seen.iter().filter(|(k, _)| k == key);
-        let first = values.next()?;
-        if values.next().is_some() {
-            return None;
-        }
-        first.1.clone().filter(|v| ok(v))
-    };
-    link.host = hint("host", &|v| is_id(v, 64, ""));
-    link.name = hint("name", &|v| is_id(v, 64, ""));
-    link.message = hint("message", &|v| is_id(v, 200, ""));
-    link.machine = hint("machine", &is_machine);
+    link.host = hints.host.into_hint(|v| is_id(v, 64, ""));
+    link.name = hints.name.into_hint(|v| is_id(v, 64, ""));
+    link.message = hints.message.into_hint(|v| is_id(v, 200, ""));
+    link.machine = hints.machine.into_hint(is_machine);
     Ok(link)
 }
 
-/// `k=v` pairs of a query, each decoded (`&amp;` read as `&`, a link copied from rendered HTML);
-/// a value that is not UTF-8 once decoded is None.
-fn pairs(query: &str) -> Vec<(String, Option<String>)> {
-    query
-        .replace("&amp;", "&")
-        .split('&')
-        .filter(|p| !p.is_empty())
-        .map(|p| {
-            let (k, v) = p.split_once('=').unwrap_or((p, ""));
-            (decode(k).unwrap_or_default(), decode(v))
-        })
-        .collect()
-}
-
-/// Percent-decoding; None for a bad escape or bytes that are not UTF-8.
-pub(crate) fn decode(s: &str) -> Option<String> {
+/// Percent-decoding without allocating when there are no `%` escapes.
+pub(crate) fn decode_cow(s: &str) -> Option<Cow<'_, str>> {
     let bytes = s.as_bytes();
+    let Some(first_pct) = bytes.iter().position(|&b| b == b'%') else {
+        return Some(Cow::Borrowed(s));
+    };
     let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
+    if let Some(prefix) = bytes.get(..first_pct) {
+        out.extend_from_slice(prefix);
+    }
+    let mut i = first_pct;
     while let Some(&byte) = bytes.get(i) {
         if byte == b'%' {
             let hex = s.get(i + 1..i + 3)?;
@@ -158,7 +261,12 @@ pub(crate) fn decode(s: &str) -> Option<String> {
             i += 1;
         }
     }
-    String::from_utf8(out).ok()
+    String::from_utf8(out).ok().map(Cow::Owned)
+}
+
+/// Percent-decoding; None for a bad escape or bytes that are not UTF-8.
+pub(crate) fn decode(s: &str) -> Option<String> {
+    decode_cow(s).map(Cow::into_owned)
 }
 
 /// `^[a-z0-9-]{1,64}$`

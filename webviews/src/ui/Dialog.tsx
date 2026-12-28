@@ -69,7 +69,29 @@ export function Dialog({
   // card is; the page under it blurs in place. One without `.ui-glass` draws no glass to hand over.
   const glass = /(?:^|\s)ui-glass(?:\s|$)/.test(className ?? "");
   return (
-    <Root open={open} onOpenChange={(next) => onOpenChange(next)} {...dismissal}>
+    <Root
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === "escape-key") {
+          const event = details.event;
+          if (
+            event instanceof KeyboardEvent &&
+            (event.defaultPrevented ||
+              event.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey)
+          ) {
+            details.cancel();
+            return;
+          }
+        }
+        onOpenChange(next);
+      }}
+      {...dismissal}
+    >
       <BaseDialog.Portal container={container}>
         <BaseDialog.Backdrop className={cx("ui-backdrop", backdropClassName)} />
         <BaseDialog.Popup

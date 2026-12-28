@@ -43,6 +43,28 @@ const AUTOSAVE_DEBOUNCE_MS = 500;
 /// Cache of the live app's last `cloud.environment.list` so reopening the popover draws rows on frame 1 with no shift.
 let cachedNativeEnvironments: CloudEnvironment[] | undefined;
 
+function readCachedNativeEnvironments(): CloudEnvironment[] | undefined {
+  return cachedNativeEnvironments;
+}
+
+function writeCachedNativeEnvironments(next: CloudEnvironment[]): void {
+  cachedNativeEnvironments = next;
+}
+
+async function runWithFinally(
+  work: () => Promise<void>,
+  onError: (error: unknown) => void,
+  onFinally: () => void,
+): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    onError(error);
+  } finally {
+    onFinally();
+  }
+}
+
 type Status = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "failed"; reason: "save" | "click" };
 
 type Listing = { state: "loading" } | { state: "failed" } | { state: "ready"; environments: CloudEnvironment[] };
@@ -108,11 +130,10 @@ export function EnvQuickSection({
   const slotCountRef = useRef(1);
   const focusRowIdRef = useRef<string | undefined>(undefined);
   const useCache = call === postNative;
-  const [listing, setListing] = useState<Listing>(() =>
-    useCache && cachedNativeEnvironments
-      ? { state: "ready", environments: cachedNativeEnvironments }
-      : { state: "loading" },
-  );
+  const [listing, setListing] = useState<Listing>(() => {
+    const cached = useCache ? readCachedNativeEnvironments() : undefined;
+    return cached ? { state: "ready", environments: cached } : { state: "loading" };
+  });
   const [directory, setDirectory] = useState<string>(ROOT_DIRECTORY);
   const [addedDirs, setAddedDirs] = useState<string[]>([]);
   const [addingDir, setAddingDir] = useState(false);
@@ -138,6 +159,9 @@ export function EnvQuickSection({
   const pendingSaveRef = useRef<{ directory: string; rows: QuickEnvRow[] } | undefined>(undefined);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(true);
+  const commitRowsRef = useRef<
+    (candidateRows: QuickEnvRow[], options?: { targetDir?: string; reportInvalid?: boolean }) => Promise<void>
+  >(async () => {});
 
   useEffect(() => {
     mountedRef.current = true;
@@ -153,7 +177,7 @@ export function EnvQuickSection({
       .then((list) => {
         if (!live) return;
         const next = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        if (useCache) cachedNativeEnvironments = next;
+        if (useCache) writeCachedNativeEnvironments(next);
         setListing({ state: "ready", environments: next });
       })
       .catch(() => live && setListing((now) => (now.state === "ready" ? now : { state: "failed" })));
@@ -165,10 +189,17 @@ export function EnvQuickSection({
   const environments = listing.state === "ready" ? listing.environments : [];
   const matchedFolder = matchingFolderEnvironment(environments, cwd, repo);
   const environment = quickEnvironment(environments, value.environment, cwd, repo);
-  latestEnvRef.current = environment;
-  latestDirRef.current = directory;
-  latestRowsRef.current = rows;
   const readOnly = disabled || !environment;
+
+  useLayoutEffect(() => {
+    latestEnvRef.current = environment;
+  }, [environment]);
+  useLayoutEffect(() => {
+    latestDirRef.current = directory;
+  }, [directory]);
+  useLayoutEffect(() => {
+    latestRowsRef.current = rows;
+  }, [rows]);
 
   const directories = useMemo(() => {
     const stored = environment ? nestedEnvDirectories(environment) : [];
@@ -228,10 +259,9 @@ export function EnvQuickSection({
   }, [directory, disabled, environment, envSignature]);
 
   const commitRows = useCallback(
-    async (
-      candidateRows: QuickEnvRow[],
-      { targetDir = latestDirRef.current, reportInvalid = false }: { targetDir?: string; reportInvalid?: boolean } = {},
-    ) => {
+    async (candidateRows: QuickEnvRow[], options: { targetDir?: string; reportInvalid?: boolean } = {}) => {
+      const targetDir = options.targetDir ?? latestDirRef.current;
+      const reportInvalid = options.reportInvalid ?? false;
       const env = latestEnvRef.current;
       if (!env || disabled) return;
       if (debounceRef.current) {
@@ -252,56 +282,64 @@ export function EnvQuickSection({
 
       inFlightRef.current = true;
       setStatus({ kind: "saving" });
-      try {
-        const reply = (await call("cloud.environment.update", {
-          id: env.id,
-          patch: built.patch,
-        })) as CloudEnvironment | undefined;
-        if (!mountedRef.current) return;
-        const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(env, built.patch);
-        latestEnvRef.current = saved;
-        if (targetDir === latestDirRef.current) {
-          syncedKey.current = `${saved.id}:${targetDir}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}:${saved.files?.length ?? 0}`;
-        }
-        setListing((now) => {
-          if (now.state !== "ready") return now;
-          const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
-          if (useCache) cachedNativeEnvironments = updated;
-          return { state: "ready", environments: updated };
-        });
-        // Convert newly saved secrets to write-only secret rows (cleared values) while preserving in-progress typing.
-        const savedSecretNames = new Set((built.patch.set_secrets ?? []).map((s) => s.name));
-        if (savedSecretNames.size > 0 && targetDir === latestDirRef.current) {
-          setRows((current) =>
-            ensureTrailingBlank(
-              current.map((row) =>
-                savedSecretNames.has(row.name.trim())
-                  ? { ...row, name: row.name.trim(), value: "", storedSecret: true }
-                  : row,
+      await runWithFinally(
+        async () => {
+          const reply = (await call("cloud.environment.update", {
+            id: env.id,
+            patch: built.patch,
+          })) as CloudEnvironment | undefined;
+          if (!mountedRef.current) return;
+          const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(env, built.patch);
+          latestEnvRef.current = saved;
+          if (targetDir === latestDirRef.current) {
+            syncedKey.current = `${saved.id}:${targetDir}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}:${saved.files?.length ?? 0}`;
+          }
+          setListing((now) => {
+            if (now.state !== "ready") return now;
+            const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
+            if (useCache) writeCachedNativeEnvironments(updated);
+            return { state: "ready", environments: updated };
+          });
+          // Convert newly saved secrets to write-only secret rows (cleared values) while preserving in-progress typing.
+          const savedSecretNames = new Set((built.patch.set_secrets ?? []).map((s) => s.name));
+          if (savedSecretNames.size > 0 && targetDir === latestDirRef.current) {
+            setRows((current) =>
+              ensureTrailingBlank(
+                current.map((row) =>
+                  savedSecretNames.has(row.name.trim())
+                    ? { ...row, name: row.name.trim(), value: "", storedSecret: true }
+                    : row,
+                ),
+                slotCountRef.current,
               ),
-              slotCountRef.current,
-            ),
-          );
-        }
-        if ((!value.environment || value.environment === AUTO_ENVIRONMENT) && matchedFolder?.id === saved.id) {
-          onChange({ environment: saved.id });
-        }
-        setStatus({ kind: "saved" });
-      } catch (error) {
-        if (!mountedRef.current) return;
-        const code = (error as { code?: string } | undefined)?.code;
-        setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
-      } finally {
-        inFlightRef.current = false;
-        const queued = pendingSaveRef.current;
-        pendingSaveRef.current = undefined;
-        if (queued && mountedRef.current) {
-          void commitRows(queued.rows, { targetDir: queued.directory, reportInvalid: false });
-        }
-      }
+            );
+          }
+          if ((!value.environment || value.environment === AUTO_ENVIRONMENT) && matchedFolder?.id === saved.id) {
+            onChange({ environment: saved.id });
+          }
+          setStatus({ kind: "saved" });
+        },
+        (error) => {
+          if (!mountedRef.current) return;
+          const code = (error as { code?: string } | undefined)?.code;
+          setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
+        },
+        () => {
+          inFlightRef.current = false;
+          const queued = pendingSaveRef.current;
+          pendingSaveRef.current = undefined;
+          if (queued && mountedRef.current) {
+            void commitRowsRef.current(queued.rows, { targetDir: queued.directory, reportInvalid: false });
+          }
+        },
+      );
     },
     [call, disabled, matchedFolder?.id, onChange, useCache, value.environment],
   );
+
+  useLayoutEffect(() => {
+    commitRowsRef.current = commitRows;
+  }, [commitRows]);
 
   const scheduleAutoSave = useCallback(
     (nextRows: QuickEnvRow[], targetDir: string) => {
@@ -402,7 +440,7 @@ export function EnvQuickSection({
         setListing((now) => {
           if (now.state !== "ready") return now;
           const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
-          if (useCache) cachedNativeEnvironments = updated;
+          if (useCache) writeCachedNativeEnvironments(updated);
           return { state: "ready", environments: updated };
         });
         setStatus({ kind: "saved" });
@@ -763,16 +801,12 @@ export function EnvQuickSection({
                     size="md"
                     className="cloud-options-envq-input cloud-options-envq-input-key"
                     type="text"
-                    ref={
-                      focusRowIdRef.current === row.id
-                        ? (node) => {
-                            if (!node) return;
-                            focusRowIdRef.current = undefined;
-                            node.focus();
-                            node.scrollIntoView?.({ block: "nearest" });
-                          }
-                        : undefined
-                    }
+                    ref={(node) => {
+                      if (!node || focusRowIdRef.current !== row.id) return;
+                      focusRowIdRef.current = undefined;
+                      node.focus();
+                      node.scrollIntoView?.({ block: "nearest" });
+                    }}
                     autoComplete="off"
                     autoCapitalize="off"
                     autoCorrect="off"

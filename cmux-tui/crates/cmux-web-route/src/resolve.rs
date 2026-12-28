@@ -103,48 +103,56 @@ pub fn resolve(
 ) -> Result<Resolved, ResolveError> {
     match route {
         Route::Agent { machine, harness, session, message } => {
-            let here: Vec<_> = chats
-                .iter()
-                .filter(|c| on_machine(machine, &c.machine_id, &c.machine_name))
-                .collect();
-            if machine.is_some() && here.is_empty() {
+            let mut saw_machine = false;
+            let mut first_hit: Option<&Candidate> = None;
+            let mut hit_count = 0usize;
+            for c in chats {
+                if !on_machine(machine, &c.machine_id, &c.machine_name) {
+                    continue;
+                }
+                saw_machine = true;
+                if &c.harness == harness
+                    && (c.agent_session_id.as_ref() == Some(session) || &c.session_id == session)
+                {
+                    if first_hit.is_none() {
+                        first_hit = Some(c);
+                    }
+                    hit_count += 1;
+                }
+            }
+            if machine.is_some() && !saw_machine {
                 return Err(ResolveError::UnknownMachine);
             }
-            let hits: Vec<_> = here
-                .into_iter()
-                .filter(|c| {
-                    &c.harness == harness
-                        && (c.agent_session_id.as_ref() == Some(session)
-                            || &c.session_id == session)
-                })
-                .collect();
-            match hits.as_slice() {
-                [] => Err(ResolveError::UnknownSession),
-                [one] => match &one.refusal {
+            match (hit_count, first_hit) {
+                (0, _) => Err(ResolveError::UnknownSession),
+                (1, Some(one)) => match &one.refusal {
                     Some(why) => Err(ResolveError::Unattachable(why.clone())),
                     None => Ok(Resolved::Chat {
                         session_id: one.session_id.clone(),
                         message: message.clone(),
                     }),
                 },
-                many => Err(ResolveError::Ambiguous(many.len())),
+                (many, _) => Err(ResolveError::Ambiguous(many)),
             }
         }
         Route::Workspace { machine, workspace } => {
-            let here: Vec<_> = workspaces
-                .iter()
-                .filter(|w| on_machine(machine, &w.machine_id, &w.machine_name))
-                .collect();
-            if machine.is_some() && here.is_empty() {
-                return Err(ResolveError::UnknownMachine);
+            let mut saw_machine = false;
+            for w in workspaces {
+                if !on_machine(machine, &w.machine_id, &w.machine_name) {
+                    continue;
+                }
+                saw_machine = true;
+                if &w.workspace_id == workspace {
+                    return match &w.refusal {
+                        Some(why) => Err(ResolveError::Unattachable(why.clone())),
+                        None => Ok(Resolved::Workspace { workspace_id: w.workspace_id.clone() }),
+                    };
+                }
             }
-            let hit = here
-                .into_iter()
-                .find(|w| &w.workspace_id == workspace)
-                .ok_or(ResolveError::UnknownWorkspace)?;
-            match &hit.refusal {
-                Some(why) => Err(ResolveError::Unattachable(why.clone())),
-                None => Ok(Resolved::Workspace { workspace_id: hit.workspace_id.clone() }),
+            if machine.is_some() && !saw_machine {
+                Err(ResolveError::UnknownMachine)
+            } else {
+                Err(ResolveError::UnknownWorkspace)
             }
         }
     }

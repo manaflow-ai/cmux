@@ -201,6 +201,11 @@ function SceneTextField({
         if (node.props.onEdit === true) dispatch(node.id, "edit", { text: next });
       }}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          event.stopPropagation();
+          return;
+        }
+        if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         if (event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
@@ -1170,7 +1175,18 @@ const SceneNodeView = memo(function SceneNodeView({
           tap();
         }}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+          if (
+            event.target !== event.currentTarget ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey ||
+            (event.key !== "Enter" && event.key !== " ")
+          )
+            return;
           event.preventDefault();
           event.stopPropagation();
           tap();
