@@ -152,15 +152,18 @@ import Testing
         #expect(Set(options.map { "\($0.title) \($0.subtitle ?? "")" }).count == 3, "\(options)")
     }
 
-    /// Each cmux on this Mac is a joined machine of its own: none of them is another Mac to open, also when the system
-    /// now has another host name than they joined with.
-    @Test func thePickerLeavesOutEveryInstallOnThisMac() {
+    /// This Mac is its joined id, never its host name: two Macs can have one name ("MacBook-Pro"). A row of this Mac's
+    /// name, another Mac's or another cmux on this one, says the end of its id.
+    @Test func thePickerLeavesOutThisMacByItsIdNotByItsName() {
         let store = JoinedMachineStore(service: { nil })
-        store.finishRead(["m_now", "m_old1", "m_old2"].map {
-            JoinedMachine(id: $0, name: "laptop", state: .online, platform: "macos", hostname: "Laptop.local")
+        store.finishRead([("m_now", "laptop"), ("m_other1", "desk")].map {
+            JoinedMachine(id: $0.0, name: $0.1, state: .online, platform: "macos", hostname: "MacBook-Pro.local")
         } + [Self.studio], ticket: store.beginRead())
-        #expect(store.openOptions(opened: [], own: "m_now", hostName: "mac-7.lan").map(\.id) == ["joined:machine_s1"])
-        #expect(store.openOptions(opened: [], own: nil, hostName: "laptop").map(\.id) == ["joined:machine_s1"])
-        #expect(store.openOptions(opened: [], own: "m_now").first?.subtitle == "studio.local", "one Mac of its name says no id")
+        let options = store.openOptions(opened: [], own: "m_now", hostName: "macbook-pro.lan")
+        #expect(options.map(\.id).sorted() == ["joined:m_other1", "joined:machine_s1"])
+        #expect(options.first { $0.id == "joined:m_other1" }?.subtitle?.contains("other1") == true, "it says which one it is")
+        #expect(options.first { $0.id == "joined:machine_s1" }?.subtitle == "studio.local", "one Mac of its name says no id")
+        // While this Mac's own id is not read, its host name stands in, so it never offers itself.
+        #expect(store.openOptions(opened: [], own: nil, hostName: "macbook-pro").map(\.id) == ["joined:machine_s1"])
     }
 }
