@@ -950,7 +950,7 @@ pub(crate) async fn ls_via(
 ) -> Value {
     use crate::cli::list_read;
     // Closed sessions are most of a fleet's list; the daemon leaves them out unless asked for.
-    let statuses = parse_status_filter(args);
+    let statuses = batch::parse_status_filter(args);
     let closed = statuses.iter().any(|s| s == "closed");
     let closed_only = closed && statuses.len() == 1;
     let params = if closed { json!({}) } else { json!({"excludeStatus": ["closed"]}) };
@@ -989,20 +989,11 @@ pub(crate) async fn ls_via(
     ls_result(&all, args)
 }
 
-/// Parse `status` into one or more lowercase states (accepts comma-separated values like
-/// `"running,waiting"`). Empty when no status filter was given.
-fn parse_status_filter(args: &Value) -> Vec<String> {
-    let Some(raw) = arg(args, "status") else {
-        return Vec::new();
-    };
-    raw.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()
-}
-
 /// What `ls` answers for the daemon's whole list: the sessions `status` and `query` keep (closed
 /// ones only when `status` asks for them), newest first, at most `limit`, each as its
 /// [`LS_FIELDS`], and how many more there were.
 pub(super) fn ls_result(all: &Value, args: &Value) -> Value {
-    let statuses = parse_status_filter(args);
+    let statuses = batch::parse_status_filter(args);
     let query = arg(args, "query").map(str::to_lowercase);
     let limit = args
         .get("limit")

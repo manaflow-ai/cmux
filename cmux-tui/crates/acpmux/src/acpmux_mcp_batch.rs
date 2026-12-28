@@ -692,6 +692,15 @@ pub(super) async fn call_search(daemon: &Arc<Client>, session: &str, args: &Valu
     }
 }
 
+/// Parse `ls`'s `status` filter into one or more lowercase states (accepts comma-separated values
+/// like `"running,waiting"`). Empty when no status filter was given.
+pub(super) fn parse_status_filter(args: &Value) -> Vec<String> {
+    let Some(raw) = arg(args, "status") else {
+        return Vec::new();
+    };
+    raw.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_batch_tests.rs"]
 mod tests;
