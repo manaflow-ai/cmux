@@ -219,7 +219,7 @@ impl Mux {
             .name("mux-agent-message-handover".into())
             .stack_size(HANDOVER_THREAD_STACK_BYTES)
             .spawn_erased(move || {
-                mux.hand_over(&session_id, &message, &id_owned, &recipient_owned)
+                mux.hand_over(&session_id, &message, &id_owned, &recipient_owned);
             });
         if spawned.is_err() {
             // Nothing went out: the delivery stays queued for a later pass.
