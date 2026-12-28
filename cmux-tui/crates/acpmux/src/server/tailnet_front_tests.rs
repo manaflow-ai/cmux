@@ -6,7 +6,7 @@ fn the_front_is_off_unless_the_setting_is_true() {
     assert!(!enabled_in(&json!({})));
     assert!(!enabled_in(&json!({"tailnet": {"stableNode": {"enabled": "yes"}}})));
     assert!(enabled_in(&json!({"tailnet": {"stableNode": {"enabled": true}}})));
-    assert!(enabled_in(&json!({"tailnet.stableNode.enabled": true})));
+    assert!(enabled_in(&json!({"tailnet": {"stableNode": {"enabled": true}}})));
 }
 
 #[tokio::test]

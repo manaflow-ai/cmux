@@ -10,6 +10,13 @@ public struct SettingsFileClient: Sendable {
     /// The refusal of an edit whose `file` is not the owner's settings file; nothing was written.
     public static let fileMismatch = "settings.file_mismatch"
 
+    /// The setting a write was refused for because its origin may not change it (`settings.agent_refused`), or
+    /// nil for any other error. A history write as `user` meets it on a security setting.
+    public static func agentRefusedKey(_ error: any Error) -> String? {
+        guard case .command(_, _, "settings.agent_refused", let details, _)? = error as? DaemonError else { return nil }
+        return details?["key"]?.stringValue ?? "*"
+    }
+
     public init(connection: DaemonConnection) {
         self.connection = connection
     }

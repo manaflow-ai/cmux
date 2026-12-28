@@ -200,3 +200,26 @@ fn a_root_that_is_the_filesystem_root_trusts_nothing_extra() {
     let auto = rules(json!({"agents": {"trust": {"autoTrust": true, "projectRoots": ["/"]}}}));
     assert_eq!(auto.reason(d.to_str().unwrap()), None);
 }
+
+/// The settings owner guards the nested key, so a flat name in the file is no setting: it neither
+/// beats the person's own answer nor gives one.
+#[test]
+fn a_flat_name_in_the_file_is_no_setting() {
+    let flat = json!({
+        "agents.trust.autoTrust": true,
+        "agents.trust.projectRoots": ["/work"],
+        "agents.sandbox.network": "allow",
+    });
+    assert_eq!(rules(flat.clone()), AutoTrust::default());
+    assert_eq!(
+        crate::agent_sandbox::Sandbox::from_doc(&flat),
+        crate::agent_sandbox::Sandbox::from_doc(&json!({})),
+    );
+    let mut doc = flat;
+    doc["agents"] = json!({"trust": {"autoTrust": false}, "sandbox": {"network": "deny"}});
+    assert!(!rules(doc.clone()).enabled, "the flat name beat the person's own no");
+    assert_eq!(
+        crate::agent_sandbox::Sandbox::from_doc(&doc),
+        crate::agent_sandbox::Sandbox::from_doc(&json!({"agents": doc["agents"]})),
+    );
+}

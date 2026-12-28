@@ -140,10 +140,14 @@ fn desktop_sessions_are_listed_unless_the_settings_file_says_no() {
     use crate::user_settings::Settings;
     assert!(sessions_listed(&Settings::Missing), "no settings file: the default");
     assert!(sessions_listed(&Settings::Parsed(json!({}))));
-    assert!(sessions_listed(&Settings::Parsed(json!({"agents.desktopSessions.enabled": true}))));
+    assert!(sessions_listed(&Settings::Parsed(
+        json!({"agents": {"desktopSessions": {"enabled": true}}})
+    )));
     let off = json!({"agents": {"desktopSessions": {"enabled": false}}});
     assert!(!sessions_listed(&Settings::Parsed(off)));
-    assert!(!sessions_listed(&Settings::Parsed(json!({"agents.desktopSessions.enabled": false}))));
+    assert!(!sessions_listed(&Settings::Parsed(
+        json!({"agents": {"desktopSessions": {"enabled": false}}})
+    )));
     // It may say false: nothing is listed until it reads again.
     assert!(!sessions_listed(&Settings::Unreadable("a torn write".into())));
 }

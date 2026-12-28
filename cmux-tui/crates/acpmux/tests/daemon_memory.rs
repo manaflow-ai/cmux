@@ -1243,7 +1243,7 @@ fn a_daemon_over_600_chats_settles_and_then_idles() {
             "  // setting {i}\n  \"bench.key{i}\": {{\"on\": true, \"n\": {i}}},\n"
         ));
     }
-    text.push_str("  \"agents.promptCache\": \"5m\"\n}\n");
+    text.push_str("  \"agents\": {\"promptCache\": \"5m\"}\n}\n");
     std::fs::write(&settings, &text).unwrap();
     // A disk under the store's free floor, as that Mac's was.
     std::fs::write(home.join("config.json"), json!({"store": {"minFreePercent": 90}}).to_string())

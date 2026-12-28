@@ -7,7 +7,7 @@ struct HelperSourcesSettingTests {
         #expect(row.defaultValue == .string("any"))
         #expect(row.isPaletteListed(developerTools: false))
         #expect(row.isShownOnSettingsPage)
-        #expect(SettingsSchema.agentRefusedKeys[row.id] == .userOnly)
+        #expect(SettingsSchema.agentRefusedKeys[row.id] == .person)
         #expect(!SettingsSchema.agentSettableKeys.contains(row.id))
         let privacy = try #require(SettingsPageLayout().categories().first { $0.spec.id == "privacy" })
         #expect(privacy.groups.contains { $0.rows.contains(row.id) })

@@ -15,7 +15,7 @@ fn chat_defaults_read_nested_and_flat_keys() {
         ChatDefaults::from_doc(&nested, "codex"),
         ChatDefaults { model: Some("gpt-6.2-sol".into()), effort: Some("xhigh".into()) }
     );
-    let flat = json!({"agents.defaults.codex.effort": "low"});
+    let flat = json!({"agents": {"defaults": {"codex": {"effort": "low"}}}});
     assert_eq!(
         ChatDefaults::from_doc(&flat, "codex"),
         ChatDefaults { model: None, effort: Some("low".into()) }
@@ -45,7 +45,10 @@ fn text_model_reads_the_titles_row() {
         text_model_from_doc(&json!({"agents": {"titles": {"model": "sonnet"}}})),
         Some("sonnet".into())
     );
-    assert_eq!(text_model_from_doc(&json!({"agents.titles.model": "opus"})), Some("opus".into()));
+    assert_eq!(
+        text_model_from_doc(&json!({"agents": {"titles": {"model": "opus"}}})),
+        Some("opus".into())
+    );
     assert_eq!(text_model_from_doc(&json!({"agents": {"titles": {"model": " "}}})), None);
     assert_eq!(text_model_from_doc(&json!({})), None);
 }

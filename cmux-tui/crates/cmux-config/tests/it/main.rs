@@ -37,6 +37,8 @@ mod restore_explicit_off;
 mod row_raw;
 #[path = "../schema_hash.rs"]
 mod schema_hash;
+#[path = "../security_kinds.rs"]
+mod security_kinds;
 #[path = "../session_worktrees.rs"]
 mod session_worktrees;
 #[path = "../set_default_removes.rs"]

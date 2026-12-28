@@ -1,4 +1,5 @@
 public import CmuxNextActions
+import struct CmuxNextDaemon.SettingsFileClient
 public import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
@@ -9,7 +10,8 @@ public import Foundation
 /// The page never calls the daemon's `settings.*` itself (cmux-tui page_access.rs gives a page none of
 /// them). This host forwards `cmux.settings.history`, `.undo`, `.restore` and `.reset_group` to the
 /// daemon's operations of the same name the way the app sends `settings.edit` (``DaemonSettingsFile``,
-/// origin `app`, the person), so the page's undo takes back a user-only row as the person's own edit
+/// origin `user` first; when that is refused for a security setting, origin `app` once the person at this Mac
+/// said yes), so the page's undo takes back a user-only row as the person's own edit
 /// would. `cmux.settings.reset_keys` (a card that is no one schema group) is one `settings.edit` of
 /// resets through ``SettingsController/resetSettings(_:by:)``: one history entry either way. A daemon
 /// without the history answers `unknown_op`, and the page keeps its own undo stack.
@@ -20,23 +22,28 @@ public final class SettingsHistoryPage: PageProvider {
 
     /// `settings.history` as JSON, nil when the daemon cannot answer (``DaemonSettingsFile/history()``).
     private let read: @MainActor () async throws -> Data?
-    /// A history write as the person (``DaemonSettingsFile/historyWrite(_:params:idempotencyKey:)``).
-    private let write: @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String) async throws -> Data?
+    /// A history write (``DaemonSettingsFile/historyWrite(_:params:idempotencyKey:origin:)``).
+    private let write: @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String, _ origin: String) async throws -> Data?
     private let settings: SettingsController
     /// Who the call writes for (the Settings page is the person, ``SettingWriter/user``).
     private let writer: @MainActor (PageCallContext) -> SettingWriter
     /// The settings page's refusal of a call that may not write as the person.
     private let personOnly: PageError
+    /// SECURITY: the settings page's check that the person at this Mac changes these settings (nil: any of them);
+    /// it passes when none is a security setting, and throws the page's refusal.
+    private let person: @MainActor (PageCallContext, [SettingDescriptor]?) async throws -> Void
 
     public init(read: @escaping @MainActor () async throws -> Data?,
-                write: @escaping @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String) async throws -> Data?,
+                write: @escaping @MainActor (_ operation: String, _ params: Data, _ idempotencyKey: String, _ origin: String) async throws -> Data?,
                 settings: SettingsController,
-                writer: @escaping @MainActor (PageCallContext) -> SettingWriter, personOnly: PageError) {
+                writer: @escaping @MainActor (PageCallContext) -> SettingWriter, personOnly: PageError,
+                person: @escaping @MainActor (PageCallContext, [SettingDescriptor]?) async throws -> Void) {
         self.read = read
         self.write = write
         self.settings = settings
         self.writer = writer
         self.personOnly = personOnly
+        self.person = person
     }
 
     /// The page part over this daemon's settings owner (the home daemon's, as the app's writes go).
@@ -56,8 +63,9 @@ public final class SettingsHistoryPage: PageProvider {
                 }
                 return descriptor
             }
+            try await person(context, descriptors)
             do {
-                try await settings.resetSettings(descriptors, by: writer)
+                try await SettingsPersonGate.proven(descriptors) { try await settings.resetSettings(descriptors, by: writer) }
             } catch {
                 throw PageError.failed(error, code: "cmux.settings.history_refused")
             }
@@ -67,8 +75,10 @@ public final class SettingsHistoryPage: PageProvider {
         for field in ["revision", "group"] { if let value = params[field] { fields[field] = value } }
         let answer: Data?
         do {
-            answer = try await write("settings." + op.dropFirst("cmux.settings.".count),
-                                    JSONEncoder().encode(JSONValue.object(fields)), key)
+            answer = try await Self.personWrite(write, "settings." + op.dropFirst("cmux.settings.".count),
+                                                JSONEncoder().encode(JSONValue.object(fields)), key) { try await person(context, $0) }
+        } catch let refused as PageError {
+            throw refused
         } catch {
             throw PageError.failed(error, code: "cmux.settings.history_refused")
         }
@@ -87,16 +97,36 @@ public final class SettingsHistoryPage: PageProvider {
 }
 
 extension SettingsHistoryPage {
+    /// SECURITY: one history write for the person. Only the daemon knows what an undo changes, so it goes as `user`
+    /// first, which may change no security setting (cmux-tui `Origin::Claimed`); refused for one, `person` checks
+    /// that the person at this Mac makes the change, and it goes as `app`.
+    private static func personWrite(_ write: @MainActor (String, Data, String, String) async throws -> Data?, _ operation: String, _ params: Data,
+                                    _ key: String, person: @MainActor ([SettingDescriptor]?) async throws -> Void) async throws -> Data? {
+        do {
+            return try await write(operation, params, key, "user")
+        } catch {
+            guard let refused = (error as? SettingUserOnly)?.key ?? SettingsFileClient.agentRefusedKey(error) else { throw error }
+            try await person(SettingsSchema.descriptor(for: CmuxConfigFile.keyPath(from: refused)).map { [$0] })
+            return try await write(operation, params, key + ".person", "app")
+        }
+    }
+
     /// The palette's Undo Settings Change (`settings.undo` in the action catalog): the settings
-    /// history's undo of the newest change of any writer, as the action's origin (the person's run
-    /// writes as `app`, so it takes back a user-only row; an agent's run, as itself, may not).
-    public static func bindUndo(into registry: ActionRegistry, write: @escaping @Sendable (String, Data, String, String) async throws -> Data?) {
+    /// history's undo of the newest change of any writer, as the action's origin (the person's run takes
+    /// back a user-only row, and a security setting after `gate` asked them; an agent's run, as itself, may not).
+    public static func bindUndo(into registry: ActionRegistry, gate: @escaping @MainActor () -> SettingsPersonGate?,
+                                write: @escaping @Sendable (String, Data, String, String) async throws -> Data?) {
         registry.bindEffect("settings.undo", effect: { invocation in
-            let origin = invocation.origin == .user ? "app" : invocation.origin.rawValue
+            let origin = invocation.origin
             // action-wait-allow: the settings file is the daemon's; an undo shows only once its owner wrote the earlier text back
             return .waiting(.daemonEcho) {
                 do {
-                    let written = try await write("settings.undo", Data("{}".utf8), UUID().uuidString, origin)
+                    let key = UUID().uuidString
+                    let written = try await origin != .user ? write("settings.undo", Data("{}".utf8), key, origin.rawValue)
+                        : SettingsHistoryPage.personWrite(write, "settings.undo", Data("{}".utf8), key) { settings in
+                            guard let gate = gate() else { throw SettingsWriterDisconnected() }
+                            try await gate.require(settings, by: .user)
+                        }
                     return written == nil ? ActionWorkFailure(SettingsWriterDisconnected().description) : nil
                 } catch {
                     return ActionWorkFailure(log: String(describing: error))

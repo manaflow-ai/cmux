@@ -92,7 +92,7 @@ fn the_setting_is_off_unless_the_person_turned_it_on() {
         ReserveSetting { enabled: true, reserve_percent: 25 }
     );
     assert_eq!(
-        setting_from(&parsed(r#"{"cloud.auto":"yes","cloud.autoReservePercent":900}"#)),
+        setting_from(&parsed(r#"{"cloud": {"auto": "yes", "autoReservePercent": 900}}"#)),
         ReserveSetting { enabled: false, reserve_percent: 50 }
     );
 }

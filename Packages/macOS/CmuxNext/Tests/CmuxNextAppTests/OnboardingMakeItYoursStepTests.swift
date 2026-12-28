@@ -219,6 +219,7 @@ import Testing
         try Data("{}".utf8).write(to: url)
         let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         await settings.reload()
         let source = FirstRunChoicesSettingsSource(settings: { settings }, windowOpacity: { 0.7 })
         let opened = source.currentChoices()
@@ -271,6 +272,7 @@ import Testing
         let writer = CountingWriter()
         let settings = SettingsController(writer: writer, registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         await settings.reload()
         return (settings, writer, url)
     }

@@ -144,12 +144,9 @@ fn settings_file(home: &Path) -> Option<Value> {
     document_checked(home).ok().flatten()
 }
 
-/// The value at a dotted key, nested or as one flat key (both forms the
-/// settings owner writes).
+/// The value at a dotted key: the nested key the settings owner writes and
+/// guards. A flat name (`"chief.permissionMode"`) is no setting.
 pub fn value(doc: &Value, key: &str) -> Option<Value> {
-    if let Some(v) = doc.get(key) {
-        return Some(v.clone());
-    }
     doc.pointer(&format!("/{}", key.replace('.', "/"))).cloned()
 }
 
@@ -168,11 +165,12 @@ mod tests {
     }
 
     #[test]
-    fn reads_nested_and_flat_keys() {
+    fn reads_nested_keys_only() {
         let doc = json!({
-            "agents": {"memory": {"enabled": true, "owner": " ssh://box ", "sources": ["~/notes", "/abs", ""]}},
-            "agents.memory.remember": false,
-            "agents.memory.ownerArgs": ["--ssh-arg", "-v"],
+            "agents": {"memory": {"enabled": true, "owner": " ssh://box ", "sources": ["~/notes", "/abs", ""],
+                "remember": false, "ownerArgs": ["--ssh-arg", "-v"]}},
+            "agents.memory.enabled": false,
+            "agents.memory.owner": "ssh://other",
         });
         let s = MemorySettings::from_document(Some(&doc), Path::new("/h"));
         assert!(s.enabled);

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "protectedSetting.resetAllReason": {
+      "comment": "The Touch ID or password question for Reset All Settings; macOS shows it after \"cmux is trying to\".",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "reset every cmux setting, the protected ones included"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "إعادة ضبط كل إعدادات cmux، بما فيها المحمية"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "vrati sve cmux postavke na zadano, uključujući zaštićene"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "nulstille alle cmux-indstillinger, også de beskyttede"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "alle cmux-Einstellungen zurücksetzen, auch die geschützten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "restablecer todos los ajustes de cmux, incluidos los protegidos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "réinitialiser tous les réglages de cmux, y compris les réglages protégés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ripristinare tutte le impostazioni di cmux, comprese quelle protette"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "保護された設定を含む cmux のすべての設定をリセットする"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កំណត់​ការ​កំណត់ cmux ទាំងអស់​ឡើងវិញ រួម​ទាំង​ការ​កំណត់​ដែល​បាន​ការពារ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "보호된 설정을 포함한 모든 cmux 설정 재설정"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "tilbakestille alle cmux-innstillinger, også de beskyttede"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "zresetować wszystkie ustawienia cmux, także chronione"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "redefinir todos os ajustes do cmux, incluindo os protegidos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "сбросить все настройки cmux, включая защищённые"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "รีเซ็ตการตั้งค่าทั้งหมดของ cmux รวมถึงที่ป้องกันไว้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "korunanlar dahil tüm cmux ayarlarını sıfırlamak"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "скинути всі налаштування cmux, зокрема захищені"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "đặt lại mọi cài đặt cmux, kể cả các cài đặt được bảo vệ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "重置所有 cmux 设置，包括受保护的设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "重設所有 cmux 設定，包括受保護的設定"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

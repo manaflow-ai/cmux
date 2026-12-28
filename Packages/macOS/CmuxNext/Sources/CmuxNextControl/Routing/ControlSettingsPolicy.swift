@@ -12,6 +12,30 @@ enum ControlSettingsPolicy {
         return origin == "user" ? .user : .caller(origin)
     }
 
+    /// Refuses a write to a removed setting, and one to a second spelling of a setting: a setting has one
+    /// name and one place in the file, so another spelling is never a raw file write.
+    static func requireLiveName(_ path: [String], sets: Bool) throws {
+        let written = path.joined(separator: ".")
+        if sets, SettingsSchema.isRetired(path) {
+            throw ControlError(code: "removed", message: String(describing: SettingRetired(key: written)))
+        }
+        // Taking away the older name of a security setting changes that setting: it is asked for by its own name.
+        if !sets, let row = SettingsSchema.protectedSetting(replacing: path) { throw userOnly(row.id) }
+        if let named = SettingsSchema.otherSpelling(path) {
+            throw ControlError.invalidParams(String(describing: SettingMisspelled(written: written, key: named.id)))
+        }
+    }
+
+    /// The schema write of `call`, by `writer`: one that is not the call's own writer is the person who said yes on
+    /// the `--confirm` card, so the write asks nothing more (``SettingsPersonGate/proven(_:_:)``).
+    @MainActor
+    static func write(_ value: JSONValue?, at path: [String], owner: any ControlSettingsWriter, call: ControlCall, by writer: SettingWriter) async throws {
+        guard try self.writer(call) != writer, let row = SettingsSchema.descriptor(for: path) else {
+            return try await owner.setSetting(at: path, to: value, by: writer)
+        }
+        try await SettingsPersonGate.proven([row]) { try await owner.setSetting(at: path, to: value, by: writer) }
+    }
+
     /// The refusal of a user-only key, with the two ways a person can change it.
     static func userOnly(_ key: String) -> ControlError {
         ControlError(code: "setting_user_only", message: ControlStrings.format(

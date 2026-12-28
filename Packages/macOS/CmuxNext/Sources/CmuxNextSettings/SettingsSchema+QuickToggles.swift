@@ -49,7 +49,7 @@ extension SettingsController {
     /// themselves and like have good recovery options"). A switch that ships on is left alone.
     public func turnAllOff(in groups: [QuickToggleGroup]) async throws {
         var firstFailure: (any Error)?
-        for descriptor in turnOffTargets(in: groups) {
+        try await personGate.askingOnce(turnOffTargets(in: groups)) { descriptor in
             do { try await setSetting(descriptor, to: .bool(false), by: .user) }
             catch { if firstFailure == nil { firstFailure = error } }
         }

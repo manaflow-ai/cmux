@@ -151,21 +151,15 @@ fn the_token_bar_is_a_setting_clamped_to_its_range() {
         90_000
     );
     assert_eq!(
-        tokens(
-            json!({"agents.cacheCompact.enabled": true, "agents.cacheCompact.minContextTokens": 1})
-        ),
+        tokens(json!({"agents": {"cacheCompact": {"enabled": true, "minContextTokens": 1}}})),
         MIN_TOKENS_RANGE.0
     );
     assert_eq!(
-        tokens(
-            json!({"agents.cacheCompact.enabled": true, "agents.cacheCompact.minContextTokens": 9e9})
-        ),
+        tokens(json!({"agents": {"cacheCompact": {"enabled": true, "minContextTokens": 9e9}}})),
         MIN_TOKENS_RANGE.1
     );
     assert_eq!(
-        tokens(
-            json!({"agents.cacheCompact.enabled": true, "agents.cacheCompact.minContextTokens": "x"})
-        ),
+        tokens(json!({"agents": {"cacheCompact": {"enabled": true, "minContextTokens": "x"}}})),
         20_000,
         "junk"
     );
@@ -189,8 +183,7 @@ fn off_unless_turned_on() {
     let percent_only = json!({"agents": {"cacheCompact": {"minContextPercent": 60}}});
     assert_eq!(share(settings_threshold(Some(&percent_only))), None, "a threshold alone is off");
     assert_eq!(share(settings_threshold(Some(&opted_in()))), Some(0.3), "on, at 30%");
-    let flat =
-        json!({"agents.cacheCompact.enabled": true, "agents.cacheCompact.minContextPercent": 80});
+    let flat = json!({"agents": {"cacheCompact": {"enabled": true, "minContextPercent": 80}}});
     assert_eq!(share(settings_threshold(Some(&flat))), Some(0.8));
     let wild = json!({"agents": {"cacheCompact": {"enabled": true, "minContextPercent": 400}}});
     assert_eq!(share(settings_threshold(Some(&wild))), Some(0.95), "clamped to the range");

@@ -1,4 +1,4 @@
 {
-  "agent": "userOnly",
+  "agent": "person",
   "why": "It shares this person's cookies and site storage with an iPhone when opening a tab."
 }

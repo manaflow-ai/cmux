@@ -6,15 +6,13 @@ fn guest_handoff_requires_an_explicit_labs_opt_in() {
     assert!(!enabled(&Settings::Unreadable("invalid JSONC".into())));
     for doc in [
         json!({}),
-        json!({"labs.previewFeatures": false}),
-        json!({"labs.previewFeatures": "true"}),
-        json!({"labs.previewFeatures": false, "labs": {"previewFeatures": true}}),
+        json!({"labs": {"previewFeatures": false}}),
+        json!({"labs": {"previewFeatures": "true"}}),
+        json!({"labs.previewFeatures": true, "labs": {"previewFeatures": false}}),
     ] {
         assert!(!enabled(&Settings::Parsed(doc)));
     }
-    for doc in [json!({"labs.previewFeatures": true}), json!({"labs": {"previewFeatures": true}})] {
-        assert!(enabled(&Settings::Parsed(doc)));
-    }
+    assert!(enabled(&Settings::Parsed(json!({"labs": {"previewFeatures": true}}))));
     let all = tools_with_artifacts(false);
     assert!(!crate::mcp_hint::names(&tools_with_preview(&all, false)).any(|n| n == NAME));
     let preview = tools_with_preview(&all, true);

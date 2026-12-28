@@ -66,7 +66,7 @@ struct MobileTerminalSizingSettingTests {
         let folders = try #require(SettingsSchema.descriptor(for: MobileSettings.phoneFolderAccessPath))
         #expect(folders.defaultValue == .bool(true))
         #expect(folders.kind == .toggle)
-        #expect(SettingsSchema.agentRefusedKeys["mobile.phoneFolderAccess"] == .userOnly)
+        #expect(SettingsSchema.agentRefusedKeys["mobile.phoneFolderAccess"] == .person)
     }
 
     @Test func eachKeyLoads() {
@@ -106,7 +106,7 @@ struct MobileTerminalSizingSettingTests {
         #expect(rows == ["mobile.allowIPhoneConnections", "mobile.siteDataHandoff", "mobile.phoneFolderAccess",
                          "mobile.autoApprovePhones", "mobile.startFromPhone", "mobile.terminalSizing"])
         // Only the person (here or on the phone, through the daemon) changes it.
-        #expect(SettingsSchema.agentRefusedKeys["mobile.siteDataHandoff"] == .userOnly)
+        #expect(SettingsSchema.agentRefusedKeys["mobile.siteDataHandoff"] == .person)
         #expect(SettingsSchema.agentRefusedKeys["mobile.terminalSizing"] == .userOnly)
         #expect(SettingsSchema.agentRefusedKeys["mobile.terminalSizingOrder"] == .userOnly)
     }

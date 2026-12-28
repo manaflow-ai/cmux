@@ -165,7 +165,7 @@ extension PageFactory {
                 value: { [weak services] id in services?.themes.workspaceOpacity(id) },
                 set: { [weak services] value, id in services?.themes.setWorkspaceOpacity(value, for: id) },
                 preview: { [weak services] value, id in services?.themes.previewWorkspaceOpacity(value, for: id) }))
-        let historyFile = services.daemon.settingsFile; let history = SettingsHistoryPage(read: { try await historyFile.history() }, write: { try await historyFile.historyWrite($0, params: $1, idempotencyKey: $2) }, settings: settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly); SettingsHistoryPage.ops.forEach { provider.parts[$0] = history }
+        let historyFile = services.daemon.settingsFile; let history = SettingsHistoryPage(read: { try await historyFile.history() }, write: { try await historyFile.historyWrite($0, params: $1, idempotencyKey: $2, origin: $3) }, settings: settings, writer: SettingsPageProvider.writer, personOnly: SettingsPageProvider.personOnly, person: { [weak provider] in guard let provider else { throw SettingsPageProvider.personOnly }; try await provider.requirePerson($0, for: $1) }); SettingsHistoryPage.ops.forEach { provider.parts[$0] = history }
         return museumArt
     }
 

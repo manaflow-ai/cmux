@@ -292,7 +292,16 @@ impl PartialEq for RowText {
     }
 }
 
+/// The refusal of a security setting (`schemas/settings/source/agent-policy/_refusals.json`).
+pub const PERSON: &str = "person";
+
 impl Row {
+    /// Whether only the person at this machine changes the row: consent, sharing, pairing, the
+    /// update channel, and what agents may do without asking.
+    pub fn needs_person(&self) -> bool {
+        self.agent_refusal.as_deref() == Some(PERSON)
+    }
+
     /// The row as exported (for `settings.schema` and list replies).
     pub fn raw(&self) -> Value {
         // The text is this row's own JSON (checked in `row`), so it parses.

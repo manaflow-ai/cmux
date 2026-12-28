@@ -178,7 +178,6 @@ fn trusted_project(cwd: &Path) -> Option<cmux_config::project::ProjectLayer> {
 }
 
 /// `user` with `layer`'s values over it, except the keys `managed` says a managed layer sets.
-/// A flat key in the user's file (`"agents.promptCache": ...`) gives way to the project's value.
 pub fn overlay(
     user: Settings,
     layer: &cmux_config::project::ProjectLayer,
@@ -190,9 +189,6 @@ pub fn overlay(
         other => return other,
     };
     for (key, value) in layer.values.iter().filter(|(key, _)| !managed(key)) {
-        if let Some(members) = doc.as_object_mut() {
-            members.remove(key);
-        }
         doc = cmux_config::value::with_value(
             &doc,
             value.clone(),
@@ -217,12 +213,11 @@ pub fn document(text: &str) -> Option<Value> {
     serde_json::from_str::<Value>(&jsonc::strip(text).ok()?).ok()
 }
 
-/// The value at a dotted settings key (`agents.defaultPermissionMode`), in
-/// either form the settings owner writes: nested objects or one flat key.
+/// The value at a dotted settings key (`agents.defaultPermissionMode`): the
+/// nested objects the settings owner writes and guards. A flat name in the
+/// file (`"agents.defaultPermissionMode": ...`) is no setting: no owner checked
+/// who wrote it.
 pub fn value(doc: &Value, key: &str) -> Option<Value> {
-    if let Some(v) = doc.get(key) {
-        return Some(v.clone());
-    }
     let pointer = format!("/{}", key.replace('.', "/"));
     doc.pointer(&pointer).cloned()
 }

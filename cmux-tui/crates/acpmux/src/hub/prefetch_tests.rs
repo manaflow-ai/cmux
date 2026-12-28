@@ -44,7 +44,10 @@ fn switch_defaults_on_and_turns_off() {
         Some(&json!({"agents": {"harnessMagic": {"prefetch": {"enabled": false}}}})),
         None
     ));
-    assert!(!enabled_by(Some(&json!({"agents.harnessMagic.prefetch.enabled": false})), None));
+    assert!(!enabled_by(
+        Some(&json!({"agents": {"harnessMagic": {"prefetch": {"enabled": false}}}})),
+        None
+    ));
 }
 
 #[test]

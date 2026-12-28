@@ -1,4 +1,4 @@
 {
-  "agent": "privacy",
+  "agent": "person",
   "why": "On, agents can ask to read another browser's cookies and data again (`browser.importCookies`, `import.suggest`)."
 }

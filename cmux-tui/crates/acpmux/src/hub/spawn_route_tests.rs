@@ -1405,7 +1405,7 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
             ("~/.local/bin/claude", home.join(".local/bin/claude")),
             ("${home}/bin/claude", home.join("bin/claude")),
         ] {
-            let settings = json!({"agents.providers.claude.path":setting});
+            let settings = json!({"agents": {"providers": {"claude": {"path": setting}}}});
             std::fs::write(&path, settings.to_string()).unwrap();
             let selected = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
             assert_eq!(selected.argv.first().map(String::as_str), expected.to_str());

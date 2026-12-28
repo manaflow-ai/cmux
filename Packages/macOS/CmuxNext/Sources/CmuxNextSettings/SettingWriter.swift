@@ -29,6 +29,51 @@ public nonisolated enum SettingWriter: Sendable, Hashable {
     }
 }
 
+extension SettingsSchema {
+    /// Whether the `--confirm` sheet of a write to `path` counts only the person's own click or key at
+    /// this Mac, never one a process posted: a security setting, or an object that holds one.
+    /// Any spelling of one counts ([`spelledParts`]).
+    public nonisolated static func needsPersonHere(_ path: [String]) -> Bool { !protectedSettings(at: path).isEmpty }
+
+    /// The security settings a raw write at `path` changes: one it names in any spelling, one inside it, and one
+    /// whose older name it is (``RenamedSettingKeys``: a file from an earlier version still sets the row there).
+    nonisolated static func protectedSettings(at path: [String]) -> [SettingDescriptor] {
+        let parts = spelledParts(path)
+        return all.filter { row in
+            row.isProtected && (spells(parts, row) || RenamedSettingKeys.legacyPaths(for: row.path).contains { spells(parts, $0) })
+        }
+    }
+
+    /// The security setting whose older name `path` is; nil for the setting's own path and any other.
+    public nonisolated static func protectedSetting(replacing path: [String]) -> SettingDescriptor? {
+        let parts = spelledParts(path)
+        return all.first { row in
+            row.isProtected && !spells(parts, row) && RenamedSettingKeys.legacyPaths(for: row.path).contains { spells(parts, $0) }
+        }
+    }
+
+    /// The setting `path` spells in another way than its own: a path element with a dot in it,
+    /// another case, quotes, or a path above or inside one. nil for a setting's own path and for a
+    /// path that names none.
+    public nonisolated static func otherSpelling(_ path: [String]) -> SettingDescriptor? {
+        guard descriptor(for: path) == nil else { return nil }
+        let parts = spelledParts(path)
+        return all.first { !$0.path.starts(with: path) && spells(parts, $0) }
+    }
+
+    /// The parts a path spells, whatever separates them and in any case (cmux-config `keypath::spelled_parts`).
+    private nonisolated static func spelledParts(_ path: [String]) -> [String] {
+        path.flatMap { $0.split { !($0.isLetter || $0.isNumber || $0 == "_") } }.map { $0.lowercased() }
+    }
+
+    /// Whether `parts` name the setting, a place inside it, or an object above it.
+    private nonisolated static func spells(_ parts: [String], _ descriptor: SettingDescriptor) -> Bool { spells(parts, descriptor.path) }
+
+    private nonisolated static func spells(_ parts: [String], _ path: [String]) -> Bool {
+        zip(parts, path).allSatisfy { $0 == $1.lowercased() }
+    }
+}
+
 /// A write by a non-user caller to a key only the user may change.
 public nonisolated struct SettingUserOnly: Error, Sendable, CustomStringConvertible, Equatable {
     public let key: String
@@ -42,4 +87,17 @@ public nonisolated struct SettingUserOnly: Error, Sendable, CustomStringConverti
     public var description: String {
         "\(key) can be changed only by you, in Settings (agents, scripts and pages cannot change it)"
     }
+}
+
+/// A write to a path that spells a setting another way than its own (``SettingsSchema/otherSpelling(_:)``).
+public nonisolated struct SettingMisspelled: Error, Sendable, CustomStringConvertible, Equatable {
+    public let written: String
+    public let key: String
+
+    public init(written: String, key: String) {
+        self.written = written
+        self.key = key
+    }
+
+    public var description: String { "'\(written)' is not a setting's own path; set '\(key)' by its key" }
 }

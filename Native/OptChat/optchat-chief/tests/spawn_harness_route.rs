@@ -73,7 +73,7 @@ fn auto_route_is_off_unless_the_person_turns_it_on() {
         &json!({"chief": {"autoRouteSubagents": false}})
     )));
     assert!(!auto_route_on(Some(
-        &json!({"chief.autoRouteSubagents": false})
+        &json!({"chief.autoRouteSubagents": true})
     )));
 }
 

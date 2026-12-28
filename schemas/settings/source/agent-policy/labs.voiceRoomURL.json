@@ -1,4 +1,4 @@
 {
-  "agent": "network",
-  "why": "The room address chooses the network endpoint that receives that capture."
+  "agent": "person",
+  "why": "The room address chooses the server that receives the mic and screen text: only the person at this machine picks it."
 }

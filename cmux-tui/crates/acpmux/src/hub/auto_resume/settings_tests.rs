@@ -33,7 +33,7 @@ fn an_interval_waits_that_long_before_every_attempt() {
     let doc = json!({"agents": {"autoRetry": {"intervalSeconds": 30, "attempts": 6}}});
     assert_eq!(settings_delays(&doc), vec![30_000; 6]);
     // The dotted form the app may write reads the same.
-    let dotted = json!({"agents.autoRetry.intervalSeconds": 45.9, "agents.autoRetry.attempts": 2});
+    let dotted = json!({"agents": {"autoRetry": {"intervalSeconds": 45.9, "attempts": 2}}});
     assert_eq!(settings_delays(&dotted), vec![45_000; 2]);
 }
 
@@ -72,7 +72,7 @@ fn capacity_fallback_reads_its_key_held_to_its_range() {
     assert_eq!(settings_fallback_after(&on), 1);
     let off = json!({"agents": {"autoRetry": {"capacityFallbackAfter": 0}}});
     assert_eq!(settings_fallback_after(&off), 0);
-    let dotted = json!({"agents.autoRetry.capacityFallbackAfter": 5.7});
+    let dotted = json!({"agents": {"autoRetry": {"capacityFallbackAfter": 5.7}}});
     assert_eq!(settings_fallback_after(&dotted), 5);
     let high = json!({"agents": {"autoRetry": {"capacityFallbackAfter": 99}}});
     assert_eq!(settings_fallback_after(&high), MAX_CONFIGURED_ATTEMPTS);

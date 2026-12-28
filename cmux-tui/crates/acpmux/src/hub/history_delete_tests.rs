@@ -131,7 +131,10 @@ async fn a_cold_archived_idle_chat_past_the_bound_is_deleted() {
 fn the_setting_deletes_nothing_by_default() {
     assert_eq!(delete_after(&json!({})), None);
     assert_eq!(delete_after(&json!({"agents": {"chats": {"deleteHistoryAfterDays": 0}}})), None);
-    assert_eq!(delete_after(&json!({"agents.chats.deleteHistoryAfterDays": "never"})), None);
+    assert_eq!(
+        delete_after(&json!({"agents": {"chats": {"deleteHistoryAfterDays": "never"}}})),
+        None
+    );
     assert_eq!(delete_after(&json!({"agents": {"chats": {"autoDelete": false}}})), None);
     // The design's switch: on is 180 days unless its days say otherwise.
     assert_eq!(
@@ -140,7 +143,7 @@ fn the_setting_deletes_nothing_by_default() {
     );
     assert_eq!(
         delete_after(
-            &json!({"agents.chats.autoDelete": true, "agents.chats.autoDeleteAfterDays": 90})
+            &json!({"agents": {"chats": {"autoDelete": true, "autoDeleteAfterDays": 90}}})
         ),
         Some(std::time::Duration::from_secs(90 * 86_400))
     );
@@ -149,7 +152,7 @@ fn the_setting_deletes_nothing_by_default() {
         Some(std::time::Duration::from_secs(30 * 86_400))
     );
     assert_eq!(
-        delete_after(&json!({"agents.chats.deleteHistoryAfterDays": "7d"})),
+        delete_after(&json!({"agents": {"chats": {"deleteHistoryAfterDays": "7d"}}})),
         Some(std::time::Duration::from_secs(7 * 86_400))
     );
 }

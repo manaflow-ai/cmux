@@ -44,9 +44,10 @@ public final class SettingsController {
     public private(set) var managedPolicy: [String: JSONValue] = [:]
     /// The user's own cmux-next.json document; `snapshot.root` is the effective one.
     public private(set) var fileRoot: JSONValue = .object([:])
-    /// The app's native confirmation for a socket write of a user-only key (`cmux settings set
-    /// --confirm`): it shows a sheet that names the key and value and needs a real click or key.
+    /// The app's sheet for a socket write of a user-only key (`--confirm`): it names the key and value and needs a real click or key.
     @ObservationIgnored public var userOnlyConfirmation: (@MainActor (String, JSONValue?) async -> Bool)?
+    /// The check inside every write of a security setting as the person.
+    public let personGate = SettingsPersonGate()
     /// The Ghostty config files' own `background-blur` (C encoding), before cmux.json's: an
     /// opacity write with Material unset names the material it gives, and an opacity reset drops
     /// only that material (`WindowBackgroundSetting.linkedEdits`). Nil reads as no blur.
@@ -67,8 +68,7 @@ public final class SettingsController {
     /// Every theme file in `~/.config/cmux-next/themes`, name to text, as the last load read them (the
     /// palette's and Settings' list, and what a preview of one applies with no disk read).
     public private(set) var themeFileSources: [String: String] = [:]
-    /// The effective settings under the theme file (`snapshot.root` before it applies), so a preview
-    /// of another theme file starts from them.
+    /// The effective settings under the theme file (`snapshot.root` before it applies): a preview of another starts from them.
     @ObservationIgnored var rootUnderThemeFile: JSONValue = .object([:])
     /// The active theme file's last text that parsed, which a save that does not parse keeps applying.
     @ObservationIgnored fileprivate var lastGoodThemeFile: SettingsLoadInputs.ThemeFile?
@@ -242,11 +242,10 @@ public final class SettingsController {
     /// key outside the schema (Toggle Setting) must not set it again.
     public func set(_ value: JSONValue, at path: [String]) async throws {
         if SettingsSchema.isRetired(path) { throw SettingRetired(key: path.joined(separator: ".")) }
+        try await personGate.require(SettingsSchema.protectedSettings(at: path), by: .user)
         try await file.set(value, at: path)
-        // Atomic replacement can race the vnode event on the old inode. The
-        // writer already knows the newest source exists, so drive the same
-        // reload path and wait for it to apply even when that event is
-        // coalesced away.
+        // Atomic replacement can race the vnode event on the old inode. The writer already knows the newest source
+        // exists, so drive the same reload path and wait for it to apply even when that event is coalesced away.
         await reloadAfterWrite()
     }
 

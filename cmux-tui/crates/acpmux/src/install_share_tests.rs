@@ -48,7 +48,7 @@ fn the_setting_reads_nested_or_dotted_and_is_off_by_default() {
     assert!(!setting_on(&path), "no file: off");
     std::fs::write(&path, r#"{"diagnostics": {"shareInstallCounts": true}}"#).unwrap();
     assert!(setting_on(&path));
-    std::fs::write(&path, r#"{"diagnostics.shareInstallCounts": true}"#).unwrap();
+    std::fs::write(&path, r#"{"diagnostics": {"shareInstallCounts": true}}"#).unwrap();
     assert!(setting_on(&path));
     std::fs::write(&path, r#"{"diagnostics": {"usagePatterns": true}}"#).unwrap();
     assert!(!setting_on(&path), "Usage Patterns alone shares nothing");

@@ -11,10 +11,9 @@ fn reads_both_choices_and_defaults_what_it_does_not_know() {
         Sandbox::from_doc(&doc),
         Sandbox { mode: Mode::WorkspaceWrite, network: Network::Allow }
     );
-    let flat =
-        json!({"agents.sandbox.mode": "permissionMode", "agents.sandbox.network": "harness"});
+    let flat = json!({"agents": {"sandbox": {"mode": "permissionMode", "network": "harness"}}});
     assert_eq!(Sandbox::from_doc(&flat), Sandbox::default());
-    let odd = json!({"agents.sandbox.mode": "everything", "agents.sandbox.network": true});
+    let odd = json!({"agents": {"sandbox": {"mode": "everything", "network": true}}});
     assert_eq!(Sandbox::from_doc(&odd), Sandbox::default());
     assert_eq!(Sandbox::from_doc(&json!({})), Sandbox::default());
 }

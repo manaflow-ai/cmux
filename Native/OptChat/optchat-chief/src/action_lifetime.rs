@@ -527,7 +527,7 @@ mod tests {
             assert_eq!(r.visibility, None);
         }
         // Even under the person's show-everything mode.
-        let always = Rules::from_user(Some(&json!({"chief.subagentSidebar": "always"})), true);
+        let always = Rules::from_user(Some(&json!({"chief": {"subagentSidebar": "always"}})), true);
         let r = route("organize my workspaces", Requested::User, &[], &always);
         assert_eq!(r.lifetime, Lifetime::Direct);
     }
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn a_hide_word_the_person_added_still_picks_the_group() {
         let rules = Rules::from_user(
-            Some(&json!({"chief.subagentSidebarHideWords": ["triage"]})),
+            Some(&json!({"chief": {"subagentSidebarHideWords": ["triage"]}})),
             false,
         );
         let r = route("triage the new issues", Requested::Auto, &[], &rules);
@@ -594,7 +594,7 @@ mod tests {
 
     #[test]
     fn no_route_is_without_a_workspace() {
-        let never = Rules::from_user(Some(&json!({"chief.subagentSidebar": "never"})), false);
+        let never = Rules::from_user(Some(&json!({"chief": {"subagentSidebar": "never"}})), false);
         for (task, rules) in [
             ("say hi", &Rules::default()),
             ("Sidebar: hidden\nsay hi", &Rules::default()),
@@ -674,7 +674,7 @@ mod tests {
             "- Always test it yourself before saying done (learned 2026-11-05)".to_owned(),
             "- Show me the diff before you push (learned 2026-11-05)".to_owned(),
         ];
-        let never = Rules::from_user(Some(&json!({"chief.subagentSidebar": "never"})), true);
+        let never = Rules::from_user(Some(&json!({"chief": {"subagentSidebar": "never"}})), true);
         for (rules, want) in [(&Rules::default(), USER), (&never, CHIEF)] {
             let r = route(
                 "Title: Fix login\nFix the login bug and check it works before you're done; push the diff",

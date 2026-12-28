@@ -52,6 +52,11 @@ pub enum Origin {
     Remote,
     App,
     File,
+    /// `user` or `app` as declared by a caller that proved nothing, on a machine where a cmux app
+    /// can: the person for every setting but a security one ([`crate::schema::Row::needs_person`]).
+    /// Never on the wire, and recorded as `user`.
+    #[serde(rename = "claimed")]
+    Claimed,
 }
 
 impl Origin {
@@ -69,12 +74,22 @@ impl Origin {
 
     /// The person, through the app or a declared `--origin user`.
     pub fn is_person(self) -> bool {
-        matches!(self, Origin::User | Origin::App)
+        matches!(self, Origin::User | Origin::App | Origin::Claimed)
+    }
+
+    /// This origin from a caller that did not prove it is the app, where the app can.
+    pub fn unproved(self) -> Origin {
+        if self.is_person() { Origin::Claimed } else { self }
+    }
+
+    /// What a change and its history entry name.
+    pub fn recorded(self) -> Origin {
+        if self == Origin::Claimed { Origin::User } else { self }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Origin::User => "user",
+            Origin::User | Origin::Claimed => "user",
             Origin::Cli => "cli",
             Origin::Mcp => "mcp",
             Origin::Script => "script",

@@ -128,7 +128,7 @@ fn the_setting_is_on_only_when_set_true_and_keep_awake_is_not_off() {
     assert!(!on(&json!({})), "off by default");
     assert!(!on(&json!({"sessions": {"keepAwakeWhenLocked": "yes"}})));
     assert!(on(&json!({"sessions": {"keepAwakeWhenLocked": true}})));
-    assert!(on(&json!({"sessions.keepAwakeWhenLocked": true})), "the flat form too");
+    assert!(!on(&json!({"sessions.keepAwakeWhenLocked": true})), "a flat name is no setting");
     let off = json!({"sessions": {"keepAwakeWhenLocked": true, "keepAwake": "off"}});
     assert!(!on(&off), "Keep Mac Awake off turns the bridge off too");
     let always = json!({"sessions": {"keepAwakeWhenLocked": true, "keepAwake": "always"}});

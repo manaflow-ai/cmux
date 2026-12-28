@@ -10,4 +10,20 @@ extension PageCallContext {
         guard self.page == page, userGesture, let event = gestureEvent, backs?(event) == true,
               claim?(event) ?? true else { throw refusal }
     }
+
+    /// SECURITY: a change to `settings` (nil: every setting) needs the person at this Mac when one is a security
+    /// setting: their own click or key in `page`, else Touch ID or the login password (`confirm`, one ask at
+    /// a time), which leaves a way in for assistive technology. A page script, a posted click or an
+    /// Accessibility press alone changes none of them.
+    @MainActor public func requirePerson(for settings: [SettingDescriptor]?, on page: String, backs: (@MainActor (TimeInterval) -> Bool)?,
+                                         refusal: PageError, gate: PageWideningGate,
+                                         confirm: (@MainActor (String) async -> Bool)?) async throws {
+        let guarded = settings?.filter(\.isProtected)
+        if let guarded, guarded.isEmpty { return }
+        do { try requirePerson(on: page, backs: backs, refusal: refusal) } catch {
+            guard self.page == page, let confirm else { throw error }
+            let reason = SettingsSchema.protectedChangeReason(guarded?.map(\.title))
+            guard await gate.confirmOnce({ await confirm(reason) }) else { throw error }
+        }
+    }
 }

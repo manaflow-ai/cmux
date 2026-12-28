@@ -109,18 +109,19 @@ below are for slots, pull requests and built bundles. Agents in cmux learn all o
 | Your Rust edits to the daemon live, terminals kept | `cmux live start --rust [--build-host HOST]` ([below](#the-daemons-rust-live)) |
 | What the app loads its web UI from, and why | `cmux live status` |
 | Your Swift live too, in a tagged build | `cmux live start --swift` restarts it into the live code build of its commit, sessions kept, and patches your edits in and every save; `cmux live stop --swift` restarts into the optimized build of your edits ([live-code.md](live-code.md#live-mode-restart-into-the-live-code-build-and-back)) |
-| Turn the feature off | Settings > General > **cmux Live**, or `cmux settings set updates.liveWebReload false` |
+| Turn the feature off | Settings > General > **cmux Live**, or `cmux settings set updates.liveWebReload false --confirm` |
 
 ## On and off
 
 **cmux Live** (`updates.liveWebReload` in `~/.config/cmux/cmux-next.json`) is on by default.
 On, cmux reads `~/.config/cmux/web-dev.json` and serves what it names; with no such file nothing
 changes. Off, cmux ignores the file without touching it. Flip it from Settings > General, or from
-any terminal:
+a terminal on this Mac. Only the person at this Mac changes it, so the command asks in the app and
+waits for your click:
 
 ```sh
 cmux settings get updates.liveWebReload
-cmux settings set updates.liveWebReload false     # true to turn it back on
+cmux settings set updates.liveWebReload false --confirm     # true to turn it back on
 ```
 
 Every open page and chat reloads when it changes. There is nothing to enable in Debug Settings.
@@ -813,7 +814,7 @@ Built bundles carry none of this. The code is `webviews/src/devkit/perfBudgets.t
 | A page is blank, or a script "has a MIME type of text/html" | The server is older than this change: it answered files it lacks with its index page. Pull the checkout and start it again. |
 | `the dev server did not start` | Another process holds the port (the server won't move to another one). Use `--port N`; the app follows `web-dev.json`. |
 | You see another tree's edits | A dev server that `web-overlay.sh` didn't start already answers on the port, and `server --local` reuses it. Stop it where it was started, or use `--port N` for a free port. |
-| You want the shipped pages without deleting anything | Set `"enabled": false` in `web-dev.json`, or turn **cmux Live** off (`cmux settings set updates.liveWebReload false`). |
+| You want the shipped pages without deleting anything | Set `"enabled": false` in `web-dev.json`, or turn **cmux Live** off (`cmux settings set updates.liveWebReload false --confirm`). |
 | Nothing changes, and `status` says the server runs | The first lines of `cmux live status` say what the app loads and why. `cmux settings get updates.liveWebReload` says `true`. The app's commit includes this change (older NIGHTLYs also needed Debug Settings > Pages > Live web reload on). |
 | `status` says `refused by <app>` | The overlay was built for another page bridge (`abi` in its `manifest.json`, from `webviews/src/web-abi.json`) than the app has, so the app serves its own pages instead of calling host ops it lacks. Build the overlay from a tree at the app's ABI (near its `CMUXCommit`), or run a build of that tree. A web update is refused the same way. To make `web-dev.json` say what the app serves, `scripts/cmux-next/hot-apply.py drop-refused-overlay` drops the pointer. |
 | A page's React content goes blank, or a page shows another page or its HTML | The dev server answered a file it does not have (a bundled page's chunk, a page newer than your checkout) with the diff viewer's `index.html`. A server from a checkout with this change answers cmux a 404 there, and the app serves the bundled copy: pull, then `cmux live start` again. Serve a tree near the app's commit, so every page the app opens is in it. A page drawn as its HTML source in Chromium is fixed in apps from #37247 on. |

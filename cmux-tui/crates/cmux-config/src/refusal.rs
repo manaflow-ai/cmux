@@ -96,6 +96,11 @@ impl fmt::Display for Refusal {
             Refusal::Removed { key, reason } => write!(f, "{key} was removed: {reason}"),
             Refusal::InvalidParams { message } => f.write_str(message),
             Refusal::AgentRefused { key, reason } => match reason {
+                Some(reason) if reason == crate::schema::PERSON => write!(
+                    f,
+                    "only the person at this machine changes {key}: use Settings in the cmux app \
+                     there, or `cmux settings set {key} <value> --confirm`"
+                ),
                 Some(reason) => write!(f, "agents may not change {key} ({reason})"),
                 None => write!(f, "agents may not change {key}: it is not a setting"),
             },

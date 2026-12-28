@@ -70,7 +70,7 @@ fn a_manual_chief_turn_runs_under_ask_so_its_asks_are_refused_not_allowed() {
         ),
         (
             json!({"permission_mode": "bypassPermissions"}),
-            Some(json!({"chief.permissionMode": "manual"})),
+            Some(json!({"chief": {"permissionMode": "manual"}})),
         ),
     ] {
         assert_eq!(
@@ -140,7 +140,7 @@ fn a_claude_chief_turn_runs_in_bypass_by_default_and_in_the_chosen_mode_otherwis
         ),
         (
             json!({"permission_mode": "auto"}),
-            Some(json!({"chief.permissionMode": "bypassPermissions"})),
+            Some(json!({"chief": {"permissionMode": "bypassPermissions"}})),
             "auto",
         ),
     ] {

@@ -569,6 +569,7 @@ mod list_workspaces_shared_text;
 mod long_connections;
 mod notification_delivery_receipt;
 mod outbound_and_scheduler;
+mod person_settings;
 mod rds_input_lane;
 mod read_barrier;
 mod reply_value;

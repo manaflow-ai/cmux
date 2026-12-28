@@ -274,10 +274,10 @@ public struct AgentPaneGitHub {
             gitHub.setAuthMode = { [weak settings] mode, useMyGitHubLogin in
                 guard let settings else { return false }
                 do {
-                    try await settings.setSetting(at: CloudNewWorkspaceSetting.githubAuthModePath, to: .string(mode), by: .user)
-                    if let useMyGitHubLogin {
-                        try await settings.setSetting(at: CloudNewWorkspaceSetting.useMyGitHubLoginPath, to: .bool(useMyGitHubLogin), by: .user)
-                    }
+                    // One write, so the person answers one question for both.
+                    var writes: [(path: [String], value: CmuxNextSettings.JSONValue?)] = [(CloudNewWorkspaceSetting.githubAuthModePath, .string(mode))]
+                    if let useMyGitHubLogin { writes.append((CloudNewWorkspaceSetting.useMyGitHubLoginPath, .bool(useMyGitHubLogin))) }
+                    try await settings.setSettings(writes, by: .user)
                     return true
                 } catch {
                     return false

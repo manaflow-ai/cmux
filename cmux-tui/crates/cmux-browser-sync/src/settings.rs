@@ -22,12 +22,9 @@ impl BrowserSyncSettings {
     }
 }
 
-/// A boolean at a dotted path, as a nested object (`{"browser":{"sync":{"profiles":true}}}`) or a flat key
-/// (`{"browser.sync.profiles": true}`).
+/// A boolean at a dotted path, as the nested object the settings owner writes
+/// (`{"browser":{"sync":{"profiles":true}}}`). A flat name (`"browser.sync.profiles"`) is no setting.
 fn flag(root: &Value, path: &str) -> bool {
-    if root.get(path).and_then(Value::as_bool) == Some(true) {
-        return true;
-    }
     let mut node = root;
     for part in path.split('.') {
         match node.get(part) {

@@ -779,7 +779,7 @@ async fn a_pass_parses_the_settings_file_once_not_once_per_chat_child() {
         std::fs::File::options().write(true).open(&settings).unwrap().set_modified(old).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(2_100));
     };
-    write("// settings\n{\"agents.promptCache\": \"5m\"}\n");
+    write("// settings\n{\"agents\": {\"promptCache\": \"5m\"}}\n");
     // SAFETY: this child process runs this one test (`--exact`, one thread); nothing else reads
     // the environment now.
     unsafe { std::env::set_var(crate::user_settings::CONFIG_OVERRIDE, &settings) };
@@ -806,7 +806,7 @@ async fn a_pass_parses_the_settings_file_once_not_once_per_chat_child() {
     assert!(once <= 1, "a pass over 40 chats parsed the settings file {once} times");
 
     // Changed in place, its length and modification time kept: the next pass reads it again.
-    write("// settings\n{\"agents.promptCache\": \"1h\"}\n");
+    write("// settings\n{\"agents\": {\"promptCache\": \"1h\"}}\n");
     let before = parses();
     hub.usage_sources(&hub.sessions(), now).await;
     assert_eq!(parses() - before, 1, "a changed settings file was not read again");

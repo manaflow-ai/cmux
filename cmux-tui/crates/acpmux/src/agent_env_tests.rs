@@ -2,10 +2,11 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn reads_both_settings_nested_or_flat_and_skips_bad_entries() {
+fn reads_both_settings_nested_and_skips_bad_entries() {
     let doc = json!({
-        "agents": {"env": {"FOO": "1", "bad name": "x", "NUM": 3}},
-        "agents.envExclude": ["AWS_*", "SECRET", "*", "1BAD", "SECRET", 4]
+        "agents": {"env": {"FOO": "1", "bad name": "x", "NUM": 3},
+            "envExclude": ["AWS_*", "SECRET", "*", "1BAD", "SECRET", 4]},
+        "agents.env": {"FLAT": "1"}
     });
     let got = AgentEnv::from_doc(&doc);
     assert_eq!(got.set, BTreeMap::from([("FOO".to_owned(), "1".to_owned())]));

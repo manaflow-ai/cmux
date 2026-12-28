@@ -77,7 +77,7 @@ pub(super) fn dispatch(
             let file = edit_file(fields)?;
             let op = Op::Edit {
                 edits: edits(fields)?,
-                meta: meta(fields, request.envelope.idempotency_key.clone(), &request.actor)?,
+                meta: meta(fields, request.envelope.idempotency_key.clone(), &request.actor, mux)?,
             };
             // The owner's file is fixed for its life, so this check holds for the apply after it.
             if let Some(file) = file
@@ -103,7 +103,7 @@ pub(super) fn dispatch(
             let (folder, key) = (project_folder(fields)?, project_key(fields)?);
             let value = (operation == ResourceOperation::SettingsSet)
                 .then(|| fields.get("value").cloned().unwrap_or(Value::Null));
-            let origin = meta(fields, None, &request.actor)?.origin;
+            let origin = meta(fields, None, &request.actor, mux)?.origin;
             let revision = mux
                 .with_settings(|state| {
                     cmux_config::project::write(state, &folder, &key, value, origin)
@@ -123,6 +123,7 @@ pub(super) fn dispatch(
                 fields,
                 request.envelope.idempotency_key.clone(),
                 &request.actor,
+                mux,
             )?;
             match mux.settings_apply(op) {
                 Ok(outcome) => mutation_result(
@@ -147,7 +148,7 @@ pub(super) fn dispatch(
         | ResourceOperation::KeybindingsRemove
         | ResourceOperation::KeybindingsReset => {
             let op = keybindings_op(operation, fields)?;
-            let origin = meta(fields, None, &request.actor)?.origin;
+            let origin = meta(fields, None, &request.actor, mux)?.origin.recorded();
             match mux.keybindings_apply(op, origin, request.envelope.idempotency_key.clone()) {
                 Ok(outcome) => mutation_result(mux, json!({}), outcome.revision, outcome.replayed),
                 Err(refusal) => Err(keybindings_error(operation, &refusal)),
@@ -304,6 +305,7 @@ fn meta(
     fields: &Map<String, Value>,
     key: Option<String>,
     actor: &Actor,
+    mux: &Mux,
 ) -> Result<WriteMeta, ResourceError> {
     let if_revision = fields
         .get("if_revision")
@@ -320,9 +322,17 @@ fn meta(
         .transpose()?;
     // A sandboxed app, a peer on another machine or a helper app is an
     // agent, whatever it declares.
+    let declared = Origin::parse(fields.get("origin").and_then(Value::as_str));
     let origin = match actor {
         Actor::App { .. } | Actor::Peer { .. } | Actor::Helper { .. } => Origin::Mcp,
-        _ => Origin::parse(fields.get("origin").and_then(Value::as_str)),
+        // The app writes as `app` once it saw the person: its `user` (an undo it asks about first)
+        // changes no security setting.
+        Actor::Frontend { .. } if declared == Origin::App => declared,
+        Actor::Daemon => declared,
+        // Where a cmux app can prove itself, a caller that did not is a terminal, or another
+        // machine's client through its circuit here: saying `user` makes neither the person.
+        _ if mux.control_clients().app_trust_can_prove() => declared.unproved(),
+        _ => declared,
     };
     Ok(WriteMeta { origin, idempotency_key: key, if_revision })
 }
@@ -332,20 +342,22 @@ fn write_op(
     fields: &Map<String, Value>,
     key: Option<String>,
     actor: &Actor,
+    mux: &Mux,
 ) -> Result<Op, ResourceError> {
     Ok(match operation {
         ResourceOperation::SettingsSet => Op::Set {
             target: target(fields)?,
             value: fields.get("value").cloned().unwrap_or(Value::Null),
-            meta: meta(fields, key, actor)?,
+            meta: meta(fields, key, actor, mux)?,
         },
         ResourceOperation::SettingsReset => {
-            Op::Reset { target: target(fields)?, meta: meta(fields, key, actor)? }
+            Op::Reset { target: target(fields)?, meta: meta(fields, key, actor, mux)? }
         }
-        ResourceOperation::SettingsUndo => Op::Undo { meta: meta(fields, key, actor)? },
-        ResourceOperation::SettingsRestore => {
-            Op::Restore { revision: restore_revision(fields)?, meta: meta(fields, key, actor)? }
-        }
+        ResourceOperation::SettingsUndo => Op::Undo { meta: meta(fields, key, actor, mux)? },
+        ResourceOperation::SettingsRestore => Op::Restore {
+            revision: restore_revision(fields)?,
+            meta: meta(fields, key, actor, mux)?,
+        },
         ResourceOperation::SettingsResetGroup => Op::ResetGroup {
             group: fields
                 .get("group")
@@ -358,9 +370,9 @@ fn write_op(
                         json!({"field":"group"}),
                     )
                 })?,
-            meta: meta(fields, key, actor)?,
+            meta: meta(fields, key, actor, mux)?,
         },
-        _ => Op::ResetAll { meta: meta(fields, key, actor)? },
+        _ => Op::ResetAll { meta: meta(fields, key, actor, mux)? },
     })
 }
 

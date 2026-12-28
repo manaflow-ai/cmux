@@ -183,7 +183,7 @@ fn the_slow_switch_is_off_unless_the_setting_or_env_turns_it_on() {
     assert!(!slow_foreground_in(&json!({})));
     assert!(!slow_foreground_in(&json!({"agents": {"slowForeground": {"enabled": false}}})));
     assert!(slow_foreground_in(&json!({"agents": {"slowForeground": {"enabled": true}}})));
-    assert!(slow_foreground_in(&json!({"agents.slowForeground.enabled": true})));
+    assert!(slow_foreground_in(&json!({"agents": {"slowForeground": {"enabled": true}}})));
     assert_eq!(switch_word(" On "), Some(true));
     assert_eq!(switch_word("0"), Some(false));
     assert_eq!(switch_word("maybe"), None);

@@ -39,6 +39,22 @@ pub fn dotted<S: AsRef<str>>(path: &[S]) -> String {
     path.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(".")
 }
 
+/// The parts a path spells, whatever separates them and in any case: `["agents.trust", "autoTrust"]`,
+/// `["Agents", "", "trust", "autotrust"]` and `["agents[\"trust\"].autoTrust"]` all name
+/// `agents.trust.autoTrust`. Only for asking which setting a write means, never where it goes.
+pub fn spelled_parts(path: &[String]) -> Vec<String> {
+    path.iter()
+        .flat_map(|part| part.split(|c: char| !(c.is_alphanumeric() || c == '_')))
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether the path [`spelled_parts`] made is `key`, inside it, or above it.
+pub fn spells(parts: &[String], key: &str) -> bool {
+    key.split('.').zip(parts).all(|(own, part)| own.eq_ignore_ascii_case(part))
+}
+
 /// Swift `split(separator:)`: empty pieces are dropped.
 fn split_nonempty(text: &str) -> Vec<String> {
     text.split('.').filter(|part| !part.is_empty()).map(str::to_string).collect()

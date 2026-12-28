@@ -37,8 +37,7 @@ fn claude_path_home_args_env_apply_to_the_builtin_launch() {
 
 #[test]
 fn flat_dotted_keys_read_too() {
-    let doc =
-        json!({"agents.providers.codex.path": "/opt/codex", "agents.providers.codex.home": "/w"});
+    let doc = json!({"agents": {"providers": {"codex": {"path": "/opt/codex", "home": "/w"}}}});
     let launch = Launch::read(&doc, Provider::Codex);
     assert_eq!(launch.path.as_deref(), Some("/opt/codex"));
     assert_eq!(launch.home.as_deref(), Some("/w"));

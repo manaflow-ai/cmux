@@ -9,9 +9,7 @@ import Foundation
 extension ControlRouter {
     func writeSetting(_ value: JSONValue?, at path: [String], store: any ControlSettingsStore, call: ControlCall) async throws {
         var writer = try ControlSettingsPolicy.writer(call)
-        if value != nil, SettingsSchema.isRetired(path) {
-            throw ControlError(code: "removed", message: String(describing: SettingRetired(key: path.joined(separator: "."))))
-        }
+        try ControlSettingsPolicy.requireLiveName(path, sets: value != nil)
         let descriptor = SettingsSchema.descriptor(for: path)
         if let descriptor, let value, !descriptor.accepts(value) {
             throw ControlError.invalidParams(String(describing: SettingRefused(key: descriptor.id, value: value)))
@@ -40,7 +38,7 @@ extension ControlRouter {
             }
             if descriptor != nil {
                 do {
-                    try await owner.setSetting(at: path, to: value, by: writer)
+                    try await ControlSettingsPolicy.write(value, at: path, owner: owner, call: call, by: writer)
                 } catch let refused as SettingRefused {
                     throw ControlError.invalidParams(String(describing: refused))
                 } catch let managed as SettingManaged {

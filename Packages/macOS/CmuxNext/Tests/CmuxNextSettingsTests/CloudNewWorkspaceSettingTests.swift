@@ -23,7 +23,7 @@ struct CloudNewWorkspaceSettingTests {
         let row = try #require(SettingsSchema.all.first { $0.id == "cloud.useMyGitHubLogin" })
         #expect(row.defaultValue == .bool(false))
         #expect(row.isShownOnSettingsPage)
-        #expect(SettingsSchema.agentRefusedKeys[row.id] == .userOnly)
+        #expect(SettingsSchema.agentRefusedKeys[row.id] == .person)
     }
 
     @Test func personalGitHubLoginPolicyCanDisableSharingButCannotForceIt() {
@@ -76,6 +76,6 @@ struct CloudNewWorkspaceSettingTests {
         #expect(row.section == .machines)
         #expect(row.defaultValue == .string("unset"))
         #expect(row.isShownOnSettingsPage)
-        #expect(SettingsSchema.agentRefusedKeys[row.id] == .userOnly)
+        #expect(SettingsSchema.agentRefusedKeys[row.id] == .person)
     }
 }

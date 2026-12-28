@@ -35,9 +35,9 @@ struct PhoneAccessSettingTests {
     @Test func noAgentChangesPhoneAccess() {
         #expect(SettingsSchema.agentRefusedKeys["phone.keepAwake"] == .userOnly)
         // Workspace names leave the Mac for the Cloud service only when the person turns it on.
-        #expect(SettingsSchema.agentRefusedKeys["phone.cloudReplica"] == .privacy)
+        #expect(SettingsSchema.agentRefusedKeys["phone.cloudReplica"] == .person)
         // A phone views the Cloud machine's screen only when the person turns it on.
-        #expect(SettingsSchema.agentRefusedKeys["phone.cloudDesktop"] == .privacy)
+        #expect(SettingsSchema.agentRefusedKeys["phone.cloudDesktop"] == .person)
     }
 
     @Test func theRowsShowUnderMobile() throws {

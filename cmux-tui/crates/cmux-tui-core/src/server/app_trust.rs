@@ -182,6 +182,12 @@ impl AppTrust {
 }
 
 impl super::ClientRegistry {
+    /// Whether a cmux app can prove itself to this daemon ([`AppTrust`]): then a connection that
+    /// did not is not the app. False on a server, which has no app.
+    pub(crate) fn app_trust_can_prove(&self) -> bool {
+        self.app_trust.signed_build || self.app_trust.install_key.get().is_some()
+    }
+
     /// Whether `client` is a local (Unix socket) connection: the transport
     /// fact the apps gate and `verified_app` start from.
     /// True for a registered trusted-local connection. A poisoned registry

@@ -1,4 +1,4 @@
 {
-  "agent": "userOnly",
+  "agent": "person",
   "why": "How a person authenticates GitHub on their Cloud machines is the person's own choice; an agent never changes it."
 }

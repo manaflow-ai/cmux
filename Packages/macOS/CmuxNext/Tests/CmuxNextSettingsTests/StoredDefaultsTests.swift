@@ -18,6 +18,7 @@ import Testing
         try Data(text.utf8).write(to: url)
         let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                           managedReader: FixedManagedPreferenceReader(managed), managedWatchFiles: [])
+        settings.personGate.ask = { _ in true } // the person says yes to a protected setting
         settings.sidebarLooksFolder = sidebarLooks
         await settings.reload()
         return settings
@@ -241,6 +242,7 @@ import Testing
         // A DEV build launches on the same file with its own UserDefaults.
         let dev = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
                                      managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        dev.personGate.ask = { _ in true } // the person says yes to a protected setting
         await dev.reload()
         let devMarker = try marker()
         #expect(try await dev.forgetStoredDefaults(marker: devMarker) == nil)

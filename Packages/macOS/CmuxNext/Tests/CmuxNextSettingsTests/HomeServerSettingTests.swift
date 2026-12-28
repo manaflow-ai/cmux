@@ -81,7 +81,7 @@ struct HomeServerSettingTests {
     @Test func agentsMayNotMoveTheMessages() throws {
         let row = try #require(SettingsSchema.descriptor(for: HomeServerSetting.configPath))
         #expect(SettingsSchema.agentSettable(row) != true)
-        #expect(SettingsSchema.agentRefusedKeys[HomeServerSetting.key] == .privacy)
+        #expect(SettingsSchema.agentRefusedKeys[HomeServerSetting.key] == .person)
     }
 
     @Test func theSettingsPageDrawsItInAccounts() throws {

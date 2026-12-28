@@ -1,4 +1,4 @@
 {
-  "agent": "userOnly",
+  "agent": "person",
   "why": "Helper source trust controls which code may start in a pane and must not be weakened by an agent."
 }
