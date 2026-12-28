@@ -88,7 +88,7 @@ import Testing
         let report = output.report
         print("output lines: 1,000 lines to a reader that reads, wait p50 \(report["wait_p50_ms"] ?? -1) ms, p99 \(report["wait_p99_ms"] ?? -1) ms, max \(report["wait_max_ms"] ?? -1) ms")
         #expect((report["wait_p99_ms"] ?? .infinity) < 1_000)
-        // Nothing is queued: the wait is one hop to the writer's queue and back.
+        // Nothing is queued: settling an empty queue returns without hopping to the utility writer queue.
         var slowest = Duration.zero
         for _ in 0..<100 {
             let start = clock.now

@@ -82,6 +82,11 @@ impl TranscriptTail {
         &self.snapshot
     }
 
+    /// Byte offset through the last complete line read so far.
+    pub(crate) fn offset(&self) -> u64 {
+        self.offset
+    }
+
     /// Whether the last complete line reached EOF, including any intervening writes.
     pub(crate) fn caught_up(&self, file: &std::fs::File) -> bool {
         file.metadata().is_ok_and(|meta| self.offset == meta.len())

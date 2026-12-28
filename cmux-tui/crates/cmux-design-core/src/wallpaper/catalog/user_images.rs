@@ -4,8 +4,10 @@
 //! size caps, a picture's signature and a link's safe file name. The app lists the folder, reads
 //! the bytes and copies; these rules decide.
 
+use std::borrow::Cow;
+
+use super::apple::{ext_in, last_component, path_extension};
 pub use super::apple::{is_image, is_video, stem};
-use super::apple::{last_component, path_extension};
 use super::art;
 use crate::ops::{OpError, OpResult, parse, reply};
 use serde::{Deserialize, Serialize};
@@ -48,8 +50,17 @@ pub fn is_media(path: &str) -> bool {
 /// Downloaded art, including a work since taken out of the set: `<art id>.avif`, a retired id
 /// too (`isDownloadedArt`, BackdropUserImages.swift:96-99).
 pub fn is_downloaded_art(path: &str) -> bool {
+    let ext = path_extension(path);
+    let is_avif = if ext.is_ascii() {
+        ext.eq_ignore_ascii_case("avif")
+    } else {
+        ext.to_lowercase() == "avif"
+    };
+    if !is_avif {
+        return false;
+    }
     let id = stem(path);
-    extension(path) == "avif" && (art::named(&id).is_some() || art::is_removed(&id))
+    art::named(&id).is_some() || art::is_removed(&id)
 }
 
 /// `appendingPathComponent(name).path` on a folder path.
@@ -184,11 +195,11 @@ pub fn adopt(
 }
 
 /// A link's scheme and host, as `URL(string:)` reads them.
-fn scheme_and_host(link: &str) -> Option<(String, String)> {
+fn scheme_and_host(link: &str) -> Option<(&str, &str)> {
     let (scheme, rest) = link.split_once(':')?;
-    let mut chars = scheme.chars();
-    let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    let mut bytes = scheme.bytes();
+    let valid = bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
     if !valid {
         return None;
     }
@@ -201,47 +212,64 @@ fn scheme_and_host(link: &str) -> Option<(String, String)> {
             host_port.split(':').next().unwrap_or("")
         }
     });
-    Some((scheme.to_lowercase(), host.to_string()))
+    Some((scheme, host))
 }
 
 /// `isHTTPS` (BackdropUserImages+Import.swift:73-75): the scheme is `https` and there is a host.
 pub fn is_https(link: &str) -> bool {
-    scheme_and_host(link).is_some_and(|(scheme, host)| scheme == "https" && !host.is_empty())
+    scheme_and_host(link)
+        .is_some_and(|(scheme, host)| scheme.eq_ignore_ascii_case("https") && !host.is_empty())
 }
 
 /// `cap(for:)` (BackdropUserImages+Import.swift:78-80): a picture's cap for an `image/` type,
 /// else a movie's.
 pub fn cap(mime_type: Option<&str>) -> i64 {
-    if mime_type.is_some_and(|m| m.to_lowercase().starts_with("image/")) {
-        MAXIMUM_IMAGE_BYTES
-    } else {
-        MAXIMUM_VIDEO_BYTES
+    let is_img = mime_type.is_some_and(|m| {
+        if m.is_ascii() {
+            m.as_bytes().get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"image/"))
+        } else {
+            m.to_lowercase().starts_with("image/")
+        }
+    });
+    if is_img { MAXIMUM_IMAGE_BYTES } else { MAXIMUM_VIDEO_BYTES }
+}
+
+#[inline]
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
 /// `%XX` decoded, as `lastPathComponent` reads a link's path; bytes that are not UTF-8 stay as
 /// written.
-fn percent_decode(text: &str) -> String {
+fn percent_decode(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Cow::Borrowed(text);
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
         if byte == b'%'
-            && let Some(hex) = text.get(at + 1..at + 3)
-            && let Ok(value) = u8::from_str_radix(hex, 16)
+            && let (Some(&hi), Some(&lo)) = (bytes.get(at + 1), bytes.get(at + 2))
+            && let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo))
         {
-            out.push(value);
+            out.push((h << 4) | l);
             at += 3;
             continue;
         }
         out.push(byte);
         at += 1;
     }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+    Cow::Owned(String::from_utf8(out).unwrap_or_else(|_| text.to_string()))
 }
 
 /// A link's last path component, decoded (`URL.lastPathComponent`).
-fn link_last_component(link: &str) -> String {
+fn link_last_component(link: &str) -> Cow<'_, str> {
     let without_scheme = link.split_once("://").map_or(link, |(_, rest)| rest);
     let before_query = without_scheme.split(['?', '#']).next().unwrap_or("");
     let path = before_query.find('/').and_then(|at| before_query.get(at..)).unwrap_or("");
@@ -258,18 +286,32 @@ fn is_newline(c: char) -> bool {
 /// most 80 characters, trimmed; "Background" when nothing is left.
 pub fn safe_stem(link: &str) -> String {
     let name = link_last_component(link);
-    let decoded = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
-    let cleaned: String = decoded
-        .chars()
-        .map(|c| if matches!(c, '/' | ':' | '\\') || is_newline(c) { '-' } else { c })
-        .collect();
-    let dropped: String = cleaned
-        .chars()
-        .skip_while(|&c| c == '.' || c == '-' || c.is_whitespace())
-        .take(80)
-        .collect();
-    let stem = dropped.trim_matches(|c: char| c.is_whitespace() && !is_newline(c));
-    if stem.is_empty() { "Background".to_string() } else { stem.to_string() }
+    let decoded = name.rsplit_once('.').map_or(name.as_ref(), |(stem, _)| stem);
+    let mut out = String::with_capacity(decoded.len().min(80));
+    let mut leading = true;
+    let mut count = 0usize;
+    for raw in decoded.chars() {
+        let c = if matches!(raw, '/' | ':' | '\\') || is_newline(raw) { '-' } else { raw };
+        if leading {
+            if c == '.' || c == '-' || c.is_whitespace() {
+                continue;
+            }
+            leading = false;
+        }
+        out.push(c);
+        count += 1;
+        if count == 80 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches(|c: char| c.is_whitespace() && !is_newline(c));
+    if trimmed.is_empty() {
+        "Background".to_string()
+    } else if trimmed.len() == out.len() {
+        out
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// `looksLikePicture` (BackdropUserImages+Import.swift:191-198): the first bytes are a PNG, JPEG,
@@ -293,15 +335,34 @@ pub fn download_name(
     image: Option<&str>,
     movie: Option<&str>,
 ) -> Result<String, &'static str> {
-    let link_ext = extension(&link_last_component(link));
-    let ext = match (image, movie) {
-        (Some(ext), _) | (None, Some(ext)) => Some(ext.to_string()),
-        (None, None) if VIDEO_EXTENSIONS.contains(&link_ext.as_str()) => Some(link_ext),
-        _ => None,
+    let last = link_last_component(link);
+    let raw_ext = match (image, movie) {
+        (Some(ext), _) | (None, Some(ext)) => ext,
+        (None, None) => {
+            let ext = path_extension(last.as_ref());
+            if ext_in(ext, &VIDEO_EXTENSIONS) { ext } else { return Err(NOT_MEDIA) }
+        }
     };
-    let ext =
-        ext.map(|e| e.to_lowercase()).filter(|e| is_image(&format!("x.{e}"))).ok_or(NOT_MEDIA)?;
-    Ok(format!("{}.{ext}", safe_stem(link)))
+    let valid_ext = if !raw_ext.contains(['/', '.']) {
+        ext_in(raw_ext, &IMAGE_EXTENSIONS) || ext_in(raw_ext, &VIDEO_EXTENSIONS)
+    } else {
+        is_image(&format!("x.{raw_ext}"))
+    };
+    if !valid_ext {
+        return Err(NOT_MEDIA);
+    }
+    let stem = safe_stem(link);
+    let mut out = String::with_capacity(stem.len() + 1 + raw_ext.len());
+    out.push_str(&stem);
+    out.push('.');
+    if raw_ext.is_ascii() {
+        for b in raw_ext.bytes() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+    } else {
+        out.push_str(&raw_ext.to_lowercase());
+    }
+    Ok(out)
 }
 
 /// The size check once a link's file is named (BackdropUserImages+Import.swift:64-65): a movie
