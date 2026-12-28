@@ -83,6 +83,33 @@ afterAll(() => {
   }
 });
 
+function withControlledTimers<T>(run: (flushTimers: () => Promise<void>) => Promise<T>): Promise<T> {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const scheduled = new Map<number, () => void>();
+  let nextId = 1;
+  globalThis.setTimeout = ((fn: TimerHandler, _ms?: number, ...args: unknown[]) => {
+    const id = nextId++;
+    scheduled.set(id, () => {
+      if (typeof fn === "function") fn(...args);
+    });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((id?: ReturnType<typeof setTimeout>) => {
+    scheduled.delete(id as unknown as number);
+  }) as typeof clearTimeout;
+  const flushTimers = async () => {
+    const pending = [...scheduled.entries()];
+    scheduled.clear();
+    for (const [, cb] of pending) cb();
+    await Promise.resolve();
+  };
+  return run(flushTimers).finally(() => {
+    globalThis.setTimeout = realSet;
+    globalThis.clearTimeout = realClear;
+  });
+}
+
 test("compiled useSessionAuth keeps stale-while-revalidate verdict across epoch bumps and chat revisits", async () => {
   const { createRoot } = await import("react-dom/client");
   const { useSessionAuth } = await import("../src/agent-session/acpmux/sessionAuth");
@@ -101,52 +128,54 @@ test("compiled useSessionAuth keeps stale-while-revalidate verdict across epoch 
     return null;
   }
 
-  root = createRoot(host);
-  await act(async () => {
-    root!.render(createElement(Probe, { sessionId: "chat-1", epoch: 0 }));
-  });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 15)));
-  expect(latest?.pending).toBe(true);
-  expect(pendingResolvers.length).toBe(1);
+  await withControlledTimers(async (flushTimers) => {
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(Probe, { sessionId: "chat-1", epoch: 0 }));
+    });
+    await act(flushTimers);
+    expect(latest?.pending).toBe(true);
+    expect(pendingResolvers.length).toBe(1);
 
-  // Resolve the initial async auth probe for chat-1.
-  await act(async () => {
-    pendingResolvers.shift()!({ state: "ready", source: "authCheck", fromSessionId: "chat-1" });
-    await Promise.resolve();
-  });
-  expect(latest?.auth.state).toBe("ready");
-  expect(latest?.pending).toBe(false);
-  expect(latest?.revalidating).toBe(false);
+    // Resolve the initial async auth probe for chat-1.
+    await act(async () => {
+      pendingResolvers.shift()!({ state: "ready", source: "authCheck", fromSessionId: "chat-1" });
+      await Promise.resolve();
+    });
+    expect(latest?.auth.state).toBe("ready");
+    expect(latest?.pending).toBe(false);
+    expect(latest?.revalidating).toBe(false);
 
-  // Bump epoch while the recheck probe stays pending: compiled hook must serve cached signedIn
-  // rather than returning a stale compiler-memoized `undefined` from the first render.
-  await act(async () => {
-    root!.render(createElement(Probe, { sessionId: "chat-1", epoch: 1 }));
-  });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 15)));
-  expect(latest?.auth.state).toBe("ready");
-  expect(latest?.pending).toBe(false);
-  expect(latest?.revalidating).toBe(true);
-  expect(pendingResolvers.length).toBe(1);
+    // Bump epoch while the recheck probe stays pending: compiled hook must serve cached signedIn
+    // rather than returning a stale compiler-memoized `undefined` from the first render.
+    await act(async () => {
+      root!.render(createElement(Probe, { sessionId: "chat-1", epoch: 1 }));
+    });
+    await act(flushTimers);
+    expect(latest?.auth.state).toBe("ready");
+    expect(latest?.pending).toBe(false);
+    expect(latest?.revalidating).toBe(true);
+    expect(pendingResolvers.length).toBe(1);
 
-  // Resolve epoch 1 with signedOut, switch away to chat-2, then switch back to chat-1 at epoch 1:
-  // compiled hook must serve chat-1's cached epoch-1 answer immediately via `known(...)`.
-  await act(async () => {
-    pendingResolvers.shift()!({ state: "signedOut", source: "authCheck", fromSessionId: "chat-1" });
-    await Promise.resolve();
-  });
-  expect(latest?.auth.state).toBe("signedOut");
+    // Resolve epoch 1 with signedOut, switch away to chat-2, then switch back to chat-1 at epoch 1:
+    // compiled hook must serve chat-1's cached epoch-1 answer immediately via `known(...)`.
+    await act(async () => {
+      pendingResolvers.shift()!({ state: "signedOut", source: "authCheck", fromSessionId: "chat-1" });
+      await Promise.resolve();
+    });
+    expect(latest?.auth.state).toBe("signedOut");
 
-  await act(async () => {
-    root!.render(createElement(Probe, { sessionId: "chat-2", epoch: 1 }));
-  });
-  expect(latest?.pending).toBe(true);
+    await act(async () => {
+      root!.render(createElement(Probe, { sessionId: "chat-2", epoch: 1 }));
+    });
+    expect(latest?.pending).toBe(true);
 
-  await act(async () => {
-    root!.render(createElement(Probe, { sessionId: "chat-1", epoch: 1 }));
+    await act(async () => {
+      root!.render(createElement(Probe, { sessionId: "chat-1", epoch: 1 }));
+    });
+    expect(latest?.auth.state).toBe("signedOut");
+    expect(latest?.pending).toBe(false);
   });
-  expect(latest?.auth.state).toBe("signedOut");
-  expect(latest?.pending).toBe(false);
 });
 
 test("compiled useTrayLinger re-evaluates on timer-driven tick and drops expired items", async () => {
@@ -173,23 +202,23 @@ test("compiled useTrayLinger re-evaluates on timer-driven tick and drops expired
     return null;
   }
 
-  root = createRoot(host);
-  await act(async () => {
-    root!.render(createElement(Probe, { live: liveRun, ended: noEnded }));
-  });
-  expect(latest?.kept.has("cmd-1")).toBe(false);
+  await withControlledTimers(async (flushTimers) => {
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(Probe, { live: liveRun, ended: noEnded }));
+    });
+    expect(latest?.kept.has("cmd-1")).toBe(false);
 
-  // Command finishes: enters linger grace window.
-  now = 1_010;
-  await act(async () => {
-    root!.render(createElement(Probe, { live: emptyLive, ended: endedCmd }));
-  });
-  expect(latest?.kept.has("cmd-1")).toBe(true);
+    // Command finishes: enters linger grace window.
+    now = 1_010;
+    await act(async () => {
+      root!.render(createElement(Probe, { live: emptyLive, ended: endedCmd }));
+    });
+    expect(latest?.kept.has("cmd-1")).toBe(true);
 
-  // Advance clock past grace expiry and let useTrayLinger's internal setTimeout -> setTick fire.
-  now = 1_050;
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 45));
+    // Advance clock past grace expiry and let useTrayLinger's internal setTimeout -> setTick fire.
+    now = 1_050;
+    await act(flushTimers);
+    expect(latest?.kept.has("cmd-1")).toBe(false);
   });
-  expect(latest?.kept.has("cmd-1")).toBe(false);
 });
