@@ -40,7 +40,7 @@ mod computer_use_reaper;
 /// Where the daemon finds the first-party app packages (cx-0uo1, cx-e0cs).
 pub use cmux_tui_apps::first_party_dir;
 #[cfg(all(test, unix))]
-use cmux_tui_hosts::fork_tests;
+mod fork_tests;
 #[cfg(unix)]
 mod forum_owner;
 pub mod live_auto;

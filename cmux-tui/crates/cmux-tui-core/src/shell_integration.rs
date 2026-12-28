@@ -5,4 +5,17 @@
 pub use cmux_tui_hosts::shell_integration::*;
 
 #[cfg(all(test, unix))]
+mod test_pty;
+
+#[cfg(all(test, unix))]
 mod prompt_redraw_tests;
+
+#[cfg(test)]
+#[path = "shell_integration_tests.rs"]
+mod tests;
+
+#[cfg(all(test, target_os = "macos"))]
+mod fork_watch;
+
+#[cfg(all(test, unix))]
+mod fork_count_tests;

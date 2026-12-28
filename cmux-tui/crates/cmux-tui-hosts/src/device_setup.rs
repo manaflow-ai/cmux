@@ -51,6 +51,21 @@ pub fn advertised() -> Vec<&'static str> {
     if RUNNER.get().is_some() { vec![CAPABILITY] } else { Vec::new() }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
+    use serde_json::{Value, json};
+
+    use super::DeviceSetupRequest;
+
+    pub fn fake(
+        request: &DeviceSetupRequest,
+        step: &mut dyn FnMut(Value),
+    ) -> Result<Value, String> {
+        step(json!({"device": request.device, "step": "reach", "state": "ok"}));
+        Ok(json!({"device": request.device, "summary": true, "changed": [], "failed": []}))
+    }
+}
+
 #[cfg(test)]
 #[path = "device_setup_tests.rs"]
-pub mod tests;
+mod unit_tests;

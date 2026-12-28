@@ -21,7 +21,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 
 mod cli_path;
+#[cfg(not(any(test, feature = "test-support")))]
 mod ghostty_files;
+#[cfg(any(test, feature = "test-support"))]
+pub mod ghostty_files;
 mod scripts;
 
 use ghostty_files::Mode;
@@ -125,7 +128,8 @@ fn export_features(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shell {
+#[doc(hidden)]
+pub enum Shell {
     Bash,
     Fish,
     Zsh,
@@ -326,7 +330,8 @@ fn integrate_with(
 }
 
 /// [`integrate_with`] with the scripts written under `root`.
-fn integrate_in(
+#[doc(hidden)]
+pub fn integrate_in(
     command: Vec<String>,
     extra_env: Vec<(String, String)>,
     inherited: &dyn Fn(&str) -> Option<String>,
@@ -426,7 +431,8 @@ fn shell_by_name(command: &[String]) -> Option<Shell> {
     }
 }
 
-fn apply(
+#[doc(hidden)]
+pub fn apply(
     shell: Shell,
     root: &Path,
     mut command: Vec<String>,
@@ -522,7 +528,8 @@ fn scripts_root() -> Option<PathBuf> {
     Some(base.join("shell-integration").join(content_digest()))
 }
 
-fn content_digest() -> String {
+#[doc(hidden)]
+pub fn content_digest() -> String {
     let mut hasher = Sha256::new();
     for script in SCRIPTS {
         let contents = script.inflate();
@@ -544,7 +551,8 @@ fn content_digest() -> String {
 /// able to replace a directory above them; otherwise the launch goes ahead
 /// without integration. The returned root is canonical, so shells never
 /// resolve the scripts through a symlink.
-fn materialize(root: &Path) -> io::Result<PathBuf> {
+#[doc(hidden)]
+pub fn materialize(root: &Path) -> io::Result<PathBuf> {
     let invalid = || io::Error::other("scripts root needs a parent and a name");
     let digest = root.file_name().ok_or_else(invalid)?;
     let container = root.parent().ok_or_else(invalid)?;
@@ -667,8 +675,8 @@ fn check_owned(path: &Path, directory: bool) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(all(any(test, feature = "test-support"), unix))]
-pub mod test_pty;
+#[cfg(all(test, unix))]
+mod test_pty;
 
 #[cfg(all(test, unix))]
 mod incognito_history_tests;
@@ -679,12 +687,4 @@ mod shell_state_tests;
 #[cfg(all(test, unix))]
 mod omz_update_tests;
 
-#[cfg(all(test, target_os = "macos"))]
-mod fork_watch;
 
-#[cfg(all(test, unix))]
-mod fork_count_tests;
-
-#[cfg(test)]
-#[path = "shell_integration_tests.rs"]
-mod tests;

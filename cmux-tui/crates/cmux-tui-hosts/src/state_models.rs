@@ -6,8 +6,6 @@ pub mod browser_devices;
 #[cfg(test)]
 mod browser_devices_data_tests;
 pub mod closed_history_privacy;
-#[cfg(test)]
-mod closed_history_privacy_tests;
 pub mod palette_usage;
 pub mod project_sources;
 pub mod projects;

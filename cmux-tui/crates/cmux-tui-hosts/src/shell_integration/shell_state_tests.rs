@@ -21,7 +21,7 @@ struct Fixture {
     home: PathBuf,
     root: PathBuf,
     dir: ShellStateDir,
-    terminal: TerminalPublicId,
+    terminal: String,
 }
 
 impl Fixture {
@@ -64,7 +64,7 @@ impl Fixture {
         }
         let root = materialize(&base.join("shell-integration").join(content_digest())).unwrap();
         let dir = ShellStateDir::new(base.join("shell-state"));
-        Self { base, home, root, dir, terminal: TerminalPublicId::random().unwrap() }
+        Self { base, home, root, dir, terminal: random_term_id() }
     }
 
     fn launch(&self, shell: Shell, exe: &Path, incognito: bool) -> TestPty {
@@ -448,4 +448,15 @@ fn a_shell_without_the_trap_does_not_answer_and_keeps_running() {
     assert!(pty.spawned.child.try_wait().unwrap().is_none(), "the shell ended");
     assert!(run(&mut pty, &mut output, "echo still-$((1+1))").contains("still-2"));
     assert!(fixture.files().is_empty(), "{:?}", fixture.files());
+}
+
+fn random_term_id() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).unwrap();
+    let mut id = String::from("term_");
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut id, "{b:02x}");
+    }
+    id
 }

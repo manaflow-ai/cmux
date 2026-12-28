@@ -24,7 +24,7 @@ struct InProcess {
     launches: AtomicUsize,
     refuse: Option<String>,
     /// Pause a launch until the test has changed policy.
-    launch_gate: Option<(mpsc::SyncSender<()>, Mutex<mpsc::Receiver<()>>)>,
+    launch_gate: Option<(SyncSender<()>, Mutex<mpsc::Receiver<()>>)>,
     /// The executable its workers watch (None: the test binary, never replaced).
     executable: Option<PathBuf>,
     /// Where its workers draw the agent cursor (None: no cursor).
@@ -244,7 +244,7 @@ fn off_stops_the_worker_and_answers_off() {
 /// Pause the actual launch before its worker receives any configuration.
 struct PausedLaunch {
     inner: Arc<InProcess>,
-    entered: mpsc::SyncSender<()>,
+    entered: SyncSender<()>,
     release: Mutex<mpsc::Receiver<()>>,
 }
 
@@ -258,9 +258,9 @@ impl Launcher for PausedLaunch {
     }
 }
 
-fn pause_launch(f: &Fixture) -> (mpsc::SyncSender<()>, std::thread::JoinHandle<()>) {
-    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
-    let (release_tx, release_rx) = mpsc::sync_channel(1);
+fn pause_launch(f: &Fixture) -> (SyncSender<()>, std::thread::JoinHandle<()>) {
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
     lock(&f.host.inner.setup).as_mut().unwrap().launcher = Arc::new(PausedLaunch {
         inner: f.launcher.clone(),
         entered: entered_tx,
@@ -310,8 +310,8 @@ fn a_worker_finishing_launch_uses_the_current_restricted_policy() {
 
 #[test]
 fn turning_off_during_startup_wakes_endpoint_waiters_with_off() {
-    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
-    let (release_tx, release_rx) = mpsc::sync_channel(1);
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
     // The fixture never opens a desktop or starts a worker: the launch
     // returns an error after the test releases it.
     let launcher = InProcess {
@@ -320,7 +320,7 @@ fn turning_off_during_startup_wakes_endpoint_waiters_with_off() {
         ..InProcess::default()
     };
     let f = fixture("offstart", Mode::FullAccess, launcher);
-    let (answer_tx, answer_rx) = mpsc::sync_channel(1);
+    let (answer_tx, answer_rx) = sync_channel(1);
     let host = f.host.clone();
     let waiter = std::thread::spawn(move || {
         let _ = answer_tx.send(host.endpoint(Duration::from_secs(10)));

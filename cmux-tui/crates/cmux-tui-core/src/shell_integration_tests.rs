@@ -1,4 +1,6 @@
 use super::*;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// zsh passes preexec a `$2` that drops every word that does not fit its
 /// 80-byte job text, and oh-my-zsh titles the terminal with it

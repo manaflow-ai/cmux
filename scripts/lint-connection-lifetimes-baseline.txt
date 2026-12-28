@@ -149,8 +149,8 @@ R2 | cmux-tui/crates/cmux-tui-core/src/holder_runtime/service.rs | 8820a328c754 
 R2 | cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs | 723b1fbf36a1 | let mut command = Command::new(program);
 R2 | cmux-tui/crates/cmux-tui-hosts/src/remote_host/macos.rs | 98f1c081ef06 | let mut command = Command::new(&staged.executable);
 R2 | cmux-tui/crates/cmux-tui-core/src/server/browser_runtime.rs | 8fabf9800632 | let mut command = Command::new(executable);
-R2 | cmux-tui/crates/cmux-tui-hosts/src/shell_integration/fork_watch.rs | 5bd8047efc26 | let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-R2 | cmux-tui/crates/cmux-tui-hosts/src/shell_integration/fork_watch.rs | abf6a57b23f4 | let mut child = std::process::Command::new("/bin/sh")
+R2 | cmux-tui/crates/cmux-tui-core/src/shell_integration/fork_watch.rs | 5bd8047efc26 | let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+R2 | cmux-tui/crates/cmux-tui-core/src/shell_integration/fork_watch.rs | abf6a57b23f4 | let mut child = std::process::Command::new("/bin/sh")
 R2 | cmux-tui/crates/cmux-tui-hosts/src/shell_runs.rs | ba3108f2ec43 | let mut builder = cmux_process::Command::new(&self.config.shell);
 R2 | cmux-tui/crates/cmux-tui-core/src/terminal_host_runtime/unix/adopt_launch.rs | 3a5480fe10c0 | let mut command = Command::new(binary);
 R2 | cmux-tui/crates/cmux-tui-platform/src/host_exe.rs | 3606f24560c9 | let mut command = cmux_process::Command::new(binary);

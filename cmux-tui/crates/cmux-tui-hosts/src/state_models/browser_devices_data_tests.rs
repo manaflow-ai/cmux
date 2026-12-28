@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::browser_devices::{GROUPS, create_schema, list};
 
-const DATA: &str = include_str!("../../data/emulated-devices.json");
+const DATA: &str = include_str!("../../../cmux-tui-core/data/emulated-devices.json");
 
 fn served() -> Vec<Value> {
     let mut connection = Connection::open_in_memory().unwrap();

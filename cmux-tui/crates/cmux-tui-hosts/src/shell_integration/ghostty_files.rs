@@ -25,7 +25,7 @@ const WHITESPACE: &[char] = &[' ', '\t'];
 
 /// Ghostty's `ShellIntegrationFeatures` with its defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Features {
+pub struct Features {
     pub cursor: bool,
     pub sudo: bool,
     pub title: bool,
@@ -87,7 +87,7 @@ impl Features {
 /// Ghostty's `shell-integration`: never, by the shell's name, or one shell
 /// forced whatever the command is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum Mode {
+pub enum Mode {
     None,
     #[default]
     Detect,
@@ -130,7 +130,7 @@ impl Mode {
 
 /// The keys the daemon needs, as the user's files set them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) struct Settings {
+pub struct Settings {
     pub mode: Mode,
     pub features: Features,
     /// Nil when unset (Ghostty then blinks).
@@ -162,7 +162,7 @@ impl Settings {
 /// The user's settings for a shell whose environment `lookup` reads: its
 /// `CMUX_NEXT_GHOSTTY_CONFIG`, else the default files under its
 /// `XDG_CONFIG_HOME` and `HOME`. Missing files leave Ghostty's defaults.
-pub(super) fn read(lookup: &dyn Fn(&str) -> Option<String>) -> Settings {
+pub fn read(lookup: &dyn Fn(&str) -> Option<String>) -> Settings {
     let files = match lookup(CONFIG_OVERRIDE_ENV).filter(|path| !path.is_empty()) {
         Some(path) => vec![PathBuf::from(path)],
         None => crate::platform::ghostty_config_paths_from(

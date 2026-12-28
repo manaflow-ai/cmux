@@ -30,7 +30,7 @@ pub fn raise_this_thread() {
 }
 
 /// This thread's QoS class (`qos_class_t` as u32); 0 off macOS.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn current_thread_qos() -> u32 {
     #[cfg(target_os = "macos")]
     {

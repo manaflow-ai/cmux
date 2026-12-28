@@ -2,17 +2,9 @@ use serde_json::json;
 
 use super::*;
 
-pub fn fake(
-    request: &DeviceSetupRequest,
-    step: &mut dyn FnMut(Value),
-) -> Result<Value, String> {
-    step(json!({"device": request.device, "step": "reach", "state": "ok"}));
-    Ok(json!({"device": request.device, "summary": true, "changed": [], "failed": []}))
-}
-
 #[test]
 fn an_installed_runner_is_advertised_and_runs() {
-    on_device_setup(fake);
+    on_device_setup(tests::fake);
     assert_eq!(advertised(), [CAPABILITY]);
     let request = DeviceSetupRequest {
         device: "studio-mac".into(),

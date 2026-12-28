@@ -106,7 +106,7 @@ pub use disk_usage::{
     JOURNAL_KIND_BUDGETS, REGISTRY_BYTES_PER_SESSION_PER_DAY, bytes_per_day, journal_kind_budget,
     read_disk_usage,
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use disk_usage::{journal_bytes_by_kind, read_segments_for_test};
 pub use long_connections::LongConnectionsFull;
 pub use terminal_seats::{

@@ -17,7 +17,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// What the integration writes for a request: a history, then the state
 /// file ending in the nonce read from the request.
-fn answer(dir: &ShellStateDir, terminal: &TerminalPublicId, status: &str) {
+fn answer(dir: &ShellStateDir, terminal: &str, status: &str) {
     let nonce = fs::read_to_string(dir.path(terminal, REQUEST)).unwrap();
     fs::write(dir.path(terminal, HISTORY), "echo one\n").unwrap();
     fs::write(
@@ -37,7 +37,7 @@ fn mode(path: &Path) -> u32 {
 fn a_saved_state_is_handed_to_the_next_shell_once() {
     let root = temp_dir("handoff");
     let dir = ShellStateDir::new(root.join(DIRECTORY));
-    let terminal = TerminalPublicId::random().unwrap();
+    let terminal = random_term_id();
     let prefix = dir.prefix(&terminal).unwrap();
     assert_eq!(prefix, root.join(DIRECTORY).join(terminal.as_str()));
     #[cfg(unix)]
@@ -75,7 +75,7 @@ fn a_saved_state_is_handed_to_the_next_shell_once() {
 fn a_restart_without_a_complete_save_removes_stale_restore_files() {
     let root = temp_dir("stale");
     let dir = ShellStateDir::new(root.join(DIRECTORY));
-    let terminal = TerminalPublicId::random().unwrap();
+    let terminal = random_term_id();
     dir.prefix(&terminal).unwrap();
     // A restore file a shell never read, and a state cut short.
     fs::write(dir.path(&terminal, RESTORE), "old=1\n").unwrap();
@@ -104,9 +104,9 @@ fn a_restart_without_a_complete_save_removes_stale_restore_files() {
 fn a_save_without_an_answer_in_time_is_no_ack() {
     let root = temp_dir("timeout");
     let dir = ShellStateDir::new(root.join(DIRECTORY));
-    let quiet = TerminalPublicId::random().unwrap();
-    let gone = TerminalPublicId::random().unwrap();
-    let fine = TerminalPublicId::random().unwrap();
+    let quiet = random_term_id();
+    let gone = random_term_id();
+    let fine = random_term_id();
     let signals = AtomicUsize::new(0);
     let started = Instant::now();
     let outcomes = save_all(
@@ -163,8 +163,8 @@ fn an_answer_counts_only_for_its_own_request_once_complete() {
 fn files_of_terminals_that_left_the_session_are_removed() {
     let root = temp_dir("prune");
     let dir = ShellStateDir::new(root.join(DIRECTORY));
-    let live = TerminalPublicId::random().unwrap();
-    let closed = TerminalPublicId::random().unwrap();
+    let live = random_term_id();
+    let closed = random_term_id();
     dir.prefix(&live).unwrap();
     for terminal in [&live, &closed] {
         fs::write(dir.path(terminal, STATE), "x").unwrap();
@@ -185,4 +185,15 @@ fn files_of_terminals_that_left_the_session_are_removed() {
         vec![format!("{}.restore-history", live.as_str()), format!("{}.state", live.as_str())]
     );
     fs::remove_dir_all(&root).unwrap();
+}
+
+fn random_term_id() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).unwrap();
+    let mut id = String::from("term_");
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut id, "{b:02x}");
+    }
+    id
 }

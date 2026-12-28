@@ -24,8 +24,8 @@ pub mod computer_use_host;
 pub mod daemon_env;
 pub mod device_setup;
 pub mod diagnostics;
-#[cfg(all(any(test, feature = "test-support"), unix))]
-pub mod fork_tests;
+#[cfg(all(test, unix))]
+mod fork_tests;
 pub mod language_packs;
 pub mod launch_credential;
 pub mod lock_rank;

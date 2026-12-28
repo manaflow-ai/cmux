@@ -46,7 +46,7 @@ impl InputLaneSwitch {
     }
 
     /// Turns stage S1 on or off for this mux (tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_for_test(&self, on: bool) {
         self.0.store(on, Ordering::Relaxed);
     }

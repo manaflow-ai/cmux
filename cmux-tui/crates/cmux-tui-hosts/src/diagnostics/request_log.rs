@@ -386,7 +386,7 @@ enum Entry {
         failures: u32,
         delay: Duration,
     },
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Flush(SyncSender<()>),
 }
 
@@ -454,7 +454,7 @@ impl RequestLog {
     }
 
     /// Waits until the writer handled every record handed to it before this call.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn settle(&self) {
         let (done, wait) = sync_channel(1);
         if self.sender.send(Entry::Flush(done)).is_ok() {
@@ -742,7 +742,7 @@ impl Writer {
                     delay.as_millis(),
                 );
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Entry::Flush(done) => {
                 let _ = done.send(());
                 return;
