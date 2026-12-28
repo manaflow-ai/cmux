@@ -312,18 +312,38 @@ export function CompareRunBoard({
         // Asked again on its own while the board stays offline.
       })
       .finally(() => {
-        replayingRef.current = false;
-        if (mountedRef.current) setReplaying(false);
+        if (apiSession.current === session) {
+          replayingRef.current = false;
+          if (mountedRef.current) setReplaying(false);
+        }
       });
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void reconnect(), {
     busy: replaying,
   });
 
+  const lastRunId = useRef(snapshot.id);
+  useEffect(() => {
+    if (lastRunId.current === snapshot.id) return;
+    lastRunId.current = snapshot.id;
+    dispatch({ type: "reset", snapshot, disconnected });
+    setApiError(undefined);
+    setActionPending(undefined);
+    setPendingAttempt(undefined);
+    setAttachAttempt(undefined);
+    setAttachState("idle");
+    setReplayComplete(!disconnected);
+    setActionReceipt("Ready for comparison.");
+    replayingRef.current = false;
+    setReplaying(false);
+  }, [snapshot, disconnected]);
+
   useEffect(() => {
     if (!client || (apiClient.current === client && apiSession.current?.runId === snapshot.id)) return;
     apiClient.current = client;
     apiSession.current = new RunBoardApiSession(snapshot.id, client);
+    replayingRef.current = false;
+    setReplaying(false);
   }, [client, snapshot.id]);
 
   useEffect(() => {

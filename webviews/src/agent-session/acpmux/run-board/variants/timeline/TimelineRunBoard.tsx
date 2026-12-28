@@ -329,10 +329,24 @@ export function TimelineRunBoard({
     stateRef.current = state;
   }, [state]);
 
+  const lastRunId = useRef(snapshot.id);
+  useEffect(() => {
+    if (lastRunId.current === snapshot.id) return;
+    lastRunId.current = snapshot.id;
+    dispatch({ type: "reset", snapshot, disconnected });
+    setAttachState("idle");
+    setPending(undefined);
+    setError(undefined);
+    replayingRef.current = false;
+    setReplaying(false);
+  }, [snapshot, disconnected]);
+
   useEffect(() => {
     if (!client || (activeClient.current === client && session.current?.runId === snapshot.id)) return;
     activeClient.current = client;
     session.current = new RunBoardApiSession(snapshot.id, client);
+    replayingRef.current = false;
+    setReplaying(false);
   }, [client, snapshot.id]);
 
   // A disconnected board reconnects and replays on its own (autoRetry.ts), never behind a
@@ -367,8 +381,10 @@ export function TimelineRunBoard({
         // Asked again on its own while the board stays disconnected.
       })
       .finally(() => {
-        replayingRef.current = false;
-        if (mountedRef.current) setReplaying(false);
+        if (session.current === activeSession) {
+          replayingRef.current = false;
+          if (mountedRef.current) setReplaying(false);
+        }
       });
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void replay(), {

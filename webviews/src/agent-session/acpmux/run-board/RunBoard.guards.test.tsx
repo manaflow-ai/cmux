@@ -1,9 +1,10 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { runBoardFixture } from "./fixtures";
+import type { RunBoardSnapshot } from "./model";
 import type { RunApiClient } from "./runApi";
 import { RunBoard } from "./RunBoard";
 import { CompareRunBoard } from "./variants/compare/CompareRunBoard";
@@ -33,6 +34,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  jest.useRealTimers();
   if (root) {
     await act(async () => {
       root?.unmount();
@@ -52,27 +54,28 @@ afterAll(() => {
   dom.window.close();
 });
 
-describe("RunBoard, CompareRunBoard, and TimelineRunBoard session & unmount guards", () => {
+describe("RunBoard, CompareRunBoard, and TimelineRunBoard session & run-switch guards", () => {
   for (const [name, Board] of [
     ["RunBoard", RunBoard],
     ["CompareRunBoard", CompareRunBoard],
     ["TimelineRunBoard", TimelineRunBoard],
   ] as const) {
-    test(`${name} recreates session on run switch and ignores stale replay after unmount`, async () => {
+    test(`${name} resets board on run switch, ignores stale run-1 replay, and applies fresh run-2 replay`, async () => {
+      jest.useFakeTimers();
       const requestedRuns: string[] = [];
-      let resolveSnapshot!: (value: unknown) => void;
+      const resolvers = new Map<string, (value: RunBoardSnapshot) => void>();
       const client = {
         getSnapshot: (runId: string) => {
           requestedRuns.push(runId);
-          return new Promise((resolve) => {
-            resolveSnapshot = resolve;
+          return new Promise<RunBoardSnapshot>((resolve) => {
+            resolvers.set(runId, resolve);
           });
         },
-        getEvents: async () => ({ events: [], nextCursor: "1" }),
+        getEvents: async () => ({ events: [] }),
       } as unknown as RunApiClient;
 
-      const run1 = { ...runBoardFixture, id: "run-1" };
-      const run2 = { ...runBoardFixture, id: "run-2" };
+      const run1: RunBoardSnapshot = { ...runBoardFixture, id: "run-1", title: "Initial Run One", cursor: "10" };
+      const run2: RunBoardSnapshot = { ...runBoardFixture, id: "run-2", title: "Initial Run Two", cursor: "10" };
 
       container = document.createElement("div");
       document.body.append(container);
@@ -84,11 +87,17 @@ describe("RunBoard, CompareRunBoard, and TimelineRunBoard session & unmount guar
           </StrictMode>,
         );
       });
+      expect(container.textContent).toContain("Initial Run One");
+
+      // Advance fake timers so useAutoRetry actually launches run-1's replay
       await act(async () => {
+        jest.advanceTimersByTime(30_000);
         await Promise.resolve();
       });
+      expect(requestedRuns).toEqual(["run-1"]);
+      expect(resolvers.has("run-1")).toBe(true);
 
-      // Switch to run-2 on the same client while disconnected
+      // Switch to run-2 on the same client while run-1's replay is still in-flight
       await act(async () => {
         root?.render(
           <StrictMode>
@@ -96,17 +105,31 @@ describe("RunBoard, CompareRunBoard, and TimelineRunBoard session & unmount guar
           </StrictMode>,
         );
       });
+      expect(container.textContent).toContain("Initial Run Two");
+      expect(container.textContent).not.toContain("Initial Run One");
 
-      // Unmount before any pending replay resolves — must not throw or dispatch after unmount
+      // Advance fake timers so run-2 launches its own replay without being blocked by run-1
       await act(async () => {
-        root?.unmount();
-      });
-      root = null;
-      await act(async () => {
-        resolveSnapshot?.({ run: run1, attempts: run1.attempts, cursor: "99" });
+        jest.advanceTimersByTime(30_000);
         await Promise.resolve();
       });
-      expect(requestedRuns.every((id) => id === "run-1" || id === "run-2")).toBe(true);
+      expect(requestedRuns).toEqual(["run-1", "run-2"]);
+      expect(resolvers.has("run-2")).toBe(true);
+
+      // Stale run-1 replay settles late — must NOT overwrite run-2
+      await act(async () => {
+        resolvers.get("run-1")?.({ ...run1, title: "Stale Run One", cursor: "99" });
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(container.textContent).not.toContain("Stale Run One");
+      expect(container.textContent).toContain("Initial Run Two");
+
+      // Fresh run-2 replay settles — must update board to fresh run-2 title
+      await act(async () => {
+        resolvers.get("run-2")?.({ ...run2, title: "Fresh Run Two", cursor: "99" });
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(container.textContent).toContain("Fresh Run Two");
     });
   }
 });

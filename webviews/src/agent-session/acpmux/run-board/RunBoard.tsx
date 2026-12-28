@@ -191,19 +191,35 @@ export function RunBoard({
         // Asked again on its own while the board stays disconnected.
       })
       .finally(() => {
-        replayingRef.current = false;
-        if (mountedRef.current) setReplaying(false);
+        if (apiSession.current === session) {
+          replayingRef.current = false;
+          if (mountedRef.current) setReplaying(false);
+        }
       });
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void reconnect(), {
     busy: replaying,
   });
 
+  const lastRunId = useRef(snapshot.id);
+  useEffect(() => {
+    if (lastRunId.current === snapshot.id) return;
+    lastRunId.current = snapshot.id;
+    dispatch({ type: "reset", snapshot, disconnected });
+    setApiError(undefined);
+    setActionPending(undefined);
+    setAttachState("idle");
+    replayingRef.current = false;
+    setReplaying(false);
+  }, [snapshot, disconnected]);
+
   useEffect(() => {
     // A new client or a different run starts a fresh replay session (its cursor is per run).
     if (!client || (apiClient.current === client && apiSession.current?.runId === snapshot.id)) return;
     apiClient.current = client;
     apiSession.current = new RunBoardApiSession(snapshot.id, client);
+    replayingRef.current = false;
+    setReplaying(false);
   }, [client, snapshot.id]);
 
   useEffect(() => {

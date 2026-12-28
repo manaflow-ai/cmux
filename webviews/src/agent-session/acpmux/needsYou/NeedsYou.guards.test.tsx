@@ -149,5 +149,27 @@ describe("NeedsYou async lifecycle guards", () => {
     const reopenedSend = container.querySelector<HTMLButtonElement>(".acpmux-needs-you-side-send")!;
     expect(reopenedSend).not.toBeNull();
     expect(reopenedSend.disabled).toBe(false);
+
+    // Close "Ask about this" while a request is still in-flight, settle it while closed, then reopen:
+    // RowMemory must still have cleared askBusy so the reopened submit button is enabled.
+    const sideForm2 = container.querySelector<HTMLFormElement>(".acpmux-needs-you-side-form")!;
+    await act(async () => {
+      sideForm2.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(asked).toHaveLength(2);
+    await act(async () => {
+      askToggle.click(); // unmount SideQuestion while request is still in-flight
+    });
+    expect(container.querySelector(".acpmux-needs-you-side-form")).toBeNull();
+    await act(async () => {
+      resolveAsk();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      askToggle.click(); // reopen SideQuestion
+    });
+    const reopenedAfterClose = container.querySelector<HTMLButtonElement>(".acpmux-needs-you-side-send")!;
+    expect(reopenedAfterClose).not.toBeNull();
+    expect(reopenedAfterClose.disabled).toBe(false);
   });
 });
