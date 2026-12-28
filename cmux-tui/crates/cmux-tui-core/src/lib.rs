@@ -126,6 +126,7 @@ pub mod provider_management;
 pub(crate) use cmux_tui_hosts::pty_input_room;
 pub(crate) use cmux_tui_hosts::pty_write_marks;
 #[cfg(unix)]
+pub(crate) use cmux_tui_stores::page_files;
 pub(crate) use cmux_tui_stores::pty_write;
 pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
