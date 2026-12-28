@@ -1,3 +1,4 @@
+public import CmuxNextDaemon
 public import Foundation
 
 /// One harness of this app's acpmux daemon as Settings > Agents lists it
@@ -143,6 +144,11 @@ public final class AcpmuxStatusSessionSlot {
         current = nil
         // task-owner: one-shot teardown of owned status session; ends immediately
         Task { await previous.session.invalidate() }
+    }
+
+    public func harnessRows(build: BuildIdentity?, mock: Bool) async -> [AcpmuxHarnessRow] {
+        guard let acpmux = AcpmuxEnvironment.resolvedApp(build: build, mock: mock) else { return [] }
+        return (try? await acpmux.harnessRows(session: session(for: acpmux.socketPath))) ?? []
     }
 }
 
