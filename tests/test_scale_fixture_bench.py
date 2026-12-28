@@ -133,6 +133,16 @@ class Verdict(unittest.TestCase):
         text = (ROOT / ".github/workflows/cmux-next-scale-fixture.yml").read_text()
         self.assertIn('if v == "crashed":', text)
 
+    def test_measure_fleet_installs_fleet_client(self):
+        text = (ROOT / ".github/workflows/cmux-next-scale-fixture.yml").read_text()
+        measure_job = text[text.index("  measure-fleet:"):]
+        self.assertIn(".github/actions/fleet-client", measure_job)
+        self.assertIn("uses: ./.github/actions/fleet-client", measure_job)
+        self.assertLess(
+            measure_job.index("uses: ./.github/actions/fleet-client"),
+            measure_job.index("Scale fixture on a fleet GUI Mac"),
+        )
+
 
 class Config(unittest.TestCase):
     def test_big_config_is_160_kb(self):
