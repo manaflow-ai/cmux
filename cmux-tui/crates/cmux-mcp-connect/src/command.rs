@@ -17,6 +17,7 @@ pub struct CommandTarget {
 
 const LAUNCHERS: [&str; 6] = ["npx", "uvx", "bunx", "pnpx", "pipx", "dlx"];
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "fish", "dash", "ksh"];
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 /// Splits a command line the way a person writes it (spaces, simple
 /// quotes), with no shell expansion.
@@ -80,13 +81,22 @@ pub fn check_command(argv: &[String]) -> Result<CommandTarget, Refusal> {
 /// The lowercase hex SHA-256 of a binary's bytes: the pin the card shows and
 /// each start compares (a different binary re-asks).
 pub fn pin_binary(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    hex_sha256_string(&digest)
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+pub(crate) fn hex_sha256(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for (&b, pair) in digest.iter().zip(out.chunks_exact_mut(2)) {
+        if let [hi, lo] = pair {
+            *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+            *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        }
+    }
+    out
+}
+
+pub(crate) fn hex_sha256_string(digest: &[u8; 32]) -> String {
+    let buf = hex_sha256(digest);
+    std::str::from_utf8(&buf).unwrap_or_default().to_owned()
 }
