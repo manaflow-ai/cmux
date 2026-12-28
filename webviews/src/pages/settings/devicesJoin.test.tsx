@@ -259,3 +259,19 @@ test("a deep link to a join switch (the consent sheet's Settings…) reveals tha
   expect(active.closest("[data-devices-join-consent]")?.getAttribute("data-devices-join-consent")).toBe("control");
   page.unmount();
 });
+
+test("each other joined Mac shows its name and which one it is", async () => {
+  const macs = [
+    { id: "machine_two222", name: "laptop", detail: "…two222 · On this Mac" },
+    { id: "machine_off444", name: "studio", detail: "…off444 · studio.local" },
+  ];
+  const page = await renderPage({
+    path: "/settings/devices",
+    mock: { devicesJoin: { ...mockDevicesJoin, macs_title: "Your other Macs", macs } },
+  });
+  await settle();
+  const rows = [...page.container.querySelectorAll<HTMLElement>("[data-devices-joined-mac]")];
+  expect(rows.map((row) => row.querySelector(".row-title")!.textContent)).toEqual(["laptop", "studio"]);
+  expect(rows.map((row) => row.querySelector(".row-help")!.textContent)).toEqual(macs.map((mac) => mac.detail));
+  page.unmount();
+});

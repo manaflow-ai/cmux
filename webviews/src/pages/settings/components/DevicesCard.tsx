@@ -142,89 +142,115 @@ export function JoinGroup({
   );
   const titleId = useId();
   return (
-    <section className="group" data-devices-group="join">
-      <h3 className="group-title">{join.title}</h3>
-      <div className="rows">
-        {!only && (
-          <div className="row">
-            <div className="row-main">
-              <div className="row-label">
-                <div className="row-title" data-devices-join="">
-                  {join.joined}
-                </div>
-                {join.help && <div className="row-help">{join.help}</div>}
-              </div>
-            </div>
-          </div>
-        )}
-        {join.switches
-          .filter((item) => !only || only.has(joinConsentKey(item.surface)))
-          .map((item) => (
-            <div
-              className="row"
-              key={item.surface}
-              data-devices-join-consent={item.surface}
-              data-row-key={joinConsentKey(item.surface)}
-              tabIndex={-1}
-              ref={focus === joinConsentKey(item.surface) ? revealRow : undefined}
-            >
+    <>
+      <section className="group" data-devices-group="join">
+        <h3 className="group-title">{join.title}</h3>
+        <div className="rows">
+          {!only && (
+            <div className="row">
               <div className="row-main">
                 <div className="row-label">
-                  <div className="row-title" id={`${titleId}-${item.surface}`}>
-                    <Highlight text={item.title} />
+                  <div className="row-title" data-devices-join="">
+                    {join.joined}
                   </div>
-                  <div className="row-help">
-                    <Highlight text={item.help} />
+                  {join.help && <div className="row-help">{join.help}</div>}
+                </div>
+              </div>
+            </div>
+          )}
+          {join.switches
+            .filter((item) => !only || only.has(joinConsentKey(item.surface)))
+            .map((item) => (
+              <div
+                className="row"
+                key={item.surface}
+                data-devices-join-consent={item.surface}
+                data-row-key={joinConsentKey(item.surface)}
+                tabIndex={-1}
+                ref={focus === joinConsentKey(item.surface) ? revealRow : undefined}
+              >
+                <div className="row-main">
+                  <div className="row-label">
+                    <div className="row-title" id={`${titleId}-${item.surface}`}>
+                      <Highlight text={item.title} />
+                    </div>
+                    <div className="row-help">
+                      <Highlight text={item.help} />
+                    </div>
+                  </div>
+                  <div className="row-control">
+                    <Switch
+                      checked={item.on}
+                      disabled={join.busy || !join.known || setting !== null}
+                      labelId={`${titleId}-${item.surface}`}
+                      onToggle={(on) => {
+                        setSetting(item.surface);
+                        setRefusal(null);
+                        void store
+                          .setJoinConsent(item.surface, on)
+                          .then(setRefusal)
+                          .finally(() => setSetting(null));
+                      }}
+                    />
                   </div>
                 </div>
-                <div className="row-control">
-                  <Switch
-                    checked={item.on}
-                    disabled={join.busy || !join.known || setting !== null}
-                    labelId={`${titleId}-${item.surface}`}
-                    onToggle={(on) => {
-                      setSetting(item.surface);
-                      setRefusal(null);
-                      void store
-                        .setJoinConsent(item.surface, on)
-                        .then(setRefusal)
-                        .finally(() => setSetting(null));
-                    }}
-                  />
-                </div>
+              </div>
+            ))}
+          {errors.map((error) => (
+            <div className="row" key={error}>
+              <div className="row-help" role="alert">
+                {error}
               </div>
             </div>
           ))}
-        {errors.map((error) => (
-          <div className="row" key={error}>
-            <div className="row-help" role="alert">
-              {error}
+          {join.revoke_all && !only && (
+            <div className="row">
+              <div className="row-main">
+                <div className="row-label" />
+                <div className="row-control">
+                  <Button
+                    type="button"
+                    className="button"
+                    data-devices-join-action="revokeAll"
+                    disabled={join.busy || setting !== null}
+                    onClick={() => {
+                      setSetting("all");
+                      void (async () => {
+                        for (const item of join.switches) await store.setJoinConsent(item.surface, false);
+                      })().finally(() => setSetting(null));
+                    }}
+                  >
+                    {join.revoke_all}
+                  </Button>
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
-        {join.revoke_all && !only && (
-          <div className="row">
+          )}
+        </div>
+      </section>
+      {!only && <JoinedMacs join={join} />}
+    </>
+  );
+}
+
+/** The person's other joined Macs, each with the end of its id: what the machine picker shows, so two of one name
+ * can be told apart. */
+function JoinedMacs({ join }: { join: DevicesJoinState }) {
+  if (!join.macs?.length) return null;
+  return (
+    <section className="group" data-devices-group="joined-macs">
+      {join.macs_title && <h3 className="group-title">{join.macs_title}</h3>}
+      <div className="rows">
+        {join.macs.map((mac) => (
+          <div className="row" key={mac.id} data-devices-joined-mac={mac.id}>
             <div className="row-main">
-              <div className="row-label" />
-              <div className="row-control">
-                <Button
-                  type="button"
-                  className="button"
-                  data-devices-join-action="revokeAll"
-                  disabled={join.busy || setting !== null}
-                  onClick={() => {
-                    setSetting("all");
-                    void (async () => {
-                      for (const item of join.switches) await store.setJoinConsent(item.surface, false);
-                    })().finally(() => setSetting(null));
-                  }}
-                >
-                  {join.revoke_all}
-                </Button>
+              <div className="row-label">
+                <div className="row-title">{mac.name}</div>
+                <div className="row-help">{mac.detail}</div>
               </div>
             </div>
           </div>
-        )}
+        ))}
       </div>
     </section>
   );

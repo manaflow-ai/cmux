@@ -24,7 +24,7 @@ extension JoinedMachine {
     /// Asks the person here whether a program may open this Mac: true only on their own click. Opening it can put a
     /// question on that Mac's screen, so a program never starts it alone.
     @MainActor public func askToOpen() async -> Bool {
-        await CmuxDialogCenter.shared.askConsent(title: openTitle, lines: [AddMachineStrings.programAsks(name)], allow: openTitle,
+        await CmuxDialogCenter.shared.askConsent(title: openTitle, lines: [AddMachineStrings.programAsks(shownName)], allow: openTitle,
                                                  deny: AddMachineStrings.cancel, identifier: "cmux.dialog.openMac")
     }
 
@@ -33,7 +33,7 @@ extension JoinedMachine {
     public nonisolated static var loadPage: String { AddMachineStrings.loadPage }
 
     /// "Open <name>".
-    public nonisolated var openTitle: String { AddMachineStrings.open(name) }
+    public nonisolated var openTitle: String { AddMachineStrings.open(shownName) }
 
     /// Why groups and order of the Mac `name` do not change here.
     public nonisolated static func arrangedThere(_ name: String) -> String { AddMachineStrings.arrangedThere(name) }
