@@ -57,7 +57,7 @@ public nonisolated extension JSONCoders {
 
     /// Serializes a JSON-compatible Foundation object graph into UTF-8 `Data`.
     static func jsonData(foundation object: Any, sortedKeys: Bool = false, fragmentsAllowed: Bool = true) -> Data? {
-        jsonUTF8Bytes(foundation: object, sortedKeys: sortedKeys, fragmentsAllowed: fragmentsAllowed).map(Data.init)
+        jsonUTF8Bytes(foundation: object, sortedKeys: sortedKeys, fragmentsAllowed: fragmentsAllowed).map { Data($0) }
     }
 
     /// Serializes a JSON-compatible Foundation object graph into a UTF-8 JSON `String`.
