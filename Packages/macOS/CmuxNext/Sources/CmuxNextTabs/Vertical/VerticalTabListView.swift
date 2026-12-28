@@ -40,7 +40,6 @@ public final class VerticalTabListView: NSView {
     public static var expandedWidth: CGFloat { VerticalTabTunables.expandedWidth.value }
     /// Width at rest when collapsed.
     public static var collapsedWidth: CGFloat { VerticalTabTunables.collapsedWidth.value }
-    /// Called when the hovered tab changes (nil when the pointer leaves tabs, hides, or drags), matching `TabStripView.onHoverTab`.
     public var onHoverTab: ((TabID?) -> Void)?
     /// The list wants a frame wider than `reservedWidth` now (hover expansion), or no longer; the host
     /// lays it out again.
@@ -54,7 +53,7 @@ public final class VerticalTabListView: NSView {
     var metrics = VerticalTabListMetrics.current
     /// Rows above the visible top, 0...maxScrollOffset.
     var scrollOffset: CGFloat = 0
-    var hovered: VerticalTabListLayout.RowKind?
+    var hovered: VerticalTabListLayout.RowKind? { didSet { let n = hovered.flatMap(Self.tabID); if n != oldValue.flatMap(Self.tabID) { onHoverTab?(n) } } }
     var hoveredPoint: CGPoint?
     var hoveredClose: TabID?
     var hoveredAudio: TabID?
@@ -131,9 +130,7 @@ public final class VerticalTabListView: NSView {
             observation = nil
             tokenObservation = nil
             selectionEscape.remove()
-            groupEditor.hide()
-            clearHover()
-            endHoverExpansion()
+            groupEditor.hide(); clearHover(); endHoverExpansion()
             return
         }
         startObserving()
@@ -141,9 +138,7 @@ public final class VerticalTabListView: NSView {
     }
 
     public override func viewDidHide() {
-        super.viewDidHide()
-        clearHover()
-        groupEditor.hide()
+        super.viewDidHide(); clearHover(); groupEditor.hide()
     }
 
     private func startObserving() {
@@ -211,8 +206,7 @@ public final class VerticalTabListView: NSView {
         metrics = .current
         listLayout = VerticalTabListLayout(tabs: model.orderedTabs, groups: model.groups, showsNewTab: model.showsNewTabButton,
                                            iconsOnly: !showsTitles, width: bounds.width, metrics: metrics)
-        clampScroll()
-        refreshHover()
+        clampScroll(); refreshHover()
         updateAccessibilityRows()
         needsDisplay = true
     }
@@ -222,8 +216,7 @@ public final class VerticalTabListView: NSView {
     func clampScroll() {
         let clamped = min(max(0, scrollOffset), maxScrollOffset)
         if clamped != scrollOffset {
-            scrollOffset = clamped
-            refreshHover()
+            scrollOffset = clamped; refreshHover()
             needsDisplay = true
         }
     }
@@ -238,8 +231,7 @@ public final class VerticalTabListView: NSView {
             scrollOffset = frame.maxY + metrics.verticalPadding - bounds.height
         }
         clampScroll()
-        guard scrollOffset != before else { return }
-        refreshHover()
+        guard scrollOffset != before else { return }; refreshHover()
         accessibilityFramesDirty = true
         needsDisplay = true
     }
