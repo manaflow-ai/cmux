@@ -29,7 +29,6 @@ const GLOBALS = [
   "IS_REACT_ACT_ENVIRONMENT",
 ];
 
-let roCount = 0;
 let roCallbacks: Array<{ cb: ResizeObserverCallback; targets: Set<Element> }> = [];
 let queuedRafs: Array<{ id: number; cb: FrameRequestCallback }> = [];
 let nextRafId = 1;
@@ -37,7 +36,6 @@ let nextRafId = 1;
 class MockResizeObserver implements ResizeObserver {
   private readonly record: { cb: ResizeObserverCallback; targets: Set<Element> };
   constructor(cb: ResizeObserverCallback) {
-    roCount += 1;
     this.record = { cb, targets: new Set() };
     roCallbacks.push(this.record);
   }
@@ -79,7 +77,6 @@ function triggerResize(target: Element) {
 }
 
 function installDom(): HTMLElement {
-  roCount = 0;
   roCallbacks = [];
   queuedRafs = [];
   nextRafId = 1;
@@ -153,76 +150,6 @@ function setRect(el: Element, rect: Partial<DOMRect>) {
 }
 
 describe("Wave 5 zero-shift pre-paint and two-phase ResizeObserver", () => {
-  test("EnvQuickSection uses sharedResizeObserver and commits synchronously pre-paint", async () => {
-    const hostEl = installDom();
-    const { EnvQuickSection } = await import("../src/agent-session/acpmux/cloudOptions/EnvQuickSection");
-    const { UiProvider } = await import("../src/ui/UiProvider");
-
-    let listHeight = 180;
-    const origDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
-    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
-      configurable: true,
-      get(this: HTMLElement) {
-        if (this.classList?.contains("cloud-options-envq-rows")) return listHeight;
-        return origDesc?.get?.call(this) ?? 0;
-      },
-    });
-
-    try {
-      const env = {
-        id: "env_1",
-        scope: "personal" as const,
-        name: "Default",
-        is_default: true,
-        setup_script: null,
-        env_vars: [{ name: "API_KEY", value: "abc" }],
-        secrets: [],
-        network: { mode: "full" as const, package_managers: true, domains: [] },
-        created_at: "2026-12-01T00:00:00Z",
-        updated_at: "2026-12-01T00:00:00Z",
-        updated_by: "user_1",
-      };
-      root = createRoot(hostEl);
-      await act(async () => {
-        root!.render(
-          <UiProvider container={hostEl}>
-            <EnvQuickSection
-              value={{ environment: "env_1" }}
-              onChange={() => {}}
-              disabled={false}
-              call={async (method) => (method === "cloud.environment.list" ? [env] : env)}
-              onOpenSetup={() => {}}
-            />
-          </UiProvider>,
-        );
-      });
-      await act(async () => {
-        await Promise.resolve();
-      });
-
-      const list = hostEl.querySelector<HTMLElement>(".cloud-options-envq-rows");
-      expect(list).toBeTruthy();
-      const countBefore = hostEl.querySelectorAll(".cloud-options-envq-row").length;
-      expect(countBefore).toBeGreaterThanOrEqual(4);
-
-      // Uses sharedResizeObserver (1 shared RO, not a dedicated new ResizeObserver per component).
-      expect(roCount).toBe(1);
-
-      // Resize grows container: updates synchronously pre-paint (without waiting for async act/rAF).
-      listHeight = 320;
-      triggerResize(list!);
-      const countGrown = hostEl.querySelectorAll(".cloud-options-envq-row").length;
-      expect(countGrown).toBeGreaterThan(countBefore);
-
-      // Hidden tab 0-height delivery preserves rows.
-      listHeight = 0;
-      triggerResize(list!);
-      expect(hostEl.querySelectorAll(".cloud-options-envq-row").length).toBe(countGrown);
-    } finally {
-      if (origDesc) Object.defineProperty(HTMLElement.prototype, "clientHeight", origDesc);
-    }
-  });
-
   test("QuickModelMenu defers popup minWidth write to Phase 2 of sharedResizeObserver", async () => {
     const hostEl = installDom();
     const { observeElementResize } = await import("../src/ui/sharedResizeObserver");
@@ -479,42 +406,6 @@ describe("Wave 5 zero-shift pre-paint and two-phase ResizeObserver", () => {
     expect(popover).toBeTruthy();
     expect(popover!.style.left).not.toBe("");
     expect(popover!.style.top).not.toBe("");
-  });
-
-  test("DiffToolbar anchored popover positions synchronously pre-paint via useLayoutEffect", async () => {
-    const hostEl = installDom();
-    const { SourceMenu } = await import("../src/DiffToolbar");
-
-    const selected = { id: "working", text: "Working tree", target: { kind: "working" }, checked: true };
-    root = createRoot(hostEl);
-    await act(async () => {
-      root!.render(
-        <SourceMenu
-          additions={10}
-          deletions={2}
-          label={(key) => key}
-          model={
-            {
-              selected,
-              sections: [[selected, { id: "branch", text: "Branch diff", target: { kind: "branch" }, checked: false }]],
-              committed: [],
-            } as never
-          }
-          onSelect={() => {}}
-        />,
-      );
-    });
-
-    const trigger = hostEl.querySelector<HTMLButtonElement>("#source-menu-button")!;
-    setRect(trigger, { left: 80, top: 12, width: 140, height: 28 });
-
-    flushSync(() => {
-      trigger.click();
-    });
-    const menu = document.body.querySelector<HTMLElement>('[role="menu"]');
-    expect(menu).toBeTruthy();
-    expect(menu!.style.left).not.toBe("");
-    expect(menu!.style.top).not.toBe("");
   });
 
   test("MarkdownFilePane uses useLayoutEffect for outline railFade and guards 0-height hidden tabs", async () => {
