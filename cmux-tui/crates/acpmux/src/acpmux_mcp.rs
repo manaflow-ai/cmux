@@ -35,7 +35,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::client::Client;
-use crate::output::{PromptId, last_replies};
+use crate::output::PromptId;
+#[cfg(test)]
+use crate::output::last_replies;
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -49,7 +51,7 @@ pub use crate::acpmux_mcp_names::{SERVER_NAME, SESSION_ENV};
 const STATUS_WAIT: Duration = Duration::from_secs(5);
 
 /// Most replies `last` returns.
-const MAX_LAST: u64 = 20;
+pub(super) const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
 /// holds thousands of sessions (8,636 on one Mac, 29 MB as whole rows), and a reply that large
 /// closed the MCP connection of every harness that asked for it. 50: an agent reads this list
@@ -75,6 +77,8 @@ const LS_DETAIL_FIELDS: &[&str] = &["cwd", "updatedAt"];
 
 #[path = "acpmux_mcp_artifacts.rs"]
 pub(crate) mod artifacts;
+#[path = "acpmux_mcp_batch.rs"]
+mod batch;
 #[path = "acpmux_mcp_bg.rs"]
 pub(crate) mod bg;
 #[path = "acpmux_mcp_bg_list.rs"]
@@ -227,23 +231,25 @@ fn base_tools() -> Value {
         },
         {
             "name": "last",
-            "description": "Another session's last replies, newest last: what a lane said after your message.",
+            "description": "Session(s)' last replies, newest last. Pass name, or names (up to 20) to read in one call.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "The session's name, id, or host/name."},
-                    "count": {"type": "integer", "minimum": 1, "maximum": MAX_LAST, "description": "How many replies (default 1)."}
-                },
-                "required": ["name"]
+                    "name": {"type": "string", "description": "Session name, id, or host/name."},
+                    "names": {"type": "array", "items": {"type": "string"}, "maxItems": batch::MAX_BATCH_NAMES, "description": "Batch: up to 20 sessions."},
+                    "count": {"type": "integer", "minimum": 1, "maximum": MAX_LAST, "description": "Replies per session (default 1)."}
+                }
             }
         },
         {
             "name": "info",
-            "description": "One session's state: whether a turn runs, what is queued, pending permissions, its folder and agent.",
+            "description": "Session(s)' state: turn, queue, permissions, folder, agent. Pass name, or names (up to 20) for a batch.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"name": {"type": "string", "description": "The session's name, id, or host/name."}},
-                "required": ["name"]
+                "properties": {
+                    "name": {"type": "string", "description": "Session name, id, or host/name."},
+                    "names": {"type": "array", "items": {"type": "string"}, "maxItems": batch::MAX_BATCH_NAMES, "description": "Batch: up to 20 sessions."}
+                }
             }
         },
         {
@@ -494,15 +500,15 @@ fn served_with(
     )
 }
 
-fn ok(text: String, structured: Value) -> Value {
+pub(super) fn ok(text: String, structured: Value) -> Value {
     json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false})
 }
 
-fn refusal(e: anyhow::Error) -> Value {
+pub(super) fn refusal(e: anyhow::Error) -> Value {
     error_result(format!("{e:#}"))
 }
 
-fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -532,35 +538,8 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         machine_resize::NAME => machine_resize::call(daemon, &args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
         machine_preview::NAME => machine_preview::call(&args).await,
-        "last" => {
-            let Some(name) = arg(&args, "name") else {
-                return error_result("name is required".to_owned());
-            };
-            let count = args.get("count").and_then(Value::as_u64).unwrap_or(1).clamp(1, MAX_LAST);
-            let id = match crate::cli::run::resolve_id(daemon, name).await {
-                Ok(id) => id,
-                Err(e) => return refusal(e),
-            };
-            match last_replies(daemon, &id, count as usize).await {
-                Ok(replies) if replies.is_empty() => ok(
-                    format!("{name} has not replied yet."),
-                    json!({"sessionId": id, "replies": []}),
-                ),
-                Ok(replies) => {
-                    ok(replies.join("\n\n---\n\n"), json!({"sessionId": id, "replies": replies}))
-                }
-                Err(e) => refusal(e),
-            }
-        }
-        "info" => {
-            let Some(name) = arg(&args, "name") else {
-                return error_result("name is required".to_owned());
-            };
-            match crate::cli::run::session_info(daemon, name, false).await {
-                Ok(r) => ok(serde_json::to_string_pretty(&r).unwrap_or_default(), r),
-                Err(e) => refusal(e),
-            }
-        }
+        "last" => batch::call_last(daemon, &args).await,
+        "info" => batch::call_info(daemon, &args).await,
         other => {
             error_result(crate::mcp_hint::unknown_tool(other, crate::mcp_hint::names(&tools())))
         }

@@ -74,7 +74,9 @@ extension PaneContentView {
     }
 
     /// Ends the hold: the outgoing view goes and the incoming one shows, in one frame.
-    func endPaintHold() {
-        paintHold.end()
+    func endPaintHold() { paintHold.end() }
+    func resolvePaintHoldOnSwap(holds: Bool, kept: NSView?, view: NSView?) -> Bool {
+        if !holds, kept != nil, holdKeepsStrip { holdKeepsStrip = false; needsLayout = true }
+        return paintHold.resolveSwap(holds: holds, kept: kept, target: view) { [weak self] in guard let self, $0.superview === contentHost, $0 !== content else { return }; retire($0); ($0 as? PaneContentChrome)?.onPaneHeaderHeightChange = nil }
     }
 }
