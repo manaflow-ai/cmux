@@ -132,8 +132,13 @@ const PACKED_XZ_SUFFIX: &str = ".xz";
 /// (`scripts/cmux-next/pack-webviews-chunks.py`).
 const PACKED_ARCHIVE: &str = "chunks.pack";
 const PACKED_ARCHIVE_MAGIC: &[u8; 8] = b"CMUXPK01";
+const PACKED_ARCHIVE_MAGIC_V2: &[u8; 8] = b"CMUXPK02";
 const PACKED_ARCHIVE_HEADER_BYTES: u64 = 12;
 const PACKED_ARCHIVE_ENTRY_BYTES: u64 = 16;
+const PACKED_ARCHIVE_V2_HEADER_BYTES: u64 = 16;
+const PACKED_ARCHIVE_V2_ENTRY_BYTES: u64 = 20;
+const PACKED_ARCHIVE_V2_BLOCK_BYTES: u64 = 12;
+const PACKED_ARCHIVE_V2_STANDALONE_BLOCK: u32 = u32::MAX;
 const PACKED_ARCHIVE_MAX_NAME_BYTES: u64 = 1024;
 /// The largest a packed chunk may inflate to (the read limit of a plain file).
 const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
@@ -357,25 +362,25 @@ async fn read_packed_archive(root: &Path, relative: &str, kind: &'static str) ->
         return missing();
     }
     let target_name = entry_name.as_bytes().to_vec();
-    let Ok(Some((stored, is_xz))) =
-        tokio::task::spawn_blocking(move || lookup_archive_entry(&archive, &target_name)).await
+    let Ok(Some(body)) =
+        tokio::task::spawn_blocking(move || read_archive_entry(&archive, &target_name)).await
     else {
         return missing();
     };
-    if is_xz {
-        #[cfg(target_os = "macos")]
-        {
-            return decompress_xz_response(&stored, kind);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            return missing();
-        }
-    }
-    inflate_response(&stored, kind)
+    ("200 OK", body, kind)
 }
 
-fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<(Vec<u8>, bool)> {
+fn inflate_bytes(stored: &[u8]) -> Option<Vec<u8>> {
+    let mut body = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(flate2::read::DeflateDecoder::new(stored), MAX_ASSET_BYTES + 1),
+        &mut body,
+    )
+    .ok()?;
+    (body.len() as u64 <= MAX_ASSET_BYTES).then_some(body)
+}
+
+fn read_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(archive_path).ok()?;
@@ -386,10 +391,14 @@ fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<(Vec<
     let mut header = [0u8; 12];
     file.read_exact(&mut header).ok()?;
     let [m0, m1, m2, m3, m4, m5, m6, m7, c0, c1, c2, c3] = header;
-    if &[m0, m1, m2, m3, m4, m5, m6, m7] != PACKED_ARCHIVE_MAGIC {
+    let magic = [m0, m1, m2, m3, m4, m5, m6, m7];
+    let count = u64::from(u32::from_le_bytes([c0, c1, c2, c3]));
+    if &magic == PACKED_ARCHIVE_MAGIC_V2 {
+        return read_archive_entry_v2(&mut file, file_len, count, target_name);
+    }
+    if &magic != PACKED_ARCHIVE_MAGIC {
         return None;
     }
-    let count = u64::from(u32::from_le_bytes([c0, c1, c2, c3]));
     let table_end =
         PACKED_ARCHIVE_HEADER_BYTES.checked_add(count.checked_mul(PACKED_ARCHIVE_ENTRY_BYTES)?)?;
     if count == 0 || table_end > file_len {
@@ -403,11 +412,121 @@ fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<(Vec<
         xz_name.extend_from_slice(PACKED_XZ_SUFFIX.as_bytes());
         if let Some(stored) = binary_search_archive(&mut file, file_len, count, table_end, &xz_name)
         {
-            return Some((stored, true));
+            let max_bytes = usize::try_from(MAX_ASSET_BYTES).ok()?;
+            return decompress_xz(&stored, max_bytes);
         }
     }
-    binary_search_archive(&mut file, file_len, count, table_end, target_name)
-        .map(|stored| (stored, false))
+    let stored = binary_search_archive(&mut file, file_len, count, table_end, target_name)?;
+    inflate_bytes(&stored)
+}
+
+fn read_archive_entry_v2(
+    file: &mut std::fs::File,
+    file_len: u64,
+    count: u64,
+    target_name: &[u8],
+) -> Option<Vec<u8>> {
+    use std::cmp::Ordering;
+    use std::io::{Read, Seek, SeekFrom};
+
+    if count == 0 || file_len < PACKED_ARCHIVE_V2_HEADER_BYTES {
+        return None;
+    }
+    let mut blk_bytes = [0u8; 4];
+    file.read_exact(&mut blk_bytes).ok()?;
+    let block_count = u64::from(u32::from_le_bytes(blk_bytes));
+    let block_table_off = PACKED_ARCHIVE_V2_HEADER_BYTES
+        .checked_add(count.checked_mul(PACKED_ARCHIVE_V2_ENTRY_BYTES)?)?;
+    let table_end =
+        block_table_off.checked_add(block_count.checked_mul(PACKED_ARCHIVE_V2_BLOCK_BYTES)?)?;
+    if table_end > file_len {
+        return None;
+    }
+
+    let mut lo = 0u64;
+    let mut hi = count;
+    let mut rec = [0u8; 20];
+    let mut name_buf = Vec::new();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let rec_off = PACKED_ARCHIVE_V2_HEADER_BYTES + mid * PACKED_ARCHIVE_V2_ENTRY_BYTES;
+        file.seek(SeekFrom::Start(rec_off)).ok()?;
+        file.read_exact(&mut rec).ok()?;
+        let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, b0, b1, b2, b3, o0, o1, o2, o3, l0, l1, l2, l3] =
+            rec;
+        let name_off = u64::from(u32::from_le_bytes([n0, n1, n2, n3]));
+        let name_len = u64::from(u32::from_le_bytes([nl0, nl1, nl2, nl3]));
+        if name_off < table_end
+            || name_len > PACKED_ARCHIVE_MAX_NAME_BYTES
+            || name_off.checked_add(name_len)? > file_len
+        {
+            return None;
+        }
+        name_buf.resize(usize::try_from(name_len).ok()?, 0);
+        file.seek(SeekFrom::Start(name_off)).ok()?;
+        file.read_exact(&mut name_buf).ok()?;
+        match name_buf.as_slice().cmp(target_name) {
+            Ordering::Equal => {
+                let block_idx = u32::from_le_bytes([b0, b1, b2, b3]);
+                let val_off = u64::from(u32::from_le_bytes([o0, o1, o2, o3]));
+                let val_len = u64::from(u32::from_le_bytes([l0, l1, l2, l3]));
+                if block_idx == PACKED_ARCHIVE_V2_STANDALONE_BLOCK {
+                    if val_off < table_end
+                        || val_len > MAX_ASSET_BYTES
+                        || val_off.checked_add(val_len)? > file_len
+                    {
+                        return None;
+                    }
+                    let mut stored = vec![0u8; usize::try_from(val_len).ok()?];
+                    file.seek(SeekFrom::Start(val_off)).ok()?;
+                    file.read_exact(&mut stored).ok()?;
+                    return inflate_bytes(&stored);
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let block_idx_u64 = u64::from(block_idx);
+                    if block_idx_u64 >= block_count {
+                        return None;
+                    }
+                    let blk_off = block_table_off + block_idx_u64 * PACKED_ARCHIVE_V2_BLOCK_BYTES;
+                    let mut blk = [0u8; 12];
+                    file.seek(SeekFrom::Start(blk_off)).ok()?;
+                    file.read_exact(&mut blk).ok()?;
+                    let [co0, co1, co2, co3, cl0, cl1, cl2, cl3, rl0, rl1, rl2, rl3] = blk;
+                    let comp_off = u64::from(u32::from_le_bytes([co0, co1, co2, co3]));
+                    let comp_len = u64::from(u32::from_le_bytes([cl0, cl1, cl2, cl3]));
+                    let raw_len = u64::from(u32::from_le_bytes([rl0, rl1, rl2, rl3]));
+                    if comp_off < table_end
+                        || comp_len > MAX_ASSET_BYTES
+                        || comp_off.checked_add(comp_len)? > file_len
+                        || raw_len > MAX_ASSET_BYTES
+                        || val_off.checked_add(val_len)? > raw_len
+                    {
+                        return None;
+                    }
+                    let mut comp = vec![0u8; usize::try_from(comp_len).ok()?];
+                    file.seek(SeekFrom::Start(comp_off)).ok()?;
+                    file.read_exact(&mut comp).ok()?;
+                    let raw_len_usize = usize::try_from(raw_len).ok()?;
+                    let block = decompress_xz(&comp, raw_len_usize)?;
+                    if block.len() != raw_len_usize {
+                        return None;
+                    }
+                    let start = usize::try_from(val_off).ok()?;
+                    let end = start.checked_add(usize::try_from(val_len).ok()?)?;
+                    return block.get(start..end).map(Vec::from);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = (val_off, val_len);
+                    return None;
+                }
+            }
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+        }
+    }
+    None
 }
 
 fn binary_search_archive(
