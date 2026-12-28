@@ -831,6 +831,28 @@ fn the_translator_starts_in_the_mode_the_process_runs_in() {
     assert_eq!(spawn_mode(&skips, "bypassPermissions"), "bypassPermissions");
 }
 
+/// Claude Code rejects the optional bypass capability at launch in restricted
+/// mode, even when the profile pins normal permission mode.
+#[test]
+fn restricted_profiles_never_gain_an_automatic_bypass_capability() {
+    for flag in ["--restricted", "--restricted=true"] {
+        let profile: crate::config::HarnessProfile = serde_json::from_value(json!({
+            "kind": "claude-stdio",
+            "argv": ["claude", flag, "--permission-mode", "default"],
+            "env": {"IS_SANDBOX": "1"}
+        }))
+        .unwrap();
+        assert!(!bypass_allowed(&profile));
+        for resume in [None, Some("existing")] {
+            let plan = spawn_plan(&profile, resume, false, None, None, "default", None);
+            assert!(plan.args.iter().any(|arg| arg == flag));
+            assert!(!plan.args.iter().any(|arg| arg == ALLOW_BYPASS_FLAG));
+            assert!(!plan.args.iter().any(|arg| arg == "--dangerously-skip-permissions"));
+            assert_eq!(spawn_mode(&profile, "default"), "default");
+        }
+    }
+}
+
 /// A chat nothing chose a mode for (a pooled spare, a fresh cold start) on a profile that passes
 /// `--dangerously-skip-permissions` starts in Bypass permissions: acpmux sets no start mode over
 /// that pin, and spawned with `--permission-mode auto` a `claude-sr2` chat ran in Auto while the
