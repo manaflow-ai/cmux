@@ -213,5 +213,44 @@ describe("CopyVersion lifecycle and version-switch guards", () => {
       jest.advanceTimersByTime(1500);
     });
     expect(copiedEvents).toEqual([false, true, false]);
+
+    // 4. Repeat-copy while "Copied" is active: even if the second copy stays pending past 1500ms or rejects,
+    // the first copy's timer still resets feedback rather than leaving "Copied" stuck visible.
+    copiedEvents.length = 0;
+    let rejectSecond!: (error: Error) => void;
+    let call = 0;
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => {
+          call += 1;
+          if (call === 1) return Promise.resolve();
+          return new Promise<void>((_resolve, reject) => {
+            rejectSecond = reject;
+          });
+        },
+      },
+    });
+    await act(async () => {
+      btn2.click();
+      await Promise.resolve();
+    });
+    expect(copiedEvents).toEqual([true]);
+
+    // Start second copy (still pending) and advance 1500ms: first timer must clear copied=false.
+    await act(async () => {
+      btn2.click();
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(copiedEvents).toEqual([true, false]);
+
+    // When the pending second copy rejects, feedback stays false cleanly.
+    await act(async () => {
+      rejectSecond(new Error("clipboard denied"));
+      await Promise.resolve();
+    });
+    expect(copiedEvents.at(-1)).toBe(false);
   });
 });

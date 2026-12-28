@@ -148,11 +148,16 @@ export function CopyVersion({
         const handle = setTimeout(() => {
           if (timer.current !== handle) return;
           timer.current = undefined;
-          if (mounted.current && copySeq.current === seq) onCopiedRef.current(false);
+          if (mounted.current) onCopiedRef.current(false);
         }, COPIED_MS);
         timer.current = handle;
       },
-      () => undefined,
+      () => {
+        if (!mounted.current || copySeq.current !== seq) return;
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        onCopiedRef.current(false);
+      },
     );
   };
   return (
