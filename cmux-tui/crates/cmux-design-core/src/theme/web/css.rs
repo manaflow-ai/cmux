@@ -4,13 +4,22 @@
 //! `css`, `css_alpha` and `swift_double` are the menu slice's port of the same Swift lines
 //! (`crate::menu::color`); they are re-exported here, not copied.
 
+use std::fmt::Write as _;
+
 pub use crate::menu::color::{ThemeRgb, css, css_alpha, swift_double};
 
 /// `WebTheme.hex(_:)` (WebTheme.swift 552-555): `#rrggbb`, opaque (the alpha is dropped), each
 /// channel rounded and clamped to 0...255.
 pub fn hex(color: ThemeRgb) -> String {
-    let channel = |value: f64| ((value * 255.0).round() as i64).clamp(0, 255);
-    format!("#{:02x}{:02x}{:02x}", channel(color.red), channel(color.green), channel(color.blue))
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let channel = |value: f64| ((value * 255.0).round() as i64).clamp(0, 255) as u8;
+    let r = channel(color.red);
+    let g = channel(color.green);
+    let b = channel(color.blue);
+    let hi = |v: u8| HEX.get(usize::from(v >> 4)).copied().unwrap_or(b'0');
+    let lo = |v: u8| HEX.get(usize::from(v & 0x0f)).copied().unwrap_or(b'0');
+    let bytes = [b'#', hi(r), lo(r), hi(g), lo(g), hi(b), lo(b)];
+    String::from_utf8(bytes.to_vec()).unwrap_or_default()
 }
 
 /// `WebTheme.cssRounded(_:)` (WebTheme.swift 618-622): `color` as pages read it from [`css`],
@@ -29,9 +38,14 @@ pub fn css_rounded(color: ThemeRgb) -> ThemeRgb {
 /// decimals, no trailing zeros (`%g` for a fraction).
 pub fn px(value: f64) -> String {
     let rounded = (value * 100.0).round() / 100.0;
-    let text =
-        if rounded == rounded.round() { format!("{}", rounded as i64) } else { format_g(rounded) };
-    text + "px"
+    if rounded == rounded.round() {
+        let mut out = String::with_capacity(16);
+        let _ = write!(out, "{}px", rounded as i64);
+        return out;
+    }
+    let mut out = format_g(rounded);
+    out.push_str("px");
+    out
 }
 
 /// C's `%g` (precision 6): six significant digits, trailing zeros dropped, exponent form below
@@ -87,7 +101,22 @@ pub fn app_font_stack(family: Option<&str>) -> String {
     if name.is_empty() || name.chars().any(|c| c == '"' || is_swift_newline(c) || c == '<') {
         return String::new();
     }
-    format!("\"{}\", {SYSTEM_UI_STACK}", name.replace('\\', "\\\\"))
+    let mut out = String::with_capacity(name.len() + SYSTEM_UI_STACK.len() + 6);
+    out.push('"');
+    if name.as_bytes().contains(&b'\\') {
+        for ch in name.chars() {
+            if ch == '\\' {
+                out.push_str("\\\\");
+            } else {
+                out.push(ch);
+            }
+        }
+    } else {
+        out.push_str(name);
+    }
+    out.push_str("\", ");
+    out.push_str(SYSTEM_UI_STACK);
+    out
 }
 
 /// `WebTheme.pageSmoothing(_:native:)` (WebTheme.swift 278-281): `data-cmux-font-smoothing` for

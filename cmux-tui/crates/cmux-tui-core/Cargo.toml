@@ -80,6 +80,7 @@ cmux-history.workspace = true
 cmux-tasks.workspace = true
 cmux-tasks-core.workspace = true
 cmux-tui-apps.workspace = true
+cmux-tui-git.workspace = true
 cmux-tui-cloud-conversations.workspace = true
 cmux-tui-platform.workspace = true
 cmux-tui-image-paste.workspace = true
@@ -142,6 +143,7 @@ cmux-egress = { workspace = true, features = ["capture"] }
 # The headless Mac output to iPhone paint row (server/output_to_paint_tests.rs).
 cmux-output-paint.workspace = true
 cmux-tui-apps = { workspace = true, features = ["test-support"] }
+cmux-tui-git = { workspace = true, features = ["test-support"] }
 cmux-tui-cloud-conversations = { workspace = true, features = ["test-support"] }
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
 cmux-tui-remote-access = { workspace = true, features = ["test-support"] }

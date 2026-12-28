@@ -2,7 +2,7 @@
 // footer under an answer. Markup and metrics from reference prototype (messages.tsx,
 // TurnMessage.tsx); each component takes the pane's row and draws one transcript entry.
 import { FindReveal, isRevealRow } from "./chatFind";
-import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AcpmuxRow } from "../model";
 import { RETRY_HOLD_MS, useAnswerHold } from "../answerHold";
 import { ErrorDetails } from "./ErrorDetails";
@@ -535,8 +535,18 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   const [retryWentHeld, setRetryWent] = useAnswerHold<true>(RETRY_HOLD_MS);
   const retryWent = retryWentHeld === true;
   const [retryLabel, setRetryLabel] = useState<ErrorRecovery["label"]>("retry");
+  const mountedRef = useRef(true);
+  const retryingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const retryProgress = retryAt !== undefined && retryAt === row.version && (retrying || retryWent);
   const runRetry = (run: () => Promise<RetryNote | undefined>, label: ErrorRecovery["label"]) => {
+    if (retryingRef.current) return;
+    retryingRef.current = true;
     setRetryAt(row.version);
     setRetryWent(undefined);
     setRetryLabel(label);
@@ -545,13 +555,19 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     void run()
       .then(
         (note) => {
+          if (!mountedRef.current) return;
           setRetryNote(note);
           setRetryWent(note === undefined ? true : undefined);
         },
         // retry-prompt-ok: the resend the person clicked did not go; another resend is a paid model request.
-        () => setRetryNote("retry.failed"),
+        () => {
+          if (mountedRef.current) setRetryNote("retry.failed");
+        },
       )
-      .finally(() => setRetrying(false));
+      .finally(() => {
+        retryingRef.current = false;
+        if (mountedRef.current) setRetrying(false);
+      });
   };
   // acpmux's retry needs no prompt: an attempt it sent (a hidden prompt row) that failed again
   // still offers Retry. Without it, Retry sends the turn's prompt again, so it needs one.
@@ -821,6 +837,14 @@ function TurnFailure({
   const sends = useContext(FailedSendsContext);
   // One click sends one /compact: the button stays disabled until that send settles.
   const [compacting, setCompacting] = useState(false);
+  const compactMountedRef = useRef(true);
+  const compactingRef = useRef(false);
+  useEffect(() => {
+    compactMountedRef.current = true;
+    return () => {
+      compactMountedRef.current = false;
+    };
+  }, []);
   const kind = failureKind(message, route, code);
   const sentence = failureCopy(t, message, route, code);
   const arm = experimentArm(turnErrorCard);
@@ -957,8 +981,15 @@ function TurnFailure({
             className="cv-turn-auth-action cv-turn-error__primary"
             disabled={compacting}
             onClick={() => {
+              if (compacting || compactingRef.current) return;
+              compactingRef.current = true;
               setCompacting(true);
-              void compact().finally(() => setCompacting(false));
+              void compact()
+                .catch(() => {})
+                .finally(() => {
+                  compactingRef.current = false;
+                  if (compactMountedRef.current) setCompacting(false);
+                });
             }}
           >
             {t("context.compact")}

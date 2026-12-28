@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::ledger::{self, Identity};
 use super::record::{self, Limits};
-use super::scan::{self, refused};
+use super::refused;
+use super::scan;
 use super::store::{Store, io_failed};
 use super::{Target, not_found, target};
 use crate::Mux;
@@ -109,7 +110,8 @@ fn parse_cursor(cursor: &str) -> Result<(u64, String), ResourceError> {
 /// `max_files`.
 fn candidates(target: &Target, limits: Limits) -> Result<(Value, u32), ResourceError> {
     const OPERATION: &str = "git.checkpoint.list";
-    let untracked = scan::untracked(&target.repository, OPERATION)?;
+    let untracked =
+        scan::untracked(&target.repository, OPERATION).map_err(super::super::git_err)?;
     let total = untracked.len();
     if total > limits.max_files as usize {
         let message =
@@ -117,7 +119,7 @@ fn candidates(target: &Target, limits: Limits) -> Result<(Value, u32), ResourceE
         let extra = json!({"candidate_total":total});
         return Err(refused(OPERATION, "budget_exceeded", message, extra));
     }
-    let ignored = scan::ignored(&target.repository, OPERATION)?;
+    let ignored = scan::ignored(&target.repository, OPERATION).map_err(super::super::git_err)?;
     let ignored_total = record::saturate(ignored.len() as u64);
     let mut candidates = untracked
         .iter()
