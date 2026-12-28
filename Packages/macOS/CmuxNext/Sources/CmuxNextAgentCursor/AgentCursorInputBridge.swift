@@ -115,16 +115,7 @@ public final class AgentCursorInputBridge {
         guard data.range(of: typingKeyBytes) != nil || data.range(of: unicodeEscapeBytes) != nil else {
             return (data, nil)
         }
-        guard var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = object.removeValue(forKey: "typing") else {
-            return (data, nil)
-        }
-        guard let typing = AgentTyping.parse(raw) else { throw AutomationInputEventError.invalidField("typing") }
-        let kind = object["kind"] as? String
-        guard kind == AutomationInputEvent.Kind.type.rawValue || kind == AutomationInputEvent.Kind.key.rawValue else {
-            throw AutomationInputEventError.invalidField("typing")
-        }
-        return (try JSONSerialization.data(withJSONObject: object), typing)
+        return try AgentCursorTypingJSON.split(data)
     }
 
     /// A lease frame (`observeLeases`): a session that holds no lease any

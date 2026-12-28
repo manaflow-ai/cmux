@@ -72,9 +72,9 @@ extension AgentPaneTransport {
     func finishQuestionKeyReplies(frames: [String]) {
         guard !capturedQuestionKeyReplies.isEmpty else { return }
         for text in frames where mayMatchPendingQuestionKey(text, keys: capturedQuestionKeyReplies.keys) {
-            guard let frame = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+            guard case .object(let frame) = try? JSONValue.parse(Data(text.utf8)),
                   frame["method"] == nil, frame["result"] != nil || frame["error"] != nil,
-                  let requestID = frame["id"] as? String else { continue }
+                  let requestID = frame["id"]?.stringValue else { continue }
             if capturedQuestionKeyReplies.removeValue(forKey: requestID) != nil, capturedQuestionKeyReplies.isEmpty { return }
         }
     }
