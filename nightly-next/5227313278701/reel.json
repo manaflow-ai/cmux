@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "build": "5227313278701",
+  "notes": "notes/5227313278701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90537,
+      "title": "fix(webviews): guard IME, defaultPrevented, and modifier keys across 5 acpmux controls (Wave 43)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90537/hv-0b87848506d2-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90524,
+      "title": "perf(cmux-home-rules): O(N) cloud snapshot/missing_heads, zero-clone participant lookup, and single-pass inbox/format helpers",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90525,
+      "title": "perf(ci): eliminate stale-base inflation, warm-slot SDK drift, target-graph bloat, and cold retry in swift-isolation-typecheck",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90521,
+      "title": "fix(webviews): guard IME, defaultPrevented, and modifier keys across 5 panels (Wave 42)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90521/hv-329a2f310e2b-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90527,
+      "title": "perf(webviews): zero-shift two-phase ResizeObserver and 0-size hidden guards across 7 surfaces (Wave 7)",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90527/hv-97c11cba45d6-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90439,
+      "title": "perf(bundle): zstd-19 pack cmux-action-catalog per-locale strings (~-3.7 MiB/arch)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90504,
+      "title": "fix(webviews): guard ContextMenu, ImmersiveOnboarding, Menu, PaletteMenu, and EnvironmentPicker keyboard handlers",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90510,
+      "title": "feat(acpmux): add stdin - piping for CLI wait (visible --any) and multi-session batch CLI tail",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90516,
+      "title": "perf(cmux-computer-use): zero-alloc policy/key/session matching and single-buffer UI outline/diff rendering",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90512,
+      "title": "fix(webviews): guard IME, modifier, and focus rAF edge cases across 5 components (Wave 41)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90512/hv-951f7fdf93cb-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90518,
+      "title": "ci: deduplicate tab-switch bursts, bound waiter queue timeouts, and cancel on exit 75",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90434,
+      "title": "build(rust): extract cmux-tui-hosts (27.6k LOC) from cmux-tui-core to parallelize Rust builds (Wave 31C)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90461,
+      "title": "perf(macos): wake hovered sidebar browser tabs and resolve live zoomed tabs on screen hover",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90461/hv-e6dc70c6e118-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90511,
+      "title": "perf(cmux-app-manifest): zero-alloc CSP intersection, public-host validation, risk lookup, and lazy issue pointers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90503,
+      "title": "perf(cmux-cloud-environment): eliminate repeated URL parsing, hex format allocs, and Selection clones",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90500,
+      "title": "perf(webviews): compile ThreadMinimap and TickList under React Compiler",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90500/hv-570e05b59e4b-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90469,
+      "title": "perf(macos): zero out JSON encode hits & convert remaining bridge/emulation decodes (wave 31)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90469/hv-fa382a466145-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90507,
+      "title": "perf(webviews): compile ModelPicker under React Compiler",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90430,
+      "title": "perf(browser): zero-alloc UTF-8 scanners, reverse-label PSL trie, and fast JSON wire paths across CmuxNextBrowser (Wave 32A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90430/hv-47f6f4c2af61-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90486,
+      "title": "feat(acpmux): add CLI ls --sort/--reverse and stdin - session piping for last/info/search",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
