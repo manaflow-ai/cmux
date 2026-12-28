@@ -90,19 +90,28 @@ const ANCHOR_OFFSETS: [usize; TOTAL_PATTERNS] = [
     4,  // "code[x/]config.toml"
 ];
 
-const fn pattern_bytes(idx: usize) -> &'static [u8] {
-    if idx < INSTRUCTIONS.len() {
-        INSTRUCTIONS[idx].as_bytes()
+fn pattern_bytes(idx: usize) -> &'static [u8] {
+    if let Some(p) = INSTRUCTIONS.get(idx) {
+        p.as_bytes()
     } else {
-        SECRET_PATHS[idx - INSTRUCTIONS.len()].as_bytes()
+        SECRET_PATHS.get(idx.saturating_sub(INSTRUCTIONS.len())).copied().unwrap_or("").as_bytes()
     }
 }
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table construction over fixed-size ASCII pattern arrays"
+)]
 const fn build_anchor_table(delta: usize) -> [u32; 128] {
     let mut table = [0u32; 128];
     let mut idx = 0usize;
     while idx < TOTAL_PATTERNS {
-        let b = pattern_bytes(idx)[ANCHOR_OFFSETS[idx] + delta];
+        let pat = if idx < INSTRUCTIONS.len() {
+            INSTRUCTIONS[idx].as_bytes()
+        } else {
+            SECRET_PATHS[idx - INSTRUCTIONS.len()].as_bytes()
+        };
+        let b = pat[ANCHOR_OFFSETS[idx] + delta];
         let bit = 1u32 << idx;
         table[b as usize] |= bit;
         if b >= b'a' && b <= b'z' {
@@ -142,10 +151,10 @@ impl ScreenState {
         }
         let mut hit_in_text = 0u32;
         let first = bytes.first().copied().unwrap_or(0);
-        let mut m0 = if first < 128 { ANCHOR_B0[usize::from(first)] } else { 0 };
+        let mut m0 = ANCHOR_B0.get(usize::from(first)).copied().unwrap_or(0);
         for (idx_next, &b1) in bytes.iter().enumerate().skip(1) {
-            let mut cand = if b1 < 128 { m0 & ANCHOR_B1[usize::from(b1)] } else { 0 };
-            m0 = if b1 < 128 { ANCHOR_B0[usize::from(b1)] } else { 0 };
+            let mut cand = m0 & ANCHOR_B1.get(usize::from(b1)).copied().unwrap_or(0);
+            m0 = ANCHOR_B0.get(usize::from(b1)).copied().unwrap_or(0);
             if cand != 0 {
                 cand &= remaining & !hit_in_text;
                 let pos = idx_next - 1;
@@ -153,7 +162,9 @@ impl ScreenState {
                     let pat_idx = cand.trailing_zeros() as usize;
                     cand &= cand - 1;
                     let pat = pattern_bytes(pat_idx);
-                    let off = ANCHOR_OFFSETS[pat_idx];
+                    let Some(&off) = ANCHOR_OFFSETS.get(pat_idx) else {
+                        continue;
+                    };
                     if let Some(start) = pos.checked_sub(off)
                         && let Some(end) = start.checked_add(pat.len())
                         && let Some(slice) = bytes.get(start..end)

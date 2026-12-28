@@ -14,6 +14,10 @@ const PREFIXES: [[u8; 2]; 8] = [
     *b"pa", // 7: password
 ];
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table construction over fixed-size ASCII prefix arrays"
+)]
 const fn build_prefix_table(pos: usize) -> [u8; 128] {
     let mut table = [0u8; 128];
     let mut idx = 0usize;
@@ -101,11 +105,8 @@ pub fn redact(text: &str) -> String {
     let mut i = 0usize;
 
     while let (Some(&b0), Some(&b1)) = (bytes.get(i), bytes.get(i + 1)) {
-        let mask = if b0 < 128 && b1 < 128 {
-            B0_MASK[usize::from(b0)] & B1_MASK[usize::from(b1)]
-        } else {
-            0
-        };
+        let mask = B0_MASK.get(usize::from(b0)).copied().unwrap_or(0)
+            & B1_MASK.get(usize::from(b1)).copied().unwrap_or(0);
         if mask != 0
             && let Some(start) = check_candidate(bytes, i, mask)
         {

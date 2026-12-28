@@ -89,8 +89,8 @@ pub(crate) fn hex_sha256(digest: &[u8; 32]) -> [u8; 64] {
     let mut out = [0u8; 64];
     for (&b, pair) in digest.iter().zip(out.chunks_exact_mut(2)) {
         if let [hi, lo] = pair {
-            *hi = HEX_LOWER[usize::from(b >> 4)];
-            *lo = HEX_LOWER[usize::from(b & 0x0f)];
+            *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+            *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
         }
     }
     out
