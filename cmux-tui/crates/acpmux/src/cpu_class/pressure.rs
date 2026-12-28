@@ -25,6 +25,7 @@
 //! - [`Demotion`] keeps each harness's spells, for `acpmux session info` (`cpuClass`) and the
 //!   daemon log.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -352,7 +353,7 @@ mod imp {
                 std::thread::sleep(rest);
             }
             let after = host_ticks();
-            late.sort_by(f64::total_cmp);
+            late.sort_by_erased(f64::total_cmp);
             let p90 = late.get((late.len() * 9).div_ceil(10).saturating_sub(1)).copied();
             if let (Some(b), Some(a), Some(late_ms)) = (before, after, p90)
                 && let Some(busy) = busy_between(b, a)

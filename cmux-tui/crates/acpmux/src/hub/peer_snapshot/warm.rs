@@ -30,6 +30,7 @@
 //! store is behind stops and comes again after [`WARM_EVERY`].
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Weak;
 use tokio::sync::Notify;
 
@@ -209,7 +210,7 @@ pub(super) fn plan(
             (at.saturating_add(WARM_WITHIN_MS) >= now_ms).then_some((row, at))
         })
         .collect();
-    open.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+    open.sort_by_key_erased(|(_, at)| std::cmp::Reverse(*at));
     if !keeps {
         open.truncate(WARM_PER_PEER);
     }

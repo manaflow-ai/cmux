@@ -13,6 +13,7 @@
 //! Leo, 2026-11-05: "I feel like ACP mugs can maybe reveal that, like CMUX next can maybe do
 //! that, like for other agents, other harnesses as well."
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -323,7 +324,7 @@ pub fn row(q: &Query, c: &Candidate, now: u64) -> Option<Value> {
         .filter(|f| f.at >= q.since && q.files.iter().any(|w| w.key() == f.key()))
         .collect();
     let edit = |f: &TouchedFile| f.edited_since(q.since);
-    common.sort_by(|a, b| edit(b).cmp(&edit(a)).then(b.at.cmp(&a.at)));
+    common.sort_by_erased(|a, b| edit(b).cmp(&edit(a)).then(b.at.cmp(&a.at)));
     let same_worktree = q.worktree.is_some() && q.worktree == c.worktree;
     let same_branch = !same_worktree
         && q.repo.is_some()
@@ -402,7 +403,7 @@ pub fn rank(rows: &mut [Value]) {
             n(r, "lastActiveAt"),
         )
     };
-    rows.sort_by_key(|r| std::cmp::Reverse(key(r)));
+    rows.sort_by_key_erased(|r| std::cmp::Reverse(key(r)));
 }
 
 /// The one-line text of an answer row: `lane-x (codex on my-vm, lane/x, #123): edited

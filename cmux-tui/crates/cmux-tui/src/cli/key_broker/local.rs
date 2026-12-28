@@ -32,6 +32,7 @@
 //! agent that sets out to read the value: a command it runs with `use` gets the value, and the OS
 //! store answers any process of this user.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -463,7 +464,7 @@ pub(in crate::cli) fn record(
         ),
     }
     if uses.len() > MAX_USES {
-        uses.sort_by(|a, b| {
+        uses.sort_by_erased(|a, b| {
             field(b, "last_used_at").as_str().cmp(&field(a, "last_used_at").as_str())
         });
         uses.truncate(MAX_USES);

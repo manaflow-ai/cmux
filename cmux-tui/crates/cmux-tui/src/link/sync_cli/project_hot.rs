@@ -12,6 +12,7 @@
 //! evicts it like any read. A machine older than the op answers it unknown and is let be. On by
 //! default; `CMUX_PROJECT_HOT=0` turns it off.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -54,7 +55,7 @@ pub(super) fn pick(manifest: &Manifest, dirty: &[String]) -> Vec<String> {
         }
     }
     let mut changed: Vec<u32> = dirty.iter().filter_map(|path| manifest.resolve(path)).collect();
-    changed.sort_by_key(|&index| std::cmp::Reverse(mtime(manifest, index)));
+    changed.sort_by_key_erased(|&index| std::cmp::Reverse(mtime(manifest, index)));
     for index in changed {
         picker.add(index);
     }
@@ -70,7 +71,7 @@ pub(super) fn pick(manifest: &Manifest, dirty: &[String]) -> Vec<String> {
             });
             files.truncate(keep);
         }
-        files.sort_by_key(|&index| (std::cmp::Reverse(mtime(manifest, index)), index));
+        files.sort_by_key_erased(|&index| (std::cmp::Reverse(mtime(manifest, index)), index));
         for index in files {
             if picker.full() {
                 break;
@@ -103,7 +104,7 @@ pub(super) fn pick_catalog(
             (mtime, index)
         })
         .collect();
-    changed.sort_by_key(|&(mtime, _)| std::cmp::Reverse(mtime));
+    changed.sort_by_key_erased(|&(mtime, _)| std::cmp::Reverse(mtime));
     for (_, index) in changed {
         picker.add(index);
     }

@@ -10,6 +10,7 @@
 //! this Mac to do. The first time, that Mac asks its person (and their phone)
 //! to allow this one; the command says so while it waits.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -225,7 +226,9 @@ fn traffic_table(answer: &Value) -> String {
             rows.iter().filter(|r| number(r, "in_bytes") + number(r, "out_bytes") > 0).collect()
         })
         .unwrap_or_default();
-    rows.sort_by_key(|r| std::cmp::Reverse(number(r, "in_per_s_60s") + number(r, "out_per_s_60s")));
+    rows.sort_by_key_erased(|r| {
+        std::cmp::Reverse(number(r, "in_per_s_60s") + number(r, "out_per_s_60s"))
+    });
     let mut text = format!(
         "{:<16} {:>10} {:>10} {:>10} {:>10} {:>10} {:>10}\n",
         "service", "in/s 10s", "out/s 10s", "in/s 60s", "out/s 60s", "in total", "out total"

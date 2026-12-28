@@ -14,6 +14,7 @@
 //! at most [`FOLDERS`] groups and [`FILES`] largest files, and sums the rest, so it stays a few
 //! kilobytes however much stayed.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::fmt::Write as _;
@@ -95,7 +96,7 @@ impl LeftOnMac {
         );
         let _ = writeln!(out, "## Folders and files left on the Mac, largest first\n");
         let mut groups: Vec<(&String, &(u64, u64, bool))> = self.groups.iter().collect();
-        groups.sort_by(|a, b| b.1.1.cmp(&a.1.1).then_with(|| a.0.cmp(b.0)));
+        groups.sort_by_erased(|a, b| b.1.1.cmp(&a.1.1).then_with(|| a.0.cmp(b.0)));
         for (key, (files, bytes, history)) in groups.iter().take(FOLDERS) {
             let what = if *history { ", repository history" } else { "" };
             let _ = writeln!(out, "- `{key}`: {}, {}{what}", plural(*files, "file"), human(*bytes));
@@ -113,7 +114,7 @@ impl LeftOnMac {
         }
         let mut largest: Vec<&(u64, String)> =
             self.largest.iter().map(|Reverse(file)| file).collect();
-        largest.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        largest.sort_by_erased(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         if !largest.is_empty() {
             let _ = writeln!(out, "\n## Largest files left on the Mac\n");
             for (bytes, relative) in largest {

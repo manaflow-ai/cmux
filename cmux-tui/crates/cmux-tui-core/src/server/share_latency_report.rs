@@ -5,6 +5,7 @@
 //! use the same upper-median, nearest-rank p95, rounding, and strict bound.
 
 /// Leo's one-second share bound, in milliseconds.
+use cmux_tui_util::sort::SliceSortErased as _;
 pub const BOUND_MS: f64 = 1_000.0;
 
 /// The one-decimal display rounding used by the #52169 Duration report.
@@ -37,7 +38,7 @@ pub fn summarize(samples: &[f64]) -> Result<Summary, String> {
         return Err(String::from("samples must be finite and non-negative"));
     }
     let mut sorted = samples.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by_erased(f64::total_cmp);
     let p50_raw = sorted[sorted.len() / 2];
     let rank = (sorted.len() * 95).div_ceil(100);
     let p95_raw = sorted[rank - 1];
