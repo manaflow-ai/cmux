@@ -32,9 +32,21 @@ spec.loader.exec_module(gate_plan)
 CMUXNEXT = ROOT / "Packages" / "macOS" / "CmuxNext"
 
 
+import functools as _functools
+
+
+@_functools.lru_cache(maxsize=1)
+def _cached_graph():
+    return gate_plan.route_mod.load_graph(ROOT)
+
+
+@_functools.lru_cache(maxsize=None)
+def _every_suite_tuple(target: str) -> tuple[str, ...]:
+    return tuple(gate_plan.suite_filters(_cached_graph(), target, [], every=True)[0])
+
+
 def every_suite(target: str) -> list[str]:
-    graph = gate_plan.route_mod.load_graph(ROOT)
-    return gate_plan.suite_filters(graph, target, [], every=True)[0]
+    return list(_every_suite_tuple(target))
 
 
 class PlannerEmitsOnlyCompiledSuites(unittest.TestCase):
@@ -380,6 +392,8 @@ def _run_parallel_main(priority_classes=(), serial_methods=()):
     total_xfail = 0
     total_xpass = 0
 
+    # Pre-warm the CmuxNext module graph once in the parent so fork workers share it via COW.
+    _cached_graph()
     ctx = multiprocessing.get_context("fork")
     pool = ctx.Pool(processes=workers)
     try:
