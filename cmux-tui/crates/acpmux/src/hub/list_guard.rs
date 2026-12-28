@@ -375,6 +375,7 @@ pub(crate) type Built = (String, Vec<Range<usize>>, Vec<Value>);
 /// builds rows until they pass `budget`, not the list: one daemon's whole list was 17 MB with
 /// tools on 2026-10-30, past the message limit, and was refused whole; on 2026-11-12 one of
 /// 11,000 chats took 6.77 s at p95 when it was built whole first.
+#[cfg(test)]
 pub(crate) fn bounded<R: PageRow, T: AsRef<str>>(
     sorted: &[R],
     text: impl Fn(&R) -> T,
