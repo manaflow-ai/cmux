@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52409431036",
+  "recorded_at": "2026-12-28T23:58:00Z",
+  "reason": "cmux-tui 0f9e3bf98d68 changes the image's cmux-tui (pinned bd80bf4ac921)",
+  "dry_run": false,
+  "cmux_tui": "0f9e3bf98d681e34eabd91371ce2996fcc44219a",
+  "fixes": [
+    {
+      "sha": "0f9e3bf98d681e34eabd91371ce2996fcc44219a",
+      "mergedAt": "2026-12-28T15:18:29-08:00",
+      "subject": "perf(cmux-cloud-client): streaming ApiError::from_answer, SWAR zero-copy TranscriptTail::take, borrowed mutation envelope check, zero-alloc Backend::parse (Wave 74) (#90733)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T23:58:00Z",
+    "snapshot_id": "sh-fbb15ea754a84bcda2dbc7dc2df70620",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52409431036): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a14f436b738bb57a9dfe9f252a73a19bca5da06e",
+    "image": "cloud-native-auto-0f9e3bf9-52409431036-1",
+    "revision": "ci-52409431036-1",
+    "at": "2026-12-28T23:58:00Z"
+  },
+  "rolled_back": false
+}
