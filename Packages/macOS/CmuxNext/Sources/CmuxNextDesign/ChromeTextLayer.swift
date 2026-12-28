@@ -73,6 +73,8 @@ nonisolated public final class ChromeTextLayer: CALayer {
     private let fill = CALayer()
     private let glyphs = GlyphLayer()
     private var cachedLine: CTLine?
+    private var cachedEllipsisLine: (font: NSFont, line: CTLine)?
+    var makeEllipsisLine: (NSFont) -> CTLine = ChromeTextLayer.defaultEllipsisLine
     private var cachedWordStarts: [TitleFadeGeometry.WordStart]?
     /// The stem weight of the ink ``glyphs`` shows.
     private var drawnWeight: Int?
@@ -221,6 +223,19 @@ nonisolated public final class ChromeTextLayer: CALayer {
         redraw()
     }
 
+    private static func defaultEllipsisLine(_ font: NSFont) -> CTLine {
+        CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: [
+            .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+    }
+
+    private func ellipsisLine() -> CTLine {
+        if let cached = cachedEllipsisLine, cached.font == font { return cached.line }
+        let created = makeEllipsisLine(font)
+        cachedEllipsisLine = (font, created)
+        return created
+    }
+
     private func line() -> CTLine {
         if let cachedLine { return cachedLine }
         // Color is applied at draw time from the context, so a color change
@@ -251,10 +266,7 @@ nonisolated public final class ChromeTextLayer: CALayer {
         glyphDraws &+= 1
         var line = line()
         if let truncation, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) > size.width {
-            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: [
-                .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
-            ]))
-            line = CTLineCreateTruncatedLine(line, Double(size.width), truncation, ellipsis) ?? line
+            line = CTLineCreateTruncatedLine(line, Double(size.width), truncation, ellipsisLine()) ?? line
         }
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let x: CGFloat = switch alignmentMode {
