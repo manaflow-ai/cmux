@@ -1,3 +1,4 @@
+import CmuxNextSettings
 import Foundation
 
 /// Text of the join consent (Resources/AddDevice.xcstrings).
@@ -105,7 +106,7 @@ public nonisolated struct JoinConsentStrings {
         }
     }
     static func confirmWaits(_ left: Duration) -> String {
-        s("devices.join.confirmWaits", "Touch ID or your password was just cancelled. Try again in a moment, or click Allow.")
+        String(format: s("devices.join.confirmWaits", "Touch ID or your password was just cancelled. Try again in %@, or click Allow."), OwnerQuestionPause.text(left))
     }
     static func acpmuxRefused(_ said: String) -> String {
         String(format: s("devices.join.acpmuxRefused", "cmux's background service did not take it: %@"), said)

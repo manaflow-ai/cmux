@@ -9,7 +9,7 @@ extension SettingsSchema {
 
     /// Why that question does not come now: the last one was just cancelled, and it waits for `left` (``OwnerQuestionPause``).
     public static func protectedChangeWaits(_ left: Duration) -> String {
-        SettingsText.text("protectedSetting.ownerWaits", "Touch ID or your password was just cancelled. Try again in a moment.")
+        String(format: SettingsText.text("protectedSetting.ownerWaits", "Touch ID or your password was just cancelled. Try again in %@."), OwnerQuestionPause.text(left))
     }
 
     /// The Touch ID or password question for a change to settings named `names`; macOS shows it after

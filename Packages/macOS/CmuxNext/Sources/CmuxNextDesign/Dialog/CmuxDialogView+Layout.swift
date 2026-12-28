@@ -168,7 +168,21 @@ extension CmuxDialogView {
 
 extension CmuxDialogView {
     /// The line that shows ``CmuxDialogSpec/error``.
-    var errorLabel: NSTextField? {
-        body.arrangedSubviews.first { $0.identifier?.rawValue == "cmux.dialog.error" } as? NSTextField
+    var errorLabel: ThemedLabel? {
+        body.arrangedSubviews.first { $0.identifier?.rawValue == "cmux.dialog.error" } as? ThemedLabel
+    }
+
+    /// Shows `error` in the line that shows one, when it takes the same height, so nothing on the card moves; false
+    /// changes nothing.
+    func changeError(_ error: String) -> Bool {
+        guard let label = errorLabel else { return false }
+        let shown = label.stringValue, height = label.intrinsicContentSize.height
+        label.stringValue = error
+        guard label.intrinsicContentSize.height == height else {
+            label.stringValue = shown
+            return false
+        }
+        dialog.spec.error = error
+        return true
     }
 }

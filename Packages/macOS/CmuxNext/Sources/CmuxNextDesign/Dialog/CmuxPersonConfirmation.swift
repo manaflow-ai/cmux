@@ -60,10 +60,12 @@ public final class CmuxPersonConfirmation {
         panel.personOnlyClick?.shown()
     }
 
-    /// Draws `error` on the card and says it to VoiceOver, once: a program's further presses draw nothing, so they
-    /// never hold off the person's own click, which waits a moment after each new card.
+    /// Draws `error` on the card and says it to VoiceOver, once: a program's further presses draw no new card, so they
+    /// never hold off the person's own click, which waits a moment after each one. The card's own line then changes in
+    /// place (the time left), unless that would move its buttons.
     private func say(_ error: String) {
-        guard var spec = panel.dialogView?.spec, spec.error != error else { return }
+        guard let card = panel.dialogView, card.spec.error != error, !card.changeError(error) else { return }
+        var spec = card.spec
         spec.error = error
         show(spec)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [

@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 
 /// How a Touch ID or password question ended.
 public nonisolated enum OwnerAnswer: Sendable {
@@ -12,15 +12,19 @@ public nonisolated enum OwnerAnswer: Sendable {
 
 /// The wait after a cancelled Touch ID or password question that any press may start (a consent card's other way, a
 /// `--confirm` card's, a security setting's). A program could put it up again without end until the person gives in:
-/// each cancelled one doubles the wait, and an answer ends it. The person's own click on the card does not wait.
+/// each cancelled one doubles the wait, and a yes or a quiet hour ends that. The person's own click on the card does not wait.
 public nonisolated struct OwnerQuestionPause {
     public static let first: Duration = .seconds(10)
     public static let longest: Duration = .seconds(300)
+    /// This long with no cancelled question, and the next wait is ``first`` again.
+    public static let quiet: Duration = .seconds(3600)
 
     /// The time now (tests move it by hand).
     private let now: @MainActor () -> ContinuousClock.Instant
     private var until: ContinuousClock.Instant?
     private var next = Self.first
+    /// When a question was last cancelled.
+    private var cancelled: ContinuousClock.Instant?
 
     public init(now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.now = now
@@ -34,13 +38,21 @@ public nonisolated struct OwnerQuestionPause {
         return left
     }
 
-    /// `left` in words.
-    public static func text(_ left: Duration) -> String { "" }
+    /// `left` in words, never less than it is: seconds in the last minute, whole minutes before.
+    public static func text(_ left: Duration) -> String {
+        let seconds = Int((left / .seconds(1)).rounded(.up))
+        return Duration.seconds(seconds < 60 ? seconds : (seconds + 59) / 60 * 60).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
+    }
 
-    /// The question ended with `answer`.
+    /// The question ended with `answer`. One that failed proves nothing and changes nothing here.
     @MainActor public mutating func ended(_ answer: OwnerAnswer) {
-        let cancelled = answer != .yes
-        until = cancelled ? now() + next : nil
-        next = cancelled ? min(next * 2, Self.longest) : Self.first
+        switch answer {
+        case .failed: return
+        case .yes: (until, next) = (nil, Self.first)
+        case .cancelled:
+            let now = self.now()
+            if let cancelled, cancelled.duration(to: now) >= Self.quiet { next = Self.first }
+            (cancelled, until, next) = (now, now + next, min(next * 2, Self.longest))
+        }
     }
 }
