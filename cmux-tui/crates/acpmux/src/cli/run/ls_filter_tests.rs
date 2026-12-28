@@ -224,7 +224,7 @@ async fn ls_count_and_query_outputs_cover_live_closed_status_json_and_relay_warn
     let at = |n: u64| now.saturating_sub(600_000).saturating_add(n.saturating_mul(1_000));
     let daemon = list_daemon::serve(Serves::List, |hub| {
         let mut count = 0usize;
-        for row in [
+        for meta in [
             list_daemon::meta(
                 "s-idle",
                 "alpha-idle",
@@ -246,11 +246,12 @@ async fn ls_count_and_query_outputs_cover_live_closed_status_json_and_relay_warn
                 at(30),
                 json!({"area": "ergonomics"}),
             ),
-        ] {
-            if let Ok(meta) = row {
-                hub.insert_test_session(meta);
-                count += 1;
-            }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            hub.insert_test_session(meta);
+            count += 1;
         }
         count
     })
