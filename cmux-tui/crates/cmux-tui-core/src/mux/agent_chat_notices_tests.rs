@@ -620,6 +620,127 @@ fn a_turn_that_ends_while_its_subagents_run_finishes_when_they_end() {
     assert_eq!(keys, ["done-turn-1"]);
 }
 
+#[test]
+fn a_child_chat_never_notifies_even_when_it_finishes_or_asks() {
+    // A child/subagent chat reports to its parent; none of acpmux's parent
+    // links make it a top-level chat that notifies the person.
+    let markers = [
+        ("parent", json!("parent")),
+        ("startedBy", json!("parent")),
+        ("spawnedBy", json!("parent")),
+        ("depth", json!(1)),
+        ("root", json!("parent")),
+        ("tags", json!({"mux.parent": "optchat-chief:home"})),
+        ("tags", json!({"spawnedBy": "parent"})),
+    ];
+    for (field, marker) in markers {
+        let summary = |indicator: &str, seq: u64, last_turn: Value| {
+            let mut value = json!({
+                "sessionId": "child",
+                "title": "Explore",
+                "indicator": indicator,
+                "status": if indicator == "working" { "running" } else { "idle" },
+                "unread": false,
+                "lastSeq": seq,
+                "lastMessage": {"text": "Found it."},
+                "lastTurn": last_turn,
+            });
+            value[field] = marker.clone();
+            Chat::of(&value).expect("a local chat")
+        };
+        let working = summary("working", 8, Value::Null);
+        let mut done = summary("done", 10, json!({"turnId": "t1", "status": "completed"}));
+        assert!(done.notices(Some(&working)).is_empty(), "{field}: a child finish must not notify");
+        assert_eq!(done.notified_turn.as_deref(), Some("t1"), "{field}: state still advances");
+        let mut waiting = summary("input", 12, Value::Null);
+        assert!(waiting.notices(Some(&working)).is_empty(), "{field}: a child ask must not notify");
+        assert!(waiting.asked(&ask("p1", None, 12)).is_none(), "{field}: first child ask");
+        assert!(waiting.asked(&ask("p2", None, 13)).is_none(), "{field}: second child ask");
+    }
+}
+
+#[test]
+fn a_child_finishing_while_its_parent_runs_then_the_parent_finishes_once() {
+    let parent_summary = |indicator: &str, seq: u64, last_turn: Value, unread: bool| {
+        json!({
+            "sessionId": "parent",
+            "title": "Chief",
+            "indicator": indicator,
+            "status": if indicator == "working" { "running" } else { "idle" },
+            "unread": unread,
+            "lastSeq": seq,
+            "lastMessage": {"text": "Done."},
+            "lastTurn": last_turn,
+        })
+    };
+    let child_summary = |indicator: &str, seq: u64, last_turn: Value| {
+        json!({
+            "sessionId": "child",
+            "title": "Explore",
+            "startedBy": "parent",
+            "indicator": indicator,
+            "status": if indicator == "working" { "running" } else { "idle" },
+            "unread": false,
+            "lastSeq": seq,
+            "lastMessage": {"text": "Found it."},
+            "lastTurn": last_turn,
+        })
+    };
+    let parent_working =
+        Chat::of(&parent_summary("working", 10, Value::Null, false)).expect("parent");
+    let child_working = Chat::of(&child_summary("working", 20, Value::Null)).expect("child");
+    let mut child_done = Chat::of(&child_summary(
+        "done",
+        22,
+        json!({"turnId": "child-turn", "status": "completed"}),
+    ))
+    .expect("child done");
+    assert!(
+        child_done.notices(Some(&child_working)).is_empty(),
+        "a child finishing while its parent runs posts no notification"
+    );
+    let mut parent_done = Chat::of(&parent_summary(
+        "done",
+        12,
+        json!({"turnId": "parent-turn", "status": "completed"}),
+        true,
+    ))
+    .expect("parent done");
+    let keys: Vec<_> =
+        parent_done.notices(Some(&parent_working)).into_iter().map(|notice| notice.key).collect();
+    assert_eq!(keys, ["done-parent-turn"], "the parent's finish posts once");
+    let mut replay = Chat::of(&parent_summary(
+        "done",
+        12,
+        json!({"turnId": "parent-turn", "status": "completed"}),
+        true,
+    ))
+    .expect("parent done replay");
+    replay.notified_turn = parent_done.notified_turn.clone();
+    assert!(
+        replay.notices(Some(&parent_done)).is_empty(),
+        "replaying the parent finish posts no second notification"
+    );
+}
+
+#[test]
+fn a_fork_is_a_root_chat_and_notifies() {
+    let mut fork = Chat::of(&json!({
+        "sessionId": "fork",
+        "title": "Fork",
+        "parentId": "source",
+        "indicator": "done",
+        "status": "idle",
+        "unread": true,
+        "lastSeq": 12,
+        "lastMessage": {"text": "Forked work."},
+        "lastTurn": {"turnId": "t1", "status": "completed"},
+    }))
+    .expect("a local fork");
+    let keys: Vec<_> = fork.notices(None).into_iter().map(|notice| notice.key).collect();
+    assert_eq!(keys, ["done-t1"]);
+}
+
 /// What the watch posts for `changes` of one chat, as `apply` runs them; each change is
 /// heard twice (a replay after a reconnect), so a notice posted twice shows in the result.
 fn posted(changes: &[Value]) -> Vec<Notice> {

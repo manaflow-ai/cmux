@@ -30,6 +30,13 @@
 //!
 //! Only this machine's chats notify: a session a peer reports (`peer`) is
 //! not followed, so a peer cannot post on, or read, a local chat's tab.
+//!
+//! A child or subagent chat (one an agent or coordinator started: `parent`,
+//! `startedBy`, `spawnedBy`, or the `mux.parent` tag) never posts a notice of
+//! its own, even when it finishes or needs input while its parent still runs.
+//! The root chat's own turn completion waits for the work below it (its
+//! `subagentsWorkingSince` covers sub-sessions) and posts once, so the person
+//! hears the parent chat is done instead of every child.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -402,7 +409,7 @@ impl Mux {
     }
 
     fn update_cache_ttl_timer(self: &Arc<Self>, chat: &Chat) {
-        let command = if chat.idle_since.is_some() {
+        let command = if chat.idle_since.is_some() && !chat.child {
             CacheTtlCommand::Observe(CacheTtlTarget::from_chat(chat, self.cache_ttl_timers()))
         } else {
             CacheTtlCommand::Remove(chat.session.clone())
@@ -1119,6 +1126,9 @@ fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut Hash
     next.notified_turn = before.and_then(|chat| chat.notified_turn.clone());
     next.notified_lost = before.is_some_and(|chat| chat.notified_lost);
     next.held_turn = before.and_then(|chat| chat.held_turn.clone());
+    // A parent link can leave a summary when its parent closes or is archived;
+    // a chat seen as a child stays a child for this watch.
+    next.child = next.child || before.is_some_and(|chat| chat.child);
     next.keep_asks(before);
     let waited = before.is_some_and(|chat| chat.indicator == "input");
     let read = before.is_some_and(|chat| chat.unread) && !next.unread;
@@ -1181,6 +1191,9 @@ struct Chat {
     /// summaries until the same dead turn is classified, so that classification cannot post a
     /// second notice.
     notified_lost: bool,
+    /// Whether this chat is a child/subagent chat, including a lineage child
+    /// whose direct parent id is omitted by an older acpmux.
+    child: bool,
     /// The list position this row came with ([`ListCursor`]): a push of a lower one is older
     /// than it. 0 when acpmux names none.
     list_seq: u64,
@@ -1208,6 +1221,20 @@ impl Chat {
         }
         let session = summary["sessionId"].as_str()?.to_owned();
         let text = |key: &str| summary[key].as_str().filter(|text| !text.trim().is_empty());
+        let tag = |key: &str| summary["tags"][key].as_str().filter(|text| !text.trim().is_empty());
+        // `parent`, `startedBy` and `spawnedBy` are acpmux's lineage and
+        // sub-session links; `mux.parent` is a coordinator's child tag (Chief
+        // subagents). `parentId` is a fork's source chat, not a parent: a fork
+        // is a root chat of the person's and notifies for itself.
+        let parent = ["parent", "startedBy", "spawnedBy"]
+            .into_iter()
+            .find_map(text)
+            .or_else(|| ["mux.parent", "spawnedBy"].into_iter().find_map(tag))
+            .filter(|parent| *parent != session)
+            .map(str::to_owned);
+        let child = parent.is_some()
+            || summary["depth"].as_u64().is_some_and(|depth| depth > 0)
+            || summary["root"].as_str().is_some_and(|root| !root.is_empty() && root != session);
         // The name it was given (`displayName`, its handle: "Mango") heads its notices, before
         // the task title, so the person reads who it is (Leo, 2026-11-22: "I DONT SEE MANGO").
         let name = text("displayName")
@@ -1255,6 +1282,7 @@ impl Chat {
             last_message: summary["lastMessage"]["text"].as_str().unwrap_or_default().to_owned(),
             last_seq: summary["lastSeq"].as_u64().unwrap_or(0),
             asks: HashSet::new(),
+            child,
             list_seq: 0,
         })
     }
@@ -1274,7 +1302,7 @@ impl Chat {
     /// an ask an acpmux restart re-issues (`permission_reissued`, which names no turn) was told
     /// before.
     fn asked(&mut self, ask: &Value) -> Option<Notice> {
-        if self.indicator != "input" || ask.get("turnId").is_none() {
+        if self.child || self.indicator != "input" || ask.get("turnId").is_none() {
             return None;
         }
         let key = ask["groupId"].as_str().or_else(|| ask["permissionId"].as_str())?;
@@ -1321,6 +1349,12 @@ impl Chat {
     /// that work to end (manaflow-ai/cmux#25563, #24386).
     fn notices(&mut self, before: Option<&Chat>) -> Vec<Notice> {
         let mut notices = Vec::new();
+        // A child/subagent chat reports to its parent chat, never to the
+        // person as a notice of its own. Its parent's finish waits for work
+        // below and is the one notice; a child's ask raises the parent's
+        // waiting state (`subsessionsWaiting`). State still advances below so
+        // a summary that later becomes a root chat starts from the truth.
+        let suppress = self.child;
         let name = &self.name;
         // The turn ended in this change (not one the watch saw ended before).
         let ended_now = |turn: &String| {
@@ -1426,7 +1460,7 @@ impl Chat {
                 failure: None,
             });
         }
-        notices
+        if suppress { Vec::new() } else { notices }
     }
 }
 
