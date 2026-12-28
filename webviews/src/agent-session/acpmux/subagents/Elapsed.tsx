@@ -6,7 +6,7 @@
 // line joins, ends or changes its words) and the second changes one text node, in place: no element is
 // added or removed, and the time's tabular figures (`acpmux-summary-meta`) keep its width from moving
 // what sits beside it.
-import { use, useState, type ReactNode } from "react";
+import { use, useLayoutEffect, useState, type ReactNode } from "react";
 import { Clock } from "../../../ui/Typography";
 import { formatDuration } from "../conversation/turns";
 import { ElapsedUnits } from "./elapsedUnits";
@@ -28,6 +28,18 @@ function DurationUnits({ text }: { text: string }): ReactNode {
 /// time stops where it was when it ended, never counting on.
 /// `clock`: the time is its own element, a `Clock` with this class, as wide as the widest text of its
 /// shape (ui/Typography.tsx), so a tick never moves what sits after it (the hat's summary time).
+class StoppedAtHolder {
+  value: number | undefined;
+
+  constructor(initial: number | undefined) {
+    this.value = initial;
+  }
+
+  commit(next: number | undefined): void {
+    this.value = next;
+  }
+}
+
 export function Elapsed({
   since,
   until,
@@ -41,9 +53,11 @@ export function Elapsed({
 }): ReactNode {
   const units = use(ElapsedUnits);
   const now = useNow(until === undefined && !ended);
-  const [stoppedAt, setStoppedAt] = useState<number | undefined>(ended ? now : undefined);
-  if (ended && stoppedAt === undefined) setStoppedAt(now);
-  else if (!ended && stoppedAt !== undefined) setStoppedAt(undefined);
+  const [stoppedHolder] = useState(() => new StoppedAtHolder(ended ? now : undefined));
+  const stoppedAt = ended ? (stoppedHolder.value ?? now) : undefined;
+  useLayoutEffect(() => {
+    stoppedHolder.commit(stoppedAt);
+  }, [stoppedHolder, stoppedAt]);
   const text = formatDuration(Math.max(0, (until ?? (ended ? (stoppedAt ?? now) : now)) - since));
   if (clock !== undefined) return <Clock className={clock} text={text} />;
   return units ? <DurationUnits text={text} /> : text;

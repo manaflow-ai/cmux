@@ -185,7 +185,7 @@ impl Translator {
     /// Waits, at most `max`, until no carried turn waits for its prompt.
     pub async fn wait_unheld(&self, max: std::time::Duration) {
         let mut owed = self.carry_owed.subscribe();
-        let _ = tokio::time::timeout(max, owed.wait_for(|(n, _)| *n == 0)).await;
+        let _ = cmux_deadline::timeout(max, owed.wait_for(|(n, _)| *n == 0)).await;
     }
 
     /// A result carried (`carried`) or not: the carry state after it, under its lock.

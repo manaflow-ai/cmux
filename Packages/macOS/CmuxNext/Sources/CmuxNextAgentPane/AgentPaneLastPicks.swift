@@ -6,6 +6,31 @@ import Foundation
 /// context carries them back (`lastPicks`).
 public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
     private static let addedRepoFullNameRegex = try? NSRegularExpression(pattern: #"^[^/\s]+/[^/\s]+$"#)
+
+    static func isValidRepoFullName(_ value: String, startOffset: Int = 0) -> Bool {
+        var value = value
+        let fast: Bool? = value.withUTF8 { bytes -> Bool? in
+            guard let base = bytes.baseAddress else { return false }
+            var end = bytes.count
+            if end > startOffset && base[end - 1] == 0x0A { end -= 1 } // ICU '$' matches before a single trailing '\n'
+            guard end - startOffset >= 3 else { return false }
+            var slash = -1
+            for i in startOffset..<end {
+                let b = base[i]
+                if b >= 0x80 { return nil }
+                if b == 0x2F {
+                    if slash >= 0 { return false }
+                    slash = i
+                } else if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
+                    return false
+                }
+            }
+            return slash > startOffset && slash + 1 < end
+        }
+        if let fast { return fast }
+        let slice = startOffset == 0 ? value : String(value.dropFirst(startOffset))
+        return addedRepoFullNameRegex?.firstMatch(in: slice, range: NSRange(slice.startIndex..., in: slice)) != nil
+    }
     public nonisolated struct Pick: Codable, Sendable, Equatable {
         public var harness: String
         public var model: String
@@ -81,7 +106,7 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         public init?(_ value: Any?) {
             guard let object = value as? [String: Any],
                   let fullName = object["fullName"] as? String, fullName.count <= 256,
-                  AgentPaneLastPicks.addedRepoFullNameRegex?.firstMatch(in: fullName, range: NSRange(fullName.startIndex..., in: fullName)) != nil,
+                  AgentPaneLastPicks.isValidRepoFullName(fullName),
                   let at = (object["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
             self.init(fullName: fullName, isPrivate: object["private"] as? Bool == true, at: at)
         }
@@ -245,7 +270,8 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     public static func isCloudPick(_ value: String) -> Bool {
         guard value.count <= 4096 else { return false }
         if value.hasPrefix("/") { return true }
-        return cloudRepoRegex?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+        guard value.hasPrefix("github:") else { return false }
+        return AgentPaneLastPicks.isValidRepoFullName(value, startOffset: 7)
     }
 
     public init(agent: String, model: String? = nil, folder: String? = nil) {

@@ -71,62 +71,6 @@ nonisolated enum AgentPaneRenderActionValidator {
     /// Local cmux control ports beyond Tag Opener (17320) that receive an explicit warning.
     static let localControlPorts: Set<Int> = [17321, 17322, 31415]
 
-    /// True if `text` contains NUL, carriage return, tab, ESC, backspace, DEL, C0/C1 controls
-    /// (except `\n` when `allowNewlines` is true), Unicode line/paragraph separators, BiDi
-    /// controls, invisible filler characters (Hangul fillers / Braille blank), or Unicode Format
-    /// (`\p{Cf}`) characters.
-    static func containsForbiddenCharacters(_ text: String, allowNewlines: Bool) -> Bool {
-        for scalar in text.unicodeScalars {
-            let v = scalar.value
-            if v == 0 || v == 0x0D || v == 0x1B || v == 0x08 || v == 0x7F { return true }
-            if v < 0x20 {
-                if allowNewlines && v == 0x0A { continue }
-                return true
-            }
-            if (0x80...0x9F).contains(v) { return true }
-            if v == 0x2028 || v == 0x2029 { return true }
-            if v == 0x061C || (0x200E...0x200F).contains(v) || (0x202A...0x202E).contains(v)
-                || (0x2066...0x2069).contains(v) {
-                return true
-            }
-            // Invisible visual-spoofing fillers (Hangul fillers, Braille Pattern Blank) and non-ASCII spaces (Zs)
-            if v == 0x115F || v == 0x1160 || v == 0x3164 || v == 0xFFA0 || v == 0x2800 { return true }
-            if scalar.properties.generalCategory == .spaceSeparator && v != 0x20 { return true }
-            if scalar.properties.generalCategory == .format { return true }
-        }
-        return false
-    }
-
-    static func validateCommand(_ raw: String) -> String? {
-        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              raw.utf8.count <= maximumCommandBytes,
-              !containsForbiddenCharacters(raw, allowNewlines: true) else {
-            return nil
-        }
-        let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
-        guard lines.count <= maximumCommandLines else { return nil }
-        var consecutiveBlank = 0
-        for line in lines {
-            // Reject wide runs of consecutive spaces that could push payload tails off-screen.
-            var spaceRun = 0
-            for ch in line {
-                if ch == " " {
-                    spaceRun += 1
-                    if spaceRun > maximumConsecutiveSpaces { return nil }
-                } else {
-                    spaceRun = 0
-                }
-            }
-            if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                consecutiveBlank += 1
-                if consecutiveBlank > maximumConsecutiveBlankLines { return nil }
-            } else {
-                consecutiveBlank = 0
-            }
-        }
-        return raw
-    }
-
     /// Resolves and constrains `cwd` to the chat's verified workspace roots (never arbitrary paths
     /// outside roots, never `/` or above `~`). Runs off the main actor.
     @concurrent static func validateCwd(
@@ -198,29 +142,6 @@ nonisolated enum AgentPaneRenderActionValidator {
         let labels = normalized.split(separator: ".", omittingEmptySubsequences: false)
         guard !labels.isEmpty, labels.allSatisfy(isNumericOrHexLabel) else { return false }
         return !isCanonicalIPv4(normalized)
-    }
-
-    /// True when `normalized` (lowercased, brackets & trailing dot stripped) resolves to loopback
-    /// or unspecified (`localhost`, `*.localhost`, `127.0.0.0/8`, `0.0.0.0`, `::1`, `::`,
-    /// `::ffff:127.0.0.0/104`, `::ffff:0.0.0.0`).
-    static func isLoopbackHost(_ normalized: String) -> Bool {
-        if normalized == "localhost" || normalized.hasSuffix(".localhost") { return true }
-        var addr4 = in_addr()
-        if inet_pton(AF_INET, normalized, &addr4) == 1 {
-            let ip = UInt32(bigEndian: addr4.s_addr)
-            return (ip >> 24) == 127 || ip == 0
-        }
-        var addr6 = in6_addr()
-        if inet_pton(AF_INET6, normalized, &addr6) == 1 {
-            let bytes = withUnsafeBytes(of: addr6) { Array($0) }
-            guard bytes.count == 16 else { return false }
-            let isAllZero = bytes.allSatisfy { $0 == 0 }
-            let isLoopback6 = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
-            let isMapped4 = bytes[0..<10].allSatisfy { $0 == 0 } && bytes[10] == 0xFF && bytes[11] == 0xFF
-            let isMappedLoopbackOrZero = isMapped4 && (bytes[12] == 127 || bytes[12..<16].allSatisfy { $0 == 0 })
-            return isAllZero || isLoopback6 || isMappedLoopbackOrZero
-        }
-        return false
     }
 
     /// Validates an `openUrl` target: only `http`/`https` (valid non-obfuscated host, no userinfo)

@@ -162,7 +162,7 @@ impl HubCarrier {
             routing: BTreeMap::new(),
         });
         let connected = match connect_bound {
-            Some(bound) => tokio::time::timeout(bound, connect).await.map_err(|_| {
+            Some(bound) => crate::timeout(bound, connect).await.map_err(|_| {
                 format!(
                     "the relay took no socket within {} ms; the next relay is tried",
                     bound.as_millis()
@@ -173,7 +173,7 @@ impl HubCarrier {
         let group = connected.map_err(|e| relay_refusal(e.to_string(), self.timings.peer_join))?;
         stages.relay = step.elapsed();
         let step = Instant::now();
-        let opened = tokio::time::timeout(
+        let opened = crate::timeout(
             self.timings.peer_join,
             group.open(LinkRequest { lane: Lane::Control, generation: 0 }),
         )

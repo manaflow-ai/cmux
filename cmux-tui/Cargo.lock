@@ -201,6 +201,7 @@ name = "acpmux-claude-stdio"
 version = "2.0.0"
 dependencies = [
  "acpmux-rpc",
+ "cmux-deadline",
  "cmux-file-lock",
  "cmux-git",
  "cmux-json",

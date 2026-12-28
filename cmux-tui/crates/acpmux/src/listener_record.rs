@@ -222,7 +222,7 @@ pub async fn connect_live(home: &Path, bound: Duration) -> Result<TcpStream, Not
     }
     let key = unhex(&record.key).ok_or(NotLive::NoRecord)?;
     let challenge = random().ok_or(NotLive::WrongListener)?;
-    tokio::time::timeout(bound, async {
+    crate::timeout(bound, async {
         let mut stream =
             TcpStream::connect(record.listen).await.map_err(|_| NotLive::Unreachable)?;
         let _ = stream.set_nodelay(true);

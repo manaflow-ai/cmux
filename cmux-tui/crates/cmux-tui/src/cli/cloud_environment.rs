@@ -1,6 +1,7 @@
 //! The per-bundle NEXT Cloud backend. Resolution and persistence belong to Rust;
 //! neither the app nor a shell keeps a second endpoint table.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::PathBuf;
 
 use cmux_cloud_environment::{Environment, Resolver, launch_backend};
@@ -202,7 +203,7 @@ fn run(command: Command, global: &GlobalArgs, cache_first: bool) -> Result<Value
         .build()
         .map_err(|error| format!("create client-config runtime: {error}"))?;
     if let Some((_, params)) = check_create {
-        let selection = runtime.block_on(resolver.check_create(selection, &params))?;
+        let selection = runtime.block_on_erased(resolver.check_create(selection, &params))?;
         return Ok(serde_json::json!({
             "check_create": true,
             "ok": true,
@@ -211,9 +212,9 @@ fn run(command: Command, global: &GlobalArgs, cache_first: bool) -> Result<Value
         }));
     }
     let selection = if cache_first && reads {
-        runtime.block_on(resolver.client_config_cache_first(selection))?
+        runtime.block_on_erased(resolver.client_config_cache_first(selection))?
     } else {
-        runtime.block_on(resolver.client_config(selection))?
+        runtime.block_on_erased(resolver.client_config(selection))?
     };
     let scheduled = if switching { apply(global, &selection)? } else { false };
     let changed = switching

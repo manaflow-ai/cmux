@@ -13,6 +13,7 @@ test-support = []
 
 [dependencies]
 acpmux-rpc = { path = "../acpmux-rpc" }
+cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-file-lock.workspace = true
 cmux-git.workspace = true
 cmux-json.workspace = true
