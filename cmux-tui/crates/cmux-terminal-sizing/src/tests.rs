@@ -255,5 +255,26 @@ fn priority_key_matching_and_noop_mutations_preserve_exact_semantics()
     assert_eq!(engine.state().generation, gen_after_attach);
     assert!(engine.clear_viewport("c1"));
     assert!(!engine.clear_viewport("c1"));
+
+    // Constructing with an initial `Fixed` policy leaves `state.reason == Held`
+    // until the first publish; calling `set_policy` with the same `Fixed`
+    // policy must still apply the fixed size, then treat a repeat as a no-op.
+    let fixed_policy = TerminalSizingPolicy::new(
+        TerminalSizingMode::Fixed,
+        Vec::new(),
+        Some(TerminalGridSize::new(120, 40)),
+    );
+    let mut fixed_engine =
+        TerminalSizingEngine::new(TerminalGridSize::new(80, 24), fixed_policy.clone());
+    assert_eq!(fixed_engine.state().reason, TerminalSizingReason::Held);
+    assert_eq!(fixed_engine.state().cols, 80);
+    assert_eq!(fixed_engine.state().rows, 24);
+    assert!(fixed_engine.set_policy(fixed_policy.clone()));
+    assert_eq!(fixed_engine.state().reason, TerminalSizingReason::Fixed);
+    assert_eq!(fixed_engine.state().cols, 120);
+    assert_eq!(fixed_engine.state().rows, 40);
+    assert_eq!(fixed_engine.state().generation, 1);
+    assert!(!fixed_engine.set_policy(fixed_policy));
+    assert_eq!(fixed_engine.state().generation, 1);
     Ok(())
 }

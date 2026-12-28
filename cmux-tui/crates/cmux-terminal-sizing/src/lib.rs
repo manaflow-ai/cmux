@@ -503,7 +503,14 @@ impl TerminalSizingEngine {
     }
 
     pub fn set_policy(&mut self, policy: TerminalSizingPolicy) -> bool {
-        if self.policy == policy {
+        // `new()` seeds `state.reason = Held` even for an initial `Fixed`
+        // policy, so a first `set_policy` with the same `Fixed` policy must
+        // still publish to apply the fixed grid and flip `reason` to `Fixed`.
+        if self.policy == policy
+            && !(policy.mode == TerminalSizingMode::Fixed
+                && policy.fixed.is_some()
+                && self.state.reason != TerminalSizingReason::Fixed)
+        {
             return false;
         }
         self.policy = policy;
