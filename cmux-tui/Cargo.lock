@@ -1496,6 +1496,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wait-timeout",
+ "zstd",
 ]
 
 [[package]]
@@ -4133,6 +4134,7 @@ dependencies = [
  "cmux-tui-cloud-conversations",
  "cmux-tui-core",
  "cmux-tui-git",
+ "cmux-tui-hosts",
  "cmux-tui-image-paste",
  "cmux-tui-platform",
  "cmux-tui-remote-access",
@@ -4232,6 +4234,58 @@ dependencies = [
  "toml_edit 0.22.27",
  "wait-timeout",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cmux-tui-hosts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cmux-agent-pane-policy",
+ "cmux-build-space",
+ "cmux-cloud-machine",
+ "cmux-computer-use",
+ "cmux-config",
+ "cmux-conversation",
+ "cmux-egress",
+ "cmux-embed",
+ "cmux-file-lock",
+ "cmux-flow-trace",
+ "cmux-holder",
+ "cmux-json",
+ "cmux-link",
+ "cmux-local-auth",
+ "cmux-process",
+ "cmux-pty",
+ "cmux-signed-bundle",
+ "cmux-startup-timings",
+ "cmux-supervise-core",
+ "cmux-tui-platform",
+ "cmux-tui-util",
+ "cmux-unix-socket",
+ "futures-util",
+ "getrandom 0.3.4",
+ "libc",
+ "parking_lot",
+ "reqwest",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "tungstenite",
+ "url",
+ "uuid",
+ "wait-timeout",
+ "windows-sys 0.61.2",
+ "zeroize",
+ "zstd",
 ]
 
 [[package]]

@@ -535,3 +535,40 @@ fn only_development_and_staging_addresses_are_known_as_such() {
         assert!(!is_development_or_staging_origin(origin), "{origin}");
     }
 }
+
+#[test]
+fn parse_case_insensitive_utf8_and_preview_origin_edge_cases() -> Result<(), String> {
+    assert_eq!(Environment::parse("PROD")?, Environment::Prod);
+    assert_eq!(Environment::parse("Production")?, Environment::Prod);
+    assert_eq!(Environment::parse("Development")?, Environment::Dev);
+    assert_eq!(Environment::parse("STAGING")?, Environment::Staging);
+    assert_eq!(Environment::parse("Local")?, Environment::Local);
+    assert_eq!(Environment::parse("PREVIEW-42")?, Environment::Preview(42));
+
+    // Non-ASCII strings crossing byte offset 8 must not panic and must be rejected.
+    for bad in ["prévieW-1", "previewé-1", "🚀preview-1", "PREVIEW-", "preview-0"] {
+        assert!(Environment::parse(bad).is_err(), "{bad}");
+    }
+
+    assert_eq!(
+        Environment::parse("https://cmux-api-preview-42.debussy.workers.dev:443")?,
+        Environment::Preview(42)
+    );
+    assert_eq!(
+        Environment::parse("https://cmux-api-preview-0.debussy.workers.dev"),
+        Err("preview number must be greater than zero".into())
+    );
+    assert_eq!(
+        Environment::parse("https://cmux-api-preview-abc.debussy.workers.dev"),
+        Err("invalid preview environment: preview-abc".into())
+    );
+    assert!(Environment::parse("https://cmux-api-preview-42.debussy.workers.dev:8443").is_err());
+
+    assert!(is_development_or_staging_origin("HTTPS://CLOUD-API-STAGING.CMUX.DEV/"));
+    assert!(is_development_or_staging_origin("HTTPS://VM-STAGING.CMUX.DEV/"));
+    assert!(!is_development_or_staging_origin("HTTPS://CLOUD-API.CMUX.DEV/"));
+
+    let expected_hex: String = DEVELOPMENT_API.bytes().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(namespace(DEVELOPMENT_API), expected_hex);
+    Ok(())
+}

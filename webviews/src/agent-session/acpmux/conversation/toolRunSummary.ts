@@ -50,25 +50,71 @@ export function isFoldedRun(items: readonly AcpmuxActivity[]): boolean {
 /// names a collapsed run ("Edited files, read files, ran commands"; Leo 2026-10-22: "this is
 /// pretty good ui: … the collapsing i mean").
 export function toolRunCategories(items: readonly AcpmuxActivity[]): ToolRunCategory[] {
-  return [...new Set(items.filter((item) => item.tool).map((item) => callCategory(item.tool!)))];
+  const out: ToolRunCategory[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (!tool) continue;
+    const category = callCategory(tool);
+    if (!out.includes(category)) out.push(category);
+  }
+  return out;
 }
 
 /// The run's main kind of work, for its glyph: edits when it made any (what the run changed), else
 /// the category with the most calls, the earlier one on a tie.
 export function mainToolRunCategory(items: readonly AcpmuxActivity[]): ToolRunCategory | undefined {
   const counts = new Map<ToolRunCategory, number>();
-  for (const item of items)
-    if (item.tool) counts.set(callCategory(item.tool), (counts.get(callCategory(item.tool)) ?? 0) + 1);
-  if (counts.has("edited")) return "edited";
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (!tool) continue;
+    const category = callCategory(tool);
+    if (category === "edited") return "edited";
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
   let main: ToolRunCategory | undefined;
-  for (const [category, n] of counts) if (main === undefined || n > counts.get(main)!) main = category;
+  let maxCount = 0;
+  for (const [category, n] of counts) {
+    if (main === undefined || n > maxCount) {
+      main = category;
+      maxCount = n;
+    }
+  }
   return main;
 }
 
 /// Whether the run did more than one kind of work, so its glyph is the several-tools one, not one
 /// kind's. Reads and searches count as one kind: both draw the magnifier (ToolRun.tsx `runIcon`).
 export function isMixedToolRun(items: readonly AcpmuxActivity[]): boolean {
-  return new Set(toolRunCategories(items).map((category) => (category === "read" ? "searched" : category))).size > 1;
+  let firstKind: ToolRunCategory | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const tool = items[i]!.tool;
+    if (!tool) continue;
+    const raw = callCategory(tool);
+    const kind = raw === "read" ? "searched" : raw;
+    if (firstKind === undefined) firstKind = kind;
+    else if (kind !== firstKind) return true;
+  }
+  return false;
+}
+
+function collectRunStats(items: readonly AcpmuxActivity[]) {
+  const tools: AcpmuxActivity[] = [];
+  const categories: ToolRunCategory[] = [];
+  const counts: Partial<Record<ToolRunCategory, number>> = {};
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (!item.tool) continue;
+    tools.push(item);
+    const category = callCategory(item.tool);
+    const prev = counts[category];
+    if (prev === undefined) {
+      categories.push(category);
+      counts[category] = 1;
+    } else {
+      counts[category] = prev + 1;
+    }
+  }
+  return { tools, categories, counts };
 }
 
 /// The run's sentence (Lucas, 2026-11-06: Codex parity): the two most telling
@@ -77,15 +123,44 @@ export function isMixedToolRun(items: readonly AcpmuxActivity[]): boolean {
 /// edited a file, and performed 2 other actions". Reads count the distinct files they opened, edits the files they changed,
 /// every other category its calls; a finished-background lead stays first.
 export function toolRunSummary(t: Translate, items: readonly AcpmuxActivity[]): string {
-  const tools = items.filter((item) => item.tool);
-  const calls = (category: ToolRunCategory) => tools.filter((item) => callCategory(item.tool!) === category).length;
-  const picked = toolRunCategories(items)
-    .map((category, index) => ({ category, index, priority: summaryPriority(category) }))
-    .sort((a, b) => a.priority - b.priority || a.index - b.index)
-    .slice(0, 2)
-    .sort((a, b) => a.index - b.index);
-  const phrases = picked.map(({ category }) => categoryPhrase(t, tools, category));
-  const rest = tools.length - picked.reduce((n, { category }) => n + calls(category), 0);
+  const { tools, categories, counts } = collectRunStats(items);
+  // Pick up to 2 highest-priority categories (tie-breaking by first-seen order), then preserve first-seen order.
+  let firstIdx = -1;
+  let firstPri = Number.POSITIVE_INFINITY;
+  let secondIdx = -1;
+  let secondPri = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < categories.length; i += 1) {
+    const pri = summaryPriority(categories[i]!);
+    if (pri < firstPri) {
+      secondIdx = firstIdx;
+      secondPri = firstPri;
+      firstIdx = i;
+      firstPri = pri;
+    } else if (pri < secondPri) {
+      secondIdx = i;
+      secondPri = pri;
+    }
+  }
+  const phrases: string[] = [];
+  let pickedCalls = 0;
+  const addPicked = (idx: number) => {
+    const category = categories[idx]!;
+    const count = counts[category] ?? 0;
+    phrases.push(categoryPhrase(t, tools, category, count));
+    pickedCalls += count;
+  };
+  if (firstIdx >= 0 && secondIdx >= 0) {
+    if (firstIdx < secondIdx) {
+      addPicked(firstIdx);
+      addPicked(secondIdx);
+    } else {
+      addPicked(secondIdx);
+      addPicked(firstIdx);
+    }
+  } else if (firstIdx >= 0) {
+    addPicked(firstIdx);
+  }
+  const rest = tools.length - pickedCalls;
   if (rest > 0) phrases.push(t("toolRun.otherActions", { n: rest }));
   const finished = finishedBackgroundPhrase(t, items);
   const parts = finished ? [finished, ...phrases] : phrases;
@@ -115,20 +190,25 @@ function summaryPriority(category: ToolRunCategory): number {
 /// "ran 4 commands"), lower case as they read inside a line; a message run's line
 /// (messageRuns.ts) puts them between its own.
 export function toolRunPhrases(t: Translate, items: readonly AcpmuxActivity[]): string[] {
-  const tools = items.filter((item) => item.tool);
+  const { tools, categories, counts } = collectRunStats(items);
   const finished = finishedBackgroundPhrase(t, items);
-  const phrases = toolRunCategories(items).map((category) => categoryPhrase(t, tools, category));
-  return finished ? [finished, ...phrases] : phrases;
+  const out: string[] = [];
+  if (finished) out.push(finished);
+  for (let i = 0; i < categories.length; i += 1) {
+    const category = categories[i]!;
+    out.push(categoryPhrase(t, tools, category, counts[category] ?? 0));
+  }
+  return out;
 }
 
 /// One category's phrase, lower case as it reads inside a line: "read 6 files", "ran 4 commands".
-function categoryPhrase(t: Translate, tools: readonly AcpmuxActivity[], category: ToolRunCategory): string {
-  const n =
-    category === "edited"
-      ? editedFiles(tools)
-      : category === "read"
-        ? readFiles(tools)
-        : tools.filter((item) => callCategory(item.tool!) === category).length;
+function categoryPhrase(
+  t: Translate,
+  tools: readonly AcpmuxActivity[],
+  category: ToolRunCategory,
+  count: number,
+): string {
+  const n = category === "edited" ? editedFiles(tools) : category === "read" ? readFiles(tools) : count;
   const one = n === 1;
   switch (category) {
     case "used":

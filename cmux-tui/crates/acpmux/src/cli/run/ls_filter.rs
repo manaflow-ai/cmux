@@ -135,6 +135,18 @@ pub struct LsArgs {
     /// for unambiguous scripting/piping into `acpmux last`, `acpmux info`, or `acpmux search -s`.
     #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads", "archived"])]
     pub(super) quiet: bool,
+    /// Sort listed sessions by `updated` (default, newest first), `name` (A-Z), `status`, or
+    /// `turns` (most first).
+    #[arg(
+        long,
+        value_name = "KEY",
+        value_parser = ["updated", "name", "status", "turns"],
+        conflicts_with_all = ["leads", "archived", "cursor"],
+    )]
+    pub(super) sort: Option<String>,
+    /// Reverse the `acpmux ls` sort order (oldest first for default `updated`, Z-A for `name`, etc.).
+    #[arg(long, short = 'r', conflicts_with_all = ["leads", "archived", "cursor"])]
+    pub(super) reverse: bool,
     /// Only the leaders: each live session other live sessions report to (their tag
     /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
     /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
@@ -253,6 +265,72 @@ pub(super) fn render_quiet(sessions: &[Value]) -> String {
         }
     }
     out
+}
+
+/// Deterministic rank for `--sort status`: active work first, closed last.
+fn status_sort_rank(row: &Value) -> u8 {
+    let pend = row.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
+    let state = row.get("state").and_then(Value::as_str).unwrap_or("");
+    let st = row.get("status").and_then(Value::as_str).unwrap_or("");
+    if state == "stuck" {
+        2
+    } else if pend {
+        1
+    } else if st.eq_ignore_ascii_case("running") {
+        0
+    } else if st.eq_ignore_ascii_case("ready") {
+        3
+    } else if st.eq_ignore_ascii_case("idle") {
+        4
+    } else if st.eq_ignore_ascii_case("closed") {
+        5
+    } else {
+        6
+    }
+}
+
+/// Primary label for `--sort name` (case-insensitive non-empty `name`, fallback `handle`, then `sessionId`).
+fn name_sort_key(row: &Value) -> String {
+    ["name", "handle", "sessionId"]
+        .into_iter()
+        .find_map(|field| {
+            row.get(field).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// Primary turn count for `--sort turns`.
+fn turns_sort_key(row: &Value) -> u64 {
+    row.get("turns").or_else(|| row.get("turnCount")).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Sort `acpmux ls` rows deterministically by `updated` (newest first), `name` (A-Z), `status`,
+/// or `turns` (most first), optionally reversed.
+pub(super) fn sort_sessions(sessions: &mut [Value], sort_by: Option<&str>, reverse: bool) {
+    let key = sort_by.unwrap_or("updated");
+    sessions.sort_by(|a, b| {
+        let a_updated = a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+        let b_updated = b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
+        let a_id = a.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        let b_id = b.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        let ord = match key {
+            "name" => name_sort_key(a)
+                .cmp(&name_sort_key(b))
+                .then_with(|| b_updated.cmp(&a_updated))
+                .then_with(|| a_id.cmp(b_id)),
+            "status" => status_sort_rank(a)
+                .cmp(&status_sort_rank(b))
+                .then_with(|| b_updated.cmp(&a_updated))
+                .then_with(|| a_id.cmp(b_id)),
+            "turns" => turns_sort_key(b)
+                .cmp(&turns_sort_key(a))
+                .then_with(|| b_updated.cmp(&a_updated))
+                .then_with(|| a_id.cmp(b_id)),
+            _ => b_updated.cmp(&a_updated).then_with(|| a_id.cmp(b_id)),
+        };
+        if reverse { ord.reverse() } else { ord }
+    });
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

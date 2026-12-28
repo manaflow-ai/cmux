@@ -92,7 +92,27 @@ export function ToolbarButton({
           tooltip ? (event) => focusRingShown(event.currentTarget) && hint.show(event.currentTarget, 0) : undefined
         }
         onBlur={tooltip ? hint.hide : undefined}
-        onKeyDown={tooltip ? (event) => event.key === "Escape" && hint.anchor && hint.dismiss() : undefined}
+        onKeyDown={
+          tooltip
+            ? (event) => {
+                if (
+                  event.key !== "Escape" ||
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.altKey ||
+                  event.shiftKey ||
+                  !hint.anchor
+                )
+                  return;
+                event.preventDefault();
+                event.stopPropagation();
+                hint.dismiss();
+              }
+            : undefined
+        }
       >
         {children}
       </BaseToolbar.Button>

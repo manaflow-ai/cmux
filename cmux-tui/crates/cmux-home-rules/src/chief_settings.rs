@@ -256,41 +256,51 @@ pub(crate) fn strings(request: &Value) -> Strings {
 /// Foundation's `String(format:)` for `%@` arguments: `%@` takes the next argument, `%N$@` the Nth,
 /// `%%` is a percent sign.
 pub fn format(template: &str, args: &[&str]) -> String {
-    let mut out = String::new();
-    let mut next = 0;
-    let chars: Vec<char> = template.chars().collect();
-    let mut i = 0;
-    while let Some(&c) = chars.get(i) {
-        if c != '%' {
-            out.push(c);
+    let bytes = template.as_bytes();
+    let extra: usize = args.iter().map(|a| a.len()).sum();
+    let mut out = String::with_capacity(template.len().saturating_add(extra));
+    let mut next = 0usize;
+    let mut chunk_start = 0usize;
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b != b'%' {
             i += 1;
             continue;
         }
-        if chars.get(i + 1) == Some(&'%') {
+        if let Some(chunk) = template.get(chunk_start..i) {
+            out.push_str(chunk);
+        }
+        if bytes.get(i + 1) == Some(&b'%') {
             out.push('%');
             i += 2;
+            chunk_start = i;
             continue;
         }
-        if chars.get(i + 1) == Some(&'@') {
+        if bytes.get(i + 1) == Some(&b'@') {
             out.push_str(args.get(next).copied().unwrap_or(""));
             next += 1;
             i += 2;
+            chunk_start = i;
             continue;
         }
         // %N$@
         let mut j = i + 1;
-        while chars.get(j).is_some_and(char::is_ascii_digit) {
+        while bytes.get(j).is_some_and(u8::is_ascii_digit) {
             j += 1;
         }
-        if j > i + 1 && chars.get(j) == Some(&'$') && chars.get(j + 1) == Some(&'@') {
-            let digits: String = chars.get(i + 1..j).unwrap_or_default().iter().collect();
-            let index = digits.parse::<usize>().unwrap_or(0);
+        if j > i + 1 && bytes.get(j) == Some(&b'$') && bytes.get(j + 1) == Some(&b'@') {
+            let index = template.get(i + 1..j).and_then(|d| d.parse::<usize>().ok()).unwrap_or(0);
             out.push_str(index.checked_sub(1).and_then(|n| args.get(n)).copied().unwrap_or(""));
             i = j + 2;
+            chunk_start = i;
             continue;
         }
         out.push('%');
         i += 1;
+        chunk_start = i;
+    }
+    if let Some(tail) = template.get(chunk_start..) {
+        out.push_str(tail);
     }
     out
 }

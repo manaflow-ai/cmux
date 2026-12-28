@@ -571,29 +571,27 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   };
   // acpmux's retry needs no prompt: an attempt it sent (a hidden prompt row) that failed again
   // still offers Retry. Without it, Retry sends the turn's prompt again, so it needs one.
-  const failedRetry = !failed
-    ? undefined
-    : retryFailed && row.retryable
-      ? () => {
-          if (retrying) return;
-          runRetry(() => retryFailed(row.retryRowId, prompt), row.continuable ? "continue" : "retry");
-        }
-      : retry && prompt !== undefined && row.retryRowId
-        ? () => {
-            // A chat without acpmux's retry sends the prompt again; a send that did not go says so.
-            if (retrying) return;
-            const rowId = row.retryRowId!;
-            // retry-prompt-ok: sends the prompt again, a paid model request.
-            runRetry(async () => ((await retry(rowId, prompt)) === false ? "retry.failed" : undefined), "retry");
-          }
-        : undefined;
+  const onFailedRetry = () => {
+    if (!failed || retrying) return;
+    if (retryFailed && row.retryable) {
+      runRetry(() => retryFailed(row.retryRowId, prompt), row.continuable ? "continue" : "retry");
+      return;
+    }
+    if (retry && prompt !== undefined && row.retryRowId) {
+      // A chat without acpmux's retry sends the prompt again; a send that did not go says so.
+      const rowId = row.retryRowId;
+      // retry-prompt-ok: sends the prompt again, a paid model request.
+      runRetry(async () => ((await retry(rowId, prompt)) === false ? "retry.failed" : undefined), "retry");
+    }
+  };
   const menuRetry =
     canSendPromptAgain === true &&
     !failed &&
     (row.status === undefined || row.status === "completed" || isStopped(row)) &&
     offersRetry(row) &&
     !isEmptyFooter(row);
-  const footerRetry = failedRetry;
+  const hasFooterRetry =
+    failed && Boolean((retryFailed && row.retryable) || (retry && prompt !== undefined && row.retryRowId));
   // retry-prompt-ok: the turn's Retry sends the prompt again, a paid model request (and may change files again).
   const retryTitle = row.changedFiles ? t("turn.retryChangedFiles") : t("turn.retryLabel");
   const retryModels = failed && prompt && retry && retryWith && retryWith.models.length > 1 ? retryWith : undefined;
@@ -635,7 +633,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
   // hover-only like any other (an expired one that gave no answer takes no line, turns.ts
   // isEmptyFooter), so no Fork stands alone at rest where the error was (Leo, 2026-12-01,
   // ask-0242614a7c: "these errant fork buttons need to go").
-  const liveFailure = failed && !waiting && (showsCard || Boolean(footerRetry) || Boolean(retryModels));
+  const liveFailure = failed && !waiting && (showsCard || hasFooterRetry || Boolean(retryModels));
   const emptyFooter = !liveFailure && isEmptyFooter(row.resumable ? { ...row, resumable: undefined } : row);
   const actionsRef = useRef<HTMLDivElement>(null);
   // Mirror empty-footer state onto the row article so conversation.css does not need
@@ -660,7 +658,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     !stoppedWord &&
     !showsCard &&
     !waiting &&
-    !footerRetry &&
+    !hasFooterRetry &&
     !retryModels &&
     !row.githubConnect
   )
@@ -686,7 +684,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
           apiKeySignIn={turnApiKeySignIn}
           retryRowId={row.retryRowId}
           prompt={prompt}
-          retry={failedRetry}
+          retry={hasFooterRetry ? onFailedRetry : undefined}
           goOn={goOn}
           goOnLabel={recovery?.label}
           retrying={retrying}
@@ -714,11 +712,11 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
         <MessageFooterRow className="cv-turn-footer-row">
           <span className="cv-turn-action-group">
             {!messages && copy && <MessageCopy text={copy} />}
-            {(footerRetry || retryModels) && (
+            {(hasFooterRetry || retryModels) && (
               // Retry and its model switch read as one split control: Retry's square, then a narrow
               // chevron tight against it (conversation.css .cv-turn-retry).
               <span className="cv-turn-retry">
-                {footerRetry && (
+                {hasFooterRetry && (
                   <Button
                     bare
                     type="button"
@@ -727,7 +725,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
                     aria-label={t("turn.retry")}
                     title={retryTitle}
                     disabled={retrying}
-                    onClick={footerRetry}
+                    onClick={onFailedRetry}
                   >
                     <Retry size={ROW_ICON} />
                   </Button>
@@ -786,7 +784,7 @@ function TurnFailure({
   apiKeySignIn,
   retryRowId,
   prompt,
-  retry,
+  retry: _retry,
   goOn,
   goOnLabel,
   retrying = false,

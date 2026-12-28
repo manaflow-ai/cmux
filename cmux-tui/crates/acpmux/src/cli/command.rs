@@ -402,7 +402,7 @@ pub enum Command {
     /// ended, 2 when a permission is waiting, 3 on timeout.
     #[command(aliases = aliases::WAIT)]
     Wait {
-        /// Session names or ids. Every running session on every host when omitted.
+        /// Session names or ids (pass `-` to read from stdin). Every running session on every host when omitted.
         sessions: Vec<String>,
         /// Give up after this many seconds (exit 3). Default an hour, as `pr-wait`'s: no wait an
         /// agent arms sleeps forever, so a hung turn or a lost event wakes it to look again.
@@ -411,7 +411,8 @@ pub enum Command {
         /// Wait for every named session, not just the first to resolve.
         #[arg(long)]
         all: bool,
-        #[arg(long, hide = true)]
+        /// Resolve as soon as any named session matches (default when `--all` is omitted).
+        #[arg(long, conflicts_with = "all")]
         any: bool,
         /// Also print each finished session's last reply.
         #[arg(long, short)]
@@ -1031,15 +1032,7 @@ pub enum Command {
     // agent guesses for a session's events (Leo, 2026-11-21: "your thing should also be
     // acceptable input"): they run this, and say it is `session tail`.
     #[command(hide = true, aliases = aliases::TAIL)]
-    Tail {
-        session: String,
-        #[arg(long, short = 'n', visible_alias = "tail", default_value_t = 50)]
-        last: u64,
-        #[arg(long, short)]
-        follow: bool,
-        #[arg(long)]
-        since: Option<String>,
-    },
+    Tail(crate::cli::run::TailArgs),
     #[command(hide = true)]
     TagCmd {
         session: String,
@@ -1669,9 +1662,7 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
             SessionCmd::LastMessage(a) => Command::LastMessage(a),
-            SessionCmd::Tail { session, last, follow, since } => {
-                Command::Tail { session, last, follow, since }
-            }
+            SessionCmd::Tail(args) => Command::Tail(args),
             SessionCmd::Tag { session, assignments, remove, ttl } => {
                 Command::TagCmd { session, assignments, remove, ttl }
             }

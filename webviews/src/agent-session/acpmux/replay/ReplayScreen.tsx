@@ -135,11 +135,26 @@ export function ReplayScreen({
   const speeds: readonly number[] = REPLAY_SPEEDS;
   const nextSpeed = () => setSpeed(speeds[(speeds.indexOf(speed) + 1) % speeds.length]!);
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!ready || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      !ready ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
+    if (event.shiftKey && (event.key === " " || event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
     const target = event.target as HTMLElement;
     // A focused control keeps its own keys: Space and Enter press a button, arrows move the
     // scrubber, and a text field keeps every key.
-    if (target.closest("textarea, select, [contenteditable]")) return;
+    if (
+      target.closest(
+        'textarea, select, [contenteditable], input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])',
+      )
+    )
+      return;
     if (target.closest("button") && (event.key === " " || event.key === "Enter")) return;
     if (target.closest("input") && event.key.startsWith("Arrow")) return;
     const action: Record<string, () => void> = {
