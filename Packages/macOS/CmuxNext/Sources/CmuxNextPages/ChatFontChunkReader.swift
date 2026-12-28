@@ -38,6 +38,9 @@ public nonisolated struct ChatFontChunkReader: Sendable {
             if resolved.lastPathComponent.hasSuffix(PagePackedFile.suffix) {
                 let logical = URL(fileURLWithPath: String(resolved.path.dropLast(PagePackedFile.suffix.count)))
                 raw = PagePackedFile.read(logical)
+            } else if resolved.lastPathComponent.hasSuffix(PagePackedFile.xzSuffix) {
+                let logical = URL(fileURLWithPath: String(resolved.path.dropLast(PagePackedFile.xzSuffix.count)))
+                raw = PagePackedFile.read(logical)
             } else {
                 raw = try? Data(blockingContentsOf: resolved, options: .mappedIfSafe)
             }
@@ -73,8 +76,11 @@ public nonisolated struct ChatFontChunkReader: Sendable {
         guard filename.hasPrefix(prefix) else { return false }
         var tail = filename.dropFirst(prefix.count)
         let packedSuffix = ".js" + PagePackedFile.suffix
+        let xzPackedSuffix = ".js" + PagePackedFile.xzSuffix
         if tail.hasSuffix(packedSuffix) {
             tail = tail.dropLast(packedSuffix.count)
+        } else if tail.hasSuffix(xzPackedSuffix) {
+            tail = tail.dropLast(xzPackedSuffix.count)
         } else if tail.hasSuffix(".js") {
             tail = tail.dropLast(".js".count)
         } else {
@@ -112,7 +118,12 @@ public nonisolated struct ChatFontChunkReader: Sendable {
                 let nameLen = UInt64(readLE32(raw, at: rec + 4))
                 guard nameOff >= tableEnd, nameOff + nameLen <= UInt64(total) else { return [] }
                 let bytes = UnsafeRawBufferPointer(start: base.advanced(by: Int(nameOff)), count: Int(nameLen))
-                names.append(String(decoding: bytes, as: UTF8.self))
+                let decoded = String(decoding: bytes, as: UTF8.self)
+                if decoded.hasSuffix(PagePackedFile.xzSuffix) {
+                    names.append(String(decoded.dropLast(PagePackedFile.xzSuffix.count)))
+                } else {
+                    names.append(decoded)
+                }
             }
             return names
         }

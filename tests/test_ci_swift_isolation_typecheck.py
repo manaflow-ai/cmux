@@ -192,5 +192,31 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         ])
 
 
+    def test_declares_swiftpm_warm_contract(self):
+        self.assertIn("# cmux-ci-warm-contract: swiftpm-v1", SCRIPT.read_text())
+
+    def test_warm_contract_guard_and_built_ref(self):
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        pkg.mkdir(parents=True, exist_ok=True)
+        (pkg / "Package.swift").touch()
+        (pkg / ".build").mkdir(exist_ok=True)
+        guard = self.root / "scripts/ci/swiftpm-binary-module-guard.sh"
+        guard.parent.mkdir(parents=True, exist_ok=True)
+        guard.write_text(
+            "swiftpm_binary_module_guard() { printf 'guard %s %s\\n' \"$1\" \"$2\" >> guard.log; }\n"
+            "swiftpm_purge_build_outputs() { printf 'purge %s\\n' \"$1\" >> guard.log; }\n"
+            "swiftpm_stale_module_failure() { return 1; }\n"
+        )
+        self.env["TYPECHECK_TARGETS"] = "Packages/macOS/CmuxNext:Alpha Packages/macOS/CmuxNext:Beta"
+        result = self.check_targets("missing-base")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Guard runs once per package, not once per target.
+        self.assertEqual((self.root / "guard.log").read_text().splitlines(), [
+            "guard Packages/macOS/CmuxNext Packages/macOS/CmuxNext/.build",
+        ])
+        built_ref = (pkg / ".build/.cmux-ci-built-ref").read_text().strip()
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        self.assertEqual(built_ref, head)
+
 if __name__ == "__main__":
     unittest.main()

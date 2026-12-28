@@ -82,12 +82,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentActivity/AgentActivityPageProvider.swift": {
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkChromiumSync.swift": {
-  "JSON / property-list encode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AppBrowserHost.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": {
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1,
@@ -148,9 +142,6 @@
   "JSON / property-list decode": 3,
   "JSON / property-list encode": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserRestoredSession.swift": {
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/MockBrowserEngine.swift": {
   "string scan inside a loop": 1
  },
@@ -178,9 +169,6 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/DeclarativePopupHost.swift": {
-  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupModel+Validation.swift": {
   "JSON / property-list encode": 1
@@ -215,13 +203,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ImportCardJSON.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHubDebug.swift": {
-  "JSON / property-list decode": 1,
-  "JSON / property-list encode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/MobileHostApproverSync.swift": {
   "JSON / property-list encode": 1
  },
@@ -251,7 +232,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarDocStore.swift": {
-  "JSON / property-list encode": 3
+  "JSON / property-list encode": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Store/SidebarMirror.swift": {
   "JSON / property-list decode": 1,

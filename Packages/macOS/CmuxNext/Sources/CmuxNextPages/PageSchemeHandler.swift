@@ -344,7 +344,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     private nonisolated static func fileURL(components: [String], root: URL) -> URL? {
         guard let last = components.last,
               last != PagePackedFile.archiveName,
-              !last.hasSuffix(PagePackedFile.suffix) else { return nil }
+              !last.hasSuffix(PagePackedFile.suffix),
+              !last.hasSuffix(PagePackedFile.xzSuffix) else { return nil }
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(base.path + "/") else { return nil }

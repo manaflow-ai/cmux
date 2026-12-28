@@ -105,7 +105,10 @@ fn shipped(relative: &str, kind: &'static str) -> Response {
 /// scripts/cmux-next/pack-webviews-chunks.py replaces the app copy's
 /// `chunks/<name>` by `chunks/<name>.deflate`.
 const PACKED_SUFFIX: &str = ".deflate";
-/// Consolidated raw-DEFLATE archive storing sibling packed chunks in app builds
+/// Suffix of a macOS-only chunk or stylesheet stored XZ/LZMA2-compressed by
+/// `scripts/cmux-next/pack-webviews-chunks.py`.
+const PACKED_XZ_SUFFIX: &str = ".xz";
+/// Consolidated raw-DEFLATE/XZ archive storing sibling packed chunks in app builds
 /// (`scripts/cmux-next/pack-webviews-chunks.py`).
 const PACKED_ARCHIVE: &str = "chunks.pack";
 const PACKED_ARCHIVE_MAGIC: &[u8; 8] = b"CMUXPK01";
@@ -141,18 +144,26 @@ async fn read(root: &Path, relative: &str, kind: &'static str) -> Response {
 /// would be), inflated in memory. The packed copy must be a regular file below
 /// `root` whose real name is the file's name plus the suffix, as for a plain
 /// file; one that does not inflate within the limit is a 404.
+async fn read_packed_sibling(root: &Path, relative: &str, suffix: &str) -> Option<Vec<u8>> {
+    let wanted = root.join(format!("{relative}{suffix}"));
+    let packed = tokio::fs::canonicalize(&wanted).await.ok()?;
+    if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
+        return None;
+    }
+    let meta = tokio::fs::metadata(&packed).await.ok()?;
+    if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
+        return None;
+    }
+    tokio::fs::read(packed).await.ok()
+}
+
 async fn read_packed(root: &Path, relative: &str, kind: &'static str) -> Response {
-    let wanted = root.join(format!("{relative}{PACKED_SUFFIX}"));
-    if let Ok(packed) = tokio::fs::canonicalize(&wanted).await {
-        if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
-            return missing();
-        }
-        let Ok(meta) = tokio::fs::metadata(&packed).await else { return missing() };
-        if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
-            return missing();
-        }
-        let Ok(stored) = tokio::fs::read(packed).await else { return missing() };
+    if let Some(stored) = read_packed_sibling(root, relative, PACKED_SUFFIX).await {
         return inflate_response(&stored, kind);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(stored) = read_packed_sibling(root, relative, PACKED_XZ_SUFFIX).await {
+        return decompress_xz_response(&stored, kind);
     }
     read_packed_archive(root, relative, kind).await
 }
@@ -169,13 +180,145 @@ fn inflate_response(stored: &[u8], kind: &'static str) -> Response {
     ("200 OK", body, kind)
 }
 
+#[cfg(target_os = "macos")]
+fn decompress_xz_response(stored: &[u8], kind: &'static str) -> Response {
+    let Ok(max_bytes) = usize::try_from(MAX_ASSET_BYTES) else { return missing() };
+    let Some(body) = decompress_xz(stored, max_bytes) else {
+        return missing();
+    };
+    ("200 OK", body, kind)
+}
+
+#[cfg(target_os = "macos")]
+fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    const COMPRESSION_STREAM_DECODE: i32 = 1;
+    const COMPRESSION_LZMA: i32 = 0x306;
+    const COMPRESSION_STREAM_FINALIZE: i32 = 1;
+    const COMPRESSION_STATUS_OK: i32 = 0;
+    const COMPRESSION_STATUS_END: i32 = 1;
+
+    #[repr(C)]
+    struct CompressionStream {
+        dst_ptr: *mut u8,
+        dst_size: usize,
+        src_ptr: *const u8,
+        src_size: usize,
+        state: *mut c_void,
+    }
+
+    type InitFn = unsafe extern "C" fn(*mut CompressionStream, i32, i32) -> i32;
+    type ProcessFn = unsafe extern "C" fn(*mut CompressionStream, i32) -> i32;
+    type DestroyFn = unsafe extern "C" fn(*mut CompressionStream) -> i32;
+
+    #[derive(Clone, Copy)]
+    struct LibCompression {
+        init: InitFn,
+        process: ProcessFn,
+        destroy: DestroyFn,
+    }
+
+    struct StreamGuard {
+        stream: CompressionStream,
+        destroy: DestroyFn,
+    }
+
+    impl Drop for StreamGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.stream` was initialized by `compression_stream_init` and is destroyed once here.
+            unsafe {
+                (self.destroy)(&mut self.stream);
+            }
+        }
+    }
+
+    static LIB: OnceLock<Option<LibCompression>> = OnceLock::new();
+    let lib = (*LIB.get_or_init(|| {
+        // Loaded dynamically via dlopen so macOS cross-builds need no extra link stub;
+        // /usr/lib/libcompression.dylib has shipped in macOS since OS X 10.11.
+        // SAFETY: passing a NUL-terminated static path to dlopen.
+        let handle =
+            unsafe { libc::dlopen(c"/usr/lib/libcompression.dylib".as_ptr(), libc::RTLD_LAZY) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: `handle` is valid; symbols are NUL-terminated static names matching compression.h.
+        let init = unsafe { libc::dlsym(handle, c"compression_stream_init".as_ptr()) };
+        let process = unsafe { libc::dlsym(handle, c"compression_stream_process".as_ptr()) };
+        let destroy = unsafe { libc::dlsym(handle, c"compression_stream_destroy".as_ptr()) };
+        if init.is_null() || process.is_null() || destroy.is_null() {
+            // SAFETY: `handle` was returned by dlopen above and is not retained on error.
+            unsafe { libc::dlclose(handle) };
+            return None;
+        }
+        // SAFETY: function pointers match Apple's `<compression.h>` C ABI.
+        Some(unsafe {
+            LibCompression {
+                init: std::mem::transmute::<*mut c_void, InitFn>(init),
+                process: std::mem::transmute::<*mut c_void, ProcessFn>(process),
+                destroy: std::mem::transmute::<*mut c_void, DestroyFn>(destroy),
+            }
+        })
+    }))?;
+
+    if payload.is_empty() {
+        return None;
+    }
+
+    let mut stream = CompressionStream {
+        dst_ptr: std::ptr::null_mut(),
+        dst_size: 0,
+        src_ptr: std::ptr::null(),
+        src_size: 0,
+        state: std::ptr::null_mut(),
+    };
+    // SAFETY: `stream` is zero-initialized and outlives `StreamGuard`.
+    let rc = unsafe { (lib.init)(&mut stream, COMPRESSION_STREAM_DECODE, COMPRESSION_LZMA) };
+    if rc != COMPRESSION_STATUS_OK {
+        return None;
+    }
+    let mut guard = StreamGuard { stream, destroy: lib.destroy };
+    guard.stream.src_ptr = payload.as_ptr();
+    guard.stream.src_size = payload.len();
+
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        guard.stream.dst_ptr = chunk.as_mut_ptr();
+        guard.stream.dst_size = chunk.len();
+        let src_before = guard.stream.src_size;
+        // SAFETY: `guard.stream` is initialized, `src_ptr`/`src_size` stay within `payload`,
+        // and `dst_ptr`/`dst_size` point to `chunk`.
+        let status = unsafe { (lib.process)(&mut guard.stream, COMPRESSION_STREAM_FINALIZE) };
+        let written = chunk.len().checked_sub(guard.stream.dst_size)?;
+        if out.len().checked_add(written)? > max_bytes {
+            return None;
+        }
+        out.extend_from_slice(&chunk[..written]);
+        match status {
+            COMPRESSION_STATUS_END => return (guard.stream.src_size == 0).then_some(out),
+            COMPRESSION_STATUS_OK => {
+                if written == 0 && guard.stream.src_size == src_before {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Fallback when a folder's lazy chunks are consolidated in sibling `chunks.pack`.
 async fn read_packed_archive(root: &Path, relative: &str, kind: &'static str) -> Response {
     let rel_path = Path::new(relative);
     let Some(entry_name) = rel_path.file_name().and_then(|name| name.to_str()) else {
         return missing();
     };
-    if entry_name == PACKED_ARCHIVE || entry_name.ends_with(PACKED_SUFFIX) {
+    if entry_name == PACKED_ARCHIVE
+        || entry_name.ends_with(PACKED_SUFFIX)
+        || entry_name.ends_with(PACKED_XZ_SUFFIX)
+    {
         return missing();
     }
     let parent_rel = rel_path.parent().unwrap_or_else(|| Path::new(""));
@@ -194,17 +337,26 @@ async fn read_packed_archive(root: &Path, relative: &str, kind: &'static str) ->
         return missing();
     }
     let target_name = entry_name.as_bytes().to_vec();
-    let Ok(Some(stored)) =
+    let Ok(Some((stored, is_xz))) =
         tokio::task::spawn_blocking(move || lookup_archive_entry(&archive, &target_name)).await
     else {
         return missing();
     };
+    if is_xz {
+        #[cfg(target_os = "macos")]
+        {
+            return decompress_xz_response(&stored, kind);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            return missing();
+        }
+    }
     inflate_response(&stored, kind)
 }
 
-fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
-    use std::cmp::Ordering;
-    use std::io::{Read, Seek, SeekFrom};
+fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read;
 
     let mut file = std::fs::File::open(archive_path).ok()?;
     let file_len = file.metadata().ok()?.len();
@@ -223,6 +375,30 @@ fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u
     if count == 0 || table_end > file_len {
         return None;
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut xz_name = Vec::with_capacity(target_name.len() + PACKED_XZ_SUFFIX.len());
+        xz_name.extend_from_slice(target_name);
+        xz_name.extend_from_slice(PACKED_XZ_SUFFIX.as_bytes());
+        if let Some(stored) = binary_search_archive(&mut file, file_len, count, table_end, &xz_name)
+        {
+            return Some((stored, true));
+        }
+    }
+    binary_search_archive(&mut file, file_len, count, table_end, target_name)
+        .map(|stored| (stored, false))
+}
+
+fn binary_search_archive(
+    file: &mut std::fs::File,
+    file_len: u64,
+    count: u64,
+    table_end: u64,
+    target_name: &[u8],
+) -> Option<Vec<u8>> {
+    use std::cmp::Ordering;
+    use std::io::{Read, Seek, SeekFrom};
 
     let mut lo = 0u64;
     let mut hi = count;

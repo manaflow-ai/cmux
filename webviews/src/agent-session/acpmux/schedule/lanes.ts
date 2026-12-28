@@ -420,12 +420,26 @@ interface PostTaskScheduler {
 
 /** One channel for the page (as React's scheduler does): a channel per task would never be collected. */
 let channel: MessageChannel | null = null;
-const channelQueue: (() => void)[] = [];
+let channelQueue: ((() => void) | undefined)[] = [];
+let channelHead = 0;
 
 function messageTask(cb: () => void): void {
   if (channel == null) {
     channel = new MessageChannel();
-    channel.port1.onmessage = () => channelQueue.shift()?.();
+    channel.port1.onmessage = () => {
+      if (channelHead >= channelQueue.length) return;
+      const fn = channelQueue[channelHead];
+      channelQueue[channelHead] = undefined;
+      channelHead += 1;
+      if (channelHead === channelQueue.length) {
+        channelQueue.length = 0;
+        channelHead = 0;
+      } else if (channelHead >= 64 && channelHead * 2 >= channelQueue.length) {
+        channelQueue = channelQueue.slice(channelHead);
+        channelHead = 0;
+      }
+      fn?.();
+    };
   }
   channelQueue.push(cb);
   channel.port2.postMessage(undefined);

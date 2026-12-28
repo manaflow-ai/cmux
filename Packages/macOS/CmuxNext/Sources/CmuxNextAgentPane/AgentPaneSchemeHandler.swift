@@ -116,6 +116,7 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let last = components.last,
               last != PagePackedFile.archiveName,
               !last.hasSuffix(PagePackedFile.suffix),
+              !last.hasSuffix(PagePackedFile.xzSuffix),
               !components.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
