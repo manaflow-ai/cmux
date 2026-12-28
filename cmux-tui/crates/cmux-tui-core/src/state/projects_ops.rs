@@ -17,7 +17,7 @@ use crate::state::store::{StateChanges, StateCommit, state_delete, state_upsert}
 
 /// The most paths one `project.observe` batch may carry: a source with
 /// `complete` sends everything it knows in one batch.
-pub(crate) use super::projects::MAX_OBSERVATIONS;
+pub(crate) const MAX_OBSERVATIONS: usize = 10_000;
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)

@@ -51,9 +51,6 @@ ALLOWED = [
     ("cmux-tui/crates/cmux-tui-core/src/release.rs", '"update the cmux app (cmux > Check for Updates)"'),
     ("cmux-tui/crates/cmux-tui-core/src/release.rs", 'PYPI_UPDATE: &str = "uv tool upgrade cmux";'),
     ("cmux-tui/crates/cmux-tui-core/src/release.rs", '"update cmux: `{NPM_UPDATE}` (npm), `{PYPI_UPDATE}` (PyPI), or Check for Updates in the cmux app"'),
-    ("cmux-tui/crates/cmux-tui-hosts/src/release.rs", '"update the cmux app (cmux > Check for Updates)"'),
-    ("cmux-tui/crates/cmux-tui-hosts/src/release.rs", 'PYPI_UPDATE: &str = "uv tool upgrade cmux";'),
-    ("cmux-tui/crates/cmux-tui-hosts/src/release.rs", '"update cmux: `{NPM_UPDATE}` (npm), `{PYPI_UPDATE}` (PyPI), or Check for Updates in the cmux app"'),
     # The machine-agent protocol handshake refusal (RFD 0224): the peer's
     # protocol is outside this build's range, so updating the older side is
     # the only fix; callers append the install-channel command.
@@ -63,7 +60,6 @@ ALLOWED = [
     # and updating cmux Remote is the only fix (the daemon side names its
     # install channel's command through release.rs).
     ("cmux-tui/crates/cmux-tui-core/src/remote_host/hello.rs", 'UPDATE_REMOTE: &str = "update cmux Remote'),
-    ("cmux-tui/crates/cmux-tui-hosts/src/remote_host/hello.rs", 'UPDATE_REMOTE: &str = "update cmux Remote'),
 ]
 
 

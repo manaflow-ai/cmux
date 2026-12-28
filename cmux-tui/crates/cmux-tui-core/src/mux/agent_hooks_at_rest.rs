@@ -337,7 +337,46 @@ impl Drop for JournalRowFollower {
     }
 }
 
-pub use crate::diagnostics::{JournalFollowerSnapshot, JournalFollowersSnapshot};
+/// One journal follower in [`JournalFollowersSnapshot`].
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct JournalFollowerSnapshot {
+    pub client: u64,
+    pub stream_id: String,
+    pub remote: bool,
+    /// The kind filter as sent; empty for every kind.
+    pub kinds: Vec<String>,
+    /// `None`: no limit.
+    pub max_sensitivity: Option<crate::JournalSensitivity>,
+    pub connected_ms: u64,
+    /// `None` while the stream is live; else how long ago it ended (it still
+    /// keeps rows until the grace is over).
+    pub left_ms: Option<u64>,
+    /// It is sent the hook rows (`agent.state.changed`, `sensitive`), so
+    /// every hook report is a row.
+    pub keeps_hook_rows: bool,
+    /// It is sent `agent.report` rows, so every plugin report is a row.
+    pub keeps_report_rows: bool,
+}
+
+/// The `journal_followers` section of `server-stats`: who follows the journal
+/// live, and why a report that changes nothing is still a row.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct JournalFollowersSnapshot {
+    pub grace_ms: u64,
+    /// What is left of the time in which every row is kept, whatever its
+    /// kind (after the daemon became ready); 0 when it is over.
+    pub keep_all_ms: u64,
+    /// An enabled journal hook's kind filter matches a row left out at rest.
+    /// `None`: not read since the daemon started or the hooks changed (the
+    /// next report reads it; this section never reads the registry).
+    pub journal_hook_keeps_rows: Option<bool>,
+    /// Every hook report is a row now.
+    pub hook_rows_kept: bool,
+    /// Every plugin report is a row now (a follower of the plugin's own kind
+    /// keeps them too; it shows in `followers` with its `kinds`).
+    pub report_rows_kept: bool,
+    pub followers: Vec<JournalFollowerSnapshot>,
+}
 
 /// Which agent sessions the journal holds, per terminal, and whether a
 /// journal hook or a journal follower reads the rows this module leaves out.

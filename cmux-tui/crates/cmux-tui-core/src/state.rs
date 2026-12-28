@@ -16,13 +16,15 @@ mod agent_folder_tests;
 pub(crate) mod agent_home_moves;
 pub(crate) mod agent_message_policy;
 pub(crate) mod agent_message_release;
-pub(crate) use cmux_tui_hosts::state_models::agent_message_schema;
+pub(crate) mod agent_message_schema;
 pub(crate) mod agent_message_store;
 pub(crate) mod agent_message_unsend;
 pub(crate) mod agent_messages;
 pub(crate) mod agent_start;
 pub(crate) mod app_workspaces;
-pub(crate) use cmux_tui_hosts::state_models::browser_devices;
+pub(crate) mod browser_devices;
+#[cfg(test)]
+mod browser_devices_data_tests;
 pub(crate) mod browser_devices_ops;
 #[cfg(test)]
 mod churn_tree_events_tests;
@@ -33,7 +35,7 @@ mod classic_import_tests;
 mod closed_browser_history_tests;
 pub(crate) mod closed_history;
 pub(crate) mod closed_history_delete;
-pub(crate) use cmux_tui_hosts::state_models::closed_history_privacy;
+pub(crate) mod closed_history_privacy;
 pub(crate) mod closed_history_query;
 mod closed_history_route;
 #[cfg(test)]
@@ -106,7 +108,7 @@ mod new_group_top_tests;
 mod new_workspace_default_top_tests;
 #[cfg(test)]
 mod new_workspace_top_tests;
-pub(crate) use cmux_tui_hosts::state_models::palette_usage;
+pub(crate) mod palette_usage;
 pub(crate) mod palette_usage_ops;
 #[cfg(test)]
 mod palette_usage_protocol_tests;
@@ -118,11 +120,11 @@ pub(crate) mod personal_order;
 pub(crate) mod personal_state_store;
 pub(crate) mod placement_shift;
 mod prelude;
-pub(crate) use cmux_tui_hosts::state_models::project_sources;
+pub(crate) mod project_sources;
 pub(crate) mod project_watch;
-pub(crate) use cmux_tui_hosts::state_models::projects;
+pub(crate) mod projects;
 pub(crate) mod projects_ops;
-pub(crate) use cmux_tui_hosts::state_models::projects_store;
+pub(crate) mod projects_store;
 #[cfg(test)]
 mod remote_adopt_top_tests;
 pub(crate) mod remote_terminal_tabs;

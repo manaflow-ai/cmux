@@ -15,14 +15,14 @@ extern crate self as cmux_tui_core;
 mod access_request_store;
 mod agent_hook_question;
 mod agent_hooks;
-pub use cmux_tui_hosts::agent_launch;
+pub mod agent_launch;
 pub mod agent_message_prompt;
-pub use cmux_tui_hosts::agent_start_launch;
+pub mod agent_start_launch;
 mod agent_status;
 #[cfg(unix)]
 mod agent_transfer_state;
 pub mod agent_view;
-pub use cmux_tui_hosts::agy_model;
+pub mod agy_model;
 mod apps;
 pub use cmux_tui_apps::packed_catalogs;
 pub mod route_table;
@@ -44,7 +44,7 @@ mod fork_tests;
 #[cfg(unix)]
 mod forum_owner;
 pub mod live_auto;
-pub(crate) use cmux_tui_hosts::lock_rank;
+mod lock_rank;
 /// The machine-state sockets: the daemon's for the app, and `cmux vm new --wait`'s (cmux-tui vm_ready.rs).
 #[cfg(unix)]
 pub mod machine_state_push;
@@ -53,7 +53,7 @@ pub mod remote_host;
 pub(crate) mod workspace_delta;
 /// The cloud conversations proxy; its own crate, re-exported at the old path.
 pub use cmux_tui_cloud_conversations as cloud_conversations;
-pub(crate) use cmux_tui_hosts::chat_mark_error;
+mod chat_mark_error;
 pub mod chief_brains;
 pub mod chief_policy;
 mod chief_registry;
@@ -69,14 +69,14 @@ mod conversation_search;
 mod conversation_store;
 pub mod daemon_env;
 mod server_hooks;
+mod thread_qos;
 #[cfg(unix)]
 pub use cmux_tui_git::blob_fetch;
-pub(crate) use cmux_tui_hosts::thread_qos;
 use cmux_tui_util::debug_spans;
 mod browser_profile_ops;
 mod browser_site_engines;
-pub use cmux_tui_hosts::device_setup;
-pub use cmux_tui_hosts::diagnostics;
+pub mod device_setup;
+pub mod diagnostics;
 mod event_bus;
 pub use cmux_tui_apps::feed_client;
 #[cfg(unix)]
@@ -108,7 +108,7 @@ mod journal_kernel;
 mod journal_plugin;
 mod journal_reducers;
 pub use cmux_tui_apps::json_bytes;
-pub use cmux_tui_hosts::launch_credential;
+pub mod launch_credential;
 mod launch_snapshot_flush;
 pub use cmux_tui_util::machine_name;
 mod model;
@@ -116,17 +116,17 @@ mod mux;
 /// Remote access state; the cmux-tui-remote-access crate, re-exported at the old paths.
 use cmux_tui_remote_access::pairing;
 mod output_store;
-pub(crate) use cmux_tui_hosts::paste_pacing;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
 pub(crate) use cmux_tui_util::panic_free;
+mod paste_pacing;
 mod program_resume;
 mod program_status;
 mod prompt_mode_reset;
 pub mod provider_management;
-pub(crate) use cmux_tui_hosts::pty_input_room;
+mod pty_input_room;
 #[cfg(unix)]
 mod pty_write;
-pub(crate) use cmux_tui_hosts::pty_write_marks;
+mod pty_write_marks;
 pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
 use cmux_tui_util::published;
@@ -134,7 +134,7 @@ mod terminal_title;
 use cmux_tui_remote_access::remote_relay_state;
 mod login_shell;
 /// The R-DAEMON-STATE stage switches (one per stage, deleted when the stage passes).
-pub(crate) use cmux_tui_hosts::rds_switch;
+mod rds_switch;
 pub mod release;
 mod request_origin;
 pub mod resource;
@@ -145,18 +145,18 @@ mod resource_router;
 mod resource_screen;
 mod resource_selector;
 mod resource_tab;
+mod restore_progress;
 pub use cmux_tui_apps::safe_mode_flag;
-pub(crate) use cmux_tui_hosts::restore_progress;
 mod scripts;
 pub mod scrolled_back_anchor;
-pub(crate) use cmux_tui_hosts::serial_lanes;
+mod serial_lanes;
 mod session_shutdown;
 mod shell_history;
 mod shell_integration;
-pub use cmux_startup_timings as startup_timings;
 #[cfg(unix)]
 mod shell_runs;
-pub(crate) use cmux_tui_hosts::shell_state;
+mod shell_state;
+pub use cmux_startup_timings as startup_timings;
 use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;
@@ -176,13 +176,13 @@ mod terminal_activity;
 pub(crate) use cmux_tui_apps::terminal_backend;
 pub(crate) use cmux_tui_apps::terminal_end;
 #[cfg(any(unix, windows))]
-pub(crate) use cmux_tui_hosts::terminal_loss_cause;
+mod terminal_loss_cause;
 #[cfg(any(unix, windows))]
 mod terminal_loss_log;
 mod terminal_metadata;
 mod terminal_tail;
 mod tree_reply_flight;
-pub(crate) use cmux_tui_hosts::tree_reply_text;
+mod tree_reply_text;
 pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
 mod walk_counters;
@@ -202,9 +202,9 @@ use cmux_tui_platform::process_identity;
 pub use cmux_tui_platform::process_resources;
 mod protocol_key;
 pub mod server;
-pub(crate) use cmux_tui_hosts::server_protocol;
+mod server_protocol;
 pub mod session_state_import;
-pub(crate) use cmux_tui_hosts::socket_path;
+mod socket_path;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod starter;
 mod tree_wire;

@@ -246,7 +246,11 @@ pub(crate) enum JournalIngressEvent {
 /// Which bounded ingress lane an event travels on. Terminal bytes and their
 /// barriers never wait behind producers, and producers never wait behind a
 /// large output burst.
-pub(crate) use crate::diagnostics::JournalLane;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JournalLane {
+    Terminal,
+    Durable,
+}
 
 impl JournalIngressEvent {
     pub(crate) fn lane(&self) -> JournalLane {

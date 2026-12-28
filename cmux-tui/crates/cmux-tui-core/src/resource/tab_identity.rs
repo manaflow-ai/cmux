@@ -37,9 +37,3 @@ impl TabResourceIdentity {
         Ok(Self::persisted_browser(TabPublicId::random()?, BrowserPublicId::random()?))
     }
 }
-
-impl AsRef<str> for TerminalPublicId {
-    fn as_ref(&self) -> &str {
-        self.as_str()
-    }
-}

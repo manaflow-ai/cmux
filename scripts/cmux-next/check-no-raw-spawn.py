@@ -52,7 +52,7 @@ import re
 import sys
 import threading
 
-CRATES = ("cmux-tui-apps", "cmux-tui-git", "cmux-tui-hosts", "cmux-tui-core", "cmux-tui", "cmux-tui-platform", "cmux-pty")
+CRATES = ("cmux-tui-apps", "cmux-tui-git", "cmux-tui-core", "cmux-tui", "cmux-tui-platform", "cmux-pty")
 SKIP_DIRS = {"target", ".build", "tests", "benches", "examples", "fixtures"}
 BASELINE = "scripts/cmux-next/raw-spawn-baseline.tsv"
 

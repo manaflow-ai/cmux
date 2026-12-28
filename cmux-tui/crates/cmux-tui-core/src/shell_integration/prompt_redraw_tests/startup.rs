@@ -1,7 +1,6 @@
 //! New shells must leave one prompt through the first viewer's resize and replay.
 
 use super::*;
-use std::fs;
 
 const PROMPT: &str = "new-terminal-prompt> ";
 

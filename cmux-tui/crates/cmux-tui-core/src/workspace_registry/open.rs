@@ -1,7 +1,18 @@
 // Extracted from workspace_registry.rs; this module owns open and initialization.
 use super::*;
 
-pub(crate) use cmux_tui_hosts::sqlite_open::open_registry_database_with_flags;
+pub(crate) fn open_registry_database_with_flags(
+    path: &Path,
+    flags: OpenFlags,
+) -> anyhow::Result<Connection> {
+    let path = sqlite_filesystem_path(path)?;
+    #[cfg(windows)]
+    let connection = Connection::open_with_flags_and_vfs(path.as_ref(), flags, "win32-longpath")?;
+    #[cfg(not(windows))]
+    let connection = Connection::open_with_flags(path.as_ref(), flags)?;
+    connection.set_prepared_statement_cache_capacity(REGISTRY_STATEMENT_CACHE_CAPACITY);
+    Ok(connection)
+}
 
 pub(crate) fn open_registry_database(path: &Path) -> anyhow::Result<Connection> {
     open_registry_database_with_flags(path, OpenFlags::default()).map(registry_connection::hooked)
@@ -16,7 +27,9 @@ pub(crate) fn open_registry_database(path: &Path) -> anyhow::Result<Connection> 
 /// the caller tries again later. `busy_timeout` is restored to `restore`.
 pub(crate) use cmux_tui_apps::apps::storage::truncate_wal_after_delete;
 
-pub(crate) use cmux_tui_hosts::sqlite_open::open_registry_database_read_only;
+pub(crate) fn open_registry_database_read_only(path: &Path) -> anyhow::Result<Connection> {
+    open_registry_database_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
 
 impl std::fmt::Debug for WorkspaceRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

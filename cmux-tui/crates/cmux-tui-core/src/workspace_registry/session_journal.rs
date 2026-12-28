@@ -66,7 +66,25 @@ impl JournalReplayPolicy {
     }
 }
 
-pub use crate::diagnostics::JournalSensitivity;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JournalSensitivity {
+    Public,
+    Metadata,
+    Sensitive,
+    Secret,
+}
+
+impl JournalSensitivity {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::Metadata => "metadata",
+            Self::Sensitive => "sensitive",
+            Self::Secret => "secret",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JournalProducer {
