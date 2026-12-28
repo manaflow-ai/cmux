@@ -3,7 +3,6 @@ src/agent-session/acpmux/App.tsx	1
 src/agent-session/acpmux/ComposerPickers.tsx	3
 src/agent-session/acpmux/ComposerQueue.tsx	1
 src/agent-session/acpmux/conversation/Markdown.tsx	1
-src/agent-session/acpmux/conversation/stepWindow.tsx	1
 src/agent-session/acpmux/ModelPicker.tsx	1
 src/agent-session/acpmux/QuickModelColumns.tsx	1
 src/agent-session/acpmux/subagents/SubagentTray.tsx	1
