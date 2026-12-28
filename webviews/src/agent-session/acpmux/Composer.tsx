@@ -55,7 +55,7 @@ import { chatProcessesHere } from "./processTerminal";
 import type { Project } from "./ProjectChooser";
 import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
-import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
+import { chatHasFirstSend, showsLocationRow, useStripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import type { QueueReturns } from "./composerRestore";
 import type { ComposerQueueHandle } from "./ComposerQueue";
@@ -903,20 +903,36 @@ function ComposerFrame({
   // A press outside an open chip menu only closes it (menuPressGuard.ts).
   useMenuPressGuard();
   /// Where the open Search files palette draws (the form's parent); null while closed.
-  const [findingFiles, setFindingFiles] = useState<HTMLElement | null>(null);
-  // `/help`'s sheet (HelpSheet.tsx), where the `/` list draws.
-  const [helpOpen, setHelpOpen] = useState(false);
-  useEffect(() => setHelpOpen(false), [sessionId]);
-  const openFileSearch = () => setFindingFiles(form.current?.parentElement ?? null);
-  // A new folder (another chat) closes the palette, so no stale row stays pickable.
-  useEffect(() => setFindingFiles(null), [searchFiles]);
+  // Keyed by `searchFiles` so switching chats/folders closes the palette on Frame 1 with no post-paint flash.
+  const [findingFilesFor, setFindingFilesFor] = useState<{ key: typeof searchFiles; host: HTMLElement } | undefined>(
+    undefined,
+  );
+  const findingFiles =
+    findingFilesFor !== undefined && findingFilesFor.key === searchFiles ? findingFilesFor.host : null;
+  // `/help`'s sheet (HelpSheet.tsx), where the `/` list draws. Keyed by `sessionId` so switching chats closes it on Frame 1.
+  const [helpOpenFor, setHelpOpenFor] = useState<{ session: string | undefined } | undefined>(undefined);
+  const helpOpen = helpOpenFor !== undefined && helpOpenFor.session === sessionId;
+  useLayoutEffect(() => {
+    if (helpOpenFor !== undefined && helpOpenFor.session !== sessionId) {
+      setHelpOpenFor((current) => (current !== undefined && current.session !== sessionId ? undefined : current));
+    }
+  }, [helpOpenFor, sessionId]);
+  useLayoutEffect(() => {
+    if (findingFilesFor !== undefined && findingFilesFor.key !== searchFiles) {
+      setFindingFilesFor((current) => (current !== undefined && current.key !== searchFiles ? undefined : current));
+    }
+  }, [findingFilesFor, searchFiles]);
+  const openFileSearch = useCallback(() => {
+    const host = form.current?.parentElement;
+    setFindingFilesFor(host ? { key: searchFiles, host } : undefined);
+  }, [searchFiles]);
   // Search Files… (command palette, cx-ncc.69) opens the same search as the + menu.
   useEffect(() => {
     if (!searchFiles) return;
     const open = () => openFileSearch();
     window.addEventListener("cmux-acpmux-searchFiles", open);
     return () => window.removeEventListener("cmux-acpmux-searchFiles", open);
-  }, [searchFiles]);
+  }, [openFileSearch, searchFiles]);
   // Search files covers the transcript, so it mounts in the composer's parent (pane's main column),
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
@@ -1122,7 +1138,6 @@ function ComposerFrame({
   /// A folder-trust recovery carries only draft text: keep source chips with their chat while the destination is selected, release once rendered.
   const suppressedAttachmentCarry = useRef<{ from?: string } | undefined>(undefined);
   // After a new chat shows its location strip, keep its layout slot through the first send; reset on session key so a reopened chat doesn't inherit it.
-  const [locationSlot, setLocationSlot] = useState<StripSlot>({});
   const sendButton = useRef<HTMLButtonElement>(null);
   const {
     showContextUsage,
@@ -2238,7 +2253,7 @@ function ComposerFrame({
         plusDraft.current = undefined;
         edit("", 0);
         sentAt.current = Date.now();
-        setHelpOpen(true);
+        setHelpOpenFor({ session: sessionId });
         return true;
       }
       if (owned.name === "import") {
@@ -3013,17 +3028,14 @@ function ComposerFrame({
   const locationKey = snapshot.sessionId ?? snapshot.summary?.sessionId;
   // A gallery or reopened pane can render an unselected snapshot before its session arrives.
   // A slot counts only after the visible strip was seen for a known session, so it never reserves space for another started chat.
-  const stripNow = stripSlot(locationSlot, {
+  const keepLocationSlot = useStripSlot({
     visible: locationVisible,
     session: locationKey,
     queued: ownQueue(snapshot.queue).length > 0,
     stackAbove,
     // The relaunch copy drew the slot: the live composer keeps it, so the swap moves nothing.
-    restored: locationSlot.session === undefined && !locationVisible && restoredStripSlot(locationKey),
+    readRestored: () => restoredStripSlot(locationKey),
   });
-  // Slot as last rendered, kept until its session changes (new object every render).
-  if (stripNow.slot.session !== locationSlot.session) setLocationSlot(stripNow.slot);
-  const keepLocationSlot = stripNow.keep;
   // Page's route to its acpmux; ComposerContext keys lists on that name, not this object.
   const route = chatPlace(snapshot);
   const context = locationVisible ? (
@@ -3654,11 +3666,11 @@ function ComposerFrame({
           <FileSearch
             search={searchFiles}
             onClose={() => {
-              setFindingFiles(null);
+              setFindingFilesFor(undefined);
               field.current?.focus();
             }}
             onPick={(path) => {
-              setFindingFiles(null);
+              setFindingFilesFor(undefined);
               mention(path);
             }}
           />,
@@ -3898,11 +3910,11 @@ function ComposerFrame({
                 <HelpSheet
                   commands={listed}
                   onInsert={(command) => {
-                    setHelpOpen(false);
+                    setHelpOpenFor(undefined);
                     pickFromPlus(command);
                   }}
                   onClose={() => {
-                    setHelpOpen(false);
+                    setHelpOpenFor(undefined);
                     focusRoute(field.current, "person", "/help closed: the composer");
                   }}
                 />
