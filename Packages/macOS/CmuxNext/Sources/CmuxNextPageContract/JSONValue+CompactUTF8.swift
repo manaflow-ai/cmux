@@ -144,7 +144,13 @@ public extension JSONValue {
         return status == 0 ? key : nil
     }()
 
-    nonisolated static func threadLocalEncoder() -> JSONEncoder {
+    /// Encodes a `Sendable` `Encodable` value into a `JSONValue` off the caller's actor (or `.null` on error).
+    @concurrent
+    nonisolated static func encodeOffMain<T: Encodable & Sendable>(_ value: T) async -> JSONValue {
+        (try? parse(Self.threadLocalEncoder().encode(value))) ?? .null
+    }
+
+    private nonisolated static func threadLocalEncoder() -> JSONEncoder {
         guard let key = encoderTLSKey else { return JSONEncoder() }
         if let raw = pthread_getspecific(key) {
             return Unmanaged<ThreadEncoder>.fromOpaque(raw).takeUnretainedValue().encoder

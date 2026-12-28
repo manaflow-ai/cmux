@@ -331,10 +331,4 @@ public extension JSONValue {
     nonisolated static func parseOffMain(_ text: String) async -> JSONValue? {
         try? parse(Data(text.utf8))
     }
-
-    /// Encodes a `Sendable` `Encodable` value into a `JSONValue` off the caller's actor (or `.null` on error).
-    @concurrent
-    nonisolated static func encodeOffMain<T: Encodable & Sendable>(_ value: T) async -> JSONValue {
-        (try? parse(threadLocalEncoder().encode(value))) ?? .null
-    }
 }
