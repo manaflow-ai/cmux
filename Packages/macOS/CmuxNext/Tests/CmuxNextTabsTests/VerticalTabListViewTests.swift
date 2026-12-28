@@ -196,4 +196,43 @@ import Testing
         harness.list.mouseUp(with: try harness.event(.leftMouseUp, at: winPoint(y: row0.frame.minY + 4)))
         #expect(clicks == 4)
     }
+
+    @Test func hoveringVerticalTabsForwardsToStripOnHoverTabAndClearsOnExitHideAndTabClose() throws {
+        let model = TabStripModel(tabs: [TabItem(id: TabID("t0"), title: "One"), TabItem(id: TabID("t1"), title: "Two"),
+                                         TabItem(id: TabID("g0"), title: "Grouped", groupID: TabGroupID("g"))],
+                                  groups: [TabGroupItem(id: TabGroupID("g"), name: "Group", colorToken: .green)],
+                                  selectedID: TabID("t0"))
+        let strip = TabStripView(model: model)
+        var events: [TabID?] = []
+        strip.onHoverTab = { events.append($0) }
+        let list = VerticalTabListView(following: strip)
+        list.frame = NSRect(x: 0, y: 0, width: VerticalTabListView.expandedWidth, height: 400)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { window.closeAfterTest() }
+        window.contentView = list
+        window.orderFrontRegardless()
+        list.layoutSubtreeIfNeeded()
+        list.relayout()
+
+        func rowPoint(_ kind: VerticalTabListLayout.RowKind, dx: CGFloat = 12) throws -> CGPoint {
+            let row = try #require(list.listLayout.rows.first { $0.kind == kind })
+            let rect = list.viewRect(row.frame)
+            return CGPoint(x: rect.minX + dx, y: rect.midY)
+        }
+
+        // Hovering t1 fires once; repeated pointer moves within t1 do not re-fire.
+        list.updateHover(at: try rowPoint(.tab(TabID("t1")), dx: 12))
+        list.updateHover(at: try rowPoint(.tab(TabID("t1")), dx: 24))
+        // Moving onto a non-tab row (group header) clears the hovered tab.
+        list.updateHover(at: try rowPoint(.groupHeader(TabGroupID("g"))))
+        // Hovering g0 then hiding clears the hovered tab.
+        list.updateHover(at: try rowPoint(.tab(TabID("g0"))))
+        list.viewDidHide()
+        // Hovering t1 then closing t1 clears the hovered tab on modelChanged.
+        list.updateHover(at: try rowPoint(.tab(TabID("t1"))))
+        model.tabs.removeAll { $0.id == TabID("t1") }
+        list.modelChanged()
+
+        #expect(events == [TabID("t1"), nil, TabID("g0"), nil, TabID("t1"), nil])
+    }
 }

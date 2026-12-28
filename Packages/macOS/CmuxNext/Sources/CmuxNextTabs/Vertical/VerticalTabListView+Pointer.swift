@@ -63,8 +63,7 @@ extension VerticalTabListView {
         let content = contentPoint(point)
         let row = bounds.contains(point) ? listLayout.row(at: content) : nil
         let kind = row?.kind == .separator ? nil : row?.kind
-        var changed = kind != hovered
-        hovered = kind
+        var changed = setHoveredKind(kind)
         let close = row.flatMap { row in closeFrame(row)?.insetBy(dx: -2, dy: -2).contains(content) == true ? Self.tabID(row.kind) : nil }
         let audio = close == nil ? row.flatMap { row in audioFrame(row)?.contains(content) == true ? Self.tabID(row.kind) : nil } : nil
         changed = changed || close != hoveredClose || audio != hoveredAudio
@@ -80,9 +79,19 @@ extension VerticalTabListView {
         }
     }
 
+    @discardableResult
+    private func setHoveredKind(_ kind: VerticalTabListLayout.RowKind?) -> Bool {
+        guard kind != hovered else { return false }
+        let previousTab = hovered.flatMap(Self.tabID)
+        hovered = kind
+        let nextTab = kind.flatMap(Self.tabID)
+        if nextTab != previousTab { onHoverTab?(nextTab) }
+        return true
+    }
+
     func clearHover() {
-        guard hovered != nil || hoveredClose != nil || hoveredAudio != nil else { return }
-        hovered = nil
+        let hadHover = setHoveredKind(nil)
+        guard hadHover || hoveredClose != nil || hoveredAudio != nil else { return }
         hoveredClose = nil
         hoveredAudio = nil
         needsDisplay = true
@@ -173,6 +182,7 @@ extension VerticalTabListView {
                     started.haptics.update(started.effectiveSlot(origin))
                 }
                 drag = started
+                clearHover()
                 hoverTimer.cancel()
             }
             autoscroll(toward: point)

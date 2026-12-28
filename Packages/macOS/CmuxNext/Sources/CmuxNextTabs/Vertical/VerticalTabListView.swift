@@ -40,6 +40,8 @@ public final class VerticalTabListView: NSView {
     public static var expandedWidth: CGFloat { VerticalTabTunables.expandedWidth.value }
     /// Width at rest when collapsed.
     public static var collapsedWidth: CGFloat { VerticalTabTunables.collapsedWidth.value }
+    /// Called when the hovered tab changes (nil when the pointer leaves tabs, hides, or drags), matching `TabStripView.onHoverTab`.
+    public var onHoverTab: ((TabID?) -> Void)?
     /// The list wants a frame wider than `reservedWidth` now (hover expansion), or no longer; the host
     /// lays it out again.
     public var onHoverExpansionChange: ((Bool) -> Void)?
@@ -129,6 +131,7 @@ public final class VerticalTabListView: NSView {
             tokenObservation = nil
             selectionEscape.remove()
             groupEditor.hide()
+            clearHover()
             endHoverExpansion()
             return
         }
@@ -138,6 +141,7 @@ public final class VerticalTabListView: NSView {
 
     public override func viewDidHide() {
         super.viewDidHide()
+        clearHover()
         groupEditor.hide()
     }
 
@@ -168,6 +172,7 @@ public final class VerticalTabListView: NSView {
     /// The model changed: lay the rows out again and keep the selected tab in view.
     func modelChanged() {
         relayout()
+        if let id = hovered.flatMap(Self.tabID), model.tab(id) == nil { clearHover() }
         if model.multiSelection.isMultiple { selectionEscape.install() } else { selectionEscape.remove() }
         if model.selectedID != lastSelectedID {
             lastSelectedID = model.selectedID

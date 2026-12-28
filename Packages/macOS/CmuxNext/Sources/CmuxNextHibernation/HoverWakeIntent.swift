@@ -5,20 +5,26 @@ package import CmuxNextCompat
 package nonisolated enum HoverWakeTarget: Hashable, Sendable {
     case tab(String)
     case workspace(String, window: String)
+    case screen(String, window: String)
 
-    /// The tabs the click would show: the tab, or what `workspaceTabs` resolves for the row's window.
-    package func pages(_ workspaceTabs: (_ workspace: String, _ window: String) -> [String]) -> [String] {
+    /// The tabs the click would show: the tab, or what `workspaceTabs`/`screenTabs` resolves for the window.
+    package func pages(
+        _ workspaceTabs: (_ workspace: String, _ window: String) -> [String],
+        screenTabs: (_ screen: String, _ window: String) -> [String] = { _, _ in [] }
+    ) -> [String] {
         switch self {
         case let .tab(key): [key]
         case let .workspace(id, window): workspaceTabs(id, window)
+        case let .screen(id, window): screenTabs(id, window)
         }
     }
 
-    /// The cause a restore logs (`prewarm hover`, `prewarm workspace-hover`).
+    /// The cause a restore logs (`prewarm hover`, `prewarm workspace-hover`, `prewarm screen-hover`).
     package var cause: String {
         switch self {
         case .tab: "hover"
         case .workspace: "workspace-hover"
+        case .screen: "screen-hover"
         }
     }
 }

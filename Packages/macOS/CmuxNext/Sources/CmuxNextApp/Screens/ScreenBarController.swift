@@ -50,7 +50,7 @@ final class ScreenBarController {
         // A rest on another screen's tab attaches its shown terminals ahead (plans/cmux-next/workspace-prewarm-DESIGN.md).
         view.onHoverTab = { [weak content] id in
             guard let content, !content.isParked else { return }
-            content.services.windows.controller(for: content.state.id)?.prewarm.noteScreen(id?.rawValue)
+            content.services.windows.controller(for: content.state.id)?.prewarm.noteScreen(id?.rawValue); content.services.cache.hibernation?.noteScreenHover(id?.rawValue, window: content.state.id)
         }
         apply(Self.snapshot(content, emojiIcons: emojiIcons))
         observation = Task { [weak self] in
