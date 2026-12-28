@@ -237,26 +237,33 @@ type BuiltStepWindow = {
   readonly usual: number | undefined;
   readonly heights: StepHeights;
   readonly index: ReadonlyMap<string, number>;
-  readonly measured: ReadonlyMap<string, number>;
 };
 
-const EMPTY_MEASURED: ReadonlyMap<string, number> = new Map();
+/// Per-instance incremental height cache for `useStepWindow`: rebuilds its Fenwick tree only when
+/// `keys` or `usual` changes, while individual step measurements update in O(log N) with zero map copies.
+class StepWindowCache {
+  readonly measured = new Map<string, number>();
+  usual: number | undefined = undefined;
+  built: BuiltStepWindow | undefined = undefined;
 
-function buildStepWindow(
-  keys: readonly string[],
-  measured: ReadonlyMap<string, number>,
-  usual: number | undefined,
-  quiet?: (at: number) => boolean,
-): BuiltStepWindow {
-  const pitch = usual ?? STEP_PX;
-  const values = new Float64Array(keys.length);
-  const index = new Map<string, number>();
-  for (let at = 0; at < keys.length; at++) {
-    const key = keys[at]!;
-    index.set(key, at);
-    values[at] = measured.get(key) ?? (quiet?.(at) ? 0 : pitch);
+  ensure(keys: readonly string[], quiet?: (at: number) => boolean): BuiltStepWindow {
+    if (this.built?.keys === keys && this.built.usual === this.usual) return this.built;
+    const pitch = this.usual ?? STEP_PX;
+    const values = new Float64Array(keys.length);
+    const index = new Map<string, number>();
+    for (let at = 0; at < keys.length; at++) {
+      const key = keys[at]!;
+      index.set(key, at);
+      values[at] = this.measured.get(key) ?? (quiet?.(at) ? 0 : pitch);
+    }
+    this.built = { keys, usual: this.usual, heights: new StepHeights(values), index };
+    return this.built;
   }
-  return { keys, usual, heights: new StepHeights(values), index, measured };
+
+  setUsual(usual: number, keys: readonly string[], quiet?: (at: number) => boolean): BuiltStepWindow {
+    this.usual = usual;
+    return this.ensure(keys, quiet);
+  }
 }
 
 export function useStepWindow({
@@ -270,21 +277,11 @@ export function useStepWindow({
   quiet?: (at: number) => boolean;
   pinned?: readonly number[];
 }): StepPiece[] {
-  /// Heights read so far, by step key; kept across shape changes.
-  const measured = useRef(new Map<string, number>());
-  /// The usual step's height, from the first steps drawn.
-  const usual = useRef<number | undefined>(undefined);
-  const [builtState, setBuiltState] = useState<BuiltStepWindow>(() =>
-    buildStepWindow(keys, EMPTY_MEASURED, undefined, quiet),
-  );
-  let activeBuilt = builtState;
-  if (builtState.keys !== keys) {
-    activeBuilt = buildStepWindow(keys, builtState.measured, builtState.usual, quiet);
-    setBuiltState(activeBuilt);
-  }
+  const [cache] = useState(() => new StepWindowCache());
+  const activeBuilt = cache.ensure(keys, quiet);
   const { heights, index } = activeBuilt;
-  const built = useRef<BuiltStepWindow>(activeBuilt);
   const [view, setView] = useState<View>(() => ({ top: 0, height: BOX_PX }));
+  const [, redraw] = useState(0);
   // The focused step, by key (survives shape changes).
   const [focused, setFocused] = useState<string | undefined>(undefined);
   // Steps a held selection runs over, first and last (cleared when it collapses).
@@ -334,14 +331,13 @@ export function useStepWindow({
 
   // Keep refs synced before the post-draw measurement layout effect runs.
   useLayoutEffect(() => {
-    built.current = activeBuilt;
     drawn.current = { first, last, pieces };
     measure.current = (scrollOnly = false, sync = false) => {
       const node = listRef.current;
       if (!node || !node.getClientRects().length) return false;
       const ancestors = resolveAncestors(node, ancestorsRef.current);
-      const now = built.current;
-      const skipMeasured = scrollOnly && usual.current !== undefined;
+      const now = cache.built ?? activeBuilt;
+      const skipMeasured = scrollOnly && cache.usual !== undefined;
       let changed = false;
       let viewInfo: (View & { clip?: HTMLElement }) | undefined;
       let anchor = -1;
@@ -366,10 +362,10 @@ export function useStepWindow({
         const at = now.index.get(key);
         if (at === undefined) continue;
         seen.add(at);
-        if (skipMeasured && measured.current.has(key)) continue;
+        if (skipMeasured && cache.measured.has(key)) continue;
         if (!viewInfo) ensureView();
         const height = outerHeight(child);
-        measured.current.set(key, height);
+        cache.measured.set(key, height);
         if (now.heights.set(at, height)) changed = true;
       }
       // A mounted step with no element draws nothing (a quiet thought).
@@ -378,18 +374,17 @@ export function useStepWindow({
           for (let at = piece.from; at < piece.to; at++)
             if (!seen.has(at)) {
               const key = now.keys[at]!;
-              if (skipMeasured && measured.current.get(key) === 0) continue;
+              if (skipMeasured && cache.measured.get(key) === 0) continue;
               if (!viewInfo) ensureView();
-              measured.current.set(key, 0);
+              cache.measured.set(key, 0);
               if (now.heights.set(at, 0)) changed = true;
             }
-      if (usual.current === undefined && seen.size) {
+      if (cache.usual === undefined && seen.size) {
         // The usual step is the median drawn one, so a tall lead thought or failure doesn't set it; unmeasured steps take it.
         const sizes = [...seen].map((at) => now.heights.height(at)).filter((height) => height > 0);
         sizes.sort((a, b) => a - b);
         if (sizes.length) {
-          usual.current = sizes[sizes.length >> 1]!;
-          built.current = buildStepWindow(keys, new Map(measured.current), usual.current, quiet);
+          cache.setUsual(sizes[sizes.length >> 1]!, keys, quiet);
           changed = true;
         }
       }
@@ -401,10 +396,7 @@ export function useStepWindow({
         return false;
       }
       const { top, clip } = ensureView();
-      const nextBuilt: BuiltStepWindow =
-        built.current === now ? { ...now, measured: new Map(measured.current) } : built.current;
-      built.current = nextBuilt;
-      const nextHeights = nextBuilt.heights;
+      const nextHeights = (cache.built ?? now).heights;
       // A view top past the list's end is under every step: the whole change is above it.
       const moved =
         anchor < 0 || !heldByView(node, top, clip, drawnRow!, ancestors)
@@ -422,15 +414,15 @@ export function useStepWindow({
       if (clip && Math.abs(shift) >= 0.5) writeScrollBy(clip, shift, "steps");
       // The transcript places the rows under this one before paint while its height settles.
       markHeightFold(node, SETTLE_MS);
-      if (sync) commitStepsSync(() => setBuiltState(nextBuilt));
-      else setBuiltState(nextBuilt);
+      if (sync) commitStepsSync(() => redraw((n) => n + 1));
+      else redraw((n) => n + 1);
       return true;
     };
     readFollow.current = (useCushion) => {
       const node = listRef.current;
       if (!node) return undefined;
       const next = readView(node, ancestorsRef.current);
-      const currentHeights = built.current.heights;
+      const currentHeights = (cache.built ?? activeBuilt).heights;
       if (useCushion && withinScrollCushion(currentHeights, next, drawn.current.first, drawn.current.last))
         return undefined;
       const [from, to] = range(currentHeights, next);
@@ -502,12 +494,12 @@ export function useStepWindow({
         setSpan((prior) => (prior ? null : prior));
         return;
       }
-      const total = built.current!.keys.length;
+      const total = cache.built!.keys.length;
       const stepAt = (target: Node, end: boolean): number => {
         if (!node.contains(target) || target === node) return end ? total - 1 : 0;
         const child = childOf(target);
         const step = child?.dataset.step;
-        if (step !== undefined) return built.current!.index.get(step) ?? (end ? total - 1 : 0);
+        if (step !== undefined) return cache.built!.index.get(step) ?? (end ? total - 1 : 0);
         const from = Number(child?.dataset.restFrom);
         const to = Number(child?.dataset.restTo);
         if (Number.isFinite(from) && Number.isFinite(to)) return end ? to - 1 : from;
@@ -531,7 +523,7 @@ export function useStepWindow({
       node.removeEventListener("focusout", focusout);
       doc.removeEventListener("selectionchange", selection);
     };
-  }, [listRef]);
+  }, [cache, listRef]);
 
   return pieces;
 }
