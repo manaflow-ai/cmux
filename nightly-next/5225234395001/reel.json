@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "build": "5225234395001",
+  "notes": "notes/5225234395001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90468,
+      "title": "perf(webviews): avoid copying measurement map on scroll in useStepWindow",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90474,
+      "title": "perf(bundle): fold 65 loose pages/__shared raw JS/CSS files into chunks.pack as raw-DEFLATE (-472 KiB APFS)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90471,
+      "title": "fix(webviews): refresh SubagentTray listTrack snapshot when leaving map changes",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90471/hv-d6a0cfb7be04-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90444,
+      "title": "fix(webviews): guard CookieBackups, FileSidebar, BookmarksPage keys and NewTabPage/ComposerQueue timers (Wave 34)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90444/hv-80abfeef835e-flow-after.mp4",
+      "source": "manual",
+      "note": "12 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90463,
+      "title": "perf(cmux-cloud-machine): zero-alloc capability/name checks, Value borrow deserialize, and single-buffer URL/error formatting",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90458,
+      "title": "fix(webviews): guard PersonMessageCard, NextStepCard, DiagramViewer, ImageViewer, and Feed AnswerControls",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90422,
+      "title": "perf(bundle): pack cold subpage index.html, AgentQuestion fixtures archive, and agent-pane XZ assets (-228 KiB APFS)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90422/hv-1d9ecb23bc9f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90462,
+      "title": "perf(webviews): eliminate React Compiler bailout in SubagentTray (wave 18)",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90462/hv-6f4a61463de0-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90445,
+      "title": "fix(webviews): guard background/preview/RunElsewhere/Keybindings keys and RunElsewhere start lifecycle (Wave 35)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90465,
+      "title": "perf(webviews): eliminate React Compiler bailout in conversation/stepWindow (wave 19)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90432,
+      "title": "perf(bundle): replace 515 KiB psl crate with 38 KiB zstd PublicSuffixList.dat (~-477 KiB/arch)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
