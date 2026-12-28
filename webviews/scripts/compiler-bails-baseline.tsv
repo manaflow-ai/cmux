@@ -22,5 +22,4 @@ src/agent-session/acpmux/subagents/trayGlide.ts	1
 src/agent-session/acpmux/subagents/trayMotion.tsx	1
 src/agent-session/acpmux/subagents/trayMotionModel.ts	1
 src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx	2
-src/agent-session/acpmux/useFolderTrustAsk.ts	1
 src/agent-session/acpmux/VirtualTranscript.tsx	3

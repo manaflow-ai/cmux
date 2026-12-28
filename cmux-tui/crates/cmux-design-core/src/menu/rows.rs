@@ -2,6 +2,8 @@
 //! sizing in GlassMenuListView.swift): which items show, which one a shortcut presses, how a
 //! shortcut reads, type-to-jump, and the list's fitting size and row frames.
 
+use std::borrow::Cow;
+
 use super::Rect;
 use serde::{Deserialize, Serialize};
 
@@ -60,14 +62,40 @@ pub fn rows(items: &[MenuItem]) -> Vec<Option<usize>> {
     rows
 }
 
+#[inline]
+fn eq_lowercased(raw: &str, lowered_target: &str) -> bool {
+    if raw.is_ascii() && lowered_target.is_ascii() {
+        raw.eq_ignore_ascii_case(lowered_target)
+    } else {
+        raw.to_lowercase() == lowered_target
+    }
+}
+
+#[inline]
+fn has_uppercase_change(key: &str) -> bool {
+    if key.is_ascii() {
+        key.bytes().any(|b| b.is_ascii_uppercase())
+    } else {
+        key != key.to_lowercase()
+    }
+}
+
 /// `GlassMenuRow.item(matching:in:)`: the path (an index per menu level) of the enabled, visible
 /// item whose key equivalent `characters` with `flags` presses, or `None`.
 pub fn item_matching(characters: &str, flags: Modifiers, items: &[MenuItem]) -> Option<Vec<usize>> {
-    let pressed = characters.to_lowercase();
+    if characters.is_empty() {
+        return None;
+    }
+    let pressed: Cow<'_, str> =
+        if characters.is_ascii() && !characters.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Borrowed(characters)
+        } else {
+            Cow::Owned(characters.to_lowercase())
+        };
     if pressed.is_empty() {
         return None;
     }
-    find(&pressed, flags, items)
+    find(pressed.as_ref(), flags, items)
 }
 
 fn find(pressed: &str, flags: Modifiers, items: &[MenuItem]) -> Option<Vec<usize>> {
@@ -83,11 +111,11 @@ fn find(pressed: &str, flags: Modifiers, items: &[MenuItem]) -> Option<Vec<usize
             continue;
         }
         let key = &item.key_equivalent;
-        if key.is_empty() || !item.enabled || key.to_lowercase() != pressed {
+        if key.is_empty() || !item.enabled || !eq_lowercased(key, pressed) {
             continue;
         }
         let mut wanted = item.mask();
-        if *key != key.to_lowercase() {
+        if has_uppercase_change(key) {
             wanted.shift = true;
         }
         if wanted == flags {
@@ -102,29 +130,34 @@ pub fn shortcut(key: &str, mask: Modifiers) -> Option<String> {
     if key.is_empty() {
         return None;
     }
-    let mut text = String::new();
+    let mut text = String::with_capacity(12 + key.len());
     if mask.control {
         text.push('⌃');
     }
     if mask.option {
         text.push('⌥');
     }
-    let shifted = key != key.to_lowercase();
+    let shifted = has_uppercase_change(key);
     if mask.shift || shifted {
         text.push('⇧');
     }
     if mask.command {
         text.push('⌘');
     }
-    let name = match key {
-        "\r" => "↩".to_string(),
-        "\u{1b}" => "⎋".to_string(),
-        "\t" => "⇥".to_string(),
-        " " => "Space".to_string(),
-        "\u{8}" | "\u{7f}" => "⌫".to_string(),
-        _ => key.to_uppercase(),
-    };
-    Some(text + &name)
+    match key {
+        "\r" => text.push('↩'),
+        "\u{1b}" => text.push('⎋'),
+        "\t" => text.push('⇥'),
+        " " => text.push_str("Space"),
+        "\u{8}" | "\u{7f}" => text.push('⌫'),
+        _ if key.is_ascii() => {
+            for b in key.bytes() {
+                text.push(char::from(b.to_ascii_uppercase()));
+            }
+        }
+        _ => text.push_str(&key.to_uppercase()),
+    }
+    Some(text)
 }
 
 /// `GlassMenuTypeSelect.timeout`: the pause (seconds) after which typing starts a new search.
@@ -157,17 +190,42 @@ impl TypeSelect {
         }
         self.last_time = Some(time);
         self.typed.push_str(&typed_now);
-        let folded: Vec<Option<String>> = titles.iter().map(|t| t.as_deref().map(fold)).collect();
         let first = self.typed.chars().next()?;
+        let mut folded_buf = String::new();
         if self.typed.chars().all(|c| c == first) {
             let start = current.map_or(0, |c| c + 1);
-            let count = folded.len();
-            let prefix = first.to_string();
+            let count = titles.len();
             return (start..count).chain(0..start.min(count)).find(|&i| {
-                folded.get(i).and_then(|t| t.as_deref()).is_some_and(|t| t.starts_with(&prefix))
+                titles.get(i).and_then(|t| t.as_deref()).is_some_and(|title| {
+                    fold_into(title, &mut folded_buf);
+                    folded_buf.starts_with(first)
+                })
             });
         }
-        folded.iter().position(|t| t.as_deref().is_some_and(|t| t.starts_with(&self.typed)))
+        titles.iter().position(|t| {
+            t.as_deref().is_some_and(|title| {
+                fold_into(title, &mut folded_buf);
+                folded_buf.starts_with(&self.typed)
+            })
+        })
+    }
+}
+
+fn fold_into(text: &str, out: &mut String) {
+    out.clear();
+    if text.is_ascii() {
+        out.reserve(text.len());
+        for b in text.bytes() {
+            out.push(char::from(b.to_ascii_lowercase()));
+        }
+        return;
+    }
+    out.reserve(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            continue;
+        }
+        out.push(strip_accent(c));
     }
 }
 
@@ -175,12 +233,7 @@ impl TypeSelect {
 /// .diacriticInsensitive])` for Latin text): lowercase, accents dropped.
 pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars().flat_map(char::to_lowercase) {
-        if ('\u{300}'..='\u{36f}').contains(&c) {
-            continue;
-        }
-        out.push(strip_accent(c));
-    }
+    fold_into(text, &mut out);
     out
 }
 

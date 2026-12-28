@@ -177,15 +177,25 @@ pub fn join(folder: &str, name: &str) -> String {
     format!("{base}/{name}")
 }
 
+#[inline]
+pub(super) fn ext_in(ext: &str, table: &[&str]) -> bool {
+    if ext.is_ascii() {
+        table.iter().any(|candidate| ext.eq_ignore_ascii_case(candidate))
+    } else {
+        let lower = ext.to_lowercase();
+        table.contains(&lower.as_str())
+    }
+}
+
 /// `BackdropUserImages.isImage`: a picture or video type the picker reads, by extension.
 pub fn is_image(path: &str) -> bool {
-    let ext = path_extension(path).to_lowercase();
-    IMAGE_EXTENSIONS.contains(&ext.as_str()) || VIDEO_EXTENSIONS.contains(&ext.as_str())
+    let ext = path_extension(path);
+    ext_in(ext, &IMAGE_EXTENSIONS) || ext_in(ext, &VIDEO_EXTENSIONS)
 }
 
 /// `AppleWallpapers.isVideo`.
 pub fn is_video(path: &str) -> bool {
-    VIDEO_EXTENSIONS.contains(&path_extension(path).to_lowercase().as_str())
+    ext_in(path_extension(path), &VIDEO_EXTENSIONS)
 }
 
 /// `AppleWallpapers.hasCuts`: a movie whose file name has a light and a dark cut.
@@ -204,20 +214,34 @@ pub fn cut(path: &str, dark: bool) -> String {
 
 /// `AppleWallpapers.file(for:dark:)`: the appearance's cut when it is there, else the movie.
 pub fn video_file(path: &str, dark: bool, exists: &BTreeSet<String>) -> String {
-    let cut = cut(path, dark);
-    if has_cuts(path) && exists.contains(&cut) { cut } else { path.to_string() }
+    if has_cuts(path) {
+        let cut = cut(path, dark);
+        if exists.contains(&cut) {
+            return cut;
+        }
+    }
+    path.to_string()
 }
 
 /// `AppleWallpapers.isSafeAerialID`: 1 to 64 ASCII letters, digits or `-`.
 pub fn is_safe_aerial_id(id: &str) -> bool {
-    (1..=64).contains(&id.chars().count())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// Whether a selection's path is one [`wallpaper`] describes (`BackdropSelection.appleWallpaper`'s
 /// guard): a `.madesktop` file or a file under a Desktop Pictures folder.
 pub fn is_apple_wallpaper_path(path: &str) -> bool {
-    path.to_lowercase().ends_with(".madesktop") || path.contains("/Desktop Pictures/")
+    let is_madesktop = if path.is_ascii() {
+        const SUFFIX: &[u8] = b".madesktop";
+        path.len() >= SUFFIX.len()
+            && path
+                .as_bytes()
+                .get(path.len() - SUFFIX.len()..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(SUFFIX))
+    } else {
+        path.to_lowercase().ends_with(".madesktop")
+    };
+    is_madesktop || path.contains("/Desktop Pictures/")
 }
 
 /// Finder's order (`localizedStandardCompare`): case-insensitive, digit runs compared as
