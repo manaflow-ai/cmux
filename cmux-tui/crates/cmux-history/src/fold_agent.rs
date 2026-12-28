@@ -300,13 +300,21 @@ pub fn agent_title(provider: &str, cwd: Option<&str>) -> String {
 
 /// A provider's product name (not localized).
 pub fn provider_name(provider: &str) -> &str {
-    match provider.to_lowercase().as_str() {
-        "claude" | "claude-code" | "claude_code" => "Claude Code",
-        "codex" => "Codex",
-        "opencode" => "OpenCode",
-        "amp" => "Amp",
-        "gemini" => "Gemini",
-        _ => provider,
+    if provider.eq_ignore_ascii_case("claude")
+        || provider.eq_ignore_ascii_case("claude-code")
+        || provider.eq_ignore_ascii_case("claude_code")
+    {
+        "Claude Code"
+    } else if provider.eq_ignore_ascii_case("codex") {
+        "Codex"
+    } else if provider.eq_ignore_ascii_case("opencode") {
+        "OpenCode"
+    } else if provider.eq_ignore_ascii_case("amp") {
+        "Amp"
+    } else if provider.eq_ignore_ascii_case("gemini") {
+        "Gemini"
+    } else {
+        provider
     }
 }
 
@@ -323,24 +331,53 @@ fn last_path_component(path: &str) -> &str {
 /// The shell command that resumes `session_id` of `provider`, or `None`
 /// when cmux does not know the provider's resume flag.
 pub fn resume_command(provider: &str, session_id: &str) -> Option<String> {
-    let id = shell_quoted(session_id);
-    let command = match provider.to_lowercase().as_str() {
-        "claude" | "claude-code" | "claude_code" => format!("claude --resume {id}"),
-        "codex" => format!("codex resume {id}"),
-        "opencode" => format!("opencode --session {id}"),
-        "amp" => format!("amp threads continue {id}"),
-        "gemini" => format!("gemini --resume {id}"),
-        _ => return None,
+    let prefix = if provider.eq_ignore_ascii_case("claude")
+        || provider.eq_ignore_ascii_case("claude-code")
+        || provider.eq_ignore_ascii_case("claude_code")
+    {
+        "claude --resume "
+    } else if provider.eq_ignore_ascii_case("codex") {
+        "codex resume "
+    } else if provider.eq_ignore_ascii_case("opencode") {
+        "opencode --session "
+    } else if provider.eq_ignore_ascii_case("amp") {
+        "amp threads continue "
+    } else if provider.eq_ignore_ascii_case("gemini") {
+        "gemini --resume "
+    } else {
+        return None;
     };
-    Some(command)
+    let mut out = String::with_capacity(prefix.len() + session_id.len() + 2);
+    out.push_str(prefix);
+    push_shell_quoted(session_id, &mut out);
+    Some(out)
+}
+
+fn push_shell_quoted(word: &str, out: &mut String) {
+    if !word.is_empty()
+        && word.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'_' | b'.' | b':' | b'@' | b'/' | b'+' | b'=')
+        })
+    {
+        out.push_str(word);
+        return;
+    }
+    out.push('\'');
+    let mut rest = word;
+    while let Some((before, after)) = rest.split_once('\'') {
+        out.push_str(before);
+        out.push_str("'\\''");
+        rest = after;
+    }
+    out.push_str(rest);
+    out.push('\'');
 }
 
 /// A single shell word: plain when it has only safe characters, else
 /// single-quoted with embedded quotes escaped.
 pub fn shell_quoted(word: &str) -> String {
-    let safe = |ch: char| ch.is_ascii_alphanumeric() || "-_.:@/+=".contains(ch);
-    if !word.is_empty() && word.chars().all(safe) {
-        return word.to_owned();
-    }
-    format!("'{}'", word.replace('\'', "'\\''"))
+    let mut out = String::with_capacity(word.len() + 2);
+    push_shell_quoted(word, &mut out);
+    out
 }
