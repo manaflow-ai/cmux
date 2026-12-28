@@ -139,9 +139,9 @@ final class WorkspacesMetalController: NSObject {
     var applyScheduled = false
     /// A model with workspace rows has been shown: the first one is drawn with its commit (`update`).
     private(set) var showedRows = false
-    private var membershipKey: Int?
+    private(set) var membershipKey: Int?
     /// The model whose rows are shown (its `version`); -1: none, or an order no model has (a drop the list made).
-    private var shownVersion = -1
+    private(set) var shownVersion = -1
     /// Of the models waiting since the shown one, when each was patched from the one before (same sections): the
     /// items they changed, and those that moved within their section. Nil: the next apply compares the whole list.
     var pendingItems: Set<String>?
@@ -331,9 +331,6 @@ final class WorkspacesMetalController: NSObject {
         self.actions = actions
         self.metal = metal
         configureRefresh(actions.refresh != nil)
-        if let previous = self.membershipKey, previous != membershipKey { pendingAnimated = true }
-        self.membershipKey = membershipKey
-        if animated { pendingAnimated = true }
         // The renderer draws only the rows on screen, so it holds every page: a model of some pages is traded for
         // the whole list's (the owner shows every page from then on). Rows away from the screen stay `pending`.
         var model = model
@@ -341,6 +338,10 @@ final class WorkspacesMetalController: NSObject {
            let whole = timed("ws.metal.wholeModel", { actions.modelForPages?(0..<WorkspacesListPages.wholeListPages) }) {
             model = whole
         }
+        if showsAlready(model, membershipKey: membershipKey) { return }
+        if let previous = self.membershipKey, previous != membershipKey { pendingAnimated = true }
+        self.membershipKey = membershipKey
+        if animated { pendingAnimated = true }
         // A model updated from the one shown (or from the one already waiting), with the same sections: only its
         // changed items convert and draw again (`show(changed:)`). Anything else compares the whole list.
         let base = pending?.version ?? shownVersion
