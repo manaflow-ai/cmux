@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52265182882",
+  "recorded_at": "2026-12-28T09:35:36Z",
+  "reason": "cmux-tui 3ac7bf7bc21c changes the image's cmux-tui (pinned d9bc4528a62d)",
+  "dry_run": false,
+  "cmux_tui": "3ac7bf7bc21c71af79c464e063fa4aa457e9a11f",
+  "fixes": [
+    {
+      "sha": "3ac7bf7bc21c71af79c464e063fa4aa457e9a11f",
+      "mergedAt": "2026-12-28T09:06:37Z",
+      "subject": "perf(cmux-app-manifest): zero-alloc CSP intersection, public-host validation, risk lookup, and lazy issue pointers (#90511)"
+    },
+    {
+      "sha": "d90f5dfe6fa51235eabb5c6736101cecfd457a16",
+      "mergedAt": "2026-12-28T09:03:08Z",
+      "subject": "perf(cmux-cloud-environment): eliminate repeated URL parsing, hex format allocs, and Selection clones (#90503)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T09:35:36Z",
+    "snapshot_id": "sh-693e1cf388074e71affd986b2c18afdf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52265182882): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "aaa2ab6fc70f827a3e53161935a042298500f9ff",
+    "image": "cloud-native-auto-3ac7bf7b-52265182882-1",
+    "revision": "ci-52265182882-1",
+    "at": "2026-12-28T09:35:36Z"
+  },
+  "rolled_back": false
+}
