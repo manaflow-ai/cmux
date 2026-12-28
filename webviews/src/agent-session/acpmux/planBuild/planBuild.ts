@@ -84,12 +84,14 @@ export function planBuildStarted(msg: Record<string, unknown>): PlanBuild | unde
     });
   }
   if (!builds.length) return undefined;
-  const failed = Array.isArray(msg.failed)
-    ? msg.failed.flatMap((raw) => {
-        const harness = text(object(raw)?.harness);
-        return harness ? [{ harness, error: text(object(raw)?.error) }] : [];
-      })
-    : [];
+  const failed: { harness: string; error?: string }[] = [];
+  if (Array.isArray(msg.failed)) {
+    for (const raw of msg.failed) {
+      const entry = object(raw);
+      const harness = text(entry?.harness);
+      if (harness) failed.push({ harness, error: text(entry?.error) });
+    }
+  }
   return { buildId, target, permissionId: text(msg.permissionId), builds, archived: [], failed, turnsEnded: 0 };
 }
 
@@ -141,13 +143,14 @@ export function planBuildReply(value: unknown): PlanBuildReply | undefined {
     const build = object(raw);
     const sessionId = text(build?.sessionId);
     if (!build || !sessionId) continue;
-    const files = Array.isArray(build.files)
-      ? build.files.flatMap((f) => {
-          const file = object(f);
-          const path = text(file?.path);
-          return path ? [{ path, added: count(file!.added), removed: count(file!.removed) }] : [];
-        })
-      : [];
+    const files: { path: string; added: number; removed: number }[] = [];
+    if (Array.isArray(build.files)) {
+      for (const f of build.files) {
+        const file = object(f);
+        const path = text(file?.path);
+        if (path) files.push({ path, added: count(file!.added), removed: count(file!.removed) });
+      }
+    }
     builds.push({
       sessionId,
       status: text(build.status),

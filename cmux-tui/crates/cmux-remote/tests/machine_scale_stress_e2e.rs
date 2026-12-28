@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Many machine links at once: what one link costs must not grow with how many there are.
 //!
 //! N = 10, 200 and 1000 simulated machines, each its own `RemoteDaemon` reached by a real
@@ -24,7 +23,7 @@
 //! (6 s each), so N registrations cannot run in seconds.
 //!
 //! Run (from `cmux-tui/`):
-//! `cargo test -p cmux-remote --test machine_scale_stress_e2e -- --nocapture`.
+//! `cargo test -p cmux-remote --test it_e2e machine_scale_stress_e2e:: -- --nocapture`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

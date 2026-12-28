@@ -32,17 +32,32 @@ export function createSettleWatch(): (sessions: readonly AcpmuxSessionEntry[]) =
     last = sessions;
     if (!before || before === sessions) return [];
     const changed = replacedSince(before, sessions);
-    if (changed) return changed.filter((at) => becameSettled(before[at], sessions[at])).map((at) => sessions[at]!);
+    if (changed) {
+      const newly: AcpmuxSessionEntry[] = [];
+      for (let i = 0; i < changed.length; i += 1) {
+        const at = changed[i]!;
+        if (becameSettled(before[at], sessions[at])) newly.push(sessions[at]!);
+      }
+      return newly;
+    }
     const settled = sessionIndex(sessions).of("settled");
     if (settled.length === 0) return [];
     const earlier = sessionIndex(before);
-    const find = earlier.unique
-      ? (entry: AcpmuxSessionEntry) => earlier.get(entry.sessionId)
-      : (
-          (byKey) => (entry: AcpmuxSessionEntry) =>
-            byKey.get(keyOf(entry))
-        )(new Map(before.map((entry) => [keyOf(entry), entry])));
-    return settled.filter((entry) => becameSettled(find(entry), entry));
+    let byKey: Map<string, AcpmuxSessionEntry> | undefined;
+    if (!earlier.unique) {
+      byKey = new Map<string, AcpmuxSessionEntry>();
+      for (let i = 0; i < before.length; i += 1) {
+        const entry = before[i]!;
+        byKey.set(keyOf(entry), entry);
+      }
+    }
+    const newly: AcpmuxSessionEntry[] = [];
+    for (let i = 0; i < settled.length; i += 1) {
+      const entry = settled[i]!;
+      const prev = byKey ? byKey.get(keyOf(entry)) : earlier.get(entry.sessionId);
+      if (becameSettled(prev, entry)) newly.push(entry);
+    }
+    return newly;
   };
 }
 
@@ -52,11 +67,23 @@ export function settledShelf(
   sessions: readonly AcpmuxSessionEntry[],
   currentId?: string,
 ): { rows: AcpmuxSessionEntry[]; total: number } {
-  const all = sessionIndex(sessions)
-    .of("settled")
-    .filter((entry) => !entry.side && entry.sessionId !== currentId);
-  const rows = all.sort((left, right) => (activityTime(right) ?? 0) - (activityTime(left) ?? 0)).slice(0, SETTLED_ROWS);
-  return { rows, total: all.length };
+  const settled = sessionIndex(sessions).of("settled");
+  const top: { entry: AcpmuxSessionEntry; at: number }[] = [];
+  let total = 0;
+  for (let i = 0; i < settled.length; i += 1) {
+    const entry = settled[i]!;
+    if (entry.side || entry.sessionId === currentId) continue;
+    total += 1;
+    const at = activityTime(entry) ?? 0;
+    if (top.length === SETTLED_ROWS && at <= top[SETTLED_ROWS - 1]!.at) continue;
+    let pos = top.length;
+    while (pos > 0 && at > top[pos - 1]!.at) pos -= 1;
+    top.splice(pos, 0, { entry, at });
+    if (top.length > SETTLED_ROWS) top.pop();
+  }
+  const rows: AcpmuxSessionEntry[] = [];
+  for (let i = 0; i < top.length; i += 1) rows.push(top[i]!.entry);
+  return { rows, total };
 }
 
 const REASONS: Record<Exclude<SettleReason, "idle" | "manual">, StringKey> = {
