@@ -9,8 +9,6 @@
 //! average RFD 0065 piece 13 picks for a projection's blobs over [`PROJECTION_MIN_FILE`].
 //! The gear table is fixed, so the same bytes cut at the same places on every machine.
 
-use std::sync::OnceLock;
-
 /// A chunker's bounds: no chunk under `min` (but a file's last), none over `max`; between them
 /// the cut is where the rolling hash's top `hard_bits` are zero before `avg` (harder) or its top
 /// `easy_bits` after it (easier), which keeps chunk sizes near `avg`.
@@ -41,22 +39,23 @@ pub const PROJECTION: Params =
 /// whole-file hashing covers the rest).
 pub const PROJECTION_MIN_FILE: u64 = 1024 * 1024;
 
-/// The gear table of the rolling hash (splitmix64 from a fixed seed).
-fn gear() -> &'static [u64; 256] {
-    static GEAR: OnceLock<[u64; 256]> = OnceLock::new();
-    GEAR.get_or_init(|| {
-        let mut table = [0u64; 256];
-        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
-        for entry in &mut table {
-            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            *entry = z ^ (z >> 31);
-        }
-        table
-    })
+/// Compile-time gear table of the rolling hash (splitmix64 from a fixed seed).
+const fn make_gear() -> [u64; 256] {
+    let mut table = [0u64; 256];
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut rest: &mut [u64] = &mut table;
+    while let Some((slot, tail)) = rest.split_first_mut() {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        *slot = z ^ (z >> 31);
+        rest = tail;
+    }
+    table
 }
+
+const GEAR: [u64; 256] = make_gear();
 
 /// The top `bits` bits of a u64.
 const fn top(bits: u32) -> u64 {
@@ -72,7 +71,7 @@ pub fn cut(params: &Params, data: &[u8]) -> usize {
     }
     let end = data.len().min(params.max);
     let normal = end.min(params.avg);
-    let gear = gear();
+    let gear = &GEAR;
     let roll = |hash: u64, byte: &u8| {
         (hash << 1).wrapping_add(gear.get(usize::from(*byte)).copied().unwrap_or_default())
     };
