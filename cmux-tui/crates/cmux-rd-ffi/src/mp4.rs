@@ -14,14 +14,47 @@ const SYNC_FLAGS: u32 = 0x0200_0000;
 const NON_SYNC_FLAGS: u32 = 0x0101_0000;
 const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
 
+/// Exact byte length of a single-sample `moof` (100 B) + `mdat` header (8 B).
+pub(crate) const FRAGMENT_HEADER_LEN: usize = 108;
+
+/// Pre-built template of the fixed 108-byte `moof` + `mdat` header.
+/// Variable fields stamped per frame:
+/// - `20..24`: `mfhd.sequence_number` (`seq: u32`)
+/// - `60..68`: `tfdt.baseMediaDecodeTime` (`dts: u64`)
+/// - `88..92`: `trun.sample_duration` (`duration: u32`)
+/// - `92..96`: `trun.sample_size` (`sample_len: u32`)
+/// - `96..100`: `trun.sample_flags` (`SYNC_FLAGS` or `NON_SYNC_FLAGS`)
+/// - `100..104`: `mdat.size` (`8 + sample_len`)
+#[rustfmt::skip]
+const FRAGMENT_TEMPLATE: [u8; FRAGMENT_HEADER_LEN] = [
+    // moof (size = 100)
+    0, 0, 0, 100, b'm', b'o', b'o', b'f',
+    // mfhd (size = 16, v0 flags = 0, seq = 0)
+    0, 0, 0, 16, b'm', b'f', b'h', b'd', 0, 0, 0, 0, 0, 0, 0, 0,
+    // traf (size = 76)
+    0, 0, 0, 76, b't', b'r', b'a', b'f',
+    // tfhd (size = 16, v0 flags = 0x02_0000 default-base-is-moof, track_id = 1)
+    0, 0, 0, 16, b't', b'f', b'h', b'd', 0, 0x02, 0, 0, 0, 0, 0, 1,
+    // tfdt (size = 20, v1 flags = 0, dts = 0u64)
+    0, 0, 0, 20, b't', b'f', b'd', b't', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    // trun (size = 32, v0 flags = 0x0701, sample_count = 1, data_offset = 108,
+    //       duration = 0, size = 0, flags = 0)
+    0, 0, 0, 32, b't', b'r', b'u', b'n', 0, 0, 0x07, 0x01,
+    0, 0, 0, 1, 0, 0, 0, 108, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    // mdat header (size = 8, kind = "mdat")
+    0, 0, 0, 8, b'm', b'd', b'a', b't',
+];
+
 /// Writes a box of `kind` whose body `body` appends, patching its size.
 fn bx(out: &mut Vec<u8>, kind: &[u8; 4], body: impl FnOnce(&mut Vec<u8>)) {
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
     out.extend_from_slice(kind);
     body(out);
-    let size = u32::try_from(out.len() - start).unwrap_or(u32::MAX);
-    out[start..start + 4].copy_from_slice(&size.to_be_bytes());
+    let size = u32::try_from(out.len().saturating_sub(start)).unwrap_or(u32::MAX);
+    if let Some(slot) = out.get_mut(start..start + 4) {
+        slot.copy_from_slice(&size.to_be_bytes());
+    }
 }
 
 /// A full box: version and flags before the body.
@@ -174,31 +207,49 @@ fn avc1(o: &mut Vec<u8>, info: &SpsInfo, w: u16, h: u16, sps: &[u8], pps: &[u8])
     });
 }
 
+/// Stamps the 108-byte `moof` + `mdat` header for one sample directly into
+/// `dst`, avoiding dynamic box-size backpatching and intermediate allocations.
+#[inline]
+pub(crate) fn write_fragment_header(
+    dst: &mut [u8; FRAGMENT_HEADER_LEN],
+    seq: u32,
+    dts: u64,
+    duration: u32,
+    sample_len: usize,
+    sync: bool,
+) {
+    *dst = FRAGMENT_TEMPLATE;
+    let sample_size = u32::try_from(sample_len).unwrap_or(u32::MAX);
+    let mdat_size = u32::try_from(sample_len.saturating_add(8)).unwrap_or(u32::MAX);
+    let sample_flags = if sync { SYNC_FLAGS } else { NON_SYNC_FLAGS };
+    if let Some(s) = dst.get_mut(20..24) {
+        s.copy_from_slice(&seq.to_be_bytes());
+    }
+    if let Some(s) = dst.get_mut(60..68) {
+        s.copy_from_slice(&dts.to_be_bytes());
+    }
+    if let Some(s) = dst.get_mut(88..92) {
+        s.copy_from_slice(&duration.to_be_bytes());
+    }
+    if let Some(s) = dst.get_mut(92..96) {
+        s.copy_from_slice(&sample_size.to_be_bytes());
+    }
+    if let Some(s) = dst.get_mut(96..100) {
+        s.copy_from_slice(&sample_flags.to_be_bytes());
+    }
+    if let Some(s) = dst.get_mut(100..104) {
+        s.copy_from_slice(&mdat_size.to_be_bytes());
+    }
+}
+
 /// One fragment holding one sample: `moof` (sequence `seq`, decode time
 /// `dts`) and the `mdat` with `sample` (length-prefixed NAL units).
+#[cfg(test)]
 pub fn fragment(seq: u32, dts: u64, duration: u32, sample: &[u8], sync: bool) -> Vec<u8> {
-    let mut out = Vec::with_capacity(112 + sample.len());
-    let mut offset_at = 0;
-    bx(&mut out, b"moof", |o| {
-        full(o, b"mfhd", 0, 0, |o| u32be(o, seq));
-        bx(o, b"traf", |o| {
-            // default-base-is-moof: data offsets count from this moof.
-            full(o, b"tfhd", 0, 0x02_0000, |o| u32be(o, TRACK_ID));
-            full(o, b"tfdt", 1, 0, |o| o.extend_from_slice(&dts.to_be_bytes()));
-            // data offset, sample duration, size and flags present.
-            full(o, b"trun", 0, 0x0701, |o| {
-                u32be(o, 1);
-                offset_at = o.len();
-                u32be(o, 0);
-                u32be(o, duration);
-                u32be(o, u32::try_from(sample.len()).unwrap_or(u32::MAX));
-                u32be(o, if sync { SYNC_FLAGS } else { NON_SYNC_FLAGS });
-            });
-        });
-    });
-    // The sample starts after the moof and the mdat header.
-    let data_offset = u32::try_from(out.len() + 8).unwrap_or(u32::MAX);
-    out[offset_at..offset_at + 4].copy_from_slice(&data_offset.to_be_bytes());
-    bx(&mut out, b"mdat", |o| o.extend_from_slice(sample));
+    let mut header = [0u8; FRAGMENT_HEADER_LEN];
+    write_fragment_header(&mut header, seq, dts, duration, sample.len(), sync);
+    let mut out = Vec::with_capacity(FRAGMENT_HEADER_LEN + sample.len());
+    out.extend_from_slice(&header);
+    out.extend_from_slice(sample);
     out
 }

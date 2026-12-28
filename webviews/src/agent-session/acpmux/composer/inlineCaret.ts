@@ -13,9 +13,14 @@ import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import { type EditorState, Plugin, PluginKey, TextSelection } from "@milkdown/kit/prose/state";
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { watchPageKey } from "../pageKey";
+import {
+  applyInlineAttachmentPresence,
+  initInlineAttachmentPresence,
+  type InlineAttachmentPresence,
+} from "./inlineAttachmentTrack";
 import { INLINE_NODE } from "./inlineNode";
 
-export const inlineCaretKey = new PluginKey("acpmux-inline-caret");
+export const inlineCaretKey = new PluginKey<InlineAttachmentPresence>("acpmux-inline-caret");
 
 /// The paragraph the caret is in, when the caret is a plain caret in a paragraph that holds an
 /// attachment: its position and node. Null for a range, a node selection, or a line of text alone.
@@ -120,7 +125,17 @@ function caretPlace(
 export function inlineCaretPlugin(): Plugin {
   return new Plugin({
     key: inlineCaretKey,
-    props: { decorations: lineDecorations },
+    state: {
+      init: (_config, state) => initInlineAttachmentPresence(state.doc),
+      apply: (tr, prev, _old, next) => applyInlineAttachmentPresence(tr, prev, next),
+    },
+    props: {
+      decorations: (state) => {
+        const presence = inlineCaretKey.getState(state);
+        if (presence?.active && !presence.hasInline) return null;
+        return lineDecorations(state);
+      },
+    },
     view(view) {
       const caret = document.createElement("span");
       caret.className = "acpmux-md-caret";
@@ -150,6 +165,8 @@ export function inlineCaretPlugin(): Plugin {
       const observed = new WeakSet<Element>();
       // perf-hot: one caret layout read per selection change, only on a line with an attachment composer-draft-typing
       const draw = () => {
+        const presence = inlineCaretKey.getState(view.state);
+        if (presence?.active && !presence.hasInline) return hide();
         const line = caretLine(view.state);
         // During IME composition too: the paragraph's native caret is clear, so the bar stays.
         if (!line || !view.hasFocus()) return hide();
@@ -257,7 +274,13 @@ export function inlineCaretPlugin(): Plugin {
       view.dom.addEventListener("load", draw, true);
       return {
         update: (_view: EditorView, previous: EditorState) => {
-          if (previous.doc !== view.state.doc) watchChips();
+          const presence = inlineCaretKey.getState(view.state);
+          if (
+            previous.doc !== view.state.doc &&
+            (!presence?.active || presence.dirty || presence.hasInline || watched.size > 0)
+          ) {
+            watchChips();
+          }
           draw();
         },
         destroy() {

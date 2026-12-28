@@ -30,7 +30,11 @@ export function projectSuffixes(projects: readonly Named[]): Map<string, string>
     if (group.length < 2) continue;
     const members = group.map((project) => ({ project, path: normalize(project.cwd), own: ownFolders(project) }));
     if (new Set(members.map((member) => member.path)).size < 2) continue;
-    const deepest = Math.max(...members.map((member) => member.own.length));
+    let deepest = 0;
+    for (let i = 0; i < members.length; i += 1) {
+      const len = members[i]!.own.length;
+      if (len > deepest) deepest = len;
+    }
     // Which projects still look for their suffix, and the one each found.
     const found = new Map<(typeof members)[number], string>();
     for (let depth = 1; depth <= deepest && found.size < members.length; depth++) {

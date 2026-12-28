@@ -25,6 +25,10 @@ use std::time::Duration;
 /// How often an active Antigravity chat checks its running subagents' `transcript.jsonl` files.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long the 1 s tailer reuses projected stores for an adopted session whose `launch_env` is
+/// not yet recorded in this daemon, avoiding per-second config/stat/profile-key work.
+const ADOPTED_HOMES_TTL: Duration = Duration::from_secs(30);
+
 /// Minimum interval between telemetry-only `subagent_progress` emissions for one running child
 /// (state transitions and newly discovered `parentMessages` always emit immediately).
 const TELEMETRY_THROTTLE: Duration = Duration::from_secs(3);
@@ -232,6 +236,7 @@ impl Hub {
         handle.spawn(async move {
             let mut guard = TailerGuard { key: Some(key) };
             let mut tails: HashMap<String, TailEntry> = HashMap::new();
+            let mut adopted_homes: Option<(std::time::Instant, Vec<PathBuf>)> = None;
             let mut unlinked_only_ticks: u32 = 0;
             loop {
                 let (Some(hub), Some(session)) = (hub_weak.upgrade(), session_weak.upgrade())
@@ -241,7 +246,13 @@ impl Hub {
                 if hub.stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+                let keep = hub
+                    .poll_antigravity_subagents_inner(
+                        &session,
+                        &mut tails,
+                        Some(&mut adopted_homes),
+                    )
+                    .await;
                 let keep = if keep {
                     let has_linked = !session
                         .subagents
@@ -293,6 +304,15 @@ impl Hub {
         session: &Session,
         tails: &mut HashMap<String, TailEntry>,
     ) -> bool {
+        self.poll_antigravity_subagents_inner(session, tails, None).await
+    }
+
+    async fn poll_antigravity_subagents_inner(
+        &self,
+        session: &Session,
+        tails: &mut HashMap<String, TailEntry>,
+        adopted_homes: Option<&mut Option<(std::time::Instant, Vec<PathBuf>)>>,
+    ) -> bool {
         if session.purged.load(Ordering::SeqCst) {
             return false;
         }
@@ -308,7 +328,25 @@ impl Hub {
         if running.is_empty() && (unlinked.is_empty() || parent_id.is_none()) {
             return false;
         }
-        let homes = self.antigravity_homes_for(session).await;
+        let has_launch_env = session.launch_env.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let homes = match (has_launch_env, adopted_homes) {
+            (true, Some(slot)) => {
+                *slot = None;
+                self.antigravity_homes_for(session).await
+            }
+            (false, Some(slot)) => {
+                if let Some((at, cached)) = slot.as_ref()
+                    && at.elapsed() < ADOPTED_HOMES_TTL
+                {
+                    cached.clone()
+                } else {
+                    let resolved = self.antigravity_homes_for(session).await;
+                    *slot = Some((std::time::Instant::now(), resolved.clone()));
+                    resolved
+                }
+            }
+            (_, None) => self.antigravity_homes_for(session).await,
+        };
         let mut newly_bound: Vec<(String, String)> = Vec::new();
         if !unlinked.is_empty()
             && let Some(parent_cid) = parent_id.clone()
@@ -542,45 +580,44 @@ impl Hub {
         dirs
     }
 
-    /// Candidate Antigravity stores for `session`: an isolated `HOME` in the chat's spawn profile
-    /// env (when configured), followed by `hub.harness_homes().antigravity`.
+    /// Candidate Antigravity stores for `session`: an isolated `HOME` from the running agent's
+    /// recorded `launch_env` (avoiding config/stat/profile work on the 1 s poll loop), falling
+    /// back to [`Self::launch_env`] when the session has not launched in this daemon, followed by
+    /// `hub.harness_homes().antigravity`.
     pub(in crate::hub) async fn antigravity_homes_for(&self, session: &Session) -> Vec<PathBuf> {
-        let mut homes = Vec::with_capacity(2);
-        let meta = session.meta();
-        let resolved = {
-            let cfg = self.config.read().await;
-            super::super::resolve::session_profile_for_meta(&cfg, &meta)
-                .ok()
-                .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
+        let isolated = match recorded_antigravity_home(session) {
+            Some(home) => home,
+            None => {
+                let meta = session.meta();
+                self.launch_env(&meta)
+                    .await
+                    .and_then(|(_, env)| env_antigravity_home(&env))
+                    .or_else(|| env_antigravity_home(&meta.session_env))
+            }
         };
-        let spawned_home = if let Some((profile, defaults)) = resolved {
-            self.read_profile_for(&meta, &profile, &defaults.env)
-                .await
-                .ok()
-                .and_then(|spawned| env_antigravity_home(&spawned.env))
-        } else {
-            None
-        };
-        if let Some(isolated) = spawned_home.or_else(|| env_antigravity_home(&meta.session_env)) {
-            homes.push(isolated);
-        }
-        let default_home = self.harness_homes().antigravity;
-        if !homes.contains(&default_home) {
-            homes.push(default_home);
-        }
-        homes
+        self.antigravity_homes_with(isolated)
     }
 
     /// Best-effort synchronous store lookup when no Tokio runtime is available.
-    pub(super) fn antigravity_homes_for_sync(&self, session: &Session) -> Vec<PathBuf> {
+    pub(in crate::hub) fn antigravity_homes_for_sync(&self, session: &Session) -> Vec<PathBuf> {
+        let isolated = match recorded_antigravity_home(session) {
+            Some(home) => home,
+            None => {
+                let meta = session.meta();
+                env_antigravity_home(&meta.session_env).or_else(|| {
+                    let cfg = self.config.try_read().ok()?;
+                    let profile =
+                        super::super::resolve::session_profile_for_meta(&cfg, &meta).ok()?;
+                    env_antigravity_home(&profile.env)
+                        .or_else(|| env_antigravity_home(&cfg.defaults_for(&meta.harness).env))
+                })
+            }
+        };
+        self.antigravity_homes_with(isolated)
+    }
+
+    fn antigravity_homes_with(&self, isolated: Option<PathBuf>) -> Vec<PathBuf> {
         let mut homes = Vec::with_capacity(2);
-        let meta = session.meta();
-        let isolated = env_antigravity_home(&meta.session_env).or_else(|| {
-            let cfg = self.config.try_read().ok()?;
-            let profile = super::super::resolve::session_profile_for_meta(&cfg, &meta).ok()?;
-            env_antigravity_home(&profile.env)
-                .or_else(|| env_antigravity_home(&cfg.defaults_for(&meta.harness).env))
-        });
         if let Some(isolated) = isolated {
             homes.push(isolated);
         }
@@ -621,6 +658,18 @@ impl Hub {
         }
         self.refresh_work_below(session);
     }
+}
+
+/// Returns `Some(isolated)` when `session.launch_env` is recorded in this daemon (avoiding
+/// config/stat/profile projection), or `None` for sessions not yet launched here (e.g. adopted).
+fn recorded_antigravity_home(session: &Session) -> Option<Option<PathBuf>> {
+    let launched = session
+        .launch_env
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(env_antigravity_home)?;
+    Some(launched.or_else(|| session.read_meta(|m| env_antigravity_home(&m.session_env))))
 }
 
 fn env_antigravity_home(env: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {

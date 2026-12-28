@@ -33,9 +33,5 @@ name = "it"
 path = "tests/it/main.rs"
 
 [[test]]
-name = "global_search"
-path = "tests/global_search.rs"
-
-[[test]]
 name = "stress"
 path = "tests/stress.rs"

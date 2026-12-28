@@ -130,8 +130,11 @@ export function setAccountLabel(id: string, label: string | null): void {
   cachedRaw = serialized;
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      if (serialized === null) window.localStorage.removeItem(ACCOUNT_LABELS_KEY);
-      else window.localStorage.setItem(ACCOUNT_LABELS_KEY, serialized);
+      if (serialized === null) {
+        if (window.localStorage.getItem(ACCOUNT_LABELS_KEY) !== null)
+          window.localStorage.removeItem(ACCOUNT_LABELS_KEY);
+      } else if (window.localStorage.getItem(ACCOUNT_LABELS_KEY) !== serialized)
+        window.localStorage.setItem(ACCOUNT_LABELS_KEY, serialized);
     }
   } catch {
     // Keep the in-memory snapshot when storage is restricted.
@@ -186,8 +189,11 @@ export function rememberAccountEmails(entries: Readonly<Record<string, string | 
   cachedEmailsRaw = serialized;
   try {
     if (typeof window !== "undefined" && window.localStorage) {
-      if (serialized === null) window.localStorage.removeItem(ACCOUNT_EMAILS_KEY);
-      else window.localStorage.setItem(ACCOUNT_EMAILS_KEY, serialized);
+      if (serialized === null) {
+        if (window.localStorage.getItem(ACCOUNT_EMAILS_KEY) !== null)
+          window.localStorage.removeItem(ACCOUNT_EMAILS_KEY);
+      } else if (window.localStorage.getItem(ACCOUNT_EMAILS_KEY) !== serialized)
+        window.localStorage.setItem(ACCOUNT_EMAILS_KEY, serialized);
     }
   } catch {
     // Keep the in-memory snapshot when storage is restricted.
@@ -205,53 +211,57 @@ export function rememberAccountEmails(entries: Readonly<Record<string, string | 
   }
 }
 
+let labelsWindow: Window | null = null;
+const onLabelsStorage = (event: StorageEvent) => {
+  if (event.key !== null && event.key !== ACCOUNT_LABELS_KEY) return;
+  notify();
+};
+const onLabelsLocalEvent = () => {
+  if (dispatchingLabels) return;
+  notify();
+};
+
 function subscribeAccountLabels(onStoreChange: () => void): () => void {
   listeners.add(onStoreChange);
-  if (typeof window === "undefined") {
-    return () => {
-      listeners.delete(onStoreChange);
-    };
+  if (!labelsWindow && typeof window !== "undefined") {
+    labelsWindow = window;
+    labelsWindow.addEventListener("storage", onLabelsStorage);
+    labelsWindow.addEventListener(ACCOUNT_LABELS_EVENT, onLabelsLocalEvent);
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== ACCOUNT_LABELS_KEY) return;
-    cachedRaw = undefined;
-    onStoreChange();
-  };
-  const onLocalEvent = () => {
-    if (dispatchingLabels) return;
-    onStoreChange();
-  };
-  window.addEventListener("storage", onStorage);
-  window.addEventListener(ACCOUNT_LABELS_EVENT, onLocalEvent);
   return () => {
     listeners.delete(onStoreChange);
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener(ACCOUNT_LABELS_EVENT, onLocalEvent);
+    if (listeners.size === 0 && labelsWindow) {
+      labelsWindow.removeEventListener("storage", onLabelsStorage);
+      labelsWindow.removeEventListener(ACCOUNT_LABELS_EVENT, onLabelsLocalEvent);
+      labelsWindow = null;
+    }
   };
 }
 
+let emailsWindow: Window | null = null;
+const onEmailsStorage = (event: StorageEvent) => {
+  if (event.key !== null && event.key !== ACCOUNT_EMAILS_KEY) return;
+  notifyEmails();
+};
+const onEmailsLocalEvent = () => {
+  if (dispatchingEmails) return;
+  notifyEmails();
+};
+
 function subscribeAccountEmails(onStoreChange: () => void): () => void {
   emailListeners.add(onStoreChange);
-  if (typeof window === "undefined") {
-    return () => {
-      emailListeners.delete(onStoreChange);
-    };
+  if (!emailsWindow && typeof window !== "undefined") {
+    emailsWindow = window;
+    emailsWindow.addEventListener("storage", onEmailsStorage);
+    emailsWindow.addEventListener(ACCOUNT_EMAILS_EVENT, onEmailsLocalEvent);
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== ACCOUNT_EMAILS_KEY) return;
-    cachedEmailsRaw = undefined;
-    onStoreChange();
-  };
-  const onLocalEvent = () => {
-    if (dispatchingEmails) return;
-    onStoreChange();
-  };
-  window.addEventListener("storage", onStorage);
-  window.addEventListener(ACCOUNT_EMAILS_EVENT, onLocalEvent);
   return () => {
     emailListeners.delete(onStoreChange);
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener(ACCOUNT_EMAILS_EVENT, onLocalEvent);
+    if (emailListeners.size === 0 && emailsWindow) {
+      emailsWindow.removeEventListener("storage", onEmailsStorage);
+      emailsWindow.removeEventListener(ACCOUNT_EMAILS_EVENT, onEmailsLocalEvent);
+      emailsWindow = null;
+    }
   };
 }
 

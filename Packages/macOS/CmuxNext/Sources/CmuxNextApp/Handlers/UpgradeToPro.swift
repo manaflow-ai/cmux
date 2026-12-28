@@ -1,7 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAppCore
-import CmuxNextCloudUI
+import CmuxNextCloudUI; import CmuxNextPages
 import Foundation
 
 /// Upgrade to cmux Pro (`palette.pro.upgrade`): the one paid-plan path (``PaidPlanUpgrade``), a
@@ -15,7 +15,7 @@ struct UpgradeToPro {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let pricingSheet = CloudPricingSheet(
             subscribe: { [weak s = context.services] p in guard let s else { return }; Task { await s.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(p), source: .palette) } }, // task-owner: one upgrade start; ends when the page opened
-            seeAll: { [weak s = context.services] in if let u = s?.paidPlanUpgrade() { u.open(u.pricing) } }
+            seeAll: { [weak s = context.services] in if let u = s?.paidPlanUpgrade() { u.open(u.pricing) } }, makePage: { PageWebView(descriptor: $0, routes: $1, options: $2) }
         )
         registry.bind("palette.pro.upgrade", run: { invocation in
             let services = context.services

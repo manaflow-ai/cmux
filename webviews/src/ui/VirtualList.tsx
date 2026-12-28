@@ -251,7 +251,11 @@ const rowStyles = new Map<string, CSSProperties>();
 export function virtualRowStyle(offset: number, height: number | undefined): CSSProperties {
   const key = `${offset}|${height ?? ""}`;
   const kept = rowStyles.get(key);
-  if (kept) return kept;
+  if (kept) {
+    rowStyles.delete(key);
+    rowStyles.set(key, kept);
+    return kept;
+  }
   const style: CSSProperties = Object.freeze({
     position: "absolute",
     top: 0,

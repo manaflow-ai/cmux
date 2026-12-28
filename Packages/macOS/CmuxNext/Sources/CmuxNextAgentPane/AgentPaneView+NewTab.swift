@@ -21,12 +21,17 @@ extension AgentPaneView {
         }
         // Read before the model takes the context: a painted page that drew another screen until now keeps that
         // screen's frame until it draws again.
-        let drewAnotherScreen = !replay && model.hasPainted && model.newTab.map { !$0.drawsSameScreen(as: page) } == true
+        let previous = model.newTab
+        let drewAnotherScreen = !replay && model.hasPainted && previous.map { !$0.drawsSameScreen(as: page) } == true
+        let folderChanged = previous.map { !$0.hasSameFolder(as: page) } ?? true
+        let keepsRememberedFrame = previous.map { $0.keepsCoverScreen(for: page) } == true
         model.adoptNewTab(page)
         model.newTabPrepared = false
         model.newTabAdoptUnheard = !model.hasHandshake
         show(page, sending: model.newTabForPage)
-        if drewAnotherScreen { oweNewTabFrame() }
+        if drewAnotherScreen {
+            oweNewTabFrame(folderChanged: folderChanged, keepsRememberedFrame: keepsRememberedFrame)
+        }
         // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
         shownPushes.flush(self)
     }
@@ -40,12 +45,14 @@ extension AgentPaneView {
     public func prepareNewTab(_ page: AgentPaneNewTab) -> Bool {
         var page = page
         page.postOnboardingAgents = nil
-        guard model.hasHandshake, model.hasPainted, model.newTab != nil, !model.userTouched,
-              model.newTab?.drawsSameScreen(as: page) != true else { return false }
+        guard model.hasHandshake, model.hasPainted, let previous = model.newTab, !model.userTouched,
+              !previous.drawsSameScreen(as: page) else { return false }
+        let folderChanged = !previous.hasSameFolder(as: page)
+        let keepsRememberedFrame = previous.keepsCoverScreen(for: page)
         model.adoptNewTab(page)
         model.newTabPrepared = true
         show(page)
-        oweNewTabFrame()
+        oweNewTabFrame(folderChanged: folderChanged, keepsRememberedFrame: keepsRememberedFrame)
         return true
     }
 

@@ -5,9 +5,9 @@
 
 use cmux_window_rules::close::{self, ClosingTab, TerminalAnswer, Warnings};
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::ERR_INVALID;
+use crate::json_out::{OutputSlice, write_json, write_obj};
 
 #[path = "window_rules_desktop.rs"]
 mod desktop;
@@ -66,58 +66,78 @@ struct KnownToAsk {
     warnings: Warnings,
 }
 
-pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
+pub(crate) fn respond_into(
+    operation: &[u8],
+    request: &[u8],
+    out: &mut OutputSlice<'_>,
+) -> Result<(), i32> {
     if desktop::handles(operation) {
-        return desktop::respond_desktop(operation, request);
+        out.write_bytes(&desktop::respond_desktop(operation, request)?);
+        return Ok(());
     }
     if operation.starts_with(b"window_tabs_") || operation.starts_with(b"window_panes_") {
-        return respond_tabs(operation, request);
+        return respond_tabs(operation, request, out);
     }
-    let answer = match operation {
+    match operation {
         // What a notification's banner says, and the status alerts and runs it is posted for.
         operation if notify::handles(operation) => {
-            return notify::respond_notify(operation, request);
+            out.write_bytes(&notify::respond_notify(operation, request)?);
+            Ok(())
         }
         // The smaller handlers' tables and refusals (notifications, history, remote, browser, files, appearance).
-        operation if misc::handles(operation) => return misc::respond_misc(operation, request),
+        operation if misc::handles(operation) => {
+            out.write_bytes(&misc::respond_misc(operation, request)?);
+            Ok(())
+        }
         // Whether closing these tabs together earns the undo toast.
         b"window_close_toast" => {
             let request: Toasting = read(request)?;
-            serde_json::to_value(close::toast(&request.tabs)).map_err(|_| ERR_INVALID)?
+            write_json(out, &close::toast(&request.tabs))
         }
         // What a close reads before it knows its question; `reads` null: it never asks.
         b"window_close_reads" => {
             let request: Closing = read(request)?;
-            json!({ "reads": close::reads(&request.tabs, request.warnings) })
+            write_obj!(out, { "reads" => close::reads(&request.tabs, request.warnings) })
         }
         // The close's question from the terminals' answers; `warning` null: close at once.
         b"window_close_warning" => {
             let request: Asked = read(request)?;
-            json!({ "warning": close::warning(&request.agents, &request.answers, request.unanswered_asks, request.warnings) })
+            write_obj!(out, {
+                "warning" => close::warning(
+                    &request.agents,
+                    &request.answers,
+                    request.unanswered_asks,
+                    request.warnings,
+                ),
+            })
         }
         // What Cmd-W or Shift-Cmd-W naming no object does in a main window (cmux-window-rules `close_key`).
         b"window_close_key" => {
             let request: cmux_window_rules::close_key::CloseKeyFacts = read(request)?;
-            json!({ "decision": cmux_window_rules::close_key::decide(&request) })
+            write_obj!(out, { "decision" => cmux_window_rules::close_key::decide(&request) })
         }
         // Whether the close's question is known before the daemon's read (its tabs stay through it).
         b"window_close_known_to_ask" => {
             let request: KnownToAsk = read(request)?;
-            json!({ "ask": close::known_to_ask(&request.reads, &request.tabs, request.warnings) })
+            write_obj!(out, {
+                "ask" => close::known_to_ask(&request.reads, &request.tabs, request.warnings),
+            })
         }
         operation
             if operation.starts_with(b"window_chat_")
                 || operation.starts_with(b"window_columns_") =>
         {
-            return respond_chat(operation, request);
+            respond_chat(operation, request, out)
         }
-        _ => return respond_workspaces(operation, request),
-    };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+        _ => {
+            out.write_bytes(&respond_workspaces(operation, request)?);
+            Ok(())
+        }
+    }
 }
 
 /// The tab and pane rules (`window_tabs_*`, `window_panes_*`; cmux-window-rules `tabs`).
-fn respond_tabs(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
+fn respond_tabs(operation: &[u8], request: &[u8], out: &mut OutputSlice<'_>) -> Result<(), i32> {
     use cmux_window_rules::tabs::{self, panes};
 
     #[derive(Deserialize)]
@@ -165,71 +185,89 @@ fn respond_tabs(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
         text: String,
     }
 
-    fn value<T: serde::Serialize>(answer: &T) -> Result<serde_json::Value, i32> {
-        serde_json::to_value(answer).map_err(|_| ERR_INVALID)
-    }
-    let answer = match operation {
+    match operation {
         // What a new tab opens next to the selected tab, and the kind New <Kind> Tab names.
         b"window_tabs_new_tab_kind" => {
             let facts: tabs::NewTabFacts = read(request)?;
-            json!({ "kind": value(&tabs::new_tab_kind(&facts))?, "sameKind": value(&tabs::same_kind(&facts))? })
+            write_obj!(out, {
+                "kind" => tabs::new_tab_kind(&facts),
+                "sameKind" => tabs::same_kind(&facts),
+            })
         }
         // What `openBrowser` does with its `url` and `engine` arguments.
-        b"window_tabs_browser_open" => value(&tabs::browser_open(&read(request)?))?,
+        b"window_tabs_browser_open" => write_json(out, &tabs::browser_open(&read(request)?)),
         // Whether a new browser tab opens behind, and whether it is an agent's.
-        b"window_tabs_browser_placement" => value(&tabs::browser_placement(read(request)?))?,
+        b"window_tabs_browser_placement" => {
+            write_json(out, &tabs::browser_placement(read(request)?))
+        }
         // Open in Chromium / Open in WebKit.
-        b"window_tabs_reopen" => value(&tabs::reopen(&read(request)?))?,
+        b"window_tabs_reopen" => write_json(out, &tabs::reopen(&read(request)?)),
         // Open Terminal as Chat's route; `harness` alone for a name.
         b"window_tabs_terminal_chat" => {
             let request: Agent = read(request)?;
-            json!({
-                "chat": value(&tabs::terminal_chat(request.agent.as_deref(), request.session.as_deref()))?,
-                "harness": tabs::harness(request.agent.as_deref()),
+            write_obj!(out, {
+                "chat" => tabs::terminal_chat(request.agent.as_deref(), request.session.as_deref()),
+                "harness" => tabs::harness(request.agent.as_deref()),
             })
         }
         // Toggle Terminal and Chat's route for the focused tab.
-        b"window_tabs_terminal_chat_toggle" => value(&tabs::terminal_chat_toggle(&read(request)?))?,
+        b"window_tabs_terminal_chat_toggle" => {
+            write_json(out, &tabs::terminal_chat_toggle(&read(request)?))
+        }
         // Where a Toggle Terminal and Chat swap lands in the other view: the same turn.
-        b"window_tabs_terminal_place" => value(&tabs::place::terminal_place(&read(request)?))?,
-        b"window_tabs_chat_place" => value(&tabs::place::chat_place(&read(request)?))?,
+        b"window_tabs_terminal_place" => {
+            write_json(out, &tabs::place::terminal_place(&read(request)?))
+        }
+        b"window_tabs_chat_place" => write_json(out, &tabs::place::chat_place(&read(request)?)),
         // A swap's reads and moves around those places (`TerminalChatPlacing`): what it reads of
         // the terminal, how the hidden terminal scrolls, what the chat shows.
-        b"window_tabs_terminal_read" => value(&tabs::place::terminal_read(&read(request)?))?,
-        b"window_tabs_terminal_scroll" => value(&tabs::place::terminal_scroll(&read(request)?))?,
-        b"window_tabs_chat_read" => value(&tabs::place::chat_read(&read(request)?))?,
-        b"window_tabs_chat_show" => value(&tabs::place::chat_show(&read(request)?))?,
+        b"window_tabs_terminal_read" => {
+            write_json(out, &tabs::place::terminal_read(&read(request)?))
+        }
+        b"window_tabs_terminal_scroll" => {
+            write_json(out, &tabs::place::terminal_scroll(&read(request)?))
+        }
+        b"window_tabs_chat_read" => write_json(out, &tabs::place::chat_read(&read(request)?)),
+        b"window_tabs_chat_show" => write_json(out, &tabs::place::chat_show(&read(request)?)),
         // What a swap carries of the unsent draft: the composer's into the terminal, or back.
-        b"window_tabs_draft_to_terminal" => value(&tabs::draft::to_terminal(&read(request)?))?,
-        b"window_tabs_draft_to_chat" => value(&tabs::draft::to_chat(&read(request)?))?,
+        b"window_tabs_draft_to_terminal" => {
+            write_json(out, &tabs::draft::to_terminal(&read(request)?))
+        }
+        b"window_tabs_draft_to_chat" => write_json(out, &tabs::draft::to_chat(&read(request)?)),
         // The harness's approval dialog on a terminal's screen, for its paired chat; the keys a
         // click on the chat's card types.
         b"window_tabs_terminal_approval" => {
-            json!({ "approval": value(&tabs::approval::terminal_approval(&read(request)?))? })
+            write_obj!(out, { "approval" => tabs::approval::terminal_approval(&read(request)?) })
         }
         b"window_tabs_terminal_approval_keys" => {
-            json!({ "keys": value(&tabs::approval::answer_keys(&read(request)?))? })
+            write_obj!(out, { "keys" => tabs::approval::answer_keys(&read(request)?) })
         }
         // Duplicate Tab per tab; `actions` null: refused (a page tab opens once).
         b"window_tabs_duplicate" => {
             let request: Tabs = read(request)?;
-            json!({ "actions": value(&tabs::duplicate(&request.tabs))? })
+            write_obj!(out, { "actions" => tabs::duplicate(&request.tabs) })
         }
         b"window_tabs_by_number" => {
             let request: Number = read(request)?;
-            json!({ "index": tabs::tab_by_number(request.number, request.count) })
+            write_obj!(out, { "index" => tabs::tab_by_number(request.number, request.count) })
         }
-        b"window_tabs_move_to_split" => value(&tabs::move_to_split(&read(request)?))?,
+        b"window_tabs_move_to_split" => write_json(out, &tabs::move_to_split(&read(request)?)),
         b"window_tabs_group_collapse" => {
             let request: Collapse = read(request)?;
-            json!({ "collapsed": tabs::group_collapse(request.value, request.current) })
+            write_obj!(out, { "collapsed" => tabs::group_collapse(request.value, request.current) })
         }
         b"window_tabs_restart" => {
-            json!({ "refusal": value(&tabs::restart_refusal(read(request)?))? })
+            write_obj!(out, { "refusal" => tabs::restart_refusal(read(request)?) })
         }
         b"window_tabs_icon_undo" => {
             let request: Icon = read(request)?;
-            json!({ "undo": value(&tabs::icon_undo(request.user, request.previous.as_deref(), request.icon.as_deref()))? })
+            write_obj!(out, {
+                "undo" => tabs::icon_undo(
+                    request.user,
+                    request.previous.as_deref(),
+                    request.icon.as_deref(),
+                ),
+            })
         }
         // Copy Workspace ID(s) (`workspaces`), or Copy IDs on a tab (`pane` and `surface`).
         b"window_tabs_identifiers" => {
@@ -240,102 +278,105 @@ fn respond_tabs(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
                 }
                 _ => tabs::workspace_id_text(&request.workspaces, request.refs),
             };
-            json!({ "text": text })
+            write_obj!(out, { "text" => text })
         }
         b"window_panes_by_number" => {
             let request: Number = read(request)?;
-            json!({ "index": tabs::pane_by_number(request.number, request.count) })
+            write_obj!(out, { "index" => tabs::pane_by_number(request.number, request.count) })
         }
-        b"window_panes_split" => value(&panes::split(&read(request)?))?,
-        b"window_panes_auto_direction" => value(&panes::auto_direction(read(request)?))?,
-        b"window_panes_tab_bar" => value(&panes::tab_bar(read(request)?))?,
-        b"window_tabs_plus_menu" => value(&tabs::plus_menu::rows(&read(request)?))?,
-        b"window_panes_terminal_bindings" => json!({ "bindings": panes::TERMINAL_BINDINGS }),
+        b"window_panes_split" => write_json(out, &panes::split(&read(request)?)),
+        b"window_panes_auto_direction" => write_json(out, &panes::auto_direction(read(request)?)),
+        b"window_panes_tab_bar" => write_json(out, &panes::tab_bar(read(request)?)),
+        b"window_tabs_plus_menu" => write_json(out, &tabs::plus_menu::rows(&read(request)?)),
+        b"window_panes_terminal_bindings" => {
+            write_obj!(out, { "bindings" => panes::TERMINAL_BINDINGS })
+        }
         b"window_panes_clear_failure" => {
             let request: Text = read(request)?;
-            json!({ "kind": panes::clear_failure_kind(&request.text) })
+            write_obj!(out, { "kind" => panes::clear_failure_kind(&request.text) })
         }
         b"window_panes_shell_quote" => {
             let request: Text = read(request)?;
-            json!({ "text": panes::shell_quoted(&request.text) })
+            write_obj!(out, { "text" => panes::shell_quoted(&request.text) })
         }
         b"window_panes_go_to_directory" => {
             let request: Text = read(request)?;
-            json!({ "text": panes::go_to_directory_input(&request.text) })
+            write_obj!(out, { "text" => panes::go_to_directory_input(&request.text) })
         }
-        _ => return Err(ERR_INVALID),
-    };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+        _ => Err(ERR_INVALID),
+    }
 }
 
 /// The `chat` ops: the chat dock and column placement, then the agent chat handlers' rules.
-fn respond_chat(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
+fn respond_chat(operation: &[u8], request: &[u8], out: &mut OutputSlice<'_>) -> Result<(), i32> {
     use cmux_window_rules::chat;
-    let answer = match operation {
+    match operation {
         // Every chat placement of one pane: a new tab's, a new chat's, the New Tab page's, the dock's.
         b"window_chat_column" => {
             let r: ChatColumn = read(request)?;
-            serde_json::to_value(chat::read(&r.pane, &r.columns, &r.recent, r.zoomed, r.moving))
-                .map_err(|_| ERR_INVALID)?
+            write_json(out, &chat::read(&r.pane, &r.columns, &r.recent, r.zoomed, r.moving))
         }
         // What a person's Cmd-I does.
         b"window_chat_docked_open" => {
             let r: chat::DockedOpen = read(request)?;
-            serde_json::to_value(chat::docked_open(&r)).map_err(|_| ERR_INVALID)?
+            write_json(out, &chat::docked_open(&r))
         }
         // A drop on a pane's edge, and the pane (index) a drop on a workspace lands in.
         b"window_chat_drop" => {
             let r: ChatDrop = read(request)?;
-            json!({ "split": chat::drop_split(r.room_decided, r.into_chat_dock),
-                    "pane": chat::drop_pane(&r.chat_docks) })
+            write_obj!(out, {
+                "pane" => chat::drop_pane(&r.chat_docks),
+                "split" => chat::drop_split(r.room_decided, r.into_chat_dock),
+            })
         }
         // A scripted chat's pane by the windows' focus; null: ask `window_chat_latest`.
         b"window_chat_destination" => {
             let r: ChatDestinationRequest = read(request)?;
-            json!({ "destination": chat::destination(&r.windows, &r.workspaces) })
+            write_obj!(out, { "destination" => chat::destination(&r.windows, &r.workspaces) })
         }
         // The pane focused last across workspaces with a key.
         b"window_chat_latest" => {
             let r: ChatWorkspaces = read(request)?;
-            json!({ "destination": chat::latest_pane(&r.workspaces) })
+            write_obj!(out, { "destination" => chat::latest_pane(&r.workspaces) })
         }
         // The pane a chat's target (`pane`, `workspace`) names.
         b"window_chat_target" => {
             let r: ChatTarget = read(request)?;
-            json!({ "destination": chat::target(r.kind, &r.id, &r.workspaces) })
+            write_obj!(out, { "destination" => chat::target(r.kind, &r.id, &r.workspaces) })
         }
         // The folder a new chat starts in.
         b"window_chat_cwd" => {
             let r: ChatCwd = read(request)?;
-            json!({ "cwd": chat::cwd(r.given.as_deref(), r.agent_folder.as_deref(), &r.tabs, r.selected) })
+            write_obj!(out, {
+                "cwd" => chat::cwd(r.given.as_deref(), r.agent_folder.as_deref(), &r.tabs, r.selected),
+            })
         }
         // The column and canvas action ids the app binds.
-        b"window_columns_actions" => {
-            serde_json::to_value(chat::column_actions()).map_err(|_| ERR_INVALID)?
-        }
+        b"window_columns_actions" => write_json(out, &chat::column_actions()),
         // A column action's plan over the column the app found.
         b"window_columns_plan" => {
             let r: ColumnsPlan = read(request)?;
-            serde_json::to_value(chat::column_plan(&r.action, &r.facts)).map_err(|_| ERR_INVALID)?
+            write_json(out, &chat::column_plan(&r.action, &r.facts))
         }
         // Why a column action is disabled up front; `unavailable` null: it is not.
         b"window_columns_availability" => {
             let r: ColumnsAvailability = read(request)?;
-            json!({ "unavailable": chat::column_availability(&r.action, r.column.as_ref()) })
+            write_obj!(out, {
+                "unavailable" => chat::column_availability(&r.action, r.column.as_ref()),
+            })
         }
         // The capability a dock change lacks; `needs` null: send it.
         b"window_columns_dock" => {
             let r: chat::DockFacts = read(request)?;
-            json!({ "needs": chat::dock_needs(r) })
+            write_obj!(out, { "needs" => chat::dock_needs(r) })
         }
         // How the focused tab of a lone column moves into a new dock.
         b"window_columns_dock_move" => {
             let r: chat::DockMoveFacts = read(request)?;
-            serde_json::to_value(chat::dock_move(&r)).map_err(|_| ERR_INVALID)?
+            write_json(out, &chat::dock_move(&r))
         }
-        _ => return respond_chat_agent(operation, request),
-    };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+        _ => respond_chat_agent(operation, request, out),
+    }
 }
 
 #[derive(Deserialize)]
@@ -415,93 +456,120 @@ struct EditorScheme {
     bundle_id: Option<String>,
 }
 
-fn respond_chat_agent(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
+fn respond_chat_agent(
+    operation: &[u8],
+    request: &[u8],
+    out: &mut OutputSlice<'_>,
+) -> Result<(), i32> {
     use cmux_window_rules::chat::agent;
-    fn value<T: serde::Serialize>(answer: T) -> Result<serde_json::Value, i32> {
-        serde_json::to_value(answer).map_err(|_| ERR_INVALID)
-    }
-    let answer = match operation {
+    match operation {
         // The tables the agent actions bind from.
-        b"window_chat_agent_tables" => value(agent::tables())?,
+        b"window_chat_agent_tables" => write_json(out, &agent::tables()),
         // Open in Editor's file-location scheme for the selected editor; null: it gets the file.
         b"window_chat_agent_editor_scheme" => {
             let request: EditorScheme = read(request)?;
-            json!({ "scheme": agent::editor_scheme(request.line, request.bundle_id.as_deref()) })
+            write_obj!(out, {
+                "scheme" => agent::editor_scheme(request.line, request.bundle_id.as_deref()),
+            })
         }
         // The agent pane page's host-op methods Rust decodes (the host decodes any other itself).
         b"window_chat_agent_host_op_methods" => {
-            json!({ "methods": cmux_window_rules::chat::host_op::methods() })
+            write_obj!(out, { "methods" => cmux_window_rules::chat::host_op::methods() })
         }
         // One page message (`{method, params}`), checked: what it asks for, or `unsupported`.
         b"window_chat_agent_host_op" => {
             let body: serde_json::Value = read(request)?;
-            value(cmux_window_rules::chat::host_op::decode(&body))?
+            write_json(out, &cmux_window_rules::chat::host_op::decode(&body))
         }
         // The agent chat zoom after a step, clamped, and its percent.
         b"window_chat_agent_zoom" => {
             let request: AgentZoom = read(request)?;
-            value(agent::zoom(request.current, request.delta, request.lower, request.upper))?
+            write_json(
+                out,
+                &agent::zoom(request.current, request.delta, request.lower, request.upper),
+            )
         }
         // Open File's first step: the picker, a refused place, or the target.
         b"window_chat_agent_file_place" => {
             let request: AgentFilePlace = read(request)?;
-            value(agent::file_place(
-                &request.path,
-                request.place.as_deref(),
-                request.names_pane,
-                request.has_focused_pane,
-            ))?
+            write_json(
+                out,
+                &agent::file_place(
+                    &request.path,
+                    request.place.as_deref(),
+                    request.names_pane,
+                    request.has_focused_pane,
+                ),
+            )
         }
         // Open File's path check; `refusal` null: go on.
         b"window_chat_agent_file_check" => {
             let request: AgentFileCheck = read(request)?;
-            json!({ "refusal": agent::file_check(&request.path, request.target, request.remote) })
+            write_obj!(out, {
+                "refusal" => agent::file_check(&request.path, request.target, request.remote),
+            })
         }
         // The pane a new agent chat opens in.
         b"window_chat_agent_pane_route" => {
             let request: AgentPaneRoute = read(request)?;
-            json!({ "route": agent::pane_route(request.targeted, request.has_pane, request.top_page, request.has_workspace) })
+            write_obj!(out, {
+                "route" => agent::pane_route(
+                    request.targeted,
+                    request.has_pane,
+                    request.top_page,
+                    request.has_workspace,
+                ),
+            })
         }
         // New Agent Chat on a resolved machine: its host argument and plan.
         b"window_chat_agent_host_plan" => {
             let request: agent::HostFacts = read(request)?;
-            value(agent::host_plan(&request))?
+            write_json(out, &agent::host_plan(&request))
         }
         // A script's New Agent Chat aimed at a pane or workspace.
-        b"window_chat_agent_targeted_route" => value(agent::targeted_route(read(request)?))?,
+        b"window_chat_agent_targeted_route" => {
+            write_json(out, &agent::targeted_route(read(request)?))
+        }
         // Where the Memory Inspector's tab goes; `placement` null: a user workspace.
         b"window_chat_agent_inspector_placement" => {
             let request: AgentInspectorPlacement = read(request)?;
-            json!({ "placement": agent::inspector_placement(request.focused, request.in_home, &request.columns) })
+            write_obj!(out, {
+                "placement" => agent::inspector_placement(
+                    request.focused,
+                    request.in_home,
+                    &request.columns,
+                ),
+            })
         }
         // The pane a new Memory Inspector column goes right of.
         b"window_chat_agent_inspector_anchor" => {
             let request: agent::AnchorFacts = read(request)?;
-            value(agent::inspector_anchor(&request))?
+            write_json(out, &agent::inspector_anchor(&request))
         }
         // The persisted route of a Chief (`server`, else `chief`, else the default).
         b"window_chat_agent_memory_route" => {
             let request: AgentMemoryRoute = read(request)?;
-            json!({ "route": agent::memory_route(request.server.as_deref(), request.chief.as_deref()) })
+            write_obj!(out, {
+                "route" => agent::memory_route(request.server.as_deref(), request.chief.as_deref()),
+            })
         }
         // The Chief a persisted route names; `place` null: unreadable.
         b"window_chat_agent_memory_place" => {
             let request: AgentMemoryPlace = read(request)?;
-            json!({ "place": agent::parse_memory_route(&request.route) })
+            write_obj!(out, { "place" => agent::parse_memory_route(&request.route) })
         }
         // The Set Model picker's catalog by harness name.
         b"window_chat_agent_model_catalog" => {
             let request: AgentModelCatalog = read(request)?;
-            json!({ "harnesses": agent::model_catalog(&request.harnesses) })
+            write_obj!(out, { "harnesses" => agent::model_catalog(&request.harnesses) })
         }
         // An agent-opened workspace's sidebar placement.
         b"window_chat_agent_session_placement" => {
             let request: AgentSessionPlacement = read(request)?;
-            value(agent::session_placement(request.group, request.top))?
+            write_json(out, &agent::session_placement(request.group, request.top))
         }
-        _ => return Err(ERR_INVALID),
-    };
-    serde_json::to_vec(&answer).map_err(|_| ERR_INVALID)
+        _ => Err(ERR_INVALID),
+    }
 }
 
 #[derive(Deserialize)]

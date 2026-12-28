@@ -14,6 +14,7 @@
 // `data-agent-motion="off"` or no Web Animations: the swap applies at once. Work is bounded by the
 // mounted rows, never the whole chat.
 import { declareMove } from "../../../layout/motionContract";
+import { motionTokens } from "../../../ui/motion/motionTokens";
 import {
   MOTION_MS,
   MOTION_SETTLE,
@@ -23,6 +24,8 @@ import {
   MOTION_EASE_OUT,
 } from "../../../motion/scale.generated";
 import { bezierAt, cssBezier, parseBezier, type CubicBezier } from "../../../ui/cubicBezier";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { currentChatMetrics } from "../chatDisplay";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
 import { cssTimeMs, foldMs } from "./fold";
@@ -37,7 +40,7 @@ import {
   isLiveClockNode,
   placeCopy,
 } from "./turnFold";
-import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING } from "./turns";
+import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING, SUPERSEDED } from "./turns";
 import { isLineRow, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
 import { retainedFoldCover, type RetainedFoldEnvelope, type RetainedFoldPath } from "./retainedFoldCover";
@@ -277,6 +280,20 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
   for (let index = after.length - 1; index >= 0; index -= 1) {
     const row = after[index]!;
     if (row.id === prompt) return undefined;
+    // A mid-turn steer (`steeredLiveTurn`) closes the pre-steer stretch's `worked-<prompt>` while
+    // the same turn keeps running, placing a steer prompt and synthetic `superseded-*` footer below
+    // it. That is a steer, not a turn end: playing `playTurnEnd` there holds the sent steer bubble
+    // invisible (`opacity: 0`) and clips/shifts the live line and preceding reply.
+    if (
+      (row.kind === "user" &&
+        !isLineRow(row) &&
+        (row.steer !== undefined ||
+          row.continues === true ||
+          (row.pending === true && row.delivery?.queued === true))) ||
+      (row.kind === "turnSummary" && row.id.startsWith(`${SUPERSEDED}-`))
+    ) {
+      return undefined;
+    }
     // An ended header only (turns.ts `turnHeaderId`).
     if (row.id === worked) return row.turnPhase === "running" ? undefined : worked;
   }
@@ -606,9 +623,13 @@ function curveProgress(easing: string): ((x: number) => number) | undefined {
 }
 
 function settle(thread: HTMLElement): { ms: number; easing: string } {
-  const style = thread.ownerDocument.defaultView?.getComputedStyle(thread);
-  const token = cssTimeMs(style?.getPropertyValue("--cmux-motion-settle") ?? "") ?? SETTLE_FALLBACK_MS;
-  const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || SETTLE_FALLBACK_EASE;
+  const [settleRaw, easeRaw] = motionTokens(
+    thread,
+    ["--cmux-motion-settle", "--cmux-ease-settle"],
+    thread.ownerDocument,
+  );
+  const token = cssTimeMs(settleRaw) ?? SETTLE_FALLBACK_MS;
+  const easing = easeRaw || SETTLE_FALLBACK_EASE;
   // The fold runs at its own pace on the house settle: a page that slows or speeds the token moves it
   // in step, and a page on the 0 token still folds at once.
   return { ms: (token * turnEndPaceMs(thread)) / MOTION_SETTLE_MS, easing };
@@ -789,11 +810,7 @@ export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | un
 /// the renderer freezes, never paused mid-fold over the final reply.
 function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
   const doc = thread.ownerDocument;
-  const onVisibility = () => {
-    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
-  };
-  doc.addEventListener("visibilitychange", onVisibility);
-  return () => doc.removeEventListener("visibilitychange", onVisibility);
+  return subscribePageVisibilityWake(() => isPageHidden(doc) && settleTurnEnd(thread, fold), doc);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,

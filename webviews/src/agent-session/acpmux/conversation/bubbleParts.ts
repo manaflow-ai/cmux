@@ -88,7 +88,8 @@ export function inlineOrder(
   parts: readonly PromptContentPart[],
   inline: readonly PromptContentPart[],
 ): PromptContentPart[] {
-  const unplaced = parts.filter((part) => isStripMedia(part) && !inline.includes(part));
+  const inlineSet = inline.length > 0 ? new Set(inline) : undefined;
+  const unplaced = parts.filter((part) => isStripMedia(part) && !inlineSet?.has(part));
   return unplaced.length ? [...inline, ...unplaced] : [...inline];
 }
 

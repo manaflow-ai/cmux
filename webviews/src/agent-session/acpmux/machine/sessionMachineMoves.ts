@@ -11,7 +11,14 @@ import { machinePlaceModes, machinePlaceOpen, MACHINE_PLACE_KEYS } from "../hybr
 import type { PlaceState } from "../place/placeModel";
 import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
-import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
+import type { HeaderMoveTarget } from "../header/headerState";
+import {
+  failedText,
+  moveDestinationName,
+  otherMoveTargets,
+  shownMachineName,
+  type MachineChipWhere,
+} from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
 import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
@@ -56,28 +63,40 @@ export function sessionMachineMoves(
 }
 
 /// One entry of the machine menu as a flat list, for the native Session Info row's menu.
-export type MachineMenuEntry = { id: string; label: string; disabled?: boolean; run(): void };
+export type MachineMenuEntry = {
+  id: string;
+  label: string;
+  subtitle?: string;
+  symbol?: string;
+  disabled?: boolean;
+  run(): void;
+};
 
 /// The machine menu (MachineChip.tsx) as the flat list a native row's menu shows, in the same order and on the same
-/// conditions: Cancel while a move runs; Move to Cloud on this Mac; Bring Back on Cloud; Retry after a failure; then the
-/// place choices, Cloud and AutoCloud greyed behind the plan's gate. Devices by name stay in the web menu's submenu.
+/// conditions: Cancel while a move runs; Move to Cloud on this Mac; Move to Local on Cloud or a remote peer; connected
+/// remote/Cloud machines by name; Retry after a failure; then the place choices, Cloud and AutoCloud greyed behind the
+/// plan's gate.
 export function machineMenuEntries(
   {
     onCloud,
+    where,
     place,
     offloads,
     offloadReasons,
+    targets = [],
     actions,
     choices,
     localName,
   }: {
     onCloud: boolean;
+    where?: MachineChipWhere | undefined;
     place: PlaceState | undefined;
     offloads: readonly OffloadKind[];
     offloadReasons: OffloadReasons;
+    targets?: readonly HeaderMoveTarget[] | undefined;
     actions: MachineChipActions;
     choices?: MachineChoices | undefined;
-    /// This Mac's name, for the Cancel row of a move coming back.
+    /// This Mac's name, for the Cancel row of a move coming back and the Move to Local subtitle.
     localName?: string | undefined;
   },
   t: Translate,
@@ -85,34 +104,95 @@ export function machineMenuEntries(
   const move = place?.move;
   const moving = move?.state === "moving";
   const stopped = move?.state === "failed";
+  const shownLocal = shownMachineName(localName);
+  const effectiveWhere: MachineChipWhere = where ?? { kind: onCloud ? "cloud" : "local" };
   const out: MachineMenuEntry[] = [];
   if (moving && move.canCancel) {
-    const to = moveDestinationName(move, shownMachineName(localName) ?? t("place.thisMac"), t("place.cloud"));
+    const to = moveDestinationName(move, shownLocal ?? t("place.thisMac"), t("place.cloud"));
     out.push({ id: "cancel", label: t("machineChip.cancelMove", { to }), run: actions.cancel });
   }
   // The place choices are the moves (`chatPlace.set`): with Cloud among them there is no second Move to Cloud row,
-  // and with Local among them no second Bring Back row (the web chooser's rule, MachineChip.tsx).
+  // and with Local among them no second Move to Local row (the web chooser's rule, MachineChip.tsx).
   const choiceModes = choices ? machinePlaceModes(choices.modes) : [];
-  if (!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move") && !choiceModes.includes("cloud"))
+  let offeredCloud = false;
+  let offeredLocal = false;
+  if (
+    !moving &&
+    !(stopped && move.canRetry) &&
+    !onCloud &&
+    offloads.includes("move") &&
+    !choiceModes.includes("cloud")
+  ) {
+    offeredCloud = true;
     out.push({
       id: "move",
       label: t("composer.moveToCloud"),
-      ...(offloadReasons.move ? { disabled: true } : {}),
+      symbol: "icloud.and.arrow.up",
+      ...(offloadReasons.move ? { disabled: true, subtitle: offloadReasons.move } : {}),
       run: () => actions.move("move"),
     });
-  if (!moving && onCloud && offloads.includes("bringBack") && !choiceModes.includes("local"))
+  }
+  if (!moving && onCloud && offloads.includes("bringBack") && !choiceModes.includes("local")) {
+    offeredLocal = true;
     out.push({
       id: "bringBack",
       label: t("composer.bringBackLocal"),
-      ...(offloadReasons.bringBack ? { disabled: true } : {}),
+      symbol: "laptopcomputer",
+      ...(offloadReasons.bringBack
+        ? { disabled: true, subtitle: offloadReasons.bringBack }
+        : shownLocal
+          ? { subtitle: shownLocal }
+          : {}),
       run: () => actions.move("bringBack"),
     });
+  }
+  if (!moving && !(stopped && move.canRetry)) {
+    const localTarget = effectiveWhere.kind !== "local" ? targets.find((target) => target.kind === "local") : undefined;
+    if (localTarget && !offeredLocal && !choiceModes.includes("local")) {
+      offeredLocal = true;
+      out.push({
+        id: `target:${localTarget.id}`,
+        label: t("composer.bringBackLocal"),
+        symbol: "laptopcomputer",
+        ...(localTarget.reason
+          ? { disabled: true, subtitle: localTarget.reason }
+          : shownLocal
+            ? { subtitle: shownLocal }
+            : {}),
+        run: () => actions.moveTo(localTarget.id),
+      });
+    }
+    const remoteTargets = otherMoveTargets(
+      targets,
+      effectiveWhere,
+      effectiveWhere.kind === "local" ? shownLocal : undefined,
+    );
+    const cloudTargets = remoteTargets.filter((target) => target.kind === "cloud");
+    for (const target of remoteTargets) {
+      const name = shownMachineName(target.label) ?? t("place.cloud");
+      const usePlainCloudLabel =
+        target.kind === "cloud" && !offeredCloud && !choiceModes.includes("cloud") && cloudTargets.length === 1;
+      const subtitle = target.reason
+        ? target.reason
+        : usePlainCloudLabel
+          ? [name !== t("place.cloud") ? name : undefined, target.status].filter(Boolean).join(" · ") || undefined
+          : target.status;
+      out.push({
+        id: `target:${target.id}`,
+        label: usePlainCloudLabel ? t("composer.moveToCloud") : t("machineChip.moveTo", { name }),
+        symbol: target.kind === "ssh" ? "server.rack" : "icloud.and.arrow.up",
+        ...(subtitle ? { subtitle } : {}),
+        ...(target.reason ? { disabled: true } : {}),
+        run: () => actions.moveTo(target.id),
+      });
+    }
+  }
   // The failed move's reason, as the web menu's muted line: a native menu has no note row, so a disabled entry
   // carries it, right above Retry, instead of a Retry with no word of what went wrong.
   if (stopped)
     out.push({
       id: "failed",
-      label: failedText(move, t, shownMachineName(localName) ?? t("place.thisMac")),
+      label: failedText(move, t, shownLocal ?? t("place.thisMac")),
       disabled: true,
       run: () => undefined,
     });

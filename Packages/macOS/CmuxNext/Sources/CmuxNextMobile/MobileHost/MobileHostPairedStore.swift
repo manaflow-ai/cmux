@@ -110,7 +110,7 @@ public final class MobileHostPairedStore: Sendable {
         let value = { (key: CFString) in signing.first { $0.key == key as String }?.value }
         if let team = value(kSecCodeInfoTeamIdentifier) as? String, !team.isEmpty { return nil }
         guard let unique = value(kSecCodeInfoUnique) as? Data, !unique.isEmpty else { return nil }
-        return unique.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(unique.prefix(8))
     }
     /// A store whose list is sealed by `seal` (tests), waiting on `clock` for a refused seal.
     public init(seal: any MobileHostPairingSealStore, clock: any Clock<Duration> = ContinuousClock()) {

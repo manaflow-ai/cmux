@@ -114,7 +114,7 @@ import {
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
 import { $prose } from "@milkdown/kit/utils";
-import { FADE_BAND_PX } from "./markdownFieldModel";
+import { FADE_BAND_PX, readDomSelection } from "./markdownFieldModel";
 import { blockwiseMarkdown } from "./blockwiseMarkdown";
 import { plainDocAgentText } from "./composer/plainDocAgentText";
 import { draftFoot } from "./draftFoot.experiment";
@@ -693,11 +693,6 @@ function hasDraftContent(doc: ProseNode): boolean {
 /** The caret's offset inside the first paragraph, else past its end. */
 /// Brings a selection the browser changed on its own (not yet told by a selectionchange) into the
 /// editor's state, as ProseMirror's DOM observer would at that event. Its observer is not public API.
-function readDomSelection(view: EditorView) {
-  const observer = (view as unknown as { domObserver?: { forceFlush?(): void; flush?(): void } }).domObserver;
-  observer?.forceFlush?.();
-  observer?.flush?.();
-}
 
 function inlineTextLength(block: ProseNode, to: number, leafTextLength: number | undefined): number {
   let length = 0;
@@ -1457,15 +1452,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   latest.current.onKeyDown?.(event);
                   if (event.defaultPrevented) return true;
                   // Select-all must stay reliable in literal New Tab input: ProseMirror's keymap can be bypassed while the field switches from rich to plain mode, so handle it here too.
-                  const macPlatform = /Mac|iPhone|iPad|iPod/.test(globalThis.navigator?.platform ?? "");
-                  const modA = event.metaKey || (event.ctrlKey && !macPlatform);
                   if (
                     plainInputNow.current &&
-                    event.key.toLowerCase() === "a" &&
-                    modA &&
+                    (event.metaKey || event.ctrlKey) &&
                     !event.altKey &&
                     !event.shiftKey &&
-                    !event.isComposing
+                    !event.isComposing &&
+                    (event.key === "a" || event.key === "A") &&
+                    (event.metaKey || !/Mac|iPhone|iPad|iPod/.test(globalThis.navigator?.platform ?? ""))
                   ) {
                     event.preventDefault();
                     selectAll(_view.state, _view.dispatch);

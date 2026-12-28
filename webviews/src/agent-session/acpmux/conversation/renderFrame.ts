@@ -1,5 +1,5 @@
 // Shared native render-frame transport and the session-scoped Run permission cache.
-import { createContext, useEffect, useRef, useState } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { renderFrameCSS } from "./renderBase";
 import { RENDER_FRAME_MIN_HEIGHT } from "./renderCall";
 
@@ -104,7 +104,9 @@ export function useRenderFrame(
   const frame = useRef<HTMLIFrameElement>(null);
   const [reportedHeight, setHeight] = useState<number>();
   const onActionRef = useRef(options?.onAction);
-  onActionRef.current = options?.onAction;
+  useLayoutEffect(() => {
+    onActionRef.current = options?.onAction;
+  });
   const actionsEnabled = Boolean(options?.onAction);
   const measureHeight = options?.measureHeight !== false;
   const actionPending = useRef(false);

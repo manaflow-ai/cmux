@@ -66,6 +66,27 @@ public final class VerticalTabListView: NSView {
     let hoverTimer = DemandTimer(owner: "VerticalTabList.hoverExpand")
     private(set) lazy var selectionEscape = VerticalTabSelectionEscape(list: self)
     private var trackingArea: NSTrackingArea?
+    struct GroupNameWidthKey: Hashable {
+        let name: String
+        let font: NSFont
+    }
+
+    private static let groupNameWidthCacheLimit = 128
+    private var groupNameWidths: [GroupNameWidthKey: CGFloat] = [:]
+    var measureGroupNameWidth: @MainActor (String, NSFont) -> CGFloat = { name, font in
+        ceil((name as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    func cachedGroupNameWidth(_ name: String, font: NSFont) -> CGFloat {
+        guard !name.isEmpty else { return 0 }
+        let key = GroupNameWidthKey(name: name, font: font)
+        if let cached = groupNameWidths[key] { return cached }
+        let measured = measureGroupNameWidth(name, font)
+        if groupNameWidths.count >= Self.groupNameWidthCacheLimit { groupNameWidths.removeAll(keepingCapacity: true) }
+        groupNameWidths[key] = measured
+        return measured
+    }
+
     private var shadowPathCache = TabShadowPathCache()
     var lastSelectedID: TabID?
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]

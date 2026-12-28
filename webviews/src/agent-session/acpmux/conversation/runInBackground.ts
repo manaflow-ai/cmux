@@ -5,7 +5,7 @@
 // sidebar's: the app takes it before the page sees it (cmux-next.json `toggleLeftSidebar`). In the
 // composer Ctrl-B is the text system's caret back, so the page takes it only while a call runs in
 // the foreground, and a running command's row says so.
-import { createContext, useEffect, useRef } from "react";
+import { createContext, useEffect, useRef, useLayoutEffect } from "react";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { continuesTurn } from "../turnStart";
 
@@ -54,11 +54,13 @@ export function isBackgroundKey(
 /// caret back. A held key moves the work once.
 export function useBackgroundKey(active: boolean, onBackground: () => void): void {
   const latest = useRef(onBackground);
-  latest.current = onBackground;
+  useLayoutEffect(() => {
+    latest.current = onBackground;
+  }, [onBackground]);
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !isBackgroundKey(event)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !isBackgroundKey(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) latest.current();

@@ -688,7 +688,7 @@ pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
 pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
-pub(crate) use transfer_out::TOOL_IN_FLIGHT;
+pub(crate) use transfer_out::{TOOL_IN_FLIGHT, moved_error};
 pub(crate) use turn_errors::is_limit_error;
 pub use turn_errors::transient_cause;
 
@@ -1161,9 +1161,9 @@ pub struct Hub {
     pub(crate) op_once: op_once::OpOnce,
     /// This daemon's rows in list order, kept as they change (`list_order.rs`).
     pub(super) list_order: list_order::ListOrder,
-    /// Client requests every connection serves now, each holding its work slot
-    /// (`server/in_flight.rs`, `Hub::requests_in_flight`).
+    /// Client requests every connection serves now (`server/in_flight.rs`, `Hub::requests_in_flight`).
     pub(crate) requests_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) read_profile_cache: spawn::profile::ReadProfileCache,
     /// Each chat's spend and context as its harness recorded them (`usage_view.rs`).
     pub(crate) usage_stats: usage_view::UsageCache,
     /// `_acpmux/usage`'s last answer, kept by its list position (`usage_answer.rs`).

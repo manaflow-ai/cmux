@@ -1,4 +1,4 @@
-import CmuxNextBrowserCore
+import CCmuxURLInputFFI
 import Foundation
 
 extension MacScreenPages {
@@ -9,8 +9,13 @@ extension MacScreenPages {
     /// `newTab.submit` (CLI, MCP, palette). Such text is never loaded, searched or
     /// sent to an agent: the link carried a room secret.
     nonisolated public static func pairingLinkRefusal(for text: String) -> String? {
-        let found = BrowserURLResolver.containsPairingLink(text)
-            || text.removingPercentEncoding.map(BrowserURLResolver.containsPairingLink) == true
+        let found = macScreenContainsPairingLink(text)
+            || text.removingPercentEncoding.map(macScreenContainsPairingLink) == true
         return found ? pairingLinkRefusal : nil
     }
+}
+
+nonisolated private func macScreenContainsPairingLink(_ text: String) -> Bool {
+    var text = text
+    return text.withUTF8 { Int(cmux_url_input_contains_pairing_link($0.baseAddress, $0.count)) == CMUX_URL_INPUT_FOUND }
 }

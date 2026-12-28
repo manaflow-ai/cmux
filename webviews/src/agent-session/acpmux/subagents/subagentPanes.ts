@@ -54,8 +54,12 @@ const read = () => {
 
 const setAutoOpen = (next: boolean) => {
   try {
-    if (next) globalThis.localStorage?.setItem(KEY, "on");
-    else globalThis.localStorage?.removeItem(KEY);
+    const store = globalThis.localStorage;
+    if (store) {
+      if (next) {
+        if (store.getItem(KEY) !== "on") store.setItem(KEY, "on");
+      } else if (store.getItem(KEY) !== null) store.removeItem(KEY);
+    }
   } catch {
     // No storage: the choice holds until the page reloads.
   }

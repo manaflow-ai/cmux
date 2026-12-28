@@ -124,7 +124,7 @@ function standIn(token: string): string {
     const first = token.charCodeAt(0);
     result = first >= 65 && first <= 90 ? out[0]!.toUpperCase() + out.slice(1) : out;
   }
-  if (standInCache.size >= STAND_IN_CACHE_MAX) standInCache.clear();
+  if (standInCache.size >= STAND_IN_CACHE_MAX) standInCache.delete(standInCache.keys().next().value!);
   standInCache.set(token, result);
   return result;
 }

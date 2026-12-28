@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import { sharedDOMParser } from "../../../ui/domParser";
 
 /// How the frame sits in the preview column. `framed` (the default): inside the card's preview
 /// box, like a monospace preview. `canvas`: on a page-coloured artboard with an edge, so a mockup
@@ -22,15 +23,15 @@ const DROPPED = new Set([
   ..."set,animate,animatemotion,animatetransform,animatecolor,discard".split(","),
 ]);
 /// Attributes that name a URL. Only fragment links and data: URLs stay.
-const URL_ATTRIBUTES = ["href", "xlink:href", "src", "action", "formaction", "poster", "background", "ping"];
+const URL_ATTRIBUTES = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "background", "ping"]);
 /// Attributes that list several URLs, any of which could load: always dropped (a `src` is enough).
-const URL_LIST_ATTRIBUTES = ["srcset", "imagesrcset"];
+const URL_LIST_ATTRIBUTES = new Set(["srcset", "imagesrcset"]);
 
 /// The frame's whole document: the policy, the pane's theme and base styles (renderBase.ts, the
 /// same ones a render card gets), then the cleaned fragment. `theme` is the stylesheet text.
 /// `inset` is the picture's margin inside the frame, in px.
 export function previewDocument(fragment: string, theme: string, inset = 0): string {
-  const parsed = new DOMParser().parseFromString(`<body>${fragment}</body>`, "text/html");
+  const parsed = (sharedDOMParser() ?? new DOMParser()).parseFromString(`<body>${fragment}</body>`, "text/html");
   for (const element of Array.from(parsed.body.querySelectorAll("*"))) {
     // By name, any case: an SVG element keeps its camelCase name (animateMotion).
     if (DROPPED.has(element.localName.toLowerCase())) {
@@ -39,8 +40,8 @@ export function previewDocument(fragment: string, theme: string, inset = 0): str
     }
     for (const attribute of Array.from(element.attributes)) {
       const name = attribute.name.toLowerCase();
-      if (name.startsWith("on") || URL_LIST_ATTRIBUTES.includes(name)) element.removeAttribute(attribute.name);
-      else if (URL_ATTRIBUTES.includes(name) && !/^\s*(#|data:image\/)/i.test(attribute.value))
+      if (name.startsWith("on") || URL_LIST_ATTRIBUTES.has(name)) element.removeAttribute(attribute.name);
+      else if (URL_ATTRIBUTES.has(name) && !/^\s*(#|data:image\/)/i.test(attribute.value))
         element.removeAttribute(attribute.name);
     }
     // A link keeps its look but goes nowhere.

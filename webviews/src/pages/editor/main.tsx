@@ -12,6 +12,8 @@ import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings, type Strings } from "../shared/i18n";
 import { contentFocus, FOCUS_CONTENT_COMMAND } from "../shared/pageFocus";
 import { subscribePageStreams } from "../shared/pageStreams";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { EditorEmptyState } from "../../viewer-empty/EditorEmptyState";
 import { viewerEmptyStrings } from "../../viewer-empty/strings";
 import table from "./generated/strings.json";
@@ -191,8 +193,8 @@ export function mountEditorPage(root: HTMLElement, client: PageClient | null = c
     if (resolveEditorSettings(store.getState().look.settings).autoSave !== "off") void store.save();
   };
   addEventListener("pagehide", saveOnLeave);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") saveOnLeave();
+  subscribePageVisibilityWake(() => {
+    if (isPageHidden(document)) saveOnLeave();
   });
   // The look (settings, theme.css, terminal appearance, languages) applies in place.
   let applied: unknown = null;

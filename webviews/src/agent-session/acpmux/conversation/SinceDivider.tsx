@@ -25,7 +25,9 @@
 //   it back. A quiet mark has none.
 //
 // Every shape, colour and motion is a token (unread.css; check-design-tokens.ts TOKEN_ONLY_FILES).
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
@@ -91,7 +93,7 @@ export const SINCE_DWELL_MS = 3000;
 /// lately (attention.ts). Unfocused or away, the line holds.
 function readerAtPane(): boolean {
   if (typeof document === "undefined") return false;
-  return document.visibilityState !== "hidden" && document.hasFocus() && (pageAttention()?.present() ?? true);
+  return !isPageHidden() && document.hasFocus() && (pageAttention()?.present() ?? true);
 }
 
 /// Follows `readerAtPane` while `on`: the page's visibility, the window's focus and the reader's
@@ -105,12 +107,12 @@ function useReaderAtPane(on: boolean): boolean {
     const attention = pageAttention()?.subscribe(check);
     window.addEventListener("focus", check);
     window.addEventListener("blur", check);
-    document.addEventListener("visibilitychange", check);
+    const stopVisibility = subscribePageVisibilityWake(check);
     return () => {
       attention?.();
       window.removeEventListener("focus", check);
       window.removeEventListener("blur", check);
-      document.removeEventListener("visibilitychange", check);
+      stopVisibility();
     };
   }, [on]);
   return on && here;

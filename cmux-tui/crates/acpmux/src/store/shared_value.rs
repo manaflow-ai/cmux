@@ -28,6 +28,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 /// When full, it forgets every dead entry, then one live one (which only gives up sharing it).
 const INTERN_SLOTS: usize = 1024;
 static CATALOGS: LazyLock<Mutex<Interner<Value>>> = LazyLock::new(Mutex::default);
+static COMPACT_CATALOGS: LazyLock<Mutex<Interner<RawValue>>> = LazyLock::new(Mutex::default);
 static TOOL_ROWS: LazyLock<Mutex<Interner<Vec<ToolRow>>>> = LazyLock::new(Mutex::default);
 static TEXTS: LazyLock<Mutex<Interner<str>>> = LazyLock::new(Mutex::default);
 
@@ -59,7 +60,22 @@ impl<T: PartialEq + ?Sized> Interner<T> {
     fn existing(&self, value: &T, hash: u64) -> Option<Arc<T>> {
         self.0.get(&hash).and_then(Weak::upgrade).filter(|existing| **existing == *value)
     }
+}
 
+impl Interner<RawValue> {
+    fn existing_raw(&self, text: &str, hash: u64) -> Option<Arc<RawValue>> {
+        self.0.get(&hash).and_then(Weak::upgrade).filter(|existing| existing.get() == text)
+    }
+
+    fn intern_raw(&mut self, raw: Box<RawValue>, hash: u64) -> Arc<RawValue> {
+        match self.existing_raw(raw.get(), hash) {
+            Some(existing) => existing,
+            None => self.insert(Arc::from(raw), hash),
+        }
+    }
+}
+
+impl<T: ?Sized> Interner<T> {
     fn insert(&mut self, value: Arc<T>, hash: u64) -> Arc<T> {
         if self.0.len() >= INTERN_SLOTS {
             self.0.retain(|_, value| value.strong_count() != 0);
@@ -295,6 +311,53 @@ impl CompactJson {
     /// The canonical compact JSON text.
     pub fn as_str(&self) -> &str {
         self.0.get()
+    }
+
+    /// Whether both handles share the same underlying compact JSON buffer.
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn downgrade(&self) -> Weak<RawValue> {
+        Arc::downgrade(&self.0)
+    }
+
+    fn intern_raw(raw: Box<RawValue>) -> Self {
+        let hash = hash_of(raw.get());
+        Self(COMPACT_CATALOGS.lock_or_recover().intern_raw(raw, hash))
+    }
+
+    /// Serializes `value` to compact JSON and interns it in `COMPACT_CATALOGS` (isolated from
+    /// `CATALOGS`) so identical catalogs across sessions share one flat buffer with zero
+    /// `serde_json::Value` tree nodes retained in memory.
+    pub(crate) fn intern_value(value: &Value) -> Self {
+        let json = serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned());
+        let raw = RawValue::from_string(json).unwrap_or_else(|_| RawValue::NULL.to_owned());
+        Self::intern_raw(raw)
+    }
+
+    /// Deserializes an optional compact catalog directly via `Box<RawValue>` and interns it in
+    /// `COMPACT_CATALOGS`, avoiding temporary `serde_json::Value` DOM trees on the common compact
+    /// disk path while still canonicalizing pretty-printed legacy inputs.
+    pub(crate) fn deserialize_opt_interned<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Self>, D::Error> {
+        let Some(raw) = Option::<Box<RawValue>>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        let text = raw.get();
+        if text == "null" {
+            return Ok(None);
+        }
+        if !text.as_bytes().iter().any(|&b| b == b'\n' || b == b'\r') {
+            return Ok(Some(Self::intern_raw(raw)));
+        }
+        let value: Value = serde_json::from_str(text).map_err(serde::de::Error::custom)?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(Self::intern_value(&value)))
     }
 }
 

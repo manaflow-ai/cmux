@@ -71,7 +71,24 @@ impl Hub {
             self.subsessions.note_status(&link.started_by, &meta.id, meta.status);
         }
         let cut_off = fork_start::close_cut_off(&mut meta);
+        let updated_at = meta.updated_at;
         let session = self.make_session(meta);
+        if deferred {
+            // Stored sessions installed during deferred startup stay subject to host readoption
+            // (`log_load.rs` `wait_chat_adopted`); only newly created sessions bypass it.
+            self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).adopted.remove(&session.id);
+        }
+        if deferred
+            && !hosted
+            && updated_at > 0
+            && let Some(after) = self.evicted.after()
+            && crate::store::now_ms().saturating_sub(updated_at)
+                >= u64::try_from(after.as_millis()).unwrap_or(u64::MAX)
+        {
+            // Already past the idle eviction window on disk: allow eviction as soon as
+            // startup log recovery finishes instead of pinning every stored session for `after`.
+            session.last_active.store(0, Ordering::SeqCst);
+        }
         if let Some(meta) = saved_meta {
             session.meta_writer.note_saved(&meta, self.store.digest(&meta));
         }
@@ -88,6 +105,13 @@ impl Hub {
         }
         self.update_live_session_index(&session);
         Some(session)
+    }
+
+    /// Whether `wait_chat_adopted(id)` would return immediately without blocking.
+    pub(crate) fn chat_adopted_now(&self, id: &str) -> bool {
+        let plan = self.load_plan.lock().unwrap_or_else(|e| e.into_inner());
+        plan.adopted.contains(id)
+            || (!plan.adopting.contains(id) && (!plan.listed || *self.adoption_ready.borrow()))
     }
 
     /// Wait until every chat log is read, or their load failed (immediate outside a deferred
@@ -257,6 +281,12 @@ impl Hub {
     }
 
     pub(crate) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
+        // A chat created after startup (new, forked, or imported) has no previous daemon host
+        // to readopt; `install_stored` removes stored startup sessions from `adopted` before
+        // publishing them.
+        if !*self.adoption_ready.borrow() || !self.store_loaded() {
+            self.chat_adopted(&meta.id);
+        }
         // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
@@ -481,7 +511,7 @@ impl Hub {
             inbox_loaded: AtomicBool::new(false),
             inbox_load: FastMutex::new(()),
             hub_ref: std::sync::OnceLock::new(),
-            last_active: AtomicU64::new(self.clock_now()),
+            last_active: AtomicU64::new(self.clock_now().max(1)),
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),

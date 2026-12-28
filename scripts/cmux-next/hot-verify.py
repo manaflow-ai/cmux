@@ -1659,6 +1659,27 @@ RAW_VIDEO_MAX_BYTES = 2 << 30
 # The copy's own recording (Video.start_self): its control method, its clock, its bound and its HEVC rate (a look's
 # minutes of a mostly still window fit LOOK_VIDEO_MAX_BYTES at it; fit_video shrinks one that does not).
 SELF_RECORD = "window.record"
+SELF_RECORD_BUSY_ERRORS = ("recording is running", "still being written")
+SELF_RECORD_START_RETRIES = 2
+SELF_RECORD_RETRY_WAIT = 0.25
+
+
+def is_self_record_busy(error: object) -> bool:
+    low = str(error).lower()
+    return any(token in low for token in SELF_RECORD_BUSY_ERRORS)
+
+
+def should_stop_video_before_steps(video, flow, steps) -> bool:
+    """Whether the look video must stop before the steps/flow-after phase starts.
+
+    `flow_pass("after")` starts its own `Video` (using `window.record` when available, else CuaDriver), and each
+    backend runs one recording at a time. For non-flow steps, `window.record` can keep running beside CuaDriver
+    step clips, while a CuaDriver look video must end first."""
+    if video is None:
+        return False
+    if flow is not None:
+        return bool(video.self_recording or video.recorder is not None)
+    return bool(video.recorder is not None and not video.self_recording and any("recording" in s for s in steps))
 SELF_FPS = 120
 SELF_SECONDS = 600
 SELF_MBPS = 4
@@ -1739,9 +1760,20 @@ class Video:
         probe = rpc(self.sock, SELF_RECORD, {"action": "read"})
         if "error" in probe:
             return ""
+        start_params = {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
+                        "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []}
         self.mov.unlink(missing_ok=True)
-        started = rpc(self.sock, SELF_RECORD, {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
-                                               "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []})
+        started = rpc(self.sock, SELF_RECORD, start_params)
+        for _ in range(SELF_RECORD_START_RETRIES):
+            if "error" not in started or not is_self_record_busy(started["error"]):
+                break
+            # A prior recording (e.g. `flow before` or a timed-out look) is still active or finishing its write:
+            # stop it best-effort, wait briefly for it to drain, and retry before falling back to cua-driver.
+            drained = self.stop_self()
+            if not drained.get("written"):
+                time.sleep(SELF_RECORD_RETRY_WAIT)
+            self.mov.unlink(missing_ok=True)
+            started = rpc(self.sock, SELF_RECORD, start_params)
         if "error" in started:
             return f"{SELF_RECORD} start: {str(started['error'])[:200]}"
         self.self_recording = True
@@ -1767,7 +1799,7 @@ class Video:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             read = rpc(self.sock, SELF_RECORD, {"action": "read"})
-            if read.get("written") or "error" in read:
+            if read.get("written") or "error" in read or (not read.get("capturing") and "written" not in read):
                 break
             time.sleep(0.25)
         return read
@@ -2501,23 +2533,61 @@ def published_web_pointer_urls(planned: dict) -> list[str]:
     return urls
 
 
-def fetch_published_web_pointer(planned: dict) -> str | None:
-    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently."""
+def _pointer_abi_ok(pointer: dict | None, app_abi: int | None) -> bool:
+    """Whether a published web pointer/manifest's declared ABI fits APP_ABI (None: unchecked)."""
+    if app_abi is None or not isinstance(pointer, dict):
+        return True
+    abi = pointer.get("abi")
+    return not (type(abi) is int and abi != app_abi)
+
+
+def _bundles_abi(bundles: Path) -> int | None:
+    """The web ABI declared inside an unpacked published bundles root, or None when absent."""
+    for rel in (f"{BUNDLE_PAGES}/web-abi.json", "pages/web-abi.json"):
+        try:
+            data = json.loads((bundles / rel).read_text())
+        except (OSError, ValueError):
+            continue
+        abi = data.get("abi") if isinstance(data, dict) else None
+        if type(abi) is int:
+            return abi
+    return None
+
+
+def _side_app_abi(side: "Side") -> int | None:
+    """The side copy's web ABI, or None when SIDE has no real app path (e.g. unit-test mocks)."""
+    app_fn = getattr(side, "app", None)
+    if not callable(app_fn):
+        return None
+    app_path = app_fn()
+    if not isinstance(app_path, (Path, str)):
+        return None
+    return hot().app_abi(Path(app_path))
+
+
+def fetch_published_web_pointer(planned: dict, app_abi: int | None = None) -> str | None:
+    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently.
+    When APP_ABI is given, skips any pointer whose declared ABI differs (e.g. a PR merge-commit bundle built after
+    feat-cmux-next bumped web-abi.json while the PR head and nightly app are still on the prior ABI)."""
     head = planned["head"]
     urls = published_web_pointer_urls(planned)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls)) as pool:
         answers = list(pool.map(_fetch_pointer_json, urls))
-    for pointer in answers:
-        if pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key"))):
-            return pointer["key"]
+    for url, pointer in zip(urls, answers):
+        if not (pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key")))):
+            continue
+        if not _pointer_abi_ok(pointer, app_abi):
+            log(f"skipping published web pointer {url} for {head[:12]}: bundle ABI {pointer.get('abi')} != app ABI {app_abi}")
+            continue
+        return pointer["key"]
     return None
 
 
-def published_web_key(repo: Path, planned: dict) -> str | None:
+def published_web_key(repo: Path, planned: dict, app_abi: int | None = None) -> str | None:
     """The web bundles CI published for exactly the head: a pull request's own layer or CI head/ref pointer
     naming this head, else the head's web source key when that key is published. None when neither is."""
     head = planned["head"]
-    pointed = fetch_published_web_pointer(planned)
+    pointed = fetch_published_web_pointer(planned, app_abi=app_abi)
     if pointed:
         return pointed
     try:
@@ -2525,7 +2595,10 @@ def published_web_key(repo: Path, planned: dict) -> str | None:
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         log(f"no web source key for {head[:12]}: {error}")
         return None
-    return key if _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json") else None
+    manifest = _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json")
+    if not manifest or not _pointer_abi_ok(manifest, app_abi):
+        return None
+    return key
 
 
 # What webviews' packages come from: a head whose copy differs needs them installed again (refresh_packages).
@@ -3138,9 +3211,10 @@ class LookWebPrefetch:
     a background thread while `side`, `before`, and `flow-before` run. Uses HTTP pointers + bundle cache only (zero
     git calls on REPO), so it never contends with the look's checkout or app window."""
 
-    def __init__(self, planned: dict | None):
+    def __init__(self, planned: dict | None, app_abi: int | None = None):
         self.planned = dict(planned) if isinstance(planned, dict) else None
         self.head = (self.planned or {}).get("head")
+        self.app_abi = app_abi
         self.key: str | None = None
         self.bundles: Path | None = None
         self.steps_ms: dict[str, int] = {}
@@ -3153,7 +3227,7 @@ class LookWebPrefetch:
     def _run(self) -> None:
         try:
             clock = time.monotonic()
-            self.key = fetch_published_web_pointer(self.planned)
+            self.key = fetch_published_web_pointer(self.planned, app_abi=self.app_abi)
             self.steps_ms["key"] = round((time.monotonic() - clock) * 1000)
             if self.key:
                 clock = time.monotonic()
@@ -3254,12 +3328,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             ready = prefetch.take(src_tree)
     if ready is not None:
         steps.update(ready.steps_ms)
+    app_abi = _side_app_abi(side)
     clock = time.monotonic()
     if src_tree is None:
-        if ready is not None and ready.error is None and ready.key:
+        if ready is not None and ready.error is None and ready.key and (app_abi is None or ready.app_abi == app_abi):
             key = ready.key
         else:
-            key = published_web_key(repo, planned)
+            key = published_web_key(repo, planned, app_abi=app_abi) if app_abi is not None else published_web_key(repo, planned)
     elif settle:
         key = None
     elif ready is not None and ready.error is None:
@@ -3270,6 +3345,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         steps["key"] = round((time.monotonic() - clock) * 1000)
     if not settle and src_tree is not None:
         side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
+    bundles = None
     if key:
         clock = time.monotonic()
         if ready is not None and ready.key == key and ready.bundles is not None:
@@ -3277,6 +3353,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         else:
             bundles = fetch_bundles(key)
             steps["fetch"] = round((time.monotonic() - clock) * 1000)
+        bundle_abi = _bundles_abi(bundles) if app_abi is not None and isinstance(bundles, Path) else None
+        if app_abi is not None and bundle_abi is not None and bundle_abi != app_abi:
+            log(f"published web bundles {key[:12]} have web ABI {bundle_abi}, app has {app_abi}; "
+                "falling back to local dev server")
+            key = None
+            bundles = None
+    if key and bundles is not None:
         if page_log is not None:
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
@@ -4936,7 +5019,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             with phases("app-build"):
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
-            look_web_prefetch = LookWebPrefetch(planned)
+            look_web_prefetch = LookWebPrefetch(planned, app_abi=hot().app_abi(built_app or the_app))
 
         nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
         app_version = str((receipt.get("app") or {}).get("version") or "")
@@ -5231,10 +5314,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
                        first_changed=(built_app is None and not before_cached), tolerate=True, on_first=first_shot)
-        if video is not None and video.recorder is not None and not video.self_recording and (
-                flow is not None or any("recording" in s for s in steps)):
-            # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
-            # video ends here, with the change in and the after shots, and the clips show the steps.
+        if should_stop_video_before_steps(video, flow, steps):
+            # `flow_pass("after")` starts its own `Video` (via `window.record` or CuaDriver), and each backend runs
+            # one recording at a time: end the look's video here so `flow after` does not collide with it. For
+            # non-flow steps, `window.record` runs beside CuaDriver step clips while a CuaDriver look video ends here.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):
             if paired:

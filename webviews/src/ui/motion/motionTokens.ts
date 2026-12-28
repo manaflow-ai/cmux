@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../mediaQuery";
 // The page's motion tokens (`--agent-motion-send`, `--agent-motion-move`, `--agent-motion-in`) as a node
 // resolves them, read once and kept until something that sets them changes. A read of a custom property
 // through getComputedStyle recalculates the whole page's style when it runs after a commit's writes: in a
@@ -85,7 +86,7 @@ function epochOf(doc: Document): { epoch: number } | undefined {
   const observer = new Observer(onMutation);
   observer.observe(doc.documentElement, { attributes: true, attributeFilter: MOTION_ROOT_ATTRIBUTES });
   if (doc.head) observer.observe(doc.head, { childList: true, subtree: true, characterData: true, attributes: true });
-  view.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener?.("change", bump);
+  getMediaQuery(REDUCED_MOTION_QUERY, view)?.addEventListener?.("change", bump);
   epochs.set(doc, state);
   return state;
 }
@@ -94,10 +95,22 @@ function epochOf(doc: Document): { epoch: number } | undefined {
 /// its send entrance. Attribute reads only: no style or layout.
 /// The root's inline style is in it too: the host's theme writes the tokens there, and a read in the same
 /// task as that write (before the observer's callback) must see them.
+function docHidden(doc: Document | null | undefined): boolean {
+  return doc?.visibilityState === "hidden" || doc?.documentElement?.hasAttribute?.("data-cmux-page-hidden") === true;
+}
+
+function attrOf(el: Element | null, name: string): string {
+  return el && typeof el.getAttribute === "function" ? (el.getAttribute(name) ?? "") : "";
+}
+
 function keyOf(node: Element, doc: Document): string {
-  const minimal = node.closest('[data-chat-motion="minimal"]') ? "minimal" : "";
-  const entrance = node.closest("[data-send-entrance]")?.getAttribute("data-send-entrance") ?? "";
-  return `${minimal}|${entrance}|${doc.documentElement?.getAttribute("style") ?? ""}`;
+  const minimal = node.closest('[data-chat-motion="minimal"]') ? "1" : "";
+  const entrance = attrOf(node.closest("[data-send-entrance]"), "data-send-entrance");
+  const pop = attrOf(node.closest("[data-send-pop]"), "data-send-pop");
+  const rise = attrOf(node.closest("[data-send-rise]"), "data-send-rise");
+  const rootStyle = attrOf(doc.documentElement, "style");
+  const ownStyle = node !== doc.documentElement ? attrOf(node, "style") : "";
+  return `${minimal}\x1f${entrance}\x1f${pop}\x1f${rise}\x1f${rootStyle}\x1f${ownStyle}`;
 }
 
 /// The computed value of the custom property `name` on `node` (trimmed), read through getComputedStyle only
@@ -123,16 +136,48 @@ export function motionToken(
   return value;
 }
 
+/// Reads multiple custom properties on `node` with at most one `getComputedStyle(node)` call
+/// across all cache-missed names, caching each result under the same epoch/key as `motionToken`.
+export function motionTokens(
+  node: Element,
+  tokenNames: readonly string[],
+  doc: Document | null | undefined = node.ownerDocument,
+): string[] {
+  const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
+  if (!state) {
+    const style = doc?.defaultView?.getComputedStyle(node);
+    return tokenNames.map((n) => style?.getPropertyValue(n).trim() ?? "");
+  }
+  const key = keyOf(node, doc!);
+  let names = kept.get(node);
+  const out: string[] = [];
+  let style: CSSStyleDeclaration | null | undefined;
+  for (let i = 0; i < tokenNames.length; i += 1) {
+    const name = tokenNames[i]!;
+    const known = names?.get(name);
+    if (known && known.epoch === state.epoch && known.key === key) {
+      out.push(known.value);
+      continue;
+    }
+    if (style === undefined) style = doc?.defaultView?.getComputedStyle(node) ?? null;
+    const value = style?.getPropertyValue(name).trim() ?? "";
+    if (!names) kept.set(node, (names = new Map()));
+    names.set(name, { epoch: state.epoch, key, value });
+    out.push(value);
+  }
+  return out;
+}
+
 function warmNow(): void {
   for (const [node, names] of warm) {
     if (!node.isConnected) warm.delete(node);
-    else for (const name of names) motionToken(node, name, node.ownerDocument);
+    else if (!docHidden(node.ownerDocument)) motionTokens(node, names, node.ownerDocument);
   }
 }
 
 /// Reads the kept nodes' tokens again in an idle moment after the page's tokens changed.
 function scheduleRewarm(view: Window): void {
-  if (rewarm || warm.size === 0) return;
+  if (rewarm || warm.size === 0 || docHidden(view.document)) return;
   const done = () => {
     rewarm = undefined;
     warmNow();

@@ -20,6 +20,7 @@ import argparse
 import importlib.util
 import json
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -62,7 +63,46 @@ def decimals_for(view_box):
     return max(0, min(3, 3 - math.floor(math.log10(max(view_box[2], view_box[3]) / 24))))
 
 
+def _read_bytes_raw_fd(path):
+    """Read whole file bytes via raw POSIX open/read/close (3 syscalls/file instead of Python open()'s 6)."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return chunks[0] if len(chunks) == 1 else b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _num0(v):
+    return str(round(v))
+
+
+def _num1(v):
+    s = f"{round(v, 1):.1f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def _num2(v):
+    s = f"{round(v, 2):.2f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def _num3(v):
+    s = f"{round(v, 3):.3f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+_NUM_FNS = (_num0, _num1, _num2, _num3)
+
+
 def num(v, decimals):
+    if 0 <= decimals <= 3:
+        return _NUM_FNS[decimals](v)
     s = f"{round(v, decimals):.{decimals}f}"
     s = s.rstrip("0").rstrip(".") if "." in s else s
     return "0" if s in ("-0", "") else s
@@ -70,19 +110,29 @@ def num(v, decimals):
 
 def normalize(d, decimals):
     """Absolute M, L, C and Z only, for the Swift renderer."""
+    fn = _NUM_FNS[decimals] if 0 <= decimals <= 3 else (lambda v: num(v, decimals))
     out = []
+    append = out.append
     for seg in parse_path(d):
         op = seg[0]
-        out.append(op + " ".join(f"{num(x, decimals)} {num(y, decimals)}" for x, y in seg[1:]) if op != "Z" else "Z")
+        if op == "Z":
+            append("Z")
+        elif op == "C":
+            p1, p2, p3 = seg[1], seg[2], seg[3]
+            append(f"C{fn(p1[0])} {fn(p1[1])} {fn(p2[0])} {fn(p2[1])} {fn(p3[0])} {fn(p3[1])}")
+        else:
+            p = seg[1]
+            append(f"{op}{fn(p[0])} {fn(p[1])}")
     return "".join(out)
 
 
-def read_svg(brand_id, suffix=""):
+def _read_svg_bytes(brand_id, suffix=""):
     path = SOURCE / "svg" / f"{brand_id}{suffix}.svg"
-    if not path.exists():
-        raise SourceError(f"{path.relative_to(REPO)} is missing")
-    text = path.read_text()
-    root = ET.fromstring(text)
+    try:
+        raw_bytes = _read_bytes_raw_fd(path)
+    except FileNotFoundError:
+        raise SourceError(f"{path.relative_to(REPO)} is missing") from None
+    root = ET.fromstring(raw_bytes)
     where = path.relative_to(REPO)
     if root.tag != SVG_NS + "svg":
         raise SourceError(f"{where}: root is not <svg>")
@@ -92,6 +142,7 @@ def read_svg(brand_id, suffix=""):
     view_box = [float(v) for v in root.get("viewBox").replace(",", " ").split()]
     if len(view_box) != 4 or view_box[2] <= 0 or view_box[3] <= 0:
         raise SourceError(f"{where}: bad viewBox")
+    dec = decimals_for(view_box)
     paths = []
     for child in root:
         if child.tag != SVG_NS + "path":
@@ -101,7 +152,7 @@ def read_svg(brand_id, suffix=""):
             raise SourceError(f"{where}: <path> must have no children")
         raw = attrs.pop("d")
         # The web draws the minimized source path; Swift draws the normalized one.
-        item = {"svgD": raw, "d": normalize(raw, decimals_for(view_box))}
+        item = {"svgD": raw, "d": normalize(raw, dec)}
         if attrs.pop("fill-rule", None) == "evenodd":
             item["evenOdd"] = True
         if "opacity" in attrs:
@@ -115,7 +166,12 @@ def read_svg(brand_id, suffix=""):
         paths.append(item)
     if not paths:
         raise SourceError(f"{where}: no paths")
-    return text, view_box, paths
+    return raw_bytes, view_box, paths
+
+
+def read_svg(brand_id, suffix=""):
+    raw_bytes, view_box, paths = _read_svg_bytes(brand_id, suffix)
+    return raw_bytes.decode("utf-8"), view_box, paths
 
 
 def tone(value, where):
@@ -145,9 +201,9 @@ def load():
         for key in ("url", "file", "license"):
             if not entry["source"].get(key):
                 raise SourceError(f"brand {bid}: source.{key} is required")
-        text, view_box, paths = read_svg(bid)
+        raw_bytes, view_box, paths = _read_svg_bytes(bid)
         budget = entry.get("sizeBudgetBytes", default_budget)
-        size = len(text.encode())
+        size = len(raw_bytes)
         sizes[bid] = size
         if size > budget:
             raise SourceError(f"svg/{bid}.svg is {size} B, over its {budget} B budget")
@@ -172,17 +228,18 @@ def load():
             for key in ("url", "file", "license"):
                 if not small.get("source", {}).get(key):
                     raise SourceError(f"brand {bid}: small.source.{key} is required")
-            small_text, small_box, small_paths = read_svg(bid, ".small")
-            sizes[bid + ".small"] = len(small_text.encode())
+            small_bytes, small_box, small_paths = _read_svg_bytes(bid, ".small")
+            sizes[bid + ".small"] = len(small_bytes)
             if sizes[bid + ".small"] > default_budget:
                 raise SourceError(f"svg/{bid}.small.svg is {sizes[bid + '.small']} B, over the {default_budget} B budget")
             spec["small"] = {"viewBox": small_box, "paths": small_paths}
-        segments = sum(len(re.findall("[MLC]", p["d"])) for p in spec["paths"])
+        segments = sum(p["d"].count("M") + p["d"].count("L") + p["d"].count("C") for p in spec["paths"])
         if segments > TRACED_SEGMENTS and "small" not in spec:
             raise SourceError(f"brand {bid}: the mark has {segments} path segments, a traced picture that turns into a "
                               f"dark shape at {SMALL_POINT_SIZE} pt; add the owner's simpler `small` art")
         brands.append(spec)
-    unused = {p.name.removesuffix(".svg").removesuffix(".small") for p in (SOURCE / "svg").glob("*.svg")} - seen
+    unused = {e.name.removesuffix(".svg").removesuffix(".small")
+              for e in os.scandir(SOURCE / "svg") if e.name.endswith(".svg")} - seen
     if unused:
         raise SourceError(f"svg files without a manifest brand: {sorted(unused)}")
 
@@ -225,7 +282,8 @@ def swift_tone(t):
 
 
 def swift_num(v):
-    return fmt(v) if fmt(v) != "-0" else "0"
+    s = fmt(v)
+    return "0" if s == "-0" else s
 
 
 def swift_rect(v):
@@ -461,8 +519,13 @@ def main():
     stale = []
     for path, text in outputs.items():
         if args.check:
-            if not path.exists() or path.read_text() != text:
+            try:
+                existing = _read_bytes_raw_fd(path)
+            except FileNotFoundError:
                 stale.append(str(path.relative_to(REPO)))
+            else:
+                if existing != text.encode("utf-8"):
+                    stale.append(str(path.relative_to(REPO)))
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)

@@ -468,7 +468,7 @@ export function ComposerBox({
       // Backspace at the prompt's start takes back the last chip outside the text
       // (backspacedAttachment), in the inline view only: the strip's attachments go by their ×.
       const backspaced =
-        composing || strip
+        composing || strip || event.key !== "Backspace" || attachments.length === 0
           ? undefined
           : backspacedAttachment(
               event,

@@ -47,7 +47,16 @@ export function useFloatingKeys(floating: QuickFloating | undefined) {
     if (!holding) return;
     const onKey = (event: KeyboardEvent) => {
       const current = latest.current;
-      if (!current || event.isComposing || !event.metaKey || event.altKey || event.ctrlKey) return;
+      if (
+        !current ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        !event.metaKey ||
+        event.altKey ||
+        event.ctrlKey
+      )
+        return;
       const key = event.key.toLowerCase();
       if (key === "j" && !event.shiftKey) current.setCollapsed(!current.state.collapsed);
       else if (key === "i" && event.shiftKey && !current.state.collapsed) current.includeContext();

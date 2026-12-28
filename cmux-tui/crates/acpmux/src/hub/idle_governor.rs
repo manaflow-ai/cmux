@@ -34,8 +34,14 @@ pub(super) const BG_TASK_IDLE: std::time::Duration = std::time::Duration::from_s
 pub(super) const SLOW_RESUME_THRESHOLD_MS: u64 = 2_000;
 
 /// The least idle period of a chat whose last resume/wake took at least
-/// [`SLOW_RESUME_THRESHOLD_MS`]: 10 minutes warm before hibernating again.
+/// [`SLOW_RESUME_THRESHOLD_MS`] (or whose harness family is a known slow cold-starter like
+/// `antigravity` or `codex`): 10 minutes warm before hibernating again.
 pub(super) const SLOW_RESUME_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The least idle period of a chat holding a warm prompt cache (`cacheExpiresAt > now`): 5 minutes,
+/// matching the 5-minute ephemeral KV-cache floor so short idle gaps do not tear down a warm
+/// harness and trigger cold cache rewrites on wake.
+pub(super) const WARM_CACHE_IDLE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// A continuation due further away than this lets its chat sleep (`Hub::continuation_waits_far`).
 pub(super) const FAR_RESUME: std::time::Duration = std::time::Duration::from_secs(420);
@@ -48,8 +54,12 @@ pub(super) const FAR_RESUME_IDLE: std::time::Duration = std::time::Duration::fro
 pub(super) enum NextEvent {
     /// A background task runs that will bring its end to the chat.
     BgTask,
-    /// Its latest resume/wake took at least [`SLOW_RESUME_THRESHOLD_MS`].
+    /// Its latest resume/wake took at least [`SLOW_RESUME_THRESHOLD_MS`], or its harness is a
+    /// known slow cold-starter (`antigravity`, `codex`) with completed turns.
     SlowResume,
+    /// Its prompt cache is still warm (`cacheExpiresAt > now`), so keep it up at least through
+    /// [`WARM_CACHE_IDLE`].
+    WarmCache,
     /// Its continuation waits until further away than [`FAR_RESUME`].
     FarResume,
     /// Nothing known.
@@ -60,10 +70,54 @@ pub(super) enum NextEvent {
 pub(super) fn period_for(next: NextEvent, idle: std::time::Duration) -> std::time::Duration {
     match next {
         NextEvent::BgTask => idle.max(BG_TASK_IDLE),
-        NextEvent::SlowResume => idle.max(SLOW_RESUME_IDLE),
+        NextEvent::SlowResume => {
+            if idle < FAR_RESUME_IDLE {
+                idle
+            } else {
+                idle.max(SLOW_RESUME_IDLE)
+            }
+        }
+        NextEvent::WarmCache => {
+            if idle < FAR_RESUME_IDLE {
+                idle
+            } else {
+                idle.max(WARM_CACHE_IDLE)
+            }
+        }
         NextEvent::FarResume => idle.min(FAR_RESUME_IDLE),
         NextEvent::Unknown => idle,
     }
+}
+
+/// Whether `meta` belongs to a harness family with multi-second cold-start/resume latencies
+/// (`antigravity` p50 ~2.0s / p90 ~5.8s; `codex` p50 ~1.3s / p90 ~3.1s) and has already run at
+/// least one turn (so untouched blank drafts still hibernate at the normal period).
+pub(super) fn is_slow_cold_start_harness(meta: &crate::store::SessionMeta) -> bool {
+    if meta.turn_count == 0 {
+        return false;
+    }
+    let family = meta.family.as_deref().unwrap_or("");
+    let harness = meta.harness.as_str();
+    let matches_slow = |s: &str| {
+        let low = s.to_ascii_lowercase();
+        low == "antigravity"
+            || low.starts_with("antigravity-")
+            || low == "codex"
+            || low.starts_with("codex-")
+    };
+    matches_slow(family) || matches_slow(harness)
+}
+
+/// Whether `meta` explicitly reports an active prompt cache (`usage._meta.acpmux.cacheExpiresAt`)
+/// whose expiry is still in the future at `now_ms`. Intentionally avoids the
+/// `lastTurn.endedAt + 5m` fallback in `cold_wake::cache_expires_at` so harnesses without
+/// prompt-cache telemetry hibernate normally.
+pub(super) fn has_warm_cache(meta: &crate::store::SessionMeta, now_ms: u64) -> bool {
+    meta.usage
+        .as_ref()
+        .and_then(|u| u.pointer("/_meta/acpmux/cacheExpiresAt"))
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|expires| expires > now_ms)
 }
 
 /// What a prompt's start wakes its chat for, logged as the `woke` line's `cause`: `person` for the
@@ -99,13 +153,20 @@ impl Hub {
     /// `session`'s next known event ([`NextEvent`]).
     pub(super) fn next_event(&self, session: &Session) -> NextEvent {
         if self.continuation_waits_far(session, FAR_RESUME) {
-            NextEvent::FarResume
-        } else if session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).last_resume_ms()
-            >= SLOW_RESUME_THRESHOLD_MS
-        {
+            return NextEvent::FarResume;
+        }
+        let slow_measured =
+            session.idle_rhythm.lock().unwrap_or_else(|e| e.into_inner()).last_resume_ms()
+                >= SLOW_RESUME_THRESHOLD_MS;
+        let (slow_harness, warm_cache) = session.read_meta(|m| {
+            (is_slow_cold_start_harness(m), has_warm_cache(m, crate::store::now_ms()))
+        });
+        if slow_measured || slow_harness {
             NextEvent::SlowResume
         } else if self.bg_notifying_count(session) > 0 {
             NextEvent::BgTask
+        } else if warm_cache {
+            NextEvent::WarmCache
         } else {
             NextEvent::Unknown
         }

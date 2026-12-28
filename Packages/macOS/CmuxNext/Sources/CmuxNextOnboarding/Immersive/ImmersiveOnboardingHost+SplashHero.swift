@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextBrowser
 import CmuxNextPages
 import Foundation
 
@@ -280,7 +279,7 @@ extension ImmersiveOnboardingHostImpl {
                 if !browserDone {
                     let tabID = createdBrowserSurface.flatMap { adapter.findBrowserTabID(forSurface: $0) }
                         ?? adapter.findAnyBrowserTab(inWorkspace: showcaseID)?.tabID
-                    if let tabID, let tab = adapter.existingBrowserEntry(tabID)?.tab {
+                    if let tabID, let tab = adapter.existingBrowserTab(tabID) {
                         browserDone = SplashHomepage.install(in: tab, image: homepageImage)
                         if browserDone { logPrep("browserDone") }
                     }

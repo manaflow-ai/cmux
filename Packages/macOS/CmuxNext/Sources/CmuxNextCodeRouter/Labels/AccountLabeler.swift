@@ -21,15 +21,58 @@ public struct AccountLabeler: Sendable, CustomStringConvertible, CustomDebugStri
 
     /// The opaque handle of one identity under one provider.
     public func handle(namespace: String, identity: String) -> String {
+        let scanner = CodeRouterUTF8Scanner()
+        let codec = CodeRouterCodecScanner()
+        let fastMAC: HashedAuthenticationCode<SHA256>? = scanner.withUTF8Bytes(identity) { buf in
+            let count = buf.count
+            var orAll: UInt8 = 0
+            for i in 0..<count { orAll |= buf[i] }
+            guard (orAll & 0x80) == 0 else { return nil }
+            var start = 0
+            while start < count, scanner.isASCIIWhitespace(buf[start]) { start += 1 }
+            var end = count
+            while end > start, scanner.isASCIIWhitespace(buf[end - 1]) { end -= 1 }
+            let len = end - start
+            return scanner.withUTF8Bytes(namespace) { nsBuf in
+                let nsLen = nsBuf.count
+                let total = nsLen + 1 + len
+                return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: total) { tmp in
+                    for i in 0..<nsLen { tmp[i] = nsBuf[i] }
+                    tmp[nsLen] = 0x3A
+                    let offset = nsLen + 1
+                    for i in 0..<len {
+                        let b = buf[start + i]
+                        tmp[offset + i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                    }
+                    return HMAC<SHA256>.authenticationCode(for: UnsafeRawBufferPointer(tmp), using: key)
+                }
+            }
+        }
+        if let mac = fastMAC {
+            return mac.withUnsafeBytes { raw in
+                codec.encodeBase32Lower(UnsafeRawBufferPointer(rebasing: raw.prefix(16)), withAccountPrefix: true)
+            }
+        }
         let normalized = identity.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(namespace):\(normalized)".utf8), using: key)
-        return "acct_" + Self.base32(Array(mac).prefix(16))
+        var hmac = HMAC<SHA256>(key: key)
+        scanner.withUTF8Bytes(namespace) { nsBuf in
+            if let base = nsBuf.baseAddress { hmac.update(data: UnsafeRawBufferPointer(start: base, count: nsBuf.count)) }
+        }
+        var colon: UInt8 = 0x3A
+        withUnsafeBytes(of: &colon) { hmac.update(data: $0) }
+        scanner.withUTF8Bytes(normalized) { normBuf in
+            if let base = normBuf.baseAddress { hmac.update(data: UnsafeRawBufferPointer(start: base, count: normBuf.count)) }
+        }
+        let mac = hmac.finalize()
+        return mac.withUnsafeBytes { raw in
+            codec.encodeBase32Lower(UnsafeRawBufferPointer(rebasing: raw.prefix(16)), withAccountPrefix: true)
+        }
     }
 
     /// A local sign-in: the display is the plan or organization name when
     /// there is one, else the redacted identity (`s…@e…`, `o…`).
     public func local(_ provider: AIProvider, identity: String, plan: String? = nil) -> AccountLabel {
-        let display = plan?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? EmailRedaction.redact(identity: identity)
+        let display = CodeRouterUTF8Scanner().trimmedNonEmpty(plan) ?? EmailRedaction.redact(identity: identity)
         return AccountLabel(handle: handle(namespace: provider.rawValue, identity: identity), display: display)
     }
 
@@ -42,7 +85,8 @@ public struct AccountLabeler: Sendable, CustomStringConvertible, CustomDebugStri
     /// with no email either there is no account. The display is the plan,
     /// else the redacted email, else the provider name.
     func localCodex(_ identity: CodexAccountIdentity, email: String?, plan: String?) -> AccountLabel? {
-        let email = email?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let scanner = CodeRouterUTF8Scanner()
+        let email = scanner.trimmedNonEmpty(email)
         let key: String
         if let stable = identity.identity {
             key = stable
@@ -52,7 +96,7 @@ public struct AccountLabeler: Sendable, CustomStringConvertible, CustomDebugStri
             return nil
         }
         if let reason = identity.instability { CodexAccountIdentity.logUnstable(reason, source: "local") }
-        let display = plan?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let display = scanner.trimmedNonEmpty(plan)
             ?? email.map(EmailRedaction.redact(identity:)) ?? AIProvider.codex.displayName
         return AccountLabel(handle: handle(namespace: AIProvider.codex.rawValue, identity: key), display: display)
     }
@@ -71,9 +115,10 @@ public struct AccountLabeler: Sendable, CustomStringConvertible, CustomDebugStri
     /// shortened.
     public func server(namespace: String, id: String, label: String?, providerAccountId: String? = nil, providerUserId: String? = nil,
                        identifier: String? = nil, fallback: String = "") -> AccountLabel {
-        let label = label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let accountID = providerAccountId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let identifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let scanner = CodeRouterUTF8Scanner()
+        let label = scanner.trimmedNonEmpty(label)
+        let accountID = scanner.trimmedNonEmpty(providerAccountId)
+        let identifier = scanner.trimmedNonEmpty(identifier)
         let identity: String
         if namespace == AIProvider.codex.rawValue {
             let codex = CodexAccountIdentity(workspaceID: accountID, userID: providerUserId)
@@ -87,17 +132,11 @@ public struct AccountLabeler: Sendable, CustomStringConvertible, CustomDebugStri
 
     /// RFC 4648 base32, lowercase, no padding.
     static func base32(_ bytes: some Sequence<UInt8>) -> String {
-        let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
-        var output = "", buffer: UInt32 = 0, bits = 0
-        for byte in bytes {
-            buffer = (buffer << 8) | UInt32(byte)
-            bits += 8
-            while bits >= 5 {
-                output.append(alphabet[Int((buffer >> UInt32(bits - 5)) & 31)])
-                bits -= 5
-            }
+        let codec = CodeRouterCodecScanner()
+        if let fast = bytes.withContiguousStorageIfAvailable({ codec.encodeBase32Lower(UnsafeRawBufferPointer($0)) }) {
+            return fast
         }
-        if bits > 0 { output.append(alphabet[Int((buffer << UInt32(5 - bits)) & 31)]) }
-        return output
+        let array = Array(bytes)
+        return array.withUnsafeBytes { codec.encodeBase32Lower($0) }
     }
 }

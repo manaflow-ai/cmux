@@ -1,5 +1,6 @@
 import { sameJson } from "./sameJson";
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden, startVisibleInterval } from "../../ui/visibleInterval";
 import { loginTerminal } from "./loginTerminal";
 import { watchLogin } from "./loginWatch";
 import { agentKey } from "../shared/agentKey";
@@ -7,7 +8,7 @@ import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { useFold } from "./conversation/fold";
-import { setSessionRefResolver } from "./conversation/sessionRefs";
+import { setKnownSessionRefHosts, setSessionRefResolver } from "./conversation/sessionRefs";
 import { readUnread, subscribeUnread } from "./conversation/unreadState";
 import { useHeightsSettledFor } from "./conversation/unsettledHeights";
 import { PANE_PAINTED_MARK } from "./firstLoadWatch";
@@ -756,6 +757,7 @@ import {
 } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { buildPeerChatAccounts, canSwitchPeerChatAccounts } from "./peerAccountSwitch";
 import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, openAccountLogin } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
@@ -910,6 +912,7 @@ import { hatSeenKey, hatQuestionsShown, stackCardKeys } from "./question/hatSeen
 import { defaultRegistry } from "./rows/registry";
 import { chatRowsState } from "./rows/chatSource";
 import { ReadOnlyRecapRow } from "./rows/RecapRow";
+import { filterPermissionRows } from "./conversation/filterPermissionRows";
 import { oneRecap } from "./conversation/oneRecap";
 import { dismissedRecapKeys, subscribeRecapDismissed } from "./conversation/recapDismissed";
 import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
@@ -1468,6 +1471,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!toolsBeatOver && clientSnapshot.sessions.length > 0) setToolsBeatOver(true);
   }, [toolsBeatOver, clientSnapshot]);
+  // Publish known host/peer names to `sessionRefs` once the local machine name is known so inline
+  // code spans like `org/repo` or `dir/subdir` do not spam `_acpmux/resolve`.
+  useEffect(() => {
+    if (!localMachineName) return;
+    const hosts: string[] = ["local", localMachineName];
+    if (clientSnapshot.peers) hosts.push(...clientSnapshot.peers);
+    for (const session of clientSnapshot.sessions) {
+      if (session.peer) hosts.push(session.peer);
+      if (session.host) hosts.push(session.host);
+    }
+    setKnownSessionRefHosts(hosts);
+  }, [localMachineName, clientSnapshot.peers, clientSnapshot.sessions]);
+  useEffect(() => () => setKnownSessionRefHosts(undefined), []);
   // The beat counts from the handshake, which the snapshot follows: a page still loading its chunks
   // spent it before the tools ever drew. A host that never answers still shows them after the reveal hold.
   useEffect(() => {
@@ -2209,7 +2225,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const healthRechecked = useRef(0);
   useEffect(() => {
     const recheck = () => {
-      if (document.visibilityState === "hidden") return;
+      if (isPageHidden(document)) return;
       if (healthStale.current) {
         healthStale.current = false;
         lastAuthFocusRecheck.current = Date.now();
@@ -2223,10 +2239,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       recheckAuth();
     };
     window.addEventListener("focus", recheck);
-    document.addEventListener("visibilitychange", recheck);
+    const stopVisibility = subscribePageVisibilityWake(recheck);
     return () => {
       window.removeEventListener("focus", recheck);
-      document.removeEventListener("visibilitychange", recheck);
+      stopVisibility();
     };
   }, [recheckAuth]);
   useEffect(() => {
@@ -2559,8 +2575,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       openLogIn,
     ],
   );
-  // The composer's Account menu: this Mac's acpmux routes for the chat (refused to Web and peer
-  // connections), read when the menu opens.
+  // The composer's Account menu: local chats use this Mac's acpmux routes; owner-connected peer /
+  // Cloud V3 chats use a scoped handle that only lists and switches routes on that peer machine.
+  const peerAccountsAllowed = canSwitchPeerChatAccounts({
+    connected,
+    healthLocal,
+    origin: snapshot.origin,
+    sessionId: snapshot.sessionId,
+    summary: snapshot.summary,
+    peerConnected: snapshot.peerConnected,
+    daemonSupportsPeerAccountSwitch: snapshot.canSwitchPeerAccount === true,
+  });
   const chatAccounts = useMemo<ChatAccounts | undefined>(
     () =>
       connected && healthLocal
@@ -2612,8 +2637,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               );
             },
           }
-        : undefined,
-    [connected, healthLocal, switchRoute, recheckAuth, followLogin],
+        : peerAccountsAllowed
+          ? buildPeerChatAccounts({
+              routes: (sessionId) => {
+                const client = directClient.current;
+                if (!client) throw new Error("acpmux.notConnected");
+                return client.routes(sessionId);
+              },
+              set: switchRoute,
+            })
+          : undefined,
+    [connected, healthLocal, peerAccountsAllowed, switchRoute, recheckAuth, followLogin],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -3188,19 +3222,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A recap dismissed with no client to drop its row (a sleeping Cloud chat) leaves the list here.
   const recapsDismissed = useSyncExternalStore(subscribeRecapDismissed, dismissedRecapKeys, dismissedRecapKeys);
   const allSourceRows = useMemo(() => {
-    const groups = snapshot.permissionGroups;
-    const groupedIds = new Set(groups?.groups.flatMap((group) => group.items.map((item) => item.permissionId)));
-    const rows = groups?.supported
-      ? snapshot.rows.filter(
-          (row) =>
-            row.kind !== "permission" ||
-            (!row.permission?.groupId &&
-              !groupedIds.has(row.permission?.permissionId ?? "") &&
-              row.permission?.permissionId !== individualPermission?.permissionId),
-        )
-      : individualPermission
-        ? snapshot.rows.filter((row) => row.permission?.permissionId !== individualPermission.permissionId)
-        : snapshot.rows;
+    const rows = filterPermissionRows(snapshot.rows, snapshot.permissionGroups, individualPermission?.permissionId);
     // Consecutive thoughts per step merge, empty ones drop; at levels with no thoughts (Normal) only
     // the streaming one stays (conversation/thoughts.ts); one newest "While you were away" card
     // (conversation/oneRecap.ts).
@@ -3329,16 +3351,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useLayoutEffect(() => {
     const stores = [hoverStore.current!, subsessionStore.current!];
     const sync = () => {
-      const hidden = document.visibilityState === "hidden";
+      const hidden = isPageHidden(document);
       for (const store of stores) {
         if (hidden) store.release();
         else store.restore();
       }
     };
     sync();
-    document.addEventListener("visibilitychange", sync);
+    const stopVisibility = subscribePageVisibilityWake(sync);
     return () => {
-      document.removeEventListener("visibilitychange", sync);
+      stopVisibility();
       for (const store of stores) store.restore();
     };
   }, []);
@@ -3823,8 +3845,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // while leaving auto-opened subagent history and Thinking/Verbose view toggles intact.
   const foldsHiddenAtRef = useRef<number | undefined>(undefined);
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden) {
+    return subscribePageVisibilityWake(() => {
+      if (isPageHidden(document)) {
         foldsHiddenAtRef.current = Date.now();
         return;
       }
@@ -3833,9 +3855,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       if (leftAt !== undefined && Date.now() - leftAt >= FOLD_AWAY_RESET_MS) {
         setExpanded((current) => (current.size ? new Set() : current));
       }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    });
   }, []);
   // A page rebuilt after a hidden release restores its chat's folds (wake `folds`).
   const [wokenFolds, setWokenFolds] = useState<{ session: string; folds: PaneFolds } | undefined>(undefined);
@@ -5249,8 +5269,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }, [snapshot.rows]);
   const cloudPreviewChat = snapshot.summary?.hostKind === "cloud" || cloudMachineID !== undefined;
   // A Cloud chat's agent by name: its first prompt's line names it while it starts (conversation/CloudAgentStartLine.tsx).
-  const hasAssistantReply = snapshot.rows.some((r) => r.kind === "assistant");
-  const cloudAgentStart = cloudPreviewChat && !hasAssistantReply ? (snapshot.switching?.name ?? asker) : undefined;
+  const cloudAgentStart =
+    cloudPreviewChat && !snapshot.rows.some((r) => r.kind === "assistant")
+      ? (snapshot.switching?.name ?? asker)
+      : undefined;
   const cloudPreviewPortList = useCloudPreviewPorts();
   // Only a Cloud pane with a card gets an after-latest footer: an empty one would still take composer room and shorten the transcript.
   const showOpenAppCard = !quick && cloudPreviewChat && cloudPreviewPortList.length > 0;
@@ -5677,16 +5699,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const cloudV2DraftKey =
     cloudV2On(catalog) && cloudV2DraftTarget.current ? cloudV2PrewarmValue(cloudV2DraftTarget.current) : "";
   useEffect(() => {
-    if (!cloudV2DraftKey || document.visibilityState !== "visible") return;
+    if (!cloudV2DraftKey || isPageHidden(document)) return;
     cloudV2Prewarm.opened(cloudV2DraftTarget.current);
   }, [cloudV2DraftKey, cloudV2Prewarm, newTabGeneration, newTabAdoptions]);
   useEffect(() => {
     if (!cloudV2DraftKey) return;
-    const shown = () => {
-      if (document.visibilityState === "visible") cloudV2Prewarm.opened(cloudV2DraftTarget.current);
-    };
-    document.addEventListener("visibilitychange", shown);
-    return () => document.removeEventListener("visibilitychange", shown);
+    return subscribePageVisibilityWake(() => {
+      if (!isPageHidden(document)) cloudV2Prewarm.opened(cloudV2DraftTarget.current);
+    });
   }, [cloudV2DraftKey, cloudV2Prewarm]);
   const cloudPickedNotOffered = cloudPicked && !cloudOffered;
   /// New Tab Run as rows (sandboxRun.ts newTabRunModeRows): Cloud stays this chat's pick once an agent pick opened
@@ -5857,15 +5877,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!cloudV2Picked) return;
     void refreshCloudEnvironments(postNative, 10_000);
-    const onFocus = () => void refreshCloudEnvironments(postNative, 0);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void refreshCloudEnvironments(postNative, 0);
+    const onVisible = () => {
+      if (!isPageHidden(document)) void refreshCloudEnvironments(postNative, 0);
     };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onVisible);
+    const stopVisibility = subscribePageVisibilityWake(onVisible);
     return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onVisible);
+      stopVisibility();
     };
   }, [cloudV2Picked]);
   const directProjectsRef = useRef<Project[]>(NO_PROJECTS);
@@ -7481,6 +7500,31 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [openWorkflowTranscript, stopSubagent, t, showWorkflowAgent, readWorkflowAgent],
   );
+  // A refused open needs another press. Never retry a command on the person's behalf or show the host's
+  // error (which can include the command or the machine's address) in the chat.
+  const openCloudTool = useCallback(
+    (summary: AcpmuxSnapshot["summary"], tool: "terminal" | "browser", text?: string) => {
+      const tab =
+        tool === "terminal"
+          ? cloudV2TerminalOpen(summary, cloudV2Label, text)
+          : cloudV2BrowserOpen(summary, cloudV2Label, text);
+      if (!tab || tab === "starting") {
+        notices.transient(
+          t(summary?.cloudV2?.status === "starting" ? "composer.cloudStartingStatus" : "runElsewhere.disconnected"),
+        );
+        return false;
+      }
+      const sessionId = summary?.sessionId;
+      void callNative("tab.open", tab).catch(() => {
+        if (snapshotRef.current?.sessionId === sessionId)
+          notices.failed(
+            t(tab.kind === "terminal" ? "newTabPage.openFailed.terminal" : "newTabPage.openFailed.browser"),
+          );
+      });
+      return true;
+    },
+    [cloudV2Label, notices, t],
+  );
   // Pages served by the chat's running background commands (conversation/PreviewChip.tsx). A Cloud
   // chat's page opens via the Cloud's preview (its localhost isn't this Mac's); others open beside the
   // chat, like Session Info's Servers row. Quick Chat has no side. Keyed by pages alone: another
@@ -7496,27 +7540,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         open: (preview) => {
           // A Cloud v2 chat's page is on its machine: the Cloud browser (a tab here whose localhost is the
           // machine's, cloudV2.ts `cloudV2BrowserOpen`) opens it. The current Cloud's preview knows no v2 machine.
-          const v2 = cloudV2BrowserOpen(snapshotRef.current?.summary, cloudV2Label);
-          if (v2 === "starting") return notices.transient(t("runElsewhere.disconnected"));
+          const summary = snapshotRef.current?.summary;
+          if (isCloudV2Chat(summary)) {
+            openCloudTool(summary, "browser", `http://localhost:${preview.port}`);
+            return;
+          }
           void (
-            v2
-              ? callNative("tab.open", {
-                  ...v2,
-                  text: `http://localhost:${preview.port}`,
+            cloudPreviewChat
+              ? postNative("cloud.preview.open", { port: preview.port })
+              : callNative("pane.action", {
+                  id: HEADER_ACTIONS.preview,
+                  url: preview.url,
+                  mode: "open",
                 })
-              : cloudPreviewChat
-                ? postNative("cloud.preview.open", { port: preview.port })
-                : callNative("pane.action", {
-                    id: HEADER_ACTIONS.preview,
-                    url: preview.url,
-                    mode: "open",
-                  })
           ).catch(() => undefined);
         },
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `previews` is new on every process update; its key is not
-    [quick, previewsKey, latestPreview, cloudPreviewChat],
+    [quick, previewsKey, latestPreview, cloudPreviewChat, openCloudTool],
   );
   // "Run on a bigger machine" on this chat's slow commands (conversation/RunElsewhere.tsx): only for a
   // chat on this machine (a Cloud chat's commands already run on its machine; Quick Chat has no rows).
@@ -10457,10 +10499,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ((id === HEADER_ACTIONS.terminal && !cloudV2Terminal(snapshot.summary)) ||
         (id === HEADER_ACTIONS.browser && typeof cloudV2BrowserOpen(snapshot.summary, cloudV2Label) !== "object"));
     if (v2Lacks && !recalled && directClient.current) {
-      void directClient.current
+      const client = directClient.current;
+      const sessionId = snapshot.sessionId;
+      if (!sessionId || client.selectedSession !== sessionId) return;
+      void client
         .cloudV2Recall()
         .catch(() => undefined)
-        .then((meta) => runSplitAction(id, cwd, mode, meta ?? {}, url));
+        .then((meta) => {
+          // The chat may have changed while its journal was read. As at the original press, both
+          // the client and the rendered commands must still name this chat, even for a missing route.
+          if (
+            directClient.current !== client ||
+            client.selectedSession !== sessionId ||
+            paletteCommands.current.sessionId !== sessionId
+          )
+            return;
+          runSplitAction(id, cwd, mode, meta ?? {}, url);
+        });
       return;
     }
     const v2Summary =
@@ -10471,30 +10526,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           }
         : snapshot.summary;
     // For a terminal, `url` is the command it runs first (the App's `cloudTool:terminal|<session>|<command>`).
-    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label, url) : undefined;
-    if (v2Terminal) {
-      ignoreFailure(callNative("tab.open", v2Terminal));
-      window.setTimeout(refreshTabState, 400);
-      return;
+    if (isCloudV2Chat(v2Summary) && (id === HEADER_ACTIONS.terminal || id === HEADER_ACTIONS.browser)) {
+      const tool = id === HEADER_ACTIONS.terminal ? "terminal" : "browser";
+      if (!openCloudTool(v2Summary, tool, url)) return;
+    } else {
+      runHeaderAction(id, cwd, mode);
     }
-    // A v2 chat whose machine has no shell to open yet opens none: this computer's would be the wrong one.
-    if (id === HEADER_ACTIONS.terminal && isCloudV2Chat(snapshot.summary)) {
-      notices.transient(t("runElsewhere.disconnected"));
-      return;
-    }
-    // Its Browser is the Cloud browser: a tab here whose localhost is the machine's (cloudV2.ts `cloudV2BrowserOpen`).
-    const v2Browser = id === HEADER_ACTIONS.browser ? cloudV2BrowserOpen(v2Summary, cloudV2Label, url) : undefined;
-    if (v2Browser === "starting") {
-      // Not connected yet: the machine is still starting, or the bridge has not named its route.
-      notices.transient(t("runElsewhere.disconnected"));
-      return;
-    }
-    if (v2Browser) {
-      ignoreFailure(callNative("tab.open", v2Browser));
-      window.setTimeout(refreshTabState, 400);
-      return;
-    }
-    runHeaderAction(id, cwd, mode);
     window.setTimeout(refreshTabState, 400);
   };
   // Changes opens the folder's diff tab beside the chat. Outside a repository that tab has no diff, and

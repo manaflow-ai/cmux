@@ -6,6 +6,7 @@
 import { useToolRowCount } from "./toolRowCount";
 import { useFindReveal } from "./chatFind";
 import { memo, type ReactNode, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
 import { Icon } from "../icons/Icon";
@@ -87,7 +88,12 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
   const [open, setOpen] = useTranscriptDisclosure(disclosureKey, false, true, { members });
   const pin = useFoldPin(disclosureKey);
   useFindReveal(items, () => setOpen(true));
-  const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const {
+    headerRef: foldHeaderRef,
+    toggle: foldToggle,
+    present: foldPresent,
+    bodyProps: foldBodyProps,
+  } = useAnchoredCollapse({ open, onOpenChange: setOpen });
   const detailsId = useId();
   const calls = useMemo(() => items.map((item) => mcpCall(item.tool!)!), [items]);
   const running = items.some((item) => isRunning(item.tool!));
@@ -112,8 +118,8 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
         className={`cv-tool is-toggle${running ? " is-live" : " is-strong"}`}
         aria-expanded={open}
         aria-controls={open ? detailsId : undefined}
-        ref={fold.headerRef}
-        onClick={fold.toggle}
+        ref={foldHeaderRef}
+        onClick={foldToggle}
       >
         <span className="cv-tool__icon">{computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}</span>
         <span className="cv-tool__text" data-find-skip>
@@ -122,8 +128,8 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
         </span>
         <DisclosureChevron open={open} />
       </button>
-      {fold.present && (
-        <div {...fold.bodyProps}>
+      {foldPresent && (
+        <div {...foldBodyProps}>
           <FoldPin.Provider value={pin}>
             <McpGroupCalls id={detailsId} items={items} />
           </FoldPin.Provider>
@@ -165,27 +171,19 @@ const McpGroupCall = memo(function McpGroupCall({ item, stepKey }: { item: Acpmu
 
 /// The group's call keys (a call's id, else its place), a new array only when a call joins or one
 /// takes another's place, never when a listed call streams its response.
-function useMcpKeys(items: readonly AcpmuxActivity[]): readonly string[] {
-  const last = useRef<{ items: readonly AcpmuxActivity[]; keys: string[] }>(undefined);
-  const prior = last.current;
-  if (
-    prior &&
-    prior.items.length === items.length &&
-    items.every((item, at) => item === prior.items[at] || item.tool!.id === prior.items[at]!.tool!.id)
-  ) {
-    last.current = { items, keys: prior.keys };
-    return prior.keys;
-  }
+function computeMcpKeys(ids: readonly string[]): string[] {
   // A call id seen twice keeps two steps apart by place.
   const seen = new Set<string>();
-  const keys = items.map((item, at) => {
-    const id = item.tool!.id;
+  return ids.map((id, at) => {
     const key = id && !seen.has(id) ? id : `${id}:${at}`;
     seen.add(id);
     return key;
   });
-  last.current = { items, keys };
-  return keys;
+}
+
+function useMcpKeys(items: readonly AcpmuxActivity[]): readonly string[] {
+  const idSignature = JSON.stringify(items.map((item) => item.tool!.id));
+  return useMemo(() => computeMcpKeys(JSON.parse(idSignature) as string[]), [idSignature]);
 }
 
 export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActivity; grouped?: boolean }) {
@@ -202,7 +200,12 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
       setReveal((count) => count + 1);
     },
   );
-  const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
+  const {
+    headerRef: foldHeaderRef,
+    toggle: foldToggle,
+    present: foldPresent,
+    bodyProps: foldBodyProps,
+  } = useAnchoredCollapse({ open, onOpenChange: setOpen });
   const detailsId = useId();
   const tool = item.tool!;
   const call = useMemo(() => mcpCall(tool)!, [tool]);
@@ -251,20 +254,19 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
   useLayoutEffect(() => {
     const node = labelRef.current;
     if (hasDetails || open || !node) return;
-    const measure = () => setClipped(node.clientWidth > 0 && node.scrollWidth > node.clientWidth);
-    measure();
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return;
-    const observer = new Observer(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    const readClipped = () => node.clientWidth > 0 && node.scrollWidth > node.clientWidth;
+    setClipped(readClipped());
+    return observeElementResize(node, () => {
+      const next = readClipped();
+      return () => setClipped(next);
+    });
   }, [hasDetails, open, label, expandable]);
   const Row = expandable ? "button" : "div";
   // An object of arguments opens as one labeled field each (ToolDetail.tsx); any other shape, and a
   // hook's refusal, as the request and response it came as.
   const fields = useMemo(
-    () => (fold.present ? inputFields(call.args, argsSource(tool)) : undefined),
-    [fold.present, call, tool],
+    () => (foldPresent ? inputFields(call.args, argsSource(tool)) : undefined),
+    [foldPresent, call, tool],
   );
   return (
     <>
@@ -274,8 +276,8 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
           className={`cv-tool${expandable ? " is-toggle is-whole-open" : ""}${running ? " is-live" : " is-strong"}`}
           aria-expanded={expandable ? open : undefined}
           aria-controls={hasDetails && open ? detailsId : undefined}
-          ref={fold.headerRef}
-          onClick={expandable ? fold.toggle : undefined}
+          ref={foldHeaderRef}
+          onClick={expandable ? foldToggle : undefined}
         >
           <span className="cv-tool__icon">{computerUse ? <ComputerUseToolIcon /> : toolIcon(tool.kind)}</span>
           <span ref={labelRef} className="cv-tool__text" data-find-skip>
@@ -302,8 +304,8 @@ export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActiv
       </ToolVisualRow>
       <ToolFailureCause failure={failure} />
       {video && <VideoFramesCard video={video} />}
-      {hasDetails && fold.present && (
-        <div {...fold.bodyProps}>
+      {hasDetails && foldPresent && (
+        <div {...foldBodyProps}>
           {/* A capture's images show once its row opens, one small image at the row's edge until then
               (ToolVisualRow), so a run of browser captures stays a list of lines (Lucas, 2026-11-11),
               as the Codex app's rows draw them. */}

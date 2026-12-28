@@ -191,6 +191,14 @@ export function PaletteMenu({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     listKeys(event);
     if (event.defaultPrevented) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Tab") {
+      dispatch.current += 1;
+      setOpen(false);
+      setQuery("");
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -213,11 +221,8 @@ export function PaletteMenu({
       if (rows.length) setActive(event.key === "Home" ? 0 : rows.length - 1);
     } else if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       void pick(selected);
-    } else if (event.key === "Tab") {
-      dispatch.current += 1;
-      setOpen(false);
-      setQuery("");
     }
   };
   let index = -1;
@@ -243,6 +248,15 @@ export function PaletteMenu({
         // tooltip-allow: the trigger is the caller's glyph (the composer's +), with no words of its own.
         title={tooltip}
         onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             openMenu();

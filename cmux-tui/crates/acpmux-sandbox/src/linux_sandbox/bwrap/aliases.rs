@@ -26,25 +26,29 @@ struct MountEntry {
 
 fn decode_mount_field(raw: &str) -> Result<String, String> {
     let bytes = raw.as_bytes();
+    if !bytes.contains(&b'\\') {
+        return Ok(raw.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
+    let mut index = 0usize;
     let octal = |digit: u8| (b'0'..=b'7').contains(&digit);
     while let Some(&byte) = bytes.get(index) {
-        if let (b'\\', Some(&[high, mid, low])) = (byte, bytes.get(index + 1..index + 4))
+        if let (b'\\', Some(&[high, mid, low])) =
+            (byte, bytes.get(index.saturating_add(1)..index.saturating_add(4)))
             && octal(high)
             && octal(mid)
             && octal(low)
         {
-            let value =
-                u16::from(high - b'0') * 64 + u16::from(mid - b'0') * 8 + u16::from(low - b'0');
-            if value > u16::from(u8::MAX) {
-                return Err("invalid mountinfo escape".into());
-            }
-            out.push(value as u8);
-            index += 4;
+            let value = u16::from(high.saturating_sub(b'0'))
+                .saturating_mul(64)
+                .saturating_add(u16::from(mid.saturating_sub(b'0')).saturating_mul(8))
+                .saturating_add(u16::from(low.saturating_sub(b'0')));
+            let byte_val = u8::try_from(value).map_err(|_| "invalid mountinfo escape")?;
+            out.push(byte_val);
+            index = index.saturating_add(4);
         } else {
             out.push(byte);
-            index += 1;
+            index = index.saturating_add(1);
         }
     }
     String::from_utf8(out).map_err(|_| "mountinfo path is not UTF-8".into())
@@ -66,16 +70,21 @@ fn nsfs_root(fs_type: &str, root: &str) -> bool {
 
 fn parse_mountinfo(mountinfo: &str) -> Result<Vec<MountEntry>, String> {
     let mut mounts = Vec::new();
+    let mut ids = std::collections::HashSet::new();
     for line in mountinfo.lines() {
         let Some((left, right)) = line.split_once(" - ") else {
             return Err("invalid mountinfo".into());
         };
-        let fields: Vec<_> = left.split_whitespace().collect();
-        let [id, parent, device, root, point, ..] = fields.as_slice() else {
+        let mut left_it = left.split_whitespace();
+        let (Some(id), Some(parent), Some(device), Some(root), Some(point)) =
+            (left_it.next(), left_it.next(), left_it.next(), left_it.next(), left_it.next())
+        else {
             return Err("invalid mountinfo".into());
         };
-        let right: Vec<_> = right.split_whitespace().collect();
-        let [fs_type, source, super_options, ..] = right.as_slice() else {
+        let mut right_it = right.split_whitespace();
+        let (Some(fs_type), Some(source), Some(super_options)) =
+            (right_it.next(), right_it.next(), right_it.next())
+        else {
             return Err("invalid mountinfo".into());
         };
         let point = decode_mount_field(point).map(PathBuf::from)?;
@@ -87,20 +96,20 @@ fn parse_mountinfo(mountinfo: &str) -> Result<Vec<MountEntry>, String> {
         if root.as_deref().is_some_and(|r| path_arg(r).is_err()) || path_arg(&point).is_err() {
             return Err("invalid mountinfo path".into());
         }
+        let id: u64 = id.parse().map_err(|_| "invalid mount ID")?;
+        if !ids.insert(id) {
+            return Err("duplicate mount ID".into());
+        }
         mounts.push(MountEntry {
-            id: id.parse().map_err(|_| "invalid mount ID")?,
+            id,
             parent: parent.parse().map_err(|_| "invalid parent mount ID")?,
-            device: (*device).into(),
+            device: device.into(),
             root,
             point,
-            fs_type: (*fs_type).into(),
+            fs_type: fs_type.into(),
             source: decode_mount_field(source)?,
-            super_options: (*super_options).into(),
+            super_options: super_options.into(),
         });
-    }
-    let ids: BTreeSet<_> = mounts.iter().map(|m| m.id).collect();
-    if ids.len() != mounts.len() {
-        return Err("duplicate mount ID".into());
     }
     Ok(mounts)
 }
@@ -111,16 +120,16 @@ fn split_overlay_layers(value: &str) -> Vec<String> {
     let bytes = value.as_bytes();
     let mut index = 0;
     while let Some(&byte) = bytes.get(index) {
-        if byte == b'\\' && index + 3 < bytes.len() {
-            index += 4;
+        if byte == b'\\' && index.saturating_add(3) < bytes.len() {
+            index = index.saturating_add(4);
         } else if byte == b':' {
             if let Some(layer) = value.get(start..index).filter(|layer| !layer.is_empty()) {
                 layers.push(layer.into());
             }
-            index += 1;
+            index = index.saturating_add(1);
             start = index;
         } else {
-            index += 1;
+            index = index.saturating_add(1);
         }
     }
     if let Some(layer) = value.get(start..).filter(|layer| !layer.is_empty()) {

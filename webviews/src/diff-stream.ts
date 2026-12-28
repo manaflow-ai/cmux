@@ -6,6 +6,7 @@ import { deferredFileDiff } from "./deferred-parse";
 import { annotateDiffMetadata } from "./diff-metadata";
 import { blobFingerprint, patchFingerprint, textFingerprint } from "./viewed-files";
 import { MAX_KEPT_PATCH_BYTES, MAX_KEPT_PATCH_TOTAL_BYTES, PATCH_TEXT_KEY } from "./kept-patch-text";
+import { utf8Decoder, utf8Encoder } from "./ui/utf8";
 
 export type GitStatusPatchEntry = {
   path: string;
@@ -782,7 +783,7 @@ function nextGitBoundaryIndex(text: string, start: number): number | undefined {
 function commitMetadataLabel(metadata: string | undefined, index: number, label: DiffViewerLabelResolver): string {
   const match = metadata?.match(commitMetadataPattern);
   if (match?.[1]) {
-    return new TextDecoder().decode(new TextEncoder().encode(match[1].slice(0, 5)));
+    return utf8Decoder.decode(utf8Encoder.encode(match[1].slice(0, 5)));
   }
   return `${label("commit")} ${index + 1}`;
 }
@@ -828,40 +829,25 @@ function normalizeGitFileDiffPaths(fileDiff: any): void {
   }
 }
 
+const NAMED_GIT_ESCAPES: Record<string, number> = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, "\\": 92, '"': 34 };
+
 export function decodeGitQuotedPath(path: string): string {
-  if (!path.includes("\\")) {
-    return path;
-  }
+  if (!path.includes("\\")) return path;
   const bytes: number[] = [];
-  const encoder = new TextEncoder();
-  const appendText = (text: string) => bytes.push(...encoder.encode(text));
-  const namedEscapes: Record<string, number> = {
-    a: 0x07,
-    b: 0x08,
-    f: 0x0c,
-    n: 0x0a,
-    r: 0x0d,
-    t: 0x09,
-    v: 0x0b,
-    "\\": 0x5c,
-    '"': 0x22,
-  };
   for (let index = 0; index < path.length;) {
     const codePoint = path.codePointAt(index);
-    if (codePoint == null) {
-      break;
-    }
-    const character = String.fromCodePoint(codePoint);
-    if (character !== "\\" || index + 1 >= path.length) {
-      appendText(character);
-      index += character.length;
+    if (codePoint == null) break;
+    if (codePoint !== 92 || index + 1 >= path.length) {
+      if (codePoint < 0x80) bytes.push(codePoint);
+      else bytes.push(...utf8Encoder.encode(String.fromCodePoint(codePoint)));
+      index += codePoint > 0xffff ? 2 : 1;
       continue;
     }
     const escaped = path[index + 1];
-    if (escaped != null && /[0-7]/.test(escaped)) {
+    if (escaped !== undefined && escaped >= "0" && escaped <= "7") {
       let octal = escaped;
       let cursor = index + 2;
-      while (octal.length < 3 && cursor < path.length && /[0-7]/.test(path[cursor] ?? "")) {
+      while (octal.length < 3 && cursor < path.length && path[cursor]! >= "0" && path[cursor]! <= "7") {
         octal += path[cursor];
         cursor += 1;
       }
@@ -869,16 +855,16 @@ export function decodeGitQuotedPath(path: string): string {
       index = cursor;
       continue;
     }
-    const escapedByte = escaped == null ? undefined : namedEscapes[escaped];
-    if (escapedByte != null) {
+    const escapedByte = escaped === undefined ? undefined : NAMED_GIT_ESCAPES[escaped];
+    if (escapedByte !== undefined) {
       bytes.push(escapedByte);
       index += 2;
       continue;
     }
-    appendText("\\");
+    bytes.push(92);
     index += 1;
   }
-  return new TextDecoder().decode(Uint8Array.from(bytes));
+  return utf8Decoder.decode(new Uint8Array(bytes));
 }
 
 export function fileStats(fileDiff: any): FileStats {
@@ -942,28 +928,22 @@ function yieldToTask(): Promise<void> {
 }
 
 function yieldToNextFrame(): Promise<void> {
+  if (
+    document.documentElement?.hasAttribute("data-cmux-page-hidden") ||
+    document.visibilityState !== "visible" ||
+    !document.hasFocus()
+  ) {
+    return typeof MessageChannel !== "undefined" ? yieldToTask() : Promise.resolve();
+  }
   return new Promise((resolve) => {
     let resolved = false;
-    let timeout = 0;
     const done = () => {
-      if (resolved) {
-        return;
-      }
+      if (resolved) return;
       resolved = true;
-      if (timeout !== 0) {
-        window.clearTimeout(timeout);
-      }
+      window.clearTimeout(timeout);
       resolve();
     };
-    if (document.visibilityState === "visible" && document.hasFocus()) {
-      timeout = window.setTimeout(done, 50);
-      window.requestAnimationFrame(done);
-    } else if (typeof MessageChannel !== "undefined") {
-      const channel = new MessageChannel();
-      channel.port1.onmessage = done;
-      channel.port2.postMessage(undefined);
-    } else {
-      queueMicrotask(done);
-    }
+    const timeout = window.setTimeout(done, 50);
+    window.requestAnimationFrame(done);
   });
 }

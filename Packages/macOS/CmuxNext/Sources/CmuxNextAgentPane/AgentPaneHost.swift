@@ -172,7 +172,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// asked a second after the prewarm found the daemon, and paid the whole lookup again before its
     /// chat could draw. One handshake takes it, only while fresh (``AcpmuxPrewarmedEndpoint``); a
     /// restart drops it, and a page whose connect fails asks again with a full lookup.
-    private var prewarmed = AcpmuxPrewarmedEndpoint()
+    private var prewarmed = AcpmuxPrewarmedEndpoint(); private let statusPool = AcpmuxStatusPool()
     /// The last lookup's settling (``lookupSettled()``).
     private var settling: Task<Void, Never>?
     /// Runs one lookup; nil: ``findOrStart(_:daemons:startsDaemon:owned:heal:startOwner:approver:adoption:deadline:)``
@@ -289,7 +289,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// actor (it changes at every launch, so it is read at every handshake and reconnect).
     private func connection(_ endpoint: AcpmuxWebEndpoint) -> AcpmuxConnection {
         AcpmuxConnection(endpoint: endpoint, home: environment?.home, socketPath: environment?.socketPath,
-                         executable: environment?.executable)
+                         executable: environment?.executable, statusCall: AcpmuxStatusClient.hostStatusCaller(socketPath: environment?.socketPath, pool: statusPool))
     }
 
     public func prewarm() async throws {
@@ -328,7 +328,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         let left = deadline - .now
         guard left > .zero else { throw AgentPaneHostError.timedOut }
         do {
-            return try await AcpmuxStatusClient.chatPeers(socketPath: environment.socketPath, deadline: left)
+            return try await AcpmuxStatusClient.chatPeers(socketPath: environment.socketPath, pool: statusPool, deadline: left)
         } catch is AgentPaneDeadlineExceeded {
             throw AgentPaneHostError.timedOut
         }
@@ -337,7 +337,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     public func peerSnapshot(sessionId: String) async -> Data? {
         if environment == nil { environment = resolveEnvironment() }
         guard let environment,
-              let reply = try? await AcpmuxStatusClient.call(
+              let reply = try? await statusPool.call(
                 socketPath: environment.socketPath, method: "_acpmux/peer_snapshot",
                 params: ["sessionId": sessionId, "limit": 400, "maxBytes": 256 * 1024],
                 deadline: .milliseconds(200)) else { return nil }
@@ -347,7 +347,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     public func sessionFolder(sessionId: String) async throws -> AgentPaneSessionFolder? {
         if environment == nil { environment = resolveEnvironment() }
         guard let environment else { throw AgentPaneHostError.acpmuxNotFound }
-        return try await AcpmuxStatusClient.sessionFolder(socketPath: environment.socketPath, sessionId: sessionId)
+        return try await AcpmuxStatusClient.sessionFolder(socketPath: environment.socketPath, sessionId: sessionId, pool: statusPool)
     }
 
     public func putFile(sessionId: String, name: String, data: Data) async throws -> String {
@@ -383,7 +383,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         guard startsDaemons else { return nil }
         if environment == nil { environment = resolveEnvironment() }
         guard let environment, !environment.isAttached,
-              let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath),
+              let status = try? await AcpmuxStatusClient.status(socketPath: environment.socketPath, pool: statusPool, deadline: AcpmuxEnvironment.answerDeadline),
               AcpmuxVersionHandoff.keepsItsChats(agentHosts: status.agentHosts, chatsOnDisk: status.chatsOnDisk),
               let daemon = await daemonStop.daemon(environment), daemons.claimStop(daemon.pid) else { return nil }
         let pid = daemon.pid
@@ -417,7 +417,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         // once (AcpmuxVersionHandoff.handOffIfStale returns false and the lookup serves it). Its
         // answer says nothing about this build.
         if let bundled = await AcpmuxVersionHandoff.bundledBuild(environment) {
-            let running = (try? await Self.lookupStatus(socketPath: environment.socketPath))?.build
+            let running = (try? await Self.lookupStatus(socketPath: environment.socketPath, pool: statusPool))?.build
             if running != bundled { return .inconclusive("the agent service runs build \(running ?? "?"), not \(bundled)") }
         }
         return await AcpmuxInstallCanary.run(socketPath: environment.socketPath)
@@ -460,7 +460,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         if let healReplaced {
             heal = { @Sendable (pid: Int32) async -> Bool in await self.healOnce(pid: pid, healReplaced) }
         }
-        let (startOwner, approver, daemons, adoption) = (startOwner, peerApprover, daemons, adoption)
+        let (startOwner, approver, daemons, adoption, statusPool) = (startOwner, peerApprover, daemons, adoption, statusPool)
         let lookup = lookup
         // One deadline for the whole lookup, passed down to every status call in it (the launch
         // keeps its own stall bound, ``AcpmuxDaemonLauncher/launch(_:deadline:)``).
@@ -469,8 +469,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         let task = Task {
             let endpoint = if let lookup { try await lookup(environment, startsDaemon) } else {
                 try await Self.findOrStart(environment, daemons: daemons, startsDaemon: startsDaemon, owned: owned,
-                                           heal: heal, startOwner: startOwner, approver: approver, adoption: adoption,
-                                           deadline: deadline)
+                                           heal: heal, startOwner: startOwner, approver: approver, adoption: adoption, statusPool: statusPool, deadline: deadline)
             }
             Self.markLookup("lookup_end", owned: owned)
             // A pane whose handshake loop stopped asks again now that acpmux answers (AgentPaneView
@@ -552,7 +551,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             guard left > .zero else { throw AgentPaneHostError.timedOut }
             do {
                 let result = try await AcpmuxServerPeer.call(socketPath: environment.socketPath, method: "_acpmux/status",
-                                                             params: [:], executable: environment.executable,
+                                                             params: ["omitPeers": true], executable: environment.executable,
                                                              allowForeign: true, deadline: left)
                 return try AcpmuxStatus(result).endpoint()
             } catch AcpmuxServerPeer.Refusal.timedOut {
@@ -654,13 +653,13 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     /// that missed its time is only asked again, never read as a daemon to stop or start, and the
     /// last call waits as long as the daemon takes.
     /// `deadline`: the lookup's; the last call waits until it, then ``AgentPaneDeadlineExceeded``.
-    static func lookupStatus(socketPath: String, attempts: [Duration] = lookupStatusAttempts,
+    static func lookupStatus(socketPath: String, attempts: [Duration] = lookupStatusAttempts, pool: AcpmuxStatusPool? = nil,
                              until deadline: ContinuousClock.Instant = .now + lookupDeadline) async throws -> AcpmuxStatus {
         for attempt in attempts {
             let left = deadline - .now
             guard left > .zero else { break }
             do {
-                return try await AcpmuxStatusClient.status(socketPath: socketPath, deadline: min(attempt, left))
+                return try await AcpmuxStatusClient.status(socketPath: socketPath, pool: pool, deadline: min(attempt, left))
             } catch is AgentPaneDeadlineExceeded {
                 try Task.checkCancellation()
                 logger.info("acpmux status unanswered after \(attempt.components.seconds, privacy: .public)s; asking again")
@@ -668,13 +667,13 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         }
         let left = deadline - .now
         guard left > .zero else { throw AgentPaneDeadlineExceeded(label: "acpmux _acpmux/status") }
-        return try await AcpmuxStatusClient.status(socketPath: socketPath, deadline: left)
+        return try await AcpmuxStatusClient.status(socketPath: socketPath, pool: pool, deadline: left)
     }
 
     /// `_acpmux/status` of a daemon that just started, or won the start: waits up to 3 s while
     /// its socket is still being bound, as ``verifiedEndpoint(_:until:)`` does, then for its answer
     /// until the lookup's `deadline`. Nil when none answers.
-    private static func startedStatus(_ environment: AcpmuxEnvironment, until deadline: ContinuousClock.Instant) async -> AcpmuxStatus? {
+    private static func startedStatus(_ environment: AcpmuxEnvironment, pool: AcpmuxStatusPool? = nil, until deadline: ContinuousClock.Instant) async -> AcpmuxStatus? {
         let bindEnds = ContinuousClock.now + .seconds(3)
         var delay: Duration = .milliseconds(100)
         // wakeup-allow: bounded retry while the started daemon binds its Unix socket; this exits at the deadline or on any other failure.
@@ -685,7 +684,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                 return nil
             }
             do {
-                return try await AcpmuxStatusClient.status(socketPath: environment.socketPath, deadline: left)
+                return try await AcpmuxStatusClient.status(socketPath: environment.socketPath, pool: pool, deadline: left)
             } catch AcpmuxStatusClient.Failure.unreachable where ContinuousClock.now < bindEnds {
                 // wakeup-allow: bounded backoff for the socket bind; the deadline limits this sleep to three seconds.
                 do { try await Task.sleep(for: min(delay, bindEnds - ContinuousClock.now)) } catch { return nil }
@@ -720,7 +719,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                                     heal: (@Sendable (Int32) async -> Bool)?,
                                     startOwner: (@Sendable () async -> Bool)? = nil,
                                     approver: AgentPanePeerApprover? = nil,
-                                    adoption: AcpmuxAdoptionGate = .live,
+                                    adoption: AcpmuxAdoptionGate = .live, statusPool: AcpmuxStatusPool? = nil,
                                     deadline: ContinuousClock.Instant) async throws -> AcpmuxWebEndpoint {
         Self.markLookup("lookup_start", owned: owned)
         // cmux NEXT adopts its old acpmux home before it asks or starts a daemon (cx-is1kf.9): the
@@ -738,7 +737,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
         var handedOff = false
         defer { if handedOff { daemons.mark(home: environment.home, restarting: false) } }
         do {
-            let status = try await Self.lookupStatus(socketPath: environment.socketPath, until: deadline)
+            let status = try await Self.lookupStatus(socketPath: environment.socketPath, pool: statusPool, until: deadline)
             Self.markLookup("status_answered", owned: owned)
             // A daemon of another acpmux home answers on this socket: it is another app's or
             // tag's. Never hand it off, stop it or use it.
@@ -752,7 +751,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                 // An attached daemon keeps its owner's person key.
                 if !environment.isAttached {
                     _ = await AcpmuxPersonKey.enroll(status, environment: environment, mayHandOff: false)
-                    approver?.register(environment)
+                    approver?.register(environment, daemonPid: status.pid)
                 }
                 // A daemon that only runs an old version an update replaced: its owner
                 // hands it off (its agents are adopted) and starts the bundled one. One that
@@ -786,7 +785,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             if stale { Self.markLookup("handed_off", owned: owned) }
             let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment, daemons: daemons)
             guard stopped else {
-                approver?.register(environment)
+                approver?.register(environment, daemonPid: status.pid)
                 return try await Self.verifiedEndpoint(environment, until: deadline)
             }
         } catch AcpmuxStatusClient.Failure.unreachable {
@@ -840,10 +839,10 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             let launched = try await daemons.launch(environment, adoption: adoption)
             Self.markLookup("spawn_ready", owned: owned)
             // A signed daemon ignores the spawn key: it takes the key by this app's signature.
-            if let status = await Self.startedStatus(environment, until: deadline), status.serves(home: environment.home) {
+            if let status = await Self.startedStatus(environment, pool: statusPool, until: deadline), status.serves(home: environment.home) {
                 _ = await AcpmuxPersonKey.enroll(status, environment: environment,
                                                  mayHandOff: Self.mayHandOff(after: launched), daemons: daemons)
-                approver?.register(environment)
+                approver?.register(environment, daemonPid: status.pid)
             }
             return launched.endpoint
         } catch AcpmuxDaemonLauncher.Failure.exited {
@@ -855,12 +854,12 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             // so every Allow stayed refused until the app relaunched (cosmic-gray, 2026-10-24).
             // A reconnect's rule: this branch never stops the winner (`mayHandOff: false`).
             do {
-                guard let status = await Self.startedStatus(environment, until: deadline) else {
+                guard let status = await Self.startedStatus(environment, pool: statusPool, until: deadline) else {
                     throw failure(environment, .exited, detail: "no daemon answers after the launch exited")
                 }
                 guard status.serves(home: environment.home) else { throw Self.foreignHome(status, environment) }
                 _ = await AcpmuxPersonKey.enroll(status, environment: environment, mayHandOff: false)
-                approver?.register(environment)
+                approver?.register(environment, daemonPid: status.pid)
                 return try await Self.verifiedEndpoint(environment, until: deadline)
             } catch let error as AgentPaneHostError {
                 throw error

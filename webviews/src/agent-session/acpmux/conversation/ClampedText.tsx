@@ -29,19 +29,19 @@ export function ClampedText({
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
   const [cutAt, setCutAt] = useState<number>();
-  const measure = () => {
-    const node = ref.current;
-    if (!node) return;
-    const limit = lines * parseFloat(node.ownerDocument.defaultView!.getComputedStyle(node).lineHeight);
-    setCutAt(node.scrollHeight > limit + 1 ? wholeLineCut(node, limit) : undefined);
-  };
   useLayoutEffect(() => {
+    void watch;
+    const measure = () => {
+      const node = ref.current;
+      if (!node) return;
+      const limit = lines * parseFloat(node.ownerDocument.defaultView!.getComputedStyle(node).lineHeight);
+      setCutAt(node.scrollHeight > limit + 1 ? wholeLineCut(node, limit) : undefined);
+    };
     measure();
     // The pane's width decides the wrap and therefore the safe cut.
     const node = ref.current;
     if (!node) return;
     return observeElementsResize([node, node.firstElementChild], measure);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- measure reads only the node
   }, [watch, lines]);
   const cut = !expanded && cutAt !== undefined;
   return (

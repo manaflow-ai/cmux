@@ -38,6 +38,6 @@ public struct ResourceRelayClient: Sendable {
     /// keys, no whitespace, UTF-8. A confirmation token is bound to it.
     public static func paramsDigest(_ params: [String: JSONValue], operation: String) throws -> String {
         let data = try JSONCoders.encodeSortedWithoutEscapingSlashes(ResourceRequestEnvelope.wireParams(params, operation: operation))
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(SHA256.hash(data: data))
     }
 }

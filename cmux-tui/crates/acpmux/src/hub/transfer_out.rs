@@ -394,7 +394,7 @@ pub(super) fn after_turn_wait(params: &Value) -> std::time::Duration {
 }
 
 /// What a chat that moved away answers a start: where it went.
-pub(super) fn moved_error(to: &Value) -> RpcError {
+pub(crate) fn moved_error(to: &Value) -> RpcError {
     let host = to["host"].as_str().map(|h| format!(" to {h}")).unwrap_or_default();
     let id = to["sessionId"].as_str().map(|s| format!(" as {s}")).unwrap_or_default();
     transfer_error("moved", format!("this chat moved{host}{id}; it runs there, never here"))

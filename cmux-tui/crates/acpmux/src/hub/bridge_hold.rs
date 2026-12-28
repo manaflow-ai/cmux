@@ -137,6 +137,13 @@ pub(in crate::hub) fn api_error(family: &str, record: &Value) -> Option<String> 
 
 /// Whether an API error line is the account's usage or rate limit.
 pub(in crate::hub) fn rate_limited(record: &Value, error: &str) -> bool {
+    if crate::turn_errors::is_refused_connection(error)
+        || crate::turn_errors::is_gateway_unreachable(error)
+        || (crate::turn_errors::is_capacity_error(error)
+            && !crate::turn_errors::is_usage_limit_error(error))
+    {
+        return false;
+    }
     record.get("apiErrorStatus").and_then(Value::as_u64) == Some(429)
         || record.get("error").and_then(Value::as_str) == Some("rate_limit")
         || crate::turn_errors::is_usage_limit_error(error)

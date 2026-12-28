@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useLayoutEffect } from "react";
 
 /// Where the page is shown. The host's `ready` reply says `"surface": "quick"` for the Quick
 /// Composer panel; any other value, or none, is the agent pane in a tab.
@@ -59,7 +59,9 @@ export function escapeSurfaceOpen(document: Document): boolean {
 
 export function useEscapeToDismiss(enabled: boolean, onDismiss: () => void, options: EscapeDismissOptions = {}) {
   const latest = useRef(onDismiss);
-  latest.current = onDismiss;
+  useLayoutEffect(() => {
+    latest.current = onDismiss;
+  }, [onDismiss]);
   useEffect(() => {
     if (!enabled) return;
     const onKey = (event: KeyboardEvent) => {

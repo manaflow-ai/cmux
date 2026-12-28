@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -55,8 +56,7 @@ public struct SSHHost: Hashable, Sendable {
 
     /// One line of display text, or nil when empty.
     private static func displayName(_ text: String?) -> String? {
-        let line = text?.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) }
-        return line?.isEmpty == false ? line : nil
+        RemoteUTF8Scanner.shared.firstLineTrimmed(text)
     }
 
     /// The prefix of every ``machineID``: how the app tells an SSH machine's id from a Cloud one
@@ -66,9 +66,18 @@ public struct SSHHost: Hashable, Sendable {
     /// Stable id of this machine in the app (`MachineRegistry`), distinct per
     /// route, session and state directory, never `local` or a Cloud `vm-…` id.
     public var machineID: String {
-        let key = ([destination.route, session, remoteStateDir ?? ""] + (remoteMuxSocket.map { [$0] } ?? [])).joined(separator: "\n")
-        let digest = SHA256.hash(data: Data(key.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
-        return Self.machineIDPrefix + digest
+        let fmt = RemoteFormattingScanner.shared
+        var hasher = SHA256()
+        SSHDestinationScanner.shared.hashRoute(of: destination, into: &hasher)
+        fmt.hashByte(0x0A, into: &hasher)
+        fmt.hashUTF8(session, into: &hasher)
+        fmt.hashByte(0x0A, into: &hasher)
+        if let remoteStateDir { fmt.hashUTF8(remoteStateDir, into: &hasher) }
+        if let remoteMuxSocket {
+            fmt.hashByte(0x0A, into: &hasher)
+            fmt.hashUTF8(remoteMuxSocket, into: &hasher)
+        }
+        return Self.machineIDPrefix + HexEncoding.lowercase(hasher.finalize().prefix(6))
     }
 
     /// Sidebar name: the given name, else the host plus the session when it is not `main`.
@@ -90,7 +99,12 @@ public struct SSHHost: Hashable, Sendable {
     /// Reads a registry `transport` object; nil for other kinds or anything
     /// that does not validate.
     public init?(transportFields fields: [String: String]) {
-        guard fields["kind"] == Self.transportKind, let text = fields["destination"],
+        guard fields["kind"] == Self.transportKind else { return nil }
+        self.init(transportFieldsWithoutKindCheck: fields)
+    }
+
+    init?(transportFieldsWithoutKindCheck fields: [String: String]) {
+        guard let text = fields["destination"],
               let destination = try? SSHDestination(parsing: text),
               let host = try? SSHHost(destination: destination, session: fields["session"] ?? RemoteSessionName.defaultName,
                                       remoteBinary: fields["remote_binary"] ?? Self.defaultRemoteBinary,
@@ -108,20 +122,17 @@ public struct RemotePath {
     /// cmux-tui passes these into the remote command unquoted, so they must
     /// be plain words.
     public static func isSafe(_ path: String) -> Bool {
-        !path.isEmpty && path.count <= 512 && !path.hasPrefix("-")
-            && path.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "/._~+-".unicodeScalars.contains($0)) }
+        RemoteUTF8Scanner.shared.isSafeRemotePath(path)
     }
 
     /// A POSIX shell word for `path`: `~/rest` becomes `"$HOME"/'rest'` so
     /// the home still expands, everything else is single-quoted.
     public static func shellWord(_ path: String) -> String {
-        if path == "~" { return "\"$HOME\"" }
-        if path.hasPrefix("~/") { return "\"$HOME\"/" + quote(String(path.dropFirst(2))) }
-        return quote(path)
+        RemoteFormattingScanner.shared.shellWord(path)
     }
 
     /// Single-quotes `text` for a POSIX shell.
     public static func quote(_ text: String) -> String {
-        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        RemoteFormattingScanner.shared.quoteShellWord(text)
     }
 }

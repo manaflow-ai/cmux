@@ -35,6 +35,7 @@ compile, the link and signing, the move into the live folder.
 import argparse
 import concurrent.futures
 import json
+import mmap
 import os
 import re
 import shlex
@@ -63,18 +64,57 @@ DROP = {
 }
 
 
+def _iter_matching_lines(log, needle_b):
+    """Yield raw lines (bytes, without trailing \n) containing `needle_b` via mmap+find."""
+    with open(log, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size == 0:
+            return
+        try:
+            buf = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            is_mmap = True
+        except (OSError, ValueError):
+            buf = f.read()
+            is_mmap = False
+        try:
+            pos = 0
+            n = len(buf)
+            while True:
+                hit = buf.find(needle_b, pos)
+                if hit == -1:
+                    break
+                ls = buf.rfind(b"\n", 0, hit) + 1
+                le = buf.find(b"\n", hit)
+                if le == -1:
+                    le = n
+                yield buf[ls:le]
+                pos = le + 1
+                if pos >= n:
+                    break
+        finally:
+            if is_mmap:
+                buf.close()
+
+
 def scan_commands(log, module):
     """The last frontend compile argv for `module` in the log, and its driver's .SwiftFileList.
 
-    A cheap substring test picks the candidate lines and only the last of each kind is split: a live
-    code build logs one long frontend line per batch, and splitting them all cost seconds a save."""
+    Uses mmap + C-speed byte search to jump directly to candidate lines without iterating or
+    UTF-8 decoding non-matching log lines; only the last of each kind is split."""
+    needle_b = f"-module-name {module} ".encode("utf-8")
     needle = f"-module-name {module} "
     frontends, drivers = [], []
-    with open(log, errors="replace") as lines:
-        for raw in lines:
-            if needle not in raw:
+    for raw in _iter_matching_lines(log, needle_b):
+        is_driver = b"builtin-SwiftDriver " in raw and b".SwiftFileList" in raw
+        is_frontend = not is_driver and b"/swift-frontend" in raw and b" -frontend" in raw and b" -c" in raw
+        if not (is_driver or is_frontend):
+            continue
+        decoded = raw.decode("utf-8", errors="replace")
+        parts = decoded.splitlines() if "\r" in decoded else (decoded,)
+        for part in parts:
+            if needle not in part:
                 continue
-            text = raw.strip()
+            text = part.strip()
             if text.startswith("builtin-SwiftDriver "):
                 if ".SwiftFileList" in text:
                     drivers.append(text)
@@ -145,7 +185,12 @@ def module_commands(log, module):
 
 def read_filelist(path):
     with open(path) as f:
-        return [line.strip().replace("\\ ", " ") for line in f if line.strip()]
+        out = []
+        for line in f:
+            s = line.strip()
+            if s:
+                out.append(s.replace("\\ ", " ") if "\\ " in s else s)
+        return out
 
 
 def source_root(edited):
@@ -154,19 +199,36 @@ def source_root(edited):
     return run.stdout.strip() if run.returncode == 0 else None
 
 
+def _root_and_commit(edited):
+    """Return (git_root, commit_or_dirty) using 2 git forks instead of 4."""
+    run = subprocess.run(
+        ["git", "-C", os.path.dirname(edited[0]), "rev-parse", "--show-toplevel", "HEAD"],
+        capture_output=True, text=True,
+    )
+    if run.returncode != 0:
+        root = source_root(edited)
+        return root, None
+    lines = run.stdout.splitlines()
+    if len(lines) < 2:
+        return (lines[0] if lines else None), None
+    root, head = lines[0].strip(), lines[1].strip()
+    if not root or not head:
+        return (root or None), None
+    dirty = subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", *edited]).returncode != 0
+    return root, head + ("+dirty" if dirty else "")
+
+
 def source_commit(edited):
     """The checkout's commit, with `+dirty` when the edited files differ from it."""
-    root = source_root(edited)
-    if not root:
-        return None
-    head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    dirty = subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", *edited]).returncode != 0
-    return head + ("+dirty" if dirty else "") if head else None
+    _, commit = _root_and_commit(edited)
+    return commit
 
 
 def sidecar_record(edited):
     """What `cmux live-code status` shows of a patch: its commit and files."""
-    return {"commit": source_commit(edited), "files": [os.path.relpath(p, source_root(edited) or "/") for p in edited]}
+    root, commit = _root_and_commit(edited)
+    base = root or "/"
+    return {"commit": commit, "files": [os.path.relpath(p, base) for p in edited]}
 
 
 def checkout_root(files, module):
@@ -184,24 +246,27 @@ def from_tree(files, tree, root):
     A file under the checkout that TREE lacks and ignores is a build product (Xcode's DerivedSources, when
     DerivedData sits inside the checkout, as on a fleet step) and is read from the build; one it lacks and
     does not ignore was deleted, which needs a rebuild."""
-    rels = {path: path[len(root) + 1:] for path in files if path.startswith(root + "/")}
-    missing = [rel for rel in rels.values() if not os.path.exists(os.path.join(tree, rel))]
+    root_prefix = root + "/"
+    root_prefix_len = len(root_prefix)
+    tree_prefix = tree + os.sep
+    rels = {path: path[root_prefix_len:] for path in files if path.startswith(root_prefix)}
+    missing_set = {rel for rel in rels.values() if not os.path.exists(tree_prefix + rel)}
     ignored = set()
-    if missing:
+    if missing_set:
         # Only the repository's own rules: a person's global or system excludes could name a deleted source.
         env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         listed = subprocess.run(["git", "-C", tree, "-c", "core.excludesFile=" + os.devnull, "check-ignore", "--no-index",
-                                 "--stdin"], input="\n".join(missing), capture_output=True, text=True, env=env)
+                                 "--stdin"], input="\n".join(missing_set), capture_output=True, text=True, env=env)
         ignored = set(listed.stdout.splitlines())
     moved = []
     for path in files:
         rel = rels.get(path)
         if rel is None or rel in ignored:
             moved.append(path)
-        elif not os.path.exists(os.path.join(tree, rel)):
+        elif rel in missing_set:
             sys.exit(f"patch.py: {rel} is in the build but not in {tree} (a deleted file needs a rebuild)")
         else:
-            moved.append(os.path.join(tree, rel))
+            moved.append(tree_prefix + rel)
     return moved
 
 
@@ -213,7 +278,11 @@ STORAGE = re.compile(r"^_\$s\S*vpZ?$")
 def holds_state(obj):
     """Whether the object defines storage for a global or static variable."""
     listing = subprocess.run(["nm", "-U", obj], capture_output=True, text=True, check=True).stdout
+    if "vp" not in listing:
+        return False
     for line in listing.splitlines():
+        if "vp" not in line:
+            continue
         fields = line.split()
         if len(fields) == 3 and fields[1] not in ("T", "t") and STORAGE.match(fields[2]):
             return True
@@ -288,23 +357,25 @@ def module_in_log(log, path):
     Sources/ folder (the iPhone app's cmux-next-ios/App, scripts/live-code/ios-sim.sh)."""
     real = os.path.realpath(path)
     seen = set()
-    with open(log, errors="replace") as lines:
-        for raw in lines:
-            text = raw.strip()
-            if not text.startswith("builtin-SwiftDriver ") or "-module-name " not in text:
-                continue
-            try:
-                argv = shlex.split(text)
-            except ValueError:
-                continue
-            at = argv.index("-module-name") if "-module-name" in argv else len(argv)
-            module = argv[at + 1] if at + 1 < len(argv) else None
-            filelist = next((a[1:] for a in argv if a.startswith("@") and a.endswith(".SwiftFileList")), None)
-            if not module or not filelist or (module, filelist) in seen or not os.path.exists(filelist):
-                continue
-            seen.add((module, filelist))
-            if real in (os.path.realpath(f) for f in read_filelist(filelist)):
-                return module
+    for raw in _iter_matching_lines(log, b"builtin-SwiftDriver "):
+        if b"-module-name " not in raw:
+            continue
+        text = raw.decode("utf-8", errors="replace").strip()
+        if not text.startswith("builtin-SwiftDriver ") or "-module-name " not in text:
+            continue
+        try:
+            argv = shlex.split(text)
+        except ValueError:
+            continue
+        at = argv.index("-module-name") if "-module-name" in argv else len(argv)
+        module = argv[at + 1] if at + 1 < len(argv) else None
+        filelist = next((a[1:] for a in argv if a.startswith("@") and a.endswith(".SwiftFileList")), None)
+        if not module or not filelist or (module, filelist) in seen or not os.path.exists(filelist):
+            continue
+        seen.add((module, filelist))
+        entries = read_filelist(filelist)
+        if real in entries or path in entries or any(os.path.realpath(f) == real for f in entries):
+            return module
     return None
 
 
@@ -420,7 +491,13 @@ def main():
     kept = 0
     if opts.all:
         # The whole module: leave out each file with state of its own (the docstring says why).
-        stateless = [obj for obj in objects if not holds_state(obj)]
+        workers = min(max(1, opts.jobs), len(objects))
+        if workers > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as nm_pool:
+                flags = list(nm_pool.map(holds_state, objects))
+            stateless = [obj for obj, has_state in zip(objects, flags) if not has_state]
+        else:
+            stateless = [obj for obj in objects if not holds_state(obj)]
         kept = len(objects) - len(stateless)
         objects = stateless
         if not objects:

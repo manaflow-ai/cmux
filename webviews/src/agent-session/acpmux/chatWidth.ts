@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { onInterfaceScaleChange } from "../../ui/interfaceScale";
 import { chatDisplay, type ChatDisplay } from "./chatDisplay";
 
 /// The chat's one column: Settings > Agents > Chat Layout > Chat Text Width (`agentPane.display.width`,
@@ -49,14 +50,15 @@ const refreshUIScale = (): void => {
 };
 
 let watched: Window | undefined;
+let stopWatchedScale: (() => void) | undefined;
 /// Listens for the page's scale changes on its window. A page keeps one window for its life; a test
 /// that installs its DOM after this module loaded has a new one, so the next subscriber moves the
 /// listener there and reads that window's scale.
 const watchUIScale = (): void => {
   if (typeof window === "undefined" || watched === window) return;
-  watched?.removeEventListener("cmux-ui-scale-change", refreshUIScale);
+  stopWatchedScale?.();
   watched = window;
-  window.addEventListener("cmux-ui-scale-change", refreshUIScale);
+  stopWatchedScale = onInterfaceScaleChange(refreshUIScale, window);
   refreshUIScale();
 };
 watchUIScale();

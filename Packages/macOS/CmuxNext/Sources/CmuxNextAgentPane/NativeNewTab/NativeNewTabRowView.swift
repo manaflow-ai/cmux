@@ -79,7 +79,7 @@ final class NativeNewTabRowView: NSView {
     private static func image(for content: NativeNewTabRowContent, cache: NSCache<NSString, NSImage>) -> NSImage? {
         if let icon = content.icon, let comma = icon.firstIndex(of: ",") {
             let header = icon[..<comma]
-            guard header.hasSuffix(";base64") else { return placeholder(for: content.symbol) }
+            guard header.hasSuffix(";base64") else { return placeholder(for: content.symbol, cache: cache) }
             if let cached = cache.object(forKey: icon as NSString) { return cached }
             let payload = String(icon[icon.index(after: comma)...])
             if let data = Data(base64Encoded: payload), let (image, cost) = decodeFavicon(data) {
@@ -87,7 +87,7 @@ final class NativeNewTabRowView: NSView {
                 return image
             }
         }
-        return placeholder(for: content.symbol)
+        return placeholder(for: content.symbol, cache: cache)
     }
 
     private nonisolated static func decodeFavicon(_ data: Data) -> (NSImage, Int)? {
@@ -108,9 +108,13 @@ final class NativeNewTabRowView: NSView {
         return (image, max(data.count, 16 * 16 * 4))
     }
 
-    private static func placeholder(for symbol: String) -> NSImage? {
-        NSImage.packOverride(forSymbol: symbol, pointSize: NSFont.systemFontSize)
-            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    static func placeholder(for symbol: String, cache: NSCache<NSString, NSImage>) -> NSImage? {
+        let key = "\0symbol:\(symbol)" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let image = NSImage.packOverride(forSymbol: symbol, pointSize: NSFont.systemFontSize)
+            ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { return nil }
+        cache.setObject(image, forKey: key, cost: 16 * 16 * 4)
+        return image
     }
 
     private func updateTint() {

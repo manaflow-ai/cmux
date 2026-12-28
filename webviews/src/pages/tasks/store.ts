@@ -5,6 +5,8 @@
 // Nothing polls. While the owner is unreachable the page retries the snapshot on a backoff (200 ms
 // doubling to 10 s) only while the document is visible; the retry stops once the owner answers, the
 // page hides, or the store stops.
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { subscribePageStreams } from "../shared/pageStreams";
@@ -110,6 +112,7 @@ export class TasksStore {
   private running = false;
   private unsubscribe?: () => void;
   private unpage?: () => void;
+  private stopVisibility?: () => void;
   /** Events that arrived before the snapshot they follow. */
   private early: TaskEventLike[] | null = null;
   private reading = false;
@@ -169,7 +172,7 @@ export class TasksStore {
   }
 
   private async begin(client: PageClient, lifetime: number): Promise<void> {
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+    this.stopVisibility = subscribePageVisibilityWake(this.onVisibility);
     try {
       const unpage = await subscribePageStreams(client, {
         onConnection: (connected) => {
@@ -224,16 +227,14 @@ export class TasksStore {
     this.reading = false;
     this.subscribing = false;
     this.cancelRetry();
-    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+    this.stopVisibility?.();
     this.unsubscribe?.();
-    this.unsubscribe = undefined;
     this.unpage?.();
-    this.unpage = undefined;
+    this.stopVisibility = this.unsubscribe = this.unpage = undefined;
   }
 
   private visible(): boolean {
-    if (this.options.visible) return this.options.visible();
-    return typeof document === "undefined" || document.visibilityState !== "hidden";
+    return this.options.visible ? this.options.visible() : !isPageHidden();
   }
 
   /** Reads the snapshot; events that came meanwhile apply on top of it. */

@@ -1,21 +1,24 @@
-public import AppKit
-import CmuxNextDaemonService
-public import CmuxNextDesign
+import AppKit
+import CmuxNextActions
+import CmuxNextAgentPane
+import CmuxNextCloud
+import CmuxNextCloudUI
+import CmuxNextDesign
+import CmuxNextPages
 import os
 
 /// Cloud results as toasts and Cloud questions as cmux dialogs, on the
 /// active window (Lawrence 2026-10-07: results are toasts, never dialogs);
 /// with no window a result is only logged and a question answers cancel.
-public struct CloudPresenter {
-    public init() {}
-    public static let resultToastID = "cloud-result"
+enum CloudPresenter {
+    static let resultToastID = "cloud-result"
     /// A failure's own toast: a later success replaces the last success, never the failure.
-    public static let failureToastID = "cloud-result.failure"
+    static let failureToastID = "cloud-result.failure"
 
     /// Shows a result as a toast: the title and the body's first line (the
     /// whole body when it is one short line). `copyable` text gets a Copy
     /// action that copies the whole body, and the toast stays 12 s; a `failed` one has its own id.
-    public static func show(_ title: String, _ body: String, copyable: Bool = false, failed: Bool = false, in window: NSWindow?) {
+    static func show(_ title: String, _ body: String, copyable: Bool = false, failed: Bool = false, in window: NSWindow?) {
         let message = body.isEmpty ? title : CloudStrings.result(title, summary(body))
         present(CmuxToast(id: failed ? failureToastID : resultToastID, message: message, action: copyable ? CmuxToast.Action(title: CloudStrings.copy) : nil,
                           duration: .seconds(copyable ? 12 : 6)), title: title, copying: body, in: window)
@@ -24,7 +27,7 @@ public struct CloudPresenter {
     /// Shows a report as a toast: the title and `summary`, with a Copy
     /// details action that copies `details` (the raw report) and only on a
     /// click; the toast stays 12 s.
-    public static func show(_ title: String, summary: String, details: String, in window: NSWindow?) {
+    static func show(_ title: String, summary: String, details: String, in window: NSWindow?) {
         present(CmuxToast(id: resultToastID, message: CloudStrings.result(title, summary),
                           action: CmuxToast.Action(title: CloudStrings.copyDetails), duration: .seconds(12)), title: title, copying: details, in: window)
     }
@@ -36,32 +39,42 @@ public struct CloudPresenter {
     }
 
     /// One short line: the body itself, else its first non-empty line with "…".
-    public nonisolated static func summary(_ body: String, limit: Int = 120) -> String {
-        let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard let first = lines.first else { return body }
-        if lines.count == 1, first.count <= limit { return first }
-        return String(first.prefix(limit)) + "…"
+    nonisolated static func summary(_ body: String, limit: Int = 120) -> String {
+        var first: Substring?, hasSecond = false, i = body.startIndex
+        while i < body.endIndex {
+            var lineEnd = i; while lineEnd < body.endIndex, !body[lineEnd].isNewline { lineEnd = body.index(after: lineEnd) }
+            var s = i; while s < lineEnd, body[s].isWhitespace { s = body.index(after: s) }
+            var e = lineEnd; while e > s { let p = body.index(before: e); if !body[p].isWhitespace { break }; e = p }
+            if s < e { if first == nil { first = body[s..<e] } else { hasSecond = true; break } }
+            i = lineEnd < body.endIndex ? body.index(after: lineEnd) : body.endIndex
+        }
+        return first.map { !hasSecond && $0.count <= limit ? String($0) : String($0.prefix(limit)) + "…" } ?? body
+    }
+
+    /// An error, copyable (the whole text goes to the clipboard on Copy).
+    static func failure(_ error: any Error, in window: NSWindow?) {
+        show(CloudStrings.failedTitle, CloudStrings.errorText(error), copyable: true, failed: true, in: window)
     }
 
     /// The money confirmation of a machine create: only the person answers
     /// it (`DebugDialog.userOnly`), so automation can never approve a spend.
-    public static let createConfirmIdentifier = "cmux.dialog.cloud.createConfirm"
+    static let createConfirmIdentifier = "cmux.dialog.cloud.createConfirm"
     /// The confirmation of an environment build (a spend) or delete: only the person answers it.
-    public static let environmentConfirmIdentifier = "cmux.dialog.cloud.environmentConfirm"
+    static let environmentConfirmIdentifier = "cmux.dialog.cloud.environmentConfirm"
 
     /// Asks a yes/no question; `done(true)` only for a click on `button`.
-    public static func confirm(_ title: String, _ body: String, button: String, identifier: String = "cmux.dialog.cloud.confirm",
+    static func confirm(_ title: String, _ body: String, button: String, identifier: String = "cmux.dialog.cloud.confirm",
                         in window: NSWindow?, done: @escaping (Bool) -> Void) {
         present(confirmSpec(title, body, button: button, identifier: identifier), in: window) { answer in done(answer?.button == "confirm") }
     }
 
     /// The yes/no question ``confirm(_:_:button:identifier:in:done:)`` shows; its yes button's id is `confirm`.
-    public static func confirmSpec(_ title: String, _ body: String, button: String, identifier: String) -> CmuxDialogSpec {
+    static func confirmSpec(_ title: String, _ body: String, button: String, identifier: String) -> CmuxDialogSpec {
         CmuxDialogSpec(title: title, lines: [body], buttons: [.cancel(CloudStrings.cancel), CmuxDialogButton(id: "confirm", title: button, role: .default)],
                        identifier: identifier)
     }
 
-    public static func planOfferSpec(_ message: String?, plan: String) -> CmuxDialogSpec {
+    static func planOfferSpec(_ message: String?, plan: String) -> CmuxDialogSpec {
         let pro = plan == "pro"
         return confirmSpec(pro ? CloudStrings.proRequiredTitle : CloudStrings.upgradeTitle,
                            message ?? (pro ? CloudStrings.proRequiredBody : CloudStrings.upgradeRequired),
@@ -69,7 +82,7 @@ public struct CloudPresenter {
                            identifier: "cmux.dialog.cloud.proRequired")
     }
 
-    public static func copy(_ text: String) {
+    static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

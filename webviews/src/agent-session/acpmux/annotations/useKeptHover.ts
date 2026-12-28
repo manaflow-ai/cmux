@@ -43,7 +43,17 @@ export function useKeptHover(anchor: HTMLElement | null) {
     // Escape closes the list; it stops there only when the list was kept open, so over a hovered list
     // it still reaches the composer (stopping the agent).
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       if (kept.current) event.stopPropagation();
       close();
     };

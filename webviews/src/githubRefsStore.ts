@@ -12,6 +12,7 @@
 // - `resolveBare(chat, n)`: what this chat named `#n` with, else its folder's remote, else nothing:
 //   a number is never bound to a repository without evidence (Leo: "this was erroneously marked hq
 //   instead of infra"; "like this became cmux instead of cmuxterm-hq for some reason").
+import { utf8Decoder, utf8Encoder } from "./ui/utf8";
 import { GITHUB_REFS_WASM } from "./githubRefs.wasm";
 
 type Exports = {
@@ -56,8 +57,8 @@ export const MAX_SCANNED_ENTRY_CHARS = 65_536;
 export const MAX_CHATS = 64;
 
 let wasm: Exports | undefined;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const encoder = utf8Encoder;
+const decoder = utf8Decoder;
 /** Each tracked chat's WASM handle in LRU order (oldest first), capped at `MAX_CHATS`. */
 let chats = new Map<string, number>();
 /** Number of synthetic WASM chat slots allocated so far (never exceeds `MAX_CHATS`). */
@@ -164,7 +165,12 @@ function scheduleSave() {
   saveTimer = setTimeout(() => {
     saveTimer = undefined;
     const saved = answer(instance().gr_export());
-    if (saved) storage()?.setItem(SAVED, saved);
+    const store = storage();
+    if (saved && store) {
+      try {
+        if (store.getItem(SAVED) !== saved) store.setItem(SAVED, saved);
+      } catch {}
+    }
   }, SAVE_AFTER_MS);
 }
 

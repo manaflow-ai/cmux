@@ -38,6 +38,9 @@ SWIFT_COMMENT = re.compile(
 WEB_LOCALES = re.compile(r"export\s+const\s+locales\s*=\s*\[(?P<body>[\s\S]*?)\]\s*as\s+const")
 QUOTED = re.compile(r'"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'')
 INTEGER_FORMAT = re.compile(r"%(?:\d+\$)?(?:hh|ll|[hlLqjzt])?[diouxX]")
+_UNICODE_HEX_RE = re.compile(r"[0-9A-Fa-f]{1,8}")
+_SWIFT_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "0": "\0", "\n": ""}
+_SWIFT_SUFFIX_TOK_RE = re.compile(r'"""|"(?:\\.|[^"\\])*"|[()]')
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,55 @@ def base_text(root: Path, base: str, path: str) -> str:
     return result.stdout if result.returncode == 0 else ""
 
 
+_DEFAULT_BASE_TEXT = base_text
+
+
+def _batch_base_texts(root: Path, base: str, paths: Iterable[str]) -> dict[str, str]:
+    """Fetch multiple `{base}:{path}` blobs in a single `git cat-file --batch` call."""
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    if base_text is not _DEFAULT_BASE_TEXT or len(unique) == 1:
+        return {p: base_text(root, base, p) for p in unique}
+    payload = "".join(f"{base}:{p}\n" for p in unique).encode("utf-8")
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        input=payload,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return {p: base_text(root, base, p) for p in unique}
+    raw = proc.stdout
+    out: dict[str, str] = {}
+    pos = 0
+    raw_len = len(raw)
+    for p in unique:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            out[p] = ""
+            continue
+        header = raw[pos:nl]
+        pos = nl + 1
+        if header.endswith(b" missing"):
+            out[p] = ""
+            continue
+        parts = header.split()
+        if len(parts) < 3:
+            out[p] = ""
+            continue
+        size = int(parts[2])
+        blob = raw[pos : pos + size]
+        pos += size + 1  # trailing LF
+        if pos > raw_len + 1:
+            out[p] = ""
+            continue
+        out[p] = blob.decode("utf-8", errors="replace") if parts[1] == b"blob" else ""
+    return out
+
+
 def decode_swift_string(literal: str) -> str:
     if literal.startswith('"""') and literal.endswith('"""') and len(literal) >= 6:
         return decode_swift_multiline(literal)
@@ -144,27 +196,29 @@ def decode_swift_multiline(literal: str) -> str:
 
 
 def decode_swift_escapes(value: str) -> str:
+    if "\\" not in value:
+        return value
     if "\\(" in value:
         raise ValueError("interpolated defaultValue requires manual catalog review")
     result: list[str] = []
     index = 0
-    # A backslash before a newline is Swift's line continuation: prose wrapped
-    # to fit the source is one line in the binary, so it must be one line in the
-    # catalog too. Indentation is already stripped by the caller, which is the
-    # order the compiler uses. A single-line literal cannot reach this entry.
-    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "0": "\0", "\n": ""}
-    while index < len(value):
-        if value[index] != "\\":
-            result.append(value[index])
-            index += 1
-            continue
-        index += 1
-        if index < len(value) and value[index] == "u" and index + 1 < len(value) and value[index + 1] == "{":
+    length = len(value)
+    escapes = _SWIFT_ESCAPES
+    find_bs = value.find
+    while index < length:
+        bs = find_bs("\\", index)
+        if bs < 0:
+            result.append(value[index:])
+            break
+        if bs > index:
+            result.append(value[index:bs])
+        index = bs + 1
+        if index < length and value[index] == "u" and index + 1 < length and value[index + 1] == "{":
             end = value.find("}", index + 2)
             if end < 0:
                 raise ValueError("unsupported Swift Unicode escape in defaultValue")
             digits = value[index + 2:end]
-            if not re.fullmatch(r"[0-9A-Fa-f]{1,8}", digits):
+            if not _UNICODE_HEX_RE.fullmatch(digits):
                 raise ValueError("unsupported Swift Unicode escape in defaultValue")
             scalar = int(digits, 16)
             if scalar > 0x10FFFF or 0xD800 <= scalar <= 0xDFFF:
@@ -172,7 +226,7 @@ def decode_swift_escapes(value: str) -> str:
             result.append(chr(scalar))
             index = end + 1
             continue
-        if index >= len(value) or value[index] not in escapes:
+        if index >= length or value[index] not in escapes:
             raise ValueError("unsupported Swift escape in defaultValue")
         result.append(escapes[value[index]])
         index += 1
@@ -187,30 +241,28 @@ def swift_call_suffix(text: str, start: int) -> str:
     """
     depth = 1
     index = start
-    while index < len(text):
-        if text.startswith('"""', index):
-            closing = text.find('"""', index + 3)
-            index = len(text) if closing < 0 else closing + 3
-            continue
-        char = text[index]
-        if char == '"':
-            index += 1
-            while index < len(text):
-                if text[index] == "\\":
-                    index += 2
-                    continue
-                if text[index] == '"':
-                    index += 1
-                    break
-                index += 1
-            continue
-        if char == "(":
+    length = len(text)
+    search_tok = _SWIFT_SUFFIX_TOK_RE.search
+    while index < length:
+        m = search_tok(text, index)
+        if m is None:
+            return ""
+        tok = m.group(0)
+        if tok == "(":
             depth += 1
-        elif char == ")":
+            index = m.end()
+        elif tok == ")":
             depth -= 1
             if depth == 0:
-                return text[start:index]
-        index += 1
+                return text[start:m.start()]
+            index = m.end()
+        elif tok == '"""':
+            closing = text.find('"""', m.end())
+            if closing < 0:
+                return ""
+            index = closing + 3
+        else:
+            index = m.end()
     return ""
 
 
@@ -222,6 +274,8 @@ def parse_swift_messages(path: str, text: str, *,
     ``attention`` otherwise, and a caller merging several files must not let one
     file's single default stand in for another file's disagreement.
     """
+    if "localized:" not in text and "LocalizedStringResource" not in text:
+        return {}, []
     messages: dict[str, SwiftMessage] = {}
     attention: list[str] = []
     if conflicts is None:
@@ -272,14 +326,11 @@ def changed_swift_messages(root: Path, base: str, paths: Iterable[str]) -> tuple
     changed: list[SwiftMessage] = []
     attention: list[str] = []
     parsed: dict[str, dict[str, SwiftMessage]] = {}
-    for path in paths:
-        if not path.endswith(".swift"):
-            continue
-        current_path = root / path
-        if not current_path.is_file():
-            continue
-        current, current_attention = parse_swift_messages(path, current_path.read_text(encoding="utf-8"))
-        previous, _ = parse_swift_messages(path, base_text(root, base, path))
+    swift_paths = [p for p in paths if p.endswith(".swift") and (root / p).is_file()]
+    base_texts = _batch_base_texts(root, base, swift_paths)
+    for path in swift_paths:
+        current, current_attention = parse_swift_messages(path, (root / path).read_text(encoding="utf-8"))
+        previous, _ = parse_swift_messages(path, base_texts.get(path, ""))
         attention.extend(current_attention)
         parsed[path] = current
         for key, message in sorted(current.items()):
@@ -478,11 +529,18 @@ def prepare_macos(root: Path, messages: list[SwiftMessage], override: Path | Non
                 changes.setdefault(path, []).append(change)
             # Stale counts are reported by changed_catalog_keys after comparison to base.
         changed_keys.append(identity)
+    max_end_by_path: dict[Path, int] = {}
+    if additions:
+        for entries in index.values():
+            for entry_path, entry in entries:
+                if entry_path in additions:
+                    prev = max_end_by_path.get(entry_path)
+                    if prev is None or entry.end > prev:
+                        max_end_by_path[entry_path] = entry.end
     for path in sorted(changes.keys() | additions.keys()):
         edits = changes.get(path, [])
         if path in additions:
-            ends = [entry.end for entries in index.values() for entry_path, entry in entries if entry_path == path]
-            edits.append(insertion_change(texts[path], max(ends) if ends else None, additions[path]))
+            edits.append(insertion_change(texts[path], max_end_by_path.get(path), additions[path]))
         updated = CATALOG.apply_changes(texts[path], edits)
         CATALOG.catalog_entries(updated)
         CATALOG.atomic_write(path, updated)
@@ -506,14 +564,15 @@ def changed_catalog_keys(root: Path, base: str, paths: Iterable[str],
     changed_keys: list[tuple[Path, str]] = []
     attention: list[str] = []
     stale = 0
-    for relative in sorted(set(paths)):
-        if not relative.endswith(".xcstrings"):
-            continue
+    xcstrings_paths = [
+        relative for relative in sorted(set(paths))
+        if relative.endswith(".xcstrings") and (root / relative).is_file()
+    ]
+    base_texts = _batch_base_texts(root, base, xcstrings_paths)
+    for relative in xcstrings_paths:
         path = root / relative
-        if not path.is_file():
-            continue
         try:
-            previous_text = base_text(root, base, relative)
+            previous_text = base_texts.get(relative, "")
             previous_entries = CATALOG.catalog_entries(previous_text) if previous_text else []
             current_text = path.read_text(encoding="utf-8")
             current_entries = CATALOG.catalog_entries(current_text)
@@ -543,7 +602,8 @@ def changed_catalog_keys(root: Path, base: str, paths: Iterable[str],
             except ValueError as error:
                 attention.append(f"{relative}: key {key!r}: {error}")
                 continue
-            if old_source is not None and CATALOG.canonical_text(old_source) == CATALOG.canonical_text(current_source):
+            canonical_current = CATALOG.canonical_text(current_source)
+            if old_source is not None and CATALOG.canonical_text(old_source) == canonical_current:
                 continue
             changed_keys.append((path, key))
             if not old_matches:
@@ -557,7 +617,7 @@ def changed_catalog_keys(root: Path, base: str, paths: Iterable[str],
                     continue
                 # A translation completed through the packet for this English source was reviewed,
                 # even when it matches the base text; marking it again would never let the run finish.
-                if confirms(confirmed.get((relative, key, CATALOG.canonical_text(current_source), locale)), localization):
+                if confirms(confirmed.get((relative, key, canonical_current, locale)), localization):
                     continue
                 reviewed = mark_needs_review(localization)
                 if reviewed != localization:
@@ -616,6 +676,7 @@ def apply_completed(root: Path, work: dict, omissions: dict) -> int:
     catalog_locales: dict[str, tuple[str, ...]] = {}
     identities: set[tuple[str, str, str, str]] = set()
     catalog_rows: dict[str, set[tuple[str, str]]] = {}
+    orig_texts: dict[str, str] = {}
     for row in work.get("entries", []):
         if not isinstance(row, dict) or ("value" not in row and "localization" not in row):
             continue
@@ -626,18 +687,19 @@ def apply_completed(root: Path, work: dict, omissions: dict) -> int:
         if catalog_path not in allowed:
             raise ValueError(f"{catalog_path}: unknown catalog")
         if catalog_path not in catalog_locales:
-            catalog_locales[catalog_path] = CATALOG.catalog_locales(
-                CATALOG.catalog_entries((root / catalog_path).read_text(encoding="utf-8")))
+            raw_text = (root / catalog_path).read_text(encoding="utf-8")
+            orig_texts[catalog_path] = raw_text
+            entries = CATALOG.catalog_entries(raw_text)
+            catalog_locales[catalog_path] = CATALOG.catalog_locales(entries)
+            catalog_rows[catalog_path] = {
+                (entry.key, CATALOG.canonical_text(CATALOG.source(entry.value)))
+                for entry in entries
+            }
         if locale not in catalog_locales[catalog_path]:
             raise ValueError(f"{catalog_path}: unknown catalog or locale {locale!r}")
         if identity in identities:
             raise ValueError(f"{key}: duplicate packet identity")
         identities.add(identity)
-        if catalog_path not in catalog_rows:
-            catalog_rows[catalog_path] = {
-                (entry.key, CATALOG.canonical_text(CATALOG.source(entry.value)))
-                for entry in CATALOG.catalog_entries((root / catalog_path).read_text(encoding="utf-8"))
-            }
         if (key, CATALOG.canonical_text(source)) not in catalog_rows[catalog_path]:
             raise ValueError(f"{key}: unknown key or stale English source")
         if "value" in row and (not isinstance(row["value"], str) or not row["value"].strip()):
@@ -649,16 +711,18 @@ def apply_completed(root: Path, work: dict, omissions: dict) -> int:
         })
     updated = 0
     staged: dict[Path, str] = {}
+    orig_by_path: dict[Path, str] = {}
     # Validate and compose every locale before modifying any catalog on disk.
     for (catalog_path, locale), rows in sorted(grouped.items()):
         path = root / catalog_path
         text = staged.get(path)
         if text is None:
-            text = path.read_text(encoding="utf-8")
+            text = orig_texts[catalog_path]
+            orig_by_path[path] = text
         staged[path], changes = CATALOG.merge_text(text, locale, rows, omissions)
         updated += changes
     for path, text in staged.items():
-        if path.read_text(encoding="utf-8") != text:
+        if orig_by_path[path] != text:
             CATALOG.atomic_write(path, text)
     return updated
 
@@ -730,6 +794,9 @@ def base_json(root: Path, base: str, path: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+_DEFAULT_BASE_JSON = base_json
+
+
 def web_work(root: Path, base: str, paths: Iterable[str], locales: tuple[str, ...]) -> tuple[list[dict], list[str], int]:
     english_path = "web/messages/en.json"
     relevant = any(path == "web/i18n/routing.ts" or
@@ -737,8 +804,26 @@ def web_work(root: Path, base: str, paths: Iterable[str], locales: tuple[str, ..
     if not relevant:
         missing = [locale for locale in locales if not (root / f"web/messages/{locale}.json").is_file()]
         return [], [f"web/messages/{locale}.json: missing catalog declared by web/i18n/routing.ts" for locale in missing], 0
+    existing_locale_paths = [
+        f"web/messages/{locale}.json"
+        for locale in locales
+        if locale != "en" and (root / f"web/messages/{locale}.json").is_file()
+    ]
+    batched_base: dict[str, str] | None = None
+    if base_json is _DEFAULT_BASE_JSON and base_text is _DEFAULT_BASE_TEXT:
+        batched_base = _batch_base_texts(root, base, [english_path, *existing_locale_paths])
+
+    def _base_json_for(rel: str) -> dict:
+        if batched_base is not None:
+            txt = batched_base.get(rel, "")
+            if not txt:
+                return {}
+            val = json.loads(txt)
+            return val if isinstance(val, dict) else {}
+        return base_json(root, base, rel)
+
     current_en = flatten_messages(json_at(root, english_path))
-    previous_en = flatten_messages(base_json(root, base, english_path))
+    previous_en = flatten_messages(_base_json_for(english_path))
     changed = {key: value for key, value in current_en.items() if previous_en.get(key) != value}
     removed = previous_en.keys() - current_en.keys()
     rows: list[dict] = []
@@ -751,7 +836,7 @@ def web_work(root: Path, base: str, paths: Iterable[str], locales: tuple[str, ..
         if locale == "en":
             continue
         localized = flatten_messages(json.loads(message_path.read_text(encoding="utf-8")))
-        previous_localized = flatten_messages(base_json(root, base, f"web/messages/{locale}.json"))
+        previous_localized = flatten_messages(_base_json_for(f"web/messages/{locale}.json"))
         for key in sorted(localized.keys() - current_en.keys()):
             attention.append(f"web/messages/{locale}.json: extra message key {key!r}; remove it to match English")
         required = changed.keys() | (current_en.keys() - localized.keys())

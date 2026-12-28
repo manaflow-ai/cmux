@@ -23,7 +23,7 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
   useLayoutEffect(() => {
     let stop = () => {};
     let cancelled = false;
-    void import("./picker").then(({ installUiPointer }) => {
+    void loadUiPointer().then(({ installUiPointer }) => {
       if (cancelled) return;
       const doc = root.current?.ownerDocument ?? document;
       const picker = installUiPointer(doc, { post: () => {}, label: { density, placement } });
@@ -46,7 +46,7 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
       };
       drive();
       // A resized stage (the gallery's width switch) drives again, to the same state at the new size.
-      doc.defaultView?.addEventListener("resize", drive);
+      doc.defaultView?.addEventListener("resize", drive, { passive: true });
       stop = () => {
         doc.defaultView?.removeEventListener("resize", drive);
         picker.stop();
@@ -59,3 +59,5 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
   }, [step, density, placement]);
   return <div ref={root}>{children}</div>;
 }
+
+const loadUiPointer = () => import("./picker");

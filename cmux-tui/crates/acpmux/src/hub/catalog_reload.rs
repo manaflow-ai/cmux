@@ -288,6 +288,8 @@ impl Hub {
         self.events.changed(None);
         // A new `stalledTurnEndMs` moves the stalled turns' deadlines (`stalled_turn.rs`).
         self.idle_wake.notify_one();
+        // Cached read-only profile projections built under the old catalog are invalidated.
+        self.bump_read_profile_epoch();
         // Pooled sessions started under the old catalog are never served.
         self.drain_pool();
         // Nor do live agents keep running a profile's old launch: each restarts on the new

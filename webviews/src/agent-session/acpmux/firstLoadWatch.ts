@@ -12,6 +12,8 @@
 // first wheel, key or touch, and only while the page is shown; a page at rest wakes nothing for it (`watchFirstLoad`).
 // No chat text goes out: counts, times and short words.
 import { classifyFrames, type FrameRecord, type FrameRow } from "./firstLoadFrames";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 
 /// The performance mark App.tsx sets when it first tells the host the page shows the chat
@@ -120,12 +122,12 @@ export function readFrame(doc: Document, now: number): FrameRecord {
   };
 }
 
-const signature = (frame: FrameRecord) =>
-  JSON.stringify([
-    frame.copyShown,
-    frame.rows.map((row) => [row.id, Math.round(row.top), row.key]),
-    frame.composer && [Math.round(frame.composer.top), Math.round(frame.composer.height)],
-  ]);
+const signature = (frame: FrameRecord) => {
+  let out = `${frame.copyShown ? 1 : 0}|${frame.rows.length}`;
+  for (const row of frame.rows)
+    out += `|${row.id.length}:${row.id},${Math.round(row.top)},${row.key === undefined ? "-" : `${row.key.length}:${row.key}`}`;
+  return frame.composer ? `${out}|C${Math.round(frame.composer.top)},${Math.round(frame.composer.height)}` : `${out}|N`;
+};
 
 /// Watches this document's first load and records it once through `record`. A page loaded hidden (a chat
 /// prepared off screen) has no first frame to judge: it records nothing.
@@ -141,7 +143,7 @@ const signature = (frame: FrameRecord) =>
 /// (bench/chat-switch.bench.ts `idle_wakeups`, 4 to 5 without it). `frames` counts the frames read.
 export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) => void): void {
   const doc = win.document;
-  if (doc.visibilityState !== "visible") return;
+  if (isPageHidden(doc)) return;
   const frames: FrameRecord[] = [];
   let last = "";
   let changedAt = 0;
@@ -164,7 +166,7 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   const read = () => {
     pending = undefined;
     const now = win.performance.now();
-    if (doc.visibilityState !== "visible") return finish();
+    if (isPageHidden(doc)) return finish();
     const frame = readFrame(doc, now);
     const next = signature(frame);
     const changed = next !== last;
@@ -181,7 +183,7 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   };
   const wake = () => {
     if (done) return;
-    if (over(win.performance.now())) return finish();
+    if (isPageHidden(doc) || over(win.performance.now())) return finish();
     pending ??= win.requestAnimationFrame(read);
   };
   const listen = (
@@ -208,9 +210,11 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
     } catch {
       // The other triggers still read every change.
     }
-  listen(doc, "visibilitychange", () => {
-    if (doc.visibilityState !== "visible") finish();
-  });
+  stops.push(
+    subscribePageVisibilityWake(() => {
+      if (isPageHidden(doc)) finish();
+    }, doc),
+  );
   listen(win, "pagehide", finish);
   // The reader's own wheel, key or touch ends the load: what moves after is theirs, and each watched
   // frame reads every row's box (a fast scroll of a long chat spent 240 ms of long tasks here).
