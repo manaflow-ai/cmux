@@ -5,7 +5,9 @@
 //! writer and `DeterministicJSON` wrote; the tests compare it with the
 //! checked-in files.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use serde_json::{Map, Number, Value};
 
@@ -317,129 +319,148 @@ fn shortest(value: f64) -> String {
     format!("{mantissa}e{sign}{:02}", exponent.abs())
 }
 
-fn json_number(n: &Number) -> String {
+fn write_json_number(n: &Number, out: &mut String) {
     if let Some(i) = n.as_i64() {
-        return i.to_string();
+        let _ = write!(out, "{i}");
+        return;
     }
     let x = n.as_f64().unwrap_or_default();
     if x.round() == x && x.abs() < 1e15 {
-        return (x as i64).to_string();
+        let _ = write!(out, "{}", x as i64);
+        return;
     }
     let text = shortest(x);
     match text.split_once('e') {
         Some((mantissa, exponent)) => {
-            format!("{mantissa}e{}", exponent.parse::<i32>().unwrap_or_default())
+            let _ = write!(out, "{mantissa}e{}", exponent.parse::<i32>().unwrap_or_default());
         }
-        None => text,
+        None => out.push_str(&text),
     }
 }
 
-fn quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+fn push_spaces(out: &mut String, indent: usize) {
+    for _ in 0..indent {
+        out.push_str("  ");
     }
-    out.push('"');
-    out
 }
 
-fn container(open: char, close: char, items: Vec<String>, pretty: bool, indent: usize) -> String {
-    let mut out = String::from(open);
-    let inner = "  ".repeat(indent + 1);
-    let empty = items.is_empty();
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
-            out.push(',');
+fn key_order(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        let lower_cmp = a
+            .bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()));
+        if lower_cmp != Ordering::Equal {
+            return lower_cmp;
         }
-        if pretty {
-            out.push('\n');
-            out.push_str(&inner);
+        return a.cmp(b);
+    }
+    (a.to_lowercase(), a).cmp(&(b.to_lowercase(), b))
+}
+
+fn write_deterministic_json(value: &Value, pretty: bool, indent: usize, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => write_json_number(n, out),
+        Value::String(s) => crate::render::push_quoted(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                if pretty {
+                    out.push('\n');
+                    push_spaces(out, indent + 1);
+                }
+                write_deterministic_json(item, pretty, indent + 1, out);
+            }
+            if pretty {
+                out.push_str(if items.is_empty() { "\n\n" } else { "\n" });
+                push_spaces(out, indent);
+            }
+            out.push(']');
         }
-        out.push_str(&item);
+        Value::Object(members) => {
+            let mut entries: Vec<(&String, &Value)> = members.iter().collect();
+            entries.sort_by(|a, b| key_order(a.0, b.0));
+            let separator = if pretty { " : " } else { ":" };
+            out.push('{');
+            for (index, (k, v)) in entries.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                if pretty {
+                    out.push('\n');
+                    push_spaces(out, indent + 1);
+                }
+                crate::render::push_quoted(k, out);
+                out.push_str(separator);
+                write_deterministic_json(v, pretty, indent + 1, out);
+            }
+            if pretty {
+                out.push_str(if entries.is_empty() { "\n\n" } else { "\n" });
+                push_spaces(out, indent);
+            }
+            out.push('}');
+        }
     }
-    if pretty {
-        out.push_str(if empty { "\n\n" } else { "\n" });
-        out.push_str(&"  ".repeat(indent));
-    }
-    out.push(close);
-    out
 }
 
 /// `DeterministicJSON.string(_, pretty:)`: `"key" : value`, two-space indent,
 /// keys in case-insensitive order (ties by exact order).
 pub fn deterministic_json(value: &Value, pretty: bool, indent: usize) -> String {
+    let mut out = String::new();
+    write_deterministic_json(value, pretty, indent, &mut out);
+    out
+}
+
+fn write_compact_text(value: &Value, out: &mut String) {
     match value {
-        Value::Null => "null".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => json_number(n),
-        Value::String(s) => quote(s),
-        Value::Array(items) => container(
-            '[',
-            ']',
-            items.iter().map(|v| deterministic_json(v, pretty, indent + 1)).collect(),
-            pretty,
-            indent,
-        ),
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            let x = n.as_f64().unwrap_or_default();
+            if x.round() == x && x.abs() < 1e15 {
+                let _ = write!(out, "{}", x as i64);
+            } else {
+                out.push_str(&swift_double(x));
+            }
+        }
+        Value::String(s) => crate::render::push_quoted(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_compact_text(item, out);
+            }
+            out.push(']');
+        }
         Value::Object(members) => {
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort_by(|a, b| {
-                (a.to_lowercase(), a.as_str()).cmp(&(b.to_lowercase(), b.as_str()))
-            });
-            let separator = if pretty { " : " } else { ":" };
-            container(
-                '{',
-                '}',
-                keys.into_iter()
-                    .map(|k| {
-                        format!(
-                            "{}{separator}{}",
-                            quote(k),
-                            deterministic_json(&members[k], pretty, indent + 1)
-                        )
-                    })
-                    .collect(),
-                pretty,
-                indent,
-            )
+            let mut entries: Vec<(&String, &Value)> = members.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            out.push('{');
+            for (index, (k, v)) in entries.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                crate::render::push_quoted(k, out);
+                out.push(':');
+                write_compact_text(v, out);
+            }
+            out.push('}');
         }
     }
 }
 
 /// `JSONValue.compactText`: members in key order, no spaces.
 fn compact_text(value: &Value) -> String {
-    match value {
-        Value::Null => "null".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => {
-            let x = n.as_f64().unwrap_or_default();
-            if x.round() == x && x.abs() < 1e15 { (x as i64).to_string() } else { swift_double(x) }
-        }
-        Value::String(s) => quote(s),
-        Value::Array(items) => {
-            format!("[{}]", items.iter().map(compact_text).collect::<Vec<_>>().join(","))
-        }
-        Value::Object(members) => {
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort();
-            format!(
-                "{{{}}}",
-                keys.into_iter()
-                    .map(|k| format!("{}:{}", quote(k), compact_text(&members[k])))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        }
-    }
+    let mut out = String::new();
+    write_compact_text(value, &mut out);
+    out
 }
 
 /// Swift's `String(Double)`: the shortest round trip, `1e-05` style exponents.

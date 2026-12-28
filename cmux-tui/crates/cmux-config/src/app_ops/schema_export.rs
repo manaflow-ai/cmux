@@ -111,7 +111,7 @@ fn write(value: &Value, pretty: bool, indent: usize, out: &mut String) -> Result
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(number) => out.push_str(&number_text(number)?),
+        Value::Number(number) => write_number(number, out)?,
         Value::String(text) => quote(text, out),
         Value::Array(items) => {
             container(('[', ']'), items.iter(), pretty, indent, out, |item, out| {
@@ -119,16 +119,22 @@ fn write(value: &Value, pretty: bool, indent: usize, out: &mut String) -> Result
             })?;
         }
         Value::Object(members) => {
-            let mut keys: Vec<&String> = members.keys().collect();
-            keys.sort_by(|a, b| key_order(a, b));
-            container(('{', '}'), keys.into_iter(), pretty, indent, out, |key, out| {
+            let mut entries: Vec<(&String, &Value)> = members.iter().collect();
+            entries.sort_by(|a, b| key_order(a.0, b.0));
+            container(('{', '}'), entries.into_iter(), pretty, indent, out, |(key, val), out| {
                 quote(key, out);
                 out.push_str(if pretty { " : " } else { ":" });
-                write(&members[key], pretty, indent + 1, out)
+                write(val, pretty, indent + 1, out)
             })?;
         }
     }
     Ok(())
+}
+
+fn push_spaces(out: &mut String, indent: usize) {
+    for _ in 0..indent {
+        out.push_str("  ");
+    }
 }
 
 fn container<T>(
@@ -141,20 +147,19 @@ fn container<T>(
 ) -> Result<(), OpError> {
     let empty = items.len() == 0;
     out.push(open);
-    let inner = "  ".repeat(indent + 1);
     for (index, item) in items.enumerate() {
         if index > 0 {
             out.push(',');
         }
         if pretty {
             out.push('\n');
-            out.push_str(&inner);
+            push_spaces(out, indent + 1);
         }
         element(item, out)?;
     }
     if pretty {
         out.push_str(if empty { "\n\n" } else { "\n" });
-        out.push_str(&"  ".repeat(indent));
+        push_spaces(out, indent);
     }
     out.push(close);
     Ok(())
@@ -163,6 +168,16 @@ fn container<T>(
 /// Swift `DeterministicJSON.keyOrder`: case-insensitive, ties broken by exact scalar order (the
 /// order `JSONSerialization` `.sortedKeys` gave the checked-in files).
 pub fn key_order(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        let lower_cmp = a
+            .bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(b.bytes().map(|byte| byte.to_ascii_lowercase()));
+        if lower_cmp != Ordering::Equal {
+            return lower_cmp;
+        }
+        return a.cmp(b);
+    }
     let (lower_a, lower_b) = (a.to_lowercase(), b.to_lowercase());
     if lower_a != lower_b {
         return lower_a.cmp(&lower_b);
@@ -170,15 +185,46 @@ pub fn key_order(a: &str, b: &str) -> Ordering {
     a.cmp(b)
 }
 
-/// A JSON number's text: an integer as itself, a double by [`double_text`].
-pub fn number_text(number: &Number) -> Result<String, OpError> {
+fn write_number(number: &Number, out: &mut String) -> Result<(), OpError> {
     if let Some(integer) = number.as_i64() {
-        return Ok(integer.to_string());
+        let _ = write!(out, "{integer}");
+        return Ok(());
     }
     if let Some(integer) = number.as_u64() {
-        return Ok(integer.to_string());
+        let _ = write!(out, "{integer}");
+        return Ok(());
     }
-    double_text(number.as_f64().unwrap_or(f64::NAN))
+    write_double(number.as_f64().unwrap_or(f64::NAN), out)
+}
+
+fn write_double(value: f64, out: &mut String) -> Result<(), OpError> {
+    if !value.is_finite() {
+        return Err(OpError::Invalid("JSON has no form for NaN or infinity".to_owned()));
+    }
+    if value == value.round() && value.abs() < 1e15 {
+        let _ = write!(out, "{}", value as i64);
+        return Ok(());
+    }
+    let magnitude = value.abs();
+    if magnitude < 1e-4 || magnitude > 2f64.powi(54) {
+        let _ = write!(out, "{value:e}");
+        return Ok(());
+    }
+    let start = out.len();
+    let _ = write!(out, "{value}");
+    if let Some(written) = out.get(start..)
+        && !written.contains('.')
+    {
+        out.push_str(".0");
+    }
+    Ok(())
+}
+
+/// A JSON number's text: an integer as itself, a double by [`double_text`].
+pub fn number_text(number: &Number) -> Result<String, OpError> {
+    let mut out = String::new();
+    write_number(number, &mut out)?;
+    Ok(out)
 }
 
 /// Swift `DeterministicJSON.number`: the shortest decimal text that reads back to `value`. Whole
@@ -186,40 +232,15 @@ pub fn number_text(number: &Number) -> Result<String, OpError> {
 /// `description` does (`0.1`, `1e16` as `1e+16`, below 1e-4 or above 2^54 in exponent form),
 /// with the exponent's sign and padding dropped (`1e-7`, not `1e-07`).
 pub fn double_text(value: f64) -> Result<String, OpError> {
-    if !value.is_finite() {
-        return Err(OpError::Invalid("JSON has no form for NaN or infinity".to_owned()));
-    }
-    if value == value.round() && value.abs() < 1e15 {
-        return Ok((value as i64).to_string());
-    }
-    let magnitude = value.abs();
-    if magnitude < 1e-4 || magnitude > 2f64.powi(54) {
-        return Ok(format!("{value:e}"));
-    }
-    let text = value.to_string();
-    Ok(if text.contains('.') { text } else { text + ".0" })
+    let mut out = String::new();
+    write_double(value, &mut out)?;
+    Ok(out)
 }
 
 /// Swift `DeterministicJSON.quote`: `"`, `\`, and the control characters escaped; nothing else
 /// (no `\/`, no `\u` for non-ASCII).
 fn quote(text: &str, out: &mut String) {
-    out.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            control if (control as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", control as u32);
-            }
-            other => out.push(other),
-        }
-    }
-    out.push('"');
+    crate::render::push_quoted(text, out);
 }
 
 // MARK: - Surfaces
