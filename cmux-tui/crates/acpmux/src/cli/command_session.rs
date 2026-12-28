@@ -282,17 +282,7 @@ pub enum SessionCmd {
     /// (`hub/reply_slot.rs`). A reply ends at a tool call, a thought, a plan or a new prompt.
     LastMessage(LastMessageArgs),
     /// Print the last raw events as JSON lines; -f keeps following.
-    Tail {
-        session: String,
-        #[arg(long, short = 'n', visible_alias = "tail", default_value_t = 50)]
-        last: u64,
-        #[arg(long, short)]
-        follow: bool,
-        /// Start after a cursor (`<sessionId>:<seq>` or a seq), or use `seen` for the reader's cutover.
-        /// A chat the reader has never focused has no recap.
-        #[arg(long)]
-        since: Option<String>,
-    },
+    Tail(crate::cli::run::TailArgs),
     /// Settle a chat now: archived, off every list, on the Settled shelf (`hub/auto_settle.rs`).
     Settle { session: String },
     /// Bring a settled (or archived) chat back to the lists.

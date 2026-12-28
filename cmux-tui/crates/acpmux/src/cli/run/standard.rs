@@ -58,7 +58,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::ShareHost(..)
             | Command::Attach { .. }
             | Command::ResumeHere { .. }
-            | Command::Tail { .. }
+            | Command::Tail(..)
             | Command::Info(..)
     )
 }
@@ -113,6 +113,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             regex,
             notify,
         } => {
+            let sessions = super::batch_read::expand_session_targets(&sessions)?;
             let client = connect(true).await?;
             let matcher = match (match_text, regex) {
                 (Some(t), _) => Some(orchestrate::Matcher::Text(t)),
@@ -1450,16 +1451,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::ResumeHere { session, print, stop_background: bg } => {
             crate::cli::resume_here::run(connect(true).await?, &session, print, json_out, bg).await
         }
-        Command::Tail { session, last, follow, since } => {
-            crate::session_tail::tail(
-                connect(true).await?,
-                &session,
-                last,
-                since,
-                follow,
-                suppress_reads,
-            )
-            .await
+        Command::Tail(args) => {
+            super::batch_tail::run_tail(connect(true).await?, args, json_out, suppress_reads).await
         }
         Command::Info(crate::cli::run::InfoArgs { sessions, fields }) => {
             let sessions = super::batch_read::expand_session_targets(&sessions)?;
