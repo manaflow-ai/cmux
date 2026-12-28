@@ -53,9 +53,7 @@ extension AgentPeerGitRoute {
         switch resolve(hostKind: hostKind, peer: peer) {
         case .local: return listedIsLocal ? .local : .remote(listed)
         case .remoteTree:
-            if let daemon = agentDaemon() ?? peer.flatMap(peerDaemon) ?? (listedIsLocal ? nil : listed) {
-                return .remote(daemon)
-            }
+            if let daemon = agentDaemon() ?? peer.flatMap(peerDaemon) { return .remote(daemon) }
             return .unresolvedRemote
         case .peer(let name):
             guard let daemon = peerDaemon(name) else { return .unresolvedRemote }

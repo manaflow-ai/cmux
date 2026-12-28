@@ -366,6 +366,8 @@ type Props = NewTabScreenActions & {
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts, cmux#46019):
   /// the page starts there until a place is picked.
   startMachine?: string;
+  /// Matched folder for `startMachine` when selected from folder peer history.
+  startMachineFolder?: string;
   /// The chat a split left (Cmd+D, Cmd+Shift+D; newTabModel `startAs`, chatStartPick.ts): the page starts on its
   /// agent, model and place, as that chat did, instead of the last pick. Never remembered.
   startAs?: ChatStartPick;
@@ -574,14 +576,17 @@ export function NewTabScreen(props: Props) {
   const pickInitialPeerForCloud = useEffectEvent(pickPeerForCloud);
   // A split from a chat starts where that chat runs (`startAs`), not on the last pick's machine.
   const startsAsPlaced = props.startAs?.place !== undefined;
+  const appliedStartMachineFolder = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (placePicked.current || startsAsPlaced) return;
     const next = props.startMachine;
-    if (next === appliedStartMachine.current) return;
+    const nextFolder = next ? props.startMachineFolder : undefined;
+    if (next === appliedStartMachine.current && nextFolder === appliedStartMachineFolder.current) return;
     appliedStartMachine.current = next;
-    setMachine(next ? { peer: next } : undefined);
+    appliedStartMachineFolder.current = nextFolder;
+    setMachine(next ? (nextFolder ? { peer: next, folder: nextFolder } : { peer: next }) : undefined);
     pickInitialPeerForCloud(next);
-  }, [props.startMachine, startsAsPlaced]);
+  }, [props.startMachine, props.startMachineFolder, startsAsPlaced]);
   const folderless = !props.cwd || props.cwd === home || isAgentHome(props.cwd);
   // A temporary folder (tab beside a scratch chat or terminal in /tmp, also proposed as start folder)
   // yields to the last-used folder when known (cmux#49610). With none known it stays: a project can

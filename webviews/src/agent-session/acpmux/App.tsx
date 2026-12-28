@@ -9426,6 +9426,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         snapshot.peerConnected,
         snapshot.defaultMachine,
       );
+  const newTabStartMachineFolder =
+    !onOtherMachine && !lastPlace && newTabStartMachine && runLocationPeer(folderHistory) === newTabStartMachine
+      ? defaultFolderNow?.folder
+      : undefined;
   /// The chat the folder default last saw (its session, or the New Tab adoption).
   const defaultedChat = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -13411,6 +13415,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     importError,
     sandbox,
     newTabStartMachine,
+    newTabStartMachineFolder,
     leaveNewTabDraft,
     takeNewTabDraft,
     initialNewProject: emptyProjectPage !== undefined && emptyProjectPage === newTab,

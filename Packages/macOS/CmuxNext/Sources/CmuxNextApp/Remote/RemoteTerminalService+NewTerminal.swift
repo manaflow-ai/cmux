@@ -32,10 +32,10 @@ extension RemoteTerminalService {
         case .local: return false
         case .unresolvedRemote: services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true
         case .remote(let machine):
-            _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, focusing: .content) { target, placed in
-                if let failure = self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, placed: placed) { self.services.registry.refuse(failure: failure); return false }
-                return true
-            }
+            let run: (ActionWorkFailure?) -> Bool = { if let f = $0 { self.services.registry.refuse(failure: f); return false }; return true }
+            _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, focusing: .content, split: { target, dir, done in
+                run(self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, finished: { done($0) }))
+            }) { target, placed in run(self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, placed: placed)) }
             return true
         }
     }

@@ -114,6 +114,13 @@ struct PeerChatRemoteResolutionTests {
         if case .local = services.machines.toolMachine(for: localTab, listedOn: services.daemon, tabs: services.agentTabs) {} else {
             Issue.record("expected local machine for normal local chat")
         }
+        // Rejected remoteTree ownership (agentDaemon returns nil) must fail closed, never falling back to listed.
+        if case .unresolvedRemote = AgentPeerGitRoute.resolveMachine(
+            hostKind: .remote, peer: nil, listedIsLocal: false, listed: unique.daemon,
+            agentDaemon: { nil }, peerDaemon: { _ in nil }
+        ) {} else {
+            Issue.record("expected unresolvedRemote when remoteTree agentDaemon rejects listed daemon")
+        }
     }
 
     @Test(arguments: ["openMarkdownFile", "file.open"])
@@ -174,6 +181,16 @@ struct PeerChatRemoteResolutionTests {
             }
         }
         #expect(unknownRefusal == WorkspaceVerbStrings.machineNotConnected)
+
+        // Explicit `tab` argument (when another tab is selected) also routes via that tab's peerDaemon.
+        let argInvocation = ActionInvocation(arguments: ["tab": .string(unknownTab.id), "path": .string(path)], origin: .cli)
+        var argRefusal: String?
+        _ = services.registry.capturingWork {
+            argRefusal = services.registry.reportingRefusal {
+                _ = services.registry.perform(ActionID(rawValue: action), invocation: argInvocation)
+            }
+        }
+        #expect(argRefusal == WorkspaceVerbStrings.machineNotConnected)
     }
 
     @Test func peerChatOpenToolTerminalInLocalWorkspaceRoutesToPeerDaemonAndNeverFallsBackLocally() throws {

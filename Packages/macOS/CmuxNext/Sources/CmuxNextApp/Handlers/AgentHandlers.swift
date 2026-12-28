@@ -597,7 +597,7 @@ enum AgentHandlers {
         }
         let pane = paneless ? nil : context.paneController(invocation)
         guard paneless || pane != nil else { return }
-        if let pane, let remoteDaemon = try context.services.machines.remoteFileDaemon(for: ViewerHandlers.targetedTab(in: pane, invocation: invocation), listedOn: pane.daemon, tabs: context.services.agentTabs) {
+        if let pane, let remoteDaemon = try context.services.machines.remoteFileDaemon(for: ViewerHandlers.targetedTab(in: pane, invocation: invocation, context: context), listedOn: pane.daemon, tabs: context.services.agentTabs) {
             let url = URL(fileURLWithPath: path)
             switch rules.chatFileCheck(path: path, target: target.rawValue, remote: true) {
             case .some(nil): break

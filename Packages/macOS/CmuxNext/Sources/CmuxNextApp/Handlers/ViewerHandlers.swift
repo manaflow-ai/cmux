@@ -83,7 +83,7 @@ enum ViewerHandlers {
             do {
                 let rawPath = invocation["path"]?.stringValue
                 let remoteDaemon: DaemonService?
-                switch services.machines.toolMachine(for: targetedTab(in: pane, invocation: invocation), listedOn: pane.daemon, tabs: services.agentTabs) {
+                switch services.machines.toolMachine(for: targetedTab(in: pane, invocation: invocation, context: context), listedOn: pane.daemon, tabs: services.agentTabs) {
                 case .local: remoteDaemon = nil
                 case .remote(let daemon): remoteDaemon = daemon
                 case .unresolvedRemote:
@@ -127,10 +127,10 @@ enum ViewerHandlers {
         }
     }
 
-    /// The tab `invocation` names in `pane` when targeting a tab, else `pane`'s selected tab.
-    static func targetedTab(in pane: PaneController, invocation: ActionInvocation) -> TabModel? {
-        if invocation.target?.kind == .tab, let id = invocation.target?.id {
-            return pane.pane.tabs.first { $0.id == id || $0.resourceID?.rawValue == id }
+    /// The tab `invocation` names (target or `tab` argument), else `pane`'s selected tab.
+    static func targetedTab(in pane: PaneController, invocation: ActionInvocation, context: AppActionContext) -> TabModel? {
+        if let target = context.explicitTarget(invocation, kinds: [.tab]) {
+            return context.targetTab(target.id, invocation)?.0 ?? pane.pane.tabs.first { $0.id == target.id || $0.resourceID?.rawValue == target.id }
         }
         return pane.selectedTab
     }
