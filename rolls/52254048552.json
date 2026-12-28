@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52254048552",
+  "recorded_at": "2026-12-28T08:25:37Z",
+  "reason": "cmux-tui c00c5671b462 changes the image's cmux-tui (pinned 79b060d0d4a5)",
+  "dry_run": false,
+  "cmux_tui": "c00c5671b462244ee156d8f5263ab094d075c2ae",
+  "fixes": [
+    {
+      "sha": "c00c5671b462244ee156d8f5263ab094d075c2ae",
+      "mergedAt": "2026-12-27T23:50:22-08:00",
+      "subject": "perf(cmux-cloud-config): zero-alloc URL/cookie/redirect checks, streaming SHA-256 hex LUT, and direct JWT claim visitor (#90459)"
+    },
+    {
+      "sha": "179600569c43c72e4b773aee7d283108065f41a1",
+      "mergedAt": "2026-12-28T07:44:12Z",
+      "subject": "feat(acpmux): add targeted multi-session CLI search (--session) and script-friendly ls -q/--quiet (#90456)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T08:25:37Z",
+    "snapshot_id": "sh-a84e59f06ae34b1da04f40ce311f7230",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52254048552): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c0ed0a74cc04b2bf9fca6e14b12168608d4bce94",
+    "image": "cloud-native-auto-c00c5671-52254048552-1",
+    "revision": "ci-52254048552-1",
+    "at": "2026-12-28T08:25:37Z"
+  },
+  "rolled_back": false
+}
