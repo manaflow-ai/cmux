@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { AUTO_ENVIRONMENT, cloudStartEnvironment, type CloudEnvironmentPick } from "./cloudEnvironmentChoice";
+import { useSessionScopedState } from "./useSessionScopedState";
 
 /// The environment a new chat starts from: its own pick when it made one, else Auto.
 export function chatEnvironmentPick(own: string | undefined, settingDefault?: string): string {
@@ -26,23 +27,30 @@ export function useChatCloudEnvironment(chat: string): {
   pick: CloudEnvironmentPick;
   forSend(explicit: string | undefined, retry?: string): string | undefined;
 } {
-  // `own` is the chat's explicit pick; undefined defaults to Auto.
-  const [held, setHeld] = useState<{ chat: string; own: string | undefined }>({ chat, own: undefined });
-  // Another chat: back to Auto in this render, before anything reads the old chat's pick.
-  const own = held.chat === chat ? held.own : undefined;
-  if (held.chat !== chat) setHeld({ chat, own: undefined });
+  // `own` is the chat's explicit pick; undefined defaults to Auto. Scoped to `chat` so switching
+  // chats reads Auto on Pass 1 with zero render-phase setState retries.
+  const [own, setOwn] = useSessionScopedState<string | undefined>(chat, undefined);
   const current = chatEnvironmentPick(own);
+  const activeChatRef = useRef(chat);
+  useLayoutEffect(() => {
+    activeChatRef.current = chat;
+  }, [chat]);
   // The same pick object while the chat and its pick stay: the composer takes it in its run mode
   // rows, and a new object each render drew the composer again on every pane event.
   const pick = useMemo<CloudEnvironmentPick>(
-    () => ({ current, onPick: (id) => setHeld({ chat, own: id }) }),
-    [chat, current],
+    () => ({
+      current,
+      onPick: (id) => {
+        if (activeChatRef.current === chat) setOwn(id);
+      },
+    }),
+    [chat, current, setOwn],
   );
   return {
     pick,
     forSend: (explicit, retry) => {
       const environment = cloudStartEnvironment(retryEnvironmentFor(explicit, own, retry), current);
-      setHeld({ chat, own: undefined });
+      setOwn(undefined);
       return environment;
     },
   };
