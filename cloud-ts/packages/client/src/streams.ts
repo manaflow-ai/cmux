@@ -2,7 +2,7 @@
 // the web app, the tunnel CLI, tests and benches use the same code. It opens its own socket,
 // so a page's JSON-only live socket is left alone.
 
-import { Typing, TYPING_NOTES, stillTyped, type Early } from "./typing.ts";
+import { KEPT_MAX, Typing, TYPING_NOTES, stillTyped, type Early } from "./typing.ts";
 import type { Ext } from "@cloud-ts/protocol";
 import {
   ACK,
@@ -222,12 +222,27 @@ export class TermSession {
   private numbered = false;
   private legacyOffset = 0;
   private retry: ReturnType<typeof setInterval> | undefined;
+  // An expired input stream does not end the output viewer. The next deliberate key attaches
+  // under the fresh writer name before sending any bytes, without waking for the expiry itself.
+  private lostInput = false;
   private readonly typing = new Typing({
     send: (bytes, { at }) => !this.ended && !this.attaching && this.client.sendBin(TERM_NS, streamFrame(DATA, this.chan, at, bytes)),
-    reopen: () => this.attach(),
-    note: (detail) => this.fail(detail),
+    reopen: () => {
+      if (!this.lostInput) this.attach();
+    },
+    note: (detail) => {
+      if (this.ended) return;
+      if (detail !== TYPING_NOTES.lost) return this.fail(detail);
+      this.lostInput = true;
+      this.early = [];
+      this.earlyBytes = 0;
+      this.checkInput();
+      this.h.state?.("error", detail);
+    },
   });
   private early: Early[] = [];
+  private earlyBytes = 0;
+  private wakeOnInput = false;
   private epoch = 0; // bumps on every (re)attach; render callbacks from an older one are ignored
   private offOpen: () => void;
 
@@ -281,15 +296,15 @@ export class TermSession {
       if (r.reset) this.h.reset?.();
       this.epoch++;
       this.next = this.rendered = this.ackSent = r.start;
+      this.wakeOnInput = r.wakeOnInput === true;
       this.numbered = !!r.typed;
       if (r.typed) {
         this.typing.opened(r.typed.at);
         if (this.ended || this.attaching) return;
         this.checkInput();
       }
-      if (this.early.length && !stillTyped(this.early).length) return this.fail(TYPING_NOTES.late);
-      for (const { data, typed } of this.early.splice(0)) this.input(data, typed);
-      if (!this.ended) this.h.state?.("attached");
+      this.typeAhead();
+      if (!this.ended && !this.lostInput) this.h.state?.("attached");
     });
   }
 
@@ -339,9 +354,29 @@ export class TermSession {
   /** Do not replay anything on older machines that cannot confirm how far they typed. */
   write(data: string | Uint8Array) {
     if (this.ended || !data.length) return;
+    if (this.lostInput) {
+      this.lostInput = false;
+      if (this.client.connected) this.attach();
+    }
     const bytes = typeof data === "string" ? enc.encode(data) : data;
-    if (this.next < 0) return void this.early.push({ data: new Uint8Array(bytes), typed: Date.now() });
-    this.input(bytes, Date.now());
+    if (this.wakeOnInput) return this.input(bytes, Date.now());
+    if ((this.earlyBytes += bytes.length) > KEPT_MAX) return this.fail(TYPING_NOTES.full);
+    this.early.push({ data: new Uint8Array(bytes), typed: Date.now() });
+    if (this.next < 0 || this.attaching || !this.client.connected || this.early.length > 1) return;
+    // Older Control forwards bytes even to a frozen socket. Ask for a usable link first,
+    // sharing the request with subsequent writes until the reply. An attach also wakes.
+    const epoch = this.epoch;
+    this.client.request(TERM_NS, "wake", { machineId: this.o.machineId }, (_, err) => {
+      if (this.ended || epoch !== this.epoch) return;
+      if (err) return this.fail(err.message);
+      if (!this.attaching) this.typeAhead();
+    });
+  }
+
+  private typeAhead() {
+    if (this.early.length && !stillTyped(this.early).length) return this.fail(TYPING_NOTES.late);
+    this.earlyBytes = 0;
+    for (const { data, typed } of this.early.splice(0)) this.input(data, typed);
   }
 
   private input(bytes: Uint8Array, typed: number) {

@@ -710,8 +710,16 @@ export class Control {
   async pauseMachine(id: string) {
     const m = this.machines.get(id);
     if (!m || m.state === "paused") return;
+    const under = this.pausing.get(id);
+    if (under) return under;
+    const pending = this.pause(m).finally(() => this.pausing.delete(id));
+    this.pausing.set(id, pending);
+    return pending;
+  }
+
+  private async pause(m: Machine) {
+    const id = m.id;
     this.setMachine(m, { state: "pausing" });
-    this.pausing.add(id);
     try {
       await this.o.driver.pause(m.providerId, this.ownerOf(m));
     } catch (e) {
@@ -720,8 +728,6 @@ export class Control {
       const link = this.links.get(id);
       if (link) this.termsAwake(id, link);
       throw e;
-    } finally {
-      this.pausing.delete(id);
     }
     this.setMachine(m, { state: "paused" });
   }
@@ -801,7 +807,7 @@ export class Control {
   }
 
   /** The pauses and the wakes this life of the plane has under way. */
-  private pausing = new Set<string>();
+  private pausing = new Map<string, Promise<void>>();
   private resumes = new Map<string, Promise<void>>();
 
   /** `work` as the machine's wake under way: whoever asks for the machine meanwhile waits for it (`resumeMachine`). */
@@ -2823,9 +2829,12 @@ export class Control {
     else this.whenLinked.delete(machineId);
   }
   /** Somebody types into a stream terminal and the machine has not confirmed it: one asleep, or with no link, wakes. */
-  wakeForTyping(machineId: string): Promise<unknown> {
+  wakeForTyping(machineId: string, wanted = () => true): Promise<unknown> {
     this.termTouch(machineId);
-    const woken = this.termLink(machineId);
+    // A retained socket is still visible while pause is in flight. Wait for the actual state
+    // before deciding to use that link or resume. A failed pause leaves the machine running.
+    const pause = this.pausing.get(machineId);
+    const woken = pause ? pause.catch(() => {}).then(() => wanted() ? this.termLink(machineId) : undefined) : this.termLink(machineId);
     this.rt.waitUntil(woken.catch(() => {}));
     return woken;
   }

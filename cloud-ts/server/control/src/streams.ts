@@ -8,7 +8,7 @@ import { ACK, DATA, STREAM_WINDOW, TERM_NS, type TermAttached, StreamEnd, getCha
 import { visibleTo } from "./control.ts";
 import type { FeatureCtx, LiveClient } from "./features/types.ts";
 
-type WaitingKeys = { since: number; frames: Uint8Array[]; bytes: number };
+type WaitingKeys = { since: number; frames: Uint8Array[]; bytes: number; expiry?: ReturnType<typeof setTimeout> };
 type ClientPeer = { keys?: WaitingKeys; nextInput?: number; kind: "client"; machineId: string; mchan: number; client: LiveClient; cchan: number };
 type LocalPeer = { kind: "local"; machineId: string; mchan: number; end: StreamEnd; done: (body: Record<string, unknown>) => void };
 type Peer = ClientPeer | LocalPeer;
@@ -39,11 +39,11 @@ export function touch(ctx: FeatureCtx, machineId: string) {
 /**
  * A client's channel is kept in memory, and also in SQL when its socket has a name (`LiveClient.id`): on a
  * runtime that drops memory while sockets stay connected (edge), a terminal left quiet for a while is found
- * again by the first frame on either side. The row holds only the two channel numbers; flow control lives
- * in the two ends. A channel that ends in the control plane (`openLocal`) is never stored: the request that
- * reads or writes it keeps the control plane in memory for as long as it lasts.
+ * again by the first frame on either side. A numbered terminal also keeps its input offset here so a retry
+ * after a memory drop is still passive. Input bytes are never stored in SQL. A local channel is not
+ * stored either: its request keeps the control plane in memory for as long as it lasts.
  */
-type StoredPeer = { machine_id: string; mchan: number; client_id: string; cchan: number };
+type StoredPeer = { next_input: number | null; machine_id: string; mchan: number; client_id: string; cchan: number };
 
 export class StreamHub {
   private byMachine = new Map<string, Map<number, Peer>>();
@@ -60,8 +60,14 @@ export class StreamHub {
     if (this.stored) return;
     this.stored = true;
     this.ctx.sql.exec(
-      "CREATE TABLE IF NOT EXISTS stream_peers (ns TEXT NOT NULL, machine_id TEXT NOT NULL, mchan INTEGER NOT NULL, client_id TEXT NOT NULL, cchan INTEGER NOT NULL, PRIMARY KEY (ns, machine_id, mchan)) WITHOUT ROWID",
+      "CREATE TABLE IF NOT EXISTS stream_peers (ns TEXT NOT NULL, machine_id TEXT NOT NULL, mchan INTEGER NOT NULL, client_id TEXT NOT NULL, cchan INTEGER NOT NULL, next_input INTEGER, PRIMARY KEY (ns, machine_id, mchan)) WITHOUT ROWID",
     );
+    // Existing named channels predate numbered input. Their offset stays null until a numbered attach.
+    try {
+      this.ctx.sql.get("SELECT next_input FROM stream_peers LIMIT 0");
+    } catch {
+      this.ctx.sql.exec("ALTER TABLE stream_peers ADD COLUMN next_input INTEGER");
+    }
     this.ctx.sql.exec("CREATE INDEX IF NOT EXISTS stream_peers_client ON stream_peers (ns, client_id)");
   }
 
@@ -80,7 +86,7 @@ export class StreamHub {
     }
     const known = this.byClient.get(client)?.get(r.cchan);
     if (known) return known;
-    const peer: ClientPeer = { kind: "client", machineId: r.machine_id, mchan: r.mchan, client, cchan: r.cchan };
+    const peer: ClientPeer = { kind: "client", machineId: r.machine_id, mchan: r.mchan, client, cchan: r.cchan, nextInput: r.next_input ?? undefined };
     this.add(peer, false);
     return peer;
   }
@@ -89,14 +95,14 @@ export class StreamHub {
     const p = this.byMachine.get(machineId)?.get(mchan);
     if (p || !this.durable) return p;
     this.table();
-    return this.revive(this.ctx.sql.get<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, machineId, mchan));
+    return this.revive(this.ctx.sql.get<StoredPeer>("SELECT machine_id, mchan, client_id, cchan, next_input FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, machineId, mchan));
   }
 
   private clientPeer(client: LiveClient, cchan: number): ClientPeer | undefined {
     const p = this.byClient.get(client)?.get(cchan);
     if (p || !client.id) return p;
     this.table();
-    return this.revive(this.ctx.sql.get<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND client_id = ? AND cchan = ?", this.ns, client.id, cchan));
+    return this.revive(this.ctx.sql.get<StoredPeer>("SELECT machine_id, mchan, client_id, cchan, next_input FROM stream_peers WHERE ns = ? AND client_id = ? AND cchan = ?", this.ns, client.id, cchan));
   }
 
   private add(p: Peer, store = true) {
@@ -114,8 +120,17 @@ export class StreamHub {
     }
   }
 
+  private inputOffset(peer: ClientPeer, next: number | undefined) {
+    if (next === peer.nextInput) return;
+    if (peer.client.id) {
+      this.ctx.sql.run("UPDATE stream_peers SET next_input = ? WHERE ns = ? AND machine_id = ? AND mchan = ?", next ?? null, this.ns, peer.machineId, peer.mchan);
+    }
+    peer.nextInput = next;
+  }
+
   private drop(p: Peer) {
     if (p.kind === "client" && p.keys) {
+      clearTimeout(p.keys.expiry);
       p.keys.frames.length = 0;
       p.keys = undefined;
     }
@@ -159,7 +174,7 @@ export class StreamHub {
     }
     try {
       const result = await this.ctx.requestMachine<T>(machineId, this.ns, type, { ...body, chan: peer.mchan });
-      if (this.ns === TERM_NS) peer.nextInput = (result as TermAttached).typed?.at ?? undefined;
+      if (this.ns === TERM_NS) this.inputOffset(peer, (result as TermAttached).typed?.at ?? undefined);
       return result;
     } catch (e) {
       if (fresh) this.drop(peer);
@@ -220,7 +235,7 @@ export class StreamHub {
           if (!peer.keys) this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
           return;
         }
-        peer.nextInput = end;
+        this.inputOffset(peer, end);
       }
       if (peer.keys) return this.waitForTyping(peer, payload);
     }
@@ -234,7 +249,7 @@ export class StreamHub {
   private waitForTyping(peer: ClientPeer, payload: Uint8Array) {
     const { machineId, client, cchan } = peer;
     const waiting = !!peer.keys;
-    const keys = (peer.keys ??= { since: Date.now(), frames: [], bytes: 0 });
+    const keys: WaitingKeys = (peer.keys ??= { since: Date.now(), frames: [], bytes: 0 });
     const fail = (error: string) => {
       if (peer.keys !== keys) return;
       this.closeClient(client, cchan);
@@ -246,9 +261,12 @@ export class StreamHub {
     if (waiting) return;
     const machine = this.ctx.control.getMachine(machineId);
     if (!machine || machine.state === "deleted" || !visibleTo(client.principal, machine.teamId)) return fail("no such machine");
-    void this.ctx.control.wakeForTyping(machineId).then(() => {
-      if (peer.keys !== keys) return;
-      if (Date.now() - keys.since > TYPED_MS) return fail("Terminal input expired while waking.");
+    const expired = () => fail("Terminal input expired while waking.");
+    const wanted = () => peer.keys === keys && Date.now() - keys.since <= TYPED_MS;
+    keys.expiry = setTimeout(expired, TYPED_MS);
+    void this.ctx.control.wakeForTyping(machineId, wanted).then(() => {
+      clearTimeout(keys.expiry);
+      if (!wanted()) return expired();
       for (const frame of keys.frames) {
         if (!this.ctx.sendBinToMachine(machineId, this.ns, frame)) return fail("The terminal disconnected while waking.");
       }
@@ -283,7 +301,7 @@ export class StreamHub {
     // Channels this socket opened before a memory drop are closed with it too.
     if (client.id && this.durable) {
       this.table();
-      for (const r of this.ctx.sql.all<StoredPeer>("SELECT machine_id, mchan, client_id, cchan FROM stream_peers WHERE ns = ? AND client_id = ?", this.ns, client.id)) this.revive(r);
+      for (const r of this.ctx.sql.all<StoredPeer>("SELECT machine_id, mchan, client_id, cchan, next_input FROM stream_peers WHERE ns = ? AND client_id = ?", this.ns, client.id)) this.revive(r);
     }
     for (const cchan of [...(this.byClient.get(client)?.keys() ?? [])]) this.closeClient(client, cchan);
   }

@@ -34,7 +34,8 @@ export type TermOpen = { termId?: string; cols?: number; rows?: number; cwd?: st
  * of the answer is where it is. A machine that does not know this answers without it.
  */
 export type TermAttach = { termId: string; chan: number; since?: number; cols?: number; rows?: number; create?: TermOpen | boolean; typed?: TypedFrom };
-export type TermAttached = { info: TermInfo; start: number; reset: boolean; typed?: { at: number | null } };
+/** Control adds wakeOnInput when the relay waits for sleeping machines before forwarding keys. */
+export type TermAttached = { info: TermInfo; start: number; reset: boolean; typed?: { at: number | null }; wakeOnInput?: true };
 
 /** From a client `wake: false`: a machine asleep is not woken for it, and has it when it links next. */
 export type TermResize = { termId: string; cols: number; rows: number; wake?: false };
