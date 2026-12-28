@@ -162,11 +162,12 @@ cmux-pool-pod:live_host
 cmux-process:windows_tree
 cmux-projection:overlay_stress
 cmux-remote:direct_wss_e2e
-cmux-remote:it_e2e
 cmux-remote:it
+cmux-remote:it_e2e
 cmux-remote:lane_setup_latency
 cmux-remote:no_dead_view_mux_e2e
 cmux-remote:relay_wss_diagnostic
+cmux-remote:switch_duplicate_e2e
 cmux-sdk:local_socket_windows  # Windows only; its automatic step runs on Linux
 cmux-server:cli
 cmux-server:it

@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! Duplicate send during a switch (RFD 0164 A5), on a paused clock with the real
 //! `RemoteDaemon` and `ClientConnection` over in-memory links.
 //!
@@ -10,7 +11,7 @@
 //!
 //! The flag is process wide, so this file is one test that measures off, then on.
 //!
-//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test it_e2e switch_duplicate_e2e:: -- --nocapture`.
+//! Run (from `cmux-tui/`): `cargo test -p cmux-remote --test switch_duplicate_e2e -- --nocapture`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

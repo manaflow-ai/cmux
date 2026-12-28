@@ -149,6 +149,11 @@ path = "tests/no_dead_view_mux_e2e.rs"
 name = "relay_wss_diagnostic"
 path = "tests/relay_wss_diagnostic.rs"
 
+# mutates process-wide switch_duplicate::WINDOW_OVERRIDE_MS
+[[test]]
+name = "switch_duplicate_e2e"
+path = "tests/switch_duplicate_e2e.rs"
+
 # Consolidated end-to-end integration test harness (unrun by default CI steps).
 [[test]]
 name = "it_e2e"

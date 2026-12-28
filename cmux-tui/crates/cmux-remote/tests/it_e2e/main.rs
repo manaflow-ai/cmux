@@ -20,6 +20,3 @@ mod relay_do_batch_e2e;
 mod relay_mint_down_e2e;
 #[path = "../relay_registration_renewal_e2e.rs"]
 mod relay_registration_renewal_e2e;
-#[cfg(unix)]
-#[path = "../switch_duplicate_e2e.rs"]
-mod switch_duplicate_e2e;
