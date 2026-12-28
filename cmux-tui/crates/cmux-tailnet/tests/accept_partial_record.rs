@@ -10,8 +10,6 @@
 //!
 //! Linux only: it finds libtailscale's end of the socketpair in `/proc/self/fd`.
 
-#![cfg(target_os = "linux")]
-
 #[path = "../../cmux-unix-socket/src/one_test.rs"]
 mod one_test;
 

@@ -29,145 +29,25 @@ path = "src/main.rs"
 name = "it"
 path = "tests/it/main.rs"
 
-# mutates process env/cwd
+# Consolidated env-mutating integration test harness (serialized via tests/it_env/env_guard.rs).
 [[test]]
-name = "acpmux_ended"
-path = "tests/acpmux_ended.rs"
+name = "it_env"
+path = "tests/it_env/main.rs"
+
+# chief-evals.yml / evals/run.sh deterministic eval suite (all 10 eval_*.rs modules).
+[[test]]
+name = "eval_suite"
+path = "tests/eval_suite/main.rs"
 
 # calls raw libc::fork() without exec; keep standalone so child cannot inherit sibling test FDs
 [[test]]
 name = "acpmux_leftover_handoff"
 path = "tests/acpmux_leftover_handoff.rs"
 
-# crate-level inner attribute
-[[test]]
-name = "acpmux_peer_moved"
-path = "tests/acpmux_peer_moved.rs"
-
-# crate-level inner attribute
+# Linux-only raw libc::fork() PR_SET_DUMPABLE test; keep standalone
 [[test]]
 name = "acpmux_peer_not_dumpable"
 path = "tests/acpmux_peer_not_dumpable.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "backup_gitleaks"
-path = "tests/backup_gitleaks.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "brain_daemon"
-path = "tests/brain_daemon.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "brain_gateway"
-path = "tests/brain_gateway.rs"
-
-# referenced by --test in CI/scripts; mutates process env/cwd
-[[test]]
-name = "compactor_setup_acpmux"
-path = "tests/compactor_setup_acpmux.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "crash"
-path = "tests/crash.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "default_chief_keeps_existing"
-path = "tests/default_chief_keeps_existing.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "dm_daemon"
-path = "tests/dm_daemon.rs"
-
-# owns submodule(s): change_harness
-[[test]]
-name = "engine_offer"
-path = "tests/engine_offer.rs"
-
-# chief-evals.yml / evals/run.sh deterministic eval suite (8 consolidated eval_*.rs modules)
-[[test]]
-name = "eval_suite"
-path = "tests/eval_suite/main.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
-[[test]]
-name = "eval_assistant_remember_e2e"
-path = "tests/eval_assistant_remember_e2e.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute; owns submodule(s): citations
-[[test]]
-name = "eval_memory_files"
-path = "tests/eval_memory_files.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "fresh_chief_first_run"
-path = "tests/fresh_chief_first_run.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "fresh_chief_placement"
-path = "tests/fresh_chief_placement.rs"
-
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "home_view_daemon"
-path = "tests/home_view_daemon.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "mcp_hub"
-path = "tests/mcp_hub.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "memory_files_cli"
-path = "tests/memory_files_cli.rs"
-
-# referenced by --test in CI/scripts; mutates process env/cwd
-[[test]]
-name = "replay_live"
-path = "tests/replay_live.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "slash_skills"
-path = "tests/slash_skills.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "spawn_auto_pick"
-path = "tests/spawn_auto_pick.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "spawn_harness_route"
-path = "tests/spawn_harness_route.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "spawn_route_fixforward"
-path = "tests/spawn_route_fixforward.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "spawn_route_settings"
-path = "tests/spawn_route_settings.rs"
-
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "turn_caller_updated_host"
-path = "tests/turn_caller_updated_host.rs"
-
-# mutates process env/cwd
-[[test]]
-name = "turn_hooks_skills"
-path = "tests/turn_hooks_skills.rs"
 
 [dependencies]
 optchat-core = { path = "../optchat-core" }

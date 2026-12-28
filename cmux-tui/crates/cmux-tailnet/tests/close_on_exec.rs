@@ -4,8 +4,6 @@
 //!
 //! Linux only: it reads socket identities from `/proc/<pid>/fd`.
 
-#![cfg(target_os = "linux")]
-
 #[path = "../../cmux-unix-socket/src/one_test.rs"]
 mod one_test;
 

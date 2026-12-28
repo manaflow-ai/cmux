@@ -6,7 +6,7 @@
 //! the shared Chief skills by default. The brain test sets the process env
 //! (`CLAUDE_CONFIG_DIR`), so it is the only test here that reads it.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 
@@ -28,6 +28,7 @@ fn skill(dir: &Path, folder: &str, name: &str, description: &str) {
 
 #[test]
 fn slash_skills_a_person_command_makes_the_turn_read_the_skill() {
+    let mut _env = crate::env_guard::lock();
     let claude = tempfile::tempdir().unwrap();
     skill(
         &claude.path().join("skills"),
@@ -35,8 +36,7 @@ fn slash_skills_a_person_command_makes_the_turn_read_the_skill() {
         "emil-prototype",
         "Explore several versions behind a live picker.",
     );
-    // SAFETY: the only test of this binary that reads the env.
-    unsafe { std::env::set_var("CLAUDE_CONFIG_DIR", claude.path()) };
+    _env.set("CLAUDE_CONFIG_DIR", claude.path());
 
     let mut h = Harness::new(default_script());
     h.connect();
@@ -72,6 +72,7 @@ fn slash_skills_a_person_command_makes_the_turn_read_the_skill() {
 
 #[test]
 fn slash_skills_catalog_lists_chief_then_claude_then_plugin_skills_once() {
+    let _env = crate::env_guard::lock();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("chief").join("default");
     let claude = dir.path().join("claude");
@@ -142,6 +143,7 @@ fn slash_skills_catalog_lists_chief_then_claude_then_plugin_skills_once() {
 
 #[test]
 fn slash_skills_command_is_a_name_at_the_start() {
+    let _env = crate::env_guard::lock();
     assert_eq!(invoked("/emil-prototype"), Some(("emil-prototype", "")));
     assert_eq!(
         invoked("  /emil-prototype  the sheet \n now"),
@@ -157,6 +159,7 @@ fn slash_skills_command_is_a_name_at_the_start() {
 
 #[test]
 fn slash_skills_every_emil_skill_joins_the_shared_chief_skills_by_default() {
+    let _env = crate::env_guard::lock();
     let dir = tempfile::tempdir().unwrap();
     let claude = dir.path().join("claude");
     let shared = dir.path().join("chief/skills");
