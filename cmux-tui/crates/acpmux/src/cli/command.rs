@@ -467,11 +467,7 @@ pub enum Command {
     /// went to getting the prompt to the agent (START), to the agent holding it behind its own
     /// work or a compaction (QUEUED, `b` busy or `c` compacting), and to the model's first
     /// output (MODEL).
-    History {
-        session: String,
-        #[arg(long, short = 'n', default_value_t = 20)]
-        limit: usize,
-    },
+    History(crate::cli::history_read::HistoryArgs),
     /// Search prompts and replies in every session here and on this machine's peers.
     #[command(aliases = aliases::SEARCH)]
     Search {
@@ -1743,7 +1739,7 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Rules { session, rules, clear } => {
                 Command::RulesCmd { session, rules, clear }
             }
-            SessionCmd::History { session, limit } => Command::History { session, limit },
+            SessionCmd::History(args) => Command::History(args),
             SessionCmd::Search(args) => Command::SessionSearch(args),
             SessionCmd::Queue(q) => Command::QueueCmd(q),
         },

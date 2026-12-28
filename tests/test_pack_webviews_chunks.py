@@ -6,6 +6,7 @@ saves disk blocks, and an incremental build's second run packs the fresh raw cop
 from __future__ import annotations
 
 import importlib.util
+import lzma
 import tempfile
 import unittest
 import zlib
@@ -425,6 +426,83 @@ class PackWebviewsChunksTests(unittest.TestCase):
         blob_before = (wv_chunks / self.pack.ARCHIVE_NAME).read_bytes()
         self.assertIsNone(self.pack.pack_deflate_archive(wv_chunks, include_raw_extensions=self.pack.PACKED_EXTENSIONS))
         self.assertEqual((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes(), blob_before)
+
+
+    def test_pack_app_resources_uses_xz_for_macos_viewers_and_pages_shared(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-xz"
+        ap_root = res / "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane"
+        ap_chunks = ap_root / "chunks"
+        wv_chunks = res / "markdown-viewer/webviews-app/chunks"
+        shared = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
+        for d in (ap_chunks, wv_chunks, shared):
+            d.mkdir(parents=True)
+
+        # Realistic semi-structured CSS/JS (> 64 KiB) where LZMA2 beats raw-DEFLATE by multiple 4 KiB blocks.
+        pane_css = b"".join(
+            f".cmux-token-{i:04d} {{ color: rgb({i % 255}, {(i * 7) % 255}, {(i * 13) % 255}); grid-column: {(i % 12) + 1}; }}\n".encode()
+            for i in range(1800)
+        )
+        pane_js = b"".join(
+            f"export function boot_{i:04d}(x) {{ return x + {(i * 31) % 997}; }}\n".encode()
+            for i in range(1800)
+        )
+        big_chunk = b"".join(
+            f"export const symbol_{i:04d} = {{ id: {i}, name: 'lang_{i % 64}', hash: '{i * 2654435761:08x}' }};\n".encode()
+            for i in range(1800)
+        )
+        (ap_root / "pane.css").write_bytes(pane_css)
+        (ap_root / "pane.js").write_bytes(pane_js)
+        (ap_chunks / "shiki-big.js").write_bytes(big_chunk)
+        (ap_chunks / "tiny.js").write_bytes(b"export const t = 1;\n")
+        (wv_chunks / "view.mjs").write_bytes(big_chunk)
+        (wv_chunks / "tiny.mjs").write_bytes(b"export const m = 1;\n")
+        # pages/__shared must stay raw-DEFLATE for Linux cmux-tui-core compatibility.
+        (shared / "page-big.js.deflate").write_bytes(self.pack.deflate_raw(big_chunk))
+        (shared / "page-small.js.deflate").write_bytes(self.pack.deflate_raw(b"export const s = 1;\n"))
+
+        cache = Path(self.tmp.name) / "xz-cache"
+        rc = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc, 0)
+
+        # agent-pane/pane.css -> pane.css.xz, while pane.js stays pane.js.deflate.
+        self.assertTrue((ap_root / "pane.css.xz").is_file())
+        self.assertFalse((ap_root / "pane.css").exists())
+        self.assertFalse((ap_root / "pane.css.deflate").exists())
+        self.assertEqual(lzma.decompress((ap_root / "pane.css.xz").read_bytes()), pane_css)
+        self.assertTrue((ap_root / "pane.js.deflate").is_file())
+        self.assertFalse((ap_root / "pane.js.xz").exists())
+
+        # macOS-only chunks.pack archives store big entries as `<name>.xz` and tiny ones as `<name>`.
+        for d, big_name, tiny_name in [
+            (ap_chunks, b"shiki-big.js", b"tiny.js"),
+            (wv_chunks, b"view.mjs", b"tiny.mjs"),
+        ]:
+            parsed = self.pack._parse_deflate_archive((d / self.pack.ARCHIVE_NAME).read_bytes())
+            assert parsed is not None
+            self.assertIn(big_name + b".xz", parsed)
+            self.assertNotIn(big_name, parsed)
+            self.assertEqual(lzma.decompress(parsed[big_name + b".xz"]), big_chunk)
+            self.assertIn(tiny_name, parsed)
+            self.assertNotIn(tiny_name + b".xz", parsed)
+
+        # pages/__shared upgrades large entries to <name>.xz and keeps small entries raw-DEFLATE.
+        shared_parsed = self.pack._parse_deflate_archive((shared / self.pack.ARCHIVE_NAME).read_bytes())
+        assert shared_parsed is not None
+        self.assertIn(b"page-big.js.xz", shared_parsed)
+        self.assertNotIn(b"page-big.js", shared_parsed)
+        self.assertEqual(lzma.decompress(shared_parsed[b"page-big.js.xz"]), big_chunk)
+        self.assertIn(b"page-small.js", shared_parsed)
+        self.assertNotIn(b"page-small.js.xz", shared_parsed)
+        self.assertEqual(zlib.decompress(shared_parsed[b"page-small.js"], -15), b"export const s = 1;\n")
+
+        # Incremental rebuild where a previously XZ chunk shrinks to tiny removes the stale .xz key.
+        (ap_chunks / "shiki-big.js").write_bytes(b"export const shrunk = 1;\n")
+        rc2 = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc2, 0)
+        ap_parsed2 = self.pack._parse_deflate_archive((ap_chunks / self.pack.ARCHIVE_NAME).read_bytes())
+        assert ap_parsed2 is not None
+        self.assertNotIn(b"shiki-big.js.xz", ap_parsed2)
+        self.assertEqual(zlib.decompress(ap_parsed2[b"shiki-big.js"], -15), b"export const shrunk = 1;\n")
 
 
 if __name__ == "__main__":

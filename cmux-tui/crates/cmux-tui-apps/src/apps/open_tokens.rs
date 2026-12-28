@@ -51,7 +51,7 @@ pub(super) fn mint_open_token(
     }
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the OS random source");
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token = super::hex_lower(&bytes);
     inner.open_tokens.insert(
         token.clone(),
         OpenToken {

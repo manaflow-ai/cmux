@@ -389,16 +389,22 @@ pub fn repo_path(url: &str) -> Option<String> {
 /// names escaped too.
 #[must_use]
 pub fn branch_segment(branch: &str) -> String {
-    let mut out = String::new();
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let allow_dot = branch.bytes().any(|b| b != b'.');
+    let mut out = String::with_capacity(branch.len());
     for byte in branch.bytes() {
         if byte.is_ascii_alphanumeric()
-            || (byte == b'.' && branch.bytes().any(|b| b != b'.'))
+            || (byte == b'.' && allow_dot)
             || byte == b'-'
             || byte == b'_'
         {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("~{byte:02X}"));
+            let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            out.push('~');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
         }
     }
     out
@@ -469,7 +475,7 @@ impl<R: Read> Read for HashingReader<R> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hex_lower(bytes)
 }
 
 fn sha256_file(path: &Path) -> anyhow::Result<(u64, String)> {

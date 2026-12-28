@@ -183,7 +183,7 @@ pub fn shared_request(request: FetchRequest) -> Result<FetchRequest, EgressError
 fn kept_headers(headers: Vec<(String, String)>) -> Vec<(String, String)> {
     headers
         .into_iter()
-        .filter(|(k, _)| KEPT_HEADERS.contains(&k.to_ascii_lowercase().as_str()))
+        .filter(|(k, _)| KEPT_HEADERS.iter().any(|kept| k.eq_ignore_ascii_case(kept)))
         .collect()
 }
 
@@ -196,13 +196,24 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
 pub fn freshness(headers: &[(String, String)]) -> Duration {
     let mut max_age = None;
     let mut s_maxage = None;
+    let seconds = |v: &str| v.trim_matches('"').parse::<u64>().ok();
     for directive in header(headers, "cache-control").unwrap_or("").split(',') {
+        let trimmed = directive.trim();
+        if !trimmed.chars().any(char::is_whitespace) {
+            if let Some((key, val)) = trimmed.split_once('=') {
+                if key.eq_ignore_ascii_case("s-maxage") {
+                    s_maxage = seconds(val);
+                } else if key.eq_ignore_ascii_case("max-age") {
+                    max_age = seconds(val);
+                }
+            }
+            continue;
+        }
         let directive: String = directive
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect::<String>()
             .to_ascii_lowercase();
-        let seconds = |v: &str| v.trim_matches('"').parse::<u64>().ok();
         if let Some(v) = directive.strip_prefix("s-maxage=") {
             s_maxage = seconds(v);
         } else if let Some(v) = directive.strip_prefix("max-age=") {

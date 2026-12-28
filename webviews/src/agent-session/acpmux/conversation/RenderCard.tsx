@@ -37,7 +37,20 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const [running, setRunning] = useState(() => ranRenders.has(runKey));
   const [left, setLeft] = useState(false);
   const loads = useRef(0);
+  const mountedRef = useRef(true);
+  const openingRef = useRef(false);
+  const openSeqRef = useRef(0);
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      openSeqRef.current += 1;
+      openingRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    openSeqRef.current += 1;
+    openingRef.current = false;
     setRunning(ranRenders.has(runKey));
     setLoadedHtml(call.html ? call.html : undefined);
     setLeft(false);
@@ -46,9 +59,12 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   useEffect(() => {
     if (!endpoint || !running || effectiveHtml || !call.path) return;
     let cancelled = false;
-    void readRenderPage(call.path).then((html) => {
-      if (!cancelled && html) setLoadedHtml(html);
-    });
+    void readRenderPage(call.path).then(
+      (html) => {
+        if (!cancelled && html) setLoadedHtml(html);
+      },
+      () => {},
+    );
     return () => {
       cancelled = true;
     };
@@ -59,12 +75,21 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
       open({ kind: "html", lang: "html", code: effectiveHtml, ...(card && { render: card }) });
       return;
     }
-    if (!endpoint || !call.path) return;
-    void readRenderPage(call.path).then((html) => {
-      if (!html) return;
-      setLoadedHtml(html);
-      open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
-    });
+    if (!endpoint || !call.path || openingRef.current) return;
+    openingRef.current = true;
+    const seq = ++openSeqRef.current;
+    void readRenderPage(call.path)
+      .then(
+        (html) => {
+          if (!mountedRef.current || openSeqRef.current !== seq || !html) return;
+          setLoadedHtml(html);
+          open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
+        },
+        () => {},
+      )
+      .finally(() => {
+        if (openSeqRef.current === seq) openingRef.current = false;
+      });
   };
   const run = () => {
     if (!endpoint) return;

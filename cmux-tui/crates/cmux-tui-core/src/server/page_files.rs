@@ -151,7 +151,10 @@ fn page_policy(host: Option<&str>) -> String {
 /// app size): webviews/scripts/pages/pack-pages.mjs replaces a `__shared`
 /// script no first-window page imports statically by `<name>.js.deflate`.
 const PACKED_SUFFIX: &str = ".deflate";
-/// Consolidated raw-DEFLATE archive storing sibling packed chunks in app builds
+/// Suffix of a page file compressed with XZ/LZMA2 in macOS app builds
+/// (`scripts/cmux-next/pack-webviews-chunks.py`).
+const PACKED_XZ_SUFFIX: &str = ".xz";
+/// Consolidated raw-DEFLATE/XZ archive storing sibling packed chunks in app builds
 /// (`scripts/cmux-next/pack-webviews-chunks.py`).
 const PACKED_ARCHIVE: &str = "chunks.pack";
 const PACKED_ARCHIVE_MAGIC: &[u8; 8] = b"CMUXPK01";
@@ -165,6 +168,7 @@ const PACKED_ARCHIVE_MAX_NAME_BYTES: u64 = 1024;
 fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     let path = target.split(['?', '#']).next()?;
     if path.ends_with(PACKED_SUFFIX)
+        || path.ends_with(PACKED_XZ_SUFFIX)
         || path.rsplit('/').next().is_some_and(|name| name == PACKED_ARCHIVE)
     {
         return None;
@@ -178,6 +182,13 @@ fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     if let Some(packed) = resolve(root, &format!("{path}{PACKED_SUFFIX}")) {
         let body = inflate(&read_file(&packed).ok()?)?;
         let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
+        return Some((packed.with_file_name(name), body));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(packed) = resolve(root, &format!("{path}{PACKED_XZ_SUFFIX}")) {
+        let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+        let body = decompress_xz(&read_file(&packed).ok()?, max_bytes)?;
+        let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_XZ_SUFFIX)?.to_owned();
         return Some((packed.with_file_name(name), body));
     }
     read_packed_archive_entry(root, path)
@@ -194,9 +205,20 @@ fn read_packed_archive_entry(root: &Path, path: &str) -> Option<(PathBuf, Vec<u8
     let (&entry_name, parent_segments) = segments.split_last()?;
     let archive_target = format!("/pages/{}/{PACKED_ARCHIVE}", parent_segments.join("/"));
     let archive_path = resolve(root, &archive_target)?;
-    let compressed = lookup_archive_file(&archive_path, entry_name.as_bytes())?;
-    let body = inflate(&compressed)?;
-    Some((archive_path.with_file_name(entry_name), body))
+    if let Some(compressed) = lookup_archive_file(&archive_path, entry_name.as_bytes()) {
+        let body = inflate(&compressed)?;
+        return Some((archive_path.with_file_name(entry_name), body));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let xz_name = format!("{entry_name}{PACKED_XZ_SUFFIX}");
+        if let Some(compressed) = lookup_archive_file(&archive_path, xz_name.as_bytes()) {
+            let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+            let body = decompress_xz(&compressed, max_bytes)?;
+            return Some((archive_path.with_file_name(entry_name), body));
+        }
+    }
+    None
 }
 
 fn lookup_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
@@ -275,6 +297,120 @@ fn inflate(stored: &[u8]) -> Option<Vec<u8>> {
         .read_to_end(&mut body)
         .ok()?;
     (body.len() as u64 <= PAGE_FILE_MAX_BYTES).then_some(body)
+}
+
+#[cfg(target_os = "macos")]
+fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    const COMPRESSION_STREAM_DECODE: i32 = 1;
+    const COMPRESSION_LZMA: i32 = 0x306;
+    const COMPRESSION_STREAM_FINALIZE: i32 = 1;
+    const COMPRESSION_STATUS_OK: i32 = 0;
+    const COMPRESSION_STATUS_END: i32 = 1;
+
+    #[repr(C)]
+    struct CompressionStream {
+        dst_ptr: *mut u8,
+        dst_size: usize,
+        src_ptr: *const u8,
+        src_size: usize,
+        state: *mut c_void,
+    }
+
+    type InitFn = unsafe extern "C" fn(*mut CompressionStream, i32, i32) -> i32;
+    type ProcessFn = unsafe extern "C" fn(*mut CompressionStream, i32) -> i32;
+    type DestroyFn = unsafe extern "C" fn(*mut CompressionStream) -> i32;
+
+    #[derive(Clone, Copy)]
+    struct LibCompression {
+        init: InitFn,
+        process: ProcessFn,
+        destroy: DestroyFn,
+    }
+
+    struct StreamGuard {
+        stream: CompressionStream,
+        destroy: DestroyFn,
+    }
+
+    impl Drop for StreamGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.stream` was initialized by `compression_stream_init` and is destroyed once here.
+            unsafe {
+                (self.destroy)(&mut self.stream);
+            }
+        }
+    }
+
+    static LIB: OnceLock<Option<LibCompression>> = OnceLock::new();
+    let lib = (*LIB.get_or_init(|| {
+        // Loaded dynamically via dlopen so macOS cross-builds need no extra link stub;
+        // /usr/lib/libcompression.dylib has shipped in macOS since OS X 10.11.
+        // SAFETY: passing a NUL-terminated static path to dlopen.
+        let handle =
+            unsafe { libc::dlopen(c"/usr/lib/libcompression.dylib".as_ptr(), libc::RTLD_LAZY) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: `handle` is valid; symbols are NUL-terminated static names matching compression.h.
+        let init = unsafe { libc::dlsym(handle, c"compression_stream_init".as_ptr()) };
+        let process = unsafe { libc::dlsym(handle, c"compression_stream_process".as_ptr()) };
+        let destroy = unsafe { libc::dlsym(handle, c"compression_stream_destroy".as_ptr()) };
+        if init.is_null() || process.is_null() || destroy.is_null() {
+            // SAFETY: `handle` was returned by dlopen above and is not retained on error.
+            unsafe { libc::dlclose(handle) };
+            return None;
+        }
+        // SAFETY: symbols match Apple's <compression.h> C ABI signatures.
+        Some(LibCompression {
+            init: unsafe { std::mem::transmute::<*mut c_void, InitFn>(init) },
+            process: unsafe { std::mem::transmute::<*mut c_void, ProcessFn>(process) },
+            destroy: unsafe { std::mem::transmute::<*mut c_void, DestroyFn>(destroy) },
+        })
+    }))?;
+
+    let mut stream = CompressionStream {
+        dst_ptr: std::ptr::null_mut(),
+        dst_size: 0,
+        src_ptr: std::ptr::null(),
+        src_size: 0,
+        state: std::ptr::null_mut(),
+    };
+    // SAFETY: `stream` is valid for initialization; `lib.destroy` outlives `StreamGuard`.
+    let rc = unsafe { (lib.init)(&mut stream, COMPRESSION_STREAM_DECODE, COMPRESSION_LZMA) };
+    if rc != COMPRESSION_STATUS_OK {
+        return None;
+    }
+    let mut guard = StreamGuard { stream, destroy: lib.destroy };
+    guard.stream.src_ptr = payload.as_ptr();
+    guard.stream.src_size = payload.len();
+
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        guard.stream.dst_ptr = chunk.as_mut_ptr();
+        guard.stream.dst_size = chunk.len();
+        let src_before = guard.stream.src_size;
+        // SAFETY: `guard.stream` is initialized, `src_ptr`/`src_size` stay within `payload`,
+        // and `dst_ptr`/`dst_size` point to `chunk`.
+        let status = unsafe { (lib.process)(&mut guard.stream, COMPRESSION_STREAM_FINALIZE) };
+        let written = chunk.len().checked_sub(guard.stream.dst_size)?;
+        if out.len().checked_add(written)? > max_bytes {
+            return None;
+        }
+        out.extend_from_slice(&chunk[..written]);
+        match status {
+            COMPRESSION_STATUS_END => return (guard.stream.src_size == 0).then_some(out),
+            COMPRESSION_STATUS_OK => {
+                if written == 0 && guard.stream.src_size == src_before {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// The bundle file for `target` (`/pages/<page>/[<file>...]`), or None.
