@@ -47,8 +47,6 @@ public final class SettingsHarnesses {
     var usagePending: Set<String> = []
     /// Accounts whose usage read is running: a refresh meanwhile starts no second Codex for one.
     @ObservationIgnored var usageReading: Set<String> = []
-    /// When each account's usage was last read fresh, to avoid redundant keychain/RPC work on tab re-visits.
-    @ObservationIgnored var usageReadAt: [String: ContinuousClock.Instant] = [:]
     /// When Claude plans were last read and for which `(id, home)` logins, to skip repeat CLI spawns.
     @ObservationIgnored var claudePlansReadAt: ContinuousClock.Instant?
     @ObservationIgnored var claudePlanLogins: [String] = []

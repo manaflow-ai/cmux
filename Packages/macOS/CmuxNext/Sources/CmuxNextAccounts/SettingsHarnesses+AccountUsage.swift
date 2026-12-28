@@ -8,13 +8,10 @@ import Foundation
 /// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
 /// at rest"). Reads every signed-in Codex, Claude, and Antigravity account via `_acpmux/account/usage`
 /// in one independent per-account pipeline (`keptOnly` -> live read), streaming each account's kept
-/// snapshot and live refresh immediately as it lands without waiting on slow siblings, skipping
-/// redundant live/Keychain reads within the 60s fresh window, and tracking `usagePending` for
-/// unshown accounts so rows paint at final geometry.
+/// snapshot and live refresh immediately as it lands without waiting on slow siblings, letting the
+/// daemon's authoritative `fresh` flag skip redundant live/Keychain reads, and tracking
+/// `usagePending` for unshown accounts so rows paint at final geometry.
 enum SettingsAccountUsage {
-    /// How long a usage reading stays fresh before a non-recheck refresh asks the daemon again.
-    nonisolated static let freshWindow: Duration = .seconds(60)
-
     /// Native login ids for older daemons that omit them from `_acpmux/accounts`.
     nonisolated static let nativeUsageIds = ["antigravity-login"]
 
@@ -36,17 +33,16 @@ enum SettingsAccountUsage {
         return text.isEmpty ? nil : text
     }
 
-    /// Parses an `_acpmux/account/usage` reply into its `usageLimits` (`.null` when none was read),
-    /// whether the daemon reports a non-stale snapshot still within its fresh window (`fresh`), and
-    /// whether the reply is a `stale` fallback after a failed live read.
-    nonisolated static func usageReply(_ data: Data) -> (limits: JSONValue, fresh: Bool, stale: Bool) {
+    /// Parses an `_acpmux/account/usage` reply into its `usageLimits` (`.null` when none was read)
+    /// and whether the daemon reports a non-stale snapshot still within its fresh window (`fresh`).
+    nonisolated static func usageReply(_ data: Data) -> (limits: JSONValue, fresh: Bool) {
         guard let parsed = try? JSONValue.parse(data),
               let limits = parsed["usageLimits"],
               limits["windows"]?.arrayValue != nil else {
-            return (.null, false, false)
+            return (.null, false)
         }
         let stale = parsed["stale"]?.boolValue == true
-        return (limits, !stale && parsed["fresh"]?.boolValue == true, stale)
+        return (limits, !stale && parsed["fresh"]?.boolValue == true)
     }
 
     /// The `usageLimits` of an `_acpmux/account/usage` reply; null when it read none.
@@ -55,8 +51,7 @@ enum SettingsAccountUsage {
     }
 
     /// Publishes an account's kept snapshot immediately; returns true when the daemon reports it is
-    /// still within its fresh window so this refresh skips the live read without starting a new
-    /// client-side freshness window.
+    /// still within its fresh window so this refresh skips the Keychain and live read.
     @MainActor
     private static func applyKept(
         for harnesses: SettingsHarnesses,
@@ -67,7 +62,9 @@ enum SettingsAccountUsage {
         listed: Set<String>
     ) -> Bool {
         guard limits != .null, listed.contains(id) else { return false }
-        if harnesses.accountUsage[id] == nil || (isFresh && harnesses.accountUsage[id] != limits) { harnesses.accountUsage[id] = limits }
+        if harnesses.accountUsage[id] == nil || (isFresh && harnesses.accountUsage[id] != limits) {
+            harnesses.accountUsage[id] = limits
+        }
         if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
         if isFresh && !recheck {
             harnesses.usageReading.remove(id)
@@ -77,18 +74,15 @@ enum SettingsAccountUsage {
     }
 
     /// Publishes an account's live usage reading immediately, skipping no-op writes when unchanged.
-    /// Only non-stale live replies stamp `usageReadAt` so stale fallbacks always revalidate next time.
     @MainActor
     private static func applyLive(
         for harnesses: SettingsHarnesses,
         id: String,
         limits: JSONValue?,
-        stale: Bool,
         listed: Set<String>
     ) {
         harnesses.usageReading.remove(id)
         if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
-        if let limits, limits != .null, !stale { harnesses.usageReadAt[id] = .now }
         if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
             harnesses.accountUsage[id] = limits
         }
@@ -104,16 +98,7 @@ enum SettingsAccountUsage {
         let rows = harnesses.accounts ?? []
         let ids = usageAccounts(rows) + nativeUsageIds.filter { id in !rows.contains { $0.id == id } }
         let listed = Set(ids)
-        let now = ContinuousClock.now
-        let start = ids.filter { id in
-            guard !harnesses.usageReading.contains(id) else { return false }
-            if !recheck, harnesses.accountUsage[id] != nil,
-               let readAt = harnesses.usageReadAt[id],
-               readAt.duration(to: now) < freshWindow {
-                return false
-            }
-            return true
-        }
+        let start = ids.filter { !harnesses.usageReading.contains($0) }
         harnesses.usageReading.formUnion(start)
         let services = Dictionary((harnesses.accounts ?? []).compactMap { a in a.keychainService.map { (a.id, $0) } },
                                   uniquingKeysWith: { first, _ in first })
@@ -123,7 +108,8 @@ enum SettingsAccountUsage {
             if nextPending != harnesses.usagePending { harnesses.usagePending = nextPending }
         }
         // One independent task per account: keptOnly -> live runs end-to-end without waiting on
-        // any slower sibling's keptOnly or live read.
+        // any slower sibling's keptOnly or live read. The daemon's `fresh` flag is the single
+        // source of truth for freshness, so Swift never extends or invents a second TTL window.
         await withTaskGroup(of: Void.self) { group in
             for id in start {
                 let service = services[id]
@@ -141,8 +127,7 @@ enum SettingsAccountUsage {
                         params["claudeCredentials"] = text
                     }
                     let data = try? await harnesses.callAccounts(environment, .accountUsage, params)
-                    let live = data.map(usageReply)
-                    await applyLive(for: harnesses, id: id, limits: live?.limits, stale: live?.stale ?? false, listed: listed)
+                    await applyLive(for: harnesses, id: id, limits: data.map(usageLimits), listed: listed)
                 }
             }
         }
@@ -151,7 +136,6 @@ enum SettingsAccountUsage {
         if mine == harnesses.generation {
             let pruned = harnesses.accountUsage.filter { listed.contains($0.key) }
             if pruned != harnesses.accountUsage { harnesses.accountUsage = pruned }
-            harnesses.usageReadAt = harnesses.usageReadAt.filter { listed.contains($0.key) }
             let prunedPending = harnesses.usagePending.filter { listed.contains($0) }
             if prunedPending != harnesses.usagePending { harnesses.usagePending = prunedPending }
         }
@@ -159,7 +143,6 @@ enum SettingsAccountUsage {
 }
 
 extension SettingsHarnesses {
-    nonisolated static var usageFreshWindow: Duration { SettingsAccountUsage.freshWindow }
     nonisolated static var nativeUsageIds: [String] { SettingsAccountUsage.nativeUsageIds }
     nonisolated static func usageAccounts(_ accounts: [SettingsProviderAccount]) -> [String] {
         SettingsAccountUsage.usageAccounts(accounts)

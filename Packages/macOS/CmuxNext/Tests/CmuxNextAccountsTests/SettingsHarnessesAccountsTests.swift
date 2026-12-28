@@ -234,10 +234,10 @@ import Testing
         #expect(h.calls.withLock { $0 }.allSatisfy { ["_acpmux/accounts", "_acpmux/account/usage"].contains($0.method) })
     }
 
-    /// When `keptOnly` reports a fresh cached snapshot (`fresh: true`), Settings skips the live
-    /// `_acpmux/account/usage` read (and Keychain lookup) both on first open and on revisit while
-    /// still within the daemon's TTL, without minting a new client freshness window; once the
-    /// daemon reports `fresh: false`, the next refresh runs the live read and stamps `usageReadAt`.
+    /// Daemon-authoritative freshness: while `keptOnly` reports `fresh: true`, both the first open
+    /// and subsequent revisits skip live/Keychain reads; once the daemon reports `fresh: false`,
+    /// revisit proceeds to the live read; explicit `recheck: true` always bypasses `keptOnly`
+    /// without starting a client-side freshness window.
     @Test func freshKeptUsageSkipsRedundantLiveRead() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-fresh-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
@@ -277,35 +277,39 @@ import Testing
         #expect(harnesses.state["usagePending"] == .array([]))
         let accounts = try #require(harnesses.state["accounts"]?.arrayValue)
         #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
-        // Must not start a new 60s client freshness window from a persisted snapshot.
-        #expect(harnesses.usageReadAt["codex-login"] == nil)
 
-        // Revisit while daemon's original TTL is still fresh: checks keptOnly, skips live/Keychain.
+        // Revisit while daemon's TTL is still fresh: checks keptOnly, skips live/Keychain.
         calls.withLock { $0.removeAll() }
         await harnesses.refresh(recheck: false)
         #expect(Self.usageAsks(calls) == [
             ["id": "antigravity-login", "keptOnly": "true"],
             ["id": "codex-login", "keptOnly": "true"],
         ])
-        #expect(harnesses.usageReadAt["codex-login"] == nil)
 
-        // Once daemon's original TTL expires (`fresh: false`), revisit proceeds to live read.
+        // Explicit recheck bypasses keptOnly and runs live reads, without creating a client TTL.
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: true)
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login"],
+            ["id": "codex-login"],
+        ])
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(25))
+
+        // Once daemon's TTL expires (`fresh: false`), revisit proceeds to live read even right after recheck.
         daemonFresh.withLock { $0 = false }
         calls.withLock { $0.removeAll() }
         await harnesses.refresh(recheck: false)
         #expect(Self.usageAsks(calls) == Self.keptThenFresh)
-        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(25))
-        #expect(harnesses.usageReadAt["codex-login"] != nil)
     }
 
-    /// A `stale: true` live fallback shows the stale limits but never stamps `usageReadAt`, so the
-    /// next non-recheck refresh still asks the daemon again.
-    @Test func staleLiveFallbackDoesNotMarkAccountFresh() async throws {
+    /// A `stale: true` fallback displays its limits without blocking future revalidation when the
+    /// daemon reports `fresh: false` on the next visit.
+    @Test func staleLiveFallbackRevalidatesOnNextVisit() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-stale-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
             socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
         let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
-        let staleLive = Data(#"{"id":"codex-login","stale":true,"error":"offline","usageLimits":{"windows":[{"id":"session","usedPercent":33,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let staleLive = Data(#"{"id":"codex-login","stale":true,"fresh":true,"error":"offline","usageLimits":{"windows":[{"id":"session","usedPercent":33,"windowMins":300}],"plan":"pro"}}"#.utf8)
         let harnesses = SettingsHarnesses(environment: { environment },
             fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
             fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
@@ -330,15 +334,15 @@ import Testing
             userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
         await harnesses.refresh()
         #expect(harnesses.accountUsage["codex-login"]?["plan"] == .string("pro"))
-        #expect(harnesses.usageReadAt["codex-login"] == nil)
-        let countAfterFirst = Self.usageAsks(calls).count
+        #expect(SettingsAccountUsage.usageReply(staleLive).fresh == false)
+        calls.withLock { $0.removeAll() }
         await harnesses.refresh(recheck: false)
-        #expect(Self.usageAsks(calls).count > countAfterFirst)
+        #expect(Self.usageAsks(calls) == Self.keptThenFresh)
     }
 
-    /// Re-opening Models within the fresh window skips redundant usage reads unless `recheck: true`
-    /// is explicitly requested; while an initial unshown read is in flight, `usagePending` names it.
-    @Test func repeatRefreshWithinFreshWindowSkipsUsageUnlessRecheck() async throws {
+    /// While an initial unshown read is in flight, `usagePending` names that account so Settings
+    /// reserves fixed-geometry slots; once it lands, `usagePending` clears.
+    @Test func usagePendingTracksUnshownReadsUntilSettled() async throws {
         let gate = UsageGate()
         let h = await make(usageGate: gate, refresh: false)
         let first = Task { await h.harnesses.refresh() }
@@ -348,13 +352,6 @@ import Testing
         await gate.release()
         await first.value
         #expect(h.harnesses.state["usagePending"] == .array([]))
-        let countAfterFirst = Self.usageAsks(h.calls).count
-        // Tab switch / non-recheck refresh within 60s must not re-query usage.
-        await h.harnesses.refresh(recheck: false)
-        #expect(Self.usageAsks(h.calls).count == countAfterFirst)
-        // Explicit recheck forces fresh live reads.
-        await h.harnesses.refresh(recheck: true)
-        #expect(Self.usageAsks(h.calls).count > countAfterFirst)
     }
 
     /// A fast account completes BOTH its kept snapshot and its live refresh immediately while a

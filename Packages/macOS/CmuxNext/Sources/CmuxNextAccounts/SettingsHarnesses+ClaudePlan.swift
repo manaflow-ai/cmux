@@ -67,6 +67,9 @@ extension SettingsHarnesses {
         return path.flatMap { $0.hasPrefix("/") ? $0 : nil }
     }
 
+    /// How long cached `claude auth status` plan readings stay fresh before re-running the CLI.
+    nonisolated static let claudePlanFreshWindow: Duration = .seconds(60)
+
     /// Asks each signed-in Claude login (not an API key) for its plan (``ClaudeAuthStatus``), all at once. Only the
     /// newest refresh writes; a login whose answer names no plan keeps none, and with no `claude`
     /// found or no signed-in Claude login no plan is kept (a signed-out login shows none).
@@ -81,7 +84,7 @@ extension SettingsHarnesses {
         }
         let loginKeys = logins.map { "\($0.0)=\($0.1 ?? "")" }
         if !recheck, let readAt = claudePlansReadAt,
-           readAt.duration(to: .now) < Self.usageFreshWindow,
+           readAt.duration(to: .now) < Self.claudePlanFreshWindow,
            loginKeys == claudePlanLogins {
             return
         }
