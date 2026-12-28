@@ -133,7 +133,7 @@ pub(super) async fn try_read_in(
         let trigger = json!({"limit": 1, "usage": true, "fields": ["sessionId"]});
         match request_bounded(client, FOLLOW_SESSIONS, trigger, budget).await {
             Ok(_) => {}
-            Err(e) if is_timeout(&e) => return Err(e),
+            Err(e) if is_timeout(&e) => Err(e),
             Err(_) => return Ok(None),
         }
     }
