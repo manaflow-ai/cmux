@@ -129,7 +129,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     }
 
     /// Sign In (signed out) or destructive red Sign Out (signed in), with the action's symbol; nil while the build does not bind it.
-    private func authRow(signedIn: Bool) -> NSMenuItem? {
+    func authRow(signedIn: Bool) -> NSMenuItem? {
         let auth: ActionID = signedIn ? "palette.auth.signOut" : "palette.auth.signIn"
         guard let item = registry.makeMenuItem(for: auth) else { return nil }
         item.image = registry.descriptor(for: auth).flatMap { symbol($0.symbol, label: item.title) ?? registry.rowIcon($0.symbol) }
@@ -143,7 +143,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
 
     /// `row(_:)` for an action this build can run now: a feature the build lacks (Cloud where it is not offered) is
     /// left out, not drawn disabled.
-    private func availableRow(_ spec: ProfileMenuSpec.Row) -> NSMenuItem? {
+    func availableRow(_ spec: ProfileMenuSpec.Row) -> NSMenuItem? {
         guard registry.unavailableReason(for: spec.action) == nil else { return nil }
         return row(spec)
     }

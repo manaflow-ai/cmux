@@ -16,9 +16,10 @@ extension CmuxDialogKeys {
     /// Synthetic input (`debug.key`, `debug.view_key`, `debug.mouse`) while a dialog in `userOnly` shows: refused, since a
     /// Return reaches the blocking dialog's keyboard (`KeyRouter.answersBlockingDialog`) and a click lands on its buttons,
     /// so an agent would answer it as the person (review follow-up on #43392, F1; `dialog.syntheticInputRefusal`). Input that `onlyCancels` (a bare
-    /// Escape, a read) stays, as `debug.dialog {dismiss}` does. The refusal's message, or nil when the input may run.
-    public static func syntheticInputRefusal(_ records: [CmuxDialogCenter.Record], userOnly: Set<String>, onlyCancels: Bool) -> String? {
-        let request = RefusalRequest(records: records.map { RefusalRecord(visible: $0.visible, identifier: $0.spec.identifier) },
+    /// Escape, a read) stays, as `debug.dialog {dismiss}` does. `showing` names dialogs up now that the center does not hold (a
+    /// card in the window's overlay). The refusal's message, or nil when the input may run.
+    public static func syntheticInputRefusal(_ records: [CmuxDialogCenter.Record], showing: [String] = [], userOnly: Set<String>, onlyCancels: Bool) -> String? {
+        let request = RefusalRequest(records: records.map { RefusalRecord(visible: $0.visible, identifier: $0.spec.identifier) } + showing.map { RefusalRecord(visible: true, identifier: $0) },
                                      userOnly: userOnly.sorted(), onlyCancels: onlyCancels)
         return DesignCore.value("dialog.syntheticInputRefusal", request, else: String?.none)
     }

@@ -73,6 +73,49 @@ import Testing
         Self.expectEvenPitch(sections, selected: "2", "a Cloud copy of a local id")
     }
 
+    @Test func classicHeaderFoldsVisibleWorkspacesDuringConnection() {
+        let id = MachineID("classic")
+        let machine = SidebarMachine(id: id, name: "Classic VM", kind: .cloud, status: .connecting)
+        let section = SidebarSection(kind: .machine(machine.classicHeader(status: "connecting")),
+                                     nodes: Self.machine("classic", kind: .cloud, ["remote"]).nodes)
+        let model = SidebarModel(sections: [section], activeWorkspaceID: WorkspaceID("remote"))
+        let send = ClassicCloudSidebarActions(model: model).classicIntentHandler(fallback: { model.apply($0) }) { _, _ in
+            Issue.record("Folding a populated machine must not open a connection")
+        }
+        send(.toggleCollapse(.section(section.id)))
+        #expect(model.section(section.id)?.isCollapsed == true)
+        #expect(!Self.drawnRows(model.sections).contains { $0.key.isWorkspace })
+        send(.toggleCollapse(.section(section.id)))
+        #expect(model.section(section.id)?.isCollapsed == false)
+        #expect(Self.drawnRows(model.sections).contains { $0.key.isWorkspace })
+    }
+
+    @Test func anOfflineClassicMachineKeepsItsEntryPointInOneList() {
+        var machine = SidebarMachine(id: MachineID("classic"), name: "Classic VM", kind: .cloud, status: .offline)
+        machine.isClassicCloud = true
+        let classic = SidebarSection(kind: .machine(machine), nodes: [])
+        let ordinary = Self.machine("other", kind: .cloud, status: .offline, [])
+        let keys = Self.drawnRows([Self.machine("This Mac", kind: .local, ["1"]), ordinary, classic]).map(\.key)
+        #expect(keys.contains(.section(classic.id)))
+        #expect(!keys.contains(.section(ordinary.id)))
+        var options = SidebarLayoutOptions()
+        options.grouping.by = .recents
+        let recents = SidebarLayout.make(sections: [ordinary, classic], metrics: .standard, options: options)
+        #expect(recents.row(for: .section(classic.id)) != nil)
+        #expect(machine.screenAction == nil)
+        let snapshot = SidebarSnapshot(sections: [ordinary, classic], profiles: [], activeProfileID: nil)
+        #expect(snapshot.sections.compactMap(\.machineID) == ["other"])
+    }
+
+    /// A Classic machine this Mac has not connected to says Classic's own state, never that it is down.
+    @Test func aClassicMachineNotYetOpenedIsNotShownAsDown() {
+        let machine = SidebarMachine(id: MachineID("classic"), name: "Classic VM", kind: .cloud, status: .offline)
+        #expect(machine.classicHeader(status: "ready").isUnopened)
+        #expect(machine.classicHeader(status: "paused").status == .paused)
+        #expect(machine.classicHeader(status: "failed").status == .failed)
+        #expect(!machine.classicHeader(status: "connecting").isUnopened)
+    }
+
     /// A Cloud machine with no workspace, between this Mac and one that has some, takes no room.
     @Test func anEmptyCloudMachineBetweenLeavesNoBand() {
         for status: SidebarMachine.Status in [.connected, .connecting, .paused, .disconnected, .failed] {

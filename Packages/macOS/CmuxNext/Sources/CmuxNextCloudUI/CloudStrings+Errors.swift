@@ -1,4 +1,6 @@
 import CmuxNextCloud
+import CmuxNextDaemon
+package import CmuxNextDaemonService
 import CmuxNextDesign
 import Foundation
 
@@ -9,7 +11,7 @@ extension CloudStrings {
     /// refusal is its message, its next step and "(trace …)"; the other
     /// ``CloudAPIError`` cases say what to do; a link error reads as ``CloudAppLinks/endedMessage(_:)``;
     /// a stalled Keychain call names its item; any other in plain words (``PlainErrorText/personal(_:)``). Logs keep `String(describing:)`.
-    static func errorText(_ error: any Error) -> String {
+    package static func errorText(_ error: any Error) -> String {
         switch error {
         case let error as CloudAPIError: apiErrorText(error)
         case let error as CloudLinkError: CloudAppLinks.endedMessage(error)
@@ -25,7 +27,7 @@ extension CloudStrings {
         case .notSignedIn: signInFirst
         case .noBackend: localBackend
         // The path stays in the log (`description`): a person gets no raw API path.
-        case .timedOut(CloudDaemon.machineNotAnswering): String(localized: "cloud.error.machineNotAnswering", defaultValue: "The Cloud machine didn't answer in time. It may still be starting.", table: "Cloud", bundle: .module.inAppLanguage)
+        case .timedOut(CloudDaemon.machineNotAnswering): String(localized: "cloud.error.machineNotAnswering", defaultValue: "The Cloud machine didn't answer in time. It may still be starting.", table: "Cloud", bundle: .localizedModule)
         case .timedOut: apiTimedOut
         case .transport: apiUnreachable // the detail (the system's own text) stays in the log
         case .decoding: apiUnreadable
@@ -48,19 +50,19 @@ extension CloudStrings {
 
     /// The support reference after a Cloud server message.
     nonisolated static func trace(_ id: String) -> String {
-        String(format: String(localized: "cloud.error.trace", defaultValue: "(trace %@)", table: "Cloud", bundle: .module.inAppLanguage), id)
+        String(format: String(localized: "cloud.error.trace", defaultValue: "(trace %@)", table: "Cloud", bundle: .localizedModule), id)
     }
 
     nonisolated static var apiTimedOut: String {
-        String(localized: "cloud.error.timedOutPlain", defaultValue: "cmux Cloud didn't answer in time. Try again.", table: "Cloud", bundle: .module.inAppLanguage)
+        String(localized: "cloud.error.timedOutPlain", defaultValue: "cmux Cloud didn't answer in time. Try again.", table: "Cloud", bundle: .localizedModule)
     }
 
     nonisolated static var apiUnreachable: String {
-        String(localized: "cloud.error.unreachablePlain", defaultValue: "Couldn't reach cmux Cloud. Check your network, then try again.", table: "Cloud", bundle: .module.inAppLanguage)
+        String(localized: "cloud.error.unreachablePlain", defaultValue: "Couldn't reach cmux Cloud. Check your network, then try again.", table: "Cloud", bundle: .localizedModule)
     }
 
     nonisolated static var apiUnreadable: String {
         String(localized: "cloud.error.unreadable", defaultValue: "cmux Cloud sent an answer this version of cmux can't read. Update cmux, then try again.",
-               table: "Cloud", bundle: .module.inAppLanguage)
+               table: "Cloud", bundle: .localizedModule)
     }
 }

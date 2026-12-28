@@ -118,6 +118,10 @@ final class CloudService {
         let build = LaunchIdentity.current().build
         (binary, tuiState) = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment),
                               DaemonLauncher.appNames(build: build).stateDirectory)
+        machines.classicInventory.configure(auth: auth, binary: binary, pathsRoot: paths.root, deviceName: deviceName,
+            deviceFingerprint: { [installIDs] in try await installIDs.machine.load() },
+            makeDaemon: { DaemonService(machineID: $0, echoesPlacementShift: true, mainWork: mainWork) },
+            removed: { [weak machines] in machines?.onDaemonRemoved?($0) })
     }
 
     static var deviceName: String { MacName().linkDeviceName() }
@@ -162,6 +166,7 @@ final class CloudService {
             for await accountScope in ObservationStream({ self.auth.isSignedIn ? "\(self.auth.user?.id ?? "")\u{0}\(self.auth.teamID ?? "")" : nil }) {
                 let switched = lastScope != nil && lastScope != accountScope
                 lastScope = accountScope
+                if switched { self.machines.classicInventory.clear() }
                 if accountScope != nil {
                     AgentPaneTailCache.shared.resume()
                     await self.shareInstalls.began(switched: switched, except: self.installIdentity)
@@ -191,6 +196,7 @@ final class CloudService {
 
     func applyPolicy(disabled: Bool) {
         guard disabled != policyDisabled else { return }
+        if disabled { machines.classicInventory.clear() }
         policyDisabled = disabled; credentialProvider?.setTurnedOff(disabled)
         policyTask?.cancel(); policyTask = nil
         if !disabled, auth.isSignedIn {
@@ -202,6 +208,7 @@ final class CloudService {
     }
 
     func stop() {
+        machines.classicInventory.clear()
         policyTask?.cancel(); planTask?.cancel(); policyTask = nil; planTask = nil
         for observer in observers { observer.cancel() }; observers.removeAll()
         if let credentialEvents { machines.local.store.sideEvents.unsubscribe(credentialEvents) }; credentialEvents = nil
@@ -220,6 +227,7 @@ final class CloudService {
 
     func readPlan(account: [String?]? = nil) {
         let account = account ?? self.account
+        if !policyDisabled, !isSigningOut { machines.classicInventory.readPlan() }
         planGeneration += 1; let generation = planGeneration
         planTask?.cancel(); planTask = Task { [weak self] in
             guard let self else { return }
@@ -276,6 +284,7 @@ final class CloudService {
         isSigningOut = true
         defer { isSigningOut = false }
         for hook in willSignOut { hook() }
+        machines.classicInventory.clear()
         machines.cloudLimits = nil
         if let stackUser = auth.user?.id {
             let auth = auth

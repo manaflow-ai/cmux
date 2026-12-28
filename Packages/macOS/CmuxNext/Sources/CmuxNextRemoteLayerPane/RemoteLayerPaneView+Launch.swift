@@ -1,17 +1,21 @@
 public import AppKit
+import CmuxNextActions
 public import CmuxNextDesign
 
 extension RemoteLayerPaneView: PaneMoreMenuContributing {
     public func paneMoreMenuItems() -> [NSMenuItem] {
         guard let runtime = session?.runtime, case .launch = runtime.source,
               let enabled = runtime.handle?.standing.openAtLaunch else { return [] }
-        let item = NSMenuItem(title: RemoteLayerStrings.openAtLaunch, action: #selector(toggleOpenAtLaunch(_:)), keyEquivalent: "")
-        item.target = self
+        let id: ActionID = "helper.toggleOpenAtLaunch"
+        launchMenuActions.register(Action(id: id, title: RemoteLayerStrings.openAtLaunch) { [weak self] in
+            self?.toggleOpenAtLaunch()
+        })
+        guard let item = launchMenuActions.makeMenuItem(for: id) else { return [] }
         item.state = enabled ? .on : .off
         return [item]
     }
 
-    @objc private func toggleOpenAtLaunch(_ sender: NSMenuItem) {
+    private func toggleOpenAtLaunch() {
         guard let runtime = session?.runtime, let owner = runtime.owner, let id = runtime.helperID,
               let event = NSApp.currentEvent, owner.prompt.isPersonEvent(event),
               let enabled = runtime.handle?.standing.openAtLaunch else { return }

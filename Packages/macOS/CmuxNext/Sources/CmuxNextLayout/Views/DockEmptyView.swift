@@ -5,7 +5,7 @@ import CmuxNextCompat
 
 /// The empty Dock page (Austin 2026-12-10): what a dock with no tab shows, a fresh ⌥⌘B dock with nothing to restore
 /// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return)
-/// or New Terminal, plus the existing Chief when available. One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
+/// or New Terminal, plus the existing Chief and, for a paid Classic account, Cloud v1 when available. One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
 /// never closes by itself; the line under the buttons says which keys hide it.
 @MainActor
 public final class DockEmptyView: NSView {
@@ -39,6 +39,40 @@ public final class DockEmptyView: NSView {
             }
         }
     }
+
+    /// Offers the account's machines beside Chief while `isAvailable` (observed); a nil title offers none.
+    public func configureCloud(title: String?, isAvailable: @escaping @MainActor @Sendable () -> Bool, open: @escaping @MainActor () -> Void) {
+        cloudButton.title = title ?? ""
+        onCloud = title == nil ? nil : open
+        cloudAvailable = title == nil ? nil : isAvailable
+        watchCloud()
+    }
+
+    private var onCloud: (@MainActor () -> Void)?
+    private var cloudAvailable: (@MainActor @Sendable () -> Bool)?
+    private var cloudWatch: Task<Void, Never>?
+
+    private func watchCloud() {
+        cloudWatch?.cancel()
+        guard let cloudAvailable else { return showCloud(false) }
+        let (first, later) = ObservationStream.current { cloudAvailable() }
+        showCloud(first)
+        guard window != nil else { return }
+        // task-owner: the empty page, cancelled when detached or configured again.
+        cloudWatch = Task { [weak self] in
+            for await available in later {
+                guard let self, !Task.isCancelled else { return }
+                showCloud(available)
+            }
+        }
+    }
+
+    private func showCloud(_ shows: Bool) {
+        cloudButton.isHidden = !shows
+        applyColors() // the title's font first: the choices' width is measured from it
+        fitChoices()
+    }
+
     private var chiefTitle: String? {
         didSet {
             guard chiefTitle != oldValue else { return }
@@ -81,6 +115,9 @@ public final class DockEmptyView: NSView {
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
     private lazy var chiefButton = Self.button("", icon: .home, action: #selector(openChief), target: self)
+    private lazy var cloudButton = Self.button("", icon: .cloud, action: #selector(openCloud), target: self)
+    /// Chief and Cloud v1, under New Chat and New Terminal; either alone is centered.
+    private lazy var places = NSStackView(views: [chiefButton, cloudButton])
     /// One width for every choice (Austin 2026-12-16: "make sure that the button widths are the same"), wide enough
     /// for the longest title; `layout()` narrows it to the dock.
     private lazy var buttonWidth = chatButton.widthAnchor.constraint(equalToConstant: Self.minButtonWidth)
@@ -114,19 +151,23 @@ public final class DockEmptyView: NSView {
         hintLabel.alignment = .center
         hintLabel.isHidden = true
 
-        starts.orientation = .horizontal
-        starts.spacing = Metrics.space4
-        starts.alignment = .centerY
-        // New Chat and New Terminal side by side, Chief centered under them; all three one width.
-        let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, chiefButton, hintLabel])
+        for row in [starts, places] {
+            row.orientation = .horizontal
+            row.spacing = Metrics.space4
+            row.alignment = .centerY
+        }
+        // New Chat and New Terminal side by side, Chief and Cloud v1 centered under them; all one width.
+        let stack = NSStackView(views: [iconView, titleLabel, subtitleLabel, starts, places, hintLabel])
         chiefButton.isHidden = true
+        cloudButton.isHidden = true
+        places.isHidden = true
         stack.orientation = .vertical
         stack.spacing = Metrics.space4
         stack.alignment = .centerX
         stack.setCustomSpacing(Metrics.space5, after: iconView)
         stack.setCustomSpacing(Metrics.space6, after: subtitleLabel)
         stack.setCustomSpacing(Metrics.space4, after: starts)
-        stack.setCustomSpacing(Metrics.space6, after: chiefButton)
+        stack.setCustomSpacing(Metrics.space6, after: places)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -137,6 +178,7 @@ public final class DockEmptyView: NSView {
             buttonWidth,
             terminalButton.widthAnchor.constraint(equalTo: chatButton.widthAnchor),
             chiefButton.widthAnchor.constraint(equalTo: chatButton.widthAnchor),
+            cloudButton.widthAnchor.constraint(equalTo: chatButton.widthAnchor),
         ])
         applyColors()
     }
@@ -165,18 +207,19 @@ public final class DockEmptyView: NSView {
     }
 
     /// The subtitle wraps to the dock's width (at most 280 pt), so a narrow dock keeps it whole. The choices share one
-    /// width: the longest title's, at least 128 pt; a dock too narrow for two of them side by side stacks all three.
+    /// width: the longest title's, at least 128 pt; a dock too narrow for two of them side by side stacks them all.
     private func fitChoices() {
+        places.isHidden = chiefButton.isHidden && cloudButton.isHidden // an empty row takes no spacing
         let width = min(280, max(0, bounds.width - 2 * Metrics.space6))
         if subtitleLabel.preferredMaxLayoutWidth != width { subtitleLabel.preferredMaxLayoutWidth = width }
-        let buttons = [chatButton, terminalButton] + (chiefTitle == nil ? [] : [chiefButton])
+        let buttons = [chatButton, terminalButton] + [chiefButton, cloudButton].filter { !$0.isHidden }
         let longest = buttons.map { ceil($0.intrinsicContentSize.width) }.max() ?? 0
         let wanted = max(Self.minButtonWidth, longest)
         let stacked = width < 2 * wanted + Metrics.space4
         let side: NSUserInterfaceLayoutOrientation = stacked ? .vertical : .horizontal
-        if starts.orientation != side {
-            starts.orientation = side
-            starts.alignment = stacked ? .centerX : .centerY
+        for row in [starts, places] where row.orientation != side {
+            row.orientation = side
+            row.alignment = stacked ? .centerX : .centerY
         }
         let fitted = stacked ? max(Self.minButtonWidth, min(wanted, width)) : wanted
         if buttonWidth.constant != fitted { buttonWidth.constant = fitted }
@@ -190,6 +233,7 @@ public final class DockEmptyView: NSView {
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         watchChief()
+        watchCloud()
         applyColors()
     }
 
@@ -205,7 +249,7 @@ public final class DockEmptyView: NSView {
             let tone = Palette.textSecondary
             for label in [titleLabel, subtitleLabel, hintLabel] { label.textColor = tone }
             iconView.contentTintColor = tone
-            for case let button as DockEmptyButton in [chatButton, terminalButton, chiefButton] {
+            for case let button as DockEmptyButton in [chatButton, terminalButton, chiefButton, cloudButton] {
                 (button.fill, button.hover) = (Palette.groupFill, Palette.hoverFill)
                 button.contentTintColor = tone
                 button.attributedTitle = NSAttributedString(string: button.title, attributes: [.foregroundColor: tone, .font: Typography.body])
@@ -214,6 +258,7 @@ public final class DockEmptyView: NSView {
     }
 
     @objc private func openChief() { if let id = chiefConversation?() { onChief?(id) } }
+    @objc private func openCloud() { onCloud?() }
     @objc private func newChat() { onNew?(false) }
     @objc private func newTerminal() { onNew?(true) }
 

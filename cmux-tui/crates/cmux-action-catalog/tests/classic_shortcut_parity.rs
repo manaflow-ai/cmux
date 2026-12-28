@@ -87,6 +87,8 @@ const KEPT: &[(&str, &str, &str)] = &[
     ("reopenClosedBrowserPanel", "shift+cmd+t", "reopenClosedBrowserPanel"),
     // Splits.
     ("splitRight", "cmd+d", "splitRight"),
+    ("newCloudWorkspace", "cmd+y", "newCloudWorkspace"),
+    ("newCloudMachine", "shift+cmd+y", "newCloudMachine"),
     ("splitDown", "shift+cmd+d", "splitDown"),
     ("toggleSplitZoom", "shift+cmd+enter", "toggleSplitZoom"),
     ("newPaneAutoLayout", "ctrl+cmd+n", "newPaneAutoLayout"),
@@ -103,16 +105,6 @@ const MOVED: &[(&str, &str, &str)] = &[
         "newSurface",
         "cmd+t",
         "Cmd-T opens the New Tab page (newTab.default); New Terminal Tab is Ctrl-`",
-    ),
-    (
-        "newCloudWorkspace",
-        "cmd+y",
-        "Cmd-Y is the browser's History; New Cloud Workspace is Shift-Cmd-Y",
-    ),
-    (
-        "newCloudMachine",
-        "shift+cmd+y",
-        "Shift-Cmd-Y went to New Cloud Workspace, the one people make",
     ),
     (
         "newLocalWorkspace",

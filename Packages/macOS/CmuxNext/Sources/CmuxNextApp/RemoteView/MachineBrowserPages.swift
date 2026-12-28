@@ -6,10 +6,7 @@ import Foundation
 import CmuxNextRemoteBrowser
 #endif
 
-/// Tabs whose page runs on another machine (`MachineBrowserRecord`,
-/// cx-2cob slice 1), served for `cache`. Until a machine has a browser
-/// host the tab shows `MachineBrowserPageTab`: why, the typed address, Open
-/// Locally Instead (this Mac's page in place, slice 1a) and Retry.
+/// Machine browser tabs, including the waiting page with Retry and Open Locally Instead.
 @MainActor
 struct MachineBrowserPages {
     let cache: TabContentCache
@@ -29,12 +26,13 @@ struct MachineBrowserPages {
         guard let services = cache.pageRequests.services else { return nil }
         let machines = services.machines
         let hosts = services.machineBrowserHosts
+        let isCloud = machines.classicSession(record.machine) != nil || MachineRegistry.isCloudMachineID(record.machine)
         let page = MachineBrowserPageTab(
             id: BrowserTabID(rawValue: key), engine: engine, profile: profile, record: record,
             state: { [weak machines, weak hosts] in
                 let name = machines?.machineName(record.machine) ?? record.machine
                 let daemon = machines?.daemon(machine: record.machine)
-                return .resolve(name: name, isCloud: false,
+                return .resolve(name: name, isCloud: isCloud,
                                 connected: daemon?.connection != nil, installed: hosts?.installed(record.machine))
             },
             openLocally: { [weak cache] url in

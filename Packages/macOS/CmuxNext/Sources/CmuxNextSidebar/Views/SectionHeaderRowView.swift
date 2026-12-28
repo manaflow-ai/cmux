@@ -198,15 +198,15 @@ final class SectionHeaderRowView: SidebarRowView {
             title = machine.name
             ownIcon = machine.icon
             let drawn = Self.drawn(machine)
-            statusTone = Self.tone(drawn, hostGroup: section.isHostGroup)
+            statusTone = machine.isUnopened ? nil : Self.tone(drawn, hostGroup: section.isHostGroup)
             let words = Self.statusWords(drawn.status)
-            badgeText = Self.statusText(drawn.status, hostGroup: section.isHostGroup)
+            badgeText = machine.isUnopened ? nil : Self.statusText(drawn.status, hostGroup: section.isHostGroup)
             // A connected Cloud machine draws no dot (Leo 2026-10-30), yet its tooltip still says it is connected.
-            statusTip = Self.statusToolTip(words: words, detail: machine.detail, bareDot: badgeText == nil
+            statusTip = machine.isUnopened ? nil : Self.statusToolTip(words: words, detail: machine.detail, bareDot: badgeText == nil
                 && (statusTone != nil || drawn.status == .updateAvailable || machine.kind == .cloud))
             cost = machine.kind == .cloud ? machine.cost : nil
             themedToolTip = Self.machineToolTip(status: statusTip, cost: cost, now: Date())
-            setAccessibilityLabel(machine.name + ", " + words)
+            setAccessibilityLabel(machine.isUnopened ? machine.name : machine.name + ", " + words)
             setAccessibilityHelp(cost == nil ? machine.detail : themedToolTip)
             screenAction = Self.screenAction(machine)
             screenShared = machine.kind == .local && machine.screenShared

@@ -1,4 +1,5 @@
 @testable import CmuxNextApp
+import CmuxNextCloudUI
 import CmuxNextDesign
 import CmuxNextFocusUI
 import Testing

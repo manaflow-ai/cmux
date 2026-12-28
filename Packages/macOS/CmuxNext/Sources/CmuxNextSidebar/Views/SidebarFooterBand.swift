@@ -10,7 +10,7 @@ import CmuxNextDesign
 /// page's own job or the titlebar's Go Back (SidebarFooterHasNoBackTests).
 @MainActor
 final class SidebarFooterBand {
-    private weak var host: SidebarView?
+    weak var host: SidebarView?
     /// Opens the profile menu over its anchor (tests swap it).
     lazy var profileMenuPresenter: @MainActor (NSMenu, NSView?) -> Void = { [weak self] in self?.popUpProfileMenu($0, from: $1) }
     /// The account menu open now on the glass (``GlassMenu``): a second click on the control closes it.
@@ -96,8 +96,9 @@ final class SidebarFooterBand {
         let searchMinX = placeSearch()
         // Swift live mode's mark follows the avatar; the dots and the update button start after it.
         // The Live toggle comes first, right after the avatar; the badge follows it.
-        let liveMaxX = placeLiveToggle(before: searchMinX)
-        let leadMaxX = placeLiveBadge(before: searchMinX, after: liveMaxX) ?? liveMaxX
+        let cloudMaxX = placeCloudV1(before: searchMinX)
+        let buttonsMaxX = placeLiveToggle(before: searchMinX, after: cloudMaxX) ?? cloudMaxX
+        let leadMaxX = placeLiveBadge(before: searchMinX, after: buttonsMaxX) ?? buttonsMaxX
         let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
         if host.spacesPosition == .top {
             if bar.superview !== host { host.addSubview(bar) }
@@ -217,42 +218,6 @@ final class SidebarFooterBand {
         button.frame = NSRect(x: (x * scale).rounded() / scale, y: ((midY - side / 2) * scale).rounded(.down) / scale,
                               width: side, height: side)
         return button.frame.minX
-    }
-
-    // MARK: Live toggle
-
-    /// Places the Live toggle (`host.liveButton`) on the footer line right after the profile avatar, `space2` from it,
-    /// centered on the avatar's line; at the footer's leading inset when the band shows no items (Leo 2026-11-24: "the
-    /// bottom left of the sidebar area ... right after the profile avatar"). It never reaches `searchMinX`: with no
-    /// room it steps out of the line (zero frame). Returns its maxX in the sidebar's coordinates, nil while it does
-    /// not show (`sidebar.showLiveToggle` off, `sidebar.noFade`, or no room).
-    @discardableResult
-    func placeLiveToggle(before searchMinX: CGFloat?) -> CGFloat? {
-        guard let host else { return nil }
-        let button = host.liveButton
-        guard host.design.sidebarSections.showLiveToggle, !host.design.sidebarSections.noFade else {
-            button.isHidden = true
-            return nil
-        }
-        button.isHidden = false
-        let side = searchSide
-        let x: CGFloat, midY: CGFloat
-        if let row = bandFirstRow {
-            (x, midY) = (row.itemsMaxX + Metrics.space2, row.frame.midY)
-        } else {
-            let footer = host.footer.frame
-            (x, midY) = (Metrics.space4, footer.height > 0 ? footer.midY
-                : host.bounds.maxY - SidebarStyle.bottomInset - side / 2)
-        }
-        let end = (searchMinX ?? host.bounds.width - Metrics.space4) - Metrics.space1
-        guard x + side <= end else {
-            button.frame = .zero
-            return nil
-        }
-        let scale = host.window?.backingScaleFactor ?? 2
-        button.frame = NSRect(x: (x * scale).rounded() / scale, y: ((midY - side / 2) * scale).rounded() / scale,
-                              width: side, height: side)
-        return button.frame.maxX
     }
 
     // MARK: Live mode badge

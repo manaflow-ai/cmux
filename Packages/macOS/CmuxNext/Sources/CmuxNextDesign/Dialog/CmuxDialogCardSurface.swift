@@ -1,15 +1,16 @@
-import AppKit
+public import AppKit
 
 /// The material under a ``CmuxDialogView``: the sheet surface's glass with the popups' one shadow. Every cmux
 /// dialog draws on it: a browser tab's JavaScript alert, confirm, prompt and Leave site? dialog, an HTTP
 /// sign-in, and the app's own confirms.
 ///
 /// The card floats in the overlay panel, a clear window over the window it covers (a Chromium page, the
-/// main window). Its glass is the floating glass's gallery pick (``OverlayGlassVariant/picked``: Apple's
+/// main window), or in a window's own overlay layer for a dialog whose controls a ``CmuxDialogSpec`` cannot say
+/// (``init(content:cornerRadius:)``). Its glass is the floating glass's gallery pick (``OverlayGlassVariant/picked``: Apple's
 /// Liquid Glass, Lawrence 2026-11-09 "i need to be able to see liquid glass effect"); the blur (macOS 14
 /// and 15) samples what is behind the window; Reduce Transparency keeps the opaque surface.
 @MainActor
-final class CmuxDialogCardSurface: NSView {
+public final class CmuxDialogCardSurface: NSView {
     /// The card's material: the sheet's Liquid Glass, the blur before macOS 26, opaque under Reduce Transparency.
     let glass: OverlaySurfaceView
     /// The layer that casts the card's shadow, behind the glass: shaped by the card's rounded rect and cut
@@ -53,10 +54,16 @@ final class CmuxDialogCardSurface: NSView {
         setAccessibilityElement(false)
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
+    /// The same card for a dialog over its own window whose content is a view of its own.
+    public convenience init(content: NSView, cornerRadius: CGFloat) {
+        self.init(content: content, activeLook: nil, cornerRadius: cornerRadius)
+        glass.samplesBehindWindow = false
+    }
 
-    override func layout() {
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
+
+    public override func layout() {
         super.layout()
         placeShadow()
     }

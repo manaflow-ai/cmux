@@ -70,8 +70,6 @@ cloudTransferLocal
 cloudTunnelAttach
 cloudTunnelDetach
 cloudTunnelRotateKey
-newCloudMachine
-newCloudWorkspace
 palette.cloud.deleteSnapshot
 palette.cloud.fork
 palette.cloud.handoff

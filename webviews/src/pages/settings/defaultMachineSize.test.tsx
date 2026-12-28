@@ -51,6 +51,16 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unl
   expect(downgraded.selectedLockedPlan).toBe("Max");
 });
 
+test("classic plans size by the server's classic limits: Plus (`go`), Pro, Founders and Team unlock Large, Max all", () => {
+  const unlocked = (plan_id: string) =>
+    defaultMachineSizeOptions("auto", { plan_id })
+      .options.filter((o) => !o.locked)
+      .map((o) => o.value);
+  for (const plan of ["go", "pro", "founders", "team"]) expect(unlocked(plan)).toEqual(["auto", "sm", "md", "lg"]);
+  expect(unlocked("max")).toEqual(["auto", "sm", "md", "lg", "xl", "2xl"]);
+  expect(defaultMachineSizeOptions("auto", { plan_id: "go" }).cloudLocked).toBe(false);
+});
+
 test("no Cloud plan locks Cloud: every size but Automatic needs a plan, and the editor says Plus with a lock", async () => {
   const none = defaultMachineSizeOptions("auto", { plan_id: "none" });
   expect(none.cloudLocked).toBe(true);

@@ -1977,7 +1977,7 @@ CmuxNextApp	enum	ClassicMigrationFailure	0	LOGIC	100	0	Packages/macOS/CmuxNext/S
 CmuxNextApp	enum	ClipboardReadStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ClipboardReads/ClipboardReadStrings.swift	localized string table
 CmuxNextApp	enum	CloudAccessCard	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAccessCard.swift	from struct CloudAccessAsk:6: Ask card model with answer rules
 CmuxNextApp	enum	CloudAccessStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAccessStrings.swift	Localized string accessors
-CmuxNextApp	enum	CloudAppLinks	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAppLinks.swift	Cloud app server link source: apps-run ops, link state machine
+CmuxNextCloudUI	enum	CloudAppLinks	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudAppLinks.swift	Cloud app server link source: apps-run ops, link state machine
 CmuxNextApp	enum	CloudBringBackStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudBringBackStrings.swift	Localized string accessors
 CmuxNextApp	enum	CloudChiefStatus	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Chief/CloudChiefStatus.swift	from enum CloudChiefStatus:11: CloudChiefStatus rule: message older than threshold means not answering
 CmuxNextApp	enum	CloudChiefs	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Chief/CloudChiefs.swift	from enum CloudChiefs:12: CloudChiefs cloud client list (V-12)
@@ -2691,7 +2691,7 @@ CmuxNextApp	extension	CloudStartRunKey	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sou
 CmuxNextApp	extension	CloudStartSession	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat.swift	state/decision code: 21 branch lines, 6 funcs, 2 of 57 lines framework
 CmuxNextApp	extension	CloudStartSessionRuns.Key	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartSession.swift	from struct CloudStartSession:20: `cmux cloud start-session`: machine take/create and session start
 CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+CLI.swift	Localized string accessors
-CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+Errors.swift	Localized string accessors
+CmuxNextCloudUI	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudStrings+Errors.swift	Localized string accessors
 CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+GitHub.swift	Localized string accessors
 CmuxNextApp	extension	CloudStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+Progress.swift	Localized string accessors
 CmuxNextApp	extension	CloudStrings	1	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStrings+CLI.swift	Localized string accessors
@@ -11059,7 +11059,6 @@ CmuxNextRemote	enum	RemoteInstallError	0	PLATFORM	0	0	Packages/macOS/CmuxNext/So
 CmuxNextRemote	enum	RemoteRefusal	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/InstallNeed.swift	from enum InstallNeed:5: SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	enum	SSHDestinationError	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHDestination.swift	from struct SSHDestination:8: SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	enum	SSHFailure	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHFailure.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
-CmuxNextRemote	enum	SSHLinkError	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHLinkError.swift	from struct SSHPaths:10: SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	extension	RemoteProbe	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/Install/RemoteUpdateNeed.swift	from struct RemoteUpdateNeed:6: reads bundled cmux-tui update-need (rule is in cmux-remote update_need.rs)
 CmuxNextRemote	extension	SSHConnectionMachine.Status	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHConnectionMachine+Reconnect.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	extension	SSHHost	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/Install/RemoteAgentDaemon.swift	from struct RemoteAgentDaemonStatus:7: manifest and remote agent daemon status parse
@@ -11087,7 +11086,6 @@ CmuxNextRemote	struct	SSHConnectionMachine	0	LOGIC	100	0	Packages/macOS/CmuxNext
 CmuxNextRemote	struct	SSHDestination	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHDestination.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	struct	SSHHost	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHHost.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	struct	SSHMachineSecrets	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHMachineSecrets.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
-CmuxNextRemote	struct	SSHPaths	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHPaths.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	struct	SSHProbeReport	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHProbe.swift	from struct RemotePlatform:5: SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
 CmuxNextRemote	struct	SSHProcessResult	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHRunner.swift	process runner
 CmuxNextRemote	struct	SSHProcessRunner	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHRunner.swift	from struct SSHProcessResult:6: process runner
@@ -17252,3 +17250,5 @@ CmuxNextDaemon	extension	CloudSessionSetRequest	0	MIRROR	0	100	Packages/macOS/Cm
 CmuxNextAgentPane	class	AgentPaneExternalAttach	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneExternalAttach.swift	The one route that puts files from another app into an agent chat's composer as an unsent draft (Leo, 2026-11-08, ask-a862e90c70: "wow (6 funcs, 11 branches, 4 stored props)
 CmuxNextTabs	extension	TabItem	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabItem+ShellIconTheme.swift	from extension TabItem:7: `tabs.shellIconTheme` (Leo 2026-10-21: "AND WHERE ARE THE ICONS FOR THE MACHINES"): with
 CmuxNextDaemon	extension	MachineListeningTCPRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Machines/MachineListeningTCPRequest.swift	the generated request's hand-written reply and ss/netstat port parser (wire type)
+CmuxNextRemote	enum	SSHLinkError	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHLinkError.swift	from struct SSHPaths:10: SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe
+CmuxNextRemote	struct	SSHPaths	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextRemote/SSH/SSHPaths.swift	SSH: install need, failure cause, argv, connection reducer, destination parser, host, link state files, secrets delivery, probe

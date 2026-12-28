@@ -10,7 +10,11 @@
 //! - `GET v1/model-route/inference`: the plan's included models (cloud-ts `InferenceStatus`);
 //! - `PUT v1/model-route/retention`: the data tier's switch (`InferenceRetentionChange`);
 //! - `GET v1/account/usage`: the billing area's usage (`AccountUsage`);
-//! - `POST v1/model-route/credits/checkout`: a credit pack's payment page.
+//! - `POST v1/model-route/credits/checkout`: a credit pack's payment page;
+//! - `GET v1/machines`: the person's Cloud machines (cloud-ts `MachineInfo`), for the app's machine
+//!   list and New Cloud Workspace's last usable machine;
+//! - `POST v1/machines`: New Cloud Machine, `{size, name?}` (the Cloud bridge's own `createMachine`,
+//!   with the control plane's plan check).
 //!
 //! A write takes its JSON object body as `args.body`, or as `args.body_json` (the same object as
 //! the app's JSON text); a read takes none. Owner auth with the person's session only: another
@@ -47,11 +51,13 @@ use super::{Auth, Failure, optional_int, optional_text, text};
 pub(crate) const ACCOUNT_TOKEN_HEADER: &str = "x-cmux-account-token";
 
 /// The routes this call sends, by method and path under `api`.
-pub(crate) const ROUTES: [(&str, &str); 4] = [
+pub(crate) const ROUTES: [(&str, &str); 6] = [
     ("GET", "v1/model-route/inference"),
     ("PUT", "v1/model-route/retention"),
     ("GET", "v1/account/usage"),
     ("POST", "v1/model-route/credits/checkout"),
+    ("GET", "v1/machines"),
+    ("POST", "v1/machines"),
 ];
 
 /// The app's deadline when the call names none (`CloudAccountAPI`'s 15 s).

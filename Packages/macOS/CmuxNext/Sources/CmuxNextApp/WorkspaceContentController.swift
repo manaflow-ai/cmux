@@ -352,9 +352,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         if shows, let window = services.windows.controller(for: state.id), window.holdsDock(workspace.id) {
             dockEmptyView.hideShortcut = services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString
             let edge = window.dockState.pending[workspace.id]?.edge ?? state.docks.edge(of: workspace.id)
-            dockEmptyView.configureChief(title: edge == .right && daemon.isLocal ? HomeStrings.chiefName : nil,
-                conversation: { [weak services] in services.flatMap { TopHomePageView.chief($0.home) } },
-                open: { [weak self] in self?.newFromEmptyState(conversation: $0) })
+            dockEmptyView.configure(in: window, isMain: edge == .right && daemon.isLocal, openChief: { [weak self] in self?.newFromEmptyState(conversation: $0) })
             return contentView.showEmpty(dockEmptyView)
         }
         if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows

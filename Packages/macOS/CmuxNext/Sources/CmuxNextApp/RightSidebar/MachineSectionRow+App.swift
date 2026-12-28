@@ -33,10 +33,11 @@ extension MachineSectionRow {
             let name = daemon.isLocal ? RightSidebarStrings.thisMac : machines.machineName(daemon.machineID) ?? daemon.machineID
             let report = health.reports[daemon.machineID]
             let ssh = machines.sshSession(daemon.machineID)
+            let classic = machines.classicSession(daemon.machineID)
             let failed = ssh.map { $0.linkStatus.needsRecovery || $0.daemonFailure != nil } ?? false
             let failure = ssh.flatMap { failed ? RemoteStrings.sshError($0) : nil }
             return MachineSectionRow(id: daemon.machineID, name: name, isConnected: connected, isLocal: daemon.isLocal,
-                                     kind: signedIn[daemon.machineID] != nil ? .joined : .linked(isLocal: daemon.isLocal, hasCloud: false, hasSSH: ssh != nil),
+                                     kind: signedIn[daemon.machineID] != nil ? .joined : .linked(isLocal: daemon.isLocal, hasCloud: classic != nil, hasSSH: ssh != nil),
                                      isConnecting: connecting, failed: failed, failure: failure,
                                      serverState: nil,
                                      health: report?.health, healthStep: report?.worstStep?.step,

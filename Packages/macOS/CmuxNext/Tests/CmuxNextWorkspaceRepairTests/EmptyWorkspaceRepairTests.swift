@@ -26,6 +26,14 @@ import Testing
         #expect(creates.value == 1)
     }
 
+    /// New Terminal Here in an empty workspace of a Classic Cloud machine: the terminal opens in that workspace.
+    @Test func aFirstTerminalOpensInTheWorkspaceAskedFor() async throws {
+        var asked: [WorkspaceKey] = []
+        let repair = repair(create: { asked.append($0); return SurfaceID(rawValue: 7) })
+        #expect(try await repair.fillFirstTerminal(key) == SurfaceID(rawValue: 7))
+        #expect(asked == [key] && repair.isSettling(key))
+    }
+
     @Test func aFailedFirstTabKeepsItsReasonAndReleasesTheWorkspace() async {
         let repair = repair()
         await #expect(throws: Refused.self) {

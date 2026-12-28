@@ -47,4 +47,18 @@ struct AgentChatSeedLifecycleTests {
         let again = try #require(await model.respond(to: .ready)["value"] as? [String: Any])
         #expect(again["pickCloud"] == nil)
     }
+
+    /// New Cloud Workspace (Cmd-Y): the first chat's handshake picks Cloud on the Cloud v2 machine the action chose,
+    /// once; a reload before the first prompt picks neither again.
+    @Test func newCloudWorkspaceSeedPicksCloudOnItsMachineOnce() async throws {
+        let seed = AgentPaneSeedSource(AgentPaneSeed.picksCloud(machine: "m_1", name: "machine-1"))
+        #expect(!seed.holdsOnlyFolder && !seed.handsAfterHandshake)
+        let model = AgentPaneModel(host: Host(), seed: seed)
+        let first = try #require(await model.respond(to: .ready)["value"] as? [String: Any])
+        #expect(first["pickCloud"] as? Bool == true)
+        let machine = try #require(first["pickCloudMachine"] as? [String: Any])
+        #expect(machine["id"] as? String == "m_1" && machine["name"] as? String == "machine-1")
+        let again = try #require(await model.respond(to: .ready)["value"] as? [String: Any])
+        #expect(again["pickCloud"] == nil && again["pickCloudMachine"] == nil)
+    }
 }

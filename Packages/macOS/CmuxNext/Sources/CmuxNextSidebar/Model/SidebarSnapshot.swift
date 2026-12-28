@@ -58,7 +58,8 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
     /// Captures what the sidebar shows now. Placeholder rows are not saved.
     package init(sections: [SidebarSection], profiles: [SidebarProfile], activeProfileID: ProfileKey?, drawsDocument: Bool = false) {
         self.drawsDocument = drawsDocument ? true : nil
-        self.sections = sections.filter { !$0.isDocSection }.map { section in // document sections come back with the document
+        // Classic machine names and workspaces require a fresh paid-account inventory on every launch.
+        self.sections = sections.filter { !$0.isDocSection && $0.machine?.isClassicCloud != true }.map { section in
             Section(machineID: section.machine?.id.rawValue, machineName: section.machine?.name,
                     machineKind: section.machine.map { Self.kindName($0.kind) }, isCollapsed: section.isCollapsed,
                     nodes: section.nodes.compactMap(Self.node))

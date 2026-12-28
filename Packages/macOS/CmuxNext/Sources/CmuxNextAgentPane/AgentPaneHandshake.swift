@@ -25,7 +25,7 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The coded fields: everything but ``connection``, which never reaches the page.
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
-             linkScheme, sessionMustExist, revealTurn, subagentPane, subagentTone, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
+             linkScheme, sessionMustExist, revealTurn, subagentPane, subagentTone, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, pickCloudMachine, wake, place,
              workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey
     }
 
@@ -119,6 +119,16 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// True for a page New Cloud Chat opened (`AgentPaneSeed.picksCloud`): it picks Cloud for its
     /// new chat once Cloud is offered. Handed out once. Pages that predate it ignore it.
     public var pickCloud: Bool?
+    /// The Cloud v2 machine a page New Cloud Workspace opened starts its chat on (``AgentPaneSeed/cloudMachine``), with
+    /// ``pickCloud``. Handed out once. Pages that predate it ignore it and pick Cloud alone.
+    public var pickCloudMachine: CloudMachinePick?
+
+    /// A Cloud v2 machine of the person's list, by id and name (webviews cloudV2Machines.ts `CloudV2MachinePick`).
+    public nonisolated struct CloudMachinePick: Codable, Sendable, Equatable {
+        public var id: String
+        public var name: String
+        public init(id: String, name: String) { (self.id, self.name) = (id, name) }
+    }
     /// The one-time token of the page whose `/side --on cloud` or `/cd --on cloud` opened this New
     /// Cloud Chat (``AgentPaneSeed/cloudStartHandoff``). Handed out once. Pages that predate it ignore it.
     public var cloudStartHandoff: String?
