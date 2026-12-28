@@ -374,17 +374,23 @@ struct PagePackedFileTests {
         let handler = PageSchemeHandler(page: .settings, root: root, devServer: nil)
         handler.liveOverride = { .init(server: nil, overlay: nil) }
 
-        let hotReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/hot.js"))))
+        let hotURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/hot.js"))
+        let hotReply = try #require(await handler.reply(to: hotURL))
         #expect(hotReply.body == hotBody)
-        let aReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/solid-a.js"))))
+        let aURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/solid-a.js"))
+        let aReply = try #require(await handler.reply(to: aURL))
         #expect(aReply.body == solidA)
         #expect(aReply.response.value(forHTTPHeaderField: "Content-Type") == "text/javascript")
-        let bReply = try #require(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/solid-b.css"))))
+        let bURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/solid-b.css"))
+        let bReply = try #require(await handler.reply(to: bURL))
         #expect(bReply.body == solidB)
         #expect(bReply.response.value(forHTTPHeaderField: "Content-Type") == "text/css")
 
-        #expect(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/bad-range.js")))?.response.statusCode != 200)
-        #expect(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/corrupt-blk.js")))?.response.statusCode != 200)
-        #expect(await handler.reply(to: try #require(URL(string: "cmux-page://cmux.settings/__shared/missing.js")))?.response.statusCode != 200)
+        let badRangeURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/bad-range.js"))
+        #expect(await handler.reply(to: badRangeURL)?.response.statusCode != 200)
+        let corruptURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/corrupt-blk.js"))
+        #expect(await handler.reply(to: corruptURL)?.response.statusCode != 200)
+        let missingURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/missing.js"))
+        #expect(await handler.reply(to: missingURL)?.response.statusCode != 200)
     }
 }
