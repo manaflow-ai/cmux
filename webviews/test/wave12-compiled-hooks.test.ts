@@ -12,6 +12,7 @@ import type { HeaderPullRequest } from "../src/agent-session/acpmux/header/heade
 import type { MergeResult } from "../src/agent-session/acpmux/header/PullRequestMerge";
 import type { PullRequestOps } from "../src/agent-session/acpmux/header/pullRequestOps";
 import type { StableImage } from "../src/agent-session/acpmux/conversation/imageEntries";
+import type { UploadCancelled, UploadResult } from "../src/agent-session/acpmux/cloudUploads";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
 
@@ -309,4 +310,87 @@ test("compiled PromptFocusProvider, useComposerView, and useSendWhenAttached kee
   expect(calls).toEqual(["first", "second"]);
   expect(views[1]).toBe(views[0]);
   expect(sent).toEqual(["gesture-chat-a"]);
+});
+
+test("compiled useAttachmentIntake notifies upload cancellation with updated stagedNow when a staged image is removed", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useAttachmentIntake } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  expect(compiledFiles.has("attachmentIntakeModel.ts")).toBe(true);
+
+  const prevBitmap = scope.createImageBitmap;
+  const prevCanvas = scope.OffscreenCanvas;
+  scope.createImageBitmap = async () => ({ width: 40, height: 30, close() {} });
+  scope.OffscreenCanvas = class {
+    constructor(
+      public width: number,
+      public height: number,
+    ) {}
+    getContext() {
+      return { drawImage() {}, fillRect() {}, fillStyle: "" };
+    }
+    async convertToBlob({ type }: { type: string }) {
+      return new Blob(["pixels"], { type });
+    }
+  };
+
+  let cancelledAtNotification: boolean[] = [];
+  let uploadCancelled: UploadCancelled | undefined;
+  let resolveUpload: ((result: UploadResult) => void) | undefined;
+  let api: ReturnType<typeof useAttachmentIntake> | undefined;
+
+  function Probe() {
+    api = useAttachmentIntake({
+      allowImages: true,
+      scope: "chat-cancel",
+      pasteTarget: () => undefined,
+      upload: (_files, cancelled) => {
+        uploadCancelled = cancelled;
+        cancelled?.subscribe?.(0, () => {
+          cancelledAtNotification.push(cancelled(0));
+        });
+        return new Promise<UploadResult>((resolve) => {
+          resolveUpload = resolve;
+        });
+      },
+    });
+    return null;
+  }
+
+  try {
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(createElement(Probe));
+    });
+
+    const image = new File([new Uint8Array([1, 2, 3, 4])], "photo.png", { type: "image/png" });
+    let attachDone: Promise<void> | undefined;
+    await act(async () => {
+      attachDone = api!.attach([image], true, "paste");
+      for (let i = 0; i < 8 && !uploadCancelled; i++) {
+        await Promise.resolve();
+      }
+    });
+    expect(uploadCancelled).toBeDefined();
+    expect(api!.attachments.length).toBe(1);
+    expect(uploadCancelled!(0)).toBe(false);
+
+    // Removing the staged image while its original upload is still pending must notify listeners
+    // AFTER stagedNow.current is synced, so cancelled() is already true inside the notification.
+    cancelledAtNotification = [];
+    await act(async () => {
+      api!.setAttachments([]);
+    });
+    expect(cancelledAtNotification).toContain(true);
+    expect(uploadCancelled!(0)).toBe(true);
+
+    resolveUpload?.({ paths: [] });
+    await act(async () => {
+      await attachDone;
+    });
+  } finally {
+    if (prevBitmap === undefined) delete scope.createImageBitmap;
+    else scope.createImageBitmap = prevBitmap;
+    if (prevCanvas === undefined) delete scope.OffscreenCanvas;
+    else scope.OffscreenCanvas = prevCanvas;
+  }
 });

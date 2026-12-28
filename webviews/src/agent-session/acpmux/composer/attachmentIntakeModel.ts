@@ -410,6 +410,13 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     setOriginalFailures((now) => (now[id] === failed ? now : { ...now, [id]: failed }));
     getOriginalRetries().failed(id);
   });
+  // Keep render-derived refs synced before everDrawn, cancellationListeners, and carry layout effects read them.
+  useLayoutEffect(() => {
+    twinReadsRef.current = twinReads;
+    pendingRef.current = pending;
+    live.current = { options, t };
+    stagedNow.current = attachments;
+  });
   /// Chips a commit has drawn: one not yet drawn is not gone. Set from the layout phase, before that commit's passive effects (cleanup effect below), never from a discarded render.
   const everDrawn = useRef(new Set<string>());
   useLayoutEffect(() => {
@@ -994,12 +1001,8 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     void intake([file], source.uploads, undefined, id);
   });
   useLayoutEffect(() => {
-    twinReadsRef.current = twinReads;
-    pendingRef.current = pending;
-    live.current = { options, t };
-    stagedNow.current = attachments;
     retryRef.current = retry;
-  });
+  }, [retry]);
   // The pane showing again retries each failing chip at once; a hidden pane retries nothing (autoRetry.ts). A pending retry timer goes with the composer.
   useEffect(() => {
     const stopVisibility = subscribePageVisibilityWake(() => {
