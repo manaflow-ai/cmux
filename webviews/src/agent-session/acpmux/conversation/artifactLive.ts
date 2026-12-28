@@ -24,13 +24,29 @@ export class ArtifactLiveSource {
     this.rowId = opened.identity?.split("\u0000")[0] ?? "";
     this.index = rows.findIndex((row) => row.id === this.rowId);
     this.length = rows.length;
-    this.versions = artifactVersions(
-      rows.flatMap((row) => (row.kind === "assistant" && row.text ? replyDocuments(row) : [])),
-      opened,
-    ).slice(-VERSION_LIMIT);
-    this.liveIndex = this.versions.findIndex((version) => version.code === opened.code);
-    if (this.liveIndex < 0) {
-      if (this.versions.length === VERSION_LIMIT) this.versions.shift();
+    const docs: ReturnType<typeof replyDocuments>[number][] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (row.kind === "assistant" && row.text) {
+        const found = replyDocuments(row);
+        for (let j = 0; j < found.length; j += 1) docs.push(found[j]!);
+      }
+    }
+    const allVersions = artifactVersions(docs, opened);
+    const tailStart = Math.max(0, allVersions.length - VERSION_LIMIT);
+    let foundIdx = -1;
+    for (let i = tailStart; i < allVersions.length; i += 1) {
+      if (allVersions[i]!.code === opened.code) {
+        foundIdx = i - tailStart;
+        break;
+      }
+    }
+    if (foundIdx >= 0) {
+      this.versions = tailStart > 0 ? allVersions.slice(tailStart) : allVersions;
+      this.liveIndex = foundIdx;
+    } else {
+      const start = Math.max(0, allVersions.length - (VERSION_LIMIT - 1));
+      this.versions = start > 0 ? allVersions.slice(start) : allVersions;
       this.liveIndex = this.versions.push(opened) - 1;
     }
     // The displayed code can lag the full source while the reveal drains at this same revision.
