@@ -1,7 +1,13 @@
 //! `language_packs.ensure`: pure downloader/verifier in `cmux_tui_hosts::language_packs`,
 //! with `ResourceError` request parsing here.
 
-pub use cmux_tui_hosts::language_packs::{CAPABILITY, Code, OPERATION, Request, ensure, install};
+#[cfg(unix)]
+pub use cmux_tui_hosts::language_packs::hex;
+pub use cmux_tui_hosts::language_packs::{
+    CAPABILITY, CHROMIUM_LOCALES, Code, Manifest, OPERATION, Outcome, Pack, Request, allowed_url,
+    download, ensure, install, is_complete, is_downloadable_chromium_locale, is_sha256,
+    parse_manifest, prune, unpack,
+};
 
 use serde_json::{Map, Value};
 
