@@ -481,13 +481,7 @@ impl AgentShare {
     }
 
     /// A refused caller before it reached this module (a page, another transport).
-    pub fn refuse_caller(
-        &self,
-        method: &str,
-        params: &Value,
-        code: &'static str,
-        message: &str,
-    ) {
+    pub fn refuse_caller(&self, method: &str, params: &Value, code: &'static str, message: &str) {
         let actor = Actor::from_params(params.get("agent"), None);
         let action = params.get("action").and_then(Value::as_str).unwrap_or(method).to_owned();
         let _ = self.refuse(&actor, &action, refused(code, message));

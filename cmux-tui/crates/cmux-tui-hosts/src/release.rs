@@ -5,7 +5,6 @@
 
 use std::path::{Component, Path};
 
-
 /// How this binary reached the machine, read from its own path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallChannel {
@@ -99,4 +98,3 @@ pub fn update_hint_for(install: Option<&str>) -> String {
         ),
     }
 }
-

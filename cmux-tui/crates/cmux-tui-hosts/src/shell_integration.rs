@@ -686,5 +686,3 @@ mod shell_state_tests;
 
 #[cfg(all(test, unix))]
 mod omz_update_tests;
-
-

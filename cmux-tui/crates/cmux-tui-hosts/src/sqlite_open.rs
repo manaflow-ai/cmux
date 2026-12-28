@@ -18,8 +18,7 @@ pub fn sqlite_filesystem_path(path: &Path) -> anyhow::Result<Cow<'_, Path>> {
         let file_name = path
             .file_name()
             .ok_or_else(|| anyhow::anyhow!("workspace state path has no file name"))?;
-        let parent =
-            std::fs::canonicalize(parent).context("resolve workspace state directory")?;
+        let parent = std::fs::canonicalize(parent).context("resolve workspace state directory")?;
         Ok(Cow::Owned(parent.join(file_name)))
     }
     #[cfg(not(windows))]

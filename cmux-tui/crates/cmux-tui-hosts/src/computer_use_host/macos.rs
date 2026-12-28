@@ -32,8 +32,7 @@ pub const HELPER_ENV: &str = "CMUX_NEXT_SCREEN_HELPER_APP";
 const LEGACY_SLOT: &str = "computer-use";
 
 /// The reason the endpoint and status show when the build carries no helper.
-pub const NO_HELPER: &str =
-    "This cmux build can't run Computer Use. Install the latest cmux.";
+pub const NO_HELPER: &str = "This cmux build can't run Computer Use. Install the latest cmux.";
 /// The reason when the helper could not be copied out of the app or failed its signature check.
 pub const NOT_STAGED: &str = "cmux couldn't start Computer Use. Restart cmux.";
 

@@ -41,11 +41,11 @@ mod platform;
 mod hello;
 #[path = "unix_connection.rs"]
 mod unix_connection;
+use hello::{PROTOCOL_MAX, PROTOCOL_MIN, SUPERVISOR_CAPS, hello_answer};
 pub use unix_connection::bundled;
 #[cfg(target_os = "macos")]
 pub use unix_connection::process_stamp;
 use unix_connection::*;
-use hello::{PROTOCOL_MAX, PROTOCOL_MIN, SUPERVISOR_CAPS, hello_answer};
 
 /// How long a starting host may take to report that it serves.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);

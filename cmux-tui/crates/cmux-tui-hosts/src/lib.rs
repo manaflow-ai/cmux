@@ -1,8 +1,8 @@
 //! Daemon host supervisors (`remote_host`, `computer_use_host`,
 //! `machine_state_push`), shell integration and environment helpers
-//! (`shell_integration`, `shell_state`, `shell_runs`, `daemon_env`),
+//! (`shell_integration`, `shell_state`, `daemon_env`),
 //! diagnostics (`diagnostics`), runtime packs and launch credentials
-//! (`language_packs`, `tool_packs`, `launch_credential`), leaf runtime
+//! (`language_packs`, `launch_credential`), leaf runtime
 //! primitives, and pure state data models extracted from `cmux-tui-core`.
 //!
 //! Zero dependency on `cmux-tui-core`, `cmux-tui-apps`, `cmux-tui-git`, or
@@ -41,7 +41,6 @@ pub mod restore_progress;
 pub mod serial_lanes;
 pub mod server_protocol;
 pub mod shell_integration;
-pub mod shell_runs;
 pub mod shell_state;
 pub mod socket_path;
 pub mod sqlite_open;
@@ -49,6 +48,4 @@ pub mod state_models;
 #[cfg(any(unix, windows))]
 pub mod terminal_loss_cause;
 pub mod thread_qos;
-#[cfg(unix)]
-pub mod tool_packs;
 pub mod tree_reply_text;

@@ -32,10 +32,7 @@ pub fn on_device_setup(runner: DeviceSetupRunner) {
     let _ = RUNNER.set(runner);
 }
 
-pub fn run(
-    request: &DeviceSetupRequest,
-    step: &mut dyn FnMut(Value),
-) -> Result<Value, String> {
+pub fn run(request: &DeviceSetupRequest, step: &mut dyn FnMut(Value)) -> Result<Value, String> {
     let Some(runner) = RUNNER.get() else {
         return Err("this cmux daemon has no device setup".into());
     };

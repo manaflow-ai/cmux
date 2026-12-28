@@ -575,9 +575,7 @@ fn directory_size(directory: &Path, budget: &mut u64) -> (u64, u64, bool) {
 /// Test seam: the segment sums of a first request, on the test's own
 /// connection, so the test can count what the read costs it.
 #[cfg(any(test, feature = "test-support"))]
-pub fn read_segments_for_test(
-    connection: &Connection,
-) -> anyhow::Result<SegmentDiskSnapshot> {
+pub fn read_segments_for_test(connection: &Connection) -> anyhow::Result<SegmentDiskSnapshot> {
     read_segments(connection, None, &mut DiskUsageCache::default())
 }
 

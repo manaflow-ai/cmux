@@ -552,7 +552,7 @@ paths = [
   "cmux-tui/crates/cmux-computer-use",
   "cmux-tui/crates/cmux-computer-use-ffi",
   "cmux-tui/crates/acpmux/src/computer_use",
-  "cmux-tui/crates/cmux-tui-core/src/computer_use_host",
+  "cmux-tui/crates/cmux-tui-hosts/src/computer_use_host",
 ]
 benches = ["cloud-desktop-agent-production"]
 tests = [

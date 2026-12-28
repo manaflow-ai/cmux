@@ -156,8 +156,7 @@ fn category(device: &Value) -> &'static str {
 
 /// The groups of cmux's device menu, in menu order (finer than Chrome's
 /// `category`: laptops and desktops apart from tablets).
-pub const GROUPS: [&str; 6] =
-    ["phone", "foldable", "tablet", "laptop", "desktop", "smart-display"];
+pub const GROUPS: [&str; 6] = ["phone", "foldable", "tablet", "laptop", "desktop", "smart-display"];
 
 /// A Chrome row with the fields the data file's `chrome-annotations` give it
 /// by title (`released`, `brand`, `group`): Chrome's own rows stay verbatim

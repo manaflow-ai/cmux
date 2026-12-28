@@ -57,10 +57,7 @@ pub fn load(connection: &Connection) -> anyhow::Result<Projects> {
 }
 
 /// The sources the user turned off, as they are now.
-pub fn write_disabled(
-    transaction: &Transaction<'_>,
-    projects: &Projects,
-) -> anyhow::Result<()> {
+pub fn write_disabled(transaction: &Transaction<'_>, projects: &Projects) -> anyhow::Result<()> {
     transaction.execute("DELETE FROM project_sources_off", [])?;
     for source in projects.disabled() {
         transaction.execute("INSERT INTO project_sources_off(source) VALUES(?1)", [source])?;

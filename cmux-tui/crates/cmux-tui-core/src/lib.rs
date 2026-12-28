@@ -69,9 +69,9 @@ mod conversation_search;
 mod conversation_store;
 pub mod daemon_env;
 mod server_hooks;
-pub(crate) use cmux_tui_hosts::thread_qos;
 #[cfg(unix)]
 pub use cmux_tui_git::blob_fetch;
+pub(crate) use cmux_tui_hosts::thread_qos;
 use cmux_tui_util::debug_spans;
 mod browser_profile_ops;
 mod browser_site_engines;
@@ -96,7 +96,7 @@ pub mod projection;
 pub use cmux_tui_git::projection_ns;
 /// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
 #[cfg(unix)]
-pub use cmux_tui_hosts::tool_packs;
+pub mod tool_packs;
 /// The image paste spool; the cmux-tui-image-paste crate, re-exported at the old path.
 #[cfg(unix)]
 use cmux_tui_image_paste::image_paste;
@@ -116,9 +116,9 @@ mod mux;
 /// Remote access state; the cmux-tui-remote-access crate, re-exported at the old paths.
 use cmux_tui_remote_access::pairing;
 mod output_store;
+pub(crate) use cmux_tui_hosts::paste_pacing;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
 pub(crate) use cmux_tui_util::panic_free;
-pub(crate) use cmux_tui_hosts::paste_pacing;
 mod program_resume;
 mod program_status;
 mod prompt_mode_reset;
@@ -145,18 +145,18 @@ mod resource_router;
 mod resource_screen;
 mod resource_selector;
 mod resource_tab;
-pub(crate) use cmux_tui_hosts::restore_progress;
 pub use cmux_tui_apps::safe_mode_flag;
+pub(crate) use cmux_tui_hosts::restore_progress;
 mod scripts;
 pub mod scrolled_back_anchor;
 pub(crate) use cmux_tui_hosts::serial_lanes;
 mod session_shutdown;
 mod shell_history;
 mod shell_integration;
-#[cfg(unix)]
-pub(crate) use cmux_tui_hosts::shell_runs;
-pub(crate) use cmux_tui_hosts::shell_state;
 pub use cmux_startup_timings as startup_timings;
+#[cfg(unix)]
+mod shell_runs;
+pub(crate) use cmux_tui_hosts::shell_state;
 use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;

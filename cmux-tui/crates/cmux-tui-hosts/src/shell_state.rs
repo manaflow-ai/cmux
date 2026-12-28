@@ -37,7 +37,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-
 /// The shell's path prefix for its state files (`<dir>/<terminal id>`).
 pub const SHELL_STATE_ENV: &str = "CMUX_TUI_SHELL_STATE";
 
@@ -229,14 +228,12 @@ fn new_nonce() -> io::Result<String> {
 /// Asks each shell in `targets` (terminal, shell pid) to save its state and
 /// waits for all answers together, at most `timeout`. `signal` delivers the
 /// request (SIGWINCH to the pid; a test's own function).
-pub fn save_all<T: AsRef<str> + Clone>(
+pub fn save_all<T: AsRef<str> + Clone + Eq + std::hash::Hash>(
     dir: &ShellStateDir,
     targets: &[(T, u32)],
     timeout: Duration,
     signal: &dyn Fn(u32) -> bool,
-) -> HashMap<T, SaveOutcome>
-where
-    T: Eq + std::hash::Hash, {
+) -> HashMap<T, SaveOutcome> {
     let mut outcomes = HashMap::new();
     let mut waiting = Vec::new();
     for (terminal, pid) in targets {

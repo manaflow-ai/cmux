@@ -39,10 +39,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui-hosts/src/launch_credential/*",
   "cmux-tui/crates/cmux-tui-hosts/src/remote_host/*",
   "cmux-tui/crates/cmux-tui-hosts/src/shell_integration/*",
-  "cmux-tui/crates/cmux-tui-hosts/src/shell_runs/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/project_sources/*",
-  "cmux-tui/crates/cmux-tui-hosts/src/tool_packs/*",
   "cmux-tui/crates/cmux-tui-core/data/emulated-devices.json",
   "cmux-tui/crates/cmux-tui-core/src/program_resume/nvim-program-resume.lua",
 ]

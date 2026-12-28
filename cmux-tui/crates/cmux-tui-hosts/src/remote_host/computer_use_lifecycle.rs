@@ -89,12 +89,7 @@ impl RemoteHostSupervisor {
     /// An agent's turn ended: `session` (or, with `prefix`, every session
     /// whose key starts with it) is no longer using Computer Use. Returns at
     /// once; the worker is told on a thread of its own.
-    pub fn notify_turn_ended(
-        &self,
-        own: &ComputerUseHost,
-        session: String,
-        prefix: bool,
-    ) {
+    pub fn notify_turn_ended(&self, own: &ComputerUseHost, session: String, prefix: bool) {
         if own.configured() {
             let own = own.clone();
             let session_own = session.clone();

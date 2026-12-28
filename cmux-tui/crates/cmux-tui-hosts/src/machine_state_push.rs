@@ -31,7 +31,6 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use zeroize::Zeroizing;
 
-
 /// The event the app hears: `{machine, kind: "record" | "live" | "lost", record?}`.
 pub const EVENT: &str = "apps-cloud-machine";
 /// A frame is at most this many bytes (the platform's are a record; URLSession's own default).

@@ -133,11 +133,7 @@ impl PreviewPlaces {
     /// The person moved, resized, hid or showed `session`'s card
     /// (`{x?, y?, size?, hidden?}`; a missing key keeps its value). Returns
     /// the card's line to send now (decorated), when the session has one.
-    pub fn update(
-        &mut self,
-        session: &str,
-        update: &Value,
-    ) -> Result<Option<Value>, String> {
+    pub fn update(&mut self, session: &str, update: &Value) -> Result<Option<Value>, String> {
         if session.is_empty() || session.len() > 256 {
             return Err("computer_use.preview needs a session".into());
         }
