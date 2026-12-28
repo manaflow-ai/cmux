@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52285968688",
+  "recorded_at": "2026-12-28T11:42:36Z",
+  "reason": "cmux-tui a8fc3c820cd3 changes the image's cmux-tui (pinned 83cdc68732be)",
+  "dry_run": false,
+  "cmux_tui": "a8fc3c820cd307bc3472287744378343da75408d",
+  "fixes": [
+    {
+      "sha": "a8fc3c820cd307bc3472287744378343da75408d",
+      "mergedAt": "2026-12-28T11:14:50Z",
+      "subject": "fix(cmux-automations): reload authoritative history before launching queued work (#90548)"
+    },
+    {
+      "sha": "0ca5f08e60826948a8fc2208248b422099fccadc",
+      "mergedAt": "2026-12-28T11:09:31Z",
+      "subject": "feat(acpmux): add --kind, --contains, and --compact filtering to CLI tail (#90549)"
+    },
+    {
+      "sha": "db777035561fcbc6ac1c2470dd9c38843362cf0e",
+      "mergedAt": "2026-12-28T11:04:40Z",
+      "subject": "perf(cmux-tab-discard): O(N) top-K discard planning, zero-alloc host exclusions/Mode visitor, and in-place ProbeHistory (#90559)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T11:42:36Z",
+    "snapshot_id": "sh-d631a55e4cf347118bf8df0c01b45c81",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52285968688): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6b422e5ef3f63b35d10faee099929d5c35d1a37d",
+    "image": "cloud-native-auto-a8fc3c82-52285968688-1",
+    "revision": "ci-52285968688-1",
+    "at": "2026-12-28T11:42:36Z"
+  },
+  "rolled_back": false
+}
