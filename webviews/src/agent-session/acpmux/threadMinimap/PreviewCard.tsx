@@ -358,11 +358,23 @@ export const PreviewCard = React.forwardRef<
   const placedFor = useRef<PlacedContent | null>(null);
   /// The one place a commit asked for, waiting: in the next frame's animation callbacks (before it
   /// paints) or right after it paints. 0 when none waits; a newer place or unmount clears it.
-  const placeLater = useRef<{ token: number; frame: number; beforePaint: boolean }>({
+  const placeLater = useRef<{
+    token: number;
+    frame: number;
+    timer: ReturnType<typeof setTimeout> | undefined;
+    beforePaint: boolean;
+  }>({
     token: 0,
     frame: 0,
+    timer: undefined,
     beforePaint: false,
   });
+  const cancelPlaceLater = () => {
+    const waiting = placeLater.current;
+    if (waiting.frame !== 0) cancelAnimationFrame(waiting.frame);
+    if (waiting.timer !== undefined) clearTimeout(waiting.timer);
+    placeLater.current = { token: 0, frame: 0, timer: undefined, beforePaint: false };
+  };
   const placeTokens = useRef(0);
   const placeSoon = useCallback(
     (beforePaint: boolean) => {
@@ -373,17 +385,26 @@ export const PreviewCard = React.forwardRef<
       }
       const waiting = placeLater.current;
       if (waiting.token !== 0 && (waiting.beforePaint || !beforePaint)) return;
-      if (waiting.token !== 0) cancelAnimationFrame(waiting.frame);
+      cancelPlaceLater();
       const token = ++placeTokens.current;
       const run = () => {
         if (placeLater.current.token !== token) return;
-        placeLater.current = { token: 0, frame: 0, beforePaint: false };
+        placeLater.current = { token: 0, frame: 0, timer: undefined, beforePaint: false };
         place();
       };
       placeLater.current = {
         token,
         beforePaint,
-        frame: requestAnimationFrame(beforePaint ? run : () => setTimeout(run, 0)),
+        timer: undefined,
+        frame: requestAnimationFrame(
+          beforePaint
+            ? run
+            : () => {
+                if (placeLater.current.token !== token) return;
+                placeLater.current.frame = 0;
+                placeLater.current.timer = setTimeout(run, 0);
+              },
+        ),
       };
     },
     [place],
@@ -433,8 +454,7 @@ export const PreviewCard = React.forwardRef<
         ? originAt.current
         : null;
     if (!opening && cachedOrigin && placedHeight.current >= 0) {
-      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-      placeLater.current = { token: 0, frame: 0, beforePaint: false };
+      cancelPlaceLater();
       move(node, cachedOrigin, placedHeight.current);
       return;
     }
@@ -446,17 +466,10 @@ export const PreviewCard = React.forwardRef<
       placeSoon(true);
       return;
     }
-    if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-    placeLater.current = { token: 0, frame: 0, beforePaint: false };
+    cancelPlaceLater();
     place();
   });
-  useLayoutEffect(
-    () => () => {
-      if (placeLater.current.token !== 0) cancelAnimationFrame(placeLater.current.frame);
-      placeLater.current = { token: 0, frame: 0, beforePaint: false };
-    },
-    [],
-  );
+  useLayoutEffect(() => cancelPlaceLater, []);
   // After the card is placed, so the blur's first measure finds it where it draws.
   // Over the composer, which takes no filter, it keeps the page's glass (data-glass-keeps-underlay):
   // on the App's glass alone the composer's text would read crisp through it.
