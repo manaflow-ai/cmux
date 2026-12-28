@@ -52,8 +52,9 @@ const GROUP_FIRST_ESTIMATE = 76;
 const GROUP_HEAD_ESTIMATE = 96;
 /** Top padding of `.keys-scroll`, where the windowed rows start. */
 const SCROLL_PAD = 4;
-/** About one viewport of rows above and below the visible ones. */
-const OVERSCAN = 16;
+/** Half a viewport of rows above and below the visible ones (keeps scroll smooth without
+ * mounting ~32 offscreen rows on the first search keystroke). */
+const OVERSCAN = 6;
 
 type SizeKind = "group-first" | "group-head" | "when" | "plain";
 
@@ -214,6 +215,21 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       const kind = slotSizeKind(list.rows[index]!, groupMeta?.[index]);
       return sizes.current.get(kind) ?? estimateForKind(kind);
     },
+    // Avoid forced synchronous offsetHeight layouts during search keystrokes: use ResizeObserver's
+    // borderBoxSize once the browser finishes its own layout pass, and reuse cached/estimated slot
+    // heights during synchronous mount/mode-switch commits.
+    measureElement: (element, entry, instance) => {
+      const box = entry?.borderBoxSize?.[0];
+      if (box) {
+        const size = Math.round(box.blockSize);
+        const kind = (element as HTMLElement).dataset.size as SizeKind | undefined;
+        if (kind && size > 0) sizes.current.set(kind, size);
+        return size;
+      }
+      const index = instance.indexFromElement(element);
+      const key = instance.options.getItemKey(index);
+      return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(index);
+    },
     getItemKey: rowKey,
     indexAttribute: "data-vindex",
     overscan: OVERSCAN,
@@ -229,38 +245,72 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
     },
   });
   // A row's place (`data-vindex` on the slot, `data-index` and `aria-rowindex` on `.keys-row`) is
-  // written imperatively so removing a row never redraws unchanged siblings.
+  // written imperatively so removing a row never redraws unchanged siblings. Ref callbacks only
+  // write attributes and queue mounted slots; all offsetHeight / measureElement reads run together
+  // in one batched pass in useLayoutEffect so N newly mounted slots trigger 1 layout, not N.
   const places = useRef(list.index);
   places.current = list.index;
-  const measure = useCallback(
-    (node: HTMLElement | null) => {
-      if (node) placeSlot(node, places.current);
-      const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
-      virtualizer.measureElement(node);
-    },
-    [virtualizer],
-  );
-  useLayoutEffect(() => {
-    for (const node of listBody.current?.querySelectorAll<HTMLElement>(":scope > .keys-slot") ?? [])
-      placeSlot(node, list.index);
-  }, [list]);
-  const prevFlat = useRef(isFlat);
-  useLayoutEffect(() => {
-    if (prevFlat.current !== isFlat) {
-      prevFlat.current = isFlat;
-      virtualizer.measure();
+  const pendingMeasure = useRef(new Set<HTMLElement>());
+  const unmountedSlots = useRef(false);
+  const measure = useCallback((node: HTMLElement | null) => {
+    if (node) {
+      placeSlot(node, places.current);
+      pendingMeasure.current.add(node);
+    } else {
+      unmountedSlots.current = true;
     }
-  }, [isFlat, virtualizer]);
+  }, []);
+  const prevList = useRef(list);
+  const prevFlat = useRef(isFlat);
   // A new selection scrolls its row into view; the selected row is always mounted.
   const revealed = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (snap.selection === revealed.current) return;
-    revealed.current = snap.selection;
-    if (selectedIndex < 0) return;
-    scroller.current
-      ?.querySelector<HTMLElement>(`.keys-row[data-index="${selectedIndex}"]`)
-      ?.scrollIntoView?.({ block: "nearest" });
+    const bodyEl = listBody.current;
+    // Phase 1 (writes only): update surviving slots' indices when the row list changed.
+    if (prevList.current !== list) {
+      prevList.current = list;
+      if (bodyEl) {
+        const children = bodyEl.children;
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i] as HTMLElement;
+          if (child.classList.contains("keys-slot")) placeSlot(child, list.index);
+        }
+      }
+    }
+    // Phase 2 (pure JS cache maintenance): coalesce unmount cleanup and grouped<->flat resets.
+    if (unmountedSlots.current) {
+      unmountedSlots.current = false;
+      virtualizer.measureElement(null);
+    }
+    const flatChanged = prevFlat.current !== isFlat;
+    if (flatChanged) {
+      prevFlat.current = isFlat;
+      virtualizer.measure();
+    }
+    // Phase 3 (register with ResizeObserver; zero forced synchronous layout): custom measureElement
+    // uses ResizeObserver borderBoxSize after the browser's own layout pass instead of offsetHeight.
+    if (flatChanged && bodyEl) {
+      const children = bodyEl.children;
+      for (let i = 0; i < children.length; i += 1) {
+        const slot = children[i] as HTMLElement;
+        if (slot.classList.contains("keys-slot")) virtualizer.measureElement(slot);
+      }
+      pendingMeasure.current.clear();
+    } else if (pendingMeasure.current.size > 0) {
+      for (const slot of pendingMeasure.current) {
+        if (slot.isConnected) virtualizer.measureElement(slot);
+      }
+      pendingMeasure.current.clear();
+    }
+    // Phase 4 (selection reveal): skip scrollIntoView when row 0 is already at the top.
+    if (snap.selection !== revealed.current) {
+      revealed.current = snap.selection;
+      if (selectedIndex >= 0 && (selectedIndex > 0 || (scroller.current?.scrollTop ?? 0) > 0)) {
+        scroller.current
+          ?.querySelector<HTMLElement>(`.keys-row[data-index="${selectedIndex}"]`)
+          ?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
   });
   const rowFocus = (event: FocusEvent) => {
     setFocusedRow((event.target as Element).closest<HTMLElement>(".keys-row")?.dataset.row);
@@ -649,7 +699,8 @@ function placeSlot(slot: HTMLElement, places: ReadonlyMap<string, number>): void
   if (index === undefined) return;
   const value = String(index);
   if (slot.dataset.vindex !== value) slot.dataset.vindex = value;
-  const row = slot.querySelector<HTMLElement>(":scope > .keys-row");
+  const last = slot.lastElementChild as HTMLElement | null;
+  const row = last?.classList.contains("keys-row") ? last : slot.querySelector<HTMLElement>(":scope > .keys-row");
   if (row && row.dataset.index !== value) {
     row.dataset.index = value;
     row.setAttribute("aria-rowindex", String(index + 2));
