@@ -237,6 +237,7 @@ where
     {
         fields.insert("error".into(), json!(error));
         fields.insert("stale".into(), json!(true));
+        fields.insert("fresh".into(), json!(false));
         return Ok(kept);
     }
     match fallback().await {

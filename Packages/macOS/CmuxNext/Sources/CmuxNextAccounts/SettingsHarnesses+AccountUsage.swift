@@ -36,15 +36,17 @@ enum SettingsAccountUsage {
         return text.isEmpty ? nil : text
     }
 
-    /// Parses an `_acpmux/account/usage` reply into its `usageLimits` (`.null` when none was read)
-    /// and whether the daemon reports the kept snapshot is still within its fresh window.
-    nonisolated static func usageReply(_ data: Data) -> (limits: JSONValue, fresh: Bool) {
+    /// Parses an `_acpmux/account/usage` reply into its `usageLimits` (`.null` when none was read),
+    /// whether the daemon reports a non-stale snapshot still within its fresh window (`fresh`), and
+    /// whether the reply is a `stale` fallback after a failed live read.
+    nonisolated static func usageReply(_ data: Data) -> (limits: JSONValue, fresh: Bool, stale: Bool) {
         guard let parsed = try? JSONValue.parse(data),
               let limits = parsed["usageLimits"],
               limits["windows"]?.arrayValue != nil else {
-            return (.null, false)
+            return (.null, false, false)
         }
-        return (limits, parsed["fresh"]?.boolValue == true)
+        let stale = parsed["stale"]?.boolValue == true
+        return (limits, !stale && parsed["fresh"]?.boolValue == true, stale)
     }
 
     /// The `usageLimits` of an `_acpmux/account/usage` reply; null when it read none.
@@ -52,8 +54,9 @@ enum SettingsAccountUsage {
         usageReply(data).limits
     }
 
-    /// Publishes an account's kept snapshot immediately; returns true when the snapshot is already
-    /// fresh and no live read is needed.
+    /// Publishes an account's kept snapshot immediately; returns true when the daemon reports it is
+    /// still within its fresh window so this refresh skips the live read without starting a new
+    /// client-side freshness window.
     @MainActor
     private static func applyKept(
         for harnesses: SettingsHarnesses,
@@ -68,23 +71,24 @@ enum SettingsAccountUsage {
         if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
         if isFresh && !recheck {
             harnesses.usageReading.remove(id)
-            harnesses.usageReadAt[id] = .now
             return true
         }
         return false
     }
 
     /// Publishes an account's live usage reading immediately, skipping no-op writes when unchanged.
+    /// Only non-stale live replies stamp `usageReadAt` so stale fallbacks always revalidate next time.
     @MainActor
     private static func applyLive(
         for harnesses: SettingsHarnesses,
         id: String,
         limits: JSONValue?,
+        stale: Bool,
         listed: Set<String>
     ) {
         harnesses.usageReading.remove(id)
         if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
-        if let limits, limits != .null { harnesses.usageReadAt[id] = .now }
+        if let limits, limits != .null, !stale { harnesses.usageReadAt[id] = .now }
         if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
             harnesses.accountUsage[id] = limits
         }
@@ -137,7 +141,8 @@ enum SettingsAccountUsage {
                         params["claudeCredentials"] = text
                     }
                     let data = try? await harnesses.callAccounts(environment, .accountUsage, params)
-                    await applyLive(for: harnesses, id: id, limits: data.map(usageLimits), listed: listed)
+                    let live = data.map(usageReply)
+                    await applyLive(for: harnesses, id: id, limits: live?.limits, stale: live?.stale ?? false, listed: listed)
                 }
             }
         }

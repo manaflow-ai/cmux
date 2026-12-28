@@ -268,6 +268,46 @@ import Testing
         #expect(harnesses.state["usagePending"] == .array([]))
         let accounts = try #require(harnesses.state["accounts"]?.arrayValue)
         #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
+        // Must not start a new 60s client freshness window from a persisted snapshot.
+        #expect(harnesses.usageReadAt["codex-login"] == nil)
+    }
+
+    /// A `stale: true` live fallback shows the stale limits but never stamps `usageReadAt`, so the
+    /// next non-recheck refresh still asks the daemon again.
+    @Test func staleLiveFallbackDoesNotMarkAccountFresh() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-stale-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let staleLive = Data(#"{"id":"codex-login","stale":true,"error":"offline","usageLimits":{"windows":[{"id":"session","usedPercent":33,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                let flat = params.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    if let flag = value as? Bool { return flag ? "true" : "false" }
+                    return nil
+                }
+                calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage:
+                    if (params["keptOnly"] as? Bool) == true {
+                        return Data(#"{"id":"codex-login","kept":true,"fresh":false,"usageLimits":null}"#.utf8)
+                    }
+                    return staleLive
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+        await harnesses.refresh()
+        #expect(harnesses.accountUsage["codex-login"]?["plan"] == .string("pro"))
+        #expect(harnesses.usageReadAt["codex-login"] == nil)
+        let countAfterFirst = Self.usageAsks(calls).count
+        await harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(calls).count > countAfterFirst)
     }
 
     /// Re-opening Models within the fresh window skips redundant usage reads unless `recheck: true`
