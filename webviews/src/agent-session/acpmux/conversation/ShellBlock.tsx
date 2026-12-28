@@ -12,6 +12,7 @@ import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { cornerAction } from "./cornerActions";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../i18n";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
@@ -250,28 +251,50 @@ function useWrappedRows(
       cachedRow = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
       return cachedRow;
     };
-    const measure = (refreshLineHeight: boolean) => {
+    let lastTall: boolean | undefined;
+    const readTall = (refreshLineHeight: boolean): boolean | undefined => {
       const output = resolveOutput();
-      if (!output) {
-        setTall(false);
-        return;
+      if (!output) return false;
+      const outputHeight = output.getBoundingClientRect().height;
+      // Ignore hidden-tab 0x0 collapse so wrapped shell blocks keep their preview state across tab switches.
+      if (outputHeight <= 0 && box.clientWidth <= 0 && box.clientHeight <= 0 && lastTall !== undefined) {
+        return undefined;
       }
       const row = refreshLineHeight || !(cachedRow > 0) ? readLineHeight() : cachedRow;
-      setTall(row > 0 && output.getBoundingClientRect().height > PREVIEW_LINES * row + 1);
+      return row > 0 && outputHeight > PREVIEW_LINES * row + 1;
     };
+    const applyTall = (next: boolean | undefined, sync: boolean) => {
+      if (next === undefined || next === lastTall) return;
+      lastTall = next;
+      const commit = () => setTall(next);
+      if (sync) {
+        // row-motion-ok: pre-paint ResizeObserver wrapped-output overflow check in Phase 2 (no row self-motion)
+        flushSync(commit);
+      } else {
+        commit();
+      }
+    };
+    const measure = (refreshLineHeight: boolean) => applyTall(readTall(refreshLineHeight), false);
     measure(true);
     if (!view?.ResizeObserver) return;
     // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
     const doc = box.ownerDocument;
     let pending = false;
     let pendingRefreshLineHeight = false;
-    const measureOrDefer = (refreshLineHeight: boolean) => {
+    let observing = false;
+    const measureOrDefer = (refreshLineHeight: boolean, fromObserver: boolean): (() => void) | void => {
       if (isPageHidden(doc)) {
         pending = true;
         if (refreshLineHeight) pendingRefreshLineHeight = true;
         return;
       }
-      measure(refreshLineHeight);
+      const next = readTall(refreshLineHeight);
+      if (next === undefined || next === lastTall) return;
+      if (fromObserver) {
+        const useSync = observing;
+        return () => applyTall(next, useSync);
+      }
+      applyTall(next, false);
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
@@ -282,14 +305,18 @@ function useWrappedRows(
       }
     }, doc);
     const stops = new Map<Element, () => void>();
-    const onBoxResize = () => measureOrDefer(true);
-    const onOutputResize = () => measureOrDefer(false);
-    const watchNode = (node: Element | null, onResize: () => void) => {
+    const onBoxResize = () => measureOrDefer(true, true);
+    const onOutputResize = () => measureOrDefer(false, true);
+    const onUiScaleChange = () => {
+      measureOrDefer(true, false);
+    };
+    const watchNode = (node: Element | null, onResize: () => (() => void) | void) => {
       if (!node || stops.has(node)) return;
       stops.set(node, observeElementResize(node, onResize));
     };
     watchNode(box, onBoxResize);
     watchNode(resolveOutput(), onOutputResize);
+    observing = true;
     const changed = new view.MutationObserver(() => {
       cachedOutput = null;
       const output = resolveOutput();
@@ -300,13 +327,13 @@ function useWrappedRows(
         }
       }
       watchNode(output, onOutputResize);
-      measureOrDefer(true);
+      measureOrDefer(true, false);
     });
     changed.observe(box, { childList: true });
-    view.addEventListener?.("cmux-ui-scale-change", onBoxResize);
+    view.addEventListener?.("cmux-ui-scale-change", onUiScaleChange);
     return () => {
       stopVisibility();
-      view.removeEventListener?.("cmux-ui-scale-change", onBoxResize);
+      view.removeEventListener?.("cmux-ui-scale-change", onUiScaleChange);
       for (const stop of stops.values()) stop();
       stops.clear();
       changed.disconnect();

@@ -350,7 +350,7 @@ export class ResizableTableView extends TableView {
     this.dom.addEventListener("scroll", this.layoutChanged, { passive: true });
     this.dom.addEventListener("wheel", this.shiftWheel, { passive: false });
     // The box and the table change size with the pane, the text width, an edit and a column drag.
-    this.stopResize = observeElementsResize([this.dom, this.table], this.layoutChanged);
+    this.stopResize = observeElementsResize([this.dom, this.table], this.onResize);
     this.unsubscribe = widths?.subscribe(() => this.applySaved()) ?? (() => {});
     // Its thin thumb fades in and out under the scrollbar fade (scrollers.ts SIDEWAYS_INK).
     this.unfade = followShownScrollerFade(this.dom, SIDEWAYS_INK);
@@ -371,18 +371,50 @@ export class ResizableTableView extends TableView {
    * A scroll or a size change moved the boundaries under a still pointer: the line follows the
    * pointer (shown only if it is on a boundary now), never stays where the pointer no longer is.
    */
-  private readonly layoutChanged = (): void => {
+  private prepareLayoutChanged(fromObserver: boolean): (() => void) | undefined {
     const box = this.dom;
     const scrollLeft = box.scrollLeft;
     const clientWidth = box.clientWidth;
     const scrollWidth = box.scrollWidth;
+    // Ignore hidden-tab 0-width collapse during ResizeObserver callbacks so edge fades and
+    // sideways-scroll state stay intact across tab switches.
+    if (fromObserver && clientWidth <= 0 && box.getBoundingClientRect().width <= 0) return undefined;
     const edges = sidewaysEdges({ scrollLeft, clientWidth, scrollWidth });
-    if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
-    if (box.hasAttribute(MORE_RIGHT_ATTRIBUTE) !== edges.right) box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
     const sideways = clientWidth < scrollWidth - 0.5;
-    if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
-    if (!this.dragging) this.refresh();
+    const shouldRefresh = !this.dragging;
+    let handlePlan:
+      | {
+          hit: { column: number; line: number; start: number; end: number } | null;
+          boxRect: DOMRect;
+          tableRect: DOMRect;
+        }
+      | undefined;
+    if (shouldRefresh && this.pointer) {
+      const tableRect = this.table.getBoundingClientRect();
+      if (this.pointer.y >= tableRect.top && this.pointer.y < tableRect.bottom) {
+        const boxRect = box.getBoundingClientRect();
+        handlePlan = { hit: this.hit(this.pointer.x, boxRect, tableRect), boxRect, tableRect };
+      } else {
+        handlePlan = { hit: null, boxRect: tableRect, tableRect };
+      }
+    }
+    return () => {
+      if (box.hasAttribute(MORE_LEFT_ATTRIBUTE) !== edges.left) box.toggleAttribute(MORE_LEFT_ATTRIBUTE, edges.left);
+      if (box.hasAttribute(MORE_RIGHT_ATTRIBUTE) !== edges.right)
+        box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
+      if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
+      if (shouldRefresh) {
+        if (!this.pointer || !handlePlan || !handlePlan.hit) this.hide();
+        else this.place(handlePlan.hit, handlePlan.boxRect, handlePlan.tableRect);
+      }
+    };
+  }
+
+  private readonly layoutChanged = (): void => {
+    this.prepareLayoutChanged(false)?.();
   };
+
+  private readonly onResize = (): (() => void) | undefined => this.prepareLayoutChanged(true);
 
   private readonly leave = (): void => {
     this.pointer = null;
