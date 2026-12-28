@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52226068592",
+  "recorded_at": "2026-12-28T05:17:29Z",
+  "reason": "cmux-tui 7bf887b41a00 changes the image's cmux-tui (pinned b56d56ffcf75)",
+  "dry_run": false,
+  "cmux_tui": "7bf887b41a001dcdcfff76c74c717072084c5f5d",
+  "fixes": [
+    {
+      "sha": "7bf887b41a001dcdcfff76c74c717072084c5f5d",
+      "mergedAt": "2026-12-27T20:15:29-08:00",
+      "subject": "perf(cmux-design-core): zero-alloc menu shortcut matching & TypeSelect reuse, LUT hex/CSS formatting, and zero-alloc wallpaper extension/hash/URL checks (Wave 45) (#90386)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T05:17:29Z",
+    "snapshot_id": "sh-1c6be9f5747a4d5d896e8f2aeceb4002",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52226068592): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "56c447004deb4dd902b31e6fa2c2207c491cf783",
+    "image": "cloud-native-auto-7bf887b4-52226068592-1",
+    "revision": "ci-52226068592-1",
+    "at": "2026-12-28T05:17:29Z"
+  },
+  "rolled_back": false
+}
