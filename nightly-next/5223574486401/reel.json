@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "build": "5223574486401",
+  "notes": "notes/5223574486401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90405,
+      "title": "fix(webviews): guard script copy reset, RenderCard opens, VariantPick keys, and retry lifecycles (Wave 31)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90382,
+      "title": "perf(sidebar): zero-alloc UTF-8 filter/status/signature fast paths and single-pass layout/tree/priority walks (wave 31a)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90382/hv-a73ecea2174c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90397,
+      "title": "fix(ui-gallery): bound memory across sharded shoot, tour, and sidebar states playground",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90410,
+      "title": "perf(bundle): compress macOS pages/__shared chunks.pack entries with XZ/LZMA2 (-726 KiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90393,
+      "title": "perf(webviews): eliminate Wave 5 post-paint popover/resize shifts and Phase-1 DOM writes across 6 surfaces",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90393/hv-de9544da28f4-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90385,
+      "title": "fix(webviews): guard NeedsYou, CloudStartView, and RunBoard async lifecycles (Wave 30)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90385/hv-7ea917829c66-flow-after.mp4",
+      "source": "manual",
+      "note": "10 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90347,
+      "title": "fix(ci): restore CmuxMobileKit Linux build and declare swiftpm-v1 warm contract for swift-isolation-typecheck",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90409,
+      "title": "chore(bundle-size): strip Sentry.framework local symbols even without LC_ATOM_INFO (-525 KiB/arch)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90377,
+      "title": "perf(cmux-projection): shared LUT hex/unhex & stack hash paths, zero-alloc SigV4 authorization, O(N) branch_segment, const FastCDC gear table, and direct share Ask serialization (Wave 44)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90351,
+      "title": "perf(bundle): compress macOS-only agent-pane and webviews-app chunks with XZ/LZMA2 (-711 KiB)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
