@@ -62,10 +62,15 @@ const NAMED: Record<string, string> = {
   "=": "Equal",
 };
 
+const LOWER_ALPHA_RE = /^[a-z]$/;
+const DIGIT_RE = /^[0-9]$/;
+const FN_KEY_RE = /^f([1-9]|1[0-9])$/;
+const WS_SPLIT_RE = /\s+/;
+
 function keyCodeName(key: string): string | null {
-  if (/^[a-z]$/.test(key)) return `Key${key.toUpperCase()}`;
-  if (/^[0-9]$/.test(key)) return `Digit${key}`;
-  if (/^f([1-9]|1[0-9])$/.test(key)) return key.toUpperCase();
+  if (LOWER_ALPHA_RE.test(key)) return `Key${key.toUpperCase()}`;
+  if (DIGIT_RE.test(key)) return `Digit${key}`;
+  if (FN_KEY_RE.test(key)) return key.toUpperCase();
   return NAMED[key] ?? null;
 }
 
@@ -119,8 +124,10 @@ export function parseChord(text: string, api: MonacoKeyApi): number | null {
 
 /** A key string of one or two chords as a Monaco keybinding, or null. */
 export function parseKeySequence(text: string, api: MonacoKeyApi): number | null {
-  const chords = text.trim().split(/\s+/).filter(Boolean);
-  if (chords.length === 0 || chords.length > 2) return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const chords = trimmed.split(WS_SPLIT_RE);
+  if (chords.length > 2) return null;
   const first = parseChord(chords[0]!, api);
   if (first === null) return null;
   if (chords.length === 1) return first;
@@ -141,7 +148,9 @@ function editorWhen(when: unknown): string | undefined {
 export function keybindingEntries(value: unknown): KeybindingEntry[] {
   if (!Array.isArray(value)) return [];
   const out: KeybindingEntry[] = [];
-  for (const item of value.slice(0, 500)) {
+  const limit = Math.min(value.length, 500);
+  for (let i = 0; i < limit; i++) {
+    const item = value[i];
     if (!item || typeof item !== "object") continue;
     const { key, command, when } = item as Record<string, unknown>;
     if (typeof key !== "string" || typeof command !== "string" || !COMMAND.test(command)) continue;

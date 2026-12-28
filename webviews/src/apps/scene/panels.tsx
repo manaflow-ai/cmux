@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
 import { SessionInfoSection } from "../../agent-session/acpmux/session-info/SessionInfoSection";
@@ -81,10 +82,28 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    layout(element.getBoundingClientRect().height);
-    return observeElementResize(element, (entry) => {
+    const doc = element.ownerDocument;
+    let pending = false;
+    if (isPageHidden(doc)) pending = true;
+    else layout(element.getBoundingClientRect().height);
+    const stopResize = observeElementResize(element, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (entry) layout(entry.target.getBoundingClientRect().height);
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        layout(element.getBoundingClientRect().height);
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, [layout]);
   return (
     <div ref={box} className="cmux-app-scene-mount" data-status={status.state}>
