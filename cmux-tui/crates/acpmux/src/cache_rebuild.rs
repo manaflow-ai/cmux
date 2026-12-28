@@ -42,9 +42,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-pub use acpmux_claude_stdio::cache_rebuild::{
-    COMPACTED, CallRebuilds, IDLE_1H_S, IDLE_5M_S, MIN_CONTEXT, rebuilt,
-};
+#[cfg(test)]
+pub use acpmux_claude_stdio::cache_rebuild::CallRebuilds;
+pub use acpmux_claude_stdio::cache_rebuild::{COMPACTED, IDLE_1H_S, IDLE_5M_S, rebuilt};
 
 /// What the next turn's rebuild is measured against: the last turn's context and when it ended.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]

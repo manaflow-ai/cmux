@@ -1,7 +1,6 @@
 //! What the log keeps of Claude's raw assistant and user lines (`logged_bodies.rs`).
 
 use super::*;
-use acpmux_rpc::rpc::Message;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 

@@ -1,7 +1,6 @@
 //! Claude Code's `hook_callback` control requests (`hook_callback.rs`).
 
 use super::*;
-use acpmux_claude_stdio::test_support::hook_callback::*;
 use acpmux_claude_stdio::test_support::{dedupe, outbound, policy_gate};
 use acpmux_rpc::rpc::{Message, method};
 use serde_json::{Value, json};

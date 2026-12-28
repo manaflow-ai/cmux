@@ -319,6 +319,7 @@ impl SentRows {
 
     /// The change of `session`'s row to `row` (`full`: the row with its tools), and what this
     /// connection holds of it from now on.
+    #[cfg(test)]
     pub(crate) fn change(&mut self, session: &str, full: bool, row: &Value) -> Change {
         self.change_with_shape(session, full, row, Arc::new(shape_of(row)))
     }
