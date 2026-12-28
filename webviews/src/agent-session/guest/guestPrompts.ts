@@ -97,24 +97,51 @@ export class GuestPrompts {
 
   /** A `prompt_state` from the room; one for a message this tab does not hold is ignored. */
   update(state: GuestPromptState): void {
-    if (!STATES.has(state.state) || !this.prompts.some((prompt) => prompt.clientId === state.client_id)) return;
-    this.set(
-      this.prompts.map((prompt) =>
-        prompt.clientId === state.client_id
-          ? { ...prompt, state: state.state, ...(state.reason ? { reason: state.reason } : {}) }
-          : prompt,
-      ),
-    );
+    if (!STATES.has(state.state)) return;
+    let next: GuestPrompt[] | undefined;
+    for (let i = 0; i < this.prompts.length; i += 1) {
+      const prompt = this.prompts[i]!;
+      if (prompt.clientId !== state.client_id) continue;
+      if (!next) next = this.prompts.slice();
+      next[i] = { ...prompt, state: state.state, ...(state.reason ? { reason: state.reason } : {}) };
+    }
+    if (next) this.set(next);
   }
 
   /** A snapshot's prompt states (this guest's held ones and its newest decided ones). */
   snapshot(states: readonly GuestPromptState[]): void {
-    for (const state of states) this.update(state);
+    if (states.length === 0 || this.prompts.length === 0) return;
+    const indexById = new Map<string, number[]>();
+    for (let i = 0; i < this.prompts.length; i += 1) {
+      const id = this.prompts[i]!.clientId;
+      const list = indexById.get(id);
+      if (list) list.push(i);
+      else indexById.set(id, [i]);
+    }
+    let next: GuestPrompt[] | undefined;
+    for (let s = 0; s < states.length; s += 1) {
+      const state = states[s]!;
+      if (!STATES.has(state.state)) continue;
+      const indices = indexById.get(state.client_id);
+      if (!indices) continue;
+      if (!next) next = this.prompts.slice();
+      for (let k = 0; k < indices.length; k += 1) {
+        const idx = indices[k]!;
+        const prompt = next[idx]!;
+        next[idx] = { ...prompt, state: state.state, ...(state.reason ? { reason: state.reason } : {}) };
+      }
+    }
+    if (next) this.set(next);
   }
 
   /** Messages the room took but the owner has not decided: the snapshot asks `prompt_status` for them. */
   held(): string[] {
-    return this.prompts.filter((prompt) => prompt.state === "held").map((prompt) => prompt.clientId);
+    const out: string[] = [];
+    for (let i = 0; i < this.prompts.length; i += 1) {
+      const prompt = this.prompts[i]!;
+      if (prompt.state === "held") out.push(prompt.clientId);
+    }
+    return out;
   }
 
   /** Messages the room never acknowledged: sent again, with the same client id, on each snapshot. */
@@ -124,18 +151,37 @@ export class GuestPrompts {
 
   /** Retry an explicitly refused send with its original id and saved text. */
   retry(clientId: string): void {
-    this.set(
-      this.prompts.map((prompt) =>
-        prompt.clientId === clientId && prompt.state === "refused"
-          ? { ...prompt, state: "sending", reason: undefined }
-          : prompt,
-      ),
-    );
+    let next: GuestPrompt[] | undefined;
+    for (let i = 0; i < this.prompts.length; i += 1) {
+      const prompt = this.prompts[i]!;
+      if (prompt.clientId === clientId && prompt.state === "refused") {
+        if (!next) next = this.prompts.slice();
+        next[i] = { ...prompt, state: "sending", reason: undefined };
+      }
+    }
+    if (next) this.set(next);
   }
 
   private set(next: GuestPrompt[]): void {
-    const decided = new Set(next.filter((prompt) => !isOpen(prompt)).slice(-DECIDED_KEPT));
-    this.prompts = next.filter((prompt) => isOpen(prompt) || decided.has(prompt));
+    let decidedCount = 0;
+    for (let i = 0; i < next.length; i += 1) {
+      if (!isOpen(next[i]!)) decidedCount += 1;
+    }
+    if (decidedCount <= DECIDED_KEPT) {
+      this.prompts = next;
+    } else {
+      let drop = decidedCount - DECIDED_KEPT;
+      const trimmed: GuestPrompt[] = [];
+      for (let i = 0; i < next.length; i += 1) {
+        const prompt = next[i]!;
+        if (!isOpen(prompt) && drop > 0) {
+          drop -= 1;
+          continue;
+        }
+        trimmed.push(prompt);
+      }
+      this.prompts = trimmed;
+    }
     try {
       const k = key(this.shareId);
       const raw = JSON.stringify(this.prompts);
