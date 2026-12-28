@@ -93,7 +93,9 @@ export function bySender(rows: readonly AcpmuxRow[]): { key: string; rows: Acpmu
     if (list) list.push(row);
     else groups.set(key, [row]);
   }
-  return [...groups].map(([key, list]) => ({ key, rows: list }));
+  const out: { key: string; rows: AcpmuxRow[] }[] = [];
+  for (const [key, list] of groups) out.push({ key, rows: list });
+  return out;
 }
 
 /// `rows`, then what waits at the transcript's end (`waiting`: the group of waiting messages, a
@@ -101,7 +103,10 @@ export function bySender(rows: readonly AcpmuxRow[]): { key: string; rows: Acpmu
 /// the bottom, under what waits, as a held prompt already sits over it in its turn (Leo, 2026-11-03:
 /// "thinking shimmer not being at the bottom looks bad").
 const WAITING_HISTORY = 4;
-const lastWaitingRuns: Array<{ rows: WeakRef<AcpmuxRow[]>; out: WeakRef<AcpmuxRow[]>; keepLimit: number }> = [];
+type WaitingRunEntry = { rows: WeakRef<AcpmuxRow[]>; out: WeakRef<AcpmuxRow[]>; keepLimit: number };
+const lastWaitingRuns: (WaitingRunEntry | undefined)[] = [];
+let lastWaitingHead = 0;
+let lastWaitingCount = 0;
 
 export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]): AcpmuxRow[] {
   if (waiting.length === 0) return rows;
@@ -109,12 +114,14 @@ export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]
   const hasLiveTail = Boolean(last && isLiveLine(last));
   const prefixLen = hasLiveTail ? rows.length - 1 : rows.length;
   const out = keptWith(rows, prefixLen, hasLiveTail ? [...waiting, last!] : waiting);
-  for (let i = lastWaitingRuns.length - 1; i >= 0; i -= 1) {
-    const entry = lastWaitingRuns[i]!;
+  for (let offset = 0; offset < lastWaitingCount; offset += 1) {
+    const idx = (lastWaitingHead - 1 - offset + WAITING_HISTORY) % WAITING_HISTORY;
+    const entry = lastWaitingRuns[idx];
+    if (!entry) continue;
     const prevRows = entry.rows.deref();
     const prevOut = entry.out.deref();
     if (!prevRows || !prevOut) {
-      lastWaitingRuns.splice(i, 1);
+      lastWaitingRuns[idx] = undefined;
       continue;
     }
     const common = notedKeptPrefix(prevRows, rows);
@@ -124,8 +131,9 @@ export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]
       break;
     }
   }
-  lastWaitingRuns.push({ rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen });
-  if (lastWaitingRuns.length > WAITING_HISTORY) lastWaitingRuns.shift();
+  lastWaitingRuns[lastWaitingHead] = { rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen };
+  lastWaitingHead = (lastWaitingHead + 1) % WAITING_HISTORY;
+  if (lastWaitingCount < WAITING_HISTORY) lastWaitingCount += 1;
   return out;
 }
 
@@ -140,8 +148,17 @@ export function pendingMessagesRow(
   queued: readonly AcpmuxRow[],
   last?: AcpmuxRow,
 ): AcpmuxRow | undefined {
-  const all = steers.length === 0 ? queued : queued.length === 0 ? steers : [...steers, ...queued];
-  const members = dedupeMessages(all.filter((row) => row.kind === QUEUED_MESSAGE || isWaitingMessage(row)));
+  const eligible: AcpmuxRow[] = [];
+  for (let i = 0; i < steers.length; i += 1) {
+    const row = steers[i]!;
+    if (row.kind === QUEUED_MESSAGE || isWaitingMessage(row)) eligible.push(row);
+  }
+  for (let i = 0; i < queued.length; i += 1) {
+    const row = queued[i]!;
+    if (row.kind === QUEUED_MESSAGE || isWaitingMessage(row)) eligible.push(row);
+  }
+  if (eligible.length === 0) return undefined;
+  const members = dedupeMessages(eligible);
   if (members.length === 0) return undefined;
   const held = last?.pendingMessages?.rows;
   if (held && held.length === members.length && held.every((row, index) => row === members[index])) return last;
