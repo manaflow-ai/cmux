@@ -20,14 +20,14 @@ fn stems(part: &str) -> Vec<String> {
 
 #[test]
 fn every_recipe_page_is_a_surface() {
-    let mut listed: Vec<String> = RECIPES.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let mut listed: Vec<String> = recipe_names().map(str::to_owned).collect();
     listed.sort();
     assert_eq!(listed, stems("recipes"), "add the new recipe page to RECIPES in customize/docs.rs");
 }
 
 #[test]
 fn every_prompt_page_is_listed() {
-    let mut listed: Vec<String> = PROMPTS.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let mut listed: Vec<String> = DOCS_PACK.keys().skip(RECIPE_COUNT).map(str::to_owned).collect();
     listed.sort();
     assert_eq!(listed, stems("prompts"), "add the new prompt page to PROMPTS in customize/docs.rs");
 }
@@ -40,8 +40,8 @@ fn every_surface_names_what_this_build_has() {
             assert!(schema.setting(key).is_some(), "{what}: {key} is not a setting");
         }
     }
-    for (name, page) in RECIPES {
-        if let Some(interface) = interface_of(page.get()) {
+    for (name, page) in recipe_entries() {
+        if let Some(interface) = interface_of(page) {
             assert!(
                 schema.extension_points.iter().any(|point| point.interface == interface),
                 "{name}: {interface} is not an interface of this build"
@@ -120,5 +120,5 @@ fn docs_and_prompts_answer_before_any_store() {
     assert!(text.contains("ui.animations.enabled") && text.contains("`quick`: 80 ms"), "{text}");
     let prompts = super::super::parse(&["prompts".to_owned()]).unwrap();
     let (_, json) = answer(&prompts).unwrap();
-    assert_eq!(json["prompts"].as_array().map(Vec::len), Some(PROMPTS.len()));
+    assert_eq!(json["prompts"].as_array().map(Vec::len), Some(DOCS_PACK.len() - RECIPE_COUNT));
 }
