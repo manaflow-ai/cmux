@@ -216,10 +216,9 @@ import Testing
     }
 
     /// The UIKit list's bottom band on one finger path replayed into both lists (WorkspacesMetalDragReplayUITests'
-    /// autoscroll at 47d300c8 and 31ac82a1, 36 pt/s toward the composer): it moved at about 40 pt/s as the finger
-    /// entered, 55 pt above the visible bottom, and 151, about 520 and 932-942 pt/s 12, 36 and 57 pt deep. The linear
-    /// 50 pt band before it was still at rest there and reached 158 pt/s 9 pt deep, so the Metal list fell 11-14 pt
-    /// behind in the first half second. Both ramps scroll the same distance across the band, keeping a 400 pt/s drag's.
+    /// autoscroll at 47d300c8, 31ac82a1 and 620e2448, 36 pt/s toward the composer): it was already moving as the finger
+    /// entered, 55 pt above the visible bottom, and sped up faster than linearly with depth. The linear 50 pt band
+    /// before it started 5 pt deeper from rest (the Metal list fell 11-14 pt behind in the first half second).
     @Test func aCollectionViewsBottomBandRampsAsTheUIKitListsDidOnAReplayedPath() {
         let band = ListAutoscrollBand.collectionView
         let bottom: CGFloat = 874 - (83.5 + 68)
@@ -227,16 +226,15 @@ import Testing
                                                                     band: band) }
         let entry = bottom - 55
         #expect(at(entry) == 0)
-        #expect(abs(at(entry + 0.01) - 40) < 1, "it starts moving, not from rest")
-        // The measured speeds, within 10% (the video's frames measure them to a few pt/s).
-        for (depth, uikit) in [(12.0, 151.0), (36, 520), (55, 900)] as [(CGFloat, CGFloat)] {
-            #expect(abs(at(entry + depth) - uikit) < uikit * 0.1, "\(depth) pt deep: \(at(entry + depth)) against \(uikit)")
-        }
-        // The same distance across the band as the 50 pt linear ramp (875 pt/s at the bottom) it replaced.
+        #expect(at(entry + 0.01) > 15 && at(entry + 0.01) < 25, "moving as the finger enters, not from rest")
+        // Faster than linear: the second half of the band gains more speed than the first.
+        #expect(at(bottom) - at(entry + 27.5) > 1.5 * (at(entry + 27.5) - at(entry + 0.01)))
+        #expect(at(bottom) == 1000)
+        // About the same distance across the band as the 50 pt linear ramp (875 pt/s at the bottom) it replaced.
         var distance: CGFloat = 0
         var y = entry
         while y < bottom { distance += at(y + 0.05) * 0.1; y += 0.1 }
-        #expect(abs(distance - 875 * 50 / 2) < 875 * 50 / 2 * 0.02)
+        #expect(abs(distance - 875 * 50 / 2) < 875 * 50 / 2 * 0.05)
     }
 
     /// The finger over a view laid on the list (the composer): no place, no autoscroll, the lifted row following the

@@ -158,13 +158,15 @@ public struct ListAutoscrollBand: Equatable, Sendable {
 
     /// A UICollectionView's drag autoscroll, fitted from the phone's UIKit Workspaces list's frames. The top band was never
     /// measured: a linear ramp to 1400 pt/s over 80 pt. The bottom band is the UIKit list's on one finger path replayed
-    /// into both lists (WorkspacesMetalDragReplayUITests' autoscroll, 36 pt/s toward the composer, runs at 47d300c8 and
-    /// 31ac82a1): it began about 55 pt above the visible bottom (874 - 83.5 safe area - 68 compose room = 723 pt) at about
-    /// 40 pt/s, then 154, 505 and 900 pt/s at 12, 36 and 55 pt deep (41 + 7.7 d + 0.14 d² pt/s). The 50 pt linear band
-    /// before it (17.5 pt/s per point, fitted from 400 pt/s drags) started 6 pt deeper and from rest, so the Metal list
-    /// fell 11-14 pt behind in the band's first half second, then matched. Both ramps scroll the same distance across the
-    /// band, so a fast drag's total (71-75 pt in the UIKit list) is kept.
+    /// into both lists (WorkspacesMetalDragReplayUITests' autoscroll, 36 pt/s toward the composer; runs at 47d300c8,
+    /// 31ac82a1 and 620e2448). The UIKit list began about 55 pt above the visible bottom (874 - 83.5 safe area - 68
+    /// compose room = 723 pt) at about 40 pt/s and rose faster than linearly: 41, 92, 186, 344 and about 600 pt/s 3, 9,
+    /// 18, 30 and 48 pt deep (the video's speeds, the same measure for both lists). The 50 pt linear band before it
+    /// (17.5 pt/s per point, fitted from 400 pt/s drags) started 5 pt deeper and from rest, so the Metal list fell 11-14
+    /// pt behind in the band's first half second; a first fit (40 pt/s at entry, 900 at the bottom, half quadratic) ran
+    /// 13-36 pt/s fast near the entry and 10-15% slow deep. Each ramp scrolls about the same distance across the band,
+    /// so a fast drag's total (71-75 pt in the UIKit list) is kept.
     public static let collectionView = ListAutoscrollBand(edge: 80, maxSpeed: 1400, linear: true,
-                                                          bottomEdge: 55, bottomMaxSpeed: 900,
-                                                          bottomCurve: 0.5, bottomFloor: 40)
+                                                          bottomEdge: 55, bottomMaxSpeed: 1000,
+                                                          bottomCurve: 0.6, bottomFloor: 20)
 }
