@@ -10350,6 +10350,138 @@
         }
       }
     },
+    "machineFileOpen.sharedEnd": {
+      "comment": "A typed text is the end of one machine's id and also another machine's name, or ends two ids. %1$@ is the typed text, %2$@ the full ids.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” fits more than one machine, by name or by the end of its id. Use a full id: %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” يطابق أكثر من جهاز، بالاسم أو بنهاية المعرّف. استخدم المعرّف الكامل: %2$@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” odgovara više računara, po imenu ili po kraju ID-a. Koristite cijeli ID: %2$@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” passer til mere end én maskine, ved navn eller ved slutningen af id'et. Brug et helt id: %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„%1$@“ passt auf mehrere Geräte, nach Name oder nach dem Ende der ID. Verwende eine vollständige ID: %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” coincide con más de una máquina, por el nombre o por el final del id. Usa un id. completo: %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "« %1$@ » correspond à plusieurs machines, par le nom ou par la fin de l’identifiant. Utilisez un identifiant complet : %2$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” corrisponde a più macchine, per nome o per la fine dell'ID. Usa un ID completo: %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%1$@」は、名前またはIDの末尾で複数のマシンに一致します。完全なIDを使ってください: %2$@"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” ត្រូវនឹងម៉ាស៊ីនលើសពីមួយ តាមឈ្មោះ ឬតាមចុង ID។ សូមប្រើ ID ពេញ៖ %2$@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@”이(가) 이름 또는 ID 끝부분으로 둘 이상의 기기와 일치합니다. 전체 ID를 사용하세요: %2$@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«%1$@» passer til mer enn én maskin, etter navn eller slutten av ID-en. Bruk en hel ID: %2$@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "„%1$@” pasuje do więcej niż jednej maszyny, według nazwy lub końca identyfikatora. Użyj pełnego identyfikatora: %2$@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” corresponde a mais de uma máquina, pelo nome ou pelo final do ID. Use um ID completo: %2$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«%1$@» подходит к нескольким машинам: по имени или по концу ID. Укажите полный ID: %2$@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” ตรงกับเครื่องมากกว่าหนึ่งเครื่อง ตามชื่อหรือส่วนท้ายของ ID ใช้ ID แบบเต็ม: %2$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@”, ada veya kimliğin sonuna göre birden fazla makineyle eşleşiyor. Tam kimlik kullanın: %2$@"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«%1$@» відповідає кільком машинам: за іменем або за кінцем ID. Вкажіть повний ID: %2$@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@” khớp với nhiều máy, theo tên hoặc theo phần cuối của ID. Hãy dùng ID đầy đủ: %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“%1$@”按名称或 ID 结尾匹配多台机器。请使用完整 ID：%2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「%1$@」依名稱或 ID 結尾符合多台機器。請使用完整 ID：%2$@"
+          }
+        }
+      }
+    },
     "machineFileOpen.shared": {
       "extractionState": "manual",
       "localizations": {

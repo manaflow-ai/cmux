@@ -29,9 +29,10 @@ extension JoinedMachine {
                                                  deny: AddMachineStrings.cancel, identifier: "cmux.dialog.openMac")
     }
 
-    /// The words of ``askToOpen(among:)``.
+    /// The words of ``askToOpen(among:)``. The button has the end of the id alone: a long name could cut it off there.
     nonisolated func openQuestion(among machines: [JoinedMachine]) -> (title: String, line: String, allow: String) {
-        (AddMachineStrings.open(named(among: machines)), AddMachineStrings.programAsks(named(among: machines)), openTitle)
+        (AddMachineStrings.open(named(among: machines)), AddMachineStrings.programAsks(named(among: machines)),
+         AddMachineStrings.open(Self.idEnd(id, among: Self.liveIDs(machines))))
     }
 
     /// Why a page of the Mac `name` is blank here, and its button.

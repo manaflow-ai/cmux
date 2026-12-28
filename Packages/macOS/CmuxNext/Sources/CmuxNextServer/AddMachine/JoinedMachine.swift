@@ -119,9 +119,12 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
 }
 
 extension JoinedMachine {
+    /// The shortest end of an id a row shows.
+    nonisolated static let idEndLength = 6
+
     /// The end of its id, which tells machines of one name apart: six characters, more while another of `ids` ends the same.
     public nonisolated static func idEnd(_ id: String, among ids: [String] = []) -> String {
-        var length = 6
+        var length = idEndLength
         while length < id.count, ids.contains(where: { $0 != id && $0.hasSuffix(id.suffix(length)) }) { length += 1 }
         return "…" + id.suffix(length)
     }
@@ -129,10 +132,11 @@ extension JoinedMachine {
     /// Its name as one plain line (the machine picks it itself), or the end of its id when nothing of it shows.
     public nonisolated var shownName: String { Self.plainName(name) ?? Self.idEnd(id) }
 
-    /// Its name with the end of its id, for a question about this one machine.
+    /// Its name with the end of its id, for a question about this one machine. The name is a text-direction isolate, so a
+    /// right-to-left one moves nothing beside it.
     public nonisolated func named(among machines: [JoinedMachine]) -> String {
         let end = Self.idEnd(id, among: Self.liveIDs(machines))
-        return Self.plainName(name).map { "\($0) (\(end))" } ?? end
+        return Self.plainName(name).map { "\u{2068}\($0)\u{2069} (\(end))" } ?? end
     }
 
     /// SECURITY: a machine's name as one plain line (``JoinConsentRefusal/plainName(_:)``) that cannot look like an id's
