@@ -10,6 +10,7 @@ use crate::data::policy;
 use crate::error::Refusal;
 use crate::json_keys::{self, Verdict};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 
@@ -62,10 +63,14 @@ pub const FRAME_KEYS: [&str; 4] = ["jsonrpc", "id", "method", "params"];
 /// Whether `set` holds `value` as Swift's `Set<String>` would (canonical
 /// equivalence).
 pub(crate) fn contains(set: &BTreeSet<String>, value: &str) -> bool {
-    set.contains(value) || {
-        let nfc: String = value.nfc().collect();
-        set.iter().any(|s| s.nfc().eq(nfc.chars()))
+    if set.contains(value) {
+        return true;
     }
+    if value.is_ascii() {
+        return set.iter().any(|s| !s.is_ascii() && s.nfc().eq(value.chars()));
+    }
+    let nfc: String = value.nfc().collect();
+    set.iter().any(|s| s.nfc().eq(nfc.chars()))
 }
 
 /// The allowlist step for `text`, the connection's first frame or a later one,
@@ -122,24 +127,24 @@ pub fn allowlist_check(text: &str, is_first: bool) -> Result<Map<String, Value>,
         let method = object.get("method").and_then(Value::as_str).map(str::to_owned);
         return refuse(Refusal::InvalidFrame, method, id);
     }
-    let Some(method) = object.get("method").and_then(Value::as_str).map(str::to_owned) else {
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
         return refuse(Refusal::MethodRefused, None, None);
     };
     if object.get("params").is_some_and(carries_servers) {
-        return refuse(Refusal::McpServersRefused, Some(method), id);
+        return refuse(Refusal::McpServersRefused, Some(method.to_owned()), id);
     }
     if is_first {
         if method != p.initialize || id.is_none() {
-            return refuse(Refusal::FirstFrameNotInitialize, Some(method), id);
+            return refuse(Refusal::FirstFrameNotInitialize, Some(method.to_owned()), id);
         }
         return Ok(object);
     }
     let allowed = if id.is_none() {
-        contains(&p.notifications, &method)
+        contains(&p.notifications, method)
     } else {
-        contains(&p.requests, &method)
+        contains(&p.requests, method)
     };
-    if allowed { Ok(object) } else { refuse(Refusal::MethodRefused, Some(method), id) }
+    if allowed { Ok(object) } else { refuse(Refusal::MethodRefused, Some(method.to_owned()), id) }
 }
 
 /// The first frame with the LocalApp token in `params._meta.acpmux` (the
@@ -240,8 +245,8 @@ pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
                     mut map: A,
                 ) -> Result<First, A::Error> {
                     let mut first = First(None, None);
-                    while let Some(key) = map.next_key::<String>()? {
-                        let slot = match key.as_str() {
+                    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                        let slot = match key.as_ref() {
                             "method" => &mut first.0,
                             "id" => &mut first.1,
                             _ => {
@@ -297,7 +302,9 @@ pub fn raw_id(value: &Value) -> Option<String> {
             (_, _, Some(f)) => f.to_string(),
             _ => n.to_string(),
         }),
-        Value::String(s) => serde_json::to_string(s).ok().map(|s| s.replace('/', "\\/")),
+        Value::String(s) => serde_json::to_string(s).ok().map(|encoded| {
+            if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
+        }),
         _ => None,
     }
 }
