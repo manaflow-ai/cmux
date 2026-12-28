@@ -48,8 +48,12 @@ public nonisolated struct JSONCoders {
         }
 
         let prettySortedEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted])
+        let prettySortedWithoutEscapingSlashesEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
+        let iso8601PrettySortedEncoder = Storage.makeEncoder([.sortedKeys, .prettyPrinted], dates: .iso8601)
         let secondsSince1970Encoder = Storage.makeEncoder(dates: .secondsSince1970)
+        let secondsSince1970SortedEncoder = Storage.makeEncoder([.sortedKeys], dates: .secondsSince1970)
         let millisecondsSince1970Encoder = Storage.makeEncoder(dates: .millisecondsSince1970)
+        let millisecondsSince1970SortedEncoder = Storage.makeEncoder([.sortedKeys], dates: .millisecondsSince1970)
         let sortedNonConformingFloatsEncoder = Storage.makeEncoder(
             [.sortedKeys], nonConformingFloats: .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan"))
         let defaultDecoder = JSONDecoder()
@@ -91,8 +95,12 @@ public nonisolated struct JSONCoders {
     public static func encodeISO8601<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601Encoder.encode(value) }
     public static func encodeISO8601Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601SortedEncoder.encode(value) }
     public static func encodePrettySorted<T: Encodable>(_ value: T) throws -> Data { try storage().prettySortedEncoder.encode(value) }
+    public static func encodePrettySortedWithoutEscapingSlashes<T: Encodable>(_ value: T) throws -> Data { try storage().prettySortedWithoutEscapingSlashesEncoder.encode(value) }
+    public static func encodeISO8601PrettySorted<T: Encodable>(_ value: T) throws -> Data { try storage().iso8601PrettySortedEncoder.encode(value) }
     public static func encodeSecondsSince1970<T: Encodable>(_ value: T) throws -> Data { try storage().secondsSince1970Encoder.encode(value) }
+    public static func encodeSecondsSince1970Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().secondsSince1970SortedEncoder.encode(value) }
     public static func encodeMillisecondsSince1970<T: Encodable>(_ value: T) throws -> Data { try storage().millisecondsSince1970Encoder.encode(value) }
+    public static func encodeMillisecondsSince1970Sorted<T: Encodable>(_ value: T) throws -> Data { try storage().millisecondsSince1970SortedEncoder.encode(value) }
     public static func encodeSortedNonConformingFloats<T: Encodable>(_ value: T) throws -> Data { try storage().sortedNonConformingFloatsEncoder.encode(value) }
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().defaultDecoder.decode(type, from: data) }
     public static func decodeISO8601<T: Decodable>(_ type: T.Type, from data: Data) throws -> T { try storage().iso8601Decoder.decode(type, from: data) }

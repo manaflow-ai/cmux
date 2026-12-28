@@ -14,8 +14,19 @@ import type { Walkthrough as WalkthroughModel, WalkthroughStep } from "./walkthr
 import "./Walkthrough.css";
 import { WithFacts } from "../chips/FactsHoverCard";
 
+// Omit `%` from pathname so percent-encoded dot segments (`/%2e`) fall back to WHATWG `new URL()`.
+const FAST_WALK_URL_RE =
+  /^https?:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#]*)?$/i;
+
 /// Where the flow ran, short: `localhost:5173/settings`.
 function place(url: string): string {
+  if (!url.includes("/.")) {
+    const fast = FAST_WALK_URL_RE.exec(url);
+    if (fast) {
+      const path = fast[2] ?? "";
+      return `${fast[1]!.toLowerCase()}${path === "/" ? "" : path}`;
+    }
+  }
   try {
     const parsed = new URL(url);
     const host = parsed.hostname === "127.0.0.1" ? "localhost" : parsed.hostname;

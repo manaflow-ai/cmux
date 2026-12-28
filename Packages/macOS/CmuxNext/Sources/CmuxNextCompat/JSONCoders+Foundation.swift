@@ -75,7 +75,8 @@ public nonisolated extension JSONCoders {
         ).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    private static func appendInt64(_ value: Int64, to bytes: inout [UInt8]) {
+    /// Appends base-10 ASCII digits of `value` directly into `bytes` without allocating a `String`.
+    static func appendInt64(_ value: Int64, to bytes: inout [UInt8]) {
         if value == 0 { bytes.append(0x30); return }
         let magnitude: UInt64
         if value < 0 {

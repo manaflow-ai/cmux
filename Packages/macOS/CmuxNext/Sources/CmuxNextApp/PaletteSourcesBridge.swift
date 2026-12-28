@@ -51,6 +51,7 @@ enum PaletteSourcesBridge {
             guard source == ActionSuggestions.ghosttyThemes else { return [] }
             return services?.themes.catalog.swatches(for: value) ?? []
         }
+        sources.onHighlightTarget = { [weak services] target, window in ((window?.windowController as? WindowController) ?? services?.windows.active)?.sidebar.noteHoverTarget(target) }
         return sources
     }
 

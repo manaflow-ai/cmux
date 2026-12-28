@@ -1,5 +1,6 @@
 //! Session-scoped resources that are neither workspace topology nor content.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -222,7 +223,7 @@ fn list_pairing_requests(
         .into_iter()
         .map(|challenge| pairing_snapshot(&session_id, &challenge, "pending"))
         .collect::<Result<Vec<_>, _>>()?;
-    values.sort_by(|left, right| {
+    values.sort_by_erased(|left, right| {
         left["id"].as_str().unwrap_or_default().cmp(right["id"].as_str().unwrap_or_default())
     });
     Ok(Value::Array(values))

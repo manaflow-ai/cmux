@@ -2,6 +2,8 @@
 //! (AuthError.swift, AuthError+DisplaySafe.swift, AuthError+FailureDetail.swift). The localized
 //! sentences stay in the app; this decides which case an error is and what the detail line says.
 
+use std::fmt::Write as _;
+
 use crate::error::StackError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +36,22 @@ pub enum AuthError {
     RedirectNotAllowed { origin: Option<String> },
 }
 
+fn push_ascii_lowercase(out: &mut String, text: &str) {
+    let start = out.len();
+    out.push_str(text);
+    if let Some(tail) = out.get_mut(start..) {
+        tail.make_ascii_lowercase();
+    }
+}
+
+fn push_ascii_uppercase(out: &mut String, text: &str) {
+    let start = out.len();
+    out.push_str(text);
+    if let Some(tail) = out.get_mut(start..) {
+        tail.make_ascii_uppercase();
+    }
+}
+
 /// The origin (`scheme://host[:port]`) of the redirect URL a `REDIRECT_URL_NOT_WHITELISTED`
 /// answer names in its `details.redirect_url`, when it names one.
 pub fn rejected_redirect_origin(error: &StackError) -> Option<String> {
@@ -44,39 +62,48 @@ pub fn rejected_redirect_origin(error: &StackError) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    (!scheme.is_empty() && !authority.is_empty())
-        .then(|| format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
+    if scheme.is_empty() || authority.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(scheme.len() + 3 + authority.len());
+    push_ascii_lowercase(&mut out, scheme);
+    out.push_str("://");
+    push_ascii_lowercase(&mut out, authority);
+    Some(out)
 }
 
 /// The Stack codes the sign-in screen renders by itself: the display-safe mapping leaves them.
 /// Matched upper-cased, so the SDK's own lower-case `parse_error` and `invalid_url` count too.
-const RENDERED_CODES: [&str; 25] = [
-    "SCHEMA_ERROR",
-    "USER_EMAIL_ALREADY_EXISTS",
-    "VERIFICATION_CODE_ERROR",
-    "INVALID_OTP",
-    "OTP_EXPIRED",
-    "RATE_LIMIT",
-    "RATE_LIMITED",
-    "EMAIL_PASSWORD_MISMATCH",
-    "USER_NOT_FOUND",
-    "PASSKEY_AUTHENTICATION_FAILED",
-    "PASSKEY_WEBAUTHN_ERROR",
-    "INVALID_TOTP_CODE",
-    "OAUTH_PROVIDER_ACCOUNT_ID_ALREADY_USED_FOR_SIGN_IN",
-    "INVALID_APPLE_CREDENTIALS",
-    "APPLE_SIGNIN_NOT_CONFIGURED",
-    "APPLE_SIGNIN_NOT_HANDLED",
-    "APPLE_SIGNIN_INVALID_RESPONSE",
-    "APPLE_SIGNIN_FAILED",
-    "APPLE_SIGNIN_NOT_INTERACTIVE",
-    "APPLE_SIGNIN_ERROR",
-    "OAUTH_ERROR",
-    "MISSING_CODE",
-    "PARSE_ERROR",
-    "INVALID_RESPONSE",
-    "INVALID_URL",
-];
+const fn is_rendered_code(upper: &[u8]) -> bool {
+    matches!(
+        upper,
+        b"SCHEMA_ERROR"
+            | b"USER_EMAIL_ALREADY_EXISTS"
+            | b"VERIFICATION_CODE_ERROR"
+            | b"INVALID_OTP"
+            | b"OTP_EXPIRED"
+            | b"RATE_LIMIT"
+            | b"RATE_LIMITED"
+            | b"EMAIL_PASSWORD_MISMATCH"
+            | b"USER_NOT_FOUND"
+            | b"PASSKEY_AUTHENTICATION_FAILED"
+            | b"PASSKEY_WEBAUTHN_ERROR"
+            | b"INVALID_TOTP_CODE"
+            | b"OAUTH_PROVIDER_ACCOUNT_ID_ALREADY_USED_FOR_SIGN_IN"
+            | b"INVALID_APPLE_CREDENTIALS"
+            | b"APPLE_SIGNIN_NOT_CONFIGURED"
+            | b"APPLE_SIGNIN_NOT_HANDLED"
+            | b"APPLE_SIGNIN_INVALID_RESPONSE"
+            | b"APPLE_SIGNIN_FAILED"
+            | b"APPLE_SIGNIN_NOT_INTERACTIVE"
+            | b"APPLE_SIGNIN_ERROR"
+            | b"OAUTH_ERROR"
+            | b"MISSING_CODE"
+            | b"PARSE_ERROR"
+            | b"INVALID_RESPONSE"
+            | b"INVALID_URL"
+    )
+}
 
 impl AuthError {
     /// The display-safe case of a Stack failure, or `None` when the screen renders its code
@@ -86,18 +113,25 @@ impl AuthError {
     /// As in Swift, a transport failure arrives here already wrapped by the Stack client
     /// (`network_error`), so it reads as the generic server error, not [`AuthError::NetworkError`].
     pub fn display_safe(error: &StackError) -> Option<AuthError> {
-        let code = error.code().to_ascii_uppercase();
-        if code == "OAUTH_CANCELLED" {
+        let code = error.code().as_bytes();
+        // Every known code above is pure ASCII and at most 50 bytes.
+        let mut stack_buf = [0_u8; 64];
+        let Some(upper) = stack_buf.get_mut(..code.len()) else {
+            return Some(AuthError::ServerError(0, "auth_failed".to_owned()));
+        };
+        upper.copy_from_slice(code);
+        upper.make_ascii_uppercase();
+        if upper == b"OAUTH_CANCELLED" {
             return Some(AuthError::Cancelled);
         }
-        if code == "REDIRECT_URL_NOT_WHITELISTED" {
+        if upper == b"REDIRECT_URL_NOT_WHITELISTED" {
             return Some(AuthError::RedirectNotAllowed { origin: rejected_redirect_origin(error) });
         }
-        if RENDERED_CODES.contains(&code.as_str()) {
+        if is_rendered_code(upper) {
             return None;
         }
-        Some(match code.as_str() {
-            "UNAUTHORIZED" | "INVALID_TOKEN" | "TOKEN_EXPIRED" => AuthError::Unauthorized,
+        Some(match &*upper {
+            b"UNAUTHORIZED" | b"INVALID_TOKEN" | b"TOKEN_EXPIRED" => AuthError::Unauthorized,
             _ => AuthError::ServerError(0, "auth_failed".to_owned()),
         })
     }
@@ -111,17 +145,24 @@ impl AuthError {
     /// The detail line an error screen shows and copies: the code, the HTTP status and Stack's
     /// request id, never a token, a URL or a message body.
     pub fn failure_detail_for(error: &StackError) -> String {
-        let mut parts = vec![error.code().to_ascii_uppercase()];
+        let code = error.code();
+        let status =
+            (!matches!(error, StackError::OAuth { .. })).then(|| error.http_status()).flatten();
+        let request_id = error.request_id().filter(|id| !id.is_empty());
+        let capacity = code.len()
+            + if status.is_some() { 14 } else { 0 }
+            + request_id.map_or(0, |id| 16 + id.len());
+        let mut out = String::with_capacity(capacity);
+        push_ascii_uppercase(&mut out, code);
         // The SDK attaches the status only to answers it read the Stack headers of.
-        if !matches!(error, StackError::OAuth { .. })
-            && let Some(status) = error.http_status()
-        {
-            parts.push(format!("HTTP {status}"));
+        if let Some(status) = status {
+            let _ = write!(out, " · HTTP {status}");
         }
-        if let Some(id) = error.request_id().filter(|id| !id.is_empty()) {
-            parts.push(format!("Request ID {id}"));
+        if let Some(id) = request_id {
+            out.push_str(" · Request ID ");
+            out.push_str(id);
         }
-        parts.join(" · ")
+        out
     }
 
     /// The detail line of this display-safe error.
@@ -131,7 +172,10 @@ impl AuthError {
             AuthError::NetworkError => "NETWORK_ERROR".to_owned(),
             AuthError::TimedOut => "TIMED_OUT".to_owned(),
             AuthError::ServerError(status, code) if *status > 0 => {
-                format!("{} · HTTP {status}", code.to_ascii_uppercase())
+                let mut out = String::with_capacity(code.len() + 14);
+                push_ascii_uppercase(&mut out, code);
+                let _ = write!(out, " · HTTP {status}");
+                out
             }
             AuthError::ServerError(_, code) => code.to_ascii_uppercase(),
             AuthError::InvalidCode => "INVALID_CODE".to_owned(),

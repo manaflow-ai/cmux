@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Input to `BrowserTabStateMachine`. Engines translate their native

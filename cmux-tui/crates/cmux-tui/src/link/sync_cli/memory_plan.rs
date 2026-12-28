@@ -18,6 +18,7 @@
 //! else its start-chat folder id. One id: carried under it. None: unmapped.
 //! Two or more: a conflict, and none of that slug's memory is carried.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;
@@ -334,7 +335,7 @@ pub(super) fn plan(home: &Path, sources: &Sources, caps: Caps) -> anyhow::Result
             Err(reason) => refuse(&mut plan, reason),
         }
     }
-    plan.refused.sort_by(|a, b| a.path.cmp(&b.path));
+    plan.refused.sort_by_erased(|a, b| a.path.cmp(&b.path));
     plan.projects = mapped.into_values().collect();
     Ok(plan)
 }

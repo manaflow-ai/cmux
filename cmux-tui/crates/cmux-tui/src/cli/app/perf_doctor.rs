@@ -42,6 +42,7 @@
 //! `~/Library/Logs/cmux-next/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux-next/perf-doctor.jsonl`);
 //! `--log-file <path>` to another file. Without either nothing is written.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -524,7 +525,7 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
             (delta > 0).then(|| (site.clone(), delta))
         })
         .collect();
-    callers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    callers.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let total: u64 = callers.iter().map(|(_, count)| count).sum();
     let top_callers: Vec<Value> = callers
         .iter()
@@ -638,7 +639,7 @@ pub(super) fn processes(measured: &Measured) -> Value {
         }
         rows.push(row);
     }
-    rows.sort_by(|a, b| {
+    rows.sort_by_erased(|a, b| {
         let cpu = |row: &Value| row["cpu_pct"].as_f64().unwrap_or(-1.0);
         cpu(b).total_cmp(&cpu(a))
     });

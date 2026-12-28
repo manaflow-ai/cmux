@@ -1,5 +1,5 @@
 package import CmuxNextCompat
-package import CmuxNextSettings
+package import CmuxNextPageContract
 
 extension HibernationSnapshots {
     /// The store's `debug.surfaces` fields.

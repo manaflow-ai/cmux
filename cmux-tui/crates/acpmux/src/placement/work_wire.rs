@@ -24,6 +24,7 @@ use super::work_place::{
     self, Class, Host, Machines, Place, Policy, Reason, Verdict, Work, WorkVm,
 };
 use cmux_host_budget::{cpu_busy, parse_proc_stat_cpu};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -236,7 +237,7 @@ pub fn work_for(command: &str, past: &[Past]) -> Work {
         mem_gib: SESSION.mem_gib + f64::from(h.need.mem_gib),
     });
     let median = |mut v: Vec<f64>| {
-        v.sort_by(f64::total_cmp);
+        v.sort_by_erased(f64::total_cmp);
         v.get(v.len() / 2).copied()
     };
     Work {

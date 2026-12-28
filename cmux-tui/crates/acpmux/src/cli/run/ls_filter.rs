@@ -1,6 +1,7 @@
 //! Multi-status and `--cwd` folder filters for `acpmux ls` (CLI parity with MCP `ls`).
 
 use anyhow::Result;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 
 /// Parse a comma-separated `--status` value (e.g. `"running,waiting"`) into normalized lowercase tokens.
@@ -309,7 +310,7 @@ fn turns_sort_key(row: &Value) -> u64 {
 /// or `turns` (most first), optionally reversed.
 pub(super) fn sort_sessions(sessions: &mut [Value], sort_by: Option<&str>, reverse: bool) {
     let key = sort_by.unwrap_or("updated");
-    sessions.sort_by(|a, b| {
+    sessions.sort_by_erased(|a, b| {
         let a_updated = a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
         let b_updated = b.get("updatedAt").and_then(Value::as_u64).unwrap_or(0);
         let a_id = a.get("sessionId").and_then(Value::as_str).unwrap_or("");

@@ -803,18 +803,26 @@ CONTROL_EVENT_MODULES = (
 
 
 def modules_that_build_events(names: set[str]) -> dict[str, list[str]]:
-    """The cmux-tui-core production files whose json! builds each of `names` (relative to
-    cmux-tui/), for the stale-event error: a module that left server/ says where it went."""
+    """The cmux-tui-core (and extracted sibling crate) production files whose json! builds each
+    of `names` (relative to cmux-tui/), for the stale-event error: a module that left server/
+    says where it went."""
     found: dict[str, list[str]] = {}
-    root = TUI / "crates/cmux-tui-core/src"
-    for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
-        relative = path.relative_to(root)
-        if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
-            continue
-        source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
-        tokens = rust_tokens(source)
-        for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
-            found.setdefault(name, []).append(str(path.relative_to(TUI)))
+    roots = [
+        TUI / "crates/cmux-tui-core/src",
+        TUI / "crates/cmux-tui-hosts/src",
+        TUI / "crates/cmux-tui-apps/src",
+        TUI / "crates/cmux-tui-git/src",
+        TUI / "crates/cmux-tui-stores/src",
+    ]
+    for root in roots:
+        for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:
+            relative = path.relative_to(root)
+            if path.name.endswith("_tests.rs") or "tests" in relative.parts[:-1]:
+                continue
+            source = strip_rust_comments(strip_rust_test_modules(path.read_text()))
+            tokens = rust_tokens(source)
+            for name in sorted(json_macro_event_names(tokens, rust_string_constants(tokens)) & names):
+                found.setdefault(name, []).append(str(path.relative_to(TUI)))
     return found
 
 
@@ -836,11 +844,15 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 )
 
 
-# Modules of cmux-tui-core that hold control-protocol serializers outside
-# src/server/ (the tree JSON, `tree_wire`: RFD 0174 server cycle step 2; the
-# Cloud machine state push and its `apps-cloud-machine` events,
-# `machine_state_push`: step 3b, cmux#64801).
-WIRE_MODULES_BELOW_SERVER = ("tree_wire", "machine_state_push")
+# Modules of cmux-tui-core (and crates extracted from it) that hold
+# control-protocol serializers outside src/server/ (the tree JSON, `tree_wire`:
+# RFD 0174 server cycle step 2; the Cloud machine state push and its
+# `apps-cloud-machine` events, `machine_state_push`: step 3b, cmux#64801,
+# extracted into `cmux-tui-hosts` in cmux#90434).
+WIRE_MODULES_BELOW_SERVER = (
+    ("cmux-tui-core", "tree_wire"),
+    ("cmux-tui-hosts", "machine_state_push"),
+)
 
 
 def server_module_sources() -> list[str]:
@@ -851,8 +863,8 @@ def server_module_sources() -> list[str]:
     sources = []
     # Wire modules below `server` (RFD 0174: breaking cmux-tui-core's cycle at
     # `server` moves serializers mux needs out of it) are read the same way.
-    for name in WIRE_MODULES_BELOW_SERVER:
-        module = TUI / "crates/cmux-tui-core/src" / f"{name}.rs"
+    for crate, name in WIRE_MODULES_BELOW_SERVER:
+        module = TUI / "crates" / crate / "src" / f"{name}.rs"
         if module.is_file():
             sources.append(strip_rust_test_modules(module.read_text()))
         directory = module.with_suffix("")
