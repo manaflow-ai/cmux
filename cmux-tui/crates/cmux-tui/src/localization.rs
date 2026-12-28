@@ -92,12 +92,14 @@ const FOREIGN_VIEWPORT_HINT_CAPACITY: usize = 64;
 /// The English update notice strings, for tests that check both languages.
 #[cfg(test)]
 pub(crate) fn update_notice_english() -> &'static UpdateNoticeMessages {
-    &update_notice::english()
+    static EN: std::sync::OnceLock<UpdateNoticeMessages> = std::sync::OnceLock::new();
+    EN.get_or_init(update_notice::english)
 }
 
 #[cfg(test)]
 pub(crate) fn update_notice_japanese() -> &'static UpdateNoticeMessages {
-    &update_notice::japanese()
+    static JA: std::sync::OnceLock<UpdateNoticeMessages> = std::sync::OnceLock::new();
+    JA.get_or_init(update_notice::japanese)
 }
 
 /// `cmux attach --help`, naming the program the way it was run.
