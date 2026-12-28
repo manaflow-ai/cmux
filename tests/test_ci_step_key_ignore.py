@@ -1336,5 +1336,35 @@ class KeepAliveAndPrismDaemonL1Test(unittest.TestCase):
                 rserver.server_close()
 
 
+
+class StepResultsUrlNormalizationTest(unittest.TestCase):
+    def test_step_results_does_not_double_append_route_suffix(self) -> None:
+        base_store = ci_steps.StepResults("http://127.0.0.1:18765", True, {})
+        self.assertEqual(base_store.url, "http://127.0.0.1:18765/v1/ci/step-results")
+
+        # Owned workers pass CI_STEP_RESULTS_URL=<controller>/v1/ci/step-results (step_results_env.go).
+        full_store = ci_steps.StepResults("http://127.0.0.1:18765/v1/ci/step-results", True, {})
+        self.assertEqual(full_store.url, "http://127.0.0.1:18765/v1/ci/step-results")
+
+        trailing_store = ci_steps.StepResults("http://127.0.0.1:18765/v1/ci/step-results/", True, {})
+        self.assertEqual(trailing_store.url, "http://127.0.0.1:18765/v1/ci/step-results")
+
+        oidc_store = ci_steps.StepResults(
+            "https://gh-events.cmux.com/github/step-results/",
+            True,
+            {},
+            oidc=("https://oidc.example/token", "req-tok"),
+        )
+        self.assertEqual(oidc_store.url, "https://gh-events.cmux.com/github/step-results")
+
+        from_env_full = ci_steps.StepResults.from_env({
+            "CI_STEP_RESULTS": "on",
+            "CI_STEP_RESULTS_URL": "http://127.0.0.1:18765/v1/ci/step-results",
+        })
+        self.assertIsInstance(from_env_full, ci_steps.StepResults)
+        self.assertEqual(from_env_full.url, "http://127.0.0.1:18765/v1/ci/step-results")
+
+
+
 if __name__ == "__main__":
     unittest.main()

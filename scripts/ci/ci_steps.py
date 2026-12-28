@@ -2617,6 +2617,21 @@ class PrismActionCache:
             self._failed("prism-ac write", f"HTTP {status}")
 
 
+def _normalize_step_results_url(url: str, oidc: tuple[str, str] | None) -> str:
+    """Append the step-results route once even when CI_STEP_RESULTS_URL already carries the endpoint suffix.
+
+    Owned build-fleet workers inject CI_STEP_RESULTS_URL=<controller>/v1/ci/step-results (step_results_env.go),
+    while older callers pass the controller base URL. Without stripping an existing suffix, owned land-gates
+    steps requested /v1/ci/step-results/v1/ci/step-results (HTTP 404 -> silent 0% hit rate).
+    """
+    base = url.rstrip("/")
+    for suffix in ("/v1/ci/step-results", "/github/step-results"):
+        if base.endswith(suffix):
+            base = base[:-len(suffix)]
+            break
+    return base + ("/github/step-results" if oidc else "/v1/ci/step-results")
+
+
 class StepResults:
     """The fleet controller's step-result store. Every error is a miss and a write that did not happen."""
 
@@ -2627,7 +2642,7 @@ class StepResults:
         # which takes a GitHub Actions OIDC token: the Linux runner pool is off the tailnet, so the tailnet route
         # timed out there and nothing was ever stored (2026-11-25).
         self.oidc = oidc
-        self.url = url.rstrip("/") + ("/github/step-results" if oidc else "/v1/ci/step-results")
+        self.url = _normalize_step_results_url(url, oidc)
         self.write = write
         self.meta = meta
         self.timeout = timeout
