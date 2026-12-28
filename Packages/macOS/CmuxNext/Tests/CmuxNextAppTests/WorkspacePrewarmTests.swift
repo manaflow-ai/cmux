@@ -4,6 +4,9 @@ import AppKit
 import CmuxNextCompat
 import CmuxNextDesignTokens
 import CmuxNextHibernation
+import CmuxNextSettings
+import CmuxNextSidebar
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 
@@ -131,6 +134,69 @@ struct WorkspacePrewarmTests {
             let tookWarmed = (controller.content === warmed)
             #expect(tookWarmed, "leaving the top page did not take the premounted view")
             #expect(controller.prewarm.shownPrewarmed.last == parkedID)
+        }
+    }
+
+    /// Hovering an inactive screen tab must validate remembered selections against live tabs (never returning a
+    /// stale closed tab id) and respect `zoomedPane` so attachment budget goes straight to the zoomed pane.
+    @Test func screenHoverResolvesValidSelectionAndZoomedPane() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { store, controller in
+            let workspace = try #require(controller.content?.workspace, "fixture: no shown workspace")
+            let liveScreen = try #require(workspace.screens.first { $0.isActive })
+            let hiddenPane = PaneSnapshot(id: PaneID(rawValue: 901), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 9010), title: "hidden-shell")])
+            let zoomedPane = PaneSnapshot(id: PaneID(rawValue: 902), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 9020), title: "zoomed-shell")])
+            let inactiveScreen = ScreenSnapshot(id: ScreenID(rawValue: 900), active: false, activePane: zoomedPane.id, zoomedPane: zoomedPane.id,
+                                                layout: .split(id: SplitID(rawValue: 900), resourceID: nil, direction: .right, ratio: 0.5,
+                                                               a: .leaf(hiddenPane.id), b: .leaf(zoomedPane.id)),
+                                                panes: [hiddenPane, zoomedPane])
+            let activeSnapshot = ScreenSnapshot(id: liveScreen.handle, active: true, activePane: liveScreen.defaultPane,
+                                                layout: liveScreen.layout, panes: liveScreen.panes.map { pane in
+                                                    PaneSnapshot(id: pane.handle, tabs: pane.tabs.map { TabSnapshot(surface: $0.surface, title: "live-shell") })
+                                                })
+            store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: workspace.handle, key: workspace.key, name: workspace.name,
+                                                                            screens: [activeSnapshot, inactiveScreen])]))
+            let added = try #require(workspace.screens.first { $0.handle == inactiveScreen.id })
+            let zoomedModel = try #require(added.panes.first { $0.handle == zoomedPane.id })
+            let liveTabID = try #require(zoomedModel.tabs.first?.id)
+
+            // Seed a stale remembered tab id (as if that tab was closed while on another screen).
+            controller.state.selection.select("closed-tab-id", in: zoomedModel.id)
+
+            let resolved = controller.prewarmHooks.screenTabs(added.id)
+            #expect(resolved == [liveTabID], "expected only the zoomed pane's live fallback tab, got \(resolved)")
+        }
+    }
+
+    /// Hovering a tab row in the sidebar must forward to `BrowserHibernation.noteHover` (just like pane strip hover)
+    /// so frozen/hibernated browser tabs wake ahead of click, and leaving the row cancels the dwell.
+    @Test func sidebarTabHoverForwardsToBrowserHibernation() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { _, controller in
+            let hibernation = try #require(controller.services.cache.hibernation, "fixture: no hibernation controller")
+            var setting = hibernation.setting
+            setting.wakesOnHover = true
+            hibernation.apply(setting)
+
+            let clock = ManualClock()
+            let start = ContinuousClock.now
+            var received: [HoverWakeTarget] = []
+            hibernation.tabHover = HoverWakeGate(owner: "TestSidebarBrowserHover", clock: clock,
+                                                 now: { start + clock.now.offset }) { target in
+                received.append(target)
+            }
+
+            let targetTab = "sidebar-browser-tab-1"
+            controller.sidebar.container.sidebarView.onHoverTab?(CmuxNextSidebar.TabID(targetTab))
+            try await clock.waitForSleeper()
+            clock.advance(by: HoverWakeIntent.dwell)
+            try await Self.until("sidebar tab hover delivers to BrowserHibernation") { received == [.tab(targetTab)] }
+
+            // Leaving the row before dwell expires must cancel any pending hover wake.
+            received.removeAll()
+            controller.sidebar.container.sidebarView.onHoverTab?(CmuxNextSidebar.TabID("sidebar-browser-tab-2"))
+            controller.sidebar.container.sidebarView.onHoverTab?(nil)
+            clock.advance(by: HoverWakeIntent.dwell * 2)
+            await LargeSessionWindowFixture.drainMain()
+            #expect(received.isEmpty, "leaving sidebar tab row before dwell should cancel BrowserHibernation wake")
         }
     }
 
