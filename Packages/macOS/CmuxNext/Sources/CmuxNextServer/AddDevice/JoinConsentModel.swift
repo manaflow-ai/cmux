@@ -34,7 +34,7 @@ public final class JoinConsentModel {
     /// The refused request the one-time sheet shows; nil while it is hidden.
     public private(set) var ask: JoinConsentRefusal?
     /// Why the sheet's Allow did not take; the sheet stays up showing it.
-    public private(set) var askError: String?
+    public internal(set) var askError: String?
     /// A write is in flight: the switches and the sheet's buttons are disabled, another write or press
     /// does nothing, and no Mac Screen ticket is allowed until it ends.
     public private(set) var writing = false
@@ -208,6 +208,7 @@ public final class JoinConsentModel {
         }
         let written: JoinConsentRecord?
         (lastError, written) = await write(surface, on: on, answering: asked, generation: mine, epoch: epoch, ticket: ticket)
+        if asked != nil, lastError == nil, ask == asked { dismissAsk() }
         // What acpmux holds now, whichever way the write went; reads made meanwhile are never applied,
         // and when one was asked for, this reads again (until none was), so its news is not lost.
         var (reading, current) = await read(.afterWrite)
@@ -278,9 +279,13 @@ public final class JoinConsentModel {
         guard line.supportsConsent else { return refuse(on ? JoinConsentStrings.unsupported : failed, JoinConsentUnread.unsupported.description) }
         // Joined as another account meanwhile: acpmux would keep the answer for that one. A Not now then writes nothing
         // and shows no error; turning the switch off (no ask) always goes through.
-        if on || asked != nil, surface == .signedInMachines, await line.read()?.account != account {
-            let refused = refuse(JoinConsentStrings.changedMeanwhile, "this Mac was joined as another account while it was asked")
-            return on ? refused : (nil, nil)
+        // An account that can't be read proves nothing, so neither answer is written then.
+        if on || asked != nil, surface == .signedInMachines {
+            guard let now = await line.read() else { return refuse(failed, "the account this Mac is joined as could not be read") }
+            if now.account != account {
+                let refused = refuse(JoinConsentStrings.changedMeanwhile, "this Mac was joined as another account while it was asked")
+                return on ? refused : (nil, nil)
+            }
         }
         // The Labs switch may have turned off (and on again) while the line opened: a grant is sent only
         // at its own generation, with the switch on and no settings load since it started. The line checks
@@ -354,38 +359,6 @@ public final class JoinConsentModel {
         askError = nil
         present(true)
         return true
-    }
-
-    /// The sheet's Deny or Allow. Allow writes through the same person path as the switch; when it does
-    /// not take, the sheet stays up with the reason. While a write is in flight both buttons are disabled
-    /// and a press does nothing, so a Deny never closes the sheet over a grant still landing. Not now on a
-    /// `signedInMachines` ask closes the sheet at once and writes the answer (off), so acpmux asks no more.
-    @discardableResult
-    public func answer(allow: Bool) async -> String? {
-        guard let refusal = ask, !writing else { return nil }
-        guard allow, offers(refusal.surface) else {
-            dismissAsk()
-            if refusal.surface == .signedInMachines { return await set(.signedInMachines, on: false, answering: refusal) }
-            return nil
-        }
-        if let error = await set(refusal.surface, on: true) {
-            guard ask == refusal else { return error }
-            askError = error
-            present(true)
-            return error
-        }
-        // The grant closed it already (``set(_:on:)``).
-        if ask != nil { dismissAsk() }
-        return nil
-    }
-
-    /// The sheet's Allow refused an input that is not the person's own click (``JoinConsentAskPanel``):
-    /// the gate stays shut, and the sheet says so instead of doing nothing. `why` goes to the log.
-    public func allowRefused(why: String) {
-        guard ask != nil else { return }
-        Self.logger.error("join consent: the sheet's Allow refused \(why, privacy: .public)")
-        askError = JoinConsentStrings.personOnly
-        present(true)
     }
 
     func dismissAsk() {
