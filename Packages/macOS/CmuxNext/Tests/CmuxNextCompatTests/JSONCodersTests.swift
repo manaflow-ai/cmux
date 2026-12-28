@@ -167,5 +167,9 @@ nonisolated struct JSONCodersTests {
             #expect(decoded == sample)
             #expect(JSONCoders.jsonString(sample, escapeLineSeparators: true) == text)
         }
+        let entries = ["msg": #"a"b\c"#, "sep": "x\u{2028}y"]
+        let encoded = JSONCoders.jsonObjectString(entries, escapeLineSeparators: true)
+        #expect(!encoded.contains("\u{2028}"))
+        #expect(try JSONCoders.decode([String: String].self, from: Data(encoded.utf8)) == entries)
     }
 }

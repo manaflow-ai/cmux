@@ -175,9 +175,8 @@ final class AppControl {
             .mainActor("debug.main_cpu") { [probe = mainCPUProbe] call in .value(probe.handle(call.params)) },
             // Main-thread time in Ghostty's display passes, and whether each shown terminal changes size with its pane in
             // every frame (bench-terminal-resize.py).
-            .mainActor("debug.terminal_display") { [probe = terminalDisplayProbe] call in
-                let report = probe.handle(action: call.params["action"]?.stringValue)
-                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))) ?? .null)
+            .async("debug.terminal_display") { [probe = terminalDisplayProbe] call in
+                await CmuxNextSettings.JSONValue.encodeOffMain(probe.handle(action: call.params["action"]?.stringValue))
             },
             // Measured animation spans (plans/cmux-next/motion.md).
             .mainActor("debug.motion") { [weak services, probe = motionCommitProbe] call in

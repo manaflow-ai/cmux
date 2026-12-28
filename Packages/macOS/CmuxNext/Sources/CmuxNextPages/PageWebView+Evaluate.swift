@@ -1,3 +1,4 @@
+import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 import WebKit
@@ -41,10 +42,8 @@ extension PageWebView {
         }
         let names = arguments.keys.sorted()
         let values = try names.map { name in
-            guard let value = arguments[name], JSONSerialization.isValidJSONObject([value]),
-                  let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
-                  let text = String(data: data, encoding: .utf8) else { throw PageScriptError.argument(name) }
-            return text
+            guard let raw = arguments[name], let value = JSONValue(foundation: raw) else { throw PageScriptError.argument(name) }
+            return value.compactText
         }
         let expression = "(async (\(names.joined(separator: ", "))) => {\n\(body)\n})(\(values.joined(separator: ", ")))"
         let params: [String: any Sendable] = ["expression": expression, "awaitPromise": true, "returnByValue": true]
