@@ -41,8 +41,7 @@ fn trim_leaves_agent_transcripts_outside_the_worktree() {
     let path = home.join("worktrees/app");
     std::fs::create_dir_all(path.join("node_modules/pkg")).unwrap();
     std::fs::write(path.join("node_modules/pkg/index.js"), "build").unwrap();
-    let facts =
-        Facts { build_output: vec!["node_modules/".into()], ..Facts::default() };
+    let facts = Facts { build_output: vec!["node_modules/".into()], ..Facts::default() };
     let worktree = Worktree {
         path: path.clone(),
         branch: None,
@@ -54,10 +53,7 @@ fn trim_leaves_agent_transcripts_outside_the_worktree() {
     trim_guarded(&worktree, &facts, &|| Ok(Vec::new()), &|_| Ok(())).unwrap();
     assert!(!path.join("node_modules").exists());
     assert!(path.exists());
-    assert_eq!(
-        std::fs::read_to_string(&transcript).unwrap(),
-        "{\"message\":\"keep\"}\n"
-    );
+    assert_eq!(std::fs::read_to_string(&transcript).unwrap(), "{\"message\":\"keep\"}\n");
 }
 
 fn git(root: &Path, args: &[&str]) -> String {

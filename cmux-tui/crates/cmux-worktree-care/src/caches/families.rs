@@ -24,22 +24,35 @@ pub struct Layout<'a> {
     pub worktree_roots: &'a [PathBuf],
     /// The folders whose plain clones are lane leftovers (`~/.wt/checkouts/*`).
     pub clone_roots: &'a [PathBuf],
+    /// Include the agent transcript families (`~/.claude/projects`, `~/.codex/sessions`).
+    /// Off unless the caller has the person's opt-in.
+    pub clean_old_transcripts: bool,
 }
 
 /// The families on this machine, under `home`: the four of the first pass
 /// first, so their positions stay. Roots that are absent are skipped by
 /// [`super::entries`].
 pub fn default_families(home: &Path) -> Vec<Family> {
-    families(&Layout { home, worktree_roots: &[], clone_roots: &[] })
+    families(&Layout { home, worktree_roots: &[], clone_roots: &[], clean_old_transcripts: false })
 }
 
 /// Every family's name, for the `care.families.<name>` switches.
 pub fn family_names() -> Vec<&'static str> {
     let mut names: Vec<&'static str> = Vec::new();
     let home = Path::new("/");
-    for f in families(&Layout { home, worktree_roots: &[], clone_roots: &[] }) {
+    for f in families(&Layout {
+        home,
+        worktree_roots: &[],
+        clone_roots: &[],
+        clean_old_transcripts: false,
+    }) {
         if !names.contains(&f.name) {
             names.push(f.name);
+        }
+    }
+    for name in crate::transcripts::FAMILIES {
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
     names
@@ -151,11 +164,13 @@ pub fn families(layout: &Layout) -> Vec<Family> {
         kind: Kind::Regenerable,
         source: Source::ProjectedBuilds { roots: vec![projection] },
     });
-    let [claude, codex] = crate::transcripts::FAMILIES;
-    for (name, root) in
-        [(claude, home.join(".claude/projects")), (codex, home.join(".codex/sessions"))]
-    {
-        list.push(crate::transcripts::family(name, root, transcript_days));
+    if layout.clean_old_transcripts {
+        let [claude, codex] = crate::transcripts::FAMILIES;
+        for (name, root) in
+            [(claude, home.join(".claude/projects")), (codex, home.join(".codex/sessions"))]
+        {
+            list.push(crate::transcripts::family(name, root, transcript_days));
+        }
     }
     list
 }

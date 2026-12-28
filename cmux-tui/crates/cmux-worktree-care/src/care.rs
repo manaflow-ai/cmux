@@ -333,10 +333,19 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
         }
     }
     let layout_roots = options.roots.clone();
+    let clean_old_transcripts = caches::families(&caches::Layout {
+        home: &config.home,
+        worktree_roots: &layout_roots,
+        clone_roots: &config.clone_roots,
+        clean_old_transcripts: true,
+    })
+    .iter()
+    .any(|f| crate::transcripts::FAMILIES.contains(&f.name) && wanted(config, f.name));
     let families = caches::families(&caches::Layout {
         home: &config.home,
         worktree_roots: &layout_roots,
         clone_roots: &config.clone_roots,
+        clean_old_transcripts,
     });
     let off: Vec<String> = families
         .iter()
@@ -580,10 +589,19 @@ pub fn why(config: &Config, path: &Path) -> Why {
     let (never, _) = NeverDelete::load(&config.home);
     let ledger = Ledger::in_dir(&config.store.dir).for_path(path, 20);
     let layout_roots = config.pass.roots.clone();
+    let clean_old_transcripts = caches::families(&caches::Layout {
+        home: &config.home,
+        worktree_roots: &layout_roots,
+        clone_roots: &config.clone_roots,
+        clean_old_transcripts: true,
+    })
+    .iter()
+    .any(|f| crate::transcripts::FAMILIES.contains(&f.name) && wanted(config, f.name));
     let families = caches::families(&caches::Layout {
         home: &config.home,
         worktree_roots: &layout_roots,
         clone_roots: &config.clone_roots,
+        clean_old_transcripts,
     });
     let look = look(&config.home, &config.store, &config.pass.settings);
     let pressure = look.map_or(Pressure::Normal, |l| l.plan.pressure);
