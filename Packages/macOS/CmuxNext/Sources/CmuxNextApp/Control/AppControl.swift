@@ -370,10 +370,10 @@ final class AppControl {
                 return .value(DebugWebInspector.handle(call.params, services: services))
             },
             // Open popup panels (sized window.open popups).
-            .mainActor("debug.popups") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugPopups.report(call.params, services: services))
-            },
+            .async("debug.popups") { [weak services] call in
+                guard let services else { return .null }
+                return await DebugPopups.report(call.params, services: services)
+            }.withDeadline(.fixed(DebugWindowSnapshot.deadline)),
             // Scripted input into the real agent cursor stacks (visual checks).
             .mainActor("debug.agent_cursor.demo") { [weak services] call in
                 guard let services else { return .value(.null) }
@@ -404,10 +404,10 @@ final class AppControl {
             .mainActor("debug.page_reveal") { [probe = CEFPageRevealProbe()] call in
                 .value(CmuxNextSettings.JSONValue(foundation: probe.run(action: call.params["action"]?.stringValue ?? "samples")) ?? .null)
             },
-            .mainActor("debug.palette.capture") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugPaletteCapture.capture(call.params, services: services))
-            },
+            .async("debug.palette.capture") { [weak services] call in
+                guard let services else { return .null }
+                return await DebugPaletteCapture.capture(call.params, services: services)
+            }.withDeadline(.fixed(DebugWindowSnapshot.deadline)),
             // `debug.palette.entries {scope?, path}`: writes the scope's ranker input (the
             // palette-ranking eval fixture, plans/cmux-next/palette-ranking.md) to `path`.
             .async("debug.palette.entries") { [weak services] call in

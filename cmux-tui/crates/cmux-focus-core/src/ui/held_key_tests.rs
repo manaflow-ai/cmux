@@ -69,4 +69,9 @@ fn a_chord_names_its_unshifted_character_and_a_key_with_no_name_is_skipped() {
         inputs(&[key("x", CONTROL, Some("é"), 200), key("", 0, Some(""), 0)], None);
     assert!(got.is_empty());
     assert_eq!(skipped, 2);
+    // Non-ASCII character that lowercases to printable ASCII (Kelvin sign -> 'k') matches baseline.
+    assert_eq!(
+        input(&key("\u{212A}", COMMAND, Some("\u{212A}"), 40), None),
+        Some(HeldKeyInput::Key("cmd+k".into()))
+    );
 }

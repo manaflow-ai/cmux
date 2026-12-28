@@ -53,7 +53,16 @@ impl DecidedKeys {
     /// Whether a key with this signature was decided (never for a zero
     /// timestamp: the app's identity match answers those).
     pub fn contains(&self, key: &KeySignature) -> bool {
-        key.timestamp != 0.0 && self.recent.contains(&key.masked())
+        if key.timestamp == 0.0 {
+            return false;
+        }
+        let masked_mods = key.modifiers & DEVICE_INDEPENDENT;
+        self.recent.iter().any(|entry| {
+            entry.timestamp == key.timestamp
+                && entry.key_code == key.key_code
+                && entry.modifiers == masked_mods
+                && entry.characters == key.characters
+        })
     }
 
     pub fn len(&self) -> usize {
