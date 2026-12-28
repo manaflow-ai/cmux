@@ -222,3 +222,21 @@ fn out_with_filter_skips_unmatched_events_before_budget_and_renders_compact() ->
     assert!(lines[0].contains("hello world"), "{rendered}");
     Ok(())
 }
+
+#[test]
+fn format_compact_event_strips_terminal_control_and_escape_sequences() {
+    let escaped = json!({
+        "seq": 99,
+        "kind": "agent_message_chunk\x1b[31m",
+        "msg": {
+            "text": "\x1b[2J\x1b[Hhello \x1b]0;evil-title\x07\x1b]52;c;abc\x1b\\\u{009b}32mworld\x07\r\nnext\u{202e}line"
+        }
+    });
+    let compact = crate::session_tail::format_compact_event(&escaped);
+    assert!(!compact.chars().any(|c| c.is_control() || c == '\u{202e}'), "{compact:?}");
+    assert!(!compact.contains("evil-title"), "{compact:?}");
+    assert!(!compact.contains("2J"), "{compact:?}");
+    assert!(compact.contains("#99"), "{compact:?}");
+    assert!(compact.contains("agent_message_chunk"), "{compact:?}");
+    assert!(compact.contains("hello world nextline"), "{compact:?}");
+}

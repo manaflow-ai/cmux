@@ -153,6 +153,63 @@ fn event_text_preview(v: &Value) -> Option<&str> {
     None
 }
 
+/// Strip ANSI/OSC/CSI/C1 escape sequences and control characters so untrusted event payloads
+/// printed under `acpmux tail --compact` can never manipulate the terminal.
+pub(crate) fn sanitize_terminal_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                // CSI: ESC '[' params... final (0x40..=0x7E)
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC / DCS / SOS / PM / APC: terminated by BEL (0x07) or ST (ESC '\')
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    chars.next();
+                    let mut prev_esc = false;
+                    for c in chars.by_ref() {
+                        if c == '\x07' || (prev_esc && c == '\\') {
+                            break;
+                        }
+                        prev_esc = c == '\x1b';
+                    }
+                }
+                // 2-byte ESC sequence
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        // C1 CSI (U+009B)
+        if ch == '\u{009b}' {
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if matches!(ch, '\n' | '\r' | '\t') {
+            out.push(' ');
+            continue;
+        }
+        if ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            continue;
+        }
+        out.push(ch);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Format one tail event as a concise single-line summary for `acpmux tail --compact`.
 pub(crate) fn format_compact_event(v: &Value) -> String {
     let seq = v
@@ -162,29 +219,24 @@ pub(crate) fn format_compact_event(v: &Value) -> String {
         .and_then(Value::as_u64)
         .map(|n| format!("#{n}"))
         .unwrap_or_else(|| "-".to_owned());
-    let kind = event_kind_label(v);
-    let summary = match event_text_preview(v) {
-        Some(text) => {
-            let single_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            crate::output::short(&single_line, 120)
-        }
-        None => {
-            let fallback = [
-                "/msg/tool",
-                "/msg/status",
-                "/msg/reason",
-                "/msg/params/update/status",
-                "/params/update/status",
-                "/tool",
-                "/status",
-                "/reason",
-            ]
-            .into_iter()
-            .find_map(|ptr| v.pointer(ptr).and_then(Value::as_str).filter(|s| !s.is_empty()))
-            .unwrap_or("");
-            crate::output::short(fallback, 120)
-        }
-    };
+    let kind = sanitize_terminal_text(event_kind_label(v));
+    let raw_summary = event_text_preview(v).unwrap_or_else(|| {
+        [
+            "/msg/tool",
+            "/msg/status",
+            "/msg/reason",
+            "/msg/params/update/status",
+            "/params/update/status",
+            "/tool",
+            "/status",
+            "/reason",
+        ]
+        .into_iter()
+        .find_map(|ptr| v.pointer(ptr).and_then(Value::as_str).filter(|s| !s.is_empty()))
+        .unwrap_or("")
+    });
+    let clean = sanitize_terminal_text(raw_summary);
+    let summary = crate::output::short(&clean, 120);
     if summary.is_empty() {
         format!("{seq:<7} {kind}")
     } else {
