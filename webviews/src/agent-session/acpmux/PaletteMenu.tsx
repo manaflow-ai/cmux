@@ -219,7 +219,7 @@ export function PaletteMenu({
   const keyDown = (event: React.KeyboardEvent) => {
     // IME commit keys (including WebKit's keyCode 229 after compositionend) belong to the
     // editor. Never dispatch or close the palette for them; the following plain Enter may pick.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     listKeys(event);
     if (event.defaultPrevented) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -285,6 +285,7 @@ export function PaletteMenu({
         title={tooltip}
         onKeyDown={(event) => {
           if (
+            event.defaultPrevented ||
             event.nativeEvent.isComposing ||
             event.keyCode === 229 ||
             event.metaKey ||

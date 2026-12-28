@@ -12,7 +12,7 @@ use super::{DISTANT_PAST, Identity, parse_date, sha256};
 use crate::ops::{self, OpError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// `CloudIdentity.cloudID`: `user_` once.
 pub fn cloud_id(stack_user_id: &str) -> String {
@@ -270,11 +270,12 @@ impl State {
         self.heads.iter().find(|head| head_id(head) == Some(id))
     }
 
-    /// `joined`: the head with the inbox's pin and mute, or the entry alone.
-    pub fn joined(&self, id: &str) -> Option<Value> {
-        let identity = self.identity.as_ref()?;
-        let entry = self.entry(id);
-        let Some(head) = self.head(id) else {
+    fn joined_from(
+        identity: &Identity,
+        entry: Option<&InboxEntry>,
+        head: Option<&Value>,
+    ) -> Option<Value> {
+        let Some(head) = head else {
             return entry.map(|entry| entry_summary(entry, identity));
         };
         let mut summary = head.clone();
@@ -284,13 +285,35 @@ impl State {
         Some(summary)
     }
 
+    /// `joined`: the head with the inbox's pin and mute, or the entry alone.
+    pub fn joined(&self, id: &str) -> Option<Value> {
+        let identity = self.identity.as_ref()?;
+        Self::joined_from(identity, self.entry(id), self.head(id))
+    }
+
     /// `snapshot`: the listed conversations, the created ones not listed yet, then the open ones
     /// (subscribed, not listed, created or removed); each group by id. Bumps `inboxRev`.
     pub fn snapshot(&mut self) -> Vec<Value> {
         self.inbox_rev += 1;
-        let listed: BTreeSet<&str> = self.entries.iter().map(|e| e.conversation.as_str()).collect();
+        let Some(identity) = self.identity.as_ref() else {
+            return Vec::new();
+        };
+        let mut entries_by_id: HashMap<&str, &InboxEntry> =
+            HashMap::with_capacity(self.entries.len());
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        for entry in &self.entries {
+            let id = entry.conversation.as_str();
+            entries_by_id.entry(id).or_insert(entry);
+            listed.insert(id);
+        }
+        let mut heads_by_id: HashMap<&str, &Value> = HashMap::with_capacity(self.heads.len());
+        for head in &self.heads {
+            if let Some(id) = head_id(head) {
+                heads_by_id.entry(id).or_insert(head);
+            }
+        }
         let created: BTreeSet<&str> = self.created.iter().map(String::as_str).collect();
-        let removed: BTreeSet<&str> = self.removed.iter().map(String::as_str).collect();
+        let removed: HashSet<&str> = self.removed.iter().map(String::as_str).collect();
         let open: BTreeSet<&str> = self
             .targets
             .iter()
@@ -301,7 +324,13 @@ impl State {
             .iter()
             .chain(created.difference(&listed))
             .chain(open.iter())
-            .filter_map(|id| self.joined(id))
+            .filter_map(|&id| {
+                Self::joined_from(
+                    identity,
+                    entries_by_id.get(id).copied(),
+                    heads_by_id.get(id).copied(),
+                )
+            })
             .collect()
     }
 
@@ -321,8 +350,28 @@ impl State {
 
     /// `missingHeads`: the listed conversations that need a head, by id.
     pub fn missing_heads(&self) -> Vec<String> {
-        let ids: BTreeSet<&str> = self.entries.iter().map(|e| e.conversation.as_str()).collect();
-        ids.into_iter().filter(|id| self.needs_head(id)).map(String::from).collect()
+        let mut entries_by_id: BTreeMap<&str, &InboxEntry> = BTreeMap::new();
+        for entry in &self.entries {
+            entries_by_id.entry(entry.conversation.as_str()).or_insert(entry);
+        }
+        let targets: HashSet<&str> = self.targets.iter().map(String::as_str).collect();
+        let mut heads_by_id: HashMap<&str, &Value> = HashMap::with_capacity(self.heads.len());
+        for head in &self.heads {
+            if let Some(id) = head_id(head) {
+                heads_by_id.entry(id).or_insert(head);
+            }
+        }
+        entries_by_id
+            .into_iter()
+            .filter(|&(id, entry)| {
+                !targets.contains(id)
+                    && match heads_by_id.get(id).and_then(|head| head.as_object()) {
+                        None => true,
+                        Some(head) => entry.last_seq > last_seq(head),
+                    }
+            })
+            .map(|(id, _)| String::from(id))
+            .collect()
     }
 
     /// `participantRecord`: a participant for `conversation.create`, as a known head names it.
@@ -331,7 +380,12 @@ impl State {
             .heads
             .iter()
             .filter_map(|head| head.get("participants"))
-            .filter_map(|list| serde_json::from_value::<Vec<home::Participant>>(list.clone()).ok())
+            .filter(|list| {
+                list.as_array().is_some_and(|arr| {
+                    arr.iter().any(|p| p.get("id").and_then(Value::as_str) == Some(id))
+                })
+            })
+            .filter_map(|list| Vec::<home::Participant>::deserialize(list).ok())
             .flatten()
             .find(|p| p.id == id)
             .or_else(|| self.directory.iter().find(|p| p.id == id).cloned());

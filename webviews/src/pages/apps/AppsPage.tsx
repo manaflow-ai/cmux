@@ -131,7 +131,16 @@ export function AppsPage({
   };
   const direction = useUiDirection() === "rtl" ? -1 : 1;
   const moveTab = (event: KeyboardEvent<HTMLButtonElement>, tab: ToolbarTab) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     const step = event.key === "ArrowRight" ? direction : event.key === "ArrowLeft" ? -direction : null;
     if (event.key !== "Home" && event.key !== "End" && step === null) return;
     const index = tabs.indexOf(tab);
@@ -175,8 +184,18 @@ export function AppsPage({
             onCommunity ? community!.setQuery(event.target.value) : store.setQuery(event.target.value)
           }
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            )
+              return;
             const query = onCommunity ? communitySnap!.query : snap.query;
-            if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && query) {
+            if (event.key === "Escape" && query) {
               if (onCommunity) community!.setQuery("");
               else store.setQuery("");
               event.preventDefault();

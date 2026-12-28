@@ -873,6 +873,13 @@ export function MenuPopup({
             // only, not a submenu's (React carries that one up through the portal).
             if (
               event.key === "Escape" &&
+              !event.defaultPrevented &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229 &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              !event.shiftKey &&
               !nested &&
               finalFocus === undefined &&
               event.currentTarget.contains(event.target as Node)
@@ -1390,7 +1397,8 @@ export function MenuSearchField({ value, onChange, label }: MenuSearchFieldProps
       autoComplete="off"
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {
-        if (!MENU_SEARCH_PASSES.has(event.key)) event.stopPropagation();
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || !MENU_SEARCH_PASSES.has(event.key))
+          event.stopPropagation();
       }}
     />
   );

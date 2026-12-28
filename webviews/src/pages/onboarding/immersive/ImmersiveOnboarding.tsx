@@ -1390,7 +1390,18 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
     const w = window as { __cmuxPersonalizeToggle?: () => void };
     w.__cmuxPersonalizeToggle = () => handleToggleRef.current();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.repeat ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey ||
+        e.key !== "Escape"
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
       handleToggleRef.current();
@@ -2129,7 +2140,17 @@ function WelcomeCardStage({
     const trigger = () => handleLaunchRef.current();
     win.__cmuxFinaleLaunch = trigger;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        e.keyCode !== 229 &&
+        !e.repeat &&
+        e.key === "Enter" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
         e.preventDefault();
         handleLaunchRef.current();
       }
