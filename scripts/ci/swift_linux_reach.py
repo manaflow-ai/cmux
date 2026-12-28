@@ -77,7 +77,7 @@ EXTRA_INPUTS = {
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
         "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
         "cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json",
-        "cmux-next-ios/contract/telemetry/connection_window.json",
+        "cmux-next-ios/contract/telemetry/",
         "cmux-next-ios/verify/agent-cli-hybrid/",
         "schemas/deeplinks/agent-link.json",
         "schemas/notice-timing/notice-timing.json",
