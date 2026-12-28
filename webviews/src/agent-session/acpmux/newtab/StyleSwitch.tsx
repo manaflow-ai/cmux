@@ -14,6 +14,7 @@ import { FOCUS_LOCATION_EVENT } from "../newTabModel";
 import { useNt } from "./strings";
 import { PAGE_STYLES, type PageStyle } from "./templates";
 import { focusRingShown } from "../../../ui/focusModality";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How long a pick's name stays before it fades.
 const PICKED_NAME_MS = 1100;
@@ -79,6 +80,17 @@ export function DotSwitch<Option extends string>({
   const label = useRef<HTMLSpanElement>(null);
   // A pointer pressed a dot and no key has gone down since: the next pick is the pointer's.
   const pressed = useRef(false);
+  const pickFrame = useRef<{ view: Window; id: number } | null>(null);
+  const stopPickVisibility = useRef<(() => void) | null>(null);
+  const cancelPickFrame = () => {
+    if (pickFrame.current) {
+      pickFrame.current.view.cancelAnimationFrame(pickFrame.current.id);
+      pickFrame.current = null;
+    }
+    stopPickVisibility.current?.();
+    stopPickVisibility.current = null;
+  };
+  useEffect(() => cancelPickFrame, []);
   // The dot whose name shows: pointer hover, keyboard focus, then a recent pick.
   const [hovered, setHovered] = useState<Option | undefined>();
   const [picked, setPicked] = useState<Option | undefined>();
@@ -165,10 +177,36 @@ export function DotSwitch<Option extends string>({
                 // After the pick's commit, where a page that mounts for it (Classic, or a screen
                 // from Classic) has focused its field: arrow keys keep moving through the styles; a
                 // click goes back to the field.
-                const view = input.ownerDocument.defaultView;
-                view?.requestAnimationFrame(() =>
-                  fromKeys ? input.focus() : onPointerPick ? onPointerPick(view) : onCancel(),
-                );
+                const doc = input.ownerDocument;
+                const view = doc.defaultView;
+                cancelPickFrame();
+                if (view) {
+                  const runPick = () => (fromKeys ? input.focus() : onPointerPick ? onPointerPick(view) : onCancel());
+                  const arm = () => {
+                    if (isPageHidden(doc) || pickFrame.current) return;
+                    const id = view.requestAnimationFrame(() => {
+                      pickFrame.current = null;
+                      if (isPageHidden(doc)) return;
+                      stopPickVisibility.current?.();
+                      stopPickVisibility.current = null;
+                      runPick();
+                    });
+                    pickFrame.current = { view, id };
+                  };
+                  if (typeof doc.addEventListener === "function") {
+                    stopPickVisibility.current = onPageVisibilityChange((hidden) => {
+                      if (hidden) {
+                        if (pickFrame.current) {
+                          pickFrame.current.view.cancelAnimationFrame(pickFrame.current.id);
+                          pickFrame.current = null;
+                        }
+                      } else {
+                        arm();
+                      }
+                    }, doc);
+                  }
+                  arm();
+                }
               }}
             />
           </label>

@@ -8,21 +8,64 @@ import CmuxNextDesign
 /// leaves before the label (`barSlotY`). Line pitch matches
 /// `SidebarLayoutMetrics.statusHeight`.
 final class WorkspaceStatusView: NSView {
+    private struct SymbolColorKey: Hashable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            red = color.redComponent
+            green = color.greenComponent
+            blue = color.blueComponent
+            alpha = color.alphaComponent
+        }
+    }
+
+    private struct SymbolKey: Hashable {
+        let name: String
+        let pointSize: CGFloat
+        let color: SymbolColorKey
+    }
+
+    private struct StatusPitch: Equatable {
+        let line: CGFloat
+        let bar: CGFloat
+
+        init(_ pitch: (line: CGFloat, bar: CGFloat)) {
+            line = pitch.line
+            bar = pitch.bar
+        }
+    }
+
     private static var pillHorizontalPadding: CGFloat { Metrics.space2 }
     private static let pillFillAlpha: CGFloat = 0.16
+    private static let symbolCacheLimit = 32
+    private static let truncatingParagraphStyle: NSParagraphStyle = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        return (paragraph.copy() as? NSParagraphStyle) ?? paragraph
+    }()
 
     private var labels: [NSTextField] = []
     private var pills: [NSView] = []
     private var status = SidebarWorkspaceStatus()
     private var reservesBar = false
-    /// The font the lines were placed for (`layout`): a draw under another font places them again.
+    /// The font and pitch the lines were placed for (`layout`): a change in either places and redraws them again.
     private var placedFont: NSFont?
+    private var placedPitch: StatusPitch?
+    private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    var resolveSymbol: @MainActor (String, CGFloat, NSColor) -> NSImage? = WorkspaceStatusView.defaultResolveSymbol
 
     nonisolated override var isFlipped: Bool { true }
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     /// `reservesBar`: the row has a progress bar, drawn between the log line and the label.
     func configure(_ status: SidebarWorkspaceStatus, reservesBar: Bool) {
+        let metricsChanged = !status.lines.isEmpty && (
+            placedFont != SidebarStyle.subtitleFont || placedPitch != StatusPitch(SidebarLayoutMetrics.statusPitch)
+        )
+        guard status != self.status || reservesBar != self.reservesBar || metricsChanged else { return }
         let hadLines = !self.status.lines.isEmpty
         self.status = status
         self.reservesBar = reservesBar
@@ -61,10 +104,12 @@ final class WorkspaceStatusView: NSView {
         // is rebuilt: only for a pill whose width the new text changed, or one still hidden for its first text, and
         // for lines placed for another font. A plain line's frame does not depend on its text, so a draw with the
         // same font asks for no second layout in the frame's commit.
-        var placesPill = !status.lines.isEmpty && placedFont != SidebarStyle.subtitleFont
+        var placesPill = !status.lines.isEmpty && (
+            placedFont != SidebarStyle.subtitleFont || placedPitch != StatusPitch(SidebarLayoutMetrics.statusPitch)
+        )
         performWithTheme {
             for (index, line) in status.lines.enumerated() where index < labels.count {
-                labels[index].attributedStringValue = Self.text(for: line)
+                labels[index].attributedStringValue = text(for: line)
                 Self.paint(pill: pills[index], for: line)
                 guard Self.isPill(line), !placesPill else { continue }
                 placesPill = pills[index].isHidden || pills[index].frame.width != Self.pillWidth(for: labels[index], maxWidth: bounds.width)
@@ -73,10 +118,10 @@ final class WorkspaceStatusView: NSView {
         if placesPill { needsLayout = true }
     }
 
-    /// A plain line is as wide as the block and a pill is capped at its width (`layout`): a new width places the
-    /// lines again. The draw asks for a layout only for a pill or a font change, so the resize asks here.
+    /// A plain line is as wide as the block, a pill is capped at its width, and a height change follows a new pitch
+    /// or bar slot (`layout`): a new size places the lines again.
     override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize.width != frame.width
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
         if changed, !status.lines.isEmpty { needsLayout = true }
     }
@@ -86,9 +131,12 @@ final class WorkspaceStatusView: NSView {
         // No line, no frame to set. With lines, only the two values the block places them with are read
         // (`statusPitch`), not the full metrics with the sidebar's density tokens.
         guard !status.lines.isEmpty else { return }
-        placedFont = SidebarStyle.subtitleFont
-        let (lineHeight, barHeight) = SidebarLayoutMetrics.statusPitch
-        let labelHeight = max(lineHeight, ceil(SidebarStyle.subtitleFont.boundingRectForFont.height))
+        let font = SidebarStyle.subtitleFont
+        let pitch = SidebarLayoutMetrics.statusPitch
+        placedFont = font
+        placedPitch = StatusPitch(pitch)
+        let (lineHeight, barHeight) = pitch
+        let labelHeight = max(lineHeight, ceil(font.boundingRectForFont.height))
         var y: CGFloat = 0
         for (index, line) in status.lines.enumerated() {
             if case .progressLabel = line, reservesBar { y += barHeight }
@@ -112,8 +160,26 @@ final class WorkspaceStatusView: NSView {
 
     // MARK: Text
 
+    private static func defaultResolveSymbol(_ icon: String, pointSize: CGFloat, color: NSColor) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        return NSImage.systemSymbol(icon, fallback: nil)?.withSymbolConfiguration(config)
+    }
+
+    private func cachedSymbol(_ icon: String, pointSize: CGFloat, color: NSColor) -> NSImage? {
+        var resolved: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+        guard let extendedSRGB = resolved else { return resolveSymbol(icon, pointSize, color) }
+        let key = SymbolKey(name: icon, pointSize: pointSize, color: SymbolColorKey(extendedSRGB))
+        if let cached = cachedSymbols[key] { return cached }
+        guard let image = resolveSymbol(icon, pointSize, extendedSRGB) else { return nil }
+        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[key] = image
+        return image
+    }
+
     // theme-scoped: called only from updateLayer(), inside performWithTheme
-    private static func text(for line: SidebarWorkspaceStatus.Line) -> NSAttributedString {
+    private func text(for line: SidebarWorkspaceStatus.Line) -> NSAttributedString {
         switch line {
         case .entry(let entry):
             let color = entry.tint.map(Self.color) ?? Palette.textSecondary
@@ -154,23 +220,21 @@ final class WorkspaceStatusView: NSView {
 
     /// `icon` is an SF Symbol name or one emoji; an unknown symbol name (or a stored asset not
     /// read yet) is left out rather than drawn as text. `image` is a stored asset's image.
-    private static func compose(icon: String?, color: NSColor, text: String, textColor: NSColor,
-                                iconScale: CGFloat = 0.85, image: SidebarFavicon? = nil) -> NSAttributedString {
+    private func compose(icon: String?, color: NSColor, text: String, textColor: NSColor,
+                         iconScale: CGFloat = 0.85, image: SidebarFavicon? = nil) -> NSAttributedString {
         let font = SidebarStyle.subtitleFont
         let result = NSMutableAttributedString()
         if let image {
             let attachment = NSTextAttachment()
             let side = font.pointSize
-            attachment.image = NSImage(cgImage: image.image, size: NSSize(width: side, height: side))
+            attachment.image = NSImage(cgImage: image.image, size: NSSize(width: side, height: side)) // display-write-allow: NSTextAttachment, not an NSView
             attachment.bounds = CGRect(x: 0, y: (font.capHeight - side) / 2, width: side, height: side)
             result.append(NSAttributedString(attachment: attachment))
             result.append(NSAttributedString(string: " ", attributes: [.font: font]))
         } else if let icon, !icon.isEmpty {
-            let config = NSImage.SymbolConfiguration(pointSize: font.pointSize * iconScale, weight: .medium)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-            if let image = NSImage.systemSymbol(icon, fallback: nil)?.withSymbolConfiguration(config) {
+            if let image = cachedSymbol(icon, pointSize: font.pointSize * iconScale, color: color) {
                 let attachment = NSTextAttachment()
-                attachment.image = image
+                attachment.image = image // display-write-allow: NSTextAttachment, not an NSView
                 let size = image.size
                 attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
                 result.append(NSAttributedString(attachment: attachment))
@@ -179,10 +243,8 @@ final class WorkspaceStatusView: NSView {
                 result.append(NSAttributedString(string: icon + " ", attributes: [.font: font]))
             }
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
         result.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: textColor]))
-        result.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: result.length))
+        result.addAttribute(.paragraphStyle, value: Self.truncatingParagraphStyle, range: NSRange(location: 0, length: result.length))
         return result
     }
 
