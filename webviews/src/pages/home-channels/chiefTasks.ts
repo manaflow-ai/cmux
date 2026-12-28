@@ -41,6 +41,9 @@ export interface ChiefTask {
 const TITLE_PREFIX_RE = /^title:\s*/i;
 const META_PREFIX_RE = /^(?:group|sidebar|expect):/i;
 const SPAWN_LINE_RE = /^- (a\d+):/;
+const CANCEL_REFUSED_RE = /^(?:error|refused|outcome: refused)/i;
+const TASK_NOTE_RE = /^\[(a\d+)\] ([\s\S]*)$/;
+const PAREN_TRIM_RE = /^\(|\)$/g;
 
 /** A task's title from its `Title:` line, else its first line. */
 function taskTitle(task: unknown, id: string): string {
@@ -136,7 +139,7 @@ function cancelled(step: HomeRunStep): string | undefined {
   const tool = step.tool;
   if (step.kind !== "tool" || !tool || !CONTROL_TOOLS.has(tool.name)) return undefined;
   // Only a call that went through: a refused or failed cancel leaves the task running.
-  if (step.status === "failed" || /^(error|refused|outcome: refused)/i.test(tool.output ?? "")) return undefined;
+  if (step.status === "failed" || CANCEL_REFUSED_RE.test(tool.output ?? "")) return undefined;
   const input = tool.input as { action?: unknown; id?: unknown } | undefined;
   return typeof input?.action === "string" && ENDING_ACTIONS.has(input.action) && typeof input.id === "string"
     ? input.id
@@ -146,28 +149,43 @@ function cancelled(step: HomeRunStep): string | undefined {
 /** What a note says of a task: `[aN] text` ends it; `[aN] is stuck: …` marks it stalled once. */
 function noted(step: HomeRunStep): { id: string; text: string } | undefined {
   if (step.kind !== "note") return undefined;
-  const match = /^\[(a\d+)\] ([\s\S]*)$/.exec(step.text ?? "");
+  const match = TASK_NOTE_RE.exec(step.text ?? "");
   return match ? { id: match[1]!, text: match[2]! } : undefined;
 }
 
 /** The hat's tasks at `now` from a conversation's run entries: running first (oldest first), then
  * finished ones not yet expired (latest first). */
 export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask[] {
-  const runs = [...entries].sort((a, b) => a.run.startedAt - b.run.startedAt).slice(-MAX_RUNS);
+  let sorted = true;
+  for (let i = 1; i < entries.length; i++) {
+    if (entries[i - 1]!.run.startedAt > entries[i]!.run.startedAt) {
+      sorted = false;
+      break;
+    }
+  }
+  const runs = sorted
+    ? entries.length > MAX_RUNS
+      ? entries.slice(-MAX_RUNS)
+      : entries
+    : [...entries].sort((a, b) => a.run.startedAt - b.run.startedAt).slice(-MAX_RUNS);
   // Subagent ids are each Chief's own: a task is keyed by its Chief (the run's author) too.
   const tasks = new Map<string, ChiefTask>();
   for (const { run, steps } of runs) {
-    const key = (id: string) => `${run.author}\0${id}`;
+    const prefix = `${run.author}\0`;
     for (const step of steps) {
-      for (const task of spawned(step)) tasks.set(key(task.id), { ...task, key: key(task.id) });
+      for (const task of spawned(step)) {
+        const k = prefix + task.id;
+        task.key = k;
+        tasks.set(k, task);
+      }
       const stop = cancelled(step);
-      const stopping = stop ? tasks.get(key(stop)) : undefined;
+      const stopping = stop ? tasks.get(prefix + stop) : undefined;
       if (stopping && (stopping.state === "running" || stopping.state === "stalled")) {
         stopping.state = "stopped";
         stopping.endedAt = step.at;
       }
       const note = noted(step);
-      const task = note && tasks.get(key(note.id));
+      const task = note && tasks.get(prefix + note.id);
       if (!note || !task || task.state === "done" || task.state === "stopped") continue;
       if (note.text.startsWith("is stuck")) {
         task.state = "stalled";
@@ -176,7 +194,7 @@ export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask
       const stopped = note.text.startsWith("(stopped");
       task.state = stopped ? "stopped" : "done";
       task.endedAt = step.at;
-      task.result = clip(stopped ? note.text.replace(/^\(|\)$/g, "") : note.text);
+      task.result = clip(stopped ? note.text.replace(PAREN_TRIM_RE, "") : note.text);
     }
   }
   const live: ChiefTask[] = [];
@@ -191,7 +209,8 @@ export function chiefTasks(entries: readonly RunEntry[], now: number): ChiefTask
   ended.sort((a, b) => b.endedAt! - a.endedAt!);
   if (!ended.length) return live;
   if (!live.length) return ended;
-  return [...live, ...ended];
+  for (const t of ended) live.push(t);
+  return live;
 }
 
 /** When the hat next changes by itself: the earliest finished task's expiry; undefined when none. */

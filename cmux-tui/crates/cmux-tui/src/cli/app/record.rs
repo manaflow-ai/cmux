@@ -19,6 +19,7 @@
 //! permission is not granted"; `screencapture -v` wrote nothing), which blocked every UI change's
 //! recorded verification there.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::fmt::Write as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -194,7 +195,7 @@ pub(super) fn run(global: &GlobalArgs, request: Request) -> i32 {
     let frames = capture(&request, &place.frames, streams, started);
     let elapsed = started.elapsed();
     let mut ok: Vec<&Frame> = frames.iter().filter(|frame| frame.result.is_ok()).collect();
-    ok.sort_by_key(|frame| (frame.at_ms, frame.index));
+    ok.sort_by_key_erased(|frame| (frame.at_ms, frame.index));
     if ok.is_empty() {
         let _ = std::fs::remove_dir_all(&place.frames);
         let error =

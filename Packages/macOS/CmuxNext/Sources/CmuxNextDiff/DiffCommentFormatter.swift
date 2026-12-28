@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Constructable O(N) comment thread deduplicator, lookup indexer, and single-pass Markdown

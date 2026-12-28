@@ -39,21 +39,51 @@ export type ArrivalSample = { kind: CaptureKind; apply: number; paint: number };
 
 /** Arrival-to-paint and apply time by kind, plus every kind together under `all`. */
 export function arrivalSummary(samples: readonly ArrivalSample[]) {
-  const group = (picked: readonly ArrivalSample[]) => ({
-    count: picked.length,
-    to_paint: summary(picked.map((sample) => sample.paint)),
-    apply: summary(picked.map((sample) => sample.apply)),
+  const allPaint: number[] = [];
+  const allApply: number[] = [];
+  const buckets: Record<CaptureKind, { paint: number[]; apply: number[] }> = {
+    tool_call: { paint: [], apply: [] },
+    tool_call_update: { paint: [], apply: [] },
+    agent_message_chunk: { paint: [], apply: [] },
+    other: { paint: [], apply: [] },
+  };
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = samples[i]!;
+    allPaint.push(sample.paint);
+    allApply.push(sample.apply);
+    const bucket = buckets[sample.kind];
+    if (bucket) {
+      bucket.paint.push(sample.paint);
+      bucket.apply.push(sample.apply);
+    }
+  }
+  const summarize = (paint: number[], apply: number[]) => ({
+    count: paint.length,
+    to_paint: summary(paint),
+    apply: summary(apply),
   });
-  const byKind = Object.fromEntries(
-    CAPTURE_KINDS.map((kind) => [kind, group(samples.filter((sample) => sample.kind === kind))]),
-  ) as Record<CaptureKind, ReturnType<typeof group>>;
-  return { all: group(samples), ...byKind };
+  return {
+    all: summarize(allPaint, allApply),
+    tool_call: summarize(buckets.tool_call.paint, buckets.tool_call.apply),
+    tool_call_update: summarize(buckets.tool_call_update.paint, buckets.tool_call_update.apply),
+    agent_message_chunk: summarize(buckets.agent_message_chunk.paint, buckets.agent_message_chunk.apply),
+    other: summarize(buckets.other.paint, buckets.other.apply),
+  };
 }
 
 /** Frame intervals from frame-callback timestamps: count, percentiles, and frames past 33 and 50 ms. */
 export function frameSummary(timestamps: readonly number[]) {
   const intervals: number[] = [];
-  for (let index = 1; index < timestamps.length; index += 1) intervals.push(timestamps[index] - timestamps[index - 1]);
+  let over33 = 0;
+  let over50 = 0;
+  for (let index = 1; index < timestamps.length; index += 1) {
+    const interval = timestamps[index]! - timestamps[index - 1]!;
+    intervals.push(interval);
+    if (interval > 33) {
+      over33 += 1;
+      if (interval > 50) over50 += 1;
+    }
+  }
   intervals.sort((a, b) => a - b);
   return {
     count: timestamps.length,
@@ -61,8 +91,8 @@ export function frameSummary(timestamps: readonly number[]) {
     interval_p95_ms: round2(percentile(intervals, 0.95)),
     interval_p99_ms: round2(percentile(intervals, 0.99)),
     interval_max_ms: round2(intervals.at(-1) ?? 0),
-    over_33_ms: intervals.filter((interval) => interval > 33).length,
-    over_50_ms: intervals.filter((interval) => interval > 50).length,
+    over_33_ms: over33,
+    over_50_ms: over50,
   };
 }
 
@@ -92,30 +122,44 @@ export function longTaskSummary(
   top = 5,
 ) {
   let scriptMs = 0;
+  let longest = 0;
+  let totalMs = 0;
+  let totalBlocking = 0;
   const scripts = new Map<
     string,
     { invoker: string; source_url: string; function: string; count: number; total: number; max: number }
   >();
-  for (const entry of entries)
-    for (const script of entry.scripts ?? []) {
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.duration > longest) longest = entry.duration;
+    totalMs += entry.duration;
+    totalBlocking += blockingMs(entry);
+    const entryScripts = entry.scripts;
+    if (!entryScripts) continue;
+    for (let s = 0; s < entryScripts.length; s += 1) {
+      const script = entryScripts[s]!;
       const invoker = String(script.invoker ?? "");
       const sourceUrl = scriptSource(script.sourceURL);
       const name = String(script.sourceFunctionName ?? "");
       const key = `${invoker}\u0000${sourceUrl}\u0000${name}`;
       const duration = Number(script.duration) || 0;
       scriptMs += duration;
-      const seen = scripts.get(key) ?? { invoker, source_url: sourceUrl, function: name, count: 0, total: 0, max: 0 };
+      let seen = scripts.get(key);
+      if (!seen) {
+        seen = { invoker, source_url: sourceUrl, function: name, count: 0, total: 0, max: 0 };
+        scripts.set(key, seen);
+      }
       seen.count += 1;
       seen.total += duration;
-      seen.max = Math.max(seen.max, duration);
-      scripts.set(key, seen);
+      if (duration > seen.max) seen.max = duration;
     }
+  }
   return {
     source,
     count: entries.length,
-    longest_ms: round2(entries.reduce((longest, entry) => Math.max(longest, entry.duration), 0)),
-    total_ms: round2(entries.reduce((total, entry) => total + entry.duration, 0)),
-    blocking_ms: round2(entries.reduce((total, entry) => total + blockingMs(entry), 0)),
+    longest_ms: round2(longest),
+    total_ms: round2(totalMs),
+    blocking_ms: round2(totalBlocking),
     // Every script's time inside the long animation frames (not only the top list). Short frames carry no
     // attribution, so it is a lower bound on the page's script time; null without long-animation-frame.
     script_ms: source === "long-animation-frame" ? round2(scriptMs) : null,
@@ -133,10 +177,12 @@ export const KEYDOWN_THRESHOLD_MS = 16;
 /** Keydown-to-next-frame from Event Timing entries: a keydown's `duration` runs from the key event to the
  * next paint after its handlers (rounded to 8 ms by the browser). Passive: null when nobody typed. */
 export function keydownSummary(entries: readonly { name?: string; duration: number }[]) {
-  const durations = entries
-    .filter((entry) => entry.name === "keydown")
-    .map((entry) => entry.duration)
-    .sort((a, b) => a - b);
+  const durations: number[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.name === "keydown") durations.push(entry.duration);
+  }
+  durations.sort((a, b) => a - b);
   return {
     count: durations.length,
     threshold_ms: KEYDOWN_THRESHOLD_MS,
@@ -310,10 +356,17 @@ function scriptTotal(entries: readonly LongEntry[]) {
 
 /** Layout shifts not caused by input: their summed score and how many. */
 export function layoutShiftSummary(entries: readonly { value: number; hadRecentInput?: boolean }[]) {
-  const counted = entries.filter((entry) => !entry.hadRecentInput);
+  let count = 0;
+  let total = 0;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.hadRecentInput) continue;
+    count += 1;
+    total += entry.value;
+  }
   return {
-    count: counted.length,
-    sum: Math.round(counted.reduce((total, entry) => total + entry.value, 0) * 10_000) / 10_000,
+    count,
+    sum: Math.round(total * 10_000) / 10_000,
   };
 }
 
@@ -469,7 +522,8 @@ export class ChatPerfCapture {
     const frames: number[] = [];
     const arrivals: ArrivalSample[] = [];
     // Records each frame took in, oldest first; the frame's posted message reads them after it paints.
-    const painting: PendingArrival[][] = [];
+    const painting: (PendingArrival[] | undefined)[] = [];
+    let paintingHead = 0;
     const longEntries: FrameEntry[] = [];
     const shifts: { value: number; hadRecentInput?: boolean }[] = [];
     const keys: KeyEntry[] = [];
@@ -500,8 +554,25 @@ export class ChatPerfCapture {
       const channel = env.channel(() => {
         const painted = env.now();
         open = undefined;
-        for (const arrival of painting.shift() ?? [])
-          arrivals.push({ kind: arrival.kind, apply: arrival.apply, paint: painted - arrival.at });
+        if (paintingHead < painting.length) {
+          const batch = painting[paintingHead];
+          painting[paintingHead] = undefined;
+          paintingHead += 1;
+          if (paintingHead === painting.length) {
+            painting.length = 0;
+            paintingHead = 0;
+          } else if (paintingHead >= 64 && paintingHead * 2 >= painting.length) {
+            painting.copyWithin(0, paintingHead);
+            painting.length -= paintingHead;
+            paintingHead = 0;
+          }
+          if (batch) {
+            for (let i = 0; i < batch.length; i += 1) {
+              const arrival = batch[i]!;
+              arrivals.push({ kind: arrival.kind, apply: arrival.apply, paint: painted - arrival.at });
+            }
+          }
+        }
       });
       cleanups.push(() => channel.close());
       let frame = 0;
@@ -570,7 +641,11 @@ export class ChatPerfCapture {
       const frameReport = frameSummary(frames);
       const reason = unmeasuredReason(seconds, frames.length, visible);
       // Records still waiting for a frame never painted inside the window.
-      const unpainted = this.pending.length + drawn.length + painting.reduce((total, batch) => total + batch.length, 0);
+      let unpainted = this.pending.length + drawn.length;
+      for (let i = paintingHead; i < painting.length; i += 1) {
+        const batch = painting[i];
+        if (batch) unpainted += batch.length;
+      }
       // `frames` counts this capture's own loop, so it is the display's rate whatever the page does;
       // `owners` says which page code asked for frames, timers and animations meanwhile.
       const ownerReport = owners ? await owners.report((end - start) / 1000) : null;

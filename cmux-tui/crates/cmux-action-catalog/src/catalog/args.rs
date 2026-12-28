@@ -2,7 +2,7 @@
 //! Arguments and enumeration values shared by catalog actions. An optional use is
 //! `NAME.optional()`.
 
-use crate::model::*;
+use crate::model::{Suggestions as S, *};
 use crate::text::{t, tf};
 
 #[rustfmt::skip]
@@ -177,7 +177,7 @@ pub const COLOR: Argument = Argument { name: "color", title: t("Localizable", "a
 #[rustfmt::skip]
 pub const GROUP: Argument = Argument { name: "group", title: t("Localizable", "argument.group", "Group"), kind: ArgKind::Target("workspace-group"), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const TEMPLATE: Argument = Argument { name: "template", title: t("Localizable", "argument.template", "Template"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "layoutTemplates", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const TEMPLATE: Argument = Argument { name: "template", title: t("Localizable", "argument.template", "Template"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "layoutTemplates", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const MACHINE: Argument = Argument { name: "machine", title: t("WorkspaceActions", "argument.machine", "Machine"), kind: ArgKind::Target("machine"), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -199,7 +199,7 @@ pub const INDEX_2: Argument = Argument { name: "index", title: t("ProfileActions
 #[rustfmt::skip]
 pub const SPACE_2: Argument = Argument { name: "space", title: t("ProfileActions", "argument.room", "Space"), kind: ArgKind::Target("room"), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const THEME: Argument = Argument { name: "theme", title: t("ThemeActions", "argument.theme", "Theme"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "ghosttyThemes", pinned: CASES_CONFIG_ROSE_PINE, other_title: Some(t("ThemeActions", "argument.value.theme.pair", "Light and Dark Pair…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const THEME: Argument = Argument { name: "theme", title: t("ThemeActions", "argument.theme", "Theme"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "ghosttyThemes", pinned: CASES_CONFIG_ROSE_PINE, other_title: Some(&t("ThemeActions", "argument.value.theme.pair", "Light and Dark Pair…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const PANE: Argument = Argument { name: "pane", title: t("Localizable", "argument.pane", "Pane"), kind: ArgKind::Target("pane"), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -237,15 +237,15 @@ pub const HARNESS: Argument = Argument { name: "harness", title: Text::raw("Harn
 #[rustfmt::skip]
 pub const ENGINE_2: Argument = Argument { name: "engine", title: Text::raw("Engine"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const CHIEF: Argument = Argument { name: "chief", title: t("HomeActions", "argument.home.chief.id", "Chief"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "homeChiefs", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const CHIEF: Argument = Argument { name: "chief", title: t("HomeActions", "argument.home.chief.id", "Chief"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "homeChiefs", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const CONVERSATION: Argument = Argument { name: "conversation", title: t("HomeActions", "argument.home.conversation", "Conversation"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const PEOPLE: Argument = Argument { name: "people", title: t("HomeActions", "argument.home.groupMembers", "Members"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "homeMembers", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const PEOPLE: Argument = Argument { name: "people", title: t("HomeActions", "argument.home.groupMembers", "Members"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "homeMembers", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const PERSON: Argument = Argument { name: "person", title: t("HomeActions", "argument.home.person", "Person"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const MEMBERS: Argument = Argument { name: "members", title: t("HomeActions", "argument.home.groupMembers", "Members"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "homeMembers", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const MEMBERS: Argument = Argument { name: "members", title: t("HomeActions", "argument.home.groupMembers", "Members"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "homeMembers", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const REPLIES: Argument = Argument { name: "replies", title: t("HomeActions", "argument.home.replies", "Chiefs Reply"), kind: ArgKind::Enumeration(CASES_AUTO_MENTIONS), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -289,7 +289,7 @@ pub const ROW: Argument = Argument { name: "row", title: t("HomeActions", "argum
 #[rustfmt::skip]
 pub const STATE: Argument = Argument { name: "state", title: t("HomeActions", "argument.home.teleportPlaygroundState", "Menu State"), kind: ArgKind::Int(Some((0, 9))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const TO_2: Argument = Argument { name: "to", title: t("HomeActions", "argument.home.messageTo.to", "To"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "homeRecipients", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const TO_2: Argument = Argument { name: "to", title: t("HomeActions", "argument.home.messageTo.to", "To"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "homeRecipients", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const TEXT_4: Argument = Argument { name: "text", title: t("HomeActions", "argument.home.messageTo.text", "Message"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -316,13 +316,13 @@ pub const APP_PANE_WINDOW: Argument = Argument { name: "window", title: t("Actio
 pub const CASES_COMMON_EDITORS: &[EnumCase] = &[EnumCase { value: "vscode", title: Text::raw("Visual Studio Code") }, EnumCase { value: "cursor", title: Text::raw("Cursor") }, EnumCase { value: "zed", title: Text::raw("Zed") }, EnumCase { value: "xcode", title: Text::raw("Xcode") }];
 /// Open In ▸'s `app`: an installed code editor, listed by the App (cmux-window-rules `editors`), the default first.
 #[rustfmt::skip]
-pub const EDITOR: Argument = Argument { suggestions: Some(Suggestions { source: "editors", pinned: CASES_COMMON_EDITORS, other_title: None, allows_multiple: false }), ..APP };
+pub const EDITOR: Argument = Argument { suggestions: Some(&S { source: "editors", pinned: CASES_COMMON_EDITORS, other_title: None, allows_multiple: false }), ..APP };
 #[rustfmt::skip]
 pub const RANGE: Argument = Argument { name: "range", title: t("HistoryActions", "argument.history.range", "Time Range"), kind: ArgKind::Enumeration(CASES_HOUR_TODAY), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const SITE_HOST: Argument = Argument { name: "host", title: t("HistoryActions", "argument.history.siteHost", "Site"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const CLOSED_ITEM: Argument = Argument { name: "closed", title: t("HistoryActions", "argument.history.closed", "Closed Item"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:closed.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const CLOSED_ITEM: Argument = Argument { name: "closed", title: t("HistoryActions", "argument.history.closed", "Closed Item"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "op:closed.list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const PROXY_SCHEME: Argument = Argument { name: "scheme", title: t("BrowserProfileActions", "argument.browserProfile.proxyScheme", "Proxy Type"), kind: ArgKind::Enumeration(CASES_PROXY_SCHEME), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -352,7 +352,7 @@ pub const AUTOCONNECT: Argument = Argument { name: "autoconnect", title: t("Loca
 #[rustfmt::skip]
 pub const ORIENTATION: Argument = Argument { name: "orientation", title: t("Localizable", "argument.orientation", "Orientation"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const FIT: Argument = Argument { name: "fit", title: t("Localizable", "argument.fit", "Aspect Ratio or Width"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "browserFit", pinned: CASES_16_9_16_10, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const FIT: Argument = Argument { name: "fit", title: t("Localizable", "argument.fit", "Aspect Ratio or Width"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "browserFit", pinned: CASES_16_9_16_10, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const FROM: Argument = Argument { name: "from", title: t("ActionCatalog", "argument.browser.importCookies.from", "From Browser"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -384,7 +384,7 @@ pub const COOKIES: Argument = Argument { name: "cookies", title: t("BrowserProfi
 #[rustfmt::skip]
 pub const CACHE: Argument = Argument { name: "cache", title: t("BrowserProfileActions", "argument.browsingData.cache", "Cached Images and Files"), kind: ArgKind::Bool, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const SOUND: Argument = Argument { name: "sound", title: t("Localizable", "argument.notifications.sound", "Sound"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "notificationSounds", pinned: CASES_INHERIT_NONE, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const SOUND: Argument = Argument { name: "sound", title: t("Localizable", "argument.notifications.sound", "Sound"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "notificationSounds", pinned: CASES_INHERIT_NONE, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const EVENT: Argument = Argument { name: "event", title: t("Localizable", "argument.notifications.event", "Event"), kind: ArgKind::Enumeration(CASES_ALL_FINISHED), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -392,7 +392,7 @@ pub const VOLUME: Argument = Argument { name: "volume", title: t("Localizable", 
 #[rustfmt::skip]
 pub const FILE: Argument = Argument { name: "file", title: t("Localizable", "argument.notifications.file", "Sound File"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const AGENT_2: Argument = Argument { name: "agent", title: t("Localizable", "argument.notifications.agent", "Agent"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "notificationAgents", pinned: CASES_CLAUDE_CODEX, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const AGENT_2: Argument = Argument { name: "agent", title: t("Localizable", "argument.notifications.agent", "Agent"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "notificationAgents", pinned: CASES_CLAUDE_CODEX, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const EVENT_2: Argument = Argument { name: "event", title: t("Localizable", "argument.notifications.event", "Event"), kind: ArgKind::Enumeration(CASES_FINISHED_NEEDS_INPUT), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -406,7 +406,7 @@ pub const HOST: Argument = Argument { name: "host", title: t("Localizable", "arg
 /// An acpmux session of this machine, by id; the palette lists them from acpmux `session/list`
 /// (newest first, by title), as `agent open` and `agent open-tab` take them.
 #[rustfmt::skip]
-pub const SESSION: Argument = Argument { name: "session", title: t("Localizable", "argument.agent.session", "Session"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "op:session/list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const SESSION: Argument = Argument { name: "session", title: t("Localizable", "argument.agent.session", "Session"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "op:session/list", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const NAME_4: Argument = Argument { name: "name", title: t("Localizable", "argument.agent.workspaceName", "Workspace Name"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -420,17 +420,17 @@ pub const GROUP_4: Argument = Argument { name: "group", title: t("Localizable", 
 #[rustfmt::skip]
 pub const PLACEMENT: Argument = Argument { name: "placement", title: t("Localizable", "argument.agent.placement", "Placement"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const TARGET: Argument = Argument { name: "target", title: t("RemoteActions", "argument.chiefMoveTarget", "Target"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "chiefMoveTargets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const TARGET: Argument = Argument { name: "target", title: t("RemoteActions", "argument.chiefMoveTarget", "Target"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "chiefMoveTargets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const ENTRY: Argument = Argument { name: "entry", title: t("ActionCatalog", "argument.gallery.entry", "Entry"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const VARIANT_2: Argument = Argument { name: "variant", title: t("ActionCatalog", "argument.gallery.variant", "Variant"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const MODEL_2: Argument = Argument { name: "model", title: t("AgentConfigurationActions", "argument.agentPane.model", "Model"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "agentModels", pinned: &[], other_title: Some(t("AgentConfigurationActions", "argument.agentPane.model.other", "Enter Model ID…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const MODEL_2: Argument = Argument { name: "model", title: t("AgentConfigurationActions", "argument.agentPane.model", "Model"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "agentModels", pinned: &[], other_title: Some(&t("AgentConfigurationActions", "argument.agentPane.model.other", "Enter Model ID…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const EFFORT: Argument = Argument { name: "effort", title: t("AgentConfigurationActions", "argument.agentPane.effort", "Effort"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "agentEfforts", pinned: &[], other_title: Some(t("AgentConfigurationActions", "argument.agentPane.effort.other", "Enter Effort…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const EFFORT: Argument = Argument { name: "effort", title: t("AgentConfigurationActions", "argument.agentPane.effort", "Effort"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "agentEfforts", pinned: &[], other_title: Some(&t("AgentConfigurationActions", "argument.agentPane.effort.other", "Enter Effort…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const MODE: Argument = Argument { name: "mode", title: t("AgentConfigurationActions", "argument.agentPane.mode", "Mode"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "agentModes", pinned: &[], other_title: Some(t("AgentConfigurationActions", "argument.agentPane.mode.other", "Enter Mode…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const MODE: Argument = Argument { name: "mode", title: t("AgentConfigurationActions", "argument.agentPane.mode", "Mode"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "agentModes", pinned: &[], other_title: Some(&t("AgentConfigurationActions", "argument.agentPane.mode.other", "Enter Mode…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const SURFACE: Argument = Argument { name: "surface", title: t("ActionCatalog", "argument.agentShare.surface", "Surface"), kind: ArgKind::Int(Some((1, 2147483647))), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -512,7 +512,7 @@ pub const MINUTES: Argument = Argument { name: "minutes", title: t("Localizable"
 #[rustfmt::skip]
 pub const ACCESS: Argument = Argument { name: "access", title: t("Localizable", "argument.networkAccess", "Internet Access"), kind: ArgKind::Enumeration(CASES_FULL_TRUSTED), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const TEAM_2: Argument = Argument { name: "team", title: t("Localizable", "argument.team", "Team"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "cloudTeams", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const TEAM_2: Argument = Argument { name: "team", title: t("Localizable", "argument.team", "Team"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "cloudTeams", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const LINK_ID: Argument = Argument { name: "linkId", title: t("CloudPortActions", "argument.linkID", "Link ID"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -528,7 +528,7 @@ pub const STATE_DIR: Argument = Argument { name: "stateDir", title: t("RemoteAct
 #[rustfmt::skip]
 pub const WAY: Argument = Argument { name: "way", title: t("RemoteActions", "argument.addDeviceWay", "Way"), kind: ArgKind::Enumeration(CASES_NETWORK_CODE), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const DESTINATION_2: Argument = Argument { name: "destination", title: t("RemoteActions", "argument.destination", "SSH Destination"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "remoteHosts", pinned: &[], other_title: Some(t("RemoteActions", "argument.remoteGroup.host.other", "Enter Host…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const DESTINATION_2: Argument = Argument { name: "destination", title: t("RemoteActions", "argument.destination", "SSH Destination"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "remoteHosts", pinned: &[], other_title: Some(&t("RemoteActions", "argument.remoteGroup.host.other", "Enter Host…")), allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const HOST_3: Argument = Argument { name: "host", title: t("WorkspaceActions", "argument.machine", "Machine"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -574,17 +574,17 @@ pub const TEST: Argument = Argument { name: "test", title: t("ActionCatalog", "a
 #[rustfmt::skip]
 pub const PAGE: Argument = Argument { name: "page", title: t("ActionCatalog", "argument.projection.page", "Page"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const DENSITY: Argument = Argument { name: "density", title: t("SettingsActions", "argument.density", "Density"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "densities", pinned: CASES_ULTRA_COMPACT_COMPACT, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const DENSITY: Argument = Argument { name: "density", title: t("SettingsActions", "argument.density", "Density"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "densities", pinned: CASES_ULTRA_COMPACT_COMPACT, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const NAME_7: Argument = Argument { name: "name", title: t("SettingsActions", "argument.density.name", "Name"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const BASED_ON: Argument = Argument { name: "basedOn", title: t("SettingsActions", "argument.density.basedOn", "Based On"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "densities", pinned: CASES_ULTRA_COMPACT_COMPACT, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const BASED_ON: Argument = Argument { name: "basedOn", title: t("SettingsActions", "argument.density.basedOn", "Based On"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "densities", pinned: CASES_ULTRA_COMPACT_COMPACT, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const FONT_SIZE: Argument = Argument { name: "fontSize", title: t("SettingsActions", "argument.density.fontSize", "Text Size"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const BACKGROUND: Argument = Argument { name: "background", title: t("LayoutActions", "argument.paneBackground", "Background"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "paneBackgrounds", pinned: CASES_INHERIT_NONE_2, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const BACKGROUND: Argument = Argument { name: "background", title: t("LayoutActions", "argument.paneBackground", "Background"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "paneBackgrounds", pinned: CASES_INHERIT_NONE_2, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const COLOR_2: Argument = Argument { name: "color", title: t("LayoutActions", "argument.paneTint", "Tint"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "paneTints", pinned: CASES_NONE_RED, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const COLOR_2: Argument = Argument { name: "color", title: t("LayoutActions", "argument.paneTint", "Tint"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "paneTints", pinned: CASES_NONE_RED, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const SCOPE_2: Argument = Argument { name: "scope", title: t("LayoutActions", "argument.appearanceScope", "Scope"), kind: ArgKind::Enumeration(CASES_WINDOW_WORKSPACE), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -596,7 +596,7 @@ pub const KIND_2: Argument = Argument { name: "kind", title: t("LayoutActions", 
 #[rustfmt::skip]
 pub const SPLIT_2: Argument = Argument { name: "split", title: t("LayoutActions", "argument.dividerSplit", "Divider"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const ITEM_2: Argument = Argument { name: "item", title: t("WorkspaceActions", "argument.autoArchive.item", "Archived Workspace"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "archivedWorkspaces", pinned: CASES_ALL, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const ITEM_2: Argument = Argument { name: "item", title: t("WorkspaceActions", "argument.autoArchive.item", "Archived Workspace"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "archivedWorkspaces", pinned: CASES_ALL, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const AFTER: Argument = Argument { name: "after", title: t("WorkspaceActions", "argument.autoArchive.after", "Archive Members"), kind: ArgKind::Enumeration(CASES_DEFAULT_NEVER), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -638,7 +638,7 @@ pub const BROWSER: Argument = Argument { name: "browser", title: t("BookmarkActi
 #[rustfmt::skip]
 pub const SOURCE_2: Argument = Argument { name: "source", title: t("BookmarkActions", "argument.bookmark.sourceProfile", "Profile to Import"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const ITEM_3: Argument = Argument { name: "item", title: t("SidebarSectionActions", "argument.sidebar.item", "Item"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "sidebarItems", pinned: CASES_HOME_SETTINGS, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const ITEM_3: Argument = Argument { name: "item", title: t("SidebarSectionActions", "argument.sidebar.item", "Item"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "sidebarItems", pinned: CASES_HOME_SETTINGS, other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const SECTION_3: Argument = Argument { name: "section", title: t("SidebarSectionActions", "argument.sidebar.section", "Section"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -730,7 +730,7 @@ pub const SITE: Argument = Argument { name: "site", title: t("ImportActions", "a
 #[rustfmt::skip]
 pub const REASON_2: Argument = Argument { name: "reason", title: t("ImportActions", "argument.import.suggest.reason", "Reason"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const HARNESS_PROFILE: Argument = Argument { name: "id", title: t("ActionCatalog", "argument.agent.harness.id", "Agent"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "agentHarnessProfiles", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const HARNESS_PROFILE: Argument = Argument { name: "id", title: t("ActionCatalog", "argument.agent.harness.id", "Agent"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "agentHarnessProfiles", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const HARNESS_ICON: Argument = Argument { name: "icon", title: t("ActionCatalog", "argument.agent.harness.icon", "Icon"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -762,9 +762,9 @@ pub const CHIEF_COMPUTER_OP: Argument = Argument { name: "op", title: t("CloudSe
 #[rustfmt::skip]
 pub const CHIEF_COMPUTER_ARGS: Argument = Argument { name: "args", title: t("CloudSessionActions", "argument.cloud.chiefComputer.args", "Arguments"), kind: ArgKind::String, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const DEBUG_SIDEBAR_TOGGLE_ICON: Argument = Argument { name: "icon", title: t("ActionCatalog", "argument.debug.sidebarToggleIcon", "Icon"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "debugSidebarToggleIcons", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const DEBUG_SIDEBAR_TOGGLE_ICON: Argument = Argument { name: "icon", title: t("ActionCatalog", "argument.debug.sidebarToggleIcon", "Icon"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "debugSidebarToggleIcons", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const DEBUG_STATUS_ICON_SET: Argument = Argument { name: "set", title: t("ActionCatalog", "argument.debug.statusIconSet", "Icon Set"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "debugStatusIconSets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const DEBUG_STATUS_ICON_SET: Argument = Argument { name: "set", title: t("ActionCatalog", "argument.debug.statusIconSet", "Icon Set"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "debugStatusIconSets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const APP_TRY_TARGET: Argument = Argument { name: "target", title: t("ActionCatalog", "argument.app.try.target", "PR, Branch or Commit"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
@@ -778,25 +778,25 @@ pub const REMOTE_QUALITY: Argument = Argument { name: "quality", title: t("Actio
 /// A page of the tab's back/forward list, by its offset from the current page (`-2` two back,
 /// `1` one forward), as `goToEntry(offset:)` takes it; the App lists the tab's entries.
 #[rustfmt::skip]
-pub const BACK_FORWARD_ENTRY: Argument = Argument { name: "entry", title: t("ActionCatalog", "argument.browser.backForwardEntry", "Page"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "browserBackForwardEntries", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const BACK_FORWARD_ENTRY: Argument = Argument { name: "entry", title: t("ActionCatalog", "argument.browser.backForwardEntry", "Page"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "browserBackForwardEntries", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// One download of the browser's downloads list, by id; the App lists them, newest first.
 #[rustfmt::skip]
-pub const DOWNLOAD: Argument = Argument { name: "download", title: t("BrowserToolbarActions", "argument.browser.download", "Download"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "browserDownloads", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const DOWNLOAD: Argument = Argument { name: "download", title: t("BrowserToolbarActions", "argument.browser.download", "Download"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "browserDownloads", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// A browser toolbar button to pin or unpin (`browser.toolbarButtons`, a BrowserToolbarButton raw
 /// value); the App lists the pinnable buttons, the pinned ones marked.
 #[rustfmt::skip]
-pub const BROWSER_TOOLBAR_BUTTON: Argument = Argument { name: "button", title: t("ActionCatalog", "argument.toolbar.button", "Button"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "browserToolbarButtons", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const BROWSER_TOOLBAR_BUTTON: Argument = Argument { name: "button", title: t("ActionCatalog", "argument.toolbar.button", "Button"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "browserToolbarButtons", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// A tab bar button to pin or unpin (`tabs.toolbarButtons`, a catalog action id); the App lists the
 /// pinnable actions, the pinned ones marked.
 #[rustfmt::skip]
-pub const TAB_BAR_BUTTON: Argument = Argument { name: "button", title: t("ActionCatalog", "argument.toolbar.button", "Button"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "tabBarButtons", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const TAB_BAR_BUTTON: Argument = Argument { name: "button", title: t("ActionCatalog", "argument.toolbar.button", "Button"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "tabBarButtons", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const CASES_LOW_MEDIUM: &[EnumCase] = &[EnumCase { value: "low", title: t("HomeActions", "argument.home.chief.effort.low", "Low") }, EnumCase { value: "medium", title: t("HomeActions", "argument.home.chief.effort.medium", "Medium") }, EnumCase { value: "high", title: t("HomeActions", "argument.home.chief.effort.high", "High") }, EnumCase { value: "xhigh", title: t("HomeActions", "argument.home.chief.effort.xhigh", "Extra High") }, EnumCase { value: "max", title: t("HomeActions", "argument.home.chief.effort.max", "Max") }, EnumCase { value: "default", title: t("HomeActions", "argument.home.chief.effort.default", "Default") }];
 #[rustfmt::skip]
-pub const LOCAL_CHIEF: Argument = Argument { name: "chief", title: t("HomeActions", "argument.home.chief.id", "Chief"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "localChiefs", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const LOCAL_CHIEF: Argument = Argument { name: "chief", title: t("HomeActions", "argument.home.chief.id", "Chief"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "localChiefs", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const CHIEF_MODEL: Argument = Argument { name: "model", title: t("HomeActions", "argument.home.chief.model", "Model"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const CHIEF_EFFORT: Argument = Argument { name: "effort", title: t("HomeActions", "argument.home.chief.effort", "Effort"), kind: ArgKind::Enumeration(CASES_LOW_MEDIUM), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const ADOPT_AGENT: Argument = Argument { name: "agent", title: t("HomeActions", "argument.home.chief.agent", "Agent"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "adoptableAgents", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const ADOPT_AGENT: Argument = Argument { name: "agent", title: t("HomeActions", "argument.home.chief.agent", "Agent"), kind: ArgKind::String, required: true, suggestions: Some(&S { source: "adoptableAgents", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };

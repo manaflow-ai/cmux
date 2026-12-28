@@ -3,6 +3,7 @@
 //! Swift `HistoryService.daemonClosedEntries` and `locationEntries`.
 
 use cmux_history::{ClosedKind, HistoryEntry, HistoryKind};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 
 use super::trail::TrailEntry;
@@ -15,7 +16,7 @@ pub(super) fn closed_entries(items: &[Value]) -> Vec<HistoryEntry> {
         .iter()
         .filter_map(|item| Some((closed_entry(item)?, closed_page(item))))
         .collect::<Vec<_>>();
-    entries.sort_by_key(|(entry, _)| std::cmp::Reverse(entry.at_ms));
+    entries.sort_by_key_erased(|(entry, _)| std::cmp::Reverse(entry.at_ms));
     let mut seen = std::collections::HashSet::new();
     entries.retain(|(_, page)| page.is_none_or(|page| seen.insert(page)));
     entries.into_iter().map(|(entry, _)| entry).collect()

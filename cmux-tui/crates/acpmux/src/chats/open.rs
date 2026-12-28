@@ -17,6 +17,7 @@
 //! client asks and calls again with the folder the person picked. It never
 //! falls back to the home folder.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -168,7 +169,7 @@ pub(crate) fn store_dirs(chat: &IndexedChat) -> Vec<PathBuf> {
     let source = std::fs::canonicalize(&chat.entry.source_path).ok();
     let mut roots: Vec<PathBuf> =
         chat.roots.iter().filter_map(|id| id.strip_prefix(&prefix)).map(PathBuf::from).collect();
-    roots.sort_by_key(|root| !source.as_ref().is_some_and(|s| s.starts_with(root)));
+    roots.sort_by_key_erased(|root| !source.as_ref().is_some_and(|s| s.starts_with(root)));
     roots
         .into_iter()
         .filter_map(|root| match chat.entry.harness {
@@ -217,7 +218,7 @@ fn adopting_profile<'a>(
     let stores: Vec<PathBuf> = stores.iter().filter_map(|store| real(store)).collect();
     let mut candidates: Vec<&StoreProfile> =
         profiles.iter().filter(|profile| profile.family == family).collect();
-    candidates.sort_by_key(|profile| (profile.name != family, profile.name.clone()));
+    candidates.sort_by_key_erased(|profile| (profile.name != family, profile.name.clone()));
     candidates
         .into_iter()
         .find(|profile| {

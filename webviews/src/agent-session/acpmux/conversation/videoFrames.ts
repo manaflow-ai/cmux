@@ -142,9 +142,19 @@ function argPath(args: unknown): string | undefined {
 }
 
 /// A file name from a path or a `file://` URL.
+const FILE_SCHEME_RE = /^file:\/\//;
+const TRAILING_SEP_RE = /[/\\]+$/;
+const LINE_SPLIT_RE = /\r?\n/;
+const DURATION_WORD_RE = /\b(duration|length)\b/;
+const SIZE_DIM_RE = /(?:^|[\s,(·])(\d{2,5})\s*[x×]\s*(\d{2,5})\b/;
+const FRAME_LINE_RE =
+  /^(?:[-*•]\s*)?(?:frame\s*#?\s*\d+\b|#\d+\b|\d+[.)](?!\d))\s*[:\-–—@]?\s*(?:at\s+|t\s*=\s*)?(.*)$/i;
+const BULLET_LINE_RE = /^[-*•]\s+(?:at\s+|t\s*=\s*)?(.*)$/i;
+
 export function baseName(path: string): string {
-  const clean = path.replace(/^file:\/\//, "").replace(/[/\\]+$/, "");
-  const name = clean.split(/[/\\]/).pop() ?? clean;
+  const clean = path.replace(FILE_SCHEME_RE, "").replace(TRAILING_SEP_RE, "");
+  const sep = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  const name = sep < 0 ? clean : clean.slice(sep + 1);
   try {
     return decodeURIComponent(name);
   } catch {
@@ -221,32 +231,32 @@ function readFacts(text: string): Facts {
     facts.width = Number(header[3]);
     facts.height = Number(header[4]);
   }
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of text.split(LINE_SPLIT_RE)) {
     const line = raw.trim();
     if (!line) continue;
     const lower = line.toLowerCase();
     // "Video: /path/with spaces/clip.mp4" names the whole line's path, spaces and all (Chat Uploads).
     const named = facts.path ? undefined : KEYED_PATH.exec(line);
     if (named) facts.path = named[1]!.trim();
-    if (facts.durationMs === undefined && /\b(duration|length)\b/.test(lower)) {
-      const after = line.slice(lower.search(/\b(duration|length)\b/));
+    const durationMatch = DURATION_WORD_RE.exec(lower);
+    if (facts.durationMs === undefined && durationMatch) {
+      const after = line.slice(durationMatch.index);
       const time = TIME.exec(after);
       if (time) facts.durationMs = parseTime(time[1]!);
     }
     if (facts.width === undefined) {
       // Not in a path or a file name (`clip_1280x720.mp4`).
-      const size = /(?:^|[\s,(·])(\d{2,5})\s*[x×]\s*(\d{2,5})\b/.exec(line.replace(VIDEO_NAME, " "));
+      const size = SIZE_DIM_RE.exec(line.replace(VIDEO_NAME, " "));
       if (size) {
         facts.width = Number(size[1]);
         facts.height = Number(size[2]);
       }
     }
     // A frame's line: "frame 3 at 0:04.0", "#3 0:04.0", "3. 0:04.0", "- 0:04.0".
-    const frame =
-      /^(?:[-*•]\s*)?(?:frame\s*#?\s*\d+\b|#\d+\b|\d+[.)](?!\d))\s*[:\-–—@]?\s*(?:at\s+|t\s*=\s*)?(.*)$/i.exec(line);
-    const bullet = !frame && /^[-*•]\s+(?:at\s+|t\s*=\s*)?(.*)$/i.exec(line);
+    const frame = FRAME_LINE_RE.exec(line);
+    const bullet = !frame && BULLET_LINE_RE.exec(line);
     const rest = frame?.[1] ?? (bullet ? bullet[1] : undefined);
-    if (rest !== undefined && !/\b(duration|length)\b/.test(lower)) {
+    if (rest !== undefined && !durationMatch) {
       const time = TIME.exec(rest);
       if (time) facts.times.push(parseTime(time[1]!));
     }

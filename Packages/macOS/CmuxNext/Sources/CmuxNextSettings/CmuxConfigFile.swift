@@ -35,10 +35,7 @@ public actor CmuxConfigFile {
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        if let path = environment[overrideKey], !path.isEmpty {
-            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-        }
-        return home.appending(path: ".config/\(BuildStatePaths.nextFolder)/cmux-next.json")
+        CmuxConfigPaths.defaultConfigURL(home: home, environment: environment)
     }
 
     /// `<root>/.config/cmux/<name>`: Classic's folder, the import source.

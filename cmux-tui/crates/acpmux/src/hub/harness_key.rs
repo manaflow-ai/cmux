@@ -10,6 +10,7 @@
 
 use super::key_route::{AMBIGUOUS, Candidate, choices};
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The most candidates a refusal's message names; its data lists up to [`LISTED`].
 const SHOWN: usize = 10;
@@ -130,7 +131,7 @@ impl Hub {
         }
         let live = found.iter().any(|c| !c.closed);
         let mut many: Vec<&Candidate> = found.iter().filter(|c| !live || !c.closed).collect();
-        many.sort_by(|a, b| (&a.host, &a.name, &a.route).cmp(&(&b.host, &b.name, &b.route)));
+        many.sort_by_erased(|a, b| (&a.host, &a.name, &a.route).cmp(&(&b.host, &b.name, &b.route)));
         let count = many.len();
         many.truncate(LISTED);
         let mut list: Vec<String> = many

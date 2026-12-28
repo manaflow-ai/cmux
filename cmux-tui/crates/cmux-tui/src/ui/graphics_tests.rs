@@ -1048,3 +1048,54 @@ fn browser_png_and_terminal_raw_images_share_one_scene() {
     assert!(output.contains("f=32"));
     assert_eq!(state.image_ids.len(), 2);
 }
+
+#[test]
+fn streaming_raw_bytes_encode_matches_chunked_base64_across_chunk_boundaries() {
+    // 7001 bytes spans 3 chunks (3072 + 3072 + 857) with a non-multiple-of-3 tail.
+    let raw: Vec<u8> =
+        (0..7001usize).map(|i| ((i.wrapping_mul(31).wrapping_add(7)) & 0xff) as u8).collect();
+    let expected_b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+    let img = image(1, 99, 1, GraphicFormat::Rgba, &raw);
+    let encoded = String::from_utf8(transmit_image(42, &img)).unwrap();
+    let mut expected = String::new();
+    let chunks: Vec<&[u8]> = expected_b64.as_bytes().chunks(CHUNK).collect();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let more = usize::from(idx + 1 < chunks.len());
+        if idx == 0 {
+            expected.push_str(&format!("\x1b_Ga=t,t=d,f=32,i=42,s=2,v=2,q=2,m={more};"));
+        } else {
+            expected.push_str(&format!("\x1b_Gq=2,m={more};"));
+        }
+        expected.push_str(std::str::from_utf8(chunk).unwrap());
+        expected.push_str("\x1b\\");
+    }
+    assert_eq!(encoded, expected);
+}
+
+#[test]
+fn placement_scroll_and_clear_coalesce_into_single_batches() {
+    let mut state = GraphicsState::default();
+    let make = |id: u32, y: u16| {
+        placement(
+            image(1, id, 1, GraphicFormat::Rgba, &[1, 2, 3, 4]),
+            id,
+            0,
+            Rect { x: id as u16, y, width: 1, height: 1 }, // struct-literal-ok: 4-field geometry rect
+        )
+    };
+    let initial: Vec<_> = (1..=8u32).map(|id| make(id, 0)).collect();
+    let _ = state.frame_batches(&initial);
+
+    let scrolled: Vec<_> = (1..=8u32).map(|id| make(id, 3)).collect();
+    let scroll_batches = state.frame_batches(&scrolled);
+    assert_eq!(scroll_batches.len(), 1, "all already-transmitted placement moves coalesce");
+    let scroll_wire = joined(&scroll_batches);
+    assert_eq!(scroll_wire.matches("a=d,d=i").count(), 8);
+    assert_eq!(scroll_wire.matches("a=p").count(), 8);
+
+    let clear_batches = state.frame_batches(&[]);
+    assert_eq!(clear_batches.len(), 1, "all stale placement and image deletes coalesce");
+    let clear_wire = joined(&clear_batches);
+    assert_eq!(clear_wire.matches("a=d,d=i").count(), 8);
+    assert_eq!(clear_wire.matches("a=d,d=I").count(), 8);
+}

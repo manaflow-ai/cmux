@@ -23,6 +23,7 @@
 
 use super::*;
 pub(crate) use crate::session_order::{PageRow, sort_session_summaries};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The session list reply for `params`: `{sessions}` without `limit`,
 /// `{sessions, nextCursor}` with it.
@@ -196,7 +197,7 @@ pub(crate) fn byte_page_in<K: PageRow, R>(
         .filter(|(hash, _)| after.is_none_or(|after| *hash > after))
         .collect();
     // Stable, so of a row listed twice the first is kept.
-    order.sort_by(|(a, at), (b, bt)| a.cmp(b).then_with(|| pair(*at).cmp(&pair(*bt))));
+    order.sort_by_erased(|(a, at), (b, bt)| a.cmp(b).then_with(|| pair(*at).cmp(&pair(*bt))));
     order.dedup_by(|(_, at), (_, bt)| pair(*at) == pair(*bt));
     let (mut page, mut used, mut last) = (Vec::new(), 0_usize, None);
     for &(hash, at) in &order {
@@ -234,7 +235,7 @@ fn session_id_page<R: PageRow>(
     };
     let id = |at: usize| sorted.get(at).map_or("", PageRow::session_id);
     rows.retain(|&at| after.is_none_or(|after| id(at) > after));
-    rows.sort_by(|&a, &b| id(a).cmp(id(b)));
+    rows.sort_by_erased(|&a, &b| id(a).cmp(id(b)));
     let Some(limit) = limit else {
         return Ok(Picked { rows, next: None });
     };

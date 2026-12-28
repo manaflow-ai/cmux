@@ -140,24 +140,48 @@ jobs:
         with:
           path: scripts/ci
           pin: ${{ vars.CI_INFRA_PIN }}
+      - name: Check whether refs/golden/compile can be reused
+        id: reuse
+        if: >-
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          python3 -I scripts/cmux-next/nightly_golden_reuse.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$BUILD_SHA" \
+            --xcode-app "$CMUX_CI_XCODE_APP" \
+            --required-sdk-major "$CMUX_CI_REQUIRED_MACOS_SDK_MAJOR" \
+            --manifest-out "$RUNNER_TEMP/golden-release-manifest.json"
       - name: Select Xcode
+        if: steps.reuse.outputs.reuse != 'true'
         run: ./scripts/select-ci-xcode.sh
       - name: Select the SDK of the selected Xcode
+        if: steps.reuse.outputs.reuse != 'true'
         shell: bash
         run: |
           SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
           [ -d "$SDKROOT" ] || { echo "::error title=No macOS SDK::xcrun named no macOS SDK for DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"; exit 1; }
           echo "SDKROOT=$SDKROOT" | tee -a "$GITHUB_ENV"
       - name: Pending status
-        if: github.ref == 'refs/heads/feat-cmux-next'
+        if: steps.reuse.outputs.reuse != 'true' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         timeout-minutes: 1
         run: gh api "repos/$GITHUB_REPOSITORY/statuses/$BUILD_SHA" -f state=pending -f context=nightly-golden/compile -f description="Release compile running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
       - name: Release compile (the nightly's Xcode, defines and settings)
         id: compile
+        env:
+          REUSED_GOLDEN: ${{ steps.reuse.outputs.reuse }}
+          REUSED_FROM: ${{ steps.reuse.outputs.reused_from }}
+          REUSED_REASON: ${{ steps.reuse.outputs.reason }}
         run: |
           sha="$(git rev-parse HEAD)"
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          if [[ "${REUSED_GOLDEN:-}" == "true" ]]; then
+            echo "golden compile: reused verified refs/golden/compile (${REUSED_FROM:-unknown}: ${REUSED_REASON:-non-compile}); skipped xcodebuild"
+            exit 0
+          fi
           python3 -I scripts/ci/nightly_golden_slot.py \
             --log "$RUNNER_TEMP/golden-compile.log" \
             --manifest "$RUNNER_TEMP/golden-release-manifest.json" --sha "$sha"

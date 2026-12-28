@@ -13,6 +13,7 @@
 // drag, Shift-click, Shift and the arrows), so a scroll keeps both of its ends; no other line a
 // press once touched stays mounted.
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -145,7 +146,25 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
       targets.push(node);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, () => {
+    const doc = scroller.ownerDocument;
+    let pending = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readMetrics();
+        if (!next || next.height <= 0) return;
+        if (next.margin === lastMargin && next.height === lastHeight) return;
+        lastMargin = next.margin;
+        lastHeight = next.height;
+        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+      }
+    }, doc);
+    const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const next = readMetrics();
       if (!next || next.height <= 0) return;
       if (next.margin === lastMargin && next.height === lastHeight) return;
@@ -158,6 +177,10 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
         });
       };
     });
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [findViewport, readMetrics]);
 
   // The lines a selection starts and ends on stay mounted: removing one would move that end of the

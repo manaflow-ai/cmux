@@ -2,6 +2,7 @@
 //! reaping so `~/Library/Application Support/cmux-side/try-*` copies do not outlive their lane/PR
 //! or run indefinitely while idle.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -322,7 +323,7 @@ pub(super) fn list_sides(
             Some((name, dir))
         })
         .collect();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    dirs.sort_by_erased(|a, b| a.0.cmp(&b.0));
 
     dirs.into_iter()
         .map(|(name, dir)| {

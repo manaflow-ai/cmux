@@ -1,3 +1,4 @@
+package import CmuxNextCompat
 import Foundation
 
 /// The latest media report of each frame of one document (`BrowserMediaState+Scripts` reports per

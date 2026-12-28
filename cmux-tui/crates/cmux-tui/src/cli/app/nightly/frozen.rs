@@ -16,6 +16,7 @@
 //! gets no answer. Only kept builds: a download needs the app's Sparkle check, so a build that is not
 //! kept is refused with the reason.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -203,7 +204,7 @@ pub(super) fn list_kept(root: &Path) -> Vec<Kept> {
             })
         })
         .collect();
-    kept.sort_by(|a, b| super::order(&b.build, &a.build));
+    kept.sort_by_erased(|a, b| super::order(&b.build, &a.build));
     kept
 }
 

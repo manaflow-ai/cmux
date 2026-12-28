@@ -6,17 +6,14 @@ import Foundation
 /// moves) and when it is left without choosing.
 extension PaletteModel {
     func reportHighlight() {
-        guard let state = current, case .list(let page) = state.kind, let onHighlight = page.onHighlight else { return }
+        guard let state = current, case .list(let page) = state.kind, page.onHighlight != nil || onHighlightTarget != nil else { return }
         let id = keyboardLeads ? selectedRowID : hoveredRowID ?? selectedRowID
         guard id != state.highlightedItemID else { return }
         state.highlightedItemID = id
-        // The row selected as the page opens previews nothing (a theme
-        // picker must not flash its first theme); moving previews.
-        guard state.hasInitialHighlight else {
-            state.hasInitialHighlight = id != nil
-            return
-        }
         let item = id.flatMap { id in rows.first { $0.id == id }?.item }
+        onHighlightTarget?(item?.actionRefs.first?.navigationTarget)
+        guard let onHighlight = page.onHighlight else { return }
+        guard state.hasInitialHighlight else { state.hasInitialHighlight = id != nil; return }
         onHighlight(item)
     }
 
@@ -52,6 +49,7 @@ extension PaletteModel {
     func leave(_ state: PageState) {
         let wasHighlighted = state.highlightedItemID != nil
         state.highlightedItemID = nil
+        if wasHighlighted { onHighlightTarget?(nil) }
         // A left page asks its sources nothing more.
         state.sourceTokens = []
         state.providerTokens = []

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import WebKit
 
 /// The web view the inspector commands (Inspect Element, Toggle Developer Tools, the `devtools.*`

@@ -17,7 +17,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "face.smiling",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "identity", 207).folder("options").label(t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "identity", 207).folder("options").label(&t("Localizable", "menu.icon.set", "Set Icon…"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::ICON.optional()],
         targets: &["tab"],
         cli_name: "tab set-icon",
@@ -31,7 +31,7 @@ pub static ACTIONS: &[Action] = &[
         category: "tab",
         symbol: "circle.dashed",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "identity", 208).folder("options").label(t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "identity", 208).folder("options").label(&t("Localizable", "menu.icon.remove", "Remove Icon"))], ..SurfacePlan::DEFAULT },
         targets: &["tab"],
         cli_name: "tab clear-icon",
         ..Action::DEFAULT

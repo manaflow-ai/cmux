@@ -19,7 +19,7 @@ public nonisolated struct WorkspaceAutoName: Equatable, Sendable {
         /// may be only its first prompt); nil for a chat with no title yet
         /// (or a New Tab page). `generatedTitle` is the chat's real title
         /// (the agent's or the one given to the chat), never its first
-        /// prompt: the only name `persist` writes.
+        /// prompt. `persist` writes `userName`, else this (`lastingChatName`).
         case chat(userName: String?, title: String?, generatedTitle: String? = nil)
         /// A terminal, or any other tab: `NewWorkspaceName.forTab`'s input.
         case terminal(NewWorkspaceName.Tab)
@@ -53,7 +53,8 @@ public nonisolated struct WorkspaceAutoName: Equatable, Sendable {
     }
 
     /// The name to write to the daemon (variant `persist`), or nil to
-    /// write nothing: only a front chat's generated title, and only for a
+    /// write nothing: only a front chat's lasting name (its tab's user name, else its
+    /// generated title), and only for a
     /// daemon that supports the name-source protocol. The local daemon is
     /// accepted for compatibility with older callers; remote daemons must set
     /// `supportsNameSource`. `alreadyRenamed` prevents repeat submissions in
@@ -65,12 +66,21 @@ public nonisolated struct WorkspaceAutoName: Equatable, Sendable {
         guard enabled, variant == .persist, (isLocalMachine || supportsNameSource), !alreadyRenamed,
               !Self.isUserNamed(name: name, title: title, nameSource: nameSource, nameRevision: nameRevision,
                                 allowsLegacyDefaults: allowsLegacyDefaults) else { return nil }
-        // Only a chat's real title lasts: a first prompt, a terminal's title (`vim foo`, a folder) or a
-        // page's title is transient, so those stay live labels.
-        guard case let .chat(_, _, generatedTitle)? = front,
-              let generated = NewWorkspaceName.clean(generatedTitle),
-              generated != NewWorkspaceName.clean(name) else { return nil }
-        return generated
+        // Only a chat's lasting name is written: the name a person gave its tab, else its real
+        // title. A first prompt, a terminal's title (`vim foo`, a folder) or a page's title is
+        // transient, so those stay live labels. A tab name a person gave is what the row already
+        // shows (`label`); without it here the daemon, CLI, search and window title kept the
+        // folder's name ("cmuxterm-hq" under a chat tab renamed "ollama harness", 2026-12-26),
+        // and a chat whose title request failed never named its workspace at all.
+        guard case let .chat(userName, _, generatedTitle)? = front,
+              let lasting = Self.lastingChatName(userName: userName, generatedTitle: generatedTitle),
+              lasting != NewWorkspaceName.clean(name) else { return nil }
+        return lasting
+    }
+
+    /// The name a chat gives its workspace for good: its tab's user name, else its generated title.
+    public static func lastingChatName(userName: String?, generatedTitle: String?) -> String? {
+        NewWorkspaceName.clean(userName) ?? NewWorkspaceName.clean(generatedTitle)
     }
 
     /// Whether a rename decided earlier may still go out now that the

@@ -343,7 +343,18 @@ export class FilesStore {
         if ((event.buttons & 1) === 0) endDrag();
       };
       const onKey = (event: KeyboardEvent) => {
-        if (event.key === "Escape") endDrag();
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
+        endDrag();
       };
       const cleanup = () => {
         window.removeEventListener("pointerup", endDrag, true);

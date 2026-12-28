@@ -41,6 +41,7 @@
 //! to move). A pass may run from a hub for a peer (`--machine HOST`): its rows are that host's
 //! `session info`, the move the hub's `session move HOST/ID`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 
 /// A receipt's and a pass record's schema name.
@@ -351,7 +352,7 @@ pub fn targets(verdict: &Value, registry: Option<&Value>, here: &str) -> Vec<Tar
             .then(|| Target { name: name.to_owned(), room, rearm: false })
         })
         .collect();
-    out.sort_by(|a, b| b.room.partial_cmp(&a.room).unwrap_or(std::cmp::Ordering::Equal));
+    out.sort_by_erased(|a, b| b.room.partial_cmp(&a.room).unwrap_or(std::cmp::Ordering::Equal));
     out
 }
 
@@ -426,7 +427,7 @@ pub fn plan(
         }
     }
     // Longest idle first: the least likely to be prompted while it moves.
-    movable.sort_by_key(|r| updated_ms(r).unwrap_or(u64::MAX));
+    movable.sort_by_key_erased(|r| updated_ms(r).unwrap_or(u64::MAX));
     let want = p.excess.min(conf.max_moves);
     for r in movable.into_iter().take(want) {
         let id = r.get("sessionId").and_then(Value::as_str).unwrap_or_default().to_owned();

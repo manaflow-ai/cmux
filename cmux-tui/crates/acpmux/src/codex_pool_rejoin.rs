@@ -21,6 +21,7 @@
 //! left only for a writer the relay cannot see end (another server before it unloads the thread).
 
 use super::{OWN_ID, with_thread_env};
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -424,7 +425,7 @@ impl Rejoin {
             server.push(request);
         }
         let mut left: Vec<(String, Value)> = self.requests.drain().collect();
-        left.sort_by(|a, b| a.0.cmp(&b.0));
+        left.sort_by_erased(|a, b| a.0.cmp(&b.0));
         for (key, request) in left {
             let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
             if again.contains(&key) {

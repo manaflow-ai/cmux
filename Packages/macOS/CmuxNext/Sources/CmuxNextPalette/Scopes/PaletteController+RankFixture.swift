@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// One search entry of a scope with its row id, exactly as the shared ranker receives it.
@@ -23,9 +24,7 @@ nonisolated struct PaletteRankFixture: Encodable, Sendable {
 
     @concurrent
     func encodedJSON() async -> Data? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try? encoder.encode(self)
+        try? JSONCoders.encodePrettySortedWithoutEscapingSlashes(self)
     }
 }
 
