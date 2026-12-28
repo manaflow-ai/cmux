@@ -115,3 +115,83 @@ describe("BookmarksPage search Escape IME guards", () => {
     expect(texts).toEqual([""]);
   });
 });
+
+describe("BookmarksPage Shift modifier guards", () => {
+  test("ignores Shift+Arrow/Shift+Enter in search input and Shift+Delete in list while keeping list Shift+Arrow range select", async () => {
+    const selects: Array<[string | undefined, string]> = [];
+    const activates: string[] = [];
+    let deletes = 0;
+    const nodeA = { id: "a", kind: "bookmark", title: "Alpha", url: "https://a.example", parentId: "bar", index: 0 };
+    const nodeB = { id: "b", kind: "bookmark", title: "Beta", url: "https://b.example", parentId: "bar", index: 1 };
+    const snap = {
+      connection: "connected",
+      titles: { bar: "Bookmarks Bar", other: "Other Bookmarks" },
+      icons: {},
+      tree: {
+        nodes: new Map([
+          ["a", nodeA],
+          ["b", nodeB],
+        ]),
+        children: new Map([["bar", ["a", "b"]]]),
+      },
+      collapsed: new Set<string>(),
+      roots: [],
+      folders: [],
+      rows: [nodeA, nodeB],
+      results: [nodeA, nodeB],
+      selection: ["a"],
+      focus: "a",
+      folder: "bar",
+      text: "",
+      editing: null,
+      error: null,
+      loading: false,
+    } as unknown as BookmarksSnapshot;
+    const store = {
+      subscribe: () => () => {},
+      getSnapshot: () => snap,
+      setText: () => {},
+      select: (id: string | undefined, mode = "single") => selects.push([id, mode]),
+      activate: (node: { id: string }) => activates.push(node.id),
+      deleteSelection: async () => {
+        deletes += 1;
+      },
+      requestIcons: async () => {},
+    } as unknown as BookmarksStore;
+    const strings: Strings = { language: "en", t: (key) => key, format: (key) => key };
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<BookmarksPage store={store} strings={strings} />);
+    });
+
+    const input = container.querySelector<HTMLInputElement>('input[type="search"], input.bm-search')!;
+    const list = container.querySelector<HTMLElement>(".bm-list-pane")!;
+    expect(input).toBeTruthy();
+    expect(list).toBeTruthy();
+
+    // In search input: Shift+ArrowDown and Shift+Enter must be ignored (let text selection work).
+    await act(async () => {
+      input.dispatchEvent(keyEvent("ArrowDown", { shiftKey: true }));
+      input.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+    });
+    expect(selects).toEqual([]);
+    expect(activates).toEqual([]);
+
+    // In list: Shift+Delete/Backspace and Shift+Enter must be ignored, while Shift+ArrowDown range-selects.
+    await act(async () => {
+      list.dispatchEvent(keyEvent("Delete", { shiftKey: true }));
+      list.dispatchEvent(keyEvent("Backspace", { shiftKey: true }));
+      list.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+    });
+    expect(deletes).toBe(0);
+    expect(activates).toEqual([]);
+
+    await act(async () => {
+      list.dispatchEvent(keyEvent("ArrowDown", { shiftKey: true }));
+    });
+    expect(selects).toEqual([["b", "range"]]);
+  });
+});
