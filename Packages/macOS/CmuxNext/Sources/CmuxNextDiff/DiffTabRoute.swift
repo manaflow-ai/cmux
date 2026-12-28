@@ -32,6 +32,11 @@ public nonisolated enum DiffTabRoute: Sendable, Equatable {
         return DiffPathValidator().isValidRouteText(text) ? text : nil
     }
 
+    /// `path` as it is when the daemon takes it as a route, else nil: it refuses the tab with the route.
+    public static func plain(_ path: String?) -> String? {
+        path.flatMap { DiffPathValidator().isValidRouteText($0) ? $0 : nil }
+    }
+
     /// The route of `text`; nil for one this build does not know.
     public init?(_ text: String) {
         if text.hasPrefix("/") {
@@ -80,6 +85,14 @@ public nonisolated enum DiffTabRoute: Sendable, Equatable {
     /// The machine a remote chat's repository is on.
     public var machineID: String? {
         if case .machine(let id, _) = self { id } else { nil }
+    }
+
+    /// The folder it names, on this Mac or on ``machineID``.
+    public var root: String? {
+        switch self {
+        case .repository(let root), .machine(_, let root): root
+        case .chatPatch: nil
+        }
     }
 
     /// The repository it names, when the app can read it there (`reachable`: its machine is known).

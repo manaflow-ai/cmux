@@ -113,6 +113,13 @@ public struct ServerReach: Hashable, Sendable {
             && hostID.dropFirst(Self.localChiefPrefix.host.count) == installID.dropFirst(Self.localChiefPrefix.install.count)
     }
 
+    /// Whether the server is this Mac, so its files are this Mac's: reached at a socket here, and not another Mac
+    /// of the account (``signedInMachine(daemonID:socket:name:)``).
+    public var isThisMac: Bool {
+        guard case .unix = route else { return false }
+        return !(hostID.hasPrefix(Self.signedInPrefix.host) && installID.hasPrefix(Self.signedInPrefix.install))
+    }
+
     /// The prefix of every ``machineID``: how the app tells a paired server's id from a Cloud one
     /// (`MachineRegistry.isCloudMachineID`).
     public static let machineIDPrefix = "server-"

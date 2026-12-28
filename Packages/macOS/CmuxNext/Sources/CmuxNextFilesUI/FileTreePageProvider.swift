@@ -34,7 +34,7 @@ public final class FileTreePageProvider: PageProvider {
     private var folderEpoch = 0
     private var isPickingFolder = false
     private let onMachine: Bool
-    private let files: any FilePageFiles
+    private let findFiles: @MainActor () -> (any FilePageFiles)?
     private var initialFile: String?
     private let noFolderMessage: String, unavailableMessage: String
     private let listRemote: (@MainActor (URL) async throws -> Data?)?
@@ -48,7 +48,7 @@ public final class FileTreePageProvider: PageProvider {
     public init(
         folder: URL?,
         onMachine: Bool = false,
-        files: any FilePageFiles = LocalFilePageFiles(),
+        files: @escaping @MainActor () -> (any FilePageFiles)? = { LocalFilePageFiles() },
         initialFile: String? = nil,
         noFolderMessage: String,
         unavailableMessage: String,
@@ -62,7 +62,7 @@ public final class FileTreePageProvider: PageProvider {
     ) {
         self.folder = folder?.standardizedFileURL
         self.onMachine = onMachine
-        self.files = files
+        findFiles = files
         self.initialFile = initialFile
         self.noFolderMessage = noFolderMessage
         self.unavailableMessage = unavailableMessage
@@ -252,6 +252,12 @@ public final class FileTreePageProvider: PageProvider {
         ]
     }
 
+    /// The files of the tree's machine: none while it is not known, never this Mac's in their place.
+    private func files() throws -> any FilePageFiles {
+        guard let files = findFiles() else { throw PageError(code: "cmux.files.unavailable", message: unavailableMessage, retryable: true) }
+        return files
+    }
+
     private func rejectRemoteSymlink(_ file: URL) async throws {
         guard onMachine else { return }
         guard let reachesThroughLink, await !reachesThroughLink(file.path) else {
@@ -262,7 +268,7 @@ public final class FileTreePageProvider: PageProvider {
     private func readFile(_ file: URL, relativePath: String) async throws -> CmuxNextPageContract.JSONValue {
         try await rejectRemoteSymlink(file)
         do {
-            let snap = try await files.read(file, inWorkspace: true)
+            let snap = try await files().read(file, inWorkspace: true)
             let tooLarge = snap.size > FileTreeLocalSupport.maximumInlineBytes
             let isBinary = snap.readOnlyReason == .binary || tooLarge
             var result: [String: CmuxNextPageContract.JSONValue] = [
@@ -297,7 +303,7 @@ public final class FileTreePageProvider: PageProvider {
     private func saveFile(_ file: URL, text: String, baseHash: String?) async throws -> CmuxNextPageContract.JSONValue {
         try await rejectRemoteSymlink(file)
         do {
-            let saved = try await files.save(text, to: file, baseHash: baseHash, inWorkspace: true)
+            let saved = try await files().save(text, to: file, baseHash: baseHash, inWorkspace: true)
             return ["hash": .string(saved.hash), "written": .bool(saved.written)]
         } catch {
             throw PageError(code: "cmux.files.open_failed", message: FileTreeLocalSupport.userMessage(for: error, fallback: unavailableMessage), retryable: false)
