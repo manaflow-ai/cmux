@@ -30,6 +30,7 @@ mod ls_leads;
 mod ls_pages;
 mod ls_tools;
 mod machine_unreachable;
+pub use batch_read::{InfoArgs, LastArgs};
 pub use ls::LsArgs;
 mod move_end;
 mod parent;

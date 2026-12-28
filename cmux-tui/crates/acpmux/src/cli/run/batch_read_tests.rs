@@ -5,14 +5,14 @@ use clap::Parser;
 #[test]
 fn parses_single_and_multi_session_last_and_info() -> Result<()> {
     let single = Cli::try_parse_from(["acpmux", "last", "s1", "-n", "2"])?;
-    let Some(Command::Last { sessions, count }) = single.command else {
+    let Some(Command::Last(LastArgs { sessions, count })) = single.command else {
         bail!("expected Last");
     };
     assert_eq!(sessions, vec!["s1"]);
     assert_eq!(count, 2);
 
     let multi = Cli::try_parse_from(["acpmux", "last", "s1", "s2", "host/s3"])?;
-    let Some(Command::Last { sessions, count }) = multi.command else {
+    let Some(Command::Last(LastArgs { sessions, count })) = multi.command else {
         bail!("expected Last");
     };
     assert_eq!(sessions, vec!["s1", "s2", "host/s3"]);
@@ -20,8 +20,10 @@ fn parses_single_and_multi_session_last_and_info() -> Result<()> {
 
     let info_multi =
         Cli::try_parse_from(["acpmux", "session", "info", "s1", "s2", "--fields", "status,cwd"])?;
-    let Some(Command::Session(crate::cli::command_session::SessionCmd::Info { sessions, fields })) =
-        info_multi.command
+    let Some(Command::Session(crate::cli::command_session::SessionCmd::Info(InfoArgs {
+        sessions,
+        fields,
+    }))) = info_multi.command
     else {
         bail!("expected Session(Info)");
     };

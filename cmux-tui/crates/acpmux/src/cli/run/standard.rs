@@ -35,7 +35,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Schema
             | Command::Defaults { .. }
             | Command::Skill
-            | Command::Last { .. }
+            | Command::Last(..)
             | Command::LastMessage { .. }
             | Command::Pending
             | Command::Ls(..)
@@ -59,7 +59,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Attach { .. }
             | Command::ResumeHere { .. }
             | Command::Tail { .. }
-            | Command::Info { .. }
+            | Command::Info(..)
     )
 }
 
@@ -269,7 +269,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let _ = std::io::stdout().write_all(orchestrate::guide().as_bytes());
             Ok(())
         }
-        Command::Last { sessions, count } => {
+        Command::Last(crate::cli::run::LastArgs { sessions, count }) => {
             super::batch_read::run_last(connect(true).await?, &sessions, count, json_out).await
         }
         Command::LastMessage(crate::cli::command::LastMessageArgs { session, count }) => {
@@ -1462,7 +1462,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             )
             .await
         }
-        Command::Info { sessions, fields } => {
+        Command::Info(crate::cli::run::InfoArgs { sessions, fields }) => {
             let client = connect(true).await?;
             if sessions.len() > 1 {
                 return super::batch_read::run_info_batch(

@@ -5,9 +5,34 @@ use crate::cli::select::{self, FieldPath};
 use crate::client::Client;
 use crate::output::print_json;
 use anyhow::{Result, bail};
+use clap::Args;
 use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// Arguments for `acpmux last`.
+#[derive(Args, Debug, Clone)]
+pub struct LastArgs {
+    /// One or more session names, ids, or host/name targets.
+    #[arg(required = true, value_name = "SESSION")]
+    pub sessions: Vec<String>,
+    /// How many replies, newest last.
+    #[arg(long, short = 'n', default_value_t = 1)]
+    pub count: usize,
+}
+
+/// Arguments for `acpmux info` and `acpmux session info`.
+#[derive(Args, Debug, Clone)]
+pub struct InfoArgs {
+    /// One or more session names, ids, or host/name targets.
+    #[arg(required = true, value_name = "SESSION")]
+    pub sessions: Vec<String>,
+    /// Print only these comma-separated fields, one per line as `field<TAB>value` (a single
+    /// field prints its bare value); a dotted path reads a nested one (`turn.activity`).
+    /// With --json, an object of just those fields.
+    #[arg(long, value_name = "FIELD[,FIELD…]")]
+    pub fields: Option<String>,
+}
 
 const BATCH_CONCURRENCY: usize = 8;
 

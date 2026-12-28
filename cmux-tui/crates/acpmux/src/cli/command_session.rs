@@ -20,16 +20,7 @@ pub enum SessionCmd {
     /// Read one mesh lifecycle receipt without waiting.
     Receipt { message_id: String },
     /// Show session details.
-    Info {
-        /// One or more session names, ids, or host/name targets.
-        #[arg(required = true, value_name = "SESSION")]
-        sessions: Vec<String>,
-        /// Print only these comma-separated fields, one per line as `field<TAB>value` (a single
-        /// field prints its bare value); a dotted path reads a nested one (`turn.activity`).
-        /// With --json, an object of just those fields.
-        #[arg(long, value_name = "FIELD[,FIELD…]")]
-        fields: Option<String>,
-    },
+    Info(crate::cli::run::InfoArgs),
     /// Cancel the running turn.
     Cancel { session: String },
     /// Stop the agent process. The session stays resumable. The stop is recorded with who asked,
