@@ -1362,7 +1362,7 @@ async fn send_reset_or_close_session(
         // `reset_deadline`, so a wedged peer still closes the session then.
         let mut bound = deadline;
         let sent = loop {
-            match tokio::time::timeout_at(bound, &mut send).await {
+            match crate::timeout_at(bound, &mut send).await {
                 Ok(sent) => break Ok(sent),
                 Err(_)
                     if endpoint.carrier_recovering()

@@ -193,7 +193,7 @@ impl ChildAgent {
             self.pending.lock().await.map.remove(&key(&Value::from(id)));
             return Some(Err(RpcError::internal(e.to_string())));
         }
-        let answer = tokio::time::timeout(limit, rx).await;
+        let answer = crate::timeout(limit, rx).await;
         abandoned.armed = false;
         match answer {
             Ok(answer) => Some(
@@ -284,12 +284,12 @@ impl ChildAgent {
                 }
                 // `changed` ends only with progress: the sender lives as long
                 // as this agent, so a dead link ends the wait by the stall.
-                if tokio::time::timeout(stall, rx.changed()).await.is_err() {
+                if crate::timeout(stall, rx.changed()).await.is_err() {
                     return false;
                 }
             }
         };
-        tokio::time::timeout(ceiling, progress).await.unwrap_or(false)
+        crate::timeout(ceiling, progress).await.unwrap_or(false)
     }
 
     /// Whether the agent answers now: a hosted agent's host answers a query

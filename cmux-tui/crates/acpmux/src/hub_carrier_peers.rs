@@ -32,7 +32,7 @@ impl HubCarrier {
         }
         *last = Some(Instant::now());
         let wait = PEER_REFRESH_WAIT.min(self.timings.handshake / 2);
-        match tokio::time::timeout(wait, self.tickets.register()).await {
+        match crate::timeout(wait, self.tickets.register()).await {
             Ok(Ok(answer)) => {
                 set_allowed(&self.allowed, &answer.peers);
                 set_peer_services(&self.peer_services, &answer);

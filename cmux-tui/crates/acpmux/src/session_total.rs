@@ -177,7 +177,7 @@ async fn start(slice: &str, total: &Total, wait: Duration) -> bool {
         std::env::var_os("DBUS_SESSION_BUS_ADDRESS"),
         uid,
     );
-    let output = tokio::time::timeout(
+    let output = crate::timeout(
         wait,
         tokio::process::Command::new(busctl)
             .args(busctl_args(slice, total))

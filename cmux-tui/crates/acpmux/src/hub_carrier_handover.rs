@@ -53,7 +53,7 @@ impl Handover {
             }
         };
         // timeout: HANDOVER_BOUND, above.
-        tokio::time::timeout(bound, ended).await.is_ok()
+        crate::timeout(bound, ended).await.is_ok()
     }
 }
 

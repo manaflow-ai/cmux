@@ -36,7 +36,8 @@ export function onPlaybackKeyDown(event: KeyboardEvent<HTMLElement>, videos: () 
   const key = playbackKey(event);
   if (!key) return;
   const target = event.target as HTMLElement | null;
-  if (key.kind === "toggle" && target?.closest("button, input, video")) return;
+  if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+  if (key.kind === "toggle" && target?.closest("button, video")) return;
   if (applyPlaybackKey(key, videos())) {
     event.preventDefault();
     event.stopPropagation();

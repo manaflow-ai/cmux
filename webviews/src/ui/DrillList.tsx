@@ -309,6 +309,7 @@ export function DrillList<T>(props: DrillListProps<T>) {
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     fieldKeys(event);
     if (event.defaultPrevented) return;
     const input = event.currentTarget;
