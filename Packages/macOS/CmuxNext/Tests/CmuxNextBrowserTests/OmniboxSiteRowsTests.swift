@@ -93,7 +93,33 @@ struct OmniboxSiteRowsTests {
         #expect(await Self.completion(index, "x") == "https://x.com/")
     }
 
-    /// Random visits and removals leave the rows a fresh snapshot gives. No row here is a front page: removing one
+    /// The history keeps a page's `http` and `https` addresses as one entry, under the newest address.
+    @Test func anHTTPAddressReplacesAndRemovesTheSamePage() async throws {
+        let http = OmniboxFixtures.row("http://x.com/home", visits: 5)
+        let replaced = await Self.index([OmniboxFixtures.row("https://x.com/home", visits: 4)])
+        await replaced.apply([.upsert([http])], now: Self.now)
+        #expect(await !Self.rows(replaced, "x").contains { $0.url.absoluteString == "https://x.com/" })
+        let removed = await Self.index([OmniboxFixtures.row("https://x.com/home", visits: 4)])
+        await removed.apply([.remove([http.url])], now: Self.now)
+        #expect(await Self.completion(removed, "x") == nil)
+    }
+
+    /// Better matches that may not complete, too few visits or a match inside the host, never hide a site that may.
+    @Test func aSiteThatMayCompleteIsFoundBehindOnesThatMayNot() async {
+        let recent = (1...3).map { OmniboxFixtures.row("https://xalpha.example/\($0)", visits: 1) }
+        let inside = (1...9).map { OmniboxFixtures.row("https://site\($0).xtra.example/a", visits: 900) }
+        let older = (1...4).map { OmniboxFixtures.row("https://xbeta.example/\($0)", visits: 1, daysAgo: 5) }
+        let index = await Self.index(recent + inside + older)
+        #expect(await Self.completion(index, "x") == "https://xbeta.example/")
+    }
+
+    private static func overHTTP(_ row: OmniboxHistoryRow) -> OmniboxHistoryRow {
+        var row = row
+        row.url = URL(string: row.url.absoluteString.replacingOccurrences(of: "https://", with: "http://")) ?? row.url
+        return row
+    }
+
+    /// Random visits, `http` visits and removals leave the rows a fresh snapshot gives. No row here is a front page: removing one
     /// takes its site out.
     @Test func changesGiveTheRowsOfAFreshSnapshot() {
         var random = SeededGenerator(seed: 7)
@@ -104,7 +130,7 @@ struct OmniboxSiteRowsTests {
             guard var row = pages.randomElement(using: &random) else { return }
             if history[row.url] != nil, Int.random(in: 0...3, using: &random) == 0 {
                 history[row.url] = nil
-                kept.apply(.remove([row.url]), now: Self.now)
+                kept.apply(Bool.random(using: &random) ? .remove([row.url]) : .upsert([Self.overHTTP(row)]), now: Self.now)
             } else {
                 row.visitCount = (history[row.url]?.visitCount ?? 1) + 1
                 history[row.url] = row
