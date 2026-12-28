@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52235150701",
+  "recorded_at": "2026-12-28T06:08:06Z",
+  "reason": "cmux-tui e2ade1b5c2cb changes the image's cmux-tui (pinned 8bc932005961)",
+  "dry_run": false,
+  "cmux_tui": "e2ade1b5c2cb505612b1dbd66e9741434b390798",
+  "fixes": [
+    {
+      "sha": "e2ade1b5c2cb505612b1dbd66e9741434b390798",
+      "mergedAt": "2026-12-28T05:38:07Z",
+      "subject": "perf(bundle): compress macOS pages/__shared chunks.pack entries with XZ/LZMA2 (-726 KiB) (#90410)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T06:08:06Z",
+    "snapshot_id": "sh-5e936174fea44bf3ba49b5baa8f91d1b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52235150701): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d8acb6b237c02403a8ac96695ff040c7bb3289de",
+    "image": "cloud-native-auto-e2ade1b5-52235150701-1",
+    "revision": "ci-52235150701-1",
+    "at": "2026-12-28T06:08:06Z"
+  },
+  "rolled_back": false
+}
