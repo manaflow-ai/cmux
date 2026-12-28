@@ -3057,12 +3057,7 @@ async fn dispatch_method(
             heap(|| super::connections::handle(hub, conn.origin, name, &params)).await
         }
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => {
-            // Recorded here, not on a peer: only a folder that exists here (`remote_guard.rs`).
-            if m == method::ACP_TRUST_SET && conn.origin != Origin::Local {
-                let origin = conn.app_origin(hub);
-                super::remote_guard::local_trust_folder(hub, origin, conn.auth, &params).await?;
-            }
-            super::trust_gate::answer(hub, m, &params).await
+            heap(|| super::read_grant::trust_ask::from_client(hub, conn, m, &params)).await
         }
         method::MUX_SET_RULES => {
             let s = hub.resolve(session_key(&params)?)?;

@@ -1444,9 +1444,9 @@ pub struct Hub {
     pub(super) web_modes: StdMutex<web_control::WebModeCache>,
     /// Where the folder-trust gate reads (`server/trust_gate.rs`); None: no gate.
     pub(super) trust_gate: StdMutex<Option<crate::trust::Paths>>,
-    /// The home folder a remote trust answer is judged against, when a test names one
-    /// (`server/remote_guard/home_rule.rs`); None: this user's.
-    pub(crate) trust_home: StdMutex<Option<PathBuf>>,
+    /// What a remote trust answer is judged against, where a test names it
+    /// (`server/remote_guard/home_rule.rs`): the home folder, and whether this is a Mac.
+    pub(crate) trust_here: StdMutex<crate::trust::Here>,
     /// The `sandbox-exec` remote chains run Claude Code under (`remote_sandbox.rs`).
     pub(super) remote_sandbox_exec: StdMutex<PathBuf>,
     /// Fault injection for integration tests; never replaces the keeper's pinned bwrap.

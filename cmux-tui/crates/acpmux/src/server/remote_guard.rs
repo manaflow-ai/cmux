@@ -95,14 +95,14 @@ use serde_json::Value;
 use std::path::Path;
 
 mod agent_home_folder;
-mod cancel_owner;
+pub(super) mod cancel_owner;
 mod chat_folder;
 mod folder_path;
 mod vm_boundary;
 use folder_path::canonical_dir;
 pub(crate) use folder_path::fs_spelling;
 pub(super) mod hint;
-mod home_rule;
+pub(super) mod home_rule;
 pub(super) mod owner_phone_app;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;

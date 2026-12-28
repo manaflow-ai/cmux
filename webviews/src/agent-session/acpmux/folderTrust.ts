@@ -27,7 +27,16 @@ export type FolderTrust = {
   /// its `sessionId`): `claude` for a launcher such as `claude-sr2`. That chat's own: never kept
   /// for the folder (`folderOnly`).
   family?: string;
+  /// The folder is on another Mac, and the person there has not answered yet whether to trust it
+  /// (`agent-session-trust`, cmux-tui/spec/commands.md).
+  asked?: true;
 };
+
+/// Whether an answer to `acp.trust.set` only asked the person at the chat's machine: nothing is
+/// recorded until they allow it there.
+export function askedThere(reply: unknown): boolean {
+  return (reply as { asked?: unknown } | null | undefined)?.asked === true;
+}
 
 /// `trust` without what belongs to the chat it was read for (`family`): what a folder keeps.
 export function folderOnly(trust: FolderTrust): FolderTrust {
@@ -61,6 +70,7 @@ export function readTrust(value: unknown): FolderTrust | undefined {
     ...(typeof reply.auto === "string" && reply.auto ? { auto: reply.auto } : {}),
     ...(typeof reply.via === "string" && reply.via ? { via: reply.via } : {}),
     ...(typeof reply.family === "string" && reply.family ? { family: reply.family } : {}),
+    ...(askedThere(reply) ? { asked: true as const } : {}),
     ...(repo && typeof repo.root === "string" && repo.root
       ? { repo: { root: repo.root, worktree: repo.worktree === true } }
       : {}),

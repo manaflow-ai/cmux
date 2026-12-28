@@ -68,6 +68,8 @@ fn hub(f: &Folders, name: &str) -> Arc<Hub> {
         peer_scratch: None,
     }));
     hub.set_trust_home(Some(f.home.clone()));
+    // The folder rule alone: a Mac also asks its person (`read_grant/trust_ask.rs`).
+    hub.set_trust_mac(Some(false));
     hub
 }
 

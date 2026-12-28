@@ -181,7 +181,12 @@ pub(super) async fn route(
     if let Some(reply) = super::consent_grant::dispatch(hub, conn, m, &params).await {
         return reply;
     }
-    if let Some(reply) = super::read_grant::dispatch(conn, m, &params).await {
+    if let Some(reply) = heap(|| super::read_grant::dispatch(hub, conn, m, &params)).await {
+        return reply;
+    }
+    if let Some(reply) =
+        heap(|| super::read_grant::trust_ask::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // Agent byte channels: listen, unlisten, open (`channels.rs`).

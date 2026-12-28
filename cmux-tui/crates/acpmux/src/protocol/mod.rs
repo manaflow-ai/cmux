@@ -732,6 +732,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_READ_GRANT_SET, Request),
         untyped(method::MUX_READ_GRANT_ANSWER, Request),
         untyped(method::MUX_READ_GRANT_REVOKE, Request),
+        untyped(method::MUX_TRUST_ASK, Request),
         untyped(method::MUX_MACHINE_CONSENT_REFUSED, Request),
         untyped(method::MUX_CONSENT_REMOTE_STATUS, Request),
         untyped(method::MUX_CONSENT_REMOTE_SET, Request),

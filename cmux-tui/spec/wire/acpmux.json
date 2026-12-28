@@ -1446,6 +1446,9 @@
       "method:trigger/chat.send",
       "method:trigger/chat.status"
     ],
+    "trust-ask-v1": [
+      "method:_acpmux/trust_ask"
+    ],
     "turn-frames-v1": [
       "method:_acpmux/turn_frames"
     ],

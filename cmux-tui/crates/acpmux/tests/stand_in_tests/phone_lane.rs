@@ -58,7 +58,7 @@ fn hub(d: &Path) -> Arc<Hub> {
     .unwrap();
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
+    crate::as_server(Hub::new(cfg, store))
 }
 
 /// The daemon's unix socket, served in this process.

@@ -91,6 +91,14 @@ pub struct Paths {
     pub peer_scratch: Option<PathBuf>,
 }
 
+/// What a trust answer from another machine is judged against, where a test names it
+/// (`server/remote_guard/home_rule.rs`); None: this user's home folder, and what this machine is.
+#[derive(Debug, Default)]
+pub struct Here {
+    pub home: Option<PathBuf>,
+    pub mac: Option<bool>,
+}
+
 impl Paths {
     /// The user's files and this daemon's record (`config::home()`).
     pub fn current() -> Option<Self> {
@@ -557,12 +565,28 @@ fn level_in(reply: &Value, family: &str, auto_answers: bool) -> Level {
     }
 }
 
+/// Records trust in `folder` as it was shown to the person, already resolved. `None` when that
+/// path now leads to another folder (a link took its place) or to none: what they did not see is
+/// not trusted.
+pub fn set_shown(paths: &Paths, folder: &Path) -> Result<Option<Value>, Failure> {
+    if std::fs::canonicalize(folder).ok().as_deref() != Some(folder) {
+        return Ok(None);
+    }
+    let cwd = folder.to_str().ok_or_else(|| Failure::Invalid("the folder is not text".into()))?;
+    record(paths, cwd.to_owned(), Level::Trusted).map(Some)
+}
+
 /// `acp.trust.set {cwd, level}`: records the decision; `unknown` forgets it.
 pub fn set(paths: &Paths, cwd: &str, level: &str) -> Result<Value, Failure> {
     let cwd = normalize_cwd(cwd).map_err(Failure::Invalid)?;
     let level = Level::parse(level).ok_or_else(|| {
         Failure::Invalid(format!("level must be trusted, untrusted or unknown, got {level:?}"))
     })?;
+    record(paths, cwd, level)
+}
+
+/// Writes the decision for the resolved folder `cwd`.
+fn record(paths: &Paths, cwd: String, level: Level) -> Result<Value, Failure> {
     let _serialized = RECORD_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut record = read_record(&paths.record)?;
     // Every key that names this folder now (`canonical_record`) gives way to the new decision,

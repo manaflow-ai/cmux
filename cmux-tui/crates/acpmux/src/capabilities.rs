@@ -373,6 +373,8 @@ pub const CAPABILITIES: &[Capability] = &[
             method::MUX_READ_GRANT_REVOKE,
         ],
     },
+    // A folder trust the app on another computer sends asks the person here (`read_grant/trust_ask.rs`).
+    Capability { id: "trust-ask-v1", wire: &[method::MUX_TRUST_ASK] },
     // Control and Screen switched from the owner's app on another machine, by a grant a key
     // pinned here signed (`cli/consent_grant.rs`).
     Capability {

@@ -57,7 +57,7 @@ pub(in crate::server) fn check(
 /// not forwarding for its Web client (`Control::Peer`) nor for a paired machine (`via: device`).
 /// A paired device's own credential (`ConnAuth::Device`) is never the owner here. The side
 /// session guard (`_acpmux/btw`, `remote_guard.rs`) asks the same question.
-pub(super) fn owner(
+pub(in crate::server) fn owner(
     origin: crate::server::Origin,
     auth: crate::server::ConnAuth,
     params: &Value,

@@ -51,7 +51,7 @@ extension ReadGrantAskServices {
                     return await line.call("_acpmux/read_grant_answer", ["id": id, "allow": allow]) != nil
                 } ?? false
             },
-            confirmOwner: { _ in await .deviceOwner(reason: ReadGrantAskStrings.confirmReason, authenticate) })
+            confirmOwner: { ask in await .deviceOwner(reason: ReadGrantAskStrings.confirm(ask), authenticate) })
     }
 }
 

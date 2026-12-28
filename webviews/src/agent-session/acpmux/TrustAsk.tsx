@@ -75,7 +75,8 @@ export function TrustAsk({
   const asking = ask.state === "ask" || ask.state === "failed";
   // Why the last save failed, in the pane's own words (useFolderTrustAsk `failedAsk`): a refusal
   // that can never pass reads as one. The host's raw text never shows here.
-  const failedReason = ask.state === "failed" ? ask.reason : undefined;
+  const failedReason =
+    ask.state === "failed" ? ask.reason : ask.state === "ask" && ask.declined ? t("trust.askedDeclined") : undefined;
   // The repository is offered whole only when the pane can record it (`onTrustRepo`).
   const offersRepo = Boolean(repo && onTrustRepo && !owned);
   // After Not now, Trust repo only where that answer lives (`trust.rs`: the folder's own answer,
@@ -133,7 +134,7 @@ export function TrustAsk({
     );
   }
 
-  if (ask.state === "remote") {
+  if (ask.state === "remote" || ask.state === "asked") {
     return (
       <Surface
         as="div"
@@ -144,7 +145,7 @@ export function TrustAsk({
         aria-live="polite"
       >
         <Surface.Header icon={<Lock size={16} />}>
-          <span className="acpmux-trust-ask-text">{t("trust.remote")}</span>
+          <span className="acpmux-trust-ask-text">{t(ask.state === "asked" ? "trust.asked" : "trust.remote")}</span>
         </Surface.Header>
       </Surface>
     );

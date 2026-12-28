@@ -6,6 +6,9 @@ import Testing
 /// The read grant card: acpmux's oldest pending ask shows; Allow needs the device owner before anything is
 /// sent; Not now sends a deny and never shows that ask again; a key or program press of Allow sends nothing.
 @MainActor @Suite(.serialized) struct ReadGrantAskTests {
+    /// The card's panel asks the app whether it is active: a test process has no `NSApp` until it is made.
+    init() { _ = NSApplication.shared }
+
     @MainActor final class Fake {
         var asks: [ReadGrantAsk]? = []
         var answers: [(String, Bool)] = []
@@ -13,10 +16,18 @@ import Testing
         var confirm: JoinConsentConfirm = .confirmed
         var confirms = 0
         var shown: [Bool] = []
+        /// Reads of acpmux, and how many of the next ones fail.
+        var reads = 0
+        var failing = 0
 
         func model() -> ReadGrantAskModel {
             let model = ReadGrantAskModel(services: ReadGrantAskServices(
-                asks: { [unowned self] in asks },
+                asks: { [unowned self] in
+                    reads += 1
+                    guard failing > 0 else { return asks }
+                    failing -= 1
+                    return nil
+                },
                 answer: { [unowned self] id, allow in
                     answers.append((id, allow))
                     if takes { asks?.removeAll { $0.id == id } }
@@ -45,6 +56,38 @@ import Testing
         #expect(ReadGrantAsk.parse(["kind": "read"]) == nil)
     }
 
+    /// Trust pressed in the app on another computer: the card names the folder, never the other
+    /// computer (its name is not proven), and Allow asks for this Mac's owner first.
+    @Test func aTrustAskNamesTheFolderAndConfirmsAsTrust() async throws {
+        let ask = try #require(ReadGrantAsk.parse(["id": "t1", "kind": "trust", "machine": "", "action": "trust",
+                                                   "folder": "/Users/p/Projects/app", "at": 5]))
+        #expect(ask.kind == .trust)
+        #expect(ReadGrantAskStrings.title(ask).contains("another computer"))
+        #expect(ReadGrantAskStrings.lines(ask).first == "/Users/p/Projects/app")
+        #expect(ReadGrantAskStrings.confirm(ask) != ReadGrantAskStrings.confirmReason)
+        let fake = Fake()
+        fake.asks = [ask]
+        let model = fake.model()
+        await model.refresh()
+        fake.confirm = .cancelled
+        #expect(await model.answer(allow: true) == ReadGrantAskStrings.confirmCancelled)
+        #expect(fake.answers.isEmpty)
+        fake.confirm = .confirmed
+        #expect(await model.answer(allow: true) == nil)
+        #expect(fake.answers.map(\.0) == ["t1"])
+    }
+
+    /// A folder's name is another program's text: it draws as one line that reads as it is, on the card and
+    /// in the Touch ID prompt, which names the folder.
+    @Test func aFolderNameCannotPassForAnother() throws {
+        let folder = "/Users/p/safe\nTrusted by you \u{202E}gpj\u{200B}"
+        let ask = try #require(ReadGrantAsk.parse(["id": "t1", "kind": "trust", "machine": "", "action": "trust", "folder": folder, "at": 5]))
+        let clean = "/Users/p/safe\\u{A}Trusted by you \\u{202E}gpj\\u{200B}"
+        #expect(ReadGrantAskStrings.lines(ask).first == clean)
+        #expect(ReadGrantAskStrings.confirm(ask) == "let agents work in " + clean)
+        #expect(ask.folder == folder, "the answer is about the folder itself")
+    }
+
     @Test func showsTheOldestAskAndHidesWhenNoneIsLeft() async {
         let fake = Fake()
         fake.asks = [Self.read("b", at: 20), Self.read("a", at: 10)]
@@ -58,6 +101,43 @@ import Testing
         await model.refresh()
         #expect(model.ask == nil)
         #expect(fake.shown.last == false)
+    }
+
+    /// acpmux can be starting when the folder changes: the question still shows, and a dead one is not asked for ever.
+    @Test func aReadAcpmuxDidNotAnswerIsTriedAgainAndEnds() async {
+        let fake = Fake()
+        fake.asks = [Self.read("a", at: 10)]
+        fake.failing = 2
+        let model = fake.model()
+        await model.refresh()
+        #expect(model.ask?.id == "a")
+        #expect(fake.reads == 3)
+        fake.failing = 100
+        await model.refresh()
+        #expect((4...12).contains(fake.reads), "\(fake.reads) reads")
+        #expect(model.ask?.id == "a", "a read that failed hides no question")
+    }
+
+    /// The person comes back to cmux: a question no read has shown yet shows then.
+    @Test func comingBackToTheAppReadsTheQuestions() async throws {
+        let fake = Fake()
+        let model = fake.model()
+        fake.asks = [Self.read("a", at: 10)]
+        model.personCameBack()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.ask == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(model.ask?.id == "a")
+    }
+
+    /// `~` alone says little: the home folder shows by its full path, in the prompt too.
+    @Test func theHomeFolderShowsItsFullPath() throws {
+        let home = NSHomeDirectory()
+        for folder in [home, home + "/"] {
+            let ask = try #require(ReadGrantAsk.parse(["id": "t1", "kind": "trust", "machine": "", "action": "trust", "folder": folder, "at": 5]))
+            #expect(ReadGrantAskStrings.lines(ask).first == ReadGrantAskStrings.plain(folder))
+            #expect(ReadGrantAskStrings.confirm(ask).contains(ReadGrantAskStrings.plain(home)))
+        }
+        #expect(ReadGrantAskStrings.shown(home + "/Projects") == "~/Projects")
     }
 
     @Test func allowConfirmsTheOwnerFirstAndSendsNothingWhenCancelled() async {
@@ -134,25 +214,29 @@ import Testing
         while yields.value == 0, ContinuousClock.now < initialDeadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(yields.value == 1, "initial armed snapshot yields once")
+        #expect(yields.value >= 1, "no initial snapshot")
 
-        // Write and replace unrelated files in the same consent folder (e.g. refusal.json, grantor-ask.json).
-        let refusal = folder.appending(path: "refusal.json")
-        try Data("{\"at\":1}".utf8).write(to: refusal)
-        let refusalTmp = folder.appending(path: ".refusal.json.tmp")
-        try Data("{\"at\":2}".utf8).write(to: refusalTmp)
-        _ = try FileManager.default.replaceItemAt(refusal, withItemAt: refusalTmp)
-        try Data("{\"at\":3}".utf8).write(to: folder.appending(path: "grantor-ask.json"))
+        // Unrelated files in the same consent folder (refusal.json, grantor-ask.json), written and replaced one
+        // after the other, each long enough apart to be a wake of its own.
+        for (index, name) in ["refusal.json", "grantor-ask.json", "refusal.json", "grantor-ask.json"].enumerated() {
+            try Data("{\"at\":\(index)}".utf8).write(to: folder.appending(path: name), options: .atomic)
+            try await Task.sleep(for: .milliseconds(250))
+        }
 
-        // Now modify the watched file itself; only this should trigger a yield (yields == 2).
+        // One wake more than the file's own changes does no harm (a late event of the first write); one for each
+        // unrelated write does.
+        let before = yields.value
+        #expect(before <= 2, "unrelated writes cause read_grants_get wakeups: \(before)")
+
+        // The watched file itself always wakes it.
         let watchedTmp = folder.appending(path: ".read-grants.json.tmp")
         try Data("{\"asks\":[1]}".utf8).write(to: watchedTmp)
         _ = try FileManager.default.replaceItemAt(watched, withItemAt: watchedTmp)
 
         let updateDeadline = ContinuousClock.now + .seconds(5)
-        while yields.value < 2, ContinuousClock.now < updateDeadline {
+        while yields.value <= before, ContinuousClock.now < updateDeadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(yields.value == 2, "unrelated writes should not cause spurious read_grants_get wakeups")
+        #expect(yields.value > before, "a change of the watched file was missed")
     }
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import {
   KEPT_TRUST_KEY,
   agentHomeTrust,
+  askedThere,
   readFolderTrust,
   folderOnly,
   readTrust,
@@ -15,9 +16,11 @@ import type { StringKey } from "./i18n";
 import { trustRefusal } from "./trustRefusal";
 import { knownRefusalText, missingFolder } from "./transportErrors";
 
-/// The chat's trust question: "ask" while the folder is unknown for the chat's agent, then the answer with its Undo, or "failed" if saving it failed. `repo`: repository holding the folder (the question offers to trust it whole); `via`: the folder the answer was made for, when not this one.
+/// The chat's trust question: "asked" while the person at the chat's Mac has not answered Trust from here, "ask" while the folder is unknown for the chat's agent, then the answer with its Undo, or "failed" if saving it failed. `repo`: repository holding the folder (the question offers to trust it whole); `via`: the folder the answer was made for, when not this one.
 export type FolderTrustAsk = { cwd: string; repo?: TrustRepo; via?: string } & (
-  | { state: "ask" | "remote" }
+  | { state: "asked" | "remote" }
+  /// `declined`: the last Trust from here ended with no trust at the chat's Mac.
+  | { state: "ask"; declined?: true }
   /// `reason`: why the save failed, in the pane's words (absent unless the pane words it).
   /// `gone`: the folder does not exist where its answer is kept, so no answer can ever save: the
   /// card says only that, with no Trust to press again (Leo 2026-11-29, a card offering to trust
@@ -73,9 +76,15 @@ const retryKey = (chat: string | undefined, visit: unknown): string =>
 /// Why Send is off; empty means a trust read in flight. `shownAbove`: the question over the card already says it, so no card caption (Send's tooltip keeps it).
 export type SendBlock = { reason?: StringKey; shownAbove?: boolean };
 
+/// How often the answer of the person at another Mac is read: every 3 s for two minutes, then every 20 s.
+const ASKED_READ_MS = 3000;
+const ASKED_READS_OFTEN = 40;
+const ASKED_READ_LATER_MS = 20_000;
+
 /// Each block is one frozen object, so renders hand the composer the same value: a new `{}` per render redrew the composer on every pane render during reads, and a reconnect reads every folder.
 const READING: SendBlock = Object.freeze({});
 const ANSWER_FIRST: SendBlock = Object.freeze({ reason: "trust.answerFirst", shownAbove: true });
+const ASKED: SendBlock = Object.freeze({ reason: "trust.asked", shownAbove: true });
 const REMOTE: SendBlock = Object.freeze({ reason: "trust.remote" });
 const NOT_TRUSTED: SendBlock = Object.freeze({ reason: "trust.notTrustedNoPrompts" });
 
@@ -217,7 +226,7 @@ function shownTrust(trust: FolderTrust, cwd: string, family: string | undefined,
   return {
     ask:
       level === "unknown"
-        ? ({ ...scope, state: canAnswer ? "ask" : "remote" } as FolderTrustAsk)
+        ? ({ ...scope, state: !canAnswer ? "remote" : trust.asked ? "asked" : "ask" } as FolderTrustAsk)
         : level === "untrusted"
           ? ({ ...scope, state: "decided", level } as FolderTrustAsk)
           : undefined,
@@ -242,7 +251,12 @@ function refusedShown(
   const readAgrees = read?.ask !== undefined && (read.ask.state === "decided") === (said.level === "untrusted");
   if (readAgrees && said.cwd === folder) return undefined;
   const forced = shownTrust(
-    { cwd: said.cwd, level: said.level, ...(said.cwd === folder && repo ? { repo } : {}) },
+    {
+      cwd: said.cwd,
+      level: said.level,
+      ...(said.cwd === folder && repo ? { repo } : {}),
+      ...(read?.ask?.state === "asked" ? { asked: true as const } : {}),
+    },
     said.cwd,
     family,
     canAnswer,
@@ -301,6 +315,7 @@ function sameAsk(left: FolderTrustAsk | undefined, right: FolderTrustAsk | undef
       left.via === right.via &&
       left.repo?.root === right.repo?.root &&
       left.repo?.worktree === right.repo?.worktree &&
+      (left.state === "ask" ? left.declined : undefined) === (right.state === "ask" ? right.declined : undefined) &&
       (left.state === "decided" ? left.level : undefined) === (right.state === "decided" ? right.level : undefined) &&
       (left.state === "failed" ? left.reason : undefined) === (right.state === "failed" ? right.reason : undefined))
   );
@@ -386,6 +401,26 @@ export function useFolderTrustAsk(
   /// Bumped by `recheck` (acpmux refused a prompt the pane did not hold): reread the folder.
   const [reads, setReads] = useState(0);
 
+  /// The chats (`retryKey`) whose Trust waits on the person at the chat's Mac: their held prompt goes once a read says trusted.
+  const waitsThere = useRef(new Set<string>());
+  // No event crosses from the other Mac's answer, so the folder is read again while its question is out: often at first, then rarely.
+  const asksThere = ask?.state === "asked";
+  const askedReads = useRef(0);
+  useEffect(() => {
+    if (!asksThere) {
+      askedReads.current = 0;
+      return;
+    }
+    const timer = setTimeout(
+      () => {
+        askedReads.current += 1;
+        setReads((count) => count + 1);
+      },
+      askedReads.current < ASKED_READS_OFTEN ? ASKED_READ_MS : ASKED_READ_LATER_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [asksThere, reads]);
+
   const [refusal, setRefusal] = useState<{ sessionId?: string; cwd?: string; authorityEpoch: number }>();
   /// Each chat's refused prompt, resent after Trust there; kept until Trust has saved and no folder choice or auth refusal holds the chat. Keyed by `retryKey`: fresh chats share no session id.
   const resend = useRef(
@@ -437,6 +472,7 @@ export function useFolderTrustAsk(
     keptAuthority.current = authorityEpoch;
     lastRead.current = undefined;
     refusedTrust.current.clear();
+    waitsThere.current.clear();
     resend.current.clear();
     answers.current.clear();
     askFromRefusal.current = undefined;
@@ -552,6 +588,10 @@ export function useFolderTrustAsk(
         return;
       }
       const fresh = shownTrust(trust, cwd, familyNow.current, canAnswer);
+      const waiting = retryKeys(chatNow, visitValue);
+      if (fresh.ask?.state === "asked") for (const key of waiting) waitsThere.current.add(key);
+      // The person at the chat's Mac allowed it: that is newer than the refusal that made this chat ask.
+      if (fresh.trusted && waiting.some((key) => waitsThere.current.has(key))) refusedTrust.current.delete(chatNow);
       const forced = refusedShown(
         refusedTrust.current.get(chatNow),
         cwd,
@@ -567,7 +607,21 @@ export function useFolderTrustAsk(
         if (remembers) rememberTrust(cwd, folderOnly(trust));
         lastRead.current = { cwd, trust: folderOnly(trust) };
       }
-      setAsk((was) => (sameAsk(was, shown.ask) ? was : shown.ask));
+      // The question is over at the other Mac: trusted sends the held prompt, else it is asked here again and says so.
+      const waited = shown.trusted ? waiting.filter((key) => waitsThere.current.delete(key)) : [];
+      for (const key of waited) {
+        const held = resend.current.get(key);
+        if (held) held.ready = true;
+      }
+      setAsk((was) => {
+        const next: FolderTrustAsk | undefined =
+          shown.ask?.state === "ask" &&
+          was?.cwd === shown.ask.cwd &&
+          (was.state === "asked" || (was.state === "ask" && was.declined))
+            ? { ...shown.ask, state: "ask", declined: true }
+            : shown.ask;
+        return sameAsk(was, next) ? was : next;
+      });
       setTrusted(shown.trusted);
       setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
     });
@@ -615,7 +669,7 @@ export function useFolderTrustAsk(
         current.current.sessionId === asked.sessionId &&
         current.current.cwd === chatCwd;
       try {
-        await source.set(recorded, level);
+        const reply = await source.set(recorded, level);
         // Fence every effect (cache/refusal mutations, forced composer replay): the same UUID and
         // cwd can belong to another machine or newer connection.
         if (!mounted.current || !sameAuthority()) return;
@@ -634,6 +688,16 @@ export function useFolderTrustAsk(
         }
         // Undo leaves each agent's own level to answer: the next read says which.
         const where = { ...(repo ? { repo } : {}), ...(recorded !== asked.cwd ? { via: recorded } : {}) };
+        if (level === "trusted" && askedThere(reply)) {
+          // Nothing is recorded: the person at the chat's Mac answers there, and the reads show it.
+          lastRead.current = undefined;
+          for (const key of retryKeys(asked.sessionId, visitValue)) waitsThere.current.add(key);
+          if (stillHere()) {
+            setTrusted(false);
+            setAsk({ cwd: asked.cwd, ...(repo ? { repo } : {}), state: "asked" });
+          }
+          return;
+        }
         const answer: FolderTrust | undefined =
           level === "unknown" ? undefined : { cwd: asked.cwd, level, decided: true, ...where };
         if (remembers) {
@@ -755,11 +819,13 @@ export function useFolderTrustAsk(
     ? READING
     : shownAsk?.state === "ask" || shownAsk?.state === "failed"
       ? ANSWER_FIRST
-      : shownAsk?.state === "remote"
-        ? REMOTE
-        : shownAsk?.state === "decided" && shownAsk.level === "untrusted"
-          ? NOT_TRUSTED
-          : undefined;
+      : shownAsk?.state === "asked"
+        ? ASKED
+        : shownAsk?.state === "remote"
+          ? REMOTE
+          : shownAsk?.state === "decided" && shownAsk.level === "untrusted"
+            ? NOT_TRUSTED
+            : undefined;
 
   // The seed a relaunch's first render draws from (no read or refusal yet; the gate's
   // family map starts empty).

@@ -427,7 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 services?.windows.enterRestoredFullScreens()
                 services?.browserStores.pageCapture.appBecameActive() // a page's screen share waiting on the helper's grant reads it again
                 await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
-                await services?.joinConsent.refresh(); services?.featureFlags.refreshIfStale() // consent refusal + live feature flag refresh
+                services?.readGrantAsk.personCameBack(); await services?.joinConsent.refresh(); services?.featureFlags.refreshIfStale() // consent asks and refusal + live feature flag refresh
             }
         }
         services.configActions.start(settings: settings)

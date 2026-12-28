@@ -101,7 +101,7 @@ public final class ReadGrantAskView: CmuxDialogHostView {
             lines: ReadGrantAskStrings.lines(ask),
             buttons: [
                 CmuxDialogButton(id: "deny", title: ReadGrantAskStrings.notNow, role: .cancel),
-                CmuxDialogButton(id: "allow", title: ask.kind == .read ? ReadGrantAskStrings.allow : ReadGrantAskStrings.allowOnce,
+                CmuxDialogButton(id: "allow", title: ask.kind == .owner ? ReadGrantAskStrings.allowOnce : ReadGrantAskStrings.allow,
                                  role: .default, personOnly: true),
             ],
             identifier: "cmux.readGrantAsk.card", error: model.askError)

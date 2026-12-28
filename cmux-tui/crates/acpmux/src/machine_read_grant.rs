@@ -69,6 +69,20 @@ pub struct Store {
     pub asks: Vec<Ask>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approvals: Vec<Approval>,
+    /// The folders another computer wants trusted here ([`AskKind::Trust`]): apart from `asks`,
+    /// so an acpmux from before them still reads this file, and neither fills the other's room.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trust_asks: Vec<Ask>,
+    /// The trust asks the person answered Not Now, for as long as that answer holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trust_declined: Vec<Declined>,
+}
+
+/// A folder the person did not trust when another computer asked, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Declined {
+    pub folder: PathBuf,
+    pub at: u64,
 }
 
 /// The store in `path`: empty when it is missing or unreadable (default deny).
@@ -216,6 +230,9 @@ pub enum AskKind {
     /// A call touched credentials or startup files (the hand's policy asks the owner): the card
     /// offers to allow that one call, once.
     Owner,
+    /// The app on another computer wants a chat's folder here trusted (`read_grant/trust_ask.rs`):
+    /// the card's Allow records that trust. Kept apart, in [`Store::trust_asks`].
+    Trust,
 }
 
 /// One pending ask the app here shows as a card: who asked, for what. Never a grant by itself.
@@ -257,8 +274,24 @@ pub struct Approval {
 
 /// An ask older than this is dropped: the call that made it has long given up.
 pub const ASK_TTL: u64 = 24 * 60 * 60;
+/// How long a Not Now to a trust ask holds: another computer's Trust asks nothing in that time.
+pub const TRUST_QUIET: u64 = 60 * 60;
+/// This many Not Nows in [`TRUST_QUIET`] hold for every folder.
+pub const TRUST_DECLINES: usize = 3;
 /// The most asks kept; a new one drops the oldest.
 pub const MAX_ASKS: usize = 16;
+
+/// What came of a trust ask ([`Store::ask_trust`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub enum TrustAsked {
+    /// The folder's question waits for the person here.
+    Waits,
+    /// Their Not Now holds.
+    Declined,
+    /// [`MAX_ASKS`] questions wait already: this one was not recorded.
+    Full,
+}
 /// How long a one-call approval waits for its call to come again.
 pub const APPROVAL_TTL: u64 = 10 * 60;
 
@@ -296,7 +329,8 @@ impl Store {
     pub fn revoke(&mut self, id: &str) -> bool {
         let asks = self.asks.len();
         self.asks.retain(|a| a.id != id);
-        revoke(&mut self.grants, id) || asks != self.asks.len()
+        let trust = self.take_trust_ask(id).is_some();
+        revoke(&mut self.grants, id) || asks != self.asks.len() || trust
     }
 
     /// The asks still pending at `now`.
@@ -347,7 +381,7 @@ impl Store {
             a.kind == ask.kind
                 && a.machine == ask.machine
                 && match a.kind {
-                    AskKind::Read => a.folder == ask.folder,
+                    AskKind::Read | AskKind::Trust => a.folder == ask.folder,
                     AskKind::Owner => a.call == ask.call,
                 }
         }) {
@@ -397,6 +431,11 @@ impl Store {
                 });
                 Ok(Some(self.add_grant(made, now)))
             }
+            // Never in `asks`: `read_grant/trust_ask.rs` takes its answer.
+            AskKind::Trust => {
+                self.asks.remove(at);
+                Ok(None)
+            }
             AskKind::Owner => {
                 self.asks.remove(at);
                 self.approvals.push(Approval {
@@ -407,6 +446,75 @@ impl Store {
                 Ok(None)
             }
         }
+    }
+
+    /// Every ask the card shows at `now`, the trust asks among them.
+    pub fn shown(&self, now: u64) -> Vec<Ask> {
+        let trust = self.trust_asks.iter().filter(|a| now < a.at.saturating_add(ASK_TTL));
+        self.pending(now).chain(trust).cloned().collect()
+    }
+
+    /// Records that another computer wants `folder` trusted here; one ask per folder.
+    /// None while the person's Not Now holds ([`Self::trust_quiet`]), nor past [`MAX_ASKS`]: a question
+    /// that waits already is never dropped for a new one.
+    pub fn ask_trust(&mut self, folder: &Path, now: u64, id: String) -> TrustAsked {
+        self.trust_asks.retain(|a| now < a.at.saturating_add(ASK_TTL));
+        self.trust_declined.retain(|d| now < d.at.saturating_add(TRUST_QUIET));
+        if self.trust_quiet(folder, now) {
+            return TrustAsked::Declined;
+        }
+        if self.trust_asked(folder, now) {
+            return TrustAsked::Waits;
+        }
+        if self.trust_asks.len() >= MAX_ASKS {
+            return TrustAsked::Full;
+        }
+        self.trust_asks.push(Ask {
+            id,
+            kind: AskKind::Trust,
+            machine: String::new(),
+            name: None,
+            action: "trust".to_owned(),
+            folder: folder.to_owned(),
+            paths: Vec::new(),
+            argv: None,
+            call: String::new(),
+            at: now,
+        });
+        TrustAsked::Waits
+    }
+
+    /// Whether a trust ask for `folder` still waits for its answer.
+    pub fn trust_asked(&self, folder: &Path, now: u64) -> bool {
+        self.trust_asks.iter().any(|a| a.folder == folder && now < a.at.saturating_add(ASK_TTL))
+    }
+
+    /// Whether a Not Now still holds for `folder`: that folder's own, or [`TRUST_DECLINES`] of
+    /// them for every folder.
+    pub fn trust_quiet(&self, folder: &Path, now: u64) -> bool {
+        let live = || {
+            let live = |d: &&Declined| now < d.at.saturating_add(TRUST_QUIET);
+            self.trust_declined.iter().filter(live)
+        };
+        live().any(|d| d.folder == folder) || live().count() >= TRUST_DECLINES
+    }
+
+    /// The person's Not Now to the trust ask with this `id`: the folder is not asked about for
+    /// [`TRUST_QUIET`]. With [`TRUST_DECLINES`] of them, the other trust asks go too.
+    pub fn decline_trust(&mut self, id: &str, now: u64) -> Option<Ask> {
+        let ask = self.take_trust_ask(id)?;
+        self.trust_declined.push(Declined { folder: ask.folder.clone(), at: now });
+        self.trust_asks.retain(|a| a.folder != ask.folder);
+        if self.trust_quiet(Path::new(""), now) {
+            self.trust_asks.clear();
+        }
+        Some(ask)
+    }
+
+    /// Takes the trust ask with this `id`, when there is one.
+    pub fn take_trust_ask(&mut self, id: &str) -> Option<Ask> {
+        let at = self.trust_asks.iter().position(|a| a.id == id)?;
+        Some(self.trust_asks.remove(at))
     }
 
     /// Takes the person's one-call approval of exactly this call, when there is a live one.

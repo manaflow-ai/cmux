@@ -3295,6 +3295,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/trust_ask",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/machine_consent_refused",
       "params": true,
       "result": true

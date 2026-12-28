@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "trust.askedFull" : {
+      "comment" : "Agent pane: Trust for a folder on another Mac was refused because the most folder questions wait there already",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لدى جهاز Mac الآخر أسئلة كثيرة بانتظار الرد. أجب عنها هناك ثم حاول مجددًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Na drugom Macu čeka previše pitanja. Odgovorite na njih tamo, pa ponovo pokušajte."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Den anden Mac har for mange ubesvarede spørgsmål. Besvar dem der, og prøv igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Auf dem anderen Mac warten zu viele Fragen. Beantworte sie dort und versuche es dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The other Mac has too many questions waiting. Answer them there, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "El otro Mac tiene demasiadas preguntas pendientes. Respóndelas allí y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Trop de questions attendent sur l’autre Mac. Répondez-y là-bas, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sull’altro Mac ci sono troppe domande in attesa. Rispondi lì, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "もう一方のMacには未回答の確認が多すぎます。そのMacで回答してから、もう一度お試しください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mac ផ្សេងទៀតមានសំណួររង់ចាំច្រើនពេក។ សូមឆ្លើយនៅទីនោះ រួចព្យាយាមម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "다른 Mac에 답변을 기다리는 질문이 너무 많습니다. 그 Mac에서 답한 후 다시 시도하십시오."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Den andre Macen har for mange ubesvarte spørsmål. Svar på dem der, og prøv igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Na drugim Macu czeka zbyt wiele pytań. Odpowiedz na nie tam, a potem spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O outro Mac tem perguntas demais aguardando. Responda-as lá e tente novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "На другом Mac слишком много вопросов без ответа. Ответьте на них там и попробуйте снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mac อีกเครื่องมีคำถามที่รอคำตอบมากเกินไป ตอบที่เครื่องนั้นก่อนแล้วลองอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diğer Mac’te yanıt bekleyen çok fazla soru var. Onları orada yanıtlayıp yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "На іншому Mac забагато запитань без відповіді. Дайте на них відповідь там і спробуйте знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Máy Mac kia có quá nhiều câu hỏi đang chờ. Hãy trả lời ở đó rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "另一台 Mac 上等待回答的问题过多。请先在那里回答，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "另一部 Mac 上等待回答的問題過多。請先在那裡回答，然後再試一次。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
