@@ -156,7 +156,7 @@ impl Sources {
         {
             return Ok(value.clone());
         }
-        let value = match tokio::time::timeout(READ_WAIT, read_tree(&source.socket)).await {
+        let value = match crate::timeout(READ_WAIT, read_tree(&source.socket)).await {
             Ok(Ok(tree)) => project(&tree, &source),
             Ok(Err(error)) => {
                 tracing::debug!("browser workspaces: the app's daemon did not answer: {error}");

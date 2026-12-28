@@ -106,7 +106,7 @@ pub(crate) fn same_host(local: std::net::SocketAddr, peer: std::net::SocketAddr)
 pub(crate) async fn probe(relay: &str, wait: Duration) -> Option<Duration> {
     let (host, port) = address(relay)?;
     let started = Instant::now();
-    match tokio::time::timeout(wait, tokio::net::TcpStream::connect((host.as_str(), port))).await {
+    match crate::timeout(wait, tokio::net::TcpStream::connect((host.as_str(), port))).await {
         Ok(Ok(stream)) => {
             let rtt = started.elapsed();
             match (stream.local_addr(), stream.peer_addr()) {

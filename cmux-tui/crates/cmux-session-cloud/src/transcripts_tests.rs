@@ -93,6 +93,15 @@ fn session_ids_from_paths() {
     assert!(belongs_to(&codex(SID), SID) && !belongs_to(&codex(OTHER), SID));
     assert!(belongs_to(&sub, CLAUDE_SID) && belongs_to(&claude(CLAUDE_SID), CLAUDE_SID));
     assert!(!belongs_to(&claude(CLAUDE_SID), ""));
+    // Edge cases: minimal rollout prefix, short paths, partial suffix mismatch.
+    assert!(belongs_to(".codex/sessions/rollout-abc.jsonl", "abc"));
+    assert!(!belongs_to(".codex/sessions/rollout-xabc.jsonl", "abc"));
+    assert_eq!(session_of(".codex/sessions/a-b-c-d-e.jsonl"), None);
+    assert_eq!(session_of(".claude/projects/only-three.jsonl"), None);
+    assert_eq!(
+        crate::store::tree_bytes(&["aaa".into(), "bbb".into()]),
+        b"cmux-sync-tree 1\naaa\nbbb\n"
+    );
 }
 
 #[test]

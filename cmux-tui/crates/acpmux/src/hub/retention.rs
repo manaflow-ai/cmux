@@ -239,7 +239,7 @@ impl Hub {
                 if cold_pending {
                     wait = wait.min(cold_next.saturating_duration_since(std::time::Instant::now()));
                 }
-                let _ = tokio::time::timeout(wait, wake.notified()).await;
+                let _ = crate::timeout(wait, wake.notified()).await;
             }
         }
     }

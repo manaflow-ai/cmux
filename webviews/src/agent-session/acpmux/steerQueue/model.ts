@@ -136,5 +136,21 @@ export function nextFocus(count: number, index: number): number {
   return index + 1 < count ? index + 1 : index - 1;
 }
 
+/// Whether a keydown toggles the Steer queue overlay (`⌘⇧J` without extra modifiers, repeats, or IME).
+export function isSteerQueueToggleKey(event: {
+  key: string;
+  repeat?: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+}): boolean {
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return false;
+  return Boolean(event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "j");
+}
+
 const optional = <K extends string, V>(key: K, value: V | undefined) =>
   (value === undefined || value === "" ? {} : { [key]: value }) as Partial<Record<K, V>>;

@@ -169,7 +169,7 @@ impl Holds {
                 return None;
             }
             // Woken by a release; read again at the latest when the holder turns stale.
-            let _ = tokio::time::timeout_at(give_up.min(now + stale_after), released).await;
+            let _ = crate::timeout_at(give_up.min(now + stale_after), released).await;
         }
     }
 }
@@ -304,7 +304,7 @@ impl Gate {
             // again at most every 100 ms.
             // timeout: a poll's pace, not a timeout; `deadline` bounds the wait.
             let poll = tokio::time::Instant::now() + Duration::from_millis(100);
-            if tokio::time::timeout_at(deadline.min(poll), done).await.is_err()
+            if crate::timeout_at(deadline.min(poll), done).await.is_err()
                 && tokio::time::Instant::now() >= deadline
             {
                 return Err(held_error(name));

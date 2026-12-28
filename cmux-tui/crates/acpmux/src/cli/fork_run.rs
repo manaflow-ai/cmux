@@ -162,7 +162,7 @@ pub(crate) async fn execute(cmd: ForkRunCmd, env: &Env) -> Result<Value> {
                 tokio::time::sleep(POLL.min(left)).await;
                 let left = deadline.saturating_duration_since(tokio::time::Instant::now());
                 let budget = left.max(READ_FLOOR);
-                match tokio::time::timeout(budget, call(&a.cloud, args.clone(), env)).await {
+                match crate::timeout(budget, call(&a.cloud, args.clone(), env)).await {
                     Ok(read) => answer = read?,
                     Err(_) => continue,
                 }

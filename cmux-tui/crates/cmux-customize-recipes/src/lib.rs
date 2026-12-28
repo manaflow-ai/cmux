@@ -61,10 +61,10 @@ pub struct Recipe {
     /// person wants an agent to tailor it.
     pub ask: &'static str,
     /// The profile file (`recipes/NAME.json`).
-    pub(crate) profile: &'static cmux_embed::PackedStr,
+    pub(crate) profile: &'static str,
     /// Files the profile takes from elsewhere in the repository, by logical
     /// path: a views app's manifest and script from a tested template.
-    pub(crate) includes: &'static [(&'static str, &'static cmux_embed::PackedStr)],
+    pub(crate) includes: &'static [(&'static str, &'static str)],
 }
 
 impl std::fmt::Debug for Recipe {
@@ -89,17 +89,19 @@ pub fn find(name: &str) -> Option<&'static Recipe> {
 impl Recipe {
     /// The whole profile, the files it takes from templates included.
     pub fn profile(&self) -> Result<Profile, String> {
-        let mut profile: Profile =
-            serde_json::from_str(&self.profile.inflate()).map_err(|error| {
-                format!(
-                    "recipes/{}.json is not a cmux profile (line {}, column {}): {error}",
-                    self.name,
-                    error.line(),
-                    error.column()
-                )
-            })?;
-        for (path, text) in self.includes {
-            profile.files.insert((*path).to_owned(), text.inflate());
+        let blob = catalog::ASSETS.inflate_blob();
+        let raw = catalog::ASSETS.slice(&blob, self.profile).unwrap_or_default();
+        let mut profile: Profile = serde_json::from_str(raw).map_err(|error| {
+            format!(
+                "recipes/{}.json is not a cmux profile (line {}, column {}): {error}",
+                self.name,
+                error.line(),
+                error.column()
+            )
+        })?;
+        for (path, key) in self.includes {
+            let text = catalog::ASSETS.slice(&blob, key).unwrap_or_default().to_owned();
+            profile.files.insert((*path).to_owned(), text);
         }
         Ok(profile)
     }

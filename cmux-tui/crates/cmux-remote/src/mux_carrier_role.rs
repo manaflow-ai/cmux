@@ -53,9 +53,8 @@ where
         }
         Ok(reply)
     };
-    let reply = tokio::time::timeout(STAMP_TIMEOUT, exchange)
-        .await
-        .map_err(|_| StampRefused::Unavailable)??;
+    let reply =
+        crate::timeout(STAMP_TIMEOUT, exchange).await.map_err(|_| StampRefused::Unavailable)??;
     let reply: serde_json::Value =
         serde_json::from_slice(&reply).map_err(|_| StampRefused::Unavailable)?;
     let taken = reply.get("id").and_then(serde_json::Value::as_str)
