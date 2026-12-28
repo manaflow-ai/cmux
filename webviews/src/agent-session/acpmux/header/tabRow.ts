@@ -189,9 +189,11 @@ export function useTabRowTools(
       return;
     }
     const rowElement = element.parentElement;
+    let lastRoom: string | undefined;
+    let lastHidden: boolean | undefined;
     // Each offered row is a new one: its first measure reports even an unchanged width (the App may have forgotten it),
     // once per row however often the element is followed.
-    const measure = () => {
+    const prepareMeasure = (fromObserver: boolean): (() => void) | undefined => {
       const box = Math.round(element.getBoundingClientRect().width);
       const styleOf = (node: Element) => node.ownerDocument.defaultView?.getComputedStyle(node);
       let accessories = 0;
@@ -208,35 +210,51 @@ export function useTabRowTools(
           (parseFloat(style?.paddingLeft ?? "") || 0) -
           (parseFloat(style?.paddingRight ?? "") || 0);
       }
+      // Ignore 0-width hidden-tab resize deliveries so hiding a tab neither emits a spurious 0 report
+      // nor clobbers --acpmux-tab-row-accessory-room.
+      if (fromObserver && box <= 0 && (!rowElement || rowWidth <= 0)) return;
       // The App's room is for an accessory and its gap, as they count in the width.
       const limit = row.accessoryRoom === undefined ? Number.POSITIVE_INFINITY : row.accessoryRoom - gap;
       const fit = tabRowToolsFit(box, Math.round(accessories), rowWidth, limit);
-      element.style.setProperty("--acpmux-tab-row-accessory-room", `${fit.room}px`);
-      if (fit.room > 0) element.removeAttribute("data-tab-row-accessories");
-      else element.setAttribute("data-tab-row-accessories", "hidden");
-      if (fit.width === reported.current && fit.need === reportedNeed.current && reportedRow.current === row) return;
-      reportedRow.current = row;
-      reported.current = fit.width;
-      reportedNeed.current = fit.need;
-      report(fit.width, fit.need);
+      const nextRoom = `${fit.room}px`;
+      const nextHidden = fit.room <= 0;
+      const needsReport =
+        fit.width !== reported.current || fit.need !== reportedNeed.current || reportedRow.current !== row;
+      if (nextRoom === lastRoom && nextHidden === lastHidden && !needsReport) return;
+      return () => {
+        if (nextRoom !== lastRoom) {
+          lastRoom = nextRoom;
+          element.style.setProperty("--acpmux-tab-row-accessory-room", nextRoom);
+        }
+        if (nextHidden !== lastHidden) {
+          lastHidden = nextHidden;
+          if (!nextHidden) element.removeAttribute("data-tab-row-accessories");
+          else element.setAttribute("data-tab-row-accessories", "hidden");
+        }
+        if (fit.width === reported.current && fit.need === reportedNeed.current && reportedRow.current === row) return;
+        reportedRow.current = row;
+        reported.current = fit.width;
+        reportedNeed.current = fit.need;
+        report(fit.width, fit.need);
+      };
     };
     const doc = element.ownerDocument;
     let pending = false;
-    const onResize = () => {
+    const onResize = (): (() => void) | undefined => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
-      measure();
+      return prepareMeasure(true);
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        measure();
+        prepareMeasure(true)?.();
       }
     }, doc);
     const stopResize = observeElementsResize([element, rowElement], onResize);
-    measure();
+    prepareMeasure(false)?.();
     stop.current = () => {
       stopVisibility();
       stopResize();

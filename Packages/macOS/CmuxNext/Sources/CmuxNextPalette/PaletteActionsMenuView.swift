@@ -27,6 +27,10 @@ final class PaletteActionsMenuView: NSView {
     /// keys (`PaletteKeyMap`), so the panel draws the caret the search field would.
     private let caret = NSTextInsertionIndicator()
     private var filterText = ""
+    private var cachedFilterWidth: (text: String, font: NSFont, width: CGFloat)?
+    var measureFilterWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
     private var rowViews: [PaletteMenuRow] = []
     /// The lines between a destructive run and the rows around it, each under the row index it follows.
     private var groupLines: [(after: Int, view: NSView)] = []
@@ -148,7 +152,16 @@ final class PaletteActionsMenuView: NSView {
         filter.frame = content.pixelAligned(NSRect(x: padding - filterInset, y: y + (PaletteLayout.actionsMenuSearchHeight - filterHeight) / 2,
                                                    width: bounds.width - 2 * padding + filterInset * 2, height: filterHeight))
         let font = filter.font ?? PaletteLayout.rowFont
-        let typed = filterText.isEmpty ? 0 : ceil((filterText as NSString).size(withAttributes: [.font: font]).width)
+        let typed: CGFloat
+        if filterText.isEmpty {
+            typed = 0
+        } else if let cached = cachedFilterWidth, cached.text == filterText, cached.font == font {
+            typed = cached.width
+        } else {
+            let measured = measureFilterWidth(filterText, font)
+            cachedFilterWidth = (filterText, font, measured)
+            typed = measured
+        }
         let caretHeight = ceil(font.ascender - font.descender)
         caret.frame = content.pixelAligned(NSRect(x: padding + typed - 1, y: filter.frame.midY - caretHeight / 2,
                                                   width: 2, height: caretHeight))

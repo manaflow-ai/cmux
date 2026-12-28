@@ -108,3 +108,86 @@ pub fn wake_allowed(space: &Space, agent: &Principal) -> bool {
     let Some(owner) = agent.owner_person_id.as_deref() else { return false };
     space.agent_policy.get(&agent.id).is_some_and(|g| g.wake && g.granted_by == owner)
 }
+
+/// Pre-validated viewer context for batch permission checks across many spaces in one team,
+/// avoiding repeated `identity::validate`, `identity::require_rights`, and `BTreeSet` intersections.
+pub(crate) struct TeamViewer<'a> {
+    viewer_id: &'a str,
+    owner_id: Option<&'a str>,
+    grants: Grants,
+    can_read: bool,
+}
+
+impl<'a> TeamViewer<'a> {
+    pub(crate) fn new(viewer: &'a Principal, owner: Option<&'a Principal>, team: &Team) -> Self {
+        if identity::require_rights(viewer).is_err() || identity::validate(viewer).is_err() {
+            return Self {
+                viewer_id: &viewer.id,
+                owner_id: None,
+                grants: Grants::none(),
+                can_read: false,
+            };
+        }
+        let own = team.policy.intersect(&viewer.capabilities);
+        match viewer.kind {
+            PrincipalKind::Person => {
+                let can_read = own.has(Capability::Read);
+                Self { viewer_id: &viewer.id, owner_id: None, grants: own, can_read }
+            }
+            PrincipalKind::Agent => {
+                let Some(owner) = owner else {
+                    return Self {
+                        viewer_id: &viewer.id,
+                        owner_id: None,
+                        grants: Grants::none(),
+                        can_read: false,
+                    };
+                };
+                if owner.kind != PrincipalKind::Person
+                    || viewer.owner_person_id.as_deref() != Some(owner.id.as_str())
+                    || identity::require_rights(owner).is_err()
+                    || identity::validate(owner).is_err()
+                {
+                    return Self {
+                        viewer_id: &viewer.id,
+                        owner_id: None,
+                        grants: Grants::none(),
+                        can_read: false,
+                    };
+                }
+                let owner_own = team.policy.intersect(&owner.capabilities);
+                let combined = own.intersect(&owner_own);
+                let can_read = combined.has(Capability::Read);
+                Self {
+                    viewer_id: &viewer.id,
+                    owner_id: Some(&owner.id),
+                    grants: combined,
+                    can_read,
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn can_read_in(&self, team_id: &str, space: &Space) -> bool {
+        if !self.can_read || space.team_id != team_id || !space.is_member(self.viewer_id) {
+            return false;
+        }
+        self.owner_id.is_none_or(|o| space.is_member(o))
+    }
+
+    #[inline]
+    pub(crate) fn grants_if_readable(&self, team_id: &str, space: &Space) -> Option<Grants> {
+        self.can_read_in(team_id, space).then(|| self.grants.clone())
+    }
+}
+
+/// Fast path for [`wake_allowed`] when `agent` is already known to be a member of `space`.
+#[inline]
+pub(crate) fn wake_allowed_member(space: &Space, agent: &Principal) -> bool {
+    if agent.kind != PrincipalKind::Agent {
+        return false;
+    }
+    let Some(owner) = agent.owner_person_id.as_deref() else { return false };
+    space.agent_policy.get(&agent.id).is_some_and(|g| g.wake && g.granted_by == owner)
+}

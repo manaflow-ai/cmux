@@ -63,11 +63,15 @@ const YES_NO =
 const MAX_LABEL = 80;
 const MAX_OPTIONS = 4;
 
-const plainLabel = (text: string) =>
-  text
-    .replace(/^(?:\*\*|__)(.+)(?:\*\*|__)$/, "$1")
-    .replace(/^`(.+)`$/, "$1")
-    .trim();
+const BOLD_WRAP_RE = /^(?:\*\*|__)(.+)(?:\*\*|__)$/;
+const CODE_WRAP_RE = /^`(.+)`$/;
+const QUOTE_START_RE = /^\s{0,3}>/;
+const INLINE_CODE_RE = /`[^`]*`/g;
+const QUESTION_MARK_RE = /\?/g;
+const TRAILING_WS_RE = /\s+$/;
+const QUOTE_STRIP_RE = /^\s{0,3}> ?/;
+
+const plainLabel = (text: string) => text.replace(BOLD_WRAP_RE, "$1").replace(CODE_WRAP_RE, "$1").trim();
 
 /// The tagged ask at the end of `text`, or undefined when there is none or it is not clear enough
 /// to draw: exactly one tagged line that asks a question (a question mark outside code), not in a
@@ -86,11 +90,13 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
       fenced = !fenced;
       continue;
     }
-    if (fenced || !line.includes("?") || !line.includes("[") || /^\s{0,3}>/.test(line)) continue;
+    if (fenced || !line.includes("?") || !line.includes("[") || QUOTE_START_RE.test(line)) continue;
     const match = TAGGED.exec(line);
     if (!match) continue;
     const rawBody = match[2]!;
-    const body = rawBody.includes("`") ? rawBody.replace(/`[^`]*`/g, (code) => code.replace(/\?/g, "\u0000")) : rawBody;
+    const body = rawBody.includes("`")
+      ? rawBody.replace(INLINE_CODE_RE, (code) => code.replace(QUESTION_MARK_RE, "\u0000"))
+      : rawBody;
     if (!body.includes("?")) continue;
     found.push({ at, tag: match[1]!.toLowerCase(), body: rawBody });
   }
@@ -138,7 +144,7 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
   // One blank line stays where the ask's lines were between two paragraphs.
   const after = lines.slice(last + 1);
   if (at > 0 && lines[at - 1]!.trim() === "" && after[0]?.trim() === "") after.shift();
-  const rest = [...lines.slice(0, at), ...after].join("\n").replace(/\s+$/, "");
+  const rest = [...lines.slice(0, at), ...after].join("\n").replace(TRAILING_WS_RE, "");
   return { tag, question, ...(detail && { detail }), options, rest };
 }
 
@@ -235,7 +241,7 @@ export function answerOf(question: string, reply: string): string {
   let end = 0;
   let quoted = "";
   while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) {
-    const stripped = lines[end]!.replace(/^\s{0,3}> ?/, "");
+    const stripped = lines[end]!.replace(QUOTE_STRIP_RE, "");
     quoted = end === 0 ? stripped : `${quoted}\n${stripped}`;
     end += 1;
   }
@@ -262,7 +268,7 @@ export function answerPreview(text: string): { answer: string; question: string 
   let end = 0;
   let question = "";
   while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) {
-    const part = lines[end]!.replace(/^\s{0,3}> ?/, "").trim();
+    const part = lines[end]!.replace(QUOTE_STRIP_RE, "").trim();
     if (part) question = question ? `${question} ${part}` : part;
     end += 1;
   }

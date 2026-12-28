@@ -21,6 +21,7 @@ import { hostTerminalTheme, type DiffViewerAppearance } from "../../appearance";
 import { PLAIN_TEXT_LANGUAGE } from "../../diff-languages/detect";
 import { editorAction, isEditorAction, MONACO_QUICK_COMMAND, type EditorCommand, type RevealPosition } from "./keys";
 import { keybindingRules } from "./vscodeKeys";
+import { watchEditorKeySequences } from "./keySequences";
 import { installNativeEditorMenu } from "./nativeEditorMenu";
 import type { CodeView, EditorDocument } from "./store";
 import { MATCH_LIMIT, type FindRange, type FindTarget } from "./editorFind";
@@ -472,27 +473,17 @@ export class MonacoView implements CodeView {
    * reset the zoom, Cmd-J opened the app's leader) and the sequence never finished.
    */
   private watchKeySequences(container: HTMLElement): void {
-    let pending = false;
-    const check = () => {
-      const service = (this.editor as unknown as { _standaloneKeybindingService?: { inChordMode?: boolean } })
-        ._standaloneKeybindingService;
-      const now = service?.inChordMode === true;
-      if (now === pending) return;
-      pending = now;
-      this.callbacks.onKeySequence?.(now);
-    };
-    // After Monaco's own keydown handler (on the editor's node) has run.
-    const onKeyDown = () => setTimeout(check, 0);
-    // ui-allow: reads Monaco's chord state after its keydown; Monaco owns the keys.
-    container.addEventListener("keydown", onKeyDown);
-    const onBlur = () => setTimeout(check, 0);
-    container.addEventListener("focusout", onBlur);
-    this.disposables.push({
-      dispose: () => {
-        container.removeEventListener("keydown", onKeyDown);
-        container.removeEventListener("focusout", onBlur);
-      },
-    });
+    this.disposables.push(
+      watchEditorKeySequences(
+        container,
+        () => {
+          const service = (this.editor as unknown as { _standaloneKeybindingService?: { inChordMode?: boolean } })
+            ._standaloneKeybindingService;
+          return service?.inChordMode === true;
+        },
+        this.callbacks.onKeySequence,
+      ),
+    );
   }
 
   private onSchemeChange = () => this.applyTheme();

@@ -20,8 +20,3 @@ workspace = true
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-
-[[test]]
-name = "input_router"
-path = "tests/input_router/main.rs"

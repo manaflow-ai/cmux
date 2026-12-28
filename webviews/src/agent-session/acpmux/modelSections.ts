@@ -13,9 +13,20 @@ export type CuratedModel = { id: string; name: string; release?: string; family?
 
 /** The version a model's name states before any " · " detail ("Opus 5.5 · 1M context" is [5, 5]);
  *  none for "Opus", "Opus · 1M context" or "Opus plan". */
+const VERSION_RE = /\d+(?:\.\d+)*/;
+const EMPTY_VERSION: number[] = [];
+
 function versionOf(model: SectionModel): number[] {
-  const match = /\d+(?:\.\d+)*/.exec(model.name.split(" · ")[0] ?? "");
-  return match ? match[0].split(".").map(Number) : [];
+  const sep = model.name.indexOf(" · ");
+  const head = sep >= 0 ? model.name.slice(0, sep) : model.name;
+  const match = VERSION_RE.exec(head);
+  if (!match) return EMPTY_VERSION;
+  const raw = match[0];
+  if (!raw.includes(".")) return [Number(raw)];
+  const parts = raw.split(".");
+  const nums: number[] = [];
+  for (let i = 0; i < parts.length; i += 1) nums.push(Number(parts[i]));
+  return nums;
 }
 
 function compare(a: number[], b: number[]): number {
@@ -35,28 +46,39 @@ export function modelSections<T extends SectionModel>(
   harnessName: string,
 ): { latest: T[]; older: T[] } {
   const seen = new Set<string>();
-  const unique = models.filter((model) => !seen.has(model.id) && seen.add(model.id));
-  const entries = unique.map((model, order) => {
-    const family = (model.family ?? classify(model, harnessName).family).toLowerCase();
-    return { model, order, family, version: versionOf(model) };
-  });
+  const entries: { model: T; order: number; family: string; version: number[]; isDefault: boolean }[] = [];
   const newest = new Map<string, number[]>();
-  for (const entry of entries) {
-    if (isDefaultChoice(entry.model) || entry.version.length === 0) continue;
-    const best = newest.get(entry.family);
-    if (!best || compare(entry.version, best) > 0) newest.set(entry.family, entry.version);
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i]!;
+    if (seen.has(model.id)) continue;
+    seen.add(model.id);
+    const family = (model.family ?? classify(model, harnessName).family).toLowerCase();
+    const version = versionOf(model);
+    const isDefault = isDefaultChoice(model);
+    entries.push({ model, order: entries.length, family, version, isDefault });
+    if (!isDefault && version.length > 0) {
+      const best = newest.get(family);
+      if (!best || compare(version, best) > 0) newest.set(family, version);
+    }
   }
-  const isLatest = (entry: (typeof entries)[number]) =>
-    entry.version.length === 0 || compare(entry.version, newest.get(entry.family) ?? []) === 0;
-  const defaults = entries.filter((entry) => isDefaultChoice(entry.model));
-  const rest = entries.filter((entry) => !isDefaultChoice(entry.model));
-  return {
-    latest: [...defaults, ...rest.filter(isLatest)].map((entry) => entry.model),
-    older: rest
-      .filter((entry) => !isLatest(entry))
-      .sort((a, b) => compare(b.version, a.version) || a.order - b.order)
-      .map((entry) => entry.model),
-  };
+  const latest: T[] = [];
+  const latestRest: T[] = [];
+  const olderEntries: (typeof entries)[number][] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.isDefault) {
+      latest.push(entry.model);
+    } else if (entry.version.length === 0 || compare(entry.version, newest.get(entry.family) ?? EMPTY_VERSION) === 0) {
+      latestRest.push(entry.model);
+    } else {
+      olderEntries.push(entry);
+    }
+  }
+  for (let i = 0; i < latestRest.length; i += 1) latest.push(latestRest[i]!);
+  olderEntries.sort((a, b) => compare(b.version, a.version) || a.order - b.order);
+  const older: T[] = [];
+  for (let i = 0; i < olderEntries.length; i += 1) older.push(olderEntries[i]!.model);
+  return { latest, older };
 }
 
 /// With a curated list (topModels/): its models first, in its order, each followed by its variants
@@ -135,7 +157,26 @@ export function curatedSections<T extends CuratedModel>(
   // A live menu that names older versions too (Claude Code through a gateway lists Opus 4.8 beside
   // Opus 5.5) keeps each line's newest on top; the rest fold under More models.
   const folded = olderInMenu(latest);
-  const shown = latest.filter((choice) => !folded.has(choice));
-  const shownSet = new Set<T>(shown);
-  return { latest: shown, older: all.filter((choice) => !shownSet.has(choice)) };
+  let shown: T[];
+  let shownSet: Set<T>;
+  if (folded.size === 0) {
+    shown = latest;
+    shownSet = latestSet;
+  } else {
+    shown = [];
+    shownSet = new Set<T>();
+    for (let i = 0; i < latest.length; i += 1) {
+      const choice = latest[i]!;
+      if (!folded.has(choice)) {
+        shown.push(choice);
+        shownSet.add(choice);
+      }
+    }
+  }
+  const older: T[] = [];
+  for (let i = 0; i < all.length; i += 1) {
+    const choice = all[i]!;
+    if (!shownSet.has(choice)) older.push(choice);
+  }
+  return { latest: shown, older };
 }
