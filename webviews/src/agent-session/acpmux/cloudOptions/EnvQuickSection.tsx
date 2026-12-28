@@ -460,8 +460,18 @@ export function EnvQuickSection({
     return true;
   };
 
+  const isComposingKey = (event: React.KeyboardEvent<HTMLInputElement>) =>
+    event.nativeEvent.isComposing || event.keyCode === 229;
+  const hasModifierKey = (event: React.KeyboardEvent<HTMLInputElement>) =>
+    event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isComposingKey(event)) {
+      event.stopPropagation();
+      return;
+    }
     if (!PASSES.has(event.key)) event.stopPropagation();
+    if (event.defaultPrevented || hasModifierKey(event)) return;
     if (event.key === "Enter") {
       event.preventDefault();
       void commitRows(latestRowsRef.current, { targetDir: directory, reportInvalid: true });
@@ -581,18 +591,24 @@ export function EnvQuickSection({
                           data-envq-dir-rename={dir}
                           value={renameInput}
                           onKeyDown={(event) => {
-                            if (event.key === "Escape") {
-                              event.preventDefault();
+                            if (isComposingKey(event)) {
                               event.stopPropagation();
-                              setRenamingDir(null);
-                              setRenameInput("");
                               return;
                             }
-                            if (event.key === "Enter") {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              confirmRenameDirectory();
-                              return;
+                            if (!event.defaultPrevented && !hasModifierKey(event)) {
+                              if (event.key === "Escape") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setRenamingDir(null);
+                                setRenameInput("");
+                                return;
+                              }
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                confirmRenameDirectory();
+                                return;
+                              }
                             }
                             if (!PASSES.has(event.key)) event.stopPropagation();
                           }}
@@ -650,18 +666,24 @@ export function EnvQuickSection({
                     data-envq-dir-input=""
                     value={dirInput}
                     onKeyDown={(event) => {
-                      if (event.key === "Escape") {
-                        event.preventDefault();
+                      if (isComposingKey(event)) {
                         event.stopPropagation();
-                        setAddingDir(false);
-                        setDirInput("");
                         return;
                       }
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        confirmAddDirectory();
-                        return;
+                      if (!event.defaultPrevented && !hasModifierKey(event)) {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setAddingDir(false);
+                          setDirInput("");
+                          return;
+                        }
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          confirmAddDirectory();
+                          return;
+                        }
                       }
                       if (!PASSES.has(event.key)) event.stopPropagation();
                     }}
