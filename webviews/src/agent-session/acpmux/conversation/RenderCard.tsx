@@ -6,7 +6,8 @@
 // Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
 // loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef } from "react";
+import { useSessionScopedState } from "../useSessionScopedState";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
 import { artifactGallery } from "./artifactSandbox";
@@ -30,12 +31,14 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const { sessionId, onAction } = useContext(RenderActionContext);
   const contentKey = call.path ? `path:${call.path}` : call.html;
   const runKey = renderRunKey(sessionId, contentKey);
-  const [loadedHtml, setLoadedHtml] = useState<string | undefined>(() => (call.html ? call.html : undefined));
+  const renderScopeKey = `${runKey}\0${call.html ?? ""}`;
+  const [loadedHtml, setLoadedHtml] = useSessionScopedState<string | undefined>(renderScopeKey, undefined);
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
-  const [expanded, setExpanded] = useState(false);
-  const [running, setRunning] = useState(() => ranRenders.has(runKey));
-  const [left, setLeft] = useState(false);
+  const [expanded, setExpanded] = useSessionScopedState(renderScopeKey, false);
+  const [runningOverride, setRunningOverride] = useSessionScopedState<boolean | undefined>(renderScopeKey, undefined);
+  const running = runningOverride ?? ranRenders.has(runKey);
+  const [left, setLeft] = useSessionScopedState(renderScopeKey, false);
   const loads = useRef(0);
   const mountedRef = useRef(true);
   const openingRef = useRef(false);
@@ -51,9 +54,6 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   useEffect(() => {
     openSeqRef.current += 1;
     openingRef.current = false;
-    setRunning(ranRenders.has(runKey));
-    setLoadedHtml(call.html ? call.html : undefined);
-    setLeft(false);
     loads.current = 0;
   }, [runKey, call.html]);
   useEffect(() => {
@@ -68,7 +68,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     return () => {
       cancelled = true;
     };
-  }, [endpoint, running, effectiveHtml, call.path]);
+  }, [endpoint, running, effectiveHtml, call.path, setLoadedHtml]);
   const openArtifact = () => {
     if (!open) return;
     if (effectiveHtml) {
@@ -96,7 +96,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
-    setRunning(true);
+    setRunningOverride(true);
   };
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;
