@@ -207,7 +207,7 @@ final class ChromiumQuestionKeyChannel {
 
     /// The transport checks the envelope only. Harness-specific answers and annotations remain
     /// the native question owner's policy, and the original string preserves absent vs `{}`.
-    private static func parseReply(_ json: String) -> PageQuestionKeySnapshot.ParsedReply? {
+    static func parseReply(_ json: String) -> PageQuestionKeySnapshot.ParsedReply? {
         guard json.utf8.count <= PageQuestionKeyScript.maximumReplyBytes, let reply = ChromiumPageHostWire.object(json),
               Set(reply.keys).isSubset(of: ["optionId", "answers", "annotations"]),
               let option = reply["optionId"] as? String, !option.isEmpty,
