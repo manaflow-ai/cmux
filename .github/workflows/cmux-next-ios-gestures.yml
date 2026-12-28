@@ -33,8 +33,19 @@ on:
       - "cmux-next-ios/project.yml"
       - "scripts/ci/cmux-next-ios-sim.sh"
       - ".github/workflows/cmux-next-ios-gestures.yml"
+      # Scripts its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/ios_sim_run.py"
   push:
     branches: [nightly-next]
+    # Non-iOS nightly-next promotions (cmux-vm image rolls, Rust/webviews) do not change the iPhone app:
+    # without paths, every 10-min nightly-next push spawned a ~22 min GestureConflictUITests simulator step
+    # (18 runs / 10.9 Mac compute-hours/day on 2026-12-28, 12/18 cancelled mid-run).
+    paths:
+      - "cmux-next-ios/**/*.swift"
+      - "cmux-next-ios/project.yml"
+      - "scripts/ci/cmux-next-ios-sim.sh"
+      - ".github/workflows/cmux-next-ios-gestures.yml"
+      - "scripts/ci/ios_sim_run.py"
   # The feat-cmux-next tip, once per 30-minute window (cmux-next-ios-gestures-tip.yml, base-coalesce.yml), like the
   # screenshot loop (#65721): the tip's run checks every merge in its window at once, in place of one run per land.
   workflow_call:
