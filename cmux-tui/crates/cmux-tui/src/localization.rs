@@ -306,11 +306,7 @@ pub(crate) fn catalog_for_settings(
 }
 
 pub(crate) fn catalog_for_locale(locale: &str) -> &'static Catalog {
-    if locale.to_ascii_lowercase().starts_with("ja") {
-        japanese_catalog()
-    } else {
-        english_catalog()
-    }
+    if locale.to_ascii_lowercase().starts_with("ja") { &JAPANESE } else { &ENGLISH }
 }
 
 fn system_locale() -> String {

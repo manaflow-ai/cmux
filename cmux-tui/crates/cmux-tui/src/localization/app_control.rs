@@ -577,8 +577,8 @@ pub(crate) struct VersionLabels {
     pub last_check: &'static str,
 }
 
-pub(super) fn english() -> AppControlMessages {
-    cmux_embed::packed_struct!(AppControlMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> AppControlMessages { cmux_embed::packed_struct!(AppControlMessages {
     helper_doctor_help: "doctor checks the signature, access request, drawing, responsiveness and idle resource use. It runs only added or bundled helpers, with no access to cmux. Use --json for a full report even on failure.",
     helper_doctor_passed: "Helper doctor passed.",
     helper_doctor_failed: "Helper doctor failed.",
@@ -986,5 +986,4 @@ pub(super) fn english() -> AppControlMessages {
     history_text_bytes: "{what} must contain 1 to 1024 UTF-8 bytes",
     keybinding_usage: "usage: cmux keybinding list [--query TEXT] [--command ID] [--source default|app|user] | resolve KEYS [--window ID] | context [--window ID]",
     root_scopes: "APP SCOPES (the cmux app)\n  app           ping, identify, capabilities, call (debug builds), and app actions (`cmux app new-window`)\n  window        List the app's windows\n  action        List, describe, and run registered actions\n  settings      Read, change, list and validate cmux-next.json settings (also `cmux config`)\n  events        Stream app events as JSON lines\n  history       List, search and edit history, also with the app closed (list, search <text>, remove, restore)\n  bookmark      List and search browser bookmarks (list, search <text>)\n  keybinding    Read key bindings (list, resolve <keys>, context)\n  nightly       Go back to an earlier nightly build (list, install previous|<build>)\n  live          Edit cmux's web UI while it runs, from a checkout (start, stop, status)\n  <noun> <verb> Any action by its CLI name (`cmux action list`)\n  --app-socket <path>  Connect to an exact app control socket\n",
-})
-}
+}) }
