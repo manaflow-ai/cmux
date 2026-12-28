@@ -53,7 +53,29 @@ struct TabHoverCardLines: Equatable {
     }
 
     /// An `about:` address (`about:blank`), which names no page.
-    static func isBlank(_ address: String) -> Bool { address.lowercased().hasPrefix("about:") }
+    static func isBlank(_ address: String) -> Bool {
+        let utf8 = address.utf8
+        guard utf8.count >= 6 else { return false }
+        var i = utf8.startIndex
+        let expected: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (0x61, 0x62, 0x6F, 0x75, 0x74, 0x3A) // "about:"
+        let b0 = utf8[i]; if b0 >= 0x80 { return address.lowercased().hasPrefix("about:") }
+        let l0 = (b0 >= 0x41 && b0 <= 0x5A) ? (b0 | 0x20) : b0; guard l0 == expected.0 else { return false }
+        utf8.formIndex(after: &i)
+        let b1 = utf8[i]; if b1 >= 0x80 { return address.lowercased().hasPrefix("about:") }
+        let l1 = (b1 >= 0x41 && b1 <= 0x5A) ? (b1 | 0x20) : b1; guard l1 == expected.1 else { return false }
+        utf8.formIndex(after: &i)
+        let b2 = utf8[i]; if b2 >= 0x80 { return address.lowercased().hasPrefix("about:") }
+        let l2 = (b2 >= 0x41 && b2 <= 0x5A) ? (b2 | 0x20) : b2; guard l2 == expected.2 else { return false }
+        utf8.formIndex(after: &i)
+        let b3 = utf8[i]; if b3 >= 0x80 { return address.lowercased().hasPrefix("about:") }
+        let l3 = (b3 >= 0x41 && b3 <= 0x5A) ? (b3 | 0x20) : b3; guard l3 == expected.3 else { return false }
+        utf8.formIndex(after: &i)
+        let b4 = utf8[i]; if b4 >= 0x80 { return address.lowercased().hasPrefix("about:") }
+        let l4 = (b4 >= 0x41 && b4 <= 0x5A) ? (b4 | 0x20) : b4; guard l4 == expected.4 else { return false }
+        utf8.formIndex(after: &i)
+        let b5 = utf8[i]; if b5 >= 0x80 { return address.lowercased().hasPrefix("about:") }
+        return b5 == expected.5
+    }
 
     /// The color of what the tab is doing (its status row's dot), nil when it reports nothing.
     static func tone(_ item: TabItem) -> HoverCardTone? {
@@ -82,10 +104,32 @@ struct TabHoverCardLines: Equatable {
     /// `text` on one line (its runs of whitespace and line breaks as single spaces) and cut to `maxLatest`
     /// characters, nil when nothing is left. A long prompt is a few lines on the card, never a page of text.
     static func oneLine(_ text: String) -> String? {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return nil }
-        let line = words.joined(separator: " ")
-        return line.count <= maxLatest ? line : String(line.prefix(maxLatest - 1)) + "…"
+        var out = ""
+        out.reserveCapacity(min(text.utf8.count, maxLatest + 8))
+        var count = 0
+        var hasWords = false
+        var pendingSpace = false
+        for ch in text {
+            if ch.isWhitespace {
+                if hasWords { pendingSpace = true }
+                continue
+            }
+            if pendingSpace {
+                if count == maxLatest {
+                    return String(out.prefix(maxLatest - 1)) + "…"
+                }
+                out.append(" ")
+                count += 1
+                pendingSpace = false
+            }
+            if count == maxLatest {
+                return String(out.prefix(maxLatest - 1)) + "…"
+            }
+            out.append(ch)
+            count += 1
+            hasWords = true
+        }
+        return hasWords ? out : nil
     }
 
     /// The most of a chat's latest words the card keeps (two lines at the card's widest hold far fewer).
@@ -159,10 +203,11 @@ struct TabHoverCardLines: Equatable {
     /// the text itself otherwise.
     static func host(_ address: String) -> String? {
         if isBlank(address) { return nil }
-        if let url = URL(string: address), url.isFileURL {
+        guard let url = URL(string: address) else { return address }
+        if url.isFileURL {
             return (url.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
         }
-        guard let host = URL(string: address)?.host(), !host.isEmpty else { return address }
+        guard let host = url.host(), !host.isEmpty else { return address }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 

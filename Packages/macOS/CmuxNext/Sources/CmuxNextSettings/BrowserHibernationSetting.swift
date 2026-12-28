@@ -117,12 +117,92 @@ public nonisolated struct BrowserHibernationSetting: Sendable, Hashable {
 
     /// True when `host` matches an exclusion.
     public func excludes(host: String?) -> Bool {
-        guard let host = host?.lowercased(), !host.isEmpty else { return false }
-        return exclusions.contains { pattern in
-            let pattern = pattern.lowercased()
-            if pattern.hasPrefix("*.") { return host.hasSuffix(String(pattern.dropFirst(1))) }
-            return host == pattern || host.hasSuffix("." + pattern)
+        guard let host, !host.isEmpty, !exclusions.isEmpty else { return false }
+        let hostUTF8 = host.utf8
+        var hostIsASCII = true
+        for byte in hostUTF8 where byte >= 0x80 {
+            hostIsASCII = false
+            break
         }
+        var loweredHost: String?
+        for pattern in exclusions {
+            let pUTF8 = pattern.utf8
+            var patternIsASCII = true
+            for byte in pUTF8 where byte >= 0x80 {
+                patternIsASCII = false
+                break
+            }
+            if hostIsASCII && patternIsASCII {
+                if pUTF8.count >= 2 && pUTF8[pUTF8.startIndex] == 0x2A && pUTF8[pUTF8.index(after: pUTF8.startIndex)] == 0x2E {
+                    let suffixStart = pUTF8.index(after: pUTF8.startIndex)
+                    if Self.asciiHasSuffixIgnoreCase(hostUTF8, suffix: pUTF8[suffixStart...]) {
+                        return true
+                    }
+                } else if Self.asciiEqualsIgnoreCase(hostUTF8, pUTF8)
+                    || Self.asciiHasDotSuffixIgnoreCase(hostUTF8, suffix: pUTF8) {
+                    return true
+                }
+            } else {
+                let lh: String
+                if let cached = loweredHost {
+                    lh = cached
+                } else {
+                    lh = host.lowercased()
+                    loweredHost = lh
+                }
+                let lp = pattern.lowercased()
+                if lp.hasPrefix("*.") {
+                    if lh.hasSuffix(String(lp.dropFirst(1))) { return true }
+                } else if lh == lp || lh.hasSuffix("." + lp) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func asciiLower(_ byte: UInt8) -> UInt8 {
+        (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+    }
+
+    private static func asciiEqualsIgnoreCase(_ a: String.UTF8View, _ b: String.UTF8View) -> Bool {
+        guard a.count == b.count else { return false }
+        var i = a.startIndex
+        var j = b.startIndex
+        while i < a.endIndex {
+            if asciiLower(a[i]) != asciiLower(b[j]) { return false }
+            a.formIndex(after: &i)
+            b.formIndex(after: &j)
+        }
+        return true
+    }
+
+    private static func asciiHasSuffixIgnoreCase(_ text: String.UTF8View, suffix: Substring.UTF8View) -> Bool {
+        let sCount = suffix.count
+        guard text.count >= sCount else { return false }
+        var i = text.index(text.endIndex, offsetBy: -sCount)
+        var j = suffix.startIndex
+        while j < suffix.endIndex {
+            if asciiLower(text[i]) != asciiLower(suffix[j]) { return false }
+            text.formIndex(after: &i)
+            suffix.formIndex(after: &j)
+        }
+        return true
+    }
+
+    private static func asciiHasDotSuffixIgnoreCase(_ text: String.UTF8View, suffix: String.UTF8View) -> Bool {
+        let needed = suffix.count + 1
+        guard text.count >= needed else { return false }
+        var i = text.index(text.endIndex, offsetBy: -needed)
+        guard text[i] == 0x2E else { return false }
+        text.formIndex(after: &i)
+        var j = suffix.startIndex
+        while j < suffix.endIndex {
+            if asciiLower(text[i]) != asciiLower(suffix[j]) { return false }
+            text.formIndex(after: &i)
+            suffix.formIndex(after: &j)
+        }
+        return true
     }
 
     /// Parses the `browser` section (Rust `browser.hibernation`, cmux-config app_ops/section_reads.rs).
