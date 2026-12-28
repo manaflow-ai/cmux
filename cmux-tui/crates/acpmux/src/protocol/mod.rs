@@ -144,7 +144,6 @@ static PACKED_PROTOCOL_IR: cmux_embed::PackedStr =
 /// `JsonSchema` functions. `protocol_ir_is_current` and `acpmux-protocol-ir --check`
 /// prove this matches the live `schemars` generator byte for byte.
 #[cfg(not(any(test, feature = "protocol-ir")))]
-#[cfg(any(test, feature = "protocol-ir"))]
 pub fn ir_text() -> String {
     PACKED_PROTOCOL_IR.inflate()
 }
@@ -152,7 +151,6 @@ pub fn ir_text() -> String {
 /// The protocol IR document (`{version, methods[], types{}}`), parsed from the
 /// packed `spec/acpmux-protocol.json` in shipping builds.
 #[cfg(not(any(test, feature = "protocol-ir")))]
-#[cfg(any(test, feature = "protocol-ir"))]
 pub fn ir() -> Value {
     serde_json::from_str(&ir_text()).unwrap_or(Value::Null)
 }
@@ -848,6 +846,7 @@ pub fn registry() -> Vec<MethodDecl> {
 /// The registry as the IR document: `{version, methods[], types{}}`. Each
 /// method's `params` and `result` is `{"$ref": "#/types/<Name>"}`, `true`
 /// (not declared yet) or absent (a notification has no result).
+#[cfg(any(test, feature = "protocol-ir"))]
 pub fn ir() -> Value {
     let mut settings = SchemaSettings::draft2020_12();
     settings.definitions_path = "/types".into();
@@ -878,6 +877,7 @@ pub fn ir() -> Value {
 }
 
 /// The IR as committed: two-space JSON with a final newline.
+#[cfg(any(test, feature = "protocol-ir"))]
 pub fn ir_text() -> String {
     let mut text = serde_json::to_string_pretty(&ir()).unwrap_or_default();
     text.push('\n');
