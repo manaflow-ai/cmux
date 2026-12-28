@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "build": "5226276723201",
+  "notes": "notes/5226276723201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90500,
+      "title": "perf(webviews): compile ThreadMinimap and TickList under React Compiler",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90500/hv-570e05b59e4b-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90469,
+      "title": "perf(macos): zero out JSON encode hits & convert remaining bridge/emulation decodes (wave 31)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90469/hv-fa382a466145-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90507,
+      "title": "perf(webviews): compile ModelPicker under React Compiler",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90430,
+      "title": "perf(browser): zero-alloc UTF-8 scanners, reverse-label PSL trie, and fast JSON wire paths across CmuxNextBrowser (Wave 32A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90430/hv-47f6f4c2af61-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90486,
+      "title": "feat(acpmux): add CLI ls --sort/--reverse and stdin - session piping for last/info/search",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
