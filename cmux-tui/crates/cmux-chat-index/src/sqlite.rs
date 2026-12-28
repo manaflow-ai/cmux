@@ -48,17 +48,27 @@ pub(crate) fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
 
 /// `file:<percent-encoded path>?immutable=1` (`file:///C:/x` on Windows).
 fn immutable_uri(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('\\', "/");
-    let mut uri = String::from("file:");
-    if !text.starts_with('/') {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let raw = path.to_string_lossy();
+    let bytes = raw.as_bytes();
+    let needs_triple_slash = !matches!(bytes.first(), Some(b'/' | b'\\'));
+    // "file:" (5) + optional "///" (3) + path bytes + "?immutable=1" (12) + slack for escapes.
+    let mut uri = String::with_capacity(bytes.len().saturating_add(24));
+    uri.push_str("file:");
+    if needs_triple_slash {
         // A Windows drive path: `file:///C:/...`.
         uri.push_str("///");
     }
-    for byte in text.bytes() {
+    for &raw_byte in bytes {
+        let byte = if raw_byte == b'\\' { b'/' } else { raw_byte };
         if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'-' | b'_' | b'~' | b':') {
             uri.push(char::from(byte));
         } else {
-            uri.push_str(&format!("%{byte:02X}"));
+            let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            uri.push('%');
+            uri.push(char::from(hi));
+            uri.push(char::from(lo));
         }
     }
     uri.push_str("?immutable=1");
@@ -115,6 +125,22 @@ pub fn sqlite_has_any_row(path: &Path, queries: &[&str]) -> SqlitePresence {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn immutable_uri_percent_encodes_and_normalizes_separators() {
+        assert_eq!(
+            immutable_uri(Path::new("/Users/alice/Application Support/db#1?v=2%.sqlite")),
+            "file:/Users/alice/Application%20Support/db%231%3Fv%3D2%25.sqlite?immutable=1"
+        );
+        assert_eq!(
+            immutable_uri(Path::new(r"C:\Users\bob\my db\state.sqlite")),
+            "file:///C:/Users/bob/my%20db/state.sqlite?immutable=1"
+        );
+        assert_eq!(
+            immutable_uri(Path::new("/tmp/café/db.sqlite")),
+            "file:/tmp/caf%C3%A9/db.sqlite?immutable=1"
+        );
+    }
 
     #[test]
     fn sqlite_has_any_row_distinguishes_present_empty_and_unreadable() {

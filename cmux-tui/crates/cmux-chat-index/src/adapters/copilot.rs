@@ -9,16 +9,19 @@
 //! Event lines are `{id, timestamp, parentId, type, data}`; `session.start`
 //! carries the id, start time and `context.cwd`.
 
+use std::borrow::Cow;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use memchr::memmem;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
 
 use super::{PathRole, argv, file_stem, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use memchr::memmem;
-
+use crate::json_scan::{OptCowStr, OptObj, OptStr, PromptField};
 use crate::lines::{OpenedSession, read_whole_json};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
@@ -31,6 +34,335 @@ const EVENTS: &str = "events.jsonl";
 const WORKSPACE: &str = "workspace.yaml";
 /// Upper bound for `workspace.yaml`.
 const WORKSPACE_MAX: u64 = 64 * 1024;
+
+#[derive(Default)]
+struct CopilotStartContext {
+    cwd: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotStartContext {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Cwd,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("context key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(if v == "cwd" { Field::Cwd } else { Field::Other })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CopilotStartContext;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot start context")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CopilotStartContext::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Cwd => out.cwd = map.next_value::<OptStr>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct CopilotStartData {
+    session_id: Option<String>,
+    start_time: Option<String>,
+    context: Option<CopilotStartContext>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotStartData {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            SessionId,
+            StartTime,
+            Context,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("start data key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "sessionId" => Field::SessionId,
+                            "startTime" => Field::StartTime,
+                            "context" => Field::Context,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CopilotStartData;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot start data")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CopilotStartData::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::SessionId => out.session_id = map.next_value::<OptStr>()?.0,
+                        Field::StartTime => out.start_time = map.next_value::<OptStr>()?.0,
+                        Field::Context => {
+                            out.context = map.next_value::<OptObj<CopilotStartContext>>()?.0;
+                        }
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct CopilotStartLine<'a> {
+    kind: Option<Cow<'a, str>>,
+    timestamp: Option<Cow<'a, str>>,
+    data: Option<CopilotStartData>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotStartLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Type,
+            Timestamp,
+            Data,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("event key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "type" => Field::Type,
+                            "timestamp" => Field::Timestamp,
+                            "data" => Field::Data,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CopilotStartLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot start event")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CopilotStartLine::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Type => out.kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Timestamp => out.timestamp = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Data => {
+                            out.data = map.next_value::<OptObj<CopilotStartData>>()?.0;
+                        }
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct CopilotDataContent {
+    content: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotDataContent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Content,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("user data key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(if v == "content" { Field::Content } else { Field::Other })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CopilotDataContent;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot user data")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CopilotDataContent::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Content => out.content = map.next_value::<PromptField>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct CopilotDataTitle {
+    title: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for CopilotDataTitle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Title,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("title data key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(if v == "title" { Field::Title } else { Field::Other })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CopilotDataTitle;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot title data")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CopilotDataTitle::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Title => {
+                            out.title = map
+                                .next_value::<OptCowStr<'de>>()?
+                                .0
+                                .as_deref()
+                                .and_then(title_line);
+                        }
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+struct CopilotEventData<T>(Option<T>);
+
+impl<T> Default for CopilotEventData<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: de::Deserialize<'de>> de::Deserialize<'de> for CopilotEventData<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Data,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("event key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(if v == "data" { Field::Data } else { Field::Other })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V<T>(std::marker::PhantomData<T>);
+        impl<'de, T: de::Deserialize<'de>> Visitor<'de> for V<T> {
+            type Value = CopilotEventData<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("copilot event")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut data = None;
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Data => data = map.next_value::<OptObj<T>>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(CopilotEventData(data))
+            }
+        }
+        deserializer.deserialize_map(V(std::marker::PhantomData))
+    }
+}
 
 pub(super) fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -98,24 +430,28 @@ pub(super) fn read(
         std::sync::LazyLock::new(|| memmem::Finder::new(br#""type":"session.title_changed""#));
 
     let mut session = OpenedSession::open_prefix(path, prev.is_some())?;
-    let start: Option<Value> = {
-        let first = session.first_line_bytes()?;
-        serde_json::from_slice(&first).ok()
-    };
-    let start =
-        start.filter(|record| record.get("type").and_then(Value::as_str) == Some("session.start"));
-    let data = start.as_ref().and_then(|record| record.get("data"));
-    let text = |pointer: &str| {
-        data.and_then(|data| data.pointer(pointer))
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
-    let session_id = text("/sessionId").or(file_id);
-    let created_ms = text("/startTime")
-        .as_deref()
+    let first_bytes = session.first_line_bytes()?;
+    let start = serde_json::from_slice::<CopilotStartLine<'_>>(&first_bytes)
+        .ok()
+        .filter(|record| record.kind.as_deref() == Some("session.start"));
+    let start_data = start.as_ref().and_then(|record| record.data.as_ref());
+    let session_id = start_data
+        .and_then(|d| d.session_id.as_deref())
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .or(file_id);
+    let created_ms = start_data
+        .and_then(|d| d.start_time.as_deref())
+        .filter(|text| !text.is_empty())
         .and_then(parse_rfc3339_ms)
-        .or_else(|| start.as_ref().and_then(timestamp_of));
+        .or_else(|| {
+            start.as_ref().and_then(|record| record.timestamp.as_deref()).and_then(parse_rfc3339_ms)
+        });
+    let start_cwd = start_data
+        .and_then(|d| d.context.as_ref())
+        .and_then(|ctx| ctx.cwd.as_deref())
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
     let workspace = if v3 {
         path.parent().map(|dir| Workspace::read(&dir.join(WORKSPACE))).unwrap_or_default()
     } else {
@@ -127,19 +463,18 @@ pub(super) fn read(
         if USER_FINDER.find(line).is_some() {
             tally.messages += 1;
             if tally.first_prompt.is_none()
-                && let Ok(record) = serde_json::from_slice::<Value>(line)
+                && let Ok(record) =
+                    serde_json::from_slice::<CopilotEventData<CopilotDataContent>>(line)
             {
-                tally.first_prompt = record.pointer("/data/content").and_then(prompt_text);
+                tally.first_prompt = record.0.and_then(|d| d.content);
             }
         } else if ASSISTANT_FINDER.find(line).is_some() {
             tally.messages += 1;
         } else if TITLE_FINDER.find(line).is_some()
-            && let Ok(record) = serde_json::from_slice::<Value>(line)
+            && let Ok(record) = serde_json::from_slice::<CopilotEventData<CopilotDataTitle>>(line)
+            && let Some(title) = record.0.and_then(|d| d.title)
         {
-            let title = record.pointer("/data/title").and_then(Value::as_str).and_then(title_line);
-            if title.is_some() {
-                tally.name = title;
-            }
+            tally.name = Some(title);
         }
     })?;
 
@@ -159,7 +494,7 @@ pub(super) fn read(
         harness: AdapterKind::CopilotCli,
         title,
         title_source,
-        cwd: text("/context/cwd").or_else(|| workspace.cwd.clone()),
+        cwd: start_cwd.or_else(|| workspace.cwd.clone()),
         created_ms: created_ms.or(workspace.created_ms),
         updated_ms: stamp.mtime_ms.max(workspace.updated_ms.unwrap_or(0)),
         message_count: Some(tally.messages),
@@ -174,10 +509,6 @@ pub(super) fn read(
     });
     let state = session.folded_state(stamp, offset, tally);
     Ok(FileRead { entry, state })
-}
-
-fn timestamp_of(record: &Value) -> Option<i64> {
-    record.get("timestamp").and_then(Value::as_str).and_then(parse_rfc3339_ms)
 }
 
 /// A time that may be an ISO string or epoch milliseconds.
