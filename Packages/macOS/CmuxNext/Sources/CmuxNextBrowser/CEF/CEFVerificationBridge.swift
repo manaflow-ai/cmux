@@ -82,7 +82,7 @@ final class CEFVerificationBridge {
                 do {
                     let result = try await runtime.devTools(browser, method: method, params: params)
                     // The ready call is a one-shot: off every later document.
-                    if params["source"] as? String == Self.readySource, let identifier = Self.scriptIdentifier(result) {
+                    if params["source"] as? String == Self.readySource, let identifier = await Self.scriptIdentifier(result) {
                         _ = try await runtime.devTools(browser, method: "Page.removeScriptToEvaluateOnNewDocument",
                                                        params: ["identifier": identifier])
                     }
@@ -93,23 +93,39 @@ final class CEFVerificationBridge {
         }
     }
 
-    /// The `identifier` of a `Page.addScriptToEvaluateOnNewDocument` result.
-    private static func scriptIdentifier(_ result: String) -> String? {
-        guard let data = result.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return object["identifier"] as? String
+    private nonisolated struct ScriptIdentifierReply: Decodable {
+        let identifier: String?
+    }
+
+    private nonisolated struct BindingCalledMessage: Decodable {
+        struct Params: Decodable {
+            let name: String?
+            let payload: String?
+        }
+
+        let method: String?
+        let params: Params?
+
+        static func decode(_ json: String) -> BindingCalledMessage? {
+            try? JSONCoders.decode(BindingCalledMessage.self, from: Data(json.utf8))
+        }
+    }
+
+    /// The `identifier` of a `Page.addScriptToEvaluateOnNewDocument` result, decoded off main.
+    @concurrent
+    private nonisolated static func scriptIdentifier(_ result: String) async -> String? {
+        (try? JSONCoders.decode(ScriptIdentifierReply.self, from: Data(result.utf8)))?.identifier
     }
 
     /// A `Runtime.bindingCalled` of the detector's binding from the main frame's world: emits the
     /// report. False for every other message.
     func handle(_ head: DevToolsMessageHead) -> Bool {
         guard head.method == "Runtime.bindingCalled", head.contains("\"\(VerificationPageScripts.channel)\""),
-              let data = head.json.data(using: .utf8),
-              let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              message["method"] as? String == "Runtime.bindingCalled",
-              let params = message["params"] as? [String: Any], params["name"] as? String == VerificationPageScripts.channel
+              let message = BindingCalledMessage.decode(head.json),
+              message.method == "Runtime.bindingCalled",
+              let params = message.params, params.name == VerificationPageScripts.channel
         else { return false }
-        if let payload = params["payload"] as? String { report(payload) }
+        if let payload = params.payload { report(payload) }
         return true
     }
 

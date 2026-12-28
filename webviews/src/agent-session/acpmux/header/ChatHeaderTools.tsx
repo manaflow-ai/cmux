@@ -15,6 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useContext,
+  useLayoutEffect,
 } from "react";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -849,7 +850,9 @@ export function ChatMenu({
   const [only, setOnly] = useState<string>();
   const opening = useRef(0);
   const itemsRef = useRef(items);
-  itemsRef.current = items;
+  useLayoutEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   useEffect(
     () => () => {
       opening.current++;
@@ -882,7 +885,9 @@ export function ChatMenu({
       .then(apply);
   };
   const showRef = useRef(show);
-  showRef.current = show;
+  useLayoutEffect(() => {
+    showRef.current = show;
+  });
   useEffect(() => {
     if (!expand) return;
     showRef.current(expand);

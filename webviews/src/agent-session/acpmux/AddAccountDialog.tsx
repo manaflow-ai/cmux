@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useLayoutEffect } from "react";
 import { DeviceSignInCard } from "../../pages/shared/signIn/DeviceSignInCard";
 import { useAccountSignIn, type AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 import { ChoiceGroup } from "../../ui/ChoiceGroup";
@@ -238,7 +238,9 @@ export function AddAccountPanel({
   const mounted = useRef(true);
   const submitGeneration = useRef(0);
   const onPendingChangeRef = useRef(onPendingChange);
-  onPendingChangeRef.current = onPendingChange;
+  useLayoutEffect(() => {
+    onPendingChangeRef.current = onPendingChange;
+  }, [onPendingChange]);
   const busy = pending || !!session.running;
   // Keep the parent popover/dialog from auto-dismissing while an API add or in-place OAuth
   // session is active (switching to the default browser to approve OAuth blurs the window).
@@ -265,16 +267,20 @@ export function AddAccountPanel({
       ? undefined
       : finishedAccount;
   const added = useRef(onAdded);
-  added.current = onAdded;
+  useLayoutEffect(() => {
+    added.current = onAdded;
+  });
   // Signed in: the account is listed now; the menu opens on it again.
   useEffect(() => {
     if (signedIn) added.current(signedInRouteId);
   }, [signedIn, signedInRouteId]);
   // A second login is "ChatGPT 2", then 3, ...: the first number no route has taken.
   const nextName = () => {
-    for (let n = 2; ; n++) {
+    let n = 2;
+    while (true) {
       const candidate = t("picker.addName.new", { brand, n });
       if (accountIdFor(candidate, family, existing) === accountIdFor(candidate, family, [])) return candidate;
+      n += 1;
     }
   };
   const newDefaultName = nextName();

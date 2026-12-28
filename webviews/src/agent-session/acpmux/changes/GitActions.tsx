@@ -2,7 +2,7 @@
 // (a message, Staged or All, Include new files), and one status line for the latest write: busy,
 // done, or why it failed, with Retry when it may pass on a second try and Refresh when the view
 // is stale.
-import React, { useId, useRef, useState, type KeyboardEvent } from "react";
+import React, { useId, useRef, useState, type KeyboardEvent, useLayoutEffect } from "react";
 import { ChoiceGroup } from "../../../ui/ChoiceGroup";
 import { KeyboardScope } from "../../../ui/KeyboardScope";
 import { useScrollEdges } from "../../../ui/scrollEdges";
@@ -166,12 +166,12 @@ function CommitForm({
   const [listedFor, setListedFor] = useState(reloadKey);
   if (listedFor !== reloadKey) {
     setListedFor(reloadKey);
-    if (withNew) {
-      listing.current += 1;
-      setNewFiles(undefined);
-      setListChanged(false);
-    }
+    setNewFiles(undefined);
+    setListChanged(false);
   }
+  useLayoutEffect(() => {
+    listing.current += 1;
+  }, [reloadKey]);
   // With new files included, a list that a reload dropped (or that was never read) is read now.
   useStartWhenDue(withNew && newFiles === undefined, () => list());
   // Cmd-Return commits; Return alone adds a line for the message body. Escape closes the form,

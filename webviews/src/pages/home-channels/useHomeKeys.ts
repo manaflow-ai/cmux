@@ -24,19 +24,20 @@ export interface HomeKeyActions {
 
 const editable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
-  (target.isContentEditable || target.closest("input, textarea, select, [contenteditable='true']") !== null);
+  (target.isContentEditable ||
+    target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !== null);
 
 export function useHomeKeys(actions: HomeKeyActions): void {
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     // A popup (menu, popover, picker, the palette) owns its own Escape and arrows; so does the
     // Chief editor page (its Back and Cancel leave it, never a stray Escape over typed text).
     if (event.target instanceof Element && event.target.closest(".ui-popup, .lg-palette, .lg-form, .chief-editor"))
       return;
     const key = event.key.toLowerCase();
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if (key === "k" && event.metaKey && !event.shiftKey && !event.altKey) actions.openPalette();
-    else if (event.altKey && !event.metaKey && (key === "arrowup" || key === "arrowdown"))
+    if (key === "k" && event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) actions.openPalette();
+    else if (event.altKey && !event.metaKey && !event.ctrlKey && (key === "arrowup" || key === "arrowdown"))
       actions.move(key === "arrowdown" ? 1 : -1, event.shiftKey);
     else if (
       key === "[" &&
@@ -47,7 +48,7 @@ export function useHomeKeys(actions: HomeKeyActions): void {
       actions.back(editable(event.target))
     ) {
       // handled
-    } else if (key === "escape" && actions.escape(editable(event.target))) {
+    } else if (plain && key === "escape" && actions.escape(editable(event.target))) {
       // handled
     } else if (plain && !editable(event.target) && (key === "j" || key === "k")) actions.step(key === "j" ? 1 : -1);
     else if (plain && !editable(event.target) && key === "r") actions.reply();

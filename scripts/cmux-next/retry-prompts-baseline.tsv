@@ -199,7 +199,7 @@ cmux-tui/crates/cmux-remote/src/connection.rs	5
 cmux-tui/crates/cmux-server/src/pairing/messages.rs	1
 cmux-tui/crates/cmux-share-approval/src/lib.rs	1
 cmux-tui/crates/cmux-tui-cdp/src/client.rs	1
-cmux-tui/crates/cmux-tui-core/src/apps/git_source.rs	1
+cmux-tui/crates/cmux-tui-apps/src/apps/git_source.rs	1
 cmux-tui/crates/cmux-tui-core/src/mux/journal.rs	1
 cmux-tui/crates/cmux-tui-core/src/resource_router.rs	1
 cmux-tui/crates/cmux-tui-core/src/server/agent_session_refusal.rs	1
