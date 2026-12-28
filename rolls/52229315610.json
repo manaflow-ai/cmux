@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52229315610",
+  "recorded_at": "2026-12-28T05:28:21Z",
+  "reason": "cmux-tui ccb252944c9f changes the image's cmux-tui (pinned 7bf887b41a00)",
+  "dry_run": false,
+  "cmux_tui": "ccb252944c9f856f72c725b922a4295d8653472c",
+  "fixes": [
+    {
+      "sha": "2eca5309e64f703ffc06f33b585afb16bfbadf90",
+      "mergedAt": "2026-12-27T20:36:29-08:00",
+      "subject": "build(rust): extract cmux-tui-git (29k LOC) from cmux-tui-core to parallelize Rust builds (Wave 30C) (#90380)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T05:28:21Z",
+    "snapshot_id": "sh-32901f2624c94a26bbbcbb682a56e120",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52229315610): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ed088e99515ed37d5047af8c2aa1576b1fc62198",
+    "image": "cloud-native-auto-ccb25294-52229315610-1",
+    "revision": "ci-52229315610-1",
+    "at": "2026-12-28T05:28:21Z"
+  },
+  "rolled_back": false
+}
