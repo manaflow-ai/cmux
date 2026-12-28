@@ -233,34 +233,18 @@ struct AppRuntimeHotPathParityTests {
 
     @Test func iconPickerPrefsWirePageAndMergeParity() {
         let sampleRecents: [CmuxNextSettings.JSONValue] = (0..<60).map { i in
-            let entry: [String: CmuxNextSettings.JSONValue] = [
-                "key": .string("emoji:\(i)"),
-                "count": .number(Double(i % 7)),
-                "last": .number(Double(1_700_000_000 + (i * 13) % 41)),
-            ]
+            let entry: [String: CmuxNextSettings.JSONValue] = ["key": .string("emoji:\(i)"), "count": .number(Double(i % 7)), "last": .number(Double(1_700_000_000 + (i * 13) % 41))]
             return .object(entry)
         }
         var theirsRecents = sampleRecents
         theirsRecents.append(.object(["key": .string("neg"), "count": .number(-5), "last": .number(-10)]))
         let nestedItems: [CmuxNextSettings.JSONValue] = [.null, .bool(true), .bool(false), .number(3.25), .string("hi café")]
-        let theirs: CmuxNextSettings.JSONValue = .object([
-            "tone": .number(2),
-            "symbolMode": .string("hierarchical"),
-            "recents": .array(theirsRecents),
-            "nested": .array(nestedItems),
-        ])
+        let theirs: CmuxNextSettings.JSONValue = .object(["tone": .number(2), "symbolMode": .string("hierarchical"), "recents": .array(theirsRecents), "nested": .array(nestedItems)])
         let oursRecents: [CmuxNextSettings.JSONValue] = (20..<80).map { i in
-            let entry: [String: CmuxNextSettings.JSONValue] = [
-                "key": .string("emoji:\(i)"),
-                "count": .number(Double((i * 3) % 11)),
-                "last": .number(Double(1_700_000_000 + (i * 17) % 53)),
-            ]
+            let entry: [String: CmuxNextSettings.JSONValue] = ["key": .string("emoji:\(i)"), "count": .number(Double((i * 3) % 11)), "last": .number(Double(1_700_000_000 + (i * 17) % 53))]
             return .object(entry)
         }
-        let ours: CmuxNextSettings.JSONValue = .object([
-            "tone": .number(4),
-            "recents": .array(oursRecents),
-        ])
+        let ours: CmuxNextSettings.JSONValue = .object(["tone": .number(4), "recents": .array(oursRecents)])
 
         #expect(IconPickerPrefs.merge(theirs, ours) == Self.refIconPickerMerge(theirs, ours))
         #expect(IconPickerPrefs.merge(.null, .null) == Self.refIconPickerMerge(.null, .null))
