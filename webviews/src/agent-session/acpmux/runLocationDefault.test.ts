@@ -6,6 +6,8 @@ import {
   folderRunLocation,
   newChatRunLocation,
   normalizedFolder,
+  peerRunLocation,
+  runLocationPeer,
   withoutStartPlace,
 } from "./runLocationDefault";
 import type { AcpmuxSessionEntry } from "./sessionList";
@@ -80,16 +82,47 @@ test("a Cloud start's copy, under its own chats/<key>/<attempt> place, is this f
   expect(withoutStartPlace("/home/cmux/work/chats/k")).toBe("/home/cmux/work/chats/k");
 });
 
-test("another folder's copy, an SSH machine's chat, side chats and archived chats are not this folder's history", () => {
+test("another folder's copy, side chats and archived chats are not this folder's history", () => {
   const folder = "/Users/me/src/paint";
   // Same name, another folder's hash.
   expect(folderRunLocation(folder, [local(folder, 1), cloud("/home/cmux/work/paint-000000", 2)])).toBe("local");
-  const ssh: AcpmuxSessionEntry = { sessionId: "s", cwd: folder, peer: "gpu-box", ...at(5) };
-  expect(folderRunLocation(folder, [local(folder, 1), ssh], { "gpu-box": "ssh" })).toBe("local");
+  const otherPeerFolder: AcpmuxSessionEntry = { sessionId: "s-other", cwd: "/Users/me/src/other", peer: "gpu-box", ...at(5) };
+  expect(folderRunLocation(folder, [local(folder, 1), otherPeerFolder], { "gpu-box": "ssh" })).toBe("local");
   const side: AcpmuxSessionEntry = { ...cloud("/home/cmux/work/paint-33f597", 9), side: true };
   expect(folderRunLocation(folder, [local(folder, 1), side])).toBe("local");
+  const sidePeer: AcpmuxSessionEntry = { sessionId: "sp", cwd: folder, peer: "gpu-box", side: true, ...at(9) };
+  expect(folderRunLocation(folder, [local(folder, 1), sidePeer], { "gpu-box": "ssh" })).toBe("local");
   const archived: AcpmuxSessionEntry = { ...cloud("/home/cmux/work/paint-33f597", 9), archived: true };
   expect(folderRunLocation(folder, [local(folder, 1), archived])).toBe("local");
+  const archivedPeer: AcpmuxSessionEntry = { sessionId: "ap", cwd: folder, peer: "gpu-box", archived: true, ...at(9) };
+  expect(folderRunLocation(folder, [local(folder, 1), archivedPeer], { "gpu-box": "ssh" })).toBe("local");
+});
+
+test("an SSH/acpmux peer chat in the folder counts as first-class folder history", () => {
+  const folder = "/Users/me/src/paint";
+  const ssh = (n: number, peer = "gpu-box"): AcpmuxSessionEntry => ({
+    sessionId: `s${n}`,
+    cwd: folder,
+    peer,
+    ...at(n),
+  });
+  expect(peerRunLocation("gpu-box")).toBe("peer:gpu-box");
+  expect(runLocationPeer("peer:gpu-box")).toBe("gpu-box");
+  expect(runLocationPeer("local")).toBeUndefined();
+  expect(runLocationPeer("cloud")).toBeUndefined();
+  expect(runLocationPeer(undefined)).toBeUndefined();
+  // Newer SSH peer beats local and Cloud history; peerKinds may mark it "ssh" or omit it.
+  expect(folderRunLocation(folder, [local(folder, 1), ssh(5)], { "gpu-box": "ssh" })).toBe("peer:gpu-box");
+  expect(folderRunLocation(folder, [cloud("/home/cmux/work/paint-33f597", 2), ssh(5)])).toBe("peer:gpu-box");
+  // Newer local or Cloud chat still wins over an older SSH peer chat.
+  expect(folderRunLocation(folder, [ssh(2), local(folder, 4)], { "gpu-box": "ssh" })).toBe("local");
+  expect(folderRunLocation(folder, [ssh(2), cloud("/home/cmux/work/paint-33f597", 4)], { "gpu-box": "ssh" })).toBe("cloud");
+  // Switching between SSH peers follows the newest peer.
+  expect(folderRunLocation(folder, [ssh(2, "gpu-box"), ssh(6, "cmux26")], { "gpu-box": "ssh", cmux26: "ssh" })).toBe("peer:cmux26");
+  // newChatRunLocation preserves peer defaults unless overridden by Settings Cloud or an explicit pick.
+  expect(newChatRunLocation("local", "peer:gpu-box")).toBe("peer:gpu-box");
+  expect(newChatRunLocation("cloud", "peer:gpu-box")).toBe("cloud");
+  expect(newChatRunLocation("local", "peer:gpu-box", "local")).toBe("local");
 });
 
 test("a peer acpmux names a Cloud peer counts as Cloud without a host kind", () => {

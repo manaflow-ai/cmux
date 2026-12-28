@@ -25,4 +25,17 @@ extension RemoteTerminalService {
         }
         return true
     }
+
+    /// Opens a terminal on a peer chat's remote daemon beside `source` in the chat's remote `cwd`.
+    /// Always returns true once routed so callers never fall back to spawning a local shell in `~`.
+    func openPeerTerminal(on machine: DaemonService, from source: PaneController, cwd: String?) -> Bool {
+        _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, focusing: .content) { target, placed in
+            if let failure = self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, placed: placed) {
+                self.services.registry.refuse(failure: failure)
+                return false
+            }
+            return true
+        }
+        return true
+    }
 }

@@ -246,7 +246,15 @@ extension AgentTabStore {
             guard let services else { return false }
             // A Cloud v2 chat's Browser takes its machine's localhost and its Terminal runs there.
             if CloudChatFocus.openOnCloud(kind, chat: chat, cwd: cwd, services: services) { return true }
-            guard let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
+            guard let (tab, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
+            // A peer chat in a local workspace opens its Terminal on its peer daemon in its remote cwd, never locally in `~`.
+            if kind == .terminal, source.daemon.isLocal {
+                switch services.machines.toolMachine(for: tab, listedOn: source.daemon, tabs: services.agentTabs) {
+                case .local: break
+                case .remote(let peerDaemon): return services.remoteTerminals.openPeerTerminal(on: peerDaemon, from: source, cwd: cwd)
+                case .unresolvedRemote: services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true
+                }
+            }
             switch ChatColumnPlacement.resolve(from: source, services: services) { case .dockChat, .besideDock: return false; case .here, .tab: if kind == .terminal, services.linkOpener.terminalSplitsAtOnce(from: source) { return false } }
             // As their splits did: a browser keeps its address bar focused through the move; with Ghostty's
             // `split-inherit-working-directory = false` (the header passes no folder) a terminal starts in the home folder.

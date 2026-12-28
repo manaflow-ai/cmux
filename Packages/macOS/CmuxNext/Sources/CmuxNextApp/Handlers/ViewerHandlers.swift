@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDiff
 import CmuxNextPalette
 import CmuxNextWindowRules
@@ -79,11 +81,21 @@ enum ViewerHandlers {
         registry.bindEffect("openMarkdownFile", effect: { invocation in
             guard let pane = context.paneController(invocation) else { return .done }
             do {
-                let open = WindowRules().openMarkdown(path: invocation["path"]?.stringValue, local: pane.daemon.isLocal, // `files::open_markdown`
+                let rawPath = invocation["path"]?.stringValue
+                let remoteDaemon: DaemonService?
+                switch services.machines.toolMachine(for: targetedTab(in: pane, invocation: invocation), listedOn: pane.daemon, tabs: services.agentTabs) {
+                case .local: remoteDaemon = nil
+                case .remote(let daemon): remoteDaemon = daemon
+                case .unresolvedRemote:
+                    if let rawPath, !rawPath.isEmpty { throw ActionFailure(message: WorkspaceVerbStrings.machineNotConnected) }
+                    remoteDaemon = nil
+                }
+                let open = WindowRules().openMarkdown(path: rawPath, local: remoteDaemon == nil, // `files::open_markdown`
                                                       showsChat: AgentBesidePlacement.showsChat(pane), allowsViewChange: invocation.allowsViewChange)
                 switch (open?.decision, open?.place, open?.path) {
                 case ("open"?, "remote"?, let path?):
-                    if let reason = viewers.openFile(URL(fileURLWithPath: path), on: pane.daemon, from: pane, userChose: invocation.origin == .user) {
+                    guard let remoteDaemon else { throw ActionFailure(message: WorkspaceVerbStrings.machineNotConnected) }
+                    if let reason = viewers.openFile(URL(fileURLWithPath: path), on: remoteDaemon, from: pane, userChose: invocation.origin == .user) {
                         throw ActionFailure(message: reason)
                     }
                 case ("open"?, "besideChat"?, let path?):
@@ -113,6 +125,14 @@ enum ViewerHandlers {
         services.palette.sources.actionPages["file.open"] = { [weak services] in
             services?.viewers.filePickerPage(for: services?.windows.active?.focusedPane, markdown: false)
         }
+    }
+
+    /// The tab `invocation` names in `pane` when targeting a tab, else `pane`'s selected tab.
+    static func targetedTab(in pane: PaneController, invocation: ActionInvocation) -> TabModel? {
+        if invocation.target?.kind == .tab, let id = invocation.target?.id {
+            return pane.pane.tabs.first { $0.id == id }
+        }
+        return pane.selectedTab
     }
 
     /// The diff picker for `pane`; a folder picked for a beside run (an agent's, or one on a chat) opens beside the chat.

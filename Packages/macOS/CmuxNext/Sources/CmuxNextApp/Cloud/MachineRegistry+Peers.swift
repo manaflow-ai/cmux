@@ -1,3 +1,4 @@
+import CmuxNextActions
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextDaemon
@@ -31,6 +32,40 @@ extension MachineRegistry {
         guard let id = tabs.remoteMachineID(of: chat, machine: machine) else { return nil }
         return daemon(machine: id).flatMap { $0.isLocal ? nil : $0 } ?? tabs.daemon(for: tabs.resolvedKey(tabs.tabKey(chat, machine: machine))).flatMap { $0.isLocal ? nil : $0 }
     }
+    /// The machine whose shell or filesystem owns a tab: `.local` for this Mac, `.remote(daemon)`
+    /// for a remote workspace tab or a resolved acpmux peer chat, or `.unresolvedRemote` when a
+    /// remote/peer chat cannot resolve its daemon (callers must fail closed, never falling back to
+    /// this Mac's local shell or filesystem).
+    enum TabMachineResolution {
+        case local
+        case remote(DaemonService)
+        case unresolvedRemote
+    }
+
+    func toolMachine(for tab: TabModel?, listedOn listed: DaemonService, tabs: AgentTabStore) -> TabMachineResolution {
+        guard let tab, let record = tab.agentSession else { return listed.isLocal ? .local : .remote(listed) }
+        let peer = tabs.peerName(of: tab.id, machine: listed.machineID)
+        switch AgentPeerGitRoute.resolve(hostKind: tabs.hostKind(record, listedHere: listed.isLocal), peer: peer) {
+        case .local: return listed.isLocal ? .local : .remote(listed)
+        case .remoteTree:
+            if let daemon = (try? agentDaemon(forTab: tab)) ?? peer.flatMap({ peerDaemon(peer: $0) }) ?? (listed.isLocal ? nil : listed) {
+                return .remote(daemon)
+            }
+            return .unresolvedRemote
+        case .peer(let name):
+            guard let daemon = peerDaemon(peer: name) else { return .unresolvedRemote }
+            return .remote(daemon)
+        }
+    }
+
+    func remoteFileDaemon(for tab: TabModel?, listedOn listed: DaemonService, tabs: AgentTabStore) throws -> DaemonService? {
+        switch toolMachine(for: tab, listedOn: listed, tabs: tabs) {
+        case .local: nil
+        case .remote(let daemon): daemon
+        case .unresolvedRemote: throw ActionFailure(message: WorkspaceVerbStrings.machineNotConnected)
+        }
+    }
+
     func gitLink(for tab: TabModel, tabs: AgentTabStore, agentGit: AgentPaneGitLinks) -> AgentPaneGitLink? {
         guard let record = tab.agentSession else { return agentGit.local }
         let listed = daemon(forTab: tab), peer = tabs.peerName(of: tab.id, machine: listed.machineID)

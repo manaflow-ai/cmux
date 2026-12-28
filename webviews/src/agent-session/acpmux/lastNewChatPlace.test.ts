@@ -144,3 +144,18 @@ test("pickedStartMachine falls back to a connected defaultMachine peer only when
   const inherited = Object.create({ "build-box": false }) as Record<string, boolean>;
   expect(pickedStartMachine(undefined, "local", ["build-box"], inherited, "build-box")).toBe("build-box");
 });
+
+test("pickedStartMachine uses folder peer history when lastPlace is unset and yields to explicit picks or Cloud", () => {
+  expect(pickedStartMachine(undefined, "peer:cmux26", ["cmux26"], { cmux26: true })).toBe("cmux26");
+  expect(pickedStartMachine(undefined, "peer:cmux26", ["cmux26"], { cmux26: false })).toBeUndefined();
+  expect(pickedStartMachine(undefined, "peer:cmux26", ["other-box"])).toBeUndefined();
+  // Folder peer history beats daemon defaultMachine when lastPlace is unset.
+  expect(pickedStartMachine(undefined, "peer:cmux26", ["cmux26", "build-box"], undefined, "build-box")).toBe("cmux26");
+  // Explicit user picks always win over folder peer history.
+  expect(pickedStartMachine({ kind: "local" }, "peer:cmux26", ["cmux26"])).toBeUndefined();
+  expect(pickedStartMachine({ kind: "cloud" }, "peer:cmux26", ["cmux26"])).toBeUndefined();
+  expect(pickedStartMachine({ kind: "auto" }, "peer:cmux26", ["cmux26"])).toBeUndefined();
+  expect(pickedStartMachine({ kind: "machine", peer: "build-box" }, "peer:cmux26", ["cmux26", "build-box"])).toBe(
+    "build-box",
+  );
+});
