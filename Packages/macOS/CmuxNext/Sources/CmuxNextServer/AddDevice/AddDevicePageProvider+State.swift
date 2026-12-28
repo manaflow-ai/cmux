@@ -59,6 +59,13 @@ extension AddDevicePageProvider {
     private func inviteJSON(_ inviteModel: PairInviteModel) -> JSONValue {
         let step = inviteModel.step(now: now())
         switch step {
+        case .introduction:
+            return .object([
+                "kind": .string("introduction"),
+                "reuse": .string(PairInviteStrings.reuse),
+                "network": .string(PairInviteStrings.network),
+                "createCode": .string(PairInviteStrings.createCode),
+            ])
         case .minting:
             return .object(["kind": .string("minting")])
         case let .showing(invite):

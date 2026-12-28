@@ -53,6 +53,7 @@ final class AddDevicePageProvider: PageProvider {
     // MARK: - Sheet lifecycle
 
     func openHome(way: AddDeviceWay?) {
+        if activeScreen == "pair" { inviteModel?.closed() }
         candidateLoadTask?.cancel()
         candidatesLoaded = false
         canGoBackFromPair = false
@@ -67,7 +68,7 @@ final class AddDevicePageProvider: PageProvider {
     func openPairInvite(fromHome: Bool) {
         canGoBackFromPair = fromHome
         activeScreen = "pair"
-        inviteModel?.opened(again: false)
+        inviteModel?.opened()
         scheduleExpiryIfNeeded()
         notifyChanged()
     }
@@ -228,10 +229,8 @@ final class AddDevicePageProvider: PageProvider {
             activeScreen = "home"
         case "pair":
             if inviteModel != nil {
-                canGoBackFromPair = true
-                activeScreen = "pair"
-                inviteModel?.opened(again: false)
-                scheduleExpiryIfNeeded()
+                openPairInvite(fromHome: true)
+                return
             } else if model.perform(.pairAnotherMachine) {
                 onClose()
             }

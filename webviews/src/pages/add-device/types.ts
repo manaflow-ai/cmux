@@ -29,6 +29,7 @@ export interface DiscoveredHost {
 }
 
 export type PairInvitePhase =
+  | { kind: "introduction"; reuse: string; network: string; createCode: string }
   | { kind: "minting" }
   | {
       kind: "showing";

@@ -75,6 +75,11 @@ function makeClient(initial: AddDeviceSnapshot) {
         listeners.forEach((fn) => fn());
         return null as R;
       }
+      if (op === AddDeviceOps.inviteNewCode) {
+        state = { ...state, invite: baseHome.invite };
+        listeners.forEach((fn) => fn());
+        return null as R;
+      }
       if (op === AddDeviceOps.copy) return { ok: true } as R;
       if (op === AddDeviceOps.ready) return null as R;
       if (op === AddDeviceOps.inviteConfirm) {
@@ -131,9 +136,17 @@ function findButton(container: HTMLElement, text: string): HTMLButtonElement {
   return match;
 }
 
-test("transitions from Add a Device to Command-First Pair Another Machine without status dot", async () => {
+test("Pair Another Machine explains reuse and connectivity before requesting a code", async () => {
   const container = installDom();
-  const { client, calls } = makeClient(baseHome);
+  const { client, calls } = makeClient({
+    ...baseHome,
+    invite: {
+      kind: "introduction",
+      reuse: "Already paired? Keep using that pairing.",
+      network: "cmux link needs a direct connection on the same network.",
+      createCode: "Create Code",
+    },
+  });
   root = createRoot(container);
   await act(async () => {
     root!.render(<AddDeviceSheetPage client={client} />);
@@ -143,6 +156,14 @@ test("transitions from Add a Device to Command-First Pair Another Machine withou
     findButton(container, "Pair Another Machine").click();
   });
 
+  expect(container.textContent).toContain("Already paired?");
+  expect(container.textContent).toContain("direct connection on the same network");
+  expect(container.textContent).not.toContain("WV86Z-7CVTT");
+  expect(calls.some((c) => c.op === AddDeviceOps.inviteNewCode)).toBe(false);
+  await act(async () => {
+    findButton(container, "Create Code").click();
+  });
+  expect(calls.filter((c) => c.op === AddDeviceOps.inviteNewCode)).toHaveLength(1);
   expect(container.textContent).toContain("cmux pair WV86Z-7CVTT");
   expect(container.textContent).toContain("Waiting for machine…");
   expect(container.querySelector(".status-dot")).toBeNull();

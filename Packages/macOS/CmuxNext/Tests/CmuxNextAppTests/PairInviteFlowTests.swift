@@ -133,6 +133,31 @@ import Testing
         PairInviteCard.spec(provider.step(), approver: provider.approver, qr: provider.qr, copied: nil)
     }
 
+    @Test func openingTheSheetDoesNotMintOrExposeACodeUntilRequested() async throws {
+        let fake = Fake()
+        let invite = fake.provider()
+        let devices = AddDeviceModel(services: AddDeviceFlowTests.Fake().services())
+        let page = AddDevicePageProvider(model: devices, inviteModel: invite)
+        page.openPairInvite(fromHome: false)
+        await settle()
+        let intro = try #require(page.snapshotJSON()["invite"])
+        #expect(intro["reuse"]?.stringValue == PairInviteStrings.reuse)
+        #expect(intro["network"]?.stringValue == PairInviteStrings.network)
+        #expect(intro["code"] == nil && intro["line"] == nil && intro["qrDataUrl"] == nil)
+        #expect(fake.mints == 0)
+        invite.newCode()
+        await settle()
+        #expect(page.snapshotJSON()["invite"]?["code"]?.stringValue == fake.invite.displayCode)
+        page.sheetClosed()
+        page.openPairInvite(fromHome: true)
+        #expect(page.snapshotJSON()["invite"] == intro)
+        invite.newCode()
+        page.sheetClosed()
+        await settle()
+        #expect(fake.mints == 1)
+        #expect(!invite.isWatching)
+    }
+
     @Test func aMintShowsTheCodeAndOpensOneSocketWithoutItsSecret() async throws {
         let fake = Fake()
         let provider = fake.provider()
@@ -162,7 +187,7 @@ import Testing
     @Test func everyStepHasWordsAndAWayOut() {
         let invite = PairInvite(code: "ABCDE12345", expiresAt: Date().addingTimeInterval(600), watchSecret: "w")
         let found = MockServerScenario.candidate
-        let steps: [PairInviteStep] = [.minting, .showing(invite), .lookingUp(invite), .review(invite, found), .approving(invite, found),
+        let steps: [PairInviteStep] = [.introduction, .minting, .showing(invite), .lookingUp(invite), .review(invite, found), .approving(invite, found),
                                        .approveFailed(invite, found, "refused"), .paired("build box"), .voided, .expired, .lost,
                                        .signedOut, .failed("rate limited")]
         let approver = ServerModel(source: MockServerSource())
@@ -226,6 +251,12 @@ import Testing
         let source = MockServerSource()
         let dialog = PairInviteDialog(model: fake.provider(source))
         dialog.open(over: nil)
+        await settle()
+        let intro = try #require(dialog.panel.dialogView)
+        #expect(fake.mints == 0)
+        #expect(intro.spec.fields.isEmpty)
+        #expect(intro.spec.lines == [PairInviteStrings.reuse, PairInviteStrings.network])
+        intro.dialog.press("newCode")
         await settle()
         fake.push(.arrived(code: MockServerScenario.offerCode))
         await settle()
@@ -300,8 +331,12 @@ import Testing
         _ = NSApplication.shared
         let fake = Fake()
         var made = 0
-        let menu = ServerMenuBarController(makeInvite: { made += 1; return PairInviteDialog(model: fake.provider()) })
+        let provider = fake.provider()
+        let menu = ServerMenuBarController(makeInvite: { made += 1; return PairInviteDialog(model: provider) })
         menu.openInvite()
+        await settle()
+        #expect(fake.mints == 0)
+        provider.newCode()
         await settle()
         #expect(fake.mints == 1)
         #expect(fake.watches.count == 1)
@@ -310,7 +345,8 @@ import Testing
         menu.openInvite()
         await settle()
         #expect(made == 1, "the card is made once and kept")
-        #expect(fake.mints == 2, "a later opening mints a new invite")
+        #expect(fake.mints == 1, "reopening waits for a new request")
+        #expect(!provider.copy(.code))
     }
 
     @Test func stoppingServingForgetsTheFoundServer() async throws {
@@ -338,12 +374,23 @@ import Testing
     @Test func aLostSocketSaysSoAndNeverReconnectsOnItsOwn() async {
         let fake = Fake()
         let provider = fake.provider()
-        await provider.mintInvite()
+        provider.opened()
+        provider.newCode()
+        await settle()
+        #expect(provider.step() == .showing(fake.invite))
+        provider.newCode()
+        await settle()
+        #expect(fake.mints == 1, "a queued press cannot replace a live invite")
         fake.socket?.finish()
         await settle()
         #expect(provider.step() == .lost)
         #expect(fake.watches.count == 1, "no reconnect loop")
         #expect(!provider.isWatching)
+        provider.newCode()
+        await settle()
+        #expect(fake.mints == 2)
+        #expect(provider.step() == .showing(fake.invite))
+        provider.closed()
     }
 
     @Test func aRefusedMintSaysWhy() async {
@@ -365,10 +412,16 @@ import Testing
         let fake = Fake()
         let source = MockServerSource()
         let provider = fake.provider(source)
-        provider.opened(again: false)
+        provider.opened()
+        await settle()
+        #expect(fake.mints == 0)
+        #expect(!provider.isWatching)
+        #expect(!provider.copy(.line))
+        provider.newCode()
+        provider.newCode()
         await settle()
         #expect(fake.mints == 1)
-        provider.opened(again: true)
+        provider.opened()
         await settle()
         #expect(fake.mints == 1, "a card already showing a live invite keeps it")
         let socket = fake.socket

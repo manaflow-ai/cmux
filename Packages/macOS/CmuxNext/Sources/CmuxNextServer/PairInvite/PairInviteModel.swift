@@ -60,13 +60,10 @@ public final class PairInviteModel {
 
     // MARK: - Opening and closing
 
-    /// A card already showing a live invite keeps it; any other opening mints a new one. The approver is followed
-    /// while the card shows.
-    public func opened(again: Bool) {
+    /// Opening explains how to reuse a pairing. Only Create Code requests an invite.
+    /// Bringing an open card back keeps its current invite.
+    public func opened() {
         followApprover()
-        guard !again || mint == .idle else { return }
-        // task-owner: one mint per opening; closed() or a newer mint supersedes it (its generation).
-        Task { [weak self] in await self?.mintInvite() }
     }
 
     /// The card closed: the socket stopped, the approval dropped. A late mint or frame is dropped (generation).
@@ -84,7 +81,7 @@ public final class PairInviteModel {
 
     // MARK: - The invite
 
-    /// Mints a new invite (the card opens, New Code). Any earlier one is dropped; the Worker voids it too (one live
+    /// Mints a new invite (Create Code or New Code). Any earlier one is dropped; the Worker voids it too (one live
     /// invite per user).
     func mintInvite() async {
         stopSocket()
@@ -106,10 +103,18 @@ public final class PairInviteModel {
         changed()
     }
 
-    /// New Code: the person's click or key on the card.
+    /// Ignore a double press or a press queued just before the card closed.
     public func newCode() {
-        // task-owner: one mint per press; a newer mint or closed() supersedes it (its generation).
-        Task { [weak self] in await self?.mintInvite() }
+        let current = generation
+        // task-owner: the first mint or closed() supersedes queued presses.
+        Task { [weak self] in
+            guard let self, self.watching != nil, self.generation == current else { return }
+            switch self.step() {
+            case .introduction, .expired, .voided, .lost, .failed: break
+            default: return
+            }
+            await self.mintInvite()
+        }
     }
 
     /// One frame from the invite's watch socket: kept for the card, and the approver told of an arrival. A frame
