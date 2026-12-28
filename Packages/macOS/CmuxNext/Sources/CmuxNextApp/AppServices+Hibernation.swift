@@ -15,7 +15,7 @@ extension AppServices {
         hibernation.isPinned = { [weak self] key in self?.locateTabOnAnyMachine(key)?.0.pinned ?? false }
         hibernation.isDownloading = { [weak self] key in self?.cache.pageRequests.downloads.isDownloading(tab: key) ?? false }
         hibernation.measureMemory = { [weak self] in await self?.resources.sample(self?.hibernationMemoryTarget ?? .pages([])).browserTabMemory() ?? [:] }
-        hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
+        hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }; hibernation.screenTabs = { [weak self] screen, window in self?.windows.controller(for: window)?.shownTabsIfScreenSelected(screen) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
         // Sweep unowned hidden agent pages before GC/recycle checks; recycle on unless CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 (#61534).
         cache.cef.beforePageRendererChecks { [weak self] in self?.madeAgentTabs?.sweepOrphans() }
