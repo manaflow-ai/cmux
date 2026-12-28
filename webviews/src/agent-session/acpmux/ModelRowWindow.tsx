@@ -9,6 +9,7 @@
 // transform, and the tests and styles that read rows as the list's children keep working. Names wrap,
 // so rows differ in height: each drawn row is measured, and a row never drawn takes the smallest
 // height measured for its kind.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -192,26 +193,33 @@ export function ModelRowWindow({
       setView(viewRef.current);
     };
     list.addEventListener("scroll", scrolled, { passive: true });
-    const resized = () => {
+    let observing = false;
+    const prepareResize = (): (() => void) | undefined => {
       if (isPageHidden(doc)) {
         pendingResize = true;
         return;
       }
       pendingResize = false;
+      if (list.clientHeight <= 0 && list.clientWidth <= 0) return;
       const previous = viewRef.current;
       const height = list.clientHeight || previous?.height || 0;
       const width = list.clientWidth;
       if (!previous || (height === previous.height && width === previous.width)) return;
-      viewRef.current = { ...previous, height, width };
-      ownCommit.current = true;
-      setView(viewRef.current);
+      const next = { ...previous, height, width };
+      const commit = () => {
+        viewRef.current = next;
+        ownCommit.current = true;
+        setView(next);
+      };
+      return observing ? () => flushSync(commit) : commit;
     };
-    const stopResize = observeElementResize(list, resized);
+    const stopResize = observeElementResize(list, prepareResize);
+    observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden) return;
       if (pendingResize) {
         pendingResize = false;
-        resized();
+        prepareResize()?.();
       }
       if (pendingScroll) {
         pendingScroll = false;

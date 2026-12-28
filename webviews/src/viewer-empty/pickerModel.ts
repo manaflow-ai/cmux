@@ -224,9 +224,10 @@ export function parsePickerPlaces(value: unknown): PickerPlace[] {
   if (!Array.isArray(rows)) return [];
   const seen = new Set<string>();
   const out: PickerPlace[] = [];
-  for (const row of rows as Array<Partial<PickerPlace> | null>) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i] as Partial<PickerPlace> | null;
     if (!row || typeof row.path !== "string" || row.path === "" || !PLACE_KINDS.has(String(row.kind))) continue;
-    const path = row.path.length > 1 ? row.path.replace(/\/+$/, "") : row.path;
+    const path = row.path.length > 1 ? stripTrailingSlashes(row.path) : row.path;
     if (seen.has(path)) continue;
     seen.add(path);
     out.push({ kind: row.kind as PickerPlaceKind, path });
@@ -237,7 +238,7 @@ export function parsePickerPlaces(value: unknown): PickerPlace[] {
 /** The standard places under `home` (the fallback when the host answers no locations). */
 export function standardPlaces(home: string | null): PickerPlace[] {
   if (!home) return [];
-  const base = home.replace(/\/+$/, "");
+  const base = stripTrailingSlashes(home);
   return [
     { kind: "home", path: base },
     { kind: "desktop", path: `${base}/Desktop` },

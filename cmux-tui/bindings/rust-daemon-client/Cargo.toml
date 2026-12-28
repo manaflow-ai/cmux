@@ -36,22 +36,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 name = "it"
 path = "tests/it/main.rs"
 
-# Referenced by --test in .github/workflows/cmux-tui-sdks.yml.
+# Referenced by --test it_live in .github/workflows/cmux-tui-sdks.yml.
 [[test]]
-name = "mirror_agent_tabs_live"
-path = "tests/mirror_agent_tabs_live.rs"
-
-# Referenced by --test in .github/workflows/cmux-tui-sdks.yml.
-[[test]]
-name = "mirror_live"
-path = "tests/mirror_live.rs"
-
-# Referenced by --test in .github/workflows/cmux-tui-sdks.yml.
-[[test]]
-name = "session_deltas_live"
-path = "tests/session_deltas_live.rs"
-
-# Referenced by --test in .github/workflows/cmux-tui-sdks.yml.
-[[test]]
-name = "spaces_live"
-path = "tests/spaces_live.rs"
+name = "it_live"
+path = "tests/it_live/main.rs"

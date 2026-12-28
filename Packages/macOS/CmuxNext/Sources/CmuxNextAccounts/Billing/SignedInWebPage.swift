@@ -1,7 +1,7 @@
 public import CmuxNextBrowser; public import CmuxNextWakeups
 import CmuxNextBrowserImport
 public import CmuxNextCloud
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 
 /// Opens cmux's own site signed in (Leo, 2026-12-01: "trying it out as a first-time user, as an individual

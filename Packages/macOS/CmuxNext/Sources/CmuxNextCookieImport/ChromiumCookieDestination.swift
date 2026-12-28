@@ -1,5 +1,6 @@
-public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import CmuxNextBrowserImport
+public import CmuxNextCompat
+public import CmuxNextWakeups
 import Foundation
 
 /// Imported cookies go to the target profile's Chromium cookie jar
@@ -14,15 +15,22 @@ public struct ChromiumCookieDestination: CookieDestination {
     }
 
     public func setCookies(_ cookies: [ImportedCookie], profileID: String) async throws -> CookieWriteResult {
-        let profile = BrowserProfileRecord.engineProfile(for: profileID) ?? .default
+        let profile = Self.engineProfile(for: profileID) ?? .default
         let writes = cookies.compactMap(Self.write(for:))
         let result: ChromiumCookieWriteResult
         do {
             result = try await write(writes, profile)
-        } catch is BrowserEngineError {
+        } catch is any BrowserStoreUnavailableError {
             throw CookieImportError.storeUnavailable
         }
         return CookieWriteResult(written: result.written, rejected: result.rejected + cookies.count - writes.count)
+    }
+
+    /// `default` -> `BrowserProfileID.default`; a lowercase UUID -> that UUID; anything else -> nil.
+    private nonisolated static func engineProfile(for wireID: String) -> BrowserProfileID? {
+        if wireID == "default" { return .default }
+        guard wireID == wireID.lowercased(), let uuid = UUID(uuidString: wireID) else { return nil }
+        return BrowserProfileID(rawValue: uuid)
     }
 
     /// Nil when the cookie has no usable URL (an empty or invalid domain).

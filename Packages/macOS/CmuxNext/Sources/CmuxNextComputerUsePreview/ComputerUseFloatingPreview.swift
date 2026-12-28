@@ -1,6 +1,6 @@
 public import AppKit
 import CmuxNextCompat
-public import CmuxNextDaemon
+public import CmuxNextPageContract
 public import CmuxNextDesign
 import CmuxNextIcons
 import ImageIO
@@ -74,10 +74,10 @@ public final class ComputerUseFloatingPreview {
         self.defaults = defaults
     }
 
-    /// Follows `store`'s `computer-use-preview` events (pushed, never polled), and the setting
+    /// Follows `computer-use-preview` events (pushed, never polled) via `subscribe`, and the setting
     /// through `enabled` (re-read on each change of what it reads, Observation); `menu`'s Computer
     /// Use menu gets its Show/Hide Floating Preview row, and owns the panel's owner from then on.
-    public func follow(_ store: DaemonStore, menu: any FloatingPreviewMenuHost, enabled: @escaping @MainActor @Sendable () -> Bool) {
+    public func follow(subscribe: (@escaping @MainActor (CmuxNextPageContract.JSONValue) -> Void) -> UInt64, menu: any FloatingPreviewMenuHost, enabled: @escaping @MainActor @Sendable () -> Bool) {
         menu.floatingPreview = MenuBarFloatingPreview(
             shown: { self.enabled ? self.isShown : nil },
             setShown: { self.setShown($0) })
@@ -90,8 +90,7 @@ public final class ComputerUseFloatingPreview {
             }
         }
         guard subscription == nil else { return }
-        subscription = store.sideEvents.subscribe { [weak self] event in
-            guard case .unknown(name: "computer-use-preview", let payload) = event else { return }
+        subscription = subscribe { [weak self] payload in
             self?.take(payload)
         }
     }
@@ -104,7 +103,7 @@ public final class ComputerUseFloatingPreview {
         apply()
     }
 
-    func take(_ payload: CmuxNextDaemon.JSONValue) {
+    func take(_ payload: CmuxNextPageContract.JSONValue) {
         guard case .object(let line) = payload, case .string(let session)? = line["session"] else { return }
         let next: Card? = if case .object(let raw)? = line["card"] { Self.card(raw) } else { nil }
         let running = next.map { !$0.done } ?? false
@@ -116,7 +115,7 @@ public final class ComputerUseFloatingPreview {
     }
 
     /// The panel's card of a preview line's `card`, nil without a session or a frame.
-    static func card(_ raw: [String: CmuxNextDaemon.JSONValue]) -> Card? {
+    static func card(_ raw: [String: CmuxNextPageContract.JSONValue]) -> Card? {
         guard case .string(let session)? = raw["session"], case .string(let frame)? = raw["frame"], frame.hasPrefix("data:image/")
         else { return nil }
         let app: String = if case .string(let app)? = raw["app"] { app } else { "" }
