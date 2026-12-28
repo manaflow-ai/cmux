@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "build": "5228153191801",
+  "notes": "notes/5228153191801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90519,
+      "title": "perf(webviews): cut Settings & Keybindings search keystroke latency via DOM reuse, ScrollArea opt-out, bitmask narrowing, and ResizeObserver measurement",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90519/hv-d08917b18d9e-flow-after.mp4",
+      "source": "manual",
+      "note": "12 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90558,
+      "title": "perf(webviews): restore React Compiler memoization on TanStackTranscript and EnvQuickSection",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90485,
+      "title": "perf(bundle): de-monomorphize high-fanout generic wrappers in cmux-scope and cmux-tui-core (Wave 55)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90523,
+      "title": "perf(bundle): type-erase cold tokio block_on calls in cmux-tui and acpmux (~-550 KiB/arch) (Wave 58)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90547,
+      "title": "fix(webviews): guard IME keyCode 229, alertdialog, and Shift chords across composer and cloud pages (Wave 45)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90547/hv-a3cab756ea2a-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90546,
+      "title": "fix(webviews): guard IME, defaultPrevented, and modifier keys in Scene, Dialog, PermissionCard, and CloudRepositoryPicker (Wave 44)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90515,
+      "title": "perf(macos): off-main DebugAXFrame, socket-queue FeedBridge, zero-roundtrip RemoteAcpmuxWire & Unicode find (wave 32)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90515/hv-8853f39934d2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90544,
+      "title": "perf(cmux-web-route): prefilter regex scans, single-pass zero-alloc query/path parsing, and zero-alloc route resolution",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90492,
+      "title": "perf(bundle): add cmux_embed::packed_struct! and pack top 18 cmux-tui localization catalogs (Wave 56)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
