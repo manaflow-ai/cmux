@@ -47,6 +47,7 @@ beforeAll(() => {
   };
   win.requestAnimationFrame = raf;
   win.cancelAnimationFrame = caf;
+  win.HTMLElement.prototype.scrollIntoView = () => undefined;
   const replacements: Record<string, unknown> = {
     window: win,
     document: win.document,
@@ -414,5 +415,125 @@ describe("TerminalHistoryPage async jump and loadOlder guards", () => {
       olderButton.click();
     });
     expect(loadResolvers.length).toBe(3);
+  });
+
+  test("blocks loadOlder while a remote jump is pending on the real store so Earlier never stays disabled after the jump finishes", async () => {
+    const pageCalls: Array<number | undefined> = [];
+    const resolvers = new Map<number, (page: TranscriptPage) => void>();
+    const hit: TranscriptHit = { pageEnd: 20, turn: 0, role: "user", snippet: "distant hit" };
+    const provider: TranscriptProvider = {
+      call: (method, params) => {
+        if (method === TERMINAL_HISTORY_FIND) {
+          return Promise.resolve({ hits: [hit], before: null }) as never;
+        }
+        const before = (params as { before?: number }).before;
+        pageCalls.push(before);
+        if (before === undefined) {
+          return Promise.resolve({
+            key: "k",
+            title: "Shell",
+            createdMs: 0,
+            updatedMs: 0,
+            turns: [{ prompt: "latest", answer: "ok", tools: [] }],
+            before: 50,
+            pageEnd: 100,
+          }) as never;
+        }
+        return new Promise<TranscriptPage>((resolve) => {
+          resolvers.set(before, resolve);
+        }) as never;
+      },
+    };
+
+    const store = new TerminalHistoryStore(provider, "k");
+    await store.load();
+    await store.find("distant");
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<TerminalHistoryPage store={store} strings={makeStrings()} />);
+    });
+
+    const olderButton = () => container!.querySelector<HTMLButtonElement>(".terminal-history-older")!;
+    const hitButton = () => container!.querySelector<HTMLButtonElement>(".terminal-history-results button")!;
+
+    // 1. Start loadOlder #1 (before=50), leaving it pending.
+    await act(async () => {
+      olderButton().click();
+    });
+    expect(pageCalls).toEqual([undefined, 50]);
+    expect(store.getSnapshot().loadingOlder).toBe(true);
+
+    // 2. Start remote jump (before=20) while loadOlder #1 is still pending.
+    await act(async () => {
+      hitButton().click();
+    });
+    expect(pageCalls).toEqual([undefined, 50, 20]);
+    expect(store.getSnapshot().loadingOlder).toBe(false);
+
+    // 3. Clicking Earlier (or calling store.loadOlder directly) while the remote jump is still pending must be blocked.
+    await act(async () => {
+      olderButton().click();
+      await store.loadOlder();
+    });
+    expect(pageCalls).toEqual([undefined, 50, 20]);
+    expect(store.getSnapshot().loadingOlder).toBe(false);
+
+    // 4. Remote jump resolves first, updating before -> 10.
+    await act(async () => {
+      resolvers.get(20)!({
+        key: "k",
+        title: "Shell",
+        createdMs: 0,
+        updatedMs: 0,
+        turns: [{ prompt: "jumped-turn", answer: "ok", tools: [] }],
+        before: 10,
+        pageEnd: 20,
+      });
+      await Promise.resolve();
+    });
+    flushRafs();
+    expect(store.getSnapshot().before).toBe(10);
+    expect(store.getSnapshot().loadingOlder).toBe(false);
+    expect(olderButton().disabled).toBe(false);
+
+    // 5. Stale loadOlder #1 resolving late does not corrupt state.
+    await act(async () => {
+      resolvers.get(50)!({
+        key: "k",
+        title: "Shell",
+        createdMs: 0,
+        updatedMs: 0,
+        turns: [{ prompt: "stale-older", answer: "no", tools: [] }],
+        before: 40,
+        pageEnd: 50,
+      });
+      await Promise.resolve();
+    });
+    expect(store.getSnapshot().before).toBe(10);
+    expect(store.getSnapshot().loadingOlder).toBe(false);
+
+    // 6. Clicking Earlier on the jumped page works immediately and fetches before=10.
+    await act(async () => {
+      olderButton().click();
+    });
+    expect(pageCalls).toEqual([undefined, 50, 20, 10]);
+    await act(async () => {
+      resolvers.get(10)!({
+        key: "k",
+        title: "Shell",
+        createdMs: 0,
+        updatedMs: 0,
+        turns: [{ prompt: "earlier-on-jumped-page", answer: "ok", tools: [] }],
+        before: null,
+        pageEnd: 10,
+      });
+      await Promise.resolve();
+    });
+    flushRafs();
+    expect(store.getSnapshot().loadingOlder).toBe(false);
+    expect(store.getSnapshot().turns[0]?.prompt).toBe("earlier-on-jumped-page");
   });
 });
