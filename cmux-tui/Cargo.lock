@@ -208,7 +208,6 @@ dependencies = [
  "cmux-local-auth",
  "cmux-redact",
  "cmux-scope",
- "cmux-tui-util",
  "getrandom 0.3.4",
  "glob",
  "ignore",
