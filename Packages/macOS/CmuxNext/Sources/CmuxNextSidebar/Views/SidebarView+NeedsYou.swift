@@ -12,15 +12,11 @@ extension SidebarView {
             SidebarSessionTree.shared.reveal(id, lists: self.model.listsHolding(id))
             self.model.click(id)
         }
-        needsYouTray.onHover = { [weak self] id in
-            self?.list.forwardWorkspaceHover(id)
-        }
+        needsYouTray.onHover = { [weak self] in self?.list.forwardWorkspaceHover($0) }
         // Keep the list's row patch handler first: it updates the realized row in place. The tray gets
         // the old/new values separately and refreshes only when the row crosses a needs-you state.
         let listPatch = model.onRowsPatched
-        model.onRowsPatched = { rows in
-            listPatch?(rows)
-        }
+        model.onRowsPatched = { listPatch?($0) }
         let previousPatch = model.onRowsPatchedWithPrevious
         model.onRowsPatchedWithPrevious = { [weak self] changes in
             previousPatch?(changes)

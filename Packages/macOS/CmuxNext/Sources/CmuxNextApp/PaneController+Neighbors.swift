@@ -15,11 +15,7 @@ extension PaneController {
     /// (`HoverWakeIntent.dwell`, 100 ms) a hidden page wakes, and a tab with no content yet loads.
     func noteHover(_ id: StripTabID?) {
         let key = id?.rawValue == currentTabKey ? nil : id?.rawValue
-        if let window = state.flatMap({ services.windows.controller(for: $0.id) }) {
-            window.sidebar.noteHoverTab(key)
-        } else {
-            services.cache.hibernation?.noteHover(key)
-        }
+        if let window = state.flatMap({ services.windows.controller(for: $0.id) }) { window.sidebar.noteHoverTab(key) } else { services.cache.hibernation?.noteHover(key) }
         hoverLoad.note(key.map { .tab($0) })
     }
 
