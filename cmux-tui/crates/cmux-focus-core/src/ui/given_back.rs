@@ -72,17 +72,33 @@ impl GivenBackInput {
             if self.window.as_deref() != Some(window) {
                 self.drop_held();
             }
+            // Fast path: nothing else held and a target is ready in this window.
+            if self.held.is_empty() && has_target {
+                self.drop_held();
+                return Some(more.to_vec());
+            }
             if self.held.is_empty() {
                 self.since_ns = Some(now_ns);
             }
-            self.window = Some(window.to_owned());
+            if self.window.as_deref() != Some(window) {
+                self.window = Some(window.to_owned());
+            }
             self.held.push(Piece { terminal: terminal.map(str::to_owned), bytes: more.to_vec() });
         }
         let window = window?;
         if self.held.is_empty() || self.window.as_deref() != Some(window) || !has_target {
             return None;
         }
-        let bytes = self.held.iter().flat_map(|piece| piece.bytes.iter().copied()).collect();
+        let bytes = if self.held.len() == 1 {
+            self.held.pop().map(|piece| piece.bytes).unwrap_or_default()
+        } else {
+            let total: usize = self.held.iter().map(|piece| piece.bytes.len()).sum();
+            let mut out = Vec::with_capacity(total);
+            for piece in &self.held {
+                out.extend_from_slice(&piece.bytes);
+            }
+            out
+        };
         self.drop_held();
         Some(bytes)
     }
