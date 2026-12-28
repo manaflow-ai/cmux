@@ -24,7 +24,11 @@ if ! gh run download "$BUNDLE_RUN" --repo "$GITHUB_REPOSITORY" -n cmux-nightly-i
 fi
 python3 -I -c 'import json, sys; m = json.load(open(sys.argv[1])); assert str(m["build"]) == sys.argv[2], (m["build"], sys.argv[2]); print("pending submission", m["submission_id"], "of build", m["build"])' pending/pending.json "$NIGHTLY_BUILD"
 mkdir -p legacy-app legacy-out
-tar -C legacy-app -xzf pending/app.tar.gz
+if command -v pigz >/dev/null 2>&1; then
+  pigz -dc pending/app.tar.gz | tar -C legacy-app -xf -
+else
+  tar -C legacy-app -xzf pending/app.tar.gz
+fi
 cp pending/release.dmg legacy-out/release.dmg
 # The accepted first DMG of a handed-off stapled-app DMG (6 h fallback).
 if [ -f pending/release.first.dmg ]; then cp pending/release.first.dmg legacy-out/release.first.dmg; fi

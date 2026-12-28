@@ -353,6 +353,8 @@ class KeptDerivedDataTests(unittest.TestCase):
             "set -euo pipefail\n"
             f'root="{root}"; summary="{root}/SUMMARY.md"\n'
             'note() { printf "%s\\n" "$*" | tee -a "$summary"; }\n'
+            'ios_sim_seed_source_packages() { :; }\n'
+            'ios_sim_dd_prune_embedded() { :; }\n'
             f'xcode_binary_module_guard() {{ echo "guard $*" >"{root}/calls"; return {rc}; }}\n'
             + guard_function(script_text())
             + f'ios_sim_dd_guard "{dd}"\necho after\n',

@@ -8,7 +8,11 @@
 # it while it is under 6 hours old). Not a failure.
 set -euo pipefail
 mkdir -p pending
-tar -C legacy-app -czf pending/app.tar.gz "cmux NIGHTLY.app"
+if command -v pigz >/dev/null 2>&1; then
+  tar -C legacy-app -cf - "cmux NIGHTLY.app" | pigz -1 > pending/app.tar.gz
+else
+  GZIP=-1 tar -C legacy-app -czf pending/app.tar.gz "cmux NIGHTLY.app"
+fi
 cp legacy-out/release.dmg pending/release.dmg
 if [ -f legacy-out/release.first.dmg ]; then cp legacy-out/release.first.dmg pending/release.first.dmg; fi
 cp "$RUNNER_TEMP/legacy.notarization.state" pending/legacy.notarization.state

@@ -11,7 +11,11 @@
 set -euo pipefail
 archive="$(find prepared-in -type f -name 'cmux-prepared-app.tar.gz' -print -quit)"
 mkdir -p prepared-app next-in
-tar -C prepared-app -xzf "$archive"
+if command -v pigz >/dev/null 2>&1; then
+  pigz -dc "$archive" | tar -C prepared-app -xf -
+else
+  tar -C prepared-app -xzf "$archive"
+fi
 app="prepared-app/cmux.app"
 info="$app/Contents/Info.plist"
 [ -f "$info" ] || { echo "prepared app has no Info.plist" >&2; exit 1; }
