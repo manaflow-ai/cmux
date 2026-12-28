@@ -78,13 +78,13 @@ import Testing
         list.onHoverTab = { tabs.append($0) }
 
         let midA = try Self.middle(of: Self.itemA.id, in: list)
-        list.updateHover(at: midA)
+        list.updateHover(midA)
         #expect(workspaces.last == Self.pinA)
         #expect(tabs.last == Self.tabA)
 
         // Moving to a sibling pinned workspace inside the same block must update hover targets.
         let midB = try Self.middle(of: Self.itemB.id, in: list)
-        list.updateHover(at: midB)
+        list.updateHover(midB)
         #expect(workspaces.last == Self.pinB)
         #expect(tabs.last == Self.tabB)
 
@@ -106,36 +106,46 @@ import Testing
         #expect((tabs.last ?? nil) == nil)
 
         // Re-hovering A and leaving clears cleanly.
-        list.updateHover(at: midA)
+        list.updateHover(midA)
         #expect(workspaces.last == Self.pinA)
         list.setHovered(nil)
         #expect((workspaces.last ?? nil) == nil)
         #expect((tabs.last ?? nil) == nil)
     }
 
-    @Test func hoveringNeedsYouTrayRowForwardsAndClearsWhenHidden() {
+    @Test func hoveringNeedsYouTrayRowForwardsReordersAndClearsWhenHidden() {
         let trayView = SidebarNeedsYouTrayView()
         var hovered: [WorkspaceID?] = []
         trayView.onHover = { hovered.append($0) }
 
-        let item1 = SidebarNeedsYou.Item(id: Self.pinA, title: "Alpha", path: [], reason: .waiting)
-        let item2 = SidebarNeedsYou.Item(id: Self.pinB, title: "Beta", path: [], reason: .failed)
-        trayView.show(SidebarNeedsYou(items: [item1, item2], unread: 0, firstUnread: nil))
+        let item1 = SidebarNeedsYouItem(id: Self.pinA, title: "Alpha", path: [], reason: .waiting)
+        let item2 = SidebarNeedsYouItem(id: Self.pinB, title: "Beta", path: [], reason: .failed)
+        var tray = SidebarNeedsYou()
+        tray.items = [item1, item2]
+        trayView.show(tray)
 
         trayView.rows[0].onHover?(true)
         #expect(hovered.last == Self.pinA)
 
-        trayView.rows[1].onHover?(true)
+        // Reordering [A, B] -> [B, A] while still hovering row 0 reconciles hoveredID to B immediately.
+        var reordered = SidebarNeedsYou()
+        reordered.items = [item2, item1]
+        trayView.show(reordered)
+        #expect(trayView.hoveredID == Self.pinB)
         #expect(hovered.last == Self.pinB)
 
-        // Removing the hovered item from the tray clears the hover target without leaking.
-        trayView.show(SidebarNeedsYou(items: [item1], unread: 0, firstUnread: nil))
+        // Hovering row 1 (now A) and shrinking tray to 1 item clears hover without leaking.
+        trayView.rows[1].onHover?(true)
+        #expect(hovered.last == Self.pinA)
+        var shrunk = SidebarNeedsYou()
+        shrunk.items = [item2]
+        trayView.show(shrunk)
         #expect(trayView.hoveredID == nil)
         #expect((hovered.last ?? nil) == nil)
 
         // Hovering and leaving explicitly clears hover.
         trayView.rows[0].onHover?(true)
-        #expect(hovered.last == Self.pinA)
+        #expect(hovered.last == Self.pinB)
         trayView.rows[0].onHover?(false)
         #expect((hovered.last ?? nil) == nil)
     }

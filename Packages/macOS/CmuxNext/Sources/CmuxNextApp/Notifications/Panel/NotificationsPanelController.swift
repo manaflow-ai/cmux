@@ -31,6 +31,7 @@ final class NotificationsPanelController {
         card.list.rowMenu = { [weak self] row in self?.menu(for: row) ?? NSMenu() }
         card.list.hover = { [weak self] row in
             self?.hoveredRow = row
+            self?.prewarmByHover = row != nil
             self?.syncPrewarm()
         }
         cardView = card
@@ -42,6 +43,8 @@ final class NotificationsPanelController {
     private var loaded = false
     private var selection = NotificationsPanelSelection()
     private var hoveredRow: NotificationsPanelRow?
+    private var prewarmByHover = false
+    private weak var prewarmedSidebar: SidebarBridge?
     private var lastPrewarmedTarget: (WorkspaceID?, String?) = (nil, nil)
     private var watch: Task<Void, Never>?
     /// Bumped per reload, so a slow reply never replaces a newer one.
@@ -95,6 +98,7 @@ final class NotificationsPanelController {
         watch = nil
         rows = []
         hoveredRow = nil
+        prewarmByHover = false
         clearPrewarm()
         guard let panel, isShown else { return }
         panel.onResignKey = nil
@@ -195,23 +199,33 @@ final class NotificationsPanelController {
     // MARK: Prewarm
 
     private func syncPrewarm() {
-        let targetRow = hoveredRow ?? selection.index(in: rows).map { rows[$0] }
+        let selectedRow = selection.index(in: rows).map { rows[$0] }
+        let targetRow = prewarmByHover ? (hoveredRow ?? selectedRow) : (selectedRow ?? hoveredRow)
         let located = targetRow?.surface.flatMap { context.services.notifications.locate(surface: $0, in: context.daemon.store) }
         let workspace = located.map { WorkspaceID($0.workspace.id) }
         let tab = located?.tab.id
+        let sidebar = context.services.windows.active?.sidebar
+        if prewarmedSidebar !== sidebar {
+            clearPrewarm()
+        }
         guard workspace != lastPrewarmedTarget.0 || tab != lastPrewarmedTarget.1 else { return }
+        guard let sidebar else {
+            lastPrewarmedTarget = (nil, nil)
+            return
+        }
+        prewarmedSidebar = (workspace != nil || tab != nil) ? sidebar : nil
         lastPrewarmedTarget = (workspace, tab)
-        guard let sidebar = context.services.windows.active?.sidebar else { return }
         sidebar.noteHoverWorkspace(workspace)
         sidebar.noteHoverTab(tab)
     }
 
     private func clearPrewarm() {
+        let sidebar = prewarmedSidebar
+        prewarmedSidebar = nil
         guard lastPrewarmedTarget.0 != nil || lastPrewarmedTarget.1 != nil else { return }
         lastPrewarmedTarget = (nil, nil)
-        guard let sidebar = context.services.windows.active?.sidebar else { return }
-        sidebar.noteHoverWorkspace(nil)
-        sidebar.noteHoverTab(nil)
+        sidebar?.noteHoverWorkspace(nil)
+        sidebar?.noteHoverTab(nil)
     }
 
     // MARK: Actions
@@ -254,6 +268,7 @@ final class NotificationsPanelController {
         case 125, 126:
             selection.move(by: event.keyCode == 125 ? 1 : -1, in: rows)
             card.select(selection.id)
+            prewarmByHover = false
             syncPrewarm()
         case 36, 76:
             guard let selected else { return false }

@@ -1,4 +1,5 @@
 package import AppKit
+import CmuxNextDesign
 package import CmuxVisibleRows
 
 /// The panel's rows: the document of its scroll view. Only the rows in the
@@ -136,6 +137,7 @@ package final class NotificationsPanelList: NSView {
             if pool.count < Self.poolLimit { pool.append(view) }
         }
         mounted = keep
+        if let window { PointerHover.refresh(in: window) }
     }
 
     private func makeView(_ row: NotificationsPanelRow) -> NotificationRowView {
