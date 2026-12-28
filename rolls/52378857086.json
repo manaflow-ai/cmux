@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52378857086",
+  "recorded_at": "2026-12-28T20:38:55Z",
+  "reason": "cmux-tui 09513a7cd10d changes the image's cmux-tui (pinned 98f3e80f9fcd)",
+  "dry_run": false,
+  "cmux_tui": "09513a7cd10dc9a1d1afb755fdfef13d167c541f",
+  "fixes": [
+    {
+      "sha": "09513a7cd10dc9a1d1afb755fdfef13d167c541f",
+      "mergedAt": "2026-12-28T12:01:16-08:00",
+      "subject": "perf(bundle): store sparse cmux-action-catalog descriptor fields out-of-line (Wave 57) (#90497)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T20:38:55Z",
+    "snapshot_id": "sh-298cfc7473c547b290a9ae02ce679b55",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52378857086): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8022ee333ebfe47b187f83e3bfc290eac0f08d22",
+    "image": "cloud-native-auto-09513a7c-52378857086-1",
+    "revision": "ci-52378857086-1",
+    "at": "2026-12-28T20:38:55Z"
+  },
+  "rolled_back": false
+}
