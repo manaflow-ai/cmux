@@ -3,16 +3,19 @@ use crate::cli::command::{Cli, Command};
 use clap::Parser;
 
 #[test]
-fn bare_history_keeps_turn_summary_mode() {
-    let cli = Cli::try_parse_from(["acpmux", "history", "chat-1"]).unwrap();
-    let Some(Command::History(args)) = cli.command else { panic!("expected History") };
+fn bare_history_keeps_turn_summary_mode() -> Result<()> {
+    let cli = Cli::try_parse_from(["acpmux", "history", "chat-1"])?;
+    let Some(Command::History(args)) = cli.command else {
+        bail!("expected History command");
+    };
     assert_eq!(args.session, "chat-1");
     assert_eq!(args.limit, None);
     assert!(!args.wants_packed_read());
+    Ok(())
 }
 
 #[test]
-fn session_history_accepts_packed_batch_flags() {
+fn session_history_accepts_packed_batch_flags() -> Result<()> {
     let cli = Cli::try_parse_from([
         "acpmux",
         "session",
@@ -29,15 +32,14 @@ fn session_history_accepts_packed_batch_flags() {
         "-n",
         "25",
         "--fresh",
-    ])
-    .unwrap();
+    ])?;
     let Some(Command::Session(crate::cli::command_session::SessionCmd::History(args))) =
         cli.command
     else {
-        panic!("expected Session(History)")
+        bail!("expected Session(History) command");
     };
     assert!(args.wants_packed_read());
-    let req = build_request("sid-1", &args).unwrap();
+    let req = build_request("sid-1", &args)?;
     assert_eq!(
         req,
         json!({
@@ -50,10 +52,11 @@ fn session_history_accepts_packed_batch_flags() {
             "fresh": true,
         })
     );
+    Ok(())
 }
 
 #[test]
-fn around_seq_seqs_outline_and_single_record_requests() {
+fn around_seq_seqs_outline_and_single_record_requests() -> Result<()> {
     let around = HistoryArgs {
         session: "s".into(),
         around_seq: Some(100),
@@ -61,12 +64,12 @@ fn around_seq_seqs_outline_and_single_record_requests() {
         ..Default::default()
     };
     assert_eq!(
-        build_request("s", &around).unwrap(),
+        build_request("s", &around)?,
         json!({"sessionId": "s", "aroundSeq": 100, "window": 5})
     );
 
     let seqs = HistoryArgs { session: "s".into(), seqs: vec![10, 12, 15], ..Default::default() };
-    assert_eq!(build_request("s", &seqs).unwrap(), json!({"sessionId": "s", "seqs": [10, 12, 15]}));
+    assert_eq!(build_request("s", &seqs)?, json!({"sessionId": "s", "seqs": [10, 12, 15]}));
 
     let outline = HistoryArgs {
         session: "s".into(),
@@ -76,7 +79,7 @@ fn around_seq_seqs_outline_and_single_record_requests() {
         ..Default::default()
     };
     assert_eq!(
-        build_request("s", &outline).unwrap(),
+        build_request("s", &outline)?,
         json!({"sessionId": "s", "before": 40, "compacted": true})
     );
 
@@ -86,10 +89,8 @@ fn around_seq_seqs_outline_and_single_record_requests() {
         offset: Some(1024),
         ..Default::default()
     };
-    assert_eq!(
-        build_request("s", &single).unwrap(),
-        json!({"sessionId": "s", "seq": 42, "offset": 1024})
-    );
+    assert_eq!(build_request("s", &single)?, json!({"sessionId": "s", "seq": 42, "offset": 1024}));
+    Ok(())
 }
 
 #[test]
