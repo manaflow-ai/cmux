@@ -82,7 +82,7 @@ export function ProjectChooser({
     },
     [],
   );
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const currentKey = current
     ? rowKey({ cwd: current, label: "", ...(currentPeer ? { peer: currentPeer } : {}) })
@@ -122,7 +122,7 @@ export function ProjectChooser({
   };
   const close = (refocus: boolean) => {
     setOpen(false);
-    if (refocus) trigger.current?.focus();
+    if (refocus) trigger?.focus();
   };
   const press = usePopoverTrigger(open, (next) => (next ? show() : close(true)), show);
   const pick = (row: Row | undefined) => {
@@ -184,7 +184,7 @@ export function ProjectChooser({
   return (
     <span className={`acpmux-picker acpmux-project${inline ? " acpmux-project-inline" : ""}`}>
       <button
-        ref={trigger}
+        ref={setTrigger}
         type="button"
         className={inline ? "acpmux-project-button" : "acpmux-context-chip acpmux-project-button"}
         aria-label={inline ? `${t("composer.folder")}: ${label}` : t("composer.folder")}
@@ -208,7 +208,7 @@ export function ProjectChooser({
         id={press["aria-controls"]}
         open={open}
         onOpenChange={(next) => (next ? show() : close(true))}
-        anchor={open ? trigger.current : null}
+        anchor={open ? trigger : null}
         label={t("composer.folder")}
         className="acpmux-menu acpmux-project-menu"
         side={side}

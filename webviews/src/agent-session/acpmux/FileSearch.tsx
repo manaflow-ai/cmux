@@ -60,6 +60,11 @@ export function FileSearch({
   // Only the newest request's answer lands; an older one that resolves late is dropped.
   const generation = useRef(0);
 
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     field.current?.focus();
     const away = (event: PointerEvent) => {
@@ -73,8 +78,6 @@ export function FileSearch({
       requests.current++;
     };
   }, []);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
 
   useEffect(() => {
     const ask = ++generation.current;
