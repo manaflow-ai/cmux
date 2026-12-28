@@ -28,7 +28,7 @@ def guard_script() -> str:
 
 
 class PublicationGuardTests(unittest.TestCase):
-    def run_guard(self, behaviour: str, timeout: int = 240):
+    def run_guard(self, behaviour: str, timeout: float = 240):
         with tempfile.TemporaryDirectory() as tmp:
             gh = Path(tmp, "gh")
             gh.write_text(f"#!/bin/sh\n{behaviour}\n")
@@ -59,13 +59,13 @@ class PublicationGuardTests(unittest.TestCase):
     def test_a_gh_timeout_is_retried_not_raised(self):
         body = '{"body": ""}'
         r = self.run_guard('n=$(cat "$COUNTER" 2>/dev/null || echo 0); echo $((n+1)) > "$COUNTER"; '
-                           'if [ "$n" = 0 ]; then sleep 5; fi; '
-                           f"echo '{body}'", timeout=1)
+                           'if [ "$n" = 0 ]; then sleep 2; fi; '
+                           f"echo '{body}'", timeout=0.35)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.runs, 2, "the timed-out gh call must be retried once")
 
     def test_a_timeout_keeps_the_refusal_gh_printed_first(self):
-        r = self.run_guard('echo "gh: API rate limit exceeded (HTTP 403)" >&2; sleep 5', timeout=1)
+        r = self.run_guard('echo "gh: API rate limit exceeded (HTTP 403)" >&2; sleep 2', timeout=0.35)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("rate limit exceeded", r.stderr)
 

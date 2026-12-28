@@ -50,13 +50,38 @@ def lines(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
 
 
+_SCRIPT_TEXTS: list[tuple[str, str, str]] | None = None
+_WORKFLOW_TEXTS: list[tuple[str, str]] | None = None
+
+
+def _scripts() -> list[tuple[str, str, str]]:
+    global _SCRIPT_TEXTS
+    if _SCRIPT_TEXTS is None:
+        _SCRIPT_TEXTS = [
+            (p.relative_to(ROOT).as_posix(), p.stem, p.read_text(encoding="utf-8", errors="replace"))
+            for p in (ROOT / "scripts").rglob("*.py")
+            if "tests" not in p.relative_to(ROOT).parts
+        ]
+    return _SCRIPT_TEXTS
+
+
+def _workflows() -> list[tuple[str, str]]:
+    global _WORKFLOW_TEXTS
+    if _WORKFLOW_TEXTS is None:
+        _WORKFLOW_TEXTS = [
+            (p.name, p.read_text(encoding="utf-8"))
+            for p in (ROOT / ".github" / "workflows").glob("*.yml")
+        ]
+    return _WORKFLOW_TEXTS
+
+
 def importers(name: str) -> set[str]:
     """The scripts outside tests/ directories that import `name`."""
     pattern = re.compile(rf"^[ \t]*(?:import|from)[ \t]+{name}\b|import_module\(.{name}\b"
                          rf"|spec_from_file_location\([^)]*\b{name}\b", re.M)
-    return {p.relative_to(ROOT).as_posix() for p in (ROOT / "scripts").rglob("*.py")
-            if "tests" not in p.relative_to(ROOT).parts and p.stem not in PARTS.get(name, {}) and p.stem != name
-            and pattern.search(p.read_text(encoding="utf-8", errors="replace"))}
+    parts = PARTS.get(name, {})
+    return {rel for rel, stem, text in _scripts()
+            if stem not in parts and stem != name and name in text and pattern.search(text)}
 
 
 def sparse_sets(text: str) -> list[list[str]]:
@@ -92,11 +117,13 @@ class RouterRatchetTest(unittest.TestCase):
                                      f"{name}.py grew past {cap} lines; R6 deletes the routers, it does not grow them")
 
     def test_no_workflow_gains_a_router(self):
+        wfs = _workflows()
         for name, (_, allowed) in ROUTERS.items():
             with self.subTest(router=name):
-                found = {p.name for p in (ROOT / ".github" / "workflows").glob("*.yml")
-                         if re.search(rf"\b{name}\b", p.read_text(encoding="utf-8"))
-                         and not fetched_for_an_importer(name, p.read_text(encoding="utf-8"))}
+                pat = re.compile(rf"\b{name}\b")
+                found = {wf_name for wf_name, text in wfs
+                         if name in text and pat.search(text)
+                         and not fetched_for_an_importer(name, text)}
                 self.assertFalse(found - allowed, f"{sorted(found - allowed)} newly call {name}; route through the "
                                                   "scheduler's inputs (CI v2 step 11), not a router")
 

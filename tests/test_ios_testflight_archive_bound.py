@@ -72,8 +72,8 @@ def _ensure_prewarmed() -> dict[str, tuple[int, str, float]]:
     block = bounded_block()
     header = (
         "set -euo pipefail\n"
-        "archive_bound_seconds=2\n"
-        "CMUX_MOBILE_ARCHIVE_POLL=0.2\n"
+        "archive_bound_seconds=1\n"
+        "CMUX_MOBILE_ARCHIVE_POLL=0.1\n"
         "archive_minutes=0\n"
         + block
     )
@@ -122,8 +122,8 @@ def run(body: str, timeout: float = 60) -> tuple[int, str, float]:
         script = Path(tmp) / "t.sh"
         script.write_text(
             "set -euo pipefail\n"
-            "archive_bound_seconds=2\n"
-            "CMUX_MOBILE_ARCHIVE_POLL=0.2\n"
+            "archive_bound_seconds=1\n"
+            "CMUX_MOBILE_ARCHIVE_POLL=0.1\n"
             "archive_minutes=0\n"
             + bounded_block()
             + body,

@@ -19,6 +19,7 @@ every reader of it sits behind the fork branch, and no workflow has one today.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import unittest
@@ -76,7 +77,12 @@ def workflow_hits(root: Path) -> list[str]:
         for path in sorted(directory.rglob("*")):
             if path.suffix not in {".yml", ".yaml"}:
                 continue
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            raw = path.read_text(encoding="utf-8")
+            if "macos-" not in raw:
+                continue
+            for number, line in enumerate(raw.splitlines(), 1):
+                if "macos-" not in line:
+                    continue
                 content = strip_comment(line)
                 if not content or ONE_JOB_MAC.search(line):
                     continue
@@ -92,19 +98,27 @@ def script_hits(root: Path) -> list[str]:
     for base in (root / "scripts", root / ".github/actions"):
         if not base.is_dir():
             continue
-        for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.suffix not in SCRIPT_SUFFIXES:
-                continue
+        paths = []
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if d not in SCRIPT_SKIP_PARTS)
+            dpath = Path(dirpath)
+            for fname in sorted(filenames):
+                if fname.startswith("test_"):
+                    continue
+                p = dpath / fname
+                if p.suffix not in SCRIPT_SUFFIXES or p.stem.endswith("_test"):
+                    continue
+                paths.append(p)
+        for path in sorted(paths):
             relative = path.relative_to(root)
-            # A unit test (test_*.py, or *_test.py beside its script) names labels as fixtures; it routes nothing.
-            if SCRIPT_SKIP_PARTS & set(relative.parts) or path.name.startswith("test_") or path.stem.endswith("_test"):
-                continue
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
+            if "macos-" not in text:
+                continue
             for number, line in enumerate(text.splitlines(), 1):
-                if line.lstrip().startswith("#"):
+                if "macos-" not in line or line.lstrip().startswith("#"):
                     continue
                 if quoted.search(FORK_BRANCH.sub("", line)):
                     hits.append(f"{relative}:{number}:{line}")

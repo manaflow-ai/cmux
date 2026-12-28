@@ -122,8 +122,8 @@ class Resume(unittest.TestCase):
 
     def run_download(self, deadline: float = 60, out: str = "out") -> tuple[subprocess.CompletedProcess, float]:
         env = {**os.environ, "GITHUB_API_URL": f"http://127.0.0.1:{self.store.server_address[1]}", "GH_TOKEN": "t",
-               "GITHUB_REPOSITORY": "o/r", "GH_TOKEN_SPARES": "", "CMUX_ARTIFACT_RANGE_STALL_SECONDS": "1",
-               "CMUX_ARTIFACT_SILENCE_SECONDS": "3"}
+               "GITHUB_REPOSITORY": "o/r", "GH_TOKEN_SPARES": "", "CMUX_ARTIFACT_RANGE_STALL_SECONDS": "0.4",
+               "CMUX_ARTIFACT_SILENCE_SECONDS": "1.0"}
         started = time.monotonic()
         done = subprocess.run(
             [sys.executable, str(SCRIPT), "--name", "app", "--run-id", "1", "--out", str(self.root / out),
@@ -162,7 +162,7 @@ class Resume(unittest.TestCase):
 
     def test_the_deadline_ends_a_moving_download_and_keeps_it(self) -> None:
         self.store.mode = "slow"
-        done, took = self.run_download(deadline=1.5)
+        done, took = self.run_download(deadline=0.7)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("deadline", done.stderr)
         self.assertLess(took, 15)
