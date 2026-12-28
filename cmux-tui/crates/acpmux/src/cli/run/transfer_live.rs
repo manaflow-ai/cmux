@@ -443,7 +443,7 @@ async fn page_one_file(
                 };
                 file.offset = current.next;
                 if let Some((report, slow)) = due {
-                    let _ = tokio::time::timeout(
+                    let _ = crate::timeout(
                         PROGRESS_TIMEOUT,
                         src.call_once("_acpmux/transfer_progress", report.clone(), Wait::Page),
                     )

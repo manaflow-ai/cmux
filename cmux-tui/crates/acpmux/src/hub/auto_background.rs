@@ -208,7 +208,7 @@ impl Hub {
         let mut moved = 0;
         loop {
             let ask = child.request(crate::claude_stdio::FOREGROUND_WORK, params.clone());
-            let Ok(Ok(answer)) = tokio::time::timeout(FOREGROUND_ASK, ask).await else {
+            let Ok(Ok(answer)) = crate::timeout(FOREGROUND_ASK, ask).await else {
                 return moved;
             };
             let mut next: Option<std::time::Duration> = None;

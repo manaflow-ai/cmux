@@ -163,7 +163,7 @@ async fn cloud_call(socket: &std::path::Path, message: &Value) -> Result<Value, 
         serde_json::from_str::<Value>(&reply)
             .map_err(|_| "this machine's cmux Cloud agent sent no answer".to_owned())
     };
-    tokio::time::timeout(CLOUD_CALL_TIMEOUT, exchange)
+    crate::timeout(CLOUD_CALL_TIMEOUT, exchange)
         .await
         .map_err(|_| "cmux's hosted MCP server did not answer in time".to_owned())?
 }
@@ -374,7 +374,7 @@ pub(crate) async fn run_mint<T>(
         let status = child.wait().await?;
         Ok::<_, std::io::Error>((stdout, len, stderr, status))
     };
-    let (stdout, len, stderr, status) = tokio::time::timeout(MINT_TIMEOUT, run)
+    let (stdout, len, stderr, status) = crate::timeout(MINT_TIMEOUT, run)
         .await
         .map_err(|_| refusal_text(Some("app.unreachable")))?
         .map_err(|_| refusal_text(None))?;

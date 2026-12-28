@@ -87,7 +87,7 @@ pub(super) async fn extension_receipt(
 ) -> Result<Value, RpcError> {
     // timeout: this receipt only acknowledges injection. A broken adapter can leave the
     // queue waiting forever. An unknown receipt must never trigger a duplicate prompt.
-    let receipt = tokio::time::timeout(std::time::Duration::from_secs(15), send)
+    let receipt = crate::timeout(std::time::Duration::from_secs(15), send)
         .await
         .map_err(|_| {
             RpcError::internal("steer.receipt_unknown: agent did not acknowledge steering")

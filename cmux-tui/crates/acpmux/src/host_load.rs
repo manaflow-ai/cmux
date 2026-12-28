@@ -377,7 +377,7 @@ pub async fn sample() -> Load {
     // `FILE_WAIT` for `heavy` and `memStall`.
     let file = crate::turns_file::read_fresh();
     let wait = if file.is_some() { FILE_WAIT } else { DAEMON_WAIT };
-    let status = tokio::time::timeout(wait, daemon_status()).await.ok().flatten();
+    let status = crate::timeout(wait, daemon_status()).await.ok().flatten();
     let mut load = reads.await.unwrap_or_default();
     load.at = crate::store::now_ms();
     let turns = file.or_else(|| status.as_ref().and_then(turns_of));

@@ -263,7 +263,7 @@ async fn run_cli_with(
             command.args(["--ref", reference]);
         }
     }
-    let output = tokio::time::timeout(
+    let output = crate::timeout(
         Duration::from_secs(if action == REPO_ADD_ACTION { 610 } else { 70 }),
         command.output(),
     )
