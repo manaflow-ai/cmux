@@ -198,12 +198,7 @@ extension ScreenContentView {
     /// keeps every view in the window (no detach), so terminal surfaces and
     /// page windows are not torn down.
     func ensureStacking() {
-        let ranks = subviews.enumerated().map { index, view in rank(view) * 100_000 + index }
-        guard ranks != ranks.sorted() else { return }
-        let table = StackingTable(ranks: Dictionary(uniqueKeysWithValues: zip(subviews.map(ObjectIdentifier.init), ranks)))
-        withExtendedLifetime(table) {
-            sortSubviews(compareStacking, context: Unmanaged.passUnretained(table).toOpaque())
-        }
+        reorderSubviewsIfNeeded(bucket: rank)
     }
 
     /// Clicks inside what a docked column covers go to the docked column
@@ -258,6 +253,35 @@ extension ScreenContentView {
             }
         }
         return result
+    }
+}
+
+extension NSView {
+    /// Reorders subviews in place only when their bucket ranks are out of non-decreasing order.
+    /// Zero allocations on the common already-ordered fast path; preserves relative order within each bucket.
+    func reorderSubviewsIfNeeded(bucket: (NSView) -> Int) {
+        let views = subviews
+        guard views.count > 1 else { return }
+        var previous = Int.min
+        var outOfOrder = false
+        for view in views {
+            let current = bucket(view)
+            if current < previous {
+                outOfOrder = true
+                break
+            }
+            previous = current
+        }
+        guard outOfOrder else { return }
+        var ranks: [ObjectIdentifier: Int] = [:]
+        ranks.reserveCapacity(views.count)
+        for (index, view) in views.enumerated() {
+            ranks[ObjectIdentifier(view)] = bucket(view) * 100_000 + index
+        }
+        let table = StackingTable(ranks: ranks)
+        withExtendedLifetime(table) {
+            sortSubviews(compareStacking, context: Unmanaged.passUnretained(table).toOpaque())
+        }
     }
 }
 
