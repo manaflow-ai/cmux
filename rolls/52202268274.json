@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52202268274",
+  "recorded_at": "2026-12-28T01:40:54Z",
+  "reason": "cmux-tui 6a66f5c596fc changes the image's cmux-tui (pinned f6027328a915)",
+  "dry_run": false,
+  "cmux_tui": "6a66f5c596fc5dca1524e58191d75468ca5245d9",
+  "fixes": [
+    {
+      "sha": "36765bc0d0681edbfce752a1bb708bd6bcc0d676",
+      "mergedAt": "2026-12-28T01:07:18Z",
+      "subject": "perf(bundle): consolidate webviews-app and agent-pane chunks into chunks.pack (-1,344 KiB APFS) (#90302)"
+    },
+    {
+      "sha": "85204ad2be2d500a52e7afc1e38b584b5441fa54",
+      "mergedAt": "2026-12-28T01:02:18Z",
+      "subject": "perf(cmux-home-rules): zero-DOM Part ser/de, direct Visitor read_pairs & streaming Frame/Tool deserializers (Wave 39) (#90284)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T01:40:54Z",
+    "snapshot_id": "sh-0068be6fdc154e1b8f3c52a37f0aa3c1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52202268274): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a3ee7e0ca68e159a88ed01c30587e7c49aa1b354",
+    "image": "cloud-native-auto-6a66f5c5-52202268274-1",
+    "revision": "ci-52202268274-1",
+    "at": "2026-12-28T01:40:54Z"
+  },
+  "rolled_back": false
+}
