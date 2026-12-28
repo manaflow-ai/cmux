@@ -119,12 +119,50 @@ pub(super) fn places<'a>(inner: &'a Inner, interface: &str) -> Vec<(&'a str, Str
         .collect()
 }
 
+fn starts_with_ignore_ascii_case(haystack: &str, lower_needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..lower_needle.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(lower_needle.as_bytes()))
+}
+
+fn contains_ignore_ascii_case(haystack: &str, lower_needle: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = lower_needle.as_bytes();
+    let Some((&first, _)) = n.split_first() else {
+        return true;
+    };
+    let Some(limit) = h.len().checked_sub(n.len()) else {
+        return false;
+    };
+    for i in 0..=limit {
+        if h.get(i).is_some_and(|b| b.to_ascii_lowercase() == first)
+            && h.get(i..i + n.len()).is_some_and(|win| win.eq_ignore_ascii_case(n))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// How well `query` (lowercase) names an item: 0 a prefix of its id or
 /// label, 1 a prefix of a word of its label, 2 anywhere in its label;
 /// `None` when it does not.
 fn rank(query: &str, id: &str, label: &str) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
+    }
+    if query.is_ascii() && id.is_ascii() && label.is_ascii() {
+        if starts_with_ignore_ascii_case(id, query) || starts_with_ignore_ascii_case(label, query) {
+            return Some(0);
+        }
+        if label
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| starts_with_ignore_ascii_case(word, query))
+        {
+            return Some(1);
+        }
+        return contains_ignore_ascii_case(label, query).then_some(2);
     }
     let label = label.to_lowercase();
     if id.to_lowercase().starts_with(query) || label.starts_with(query) {

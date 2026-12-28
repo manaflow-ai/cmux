@@ -169,9 +169,9 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     };
   }, [headings.length, measureKey, bodyRef, scrollRef, hostRef]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const rail = railRef.current;
-    if (!rail) return;
+    if (!rail || rail.clientHeight <= 0) return;
     const activeDash = rail.children[activeHeading] as HTMLElement | undefined;
     if (activeDash && rail.scrollHeight > rail.clientHeight) {
       rail.scrollTop = Math.max(0, activeDash.offsetTop - (rail.clientHeight - activeDash.offsetHeight) / 2);
@@ -181,10 +181,10 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
     setRailFade((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
   }, [activeHeading, headings.length, geometry.maxRailH]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const list = listRef.current;
-    if (!list) return;
+    if (!list || list.clientHeight <= 0) return;
     const activeItem = list.children[activeHeading] as HTMLElement | undefined;
     if (activeItem && list.scrollHeight > list.clientHeight) {
       list.scrollTop = Math.max(0, activeItem.offsetTop - (list.clientHeight - activeItem.offsetHeight) / 2);

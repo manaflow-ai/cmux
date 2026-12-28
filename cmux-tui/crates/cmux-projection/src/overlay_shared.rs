@@ -52,10 +52,6 @@ pub trait Shared: Send + Sync {
     fn publishes(&self) -> bool;
 }
 
-fn hex(key: &[u8; 32]) -> String {
-    key.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// A shared folder: `<root>/<team>/<first two hex>/<hex>`.
 pub struct Dir {
     root: PathBuf,
@@ -71,8 +67,9 @@ impl Dir {
     }
 
     fn path(&self, key: &[u8; 32]) -> PathBuf {
-        let name = hex(key);
-        let fan = name.get(..2).unwrap_or_default().to_owned();
+        let buf = crate::hex_32_buf(key);
+        let name = std::str::from_utf8(&buf).unwrap_or_default();
+        let fan = name.get(..2).unwrap_or_default();
         self.root.join(fan).join(name)
     }
 }
@@ -200,7 +197,9 @@ pub(super) fn decode_recipe(bytes: &[u8]) -> Option<(u64, Chunks)> {
         return None;
     }
     let chunks: Chunks = rest
-        .chunks_exact(36)
+        .as_chunks::<36>()
+        .0
+        .iter()
         .filter_map(|record| {
             let (hash, len) = record.split_first_chunk::<32>()?;
             Some((*hash, u32::from_le_bytes(len.try_into().ok()?)))
