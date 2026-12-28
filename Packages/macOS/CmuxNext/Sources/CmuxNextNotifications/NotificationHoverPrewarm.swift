@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 
 /// Tracks hover vs keyboard-selection prewarm state for the notifications panel and clears the
 /// receiving sidebar cleanly when the active window changes or the panel closes.
@@ -10,6 +10,7 @@ public final class NotificationsPanelPrewarmTracker<Receiver: AnyObject> {
     private var lastTarget: (String?, String?) = (nil, nil)
 
     public init() {}
+    nonisolated deinit {}
 
     public func setHovered(_ row: NotificationsPanelRow?) {
         hoveredRow = row
