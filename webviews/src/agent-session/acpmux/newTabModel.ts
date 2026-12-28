@@ -370,9 +370,19 @@ export class RecentChats {
     if (!patched) ({ top: this.top, complete: this.complete } = recentTop(sessions, this.room));
     const shown = recentSessions(this.top, this.count);
     // Rows come from the held chats only if the parents they fold under (first `count` non-children) and the rows are all held; else read every chat.
-    const enough =
-      this.complete ||
-      (shown.length >= this.count && this.top.filter((entry) => !entry.spawnedBy).length >= this.count);
+    let enough = this.complete;
+    if (!enough && shown.length >= this.count) {
+      let nonSpawned = 0;
+      for (let i = 0; i < this.top.length; i += 1) {
+        if (!this.top[i]!.spawnedBy) {
+          nonSpawned += 1;
+          if (nonSpawned >= this.count) {
+            enough = true;
+            break;
+          }
+        }
+      }
+    }
     this.shown = enough ? shown : recentSessions(sessions, this.count);
     return this.shown;
   }
@@ -384,14 +394,21 @@ export class RecentChats {
     positions: readonly number[],
   ): boolean | "same" {
     let changed = false;
-    for (const position of positions) {
+    for (let p = 0; p < positions.length; p += 1) {
+      const position = positions[p]!;
       const before = previous[position];
       const after = sessions[position];
       if (!before || !after) return false;
       const was = normalized(before);
       const now = normalized(after);
       if (was.sessionId !== now.sessionId) return false;
-      const held = this.top.findIndex((entry) => entry.sessionId === now.sessionId);
+      let held = -1;
+      for (let i = 0; i < this.top.length; i += 1) {
+        if (this.top[i]!.sessionId === now.sessionId) {
+          held = i;
+          break;
+        }
+      }
       if (held >= 0) {
         if (!recentEligible(now)) {
           if (!this.complete) return false;
@@ -400,20 +417,33 @@ export class RecentChats {
           // Falling back past the held last needs the chats after it.
           if (!this.complete && recentRank(now, this.top[held]!) > 0) return false;
           this.top[held] = now;
-          this.top.sort(recentRank);
+          let at = held;
+          while (at > 0 && recentRank(now, this.top[at - 1]!) < 0) {
+            this.top[at] = this.top[at - 1]!;
+            at -= 1;
+          }
+          while (at + 1 < this.top.length && recentRank(this.top[at + 1]!, now) < 0) {
+            this.top[at] = this.top[at + 1]!;
+            at += 1;
+          }
+          this.top[at] = now;
         }
         changed = true;
         continue;
       }
       if (!recentEligible(now)) continue;
-      const last = this.top.at(-1);
+      const last = this.top[this.top.length - 1];
       if (!this.complete && last && recentRank(now, last) > 0) continue;
-      this.top.push(now);
-      this.top.sort(recentRank);
-      if (this.top.length > this.room) {
-        this.top.pop();
+      let at = this.top.length;
+      if (at === this.room) {
         this.complete = false;
+        at -= 1;
       }
+      while (at > 0 && recentRank(now, this.top[at - 1]!) < 0) {
+        this.top[at] = this.top[at - 1]!;
+        at -= 1;
+      }
+      this.top[at] = now;
       changed = true;
     }
     return changed ? true : "same";
