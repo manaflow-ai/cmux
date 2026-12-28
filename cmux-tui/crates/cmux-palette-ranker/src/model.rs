@@ -104,16 +104,13 @@ fn word_highlights_ascii(title: &[u8], words: &[&[u8]]) -> Vec<usize> {
     marked.iter().enumerate().filter_map(|(index, &mark)| mark.then_some(index)).collect()
 }
 
-/// Scalar offsets of every case-insensitive occurrence of `words` in `title`, ascending. A match
-/// steps past itself (no overlapping occurrence of one word). Empty when lowercasing changes the
-/// title's scalar count (the offsets would point past it).
-pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
+fn word_highlights_slices(title: &str, words: &[&str]) -> Vec<usize> {
     if words.is_empty() || title.is_empty() {
         return Vec::new();
     }
     if title.is_ascii() && words.iter().all(|w| w.is_ascii()) {
         let word_slices: smallvec::SmallVec<[&[u8]; 8]> =
-            words.iter().map(String::as_bytes).collect();
+            words.iter().map(|w| w.as_bytes()).collect();
         return word_highlights_ascii(title.as_bytes(), &word_slices);
     }
     let scalars: Vec<char> = title.to_lowercase().chars().collect();
@@ -147,6 +144,17 @@ pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
     marked.iter().enumerate().filter_map(|(index, &mark)| mark.then_some(index)).collect()
 }
 
+/// Scalar offsets of every case-insensitive occurrence of `words` in `title`, ascending. A match
+/// steps past itself (no overlapping occurrence of one word). Empty when lowercasing changes the
+/// title's scalar count (the offsets would point past it).
+pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
+    if words.is_empty() || title.is_empty() {
+        return Vec::new();
+    }
+    let slices: smallvec::SmallVec<[&str; 8]> = words.iter().map(String::as_str).collect();
+    word_highlights_slices(title, &slices)
+}
+
 // MARK: A page's own query results
 
 #[derive(Debug, Deserialize)]
@@ -178,35 +186,12 @@ pub struct QueryRow {
 /// One block per section, in the order the sections first appear, each item with the query's
 /// whitespace-separated words highlighted in its title. Linear in the items.
 fn query_sections(request: &QuerySectionsRequest) -> Vec<QuerySection> {
-    let query_is_ascii = request.query.is_ascii();
-    let ascii_words: smallvec::SmallVec<[&[u8]; 8]> = if query_is_ascii {
-        request.query.split_ascii_whitespace().map(str::as_bytes).collect()
-    } else {
-        smallvec::SmallVec::new()
-    };
-    let owned_words: Vec<String> = if query_is_ascii {
-        Vec::new()
-    } else {
-        request.query.split_whitespace().map(str::to_owned).collect()
-    };
+    let words: smallvec::SmallVec<[&str; 8]> = request.query.split_whitespace().collect();
     let mut order: Vec<QuerySection> = Vec::new();
     let mut slot: HashMap<&str, usize> = HashMap::new();
     for (index, section) in request.sections.iter().enumerate() {
         let title = request.titles.get(index).map(String::as_str).unwrap_or_default();
-        let highlights = if query_is_ascii && title.is_ascii() {
-            if ascii_words.is_empty() || title.is_empty() {
-                Vec::new()
-            } else {
-                word_highlights_ascii(title.as_bytes(), &ascii_words)
-            }
-        } else if query_is_ascii {
-            let fallback: Vec<String> =
-                request.query.split_ascii_whitespace().map(str::to_owned).collect();
-            word_highlights(title, &fallback)
-        } else {
-            word_highlights(title, &owned_words)
-        };
-        let row = QueryRow { index, highlights };
+        let row = QueryRow { index, highlights: word_highlights_slices(title, &words) };
         let at = *slot.entry(section.as_str()).or_insert_with(|| {
             order.push(QuerySection { section: section.clone(), rows: Vec::new() });
             order.len() - 1
