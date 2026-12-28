@@ -403,8 +403,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const key = instance.options.getItemKey(index);
       const cached = instance.itemSizeCache.get(key);
       if (cached !== undefined) return cached;
-      const item = index < instance.measurementsCache.length ? instance.measurementsCache[index] : undefined;
-      if (item && item.key === key) return item.size;
       return estimateSize(index);
     }
     return 0;

@@ -1185,10 +1185,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (index < 0 || index >= rows.length) return false;
       const row = rows[index]!;
       const key = `${frameKey}:${rowFrameKey(row)}`;
-      const sig = `${row.version}:${measureSigBase}:${disclosureRevision()}`;
+      const sig = `${row.version}:${measureSigBaseRef.current}:${disclosureRevision()}`;
       return measuredKeysRef.current.get(key) === sig;
     },
-    [frameKey, measureSigBase, rows],
+    [frameKey, rows],
   );
 
   const measureRowElement = useCallback(
@@ -1196,15 +1196,26 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const rawIndex = element.getAttribute("data-index");
       const index = rawIndex !== null ? Number(rawIndex) : -1;
       // Never treat a zero-width / hidden scroller's layout as a real row measurement.
-      const scrollerEl = scroller.current;
-      if (scrollerEl && scrollerEl.clientWidth <= 0) return undefined;
+      if (rowWidth <= 0) return undefined;
       // Prefer `drawnHeightFromEntry` when ResizeObserver supplies `borderBoxSize` so measuring a
       // row never forces a synchronous `getBoundingClientRect()` layout (e.g. after `readOffsetIn`
       // commits new virtual rows). Both return undefined when hidden (`display: none`) or skipped;
       // returning `undefined` keeps `delta === 0` in `useChatVirtualizer` so unlaid-out rows never
       // poison `itemSizeCache` with a fallback estimate.
       const drawn = entry ? drawnHeightFromEntry(entry) : drawnHeightOf(element as HTMLElement);
-      if (drawn === undefined) return undefined;
+      if (drawn === undefined) {
+        const rowId = element.getAttribute("data-row-id");
+        if (
+          rowId !== null &&
+          index >= 0 &&
+          rows[index]?.id === rowId &&
+          index < placedLayoutRef.current.geometry.count
+        ) {
+          const prev = placedLayoutRef.current.geometry.heightAt(index);
+          if (prev > 0) return prev;
+        }
+        return undefined;
+      }
       if (index >= 0 && index < rows.length) {
         const row = rows[index]!;
         const key = `${frameKey}:${rowFrameKey(row)}`;
@@ -1220,7 +1231,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       return drawn;
     },
-    [frameKey, measureSigBase, rows],
+    [frameKey, measureSigBase, rowWidth, rows],
   );
 
   const estimateRowSize = useCallback(
@@ -1312,8 +1323,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, [virtualApi, itemSizeChanges]);
 
   const isCachedRowSizeFreshRef = useRef(isCachedRowSizeFresh);
+  const rowWidthRef = useRef(rowWidth);
   useLayoutEffect(() => {
     isCachedRowSizeFreshRef.current = isCachedRowSizeFresh;
+    rowWidthRef.current = rowWidth;
   });
 
   // A tab parked drawn (`pageDrawn(doc) === true` with `document.visibilityState === "hidden"`)
@@ -1327,7 +1340,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (doc.visibilityState !== "visible") return;
       const scrollerEl = scroller.current;
       const threadEl = thread.current;
-      if (!scrollerEl || !threadEl || scrollerEl.clientWidth <= 0) return;
+      if (!scrollerEl || !threadEl || rowWidthRef.current <= 0) return;
       const fresh = isCachedRowSizeFreshRef.current;
       for (const node of threadEl.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)) {
         const rawIndex = node.getAttribute("data-index");
@@ -2415,9 +2428,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // rows) and re-commit synchronously before paint if any mounted row shifted or stayed uncached.
       const settle = settlePassRef.current;
       if (!pendingScroll && settle && settle.session === sessionKey && settle.remaining > 0 && thread.current) {
-        let remeasured = false;
         const mountedIndices: number[] = [];
-        const canMeasure = el.clientWidth > 0;
+        const canMeasure = rowWidth > 0;
         for (const node of thread.current.querySelectorAll<HTMLElement>(TRANSCRIPT_ROW)) {
           const rawIndex = node.getAttribute("data-index");
           if (rawIndex === null) continue;
@@ -2426,13 +2438,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
           mountedIndices.push(index);
           if (canMeasure && (!virtualApi.hasCachedSize(index) || !isCachedRowSizeFresh(index))) {
             virtualApi.remeasureElement(node);
-            remeasured = true;
           }
         }
         const freshMeasurements = virtualApi.getMeasurements();
         const freshTotal = Math.max(box.height, virtualApi.getTotalSize());
         const shift = contentStartRef.current + holdOffsetRef.current;
-        let drifted = remeasured || Math.abs(freshTotal - placedLayoutRef.current.totalHeight) > 1;
+        let drifted = Math.abs(freshTotal - placedLayoutRef.current.totalHeight) > 1;
         if (!drifted) {
           for (const index of mountedIndices) {
             const item = index < freshMeasurements.length ? freshMeasurements[index] : undefined;
@@ -2477,7 +2488,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       measuredKeysRef.current.clear();
     }
     let measuredCount = 0;
-    if (thread.current && el.clientWidth > 0) {
+    if (thread.current && rowWidth > 0) {
       const cache = measuredKeysRef.current;
       const disclosureRev = disclosureRevision();
       const measured: { index: number; size: number }[] = [];
