@@ -12,7 +12,6 @@ import { ICON_FLOOR, ICON_STROKE, ROW_VIEWBOX } from "../../agent-session/acpmux
 import { useIcons } from "../../agent-session/acpmux/icons/iconsContextModel";
 import type { IconAccent, IconLayer, IconPack } from "../../agent-session/acpmux/icons/types";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
-import { onCmuxThemeChange } from "../../ui/themeEvent";
 import {
   blockHeight,
   isFoldable,
@@ -90,10 +89,10 @@ function subscribeAppearance(listener: () => void) {
     resolvedColorCache.clear();
     listener();
   };
-  const stopTheme = onCmuxThemeChange(onTheme, view);
+  view.addEventListener("cmux-theme", onTheme);
   return () => {
     stopRoot();
-    stopTheme();
+    view.removeEventListener("cmux-theme", onTheme);
   };
 }
 
