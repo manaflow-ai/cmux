@@ -245,7 +245,7 @@ pub(crate) fn format_compact_event(v: &Value) -> String {
 }
 
 /// `acpmux session tail` (default unfiltered JSON-lines mode).
-#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) async fn tail(
     client: Arc<Client>,
     key: &str,
