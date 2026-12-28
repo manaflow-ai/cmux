@@ -556,12 +556,14 @@ export const SubagentTray = memo(function SubagentTray({
     finished: readonly TrayItem[];
     seen: ReadonlySet<string>;
     baseCards: readonly TrayCard[];
+    leaving: ReadonlyMap<string, Leaving>;
     drawn: readonly DrawnCard[];
   }>(() => ({
     items,
     finished,
     seen: new Set([...items.map(itemKey), ...finished.map(itemKey)]),
     baseCards,
+    leaving: NO_LEAVING,
     drawn: foldPresent ? withLeaving(baseCards, NO_LEAVING) : NO_DRAWN,
   }));
   let activeLeaving = leaving;
@@ -600,10 +602,10 @@ export const SubagentTray = memo(function SubagentTray({
       setLeaving(next);
     }
     const nextDrawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
-    setListTrack({ items, finished, seen: keys, baseCards, drawn: nextDrawn });
-  } else if (listTrack.baseCards !== baseCards) {
+    setListTrack({ items, finished, seen: keys, baseCards, leaving: activeLeaving, drawn: nextDrawn });
+  } else if (listTrack.baseCards !== baseCards || listTrack.leaving !== activeLeaving) {
     const nextDrawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
-    setListTrack({ ...listTrack, baseCards, drawn: nextDrawn });
+    setListTrack({ ...listTrack, baseCards, leaving: activeLeaving, drawn: nextDrawn });
   }
   // The crown's bar gives things up in one order as it narrows, never drawing one over another (crownFit.ts).
   const [crownBar, setCrownBar] = useState<HTMLDivElement | null>(null);
