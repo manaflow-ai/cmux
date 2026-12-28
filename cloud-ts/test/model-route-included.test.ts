@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { ThreadInfo, ToMachine } from "@cloud-ts/protocol";
+import type { ChatEvent, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import type { AccountTokenResult, IncludedModels, ModelUsageResponse } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ACCOUNT_TOKEN, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { CloudClient } from "@cloud-ts/client";
@@ -155,7 +155,9 @@ function bridge(extra: Record<string, string>) {
     return (await peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] })).sessionId;
   };
   const prompt = (sessionId: string, t: string) => peer.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: t }] });
-  return { open, prompt, stop: () => proc.kill() };
+  const pick = (sessionId: string, model: string) =>
+    peer.request("session/set_model", { sessionId, modelId: `claude/${model}`, _meta: { acpmux: { inferenceMode: "zdr" } } });
+  return { open, prompt, pick, stop: () => proc.kill() };
 }
 
 async function until<T>(f: () => T | undefined | false | null | Promise<T | undefined | false | null>, ms = 10_000): Promise<T> {
@@ -325,6 +327,42 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
   }
 });
 
+test("the bridge waits for its own model answer when a resume or unrelated picker update arrives first", async () => {
+  const token = await jwt({ sub: "bridge-confirm", email: "bridge-confirm@example.test", email_verified: true });
+  writeFileSync(tokenFile, JSON.stringify({ access_token: token, expires_in: 600 }));
+  const b = bridge({ CMUX_CLOUD_V2_AGENT: "claude", CMUX_CLOUD_V2_TOKEN_COMMAND: JSON.stringify(["cat", tokenFile]) });
+  try {
+    const session = await b.open();
+    await b.prompt(session, "!config");
+    const [thread] = await threadsOf(token);
+    const id = thread!.id;
+    const link = await app.control.waitLink(thread!.machineId!);
+    const send = link.send;
+    const selected = "particle-ai/particle-1";
+    await b.pick(session, selected);
+    expect(app.control.getThread(id)).toMatchObject({ model: selected, inferenceMode: "zdr" });
+    // Before the machine receives this change, deliver a stale confirmation and a fresh notification.
+    link.send = (m) => {
+      if (m.op === "session.config" && m.sessionId === thread!.sessionId) {
+        app.control.append(id, { t: "config", options: { model: m.model }, configMid: "stale" });
+        app.control.append(id, { t: "config", options: { model: selected } });
+      }
+      send(m);
+    };
+    try {
+      await expect(b.pick(session, "particle-ai/unknown")).rejects.toThrow("could not set model");
+    } finally {
+      link.send = send;
+    }
+    expect(app.control.getThread(id)).toMatchObject({ model: selected, inferenceMode: "zdr" });
+    await b.prompt(session, "!messages after rejection");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ mode: "zdr", body: { model: selected } });
+  } finally {
+    b.stop();
+  }
+}, 30_000);
+
 test("a refused Cloud model never replaces the accepted model for messages, token counts or resume", async () => {
   const token = await jwt({ sub: "model-refusal", email: "model-refusal@example.test", email_verified: true });
   const client = new CloudClient({ baseUrl: app.url, token });
@@ -389,7 +427,7 @@ test("a pending or rejected first model change cannot authorize prepaid inferenc
     const route = modelRouteFeature.of(app.control.ctx);
     // A resume, notification or error from an earlier setting can arrive before the answer.
     // Even an unsolicited report of the requested model must not authorize a charge.
-    const report = (ev: import("@cloud-ts/protocol").ChatEvent) =>
+    const report = (ev: ChatEvent) =>
       app.control.onMachineMessage(thread.machineId!, link, { op: "session.event", sessionId: thread.sessionId, ev });
     report({ t: "config", options: { model: "alpha" } });
     report({ t: "error", message: "could not set effort high" });
@@ -413,6 +451,46 @@ test("a pending or rejected first model change cannot authorize prepaid inferenc
   await client.configure(id, { model: "particle-ai/particle-1", inferenceMode: "free_zdr" });
   await until(() => app.control.getThread(id)?.inferenceMode === "free_zdr");
   expect(await client.thread(id)).toMatchObject({ model: "particle-ai/particle-1", inferenceMode: "free_zdr" });
+}, 30_000);
+
+test("model changes require a confirming machine and a late answer cannot override a retry", async () => {
+  const token = await jwt({ sub: "model-retry", email: "model-retry@example.test", email_verified: true });
+  const client = new CloudClient({ baseUrl: app.url, token });
+  const { id } = await client.createThread({ agent: "claude", model: "alpha", prompt: "!config" });
+  await until(() => app.control.getThread(id)?.marks.turn_end !== undefined);
+  const thread = await client.thread(id);
+  const link = await app.control.waitLink(thread.machineId!);
+  const send = link.send;
+  const confirms = link.confirmsConfig;
+  const model = "particle-ai/particle-1";
+  const pick = () => client.configure(id, { model, inferenceMode: "zdr" });
+  try {
+    link.confirmsConfig = false;
+    await expect(pick()).rejects.toThrow("Update the Cloud agent");
+    expect((await client.thread(id)).pendingInference).toBeUndefined();
+    link.confirmsConfig = confirms;
+    link.send = (m) => { if (m.op !== "session.config" || m.sessionId !== thread.sessionId) send(m); };
+    const first = await pick();
+    const pending = (await client.thread(id)).pendingInference!;
+    expect(pending.mid).toBe(first.configMid!);
+    // Move only the saved request time back. A lost socket answer must allow an explicit retry.
+    app.control.updateThread(id, { pendingInference: { ...pending, at: Date.now() - 20_000 } });
+    const retry = await client.configure(id, { model, inferenceMode: "free_zdr" });
+    expect(retry.configMid).not.toBe(first.configMid);
+    const confirm = (configMid?: string) => app.control.onMachineMessage(thread.machineId!, link, {
+      op: "session.event", sessionId: thread.sessionId, ev: { t: "config", options: { model }, configMid },
+    });
+    confirm(first.configMid);
+    expect((await client.thread(id)).inferenceMode).toBeUndefined();
+    expect((await client.thread(id)).pendingInference?.mid).toBe(retry.configMid!);
+    confirm(retry.configMid);
+    expect(await client.thread(id)).toMatchObject({ model, inferenceMode: "free_zdr" });
+    expect((await client.thread(id)).pendingInference).toBeUndefined();
+    app.control.onMachineMessage(thread.machineId!, link, { op: "session.got", mid: retry.configMid! });
+  } finally {
+    link.confirmsConfig = confirms;
+    link.send = send;
+  }
 }, 30_000);
 
 test("the owner's Cloud route survives a settings change and machine headers never choose a billing or retention mode", async () => {
@@ -770,7 +848,12 @@ test("pinned HTTP requests authenticate, deduplicate and check the saved mode be
   expect((await client.thread(id)).effort).not.toBe("high");
   await client.configure(id, { effort: "high", inferenceMode: body.inferenceMode });
   expect(await client.thread(id)).toMatchObject({ effort: "high", inferenceMode: body.inferenceMode });
-  await client.prompt(id, "next", { inferenceMode: body.inferenceMode });
+  const submission = { inferenceMode: body.inferenceMode, submissionId: "pinned-second" };
+  const next = await client.prompt(id, "next", submission);
+  const retry = await client.prompt(id, "next", submission);
+  expect(retry.promptId).toBe(next.promptId);
+  expect(retry.replayFrom).toBeNumber();
+  await expect(client.prompt(id, "next", { ...submission, inferenceMode: "zdr" })).rejects.toThrow("Start a new chat");
   await until(() => userEvents().length === 2);
   expect(userEvents()).toEqual(["once", "next"]);
 });

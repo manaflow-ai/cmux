@@ -845,9 +845,8 @@ export function modelRoute(): ModelRouteFeature {
       // Never route that call with the previous billing choice or the account's default.
       const priorModel = thread?.model;
       const priorMode = thread?.inferenceMode;
-      const changing = () => api.method === "POST" && (thread?.pendingInference || thread?.model !== priorModel || thread?.inferenceMode !== priorMode);
       const retryModel = () => routeError(family, 503, "api_error", "Waiting for the agent to confirm the model. Try again.");
-      if (changing()) return retryModel();
+      if (api.method === "POST" && thread?.pendingInference) return retryModel();
       let r = resolve(family, thread);
       // The person's own login is not here (this plane restarted, or it ran out): a client that holds it is asked
       // on the thread, and the call waits for it rather than failing the agent's turn.
@@ -891,7 +890,11 @@ export function modelRoute(): ModelRouteFeature {
       const pinnedModel = thread?.inferenceMode && thread.model?.includes("/") ? thread.model : undefined;
       const inc = source === "included" && !pinnedModel ? await includedOf(thread?.createdBy) : undefined;
       // Reading the request, refreshing the login or fetching the catalog can race a model change.
-      if (changing()) return retryModel();
+      // Two requests can also share the same trial lookup. The first pins exactly the free
+      // trial the second is about to use, without a model change or permission to spend.
+      const sameTrial = !priorMode && thread?.inferenceMode === "free_zdr" && inc?.freeMode === "free_zdr";
+      if (api.method === "POST" && (thread?.pendingInference || thread?.model !== priorModel || (thread?.inferenceMode !== priorMode && !sameTrial)))
+        return retryModel();
       // Today's preference cannot tell us whether an older chat contains ZDR turns.
       // Never send its history on a shared route. A free trial can only narrow its use.
       if (source === "included" && api.method === "POST" && !thread?.inferenceMode) {

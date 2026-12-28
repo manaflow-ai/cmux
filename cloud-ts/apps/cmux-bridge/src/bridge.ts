@@ -246,7 +246,14 @@ type Turn = {
 };
 
 /** A pick sent to the machine, waiting for the `config` event that says what is in effect. */
-type Configuring = { resolve: () => void; reject: (e: Error) => void; errors: string[]; timer: ReturnType<typeof setTimeout> };
+type Configuring = {
+  resolve: () => void;
+  reject: (e: Error) => void;
+  errors: string[];
+  timer: ReturnType<typeof setTimeout>;
+  // Events can arrive on the socket before the HTTP response identifies our request.
+  modelPick?: { model: string; mid?: string; answers: Map<string, string | null> };
+};
 
 type Session = SessionRecord & {
   id: string;
@@ -1005,6 +1012,8 @@ export class Bridge {
     // the draft only after the read, with no await before changing the pick.
     const [agent, model] = key === "model" ? splitModel(value) : [];
     const offer = model ? await this.includedOffer(agent ?? s.agent, model) : undefined;
+    if (s.configuring && (s.configuring.modelPick || (key === "model" && (s.inferenceMode || inferenceModeOf(p) || offer?.inferenceMode))))
+      throw new RpcError(-32602, "The previous setting is still being confirmed. Try again.");
     const before = { agent: s.agent, model: s.model, inferenceMode: s.inferenceMode, effort: s.effort, mode: s.mode, size: s.size, config: s.config };
     let sent = value;
     if (key === "mode") s.mode = value as PermissionMode;
@@ -1058,12 +1067,21 @@ export class Bridge {
   private async configure(s: Session, patch: { model?: string; inferenceMode?: SessionRecord["inferenceMode"]; effort?: string; mode?: string; config?: Record<string, string> }) {
     try {
       if (!s.subscribed) this.subscribe(s, await this.within(this.lastSeq(s), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread"));
+      const modelPick: Configuring["modelPick"] = patch.model && s.inferenceMode ? { model: patch.model, answers: new Map() } : undefined;
       const answered = new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => this.settleConfig(s), this.o.configWaitMs ?? 10_000);
-        s.configuring = { resolve, reject, errors: [], timer };
+        const timer = setTimeout(() => {
+          if (modelPick) reject(new RpcError(-32603, "The agent did not confirm the model. Choose it again to retry."));
+          else this.settleConfig(s);
+        }, this.o.configWaitMs ?? 10_000);
+        s.configuring = { resolve, reject, errors: [], timer, modelPick };
       });
       answered.catch(() => {}); // awaited below; a failure of the call itself comes first
-      await this.within(this.client.configure(s.threadId!, { ...patch, inferenceMode: s.inferenceMode }), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+      const reply = await this.within(this.client.configure(s.threadId!, { ...patch, inferenceMode: s.inferenceMode }), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+      if (modelPick) {
+        if (!reply?.configMid) throw new RpcError(-32603, "The Cloud server could not confirm the model change.");
+        modelPick.mid = reply.configMid;
+        this.settleConfig(s);
+      }
       await answered;
     } catch (e) {
       if (s.configuring) clearTimeout(s.configuring.timer);
@@ -1075,6 +1093,12 @@ export class Bridge {
   private settleConfig(s: Session) {
     const c = s.configuring;
     if (!c) return;
+    if (c.modelPick) {
+      const { answers, mid } = c.modelPick;
+      if (!mid || !answers.has(mid)) return;
+      const failure = answers.get(mid);
+      if (failure) c.errors.push(failure);
+    }
     s.configuring = undefined;
     clearTimeout(c.timer);
     if (c.errors.length) c.reject(new RpcError(-32602, c.errors.join("; ")));
@@ -1811,6 +1835,10 @@ export class Bridge {
         // What is in effect now: after a pick from here or anywhere else, or a mode the agent changed itself.
         if (s.thread) s.thread.options = ev.options;
         if (!live) return;
+        if (s.configuring?.modelPick && ev.configMid) {
+          const { model, answers } = s.configuring.modelPick;
+          answers.set(ev.configMid, ev.options.model === model ? null : "The agent did not apply the selected model.");
+        }
         this.settleConfig(s);
         return void this.sessionState(s).then((st) => {
           this.update(s, { sessionUpdate: "current_mode_update", currentModeId: st.modes.currentModeId });
@@ -1868,7 +1896,12 @@ export class Bridge {
         if (live) void this.askQuestion(s, ev);
         return;
       case "error":
-        if (s.configuring && live && CONFIG_ERROR.test(ev.message)) {
+        if (s.configuring?.modelPick && live && ev.configMid) {
+          s.configuring.modelPick.answers.set(ev.configMid, ev.message);
+          this.settleConfig(s);
+          return;
+        }
+        if (s.configuring && !s.configuring.modelPick && live && CONFIG_ERROR.test(ev.message)) {
           s.configuring.errors.push(ev.message);
           // A harness with no settings at all sends no `config` event after it.
           if (/no settings to change/.test(ev.message)) this.settleConfig(s);

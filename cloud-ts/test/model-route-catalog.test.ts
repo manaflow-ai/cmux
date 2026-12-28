@@ -161,6 +161,26 @@ test("concurrent calls on a legacy chat share the unresolved catalog and pin its
   }
 });
 
+test("a pending catalog read cannot spend credits after a concurrent change to prepaid", async () => {
+  const waiting = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Response>();
+  const route = await fixture(() => {
+    waiting.resolve();
+    return answer.promise;
+  });
+  try {
+    const first = route.call();
+    await waiting.promise;
+    route.thread.inferenceMode = "zdr";
+    answer.resolve(Response.json({ ...free, default_model: model, zdr_trial: { remaining: 1, limit: 5, used: 4 } }));
+    expect(await first).toBe(503);
+    expect(route.seen).toEqual([]);
+  } finally {
+    answer.resolve(new Response(null, { status: 503 }));
+    route.close();
+  }
+});
+
 test("a malformed plan cannot advertise a paid default to a new chat", async () => {
   const route = await fixture(() => Response.json({ ...free, plan: "unknown", default_model: model }));
   try {
