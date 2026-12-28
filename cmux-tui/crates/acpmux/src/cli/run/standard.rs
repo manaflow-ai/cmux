@@ -1851,6 +1851,7 @@ fn new_requires_tty(
 }
 
 /// Default `acpmux pending` output (delegates to [`super::pending::pending_output_with`]).
+#[cfg(test)]
 pub(crate) async fn pending_output(
     client: &Arc<Client>,
     via: crate::cli::list_read::Via,
