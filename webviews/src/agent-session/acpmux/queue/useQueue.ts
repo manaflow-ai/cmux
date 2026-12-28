@@ -8,7 +8,7 @@
 // (`QueueCache.note`): a key that moved and came back (a peer chat's ask A, then running, then ask
 // B, which the snapshot keys alike) still reads on the return. A read that answers after a newer one started, or after the
 // page unmounted, is dropped.
-import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isOlderDaemon, keptItems, readQueue, type QueueReply } from "./queueModel";
 
 export type QueueState =
@@ -81,11 +81,9 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
   const request = useRef(0);
   const alive = useRef(true);
   const loadRef = useRef(load);
+  loadRef.current = load;
   const keyRef = useRef(refreshKey);
-  useLayoutEffect(() => {
-    loadRef.current = load;
-    keyRef.current = refreshKey;
-  }, [load, refreshKey]);
+  keyRef.current = refreshKey;
   useEffect(() => {
     cache?.keep(state);
   }, [cache, state]);

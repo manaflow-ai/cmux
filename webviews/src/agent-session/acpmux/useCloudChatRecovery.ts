@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cloudChatState, type CloudChatIdentity, type CloudChatState } from "./cloudChatRecovery";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
@@ -86,9 +86,7 @@ export function useCloudChatRecovery({
   const resumeAttempt = useRef(0);
   const resumeInFlight = useRef(false);
   const cloudRef = useRef(cloud);
-  useLayoutEffect(() => {
-    cloudRef.current = cloud;
-  }, [cloud]);
+  cloudRef.current = cloud;
   const identity = cloud ? cloudIdentityKey(cloud) : undefined;
   useEffect(() => {
     resumeAttempt.current += 1;
@@ -149,45 +147,42 @@ export function useCloudChatRecovery({
         return;
       }
       const deadline = performance.now() + readMs;
-      await runRecoveryRead(
-        async () => {
-          const replyResult = await beforeDeadline(
-            postNative(resuming ? "cloudMachine.list" : "cloudMachine.recoveryList"),
-            deadline,
-            left.signal,
-          );
+      try {
+        const replyResult = await beforeDeadline(
+          postNative(resuming ? "cloudMachine.list" : "cloudMachine.recoveryList"),
+          deadline,
+          left.signal,
+        );
+        if (disposed) return;
+        if (replyResult.kind === "late") {
+          retry();
+          return;
+        }
+        const reply = replyResult.value;
+        const next = cloudChatState(cloudRef.current!, reply);
+        if (next !== undefined || !resuming) setState(next);
+        if (resuming && next !== "deleted" && next !== undefined) {
+          const rechecked = await beforeDeadline(recheck(), deadline, left.signal);
           if (disposed) return;
-          if (replyResult.kind === "late") {
+          if (rechecked.kind === "late") {
             retry();
             return;
           }
-          const reply = replyResult.value;
-          const next = cloudChatState(cloudRef.current!, reply);
-          if (next !== undefined || !resuming) setState(next);
-          if (resuming && next !== "deleted" && next !== undefined) {
-            const rechecked = await beforeDeadline(recheck(), deadline, left.signal);
-            if (disposed) return;
-            if (rechecked.kind === "late") {
-              retry();
-              return;
-            }
-          }
-          if (disposed) return;
-          if (next === "deleted") {
-            finishResume();
-            return;
-          }
-          retry();
-        },
-        (cause) => {
-          if (disposed) return;
-          if (resuming && cause instanceof NativeError && cause.retryable === false) {
-            finishResume(true);
-            return;
-          }
-          retry();
-        },
-      );
+        }
+        if (disposed) return;
+        if (next === "deleted") {
+          finishResume();
+          return;
+        }
+        retry();
+      } catch (cause) {
+        if (disposed) return;
+        if (resuming && cause instanceof NativeError && cause.retryable === false) {
+          finishResume(true);
+          return;
+        }
+        retry();
+      }
     };
     void read();
     return () => {
@@ -228,12 +223,4 @@ export function useCloudChatRecovery({
     slow: resuming && slow,
     error: error ? t("unavailable.resumeFailed") : undefined,
   };
-}
-
-async function runRecoveryRead(work: () => Promise<void>, onError: (cause: unknown) => void): Promise<void> {
-  try {
-    await work();
-  } catch (cause) {
-    onError(cause);
-  }
 }

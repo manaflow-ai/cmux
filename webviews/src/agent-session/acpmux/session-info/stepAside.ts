@@ -11,7 +11,7 @@
 // refused brings it back at once (`cancel`). The person's own toggle, the palette or a reveal ends the
 // step aside too (SessionInfo.tsx `useSessionInfo`). Nothing polls: the header's state, the
 // document's `visibilitychange` and a ResizeObserver on the chat say when something moved.
-import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { isPageHidden } from "../../../ui/visibleInterval";
@@ -39,9 +39,7 @@ export function useStepAside(lit: readonly string[], shell: HTMLElement | null |
   const stood = useRef<Stood | undefined>(undefined);
   const litKey = lit.join(" ");
   const litNow = useRef(litKey);
-  useLayoutEffect(() => {
-    litNow.current = litKey;
-  }, [litKey]);
+  litNow.current = litKey;
   const step = useCallback(() => {
     stood.current = { lit: litNow.current, width: shell?.clientWidth ?? 0, opened: false };
     setAside(true);
