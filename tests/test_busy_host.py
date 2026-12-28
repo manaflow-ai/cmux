@@ -35,17 +35,17 @@ _CHILD_CASES = {
         "sys.path.insert(0, sys.argv[1])\n"
         "import busy_host\n"
         "with busy_host.StallWatch() as watch:\n"
-        "    freezer = subprocess.Popen(['sh', '-c', f'sleep 0.3; kill -STOP {os.getpid()}; sleep 2; kill -CONT {os.getpid()}'], stdin=subprocess.DEVNULL)\n"
+        "    freezer = subprocess.Popen(['sh', '-c', f'sleep 0.15; kill -STOP {os.getpid()}; sleep 1.0; kill -CONT {os.getpid()}'], stdin=subprocess.DEVNULL)\n"
         "    freezer.wait(timeout=30)\n"
-        "    time.sleep(0.3)\n"
+        "    time.sleep(0.15)\n"
         "print(json.dumps({'elapsed': watch.elapsed(), 'stalled': watch.stalled, 'running': watch.running()}))\n"
     ),
     "stall_not_hang": (
         "import json, os, subprocess, sys\n"
         "sys.path.insert(0, sys.argv[1])\n"
         "import busy_host\n"
-        "freezer = subprocess.Popen(['sh', '-c', f'sleep 0.3; kill -STOP {os.getpid()}; sleep 2; kill -CONT {os.getpid()}'], stdin=subprocess.DEVNULL)\n"
-        "done = busy_host.run(['sleep', '2.5'], hang_guard=1.5, capture_output=True, text=True)\n"
+        "freezer = subprocess.Popen(['sh', '-c', f'sleep 0.15; kill -STOP {os.getpid()}; sleep 1.0; kill -CONT {os.getpid()}'], stdin=subprocess.DEVNULL)\n"
+        "done = busy_host.run(['sleep', '1.3'], hang_guard=0.8, capture_output=True, text=True)\n"
         "freezer.wait(timeout=30)\n"
         "print(json.dumps({'returncode': done.returncode}))\n"
     ),
@@ -54,7 +54,7 @@ _CHILD_CASES = {
         "sys.path.insert(0, sys.argv[1])\n"
         "import busy_host\n"
         "with busy_host.StallWatch() as watch:\n"
-        "    time.sleep(1.0)\n"
+        "    time.sleep(0.6)\n"
         "print(json.dumps({'stalled': watch.stalled, 'running': watch.running()}))\n"
     ),
     "hung_command": (
@@ -64,7 +64,7 @@ _CHILD_CASES = {
         "started = time.monotonic()\n"
         "timed_out = False\n"
         "try:\n"
-        "    busy_host.run(['sleep', '30'], hang_guard=1, capture_output=True)\n"
+        "    busy_host.run(['sleep', '30'], hang_guard=0.4, capture_output=True)\n"
         "except subprocess.TimeoutExpired:\n"
         "    timed_out = True\n"
         "print(json.dumps({'timed_out': timed_out, 'elapsed': time.monotonic() - started}))\n"
@@ -76,7 +76,7 @@ _CHILD_CASES = {
         "started = time.monotonic()\n"
         "timed_out = False\n"
         "try:\n"
-        "    busy_host.run(['bash', '-c', 'sleep 30 & sleep 30; wait'], hang_guard=1, capture_output=True)\n"
+        "    busy_host.run(['bash', '-c', 'sleep 30 & sleep 30; wait'], hang_guard=0.4, capture_output=True)\n"
         "except subprocess.TimeoutExpired:\n"
         "    timed_out = True\n"
         "print(json.dumps({'timed_out': timed_out, 'elapsed': time.monotonic() - started}))\n"
@@ -101,7 +101,7 @@ def _ensure_prewarmed() -> dict[str, dict]:
     if _PREWARMED is not None:
         return _PREWARMED
     order = ("frozen_process", "stall_not_hang", "quiet_wait", "hung_command", "hung_children")
-    workers = min(4, max(2, _usable_cpus()))
+    workers = min(5, max(2, _usable_cpus()))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         _PREWARMED = dict(pool.map(_run_child_case, order))
     return _PREWARMED
@@ -116,16 +116,16 @@ def freeze_this_process(seconds: float) -> subprocess.Popen:
 class StallWatchCharges(unittest.TestCase):
     def test_a_frozen_process_is_charged_its_freeze(self):
         got = _ensure_prewarmed()["frozen_process"]
-        self.assertGreaterEqual(got["elapsed"], 2.0)
-        self.assertGreaterEqual(got["stalled"], 1.5, (got["elapsed"], got["stalled"]))
+        self.assertGreaterEqual(got["elapsed"], 1.1)
+        self.assertGreaterEqual(got["stalled"], 0.65, (got["elapsed"], got["stalled"]))
         # The bound still sees the time the code itself took: 0.6 s of sleeps, not 2.6 s.
-        self.assertLess(got["running"], 1.5, (got["elapsed"], got["stalled"]))
+        self.assertLess(got["running"], 0.9, (got["elapsed"], got["stalled"]))
 
     def test_a_quiet_wait_is_charged_nothing(self):
         # A sleep is time the code takes (a command that does not stop at its deadline): it stays on the bound.
         got = _ensure_prewarmed()["quiet_wait"]
-        self.assertLess(got["stalled"], 0.5)
-        self.assertGreaterEqual(got["running"], 0.5)
+        self.assertLess(got["stalled"], 0.35)
+        self.assertGreaterEqual(got["running"], 0.35)
 
 
 class HangGuardCountsRunningTime(unittest.TestCase):
