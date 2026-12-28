@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "build": "5237590536101",
+  "notes": "notes/5237590536101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90569,
+      "title": "perf(bundle): solid-block XZ (CMUXPK02) for chunks.pack archives (-572 KiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90569/hv-6a1944d1d989-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90687,
+      "title": "perf(dev): accelerate cmux_worktree & prism-local-env via prism-bench git-index and fix prism-local-setup post-install doctor",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90497,
+      "title": "perf(bundle): store sparse cmux-action-catalog descriptor fields out-of-line (Wave 57)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90659,
+      "title": "perf(webviews): defer parked-tab overlay/chrome/scene/setup observers and trim hot-path placement/cron/key allocations (PR #2au)",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90659/hv-440739b36a4f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90680,
+      "title": "perf(webviews): defer parked padding/style/widget/list rAFs and trim queue/copy/layout churn (PR #2ay)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90680/hv-7987d50a2d8f-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90671,
+      "title": "perf(macos): cache hot CoreText, CoreUI, and paragraph-style allocations (PR #17)",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90671/hv-f76f12515791-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90642,
+      "title": "perf(webviews): wave 68 — eliminate hot allocations across waitingAskStore, memoryInbox, keptAttachments, autosizeModel & gitWrite",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90642/hv-4daa1f489791-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90660,
+      "title": "perf(cmux-cloud-handlers): zero-alloc wake hints/palette status/idle pause, stack UTC formatting, single-pass share_link_ok & direct JSON fields",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90670,
+      "title": "perf(webviews): defer parked tray/submenu/video work, O(N) keepOrder, and trim hot-path churn (PR #2aw)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90670/hv-aeaf4e5af65c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90654,
+      "title": "perf(cmux-mcp-connect): streaming canonical SHA-256 digests, 2-byte bigram screen/redact scans, zero-alloc classify/registry/target/shared paths",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90592,
+      "title": "perf(bundle): de-monomorphize cold slice::sort_by/sort_by_key via SliceSortErased (~-650 KiB/arch)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90584,
+      "title": "perf(macos): prewarm highlighted palette targets and clear sidebar hover leaks (Wave 8)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90584/hv-ef20335ac67f-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90602,
+      "title": "fix(webviews): guard SpanNotes/PreviewCard timers, alertdialog shortcuts & focusModality IME (Wave 50)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90602/hv-dd2f49ed5689-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    }
+  ]
+}
