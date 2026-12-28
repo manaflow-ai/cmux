@@ -14,6 +14,10 @@ public final class SettingsMobileHostAccess: MobileHostSettingsAccess {
     public var autoApprovePhones: Bool { controller.snapshot.mobile.autoApprovePhones }
     public var siteDataHandoff: Bool { controller.snapshot.mobile.siteDataHandoff }
     public var phoneFolderAccess: Bool { controller.snapshot.mobile.phoneFolderAccess }
+    public var chatFileRoots: [String] {
+        let chats = controller.chatSettings
+        return chats.roots + chats.managedRoots
+    }
 
     public func setAllowIPhoneConnections(_ enabled: Bool) async throws {
         try await controller.setSetting(at: MobileSettings.allowIPhoneConnectionsPath, to: .bool(enabled), by: .user)

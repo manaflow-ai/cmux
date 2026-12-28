@@ -16,7 +16,7 @@ final class UpdateSurfaceIslands: SidebarUpdateSurfaces {
 
     init(services: AppServices) { self.services = services }
 
-    func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { kind != .updated ? UpdateSurfaceIsland(kind: kind, services: services) : UpdatedCardIsland(source: services?.updater.map { UpdaterCardDataSource(updater: $0) { [weak services] in services?.environment.relaunchBehind != nil } }) }
+    func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { kind != .updated ? UpdateSurfaceIsland(kind: kind, services: services) : UpdatedCardIsland(source: (services?.updater).map { UpdaterCardDataSource(updater: $0) { [weak services] in services?.environment.relaunchBehind != nil } }) }
 }
 
 @MainActor

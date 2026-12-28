@@ -142,9 +142,9 @@ extension IPhoneHostService {
                 return (connection.url, connection.dashboardToken)
             },
             fileRoots: {
-                guard let chats = settings()?.chatSettings else { return [] }
+                guard let roots = settings()?.chatFileRoots else { return [] }
                 let home = FileManager.default.homeDirectoryForCurrentUser.path
-                return (chats.roots + chats.managedRoots).map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
+                return roots.map { $0.hasPrefix("~/") ? home + $0.dropFirst() : $0 }
             },
             workspaces: daemon.workspaces,
             agentTabHost: agentTabHost,

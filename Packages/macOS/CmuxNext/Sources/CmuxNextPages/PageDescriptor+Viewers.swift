@@ -97,21 +97,6 @@ public nonisolated struct MarkdownPageCommand {
 }
 
 public extension PageDescriptor {
-    /// The diff page's root: the one webviews-app build (`markdown-viewer/webviews-app` in the
-    /// app bundle's resources, built by scripts/build-webviews-app.sh), not a copy under this
-    /// module's `Resources/pages/`. Its files live outside this module, so the app registers the
-    /// root once at launch with ``registerDiffRoot(appResources:)``; the DEBUG override
-    /// `CMUX_NEXT_PAGE_ROOT_cmux_diff` still wins for the page dev loop. The one place to change
-    /// if the page moves.
-    static let diffResource = "webviews-app"
-    /// The diff page's entry html inside ``diffResource`` (named by the S3 lane).
-    static let diffEntry = "diff-page.html"
-    /// Where the diff page's root sits inside the app bundle's resources directory.
-    static func diffRoot(inAppResources resources: URL) -> URL {
-        resources.appending(path: "markdown-viewer", directoryHint: .isDirectory)
-            .appending(path: diffResource, directoryHint: .isDirectory)
-    }
-
     /// The one call the app makes at launch (diff-host S4): registers the app bundle's
     /// webviews-app directory as the `cmux.diff` root (``PageID/registerBundledRoot(_:for:)``;
     /// the first registration wins). Returns the root it registered, nil without a resources

@@ -1276,8 +1276,8 @@
       "targets": [
         "CmuxNextAgentPane",
         "CmuxNextComputerUsePreview",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
+        "CmuxNextPageContract",
         "CmuxNextTestSupport"
       ],
       "packages": [

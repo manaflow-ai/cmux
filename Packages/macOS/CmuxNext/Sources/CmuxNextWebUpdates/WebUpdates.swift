@@ -107,14 +107,14 @@ public final class WebUpdates {
     /// Starts once. Before the first page loads, pages wait for the kept update's check; after,
     /// the kept update waits for a safe point.
     private func start(bundle: Bundle, settings: (any WebUpdatesSettingsProviding)? = nil) {
-        guard !started else { return }
-        started = true
-        guard Self.isAvailable(bundle),
+        guard !started,
+              Self.isAvailable(bundle),
               let bridge = hostBridge,
               let pages = bridge.bundledPagesURL,
               let app = WebUpdater.App.bundled(pages: pages, infoPlist: bundle.bundleURL.appending(path: "Contents/Info.plist")),
               let store = WebUpdateStore.standard(bundleIdentifier: bundle.bundleIdentifier)
         else { return }
+        started = true
         Self.registerBundledFolders(bridge.overlayRegistrar, appResources: bundle.resourceURL)
         let updater = WebUpdater(store: store, app: app)
         updater.onReady = { [weak self] tree, pointer in

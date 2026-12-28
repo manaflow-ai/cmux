@@ -7,5 +7,6 @@ public protocol MobileHostSettingsAccess: AnyObject {
     var autoApprovePhones: Bool { get }
     var siteDataHandoff: Bool { get }
     var phoneFolderAccess: Bool { get }
+    var chatFileRoots: [String] { get }
     func setAllowIPhoneConnections(_ enabled: Bool) async throws
 }

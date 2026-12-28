@@ -22,7 +22,7 @@ extension IPhoneHostService {
         control.state = { [weak self] in
             guard let self, let settings = settings() else { return nil }
             return Self.remoteControlState(signedIn: auth.isSignedIn, servesPhones: servesPhones,
-                                           allowed: settings.snapshot.mobile.allowIPhoneConnections,
+                                           allowed: settings.allowIPhoneConnections,
                                            sessionID: nil, exposureConfigured: sessionExposureConfigured,
                                            exposedSessionIDs: exposedSessionIDs,
                                            blockedSessionIDs: blockedSessionIDs,

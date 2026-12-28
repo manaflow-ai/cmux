@@ -28,7 +28,7 @@ public final class PagesWebBundleBridge: WebBundleHostBridge {
 
     public func serving(tree: URL?) -> WebBundleServingState {
         let s = overlay.serving(tree: tree)
-        return WebBundleServingState(tree: s.tree, switches: s.switches)
+        return WebBundleServingState(tree: s.tree, switches: s.switched)
     }
 
     public func currentTree() async -> URL? { await overlay.current() }
@@ -36,11 +36,11 @@ public final class PagesWebBundleBridge: WebBundleHostBridge {
     public func setDevOverrideAllowed(_ allowed: Bool) { WebDevOverride.setAllowed(allowed) }
 
     public func behind(_ serving: WebBundleServingState) -> [WKWebView] {
-        served.behind(WebBundleOverlay.Serving(tree: serving.tree, switches: serving.switches))
+        served.behind(WebBundleOverlay.Serving(tree: serving.tree, switched: serving.switches))
     }
 
     @discardableResult
     public func reload(_ views: [WKWebView], to serving: WebBundleServingState) -> Int {
-        served.reload(views, to: WebBundleOverlay.Serving(tree: serving.tree, switches: serving.switches))
+        served.reload(views, to: WebBundleOverlay.Serving(tree: serving.tree, switched: serving.switches))
     }
 }

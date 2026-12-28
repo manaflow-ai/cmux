@@ -30,7 +30,7 @@ public struct ChromiumCookieDestination: CookieDestination {
     private nonisolated static func engineProfile(for wireID: String) -> BrowserProfileID? {
         if wireID == "default" { return .default }
         guard wireID == wireID.lowercased(), let uuid = UUID(uuidString: wireID) else { return nil }
-        return BrowserProfileID(uuid)
+        return BrowserProfileID(rawValue: uuid)
     }
 
     /// Nil when the cookie has no usable URL (an empty or invalid domain).

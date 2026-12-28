@@ -10,7 +10,6 @@ nonisolated extension UpdatedCardText {
     public var releaseNotes: String { UpdaterStrings.releaseNotes }
     public var pullRequestsTitle: String { UpdaterStrings.pullRequestsTitle }
     public var pullRequestsOther: String { UpdaterStrings.pullRequestsOther }
-    public var copyVersion: String { UpdaterStrings.format("updater.updatedCard.copyVersion", "Copy Version %@", version) }
     /// "+3 more" for the changes past the first `shown`; nil when every change shows.
     public func more(past shown: Int) -> String? {
         let extra = max(0, changes.count - shown) + trailingMoreCount
@@ -63,7 +62,8 @@ nonisolated extension UpdatedCardText {
                   shortVersion: shortVersion, shortFromVersion: shortFromVersion, area: area,
                   line: line, versionLine: versionLine, changes: changes,
                   trailingMoreCount: trailingMoreCount, pullRequests: pullRequests,
-                  copied: UpdaterStrings.text("updater.updatedCard.copied", "Copied"))
+                  copied: UpdaterStrings.text("updater.updatedCard.copied", "Copied"),
+                  copyVersion: UpdaterStrings.format("updater.updatedCard.copyVersion", "Copy Version %@", version))
     }
 
     private static let nightlyVersionRegex = try? NSRegularExpression(pattern: #"^[^-]+-nightly\.\d+$"#)

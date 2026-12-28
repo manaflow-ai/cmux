@@ -44,12 +44,14 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
     public var pullRequests: BuildPullRequests?
     /// Localized "Copied" suffix shown briefly after clicking the version.
     public var copied: String
+    /// Localized "Copy Version <version>" accessibility help.
+    public var copyVersion: String
 
     public init(headline: String, name: String, version: String, fromVersion: String? = nil,
                 shortVersion: String, shortFromVersion: String? = nil, area: String? = nil,
                 line: String, versionLine: String, changes: [Change] = [],
                 trailingMoreCount: Int = 0, pullRequests: BuildPullRequests? = nil,
-                copied: String = "Copied") {
+                copied: String = "Copied", copyVersion: String? = nil) {
         self.headline = headline
         self.name = name
         self.version = version
@@ -63,6 +65,7 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
         self.trailingMoreCount = trailingMoreCount
         self.pullRequests = pullRequests
         self.copied = copied
+        self.copyVersion = copyVersion ?? "Copy Version \(version)"
     }
 }
 
