@@ -367,7 +367,7 @@ async fn scoped_output_with_budget(
     // Only a listing that shows usage has the daemon read it first (`hub/usage_view.rs`); the
     // compact one shows the rows as they are. Every page asks; the daemon reads at most once
     // in 5 s, so the pages after the first take the rows that read left.
-    let usage = shows_usage(wide, json_out, fields.as_deref());
+    let usage = !count && shows_usage(wide, json_out, fields.as_deref());
     if usage {
         params.set("usage", json!(true));
     }
@@ -649,19 +649,6 @@ async fn scoped_output_with_budget(
         (Some(far), Some(scope)) => Some(format!("{far}\n{scope}")),
         (far, scope) => far.or(scope),
     };
-    if let Some(fields) = fields.as_deref() {
-        sessions = sessions.into_iter().map(|s| project_fields(&s, fields)).collect();
-    }
-    let mut v = json!({"sessions": sessions});
-    // A paged read hands on where the next rows start (null: none is left; absent: the whole
-    // list of a daemon too old for pages, which takes no cursor).
-    if let Some(next) = read.next.filter(|_| paged) {
-        v.set("nextCursor", next);
-    }
-    // Whether the relay's rows are fresh, served from its cache (`stale` rows), or missing.
-    if let Some(remote) = remote {
-        v.set("remote", remote);
-    }
     let mut out = String::new();
     if count {
         if json_out {
@@ -675,6 +662,19 @@ async fn scoped_output_with_budget(
             out.push_str(&format!("{}\n", sessions.len()));
         }
         return Ok((out, None));
+    }
+    if let Some(fields) = fields.as_deref() {
+        sessions = sessions.into_iter().map(|s| project_fields(&s, fields)).collect();
+    }
+    let mut v = json!({"sessions": sessions});
+    // A paged read hands on where the next rows start (null: none is left; absent: the whole
+    // list of a daemon too old for pages, which takes no cursor).
+    if let Some(next) = read.next.filter(|_| paged) {
+        v.set("nextCursor", next);
+    }
+    // Whether the relay's rows are fresh, served from its cache (`stale` rows), or missing.
+    if let Some(remote) = remote {
+        v.set("remote", remote);
     }
     if json_out {
         out.push_str(&serde_json::to_string_pretty(&v).unwrap_or_default());
