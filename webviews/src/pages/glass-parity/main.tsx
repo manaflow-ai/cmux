@@ -18,7 +18,6 @@ import "../shared/transientMaterial";
 import "../../ui/ui.css";
 import "../../ui/notice.css";
 import { createPageClient, type PageClient } from "../shared/pageClient";
-import { onCmuxThemeChange } from "../../ui/themeEvent";
 import {
   HOST_GLASS_ENGINES_ATTRIBUTE,
   HOST_GLASS_ROLE_ATTRIBUTE,
@@ -190,7 +189,7 @@ async function boot() {
   // the theme's surface alpha; the playground window has no wallpaper of the person's).
   const seeThrough = () => document.documentElement.setAttribute("data-cmux-see-through", "");
   seeThrough();
-  onCmuxThemeChange(seeThrough);
+  window.addEventListener("cmux-theme", seeThrough);
   // A new mode, backdrop or appearance reloads the page, which asks for the layout again.
   await load();
 }
