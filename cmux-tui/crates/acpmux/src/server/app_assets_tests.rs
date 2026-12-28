@@ -170,3 +170,98 @@ async fn app_assets_packed_links_cannot_escape_or_stand_for_another_file() {
         .unwrap();
     assert_eq!(read(dir.path(), "chunks/other.js", "text/javascript").await.0, "404 Not Found");
 }
+
+fn make_chunks_pack(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut sorted: Vec<(&[u8], &[u8])> = entries.iter().map(|(k, v)| (k.as_bytes(), *v)).collect();
+    sorted.sort_by_key(|(k, _)| *k);
+    let table_end = 12 + sorted.len() * 16;
+    let names_total: usize = sorted.iter().map(|(k, _)| k.len()).sum();
+    let mut out = Vec::new();
+    out.extend_from_slice(b"CMUXPK01");
+    out.extend_from_slice(&(sorted.len() as u32).to_le_bytes());
+    let mut name_cursor = table_end;
+    let mut data_cursor = table_end + names_total;
+    for (name, payload) in &sorted {
+        out.extend_from_slice(&(name_cursor as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data_cursor as u32).to_le_bytes());
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        name_cursor += name.len();
+        data_cursor += payload.len();
+    }
+    for (name, _) in &sorted {
+        out.extend_from_slice(name);
+    }
+    for (_, payload) in &sorted {
+        out.extend_from_slice(payload);
+    }
+    out
+}
+
+fn deflate_bytes(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(bytes)?;
+    encoder.finish()
+}
+
+#[tokio::test]
+async fn app_assets_serve_chunks_from_indexed_archive_and_respect_precedence()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    tokio::fs::create_dir(dir.path().join("chunks")).await?;
+    let js = deflate_bytes(b"export const fromArchive = true;")?;
+    let css = deflate_bytes(b".pane{display:block}")?;
+    let stale = deflate_bytes(b"stale")?;
+    let fresh_deflate = deflate_bytes(b"export const fromDeflate = true;")?;
+
+    let archive = make_chunks_pack(&[
+        ("chunk-aaa.js", &js),
+        ("chunk-aaa.css", &css),
+        ("override.js", &stale),
+        ("raw.js", &stale),
+        ("corrupt.js", &[0xff, 0xff, 0xff, 0xff]),
+    ]);
+    tokio::fs::write(dir.path().join("chunks/chunks.pack"), archive).await?;
+    tokio::fs::write(dir.path().join("chunks/override.js.deflate"), fresh_deflate).await?;
+    tokio::fs::write(dir.path().join("chunks/raw.js"), b"export const fromRaw = true;").await?;
+
+    let (status, body, kind) = read(dir.path(), "chunks/chunk-aaa.js", "text/javascript").await;
+    assert_eq!((status, kind), ("200 OK", "text/javascript"));
+    assert_eq!(body, b"export const fromArchive = true;");
+
+    let (status, body, kind) = read(dir.path(), "chunks/chunk-aaa.css", "text/css").await;
+    assert_eq!((status, kind), ("200 OK", "text/css"));
+    assert_eq!(body, b".pane{display:block}");
+
+    // Precedence: raw > sibling .deflate > chunks.pack.
+    assert_eq!(
+        read(dir.path(), "chunks/raw.js", "text/javascript").await.1,
+        b"export const fromRaw = true;"
+    );
+    assert_eq!(
+        read(dir.path(), "chunks/override.js", "text/javascript").await.1,
+        b"export const fromDeflate = true;"
+    );
+
+    // Direct requests for chunks.pack, missing entries, and corrupt payloads fail.
+    assert_eq!(read(dir.path(), "chunks/missing.js", "text/javascript").await.0, "404 Not Found");
+    assert_eq!(read(dir.path(), "chunks/corrupt.js", "text/javascript").await.0, "404 Not Found");
+    assert!(asset("/chunks/chunks.pack").is_none());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn app_assets_rejects_symlinked_chunks_pack_escape() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    tokio::fs::create_dir(dir.path().join("chunks")).await?;
+    let secret = deflate_bytes(b"secret")?;
+    let outside_pack = outside.path().join("chunks.pack");
+    tokio::fs::write(&outside_pack, make_chunks_pack(&[("secret.js", &secret)])).await?;
+    std::os::unix::fs::symlink(&outside_pack, dir.path().join("chunks/chunks.pack"))?;
+    assert_eq!(read(dir.path(), "chunks/secret.js", "text/javascript").await.0, "404 Not Found");
+    Ok(())
+}

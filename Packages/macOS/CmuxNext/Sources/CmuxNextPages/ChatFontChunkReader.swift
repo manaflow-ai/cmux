@@ -45,6 +45,13 @@ public nonisolated struct ChatFontChunkReader: Sendable {
                 return woff2
             }
         }
+        for archivedName in PagePackedFile.archiveEntryNames(in: base)
+        where matchesChunk(filename: archivedName, stem: stem) {
+            if let raw = PagePackedFile.read(base.appendingPathComponent(archivedName)),
+               let woff2 = extractWoff2(from: raw) {
+                return woff2
+            }
+        }
         return nil
     }
 

@@ -51,6 +51,33 @@ nonisolated public struct PagePackedFile {
         return inflate(compressed)
     }
 
+    /// Lists all UTF-8 entry names in a sibling `chunks.pack` archive inside `resolvedDirectory`,
+    /// returning an empty array when absent, symlink-escaping, or malformed.
+    static func archiveEntryNames(in resolvedDirectory: URL) -> [String] {
+        let archive = resolvedDirectory.appendingPathComponent(archiveName).standardizedFileURL.resolvingSymlinksInPath()
+        guard archive.deletingLastPathComponent().path == resolvedDirectory.path,
+              let mapped = try? Data(blockingContentsOf: archive, options: .mappedIfSafe) else { return [] }
+        return mapped.withUnsafeBytes { raw -> [String] in
+            let total = raw.count
+            guard total >= archiveHeaderSize, let base = raw.baseAddress else { return [] }
+            for i in 0..<archiveMagic.count where raw[i] != archiveMagic[i] { return [] }
+            let count = UInt64(readLE32(raw, at: 8))
+            let tableEnd = UInt64(archiveHeaderSize) + count * UInt64(archiveEntrySize)
+            guard count > 0, tableEnd <= UInt64(total) else { return [] }
+            var names: [String] = []
+            names.reserveCapacity(Int(count))
+            for i in 0..<Int(count) {
+                let rec = archiveHeaderSize + i * archiveEntrySize
+                let nameOff = UInt64(readLE32(raw, at: rec))
+                let nameLen = UInt64(readLE32(raw, at: rec + 4))
+                guard nameOff >= tableEnd, nameOff + nameLen <= UInt64(total) else { return [] }
+                let bytes = UnsafeRawBufferPointer(start: base.advanced(by: Int(nameOff)), count: Int(nameLen))
+                names.append(String(decoding: bytes, as: UTF8.self))
+            }
+            return names
+        }
+    }
+
     /// Stateless O(log N) binary search over a CMUXPK01 archive returning the raw-DEFLATE slice.
     static func lookupArchive(_ data: Data, name: String) -> Data? {
         let target = Array(name.utf8)
