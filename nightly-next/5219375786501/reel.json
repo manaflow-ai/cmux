@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "build": "5219375786501",
+  "notes": "notes/5219375786501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90214,
+      "title": "build(rust): extract cmux-tui-apps (47k LOC) from cmux-tui-core to parallelize Rust builds (Wave 29C)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90262,
+      "title": "perf(acpmux): eliminate _acpmux/events wasted parses, permission_auto cache misses, and Value clone/reserialize overhead",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90253,
+      "title": "perf(macos): offload Phone/Palette/Terminations/Hands/CEF JSON off MainActor and make PhoneElement.flattened O(N) (wave 24)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90253/hv-22811c6800b2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90271,
+      "title": "fix(ci): stop 4 guaranteed a fleet build package failures behind Mac fallback reruns",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90280,
+      "title": "fix(webviews): guard home keys, changelog popovers, viewer send dock, session info, and model picker quirks (wave 20)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90280/hv-89a41f0b33a2-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90281,
+      "title": "perf(webviews): eliminate 10 React Compiler bailouts across 10 hot chat components (995 memo slots)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90261,
+      "title": "perf(webviews): eliminate diff split-to-unified flash and 1-frame resize snaps in Files, Session Info, and tree titles",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90261/hv-dc2fe7f461af-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
