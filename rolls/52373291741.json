@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52373291741",
+  "recorded_at": "2026-12-28T20:15:34Z",
+  "reason": "cmux-tui 9b05aa2bdd24 changes the image's cmux-tui (pinned a3d787d28aa8)",
+  "dry_run": false,
+  "cmux_tui": "9b05aa2bdd24dcc7f8ac41c77ab35001e6e21f5a",
+  "fixes": [
+    {
+      "sha": "9b05aa2bdd24dcc7f8ac41c77ab35001e6e21f5a",
+      "mergedAt": "2026-12-28T11:34:45-08:00",
+      "subject": "perf(bundle): de-monomorphize cold slice::sort_by/sort_by_key via SliceSortErased (~-650 KiB/arch) (#90592)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T20:15:34Z",
+    "snapshot_id": "sh-09025792732e4ce1999998d6c1a42503",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52373291741): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b5d3fb8902b051c4c1f3f403a3a1938d2a61e8e3",
+    "image": "cloud-native-auto-9b05aa2b-52373291741-1",
+    "revision": "ci-52373291741-1",
+    "at": "2026-12-28T20:15:34Z"
+  },
+  "rolled_back": false
+}
