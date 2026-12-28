@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52210941770",
+  "recorded_at": "2026-12-28T02:56:57Z",
+  "reason": "cmux-tui f81e49c9ef3e changes the image's cmux-tui (pinned d10066c53f33)",
+  "dry_run": false,
+  "cmux_tui": "f81e49c9ef3eb57bd1a779e7c73a87060b4c8aa5",
+  "fixes": [
+    {
+      "sha": "e96709d8223daf49f54fefd4c083d0751e6fb68b",
+      "mergedAt": "2026-12-28T02:10:46Z",
+      "subject": "feat(acpmux): add batch names support to last and info MCP tools (#90276)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T02:56:57Z",
+    "snapshot_id": "sh-f00161e789b44cc1b4c9728472bb1fc6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52210941770): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "af92d6b0ad7775ef039c4a265a6f2a8de7e41f07",
+    "image": "cloud-native-auto-f81e49c9-52210941770-1",
+    "revision": "ci-52210941770-1",
+    "at": "2026-12-28T02:56:57Z"
+  },
+  "rolled_back": false
+}
