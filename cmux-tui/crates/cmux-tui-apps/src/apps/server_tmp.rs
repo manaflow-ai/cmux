@@ -53,10 +53,12 @@ const DARWIN_ID_LEN: std::ops::RangeInclusive<usize> = 20..=40;
 
 fn short_name(base: &Path, namespace: &str) -> String {
     use std::os::unix::ffi::OsStrExt;
-    let mut seed = base.as_os_str().as_bytes().to_vec();
-    seed.push(0);
-    seed.extend_from_slice(namespace.as_bytes());
-    Sha256::digest(&seed).iter().take(6).map(|b| format!("{b:02x}")).collect()
+    let mut hasher = Sha256::new();
+    hasher.update(base.as_os_str().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(namespace.as_bytes());
+    let digest = hasher.finalize();
+    super::hex_lower(digest.get(..6).unwrap_or_default())
 }
 
 fn fits(path: &Path) -> Result<(), String> {

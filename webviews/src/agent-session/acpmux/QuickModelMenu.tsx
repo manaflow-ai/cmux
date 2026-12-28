@@ -208,8 +208,11 @@ export function QuickModelMenu({
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
-        // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
-        popupNode.style.minWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+        const nextMinWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+        return () => {
+          // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
+          popupNode.style.minWidth = nextMinWidth;
+        };
       });
     },
     [holdsWidth, railEdges],

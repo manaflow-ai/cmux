@@ -19,7 +19,7 @@ public nonisolated struct SidebarWorkspaceStatus: Hashable, Sendable {
         self.entries = entries
         self.log = log
         self.progressLabel = progressLabel.flatMap { label in
-            let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = SidebarUTF8Helpers.trimmedWhitespaceAndNewlines(label)
             return trimmed.isEmpty ? nil : trimmed
         }
     }
@@ -50,7 +50,7 @@ public nonisolated struct SidebarWorkspaceStatus: Hashable, Sendable {
 
         /// The text, or the key when the text is blank.
         public var displayText: String {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = SidebarUTF8Helpers.trimmedWhitespaceAndNewlines(text)
             return trimmed.isEmpty ? key : trimmed
         }
     }
@@ -89,15 +89,14 @@ public nonisolated struct SidebarWorkspaceStatus: Hashable, Sendable {
         /// Nil for anything the daemon would not store.
         public init?(_ value: String?) {
             guard let value, !value.isEmpty else { return nil }
-            if let token = GroupColor(rawValue: value.lowercased()) ?? (value.lowercased() == "gray" ? .grey : nil) {
-                self = .palette(token)
+            // Hex needs its `#`: `facade` is a valid palette-shaped name.
+            if value.utf8.first == 0x23 {
+                guard let rgba = SidebarUTF8Helpers.parseHashHexRGBA(value) else { return nil }
+                self = .rgba(rgba)
                 return
             }
-            // Hex needs its `#`: `facade` is a valid palette-shaped name.
-            guard value.hasPrefix("#") else { return nil }
-            let digits = String(value.dropFirst())
-            guard digits.count == 6 || digits.count == 8, let raw = UInt32(digits, radix: 16) else { return nil }
-            self = .rgba(digits.count == 6 ? raw << 8 | 0xFF : raw)
+            guard let token = SidebarUTF8Helpers.parsePaletteColor(value) else { return nil }
+            self = .palette(token)
         }
     }
 
@@ -125,9 +124,29 @@ public nonisolated struct SidebarWorkspaceStatus: Hashable, Sendable {
     /// Every entry, the log line and the progress label, for search and
     /// accessibility (the row itself folds entries past the limit).
     public var searchText: String {
-        var parts = entries.map(\.displayText)
-        if let log { parts.append(log.text) }
-        if let progressLabel { parts.append(progressLabel) }
-        return parts.joined(separator: " ")
+        let count = entries.count + (log == nil ? 0 : 1) + (progressLabel == nil ? 0 : 1)
+        if count == 0 { return "" }
+        if count == 1 {
+            if let first = entries.first { return first.displayText }
+            if let log { return log.text }
+            return progressLabel ?? ""
+        }
+        var result = ""
+        var first = true
+        for entry in entries {
+            if !first { result.append(" ") }
+            result.append(entry.displayText)
+            first = false
+        }
+        if let log {
+            if !first { result.append(" ") }
+            result.append(log.text)
+            first = false
+        }
+        if let progressLabel {
+            if !first { result.append(" ") }
+            result.append(progressLabel)
+        }
+        return result
     }
 }

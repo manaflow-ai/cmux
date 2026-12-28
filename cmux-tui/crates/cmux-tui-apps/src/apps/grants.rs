@@ -164,7 +164,7 @@ impl Gestures {
         if getrandom::fill(&mut bytes).is_err() {
             bytes = (now.elapsed().as_nanos() ^ 0x5eed).to_le_bytes();
         }
-        let token = format!("g_{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let token = super::hex_lower_prefixed("g_", &bytes);
         self.tokens.insert(
             token.clone(),
             Token { app: app.to_string(), expires: now + ttl, spent: false },

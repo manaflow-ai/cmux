@@ -166,6 +166,27 @@ pub mod view_state;
 #[cfg(unix)]
 pub mod widgets;
 
+/// Lowercase hex encoding for `bytes` using a stack LUT (no per-byte `format!`).
+#[cfg(unix)]
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    hex_lower_prefixed("", bytes)
+}
+
+/// `<prefix><lowercase hex>` in a single pre-sized allocation.
+#[cfg(unix)]
+pub(crate) fn hex_lower_prefixed(prefix: &str, bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(prefix.len() + bytes.len() * 2);
+    out.push_str(prefix);
+    for &b in bytes {
+        let hi = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+        let lo = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+        out.push(char::from(hi));
+        out.push(char::from(lo));
+    }
+    out
+}
+
 /// Called after an app server starts or stops (the owner's keepers watch,
 /// server/owner_keepers.rs).
 pub type ServerObservers = std::sync::Arc<std::sync::Mutex<Vec<Box<dyn Fn() + Send + Sync>>>>;

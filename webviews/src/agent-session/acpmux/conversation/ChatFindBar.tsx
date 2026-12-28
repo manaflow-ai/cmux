@@ -38,9 +38,20 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     if (!node) return;
     const view = node.ownerDocument.defaultView;
     let resizeFrame = 0;
+    let lastInset = -1;
+    const preparePlace = (): (() => void) | undefined => {
+      const rect = node.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const next = rect.bottom + POPUP_CLEARANCE;
+      if (next === lastInset) return;
+      return () => {
+        lastInset = next;
+        setPopupInsetTop(next, "findBar");
+      };
+    };
     const place = () => {
       resizeFrame = 0;
-      setPopupInsetTop(node.getBoundingClientRect().bottom + POPUP_CLEARANCE, "findBar");
+      preparePlace()?.();
     };
     const schedulePlace = () => {
       if (resizeFrame) return;
@@ -48,7 +59,13 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
       else place();
     };
     place();
-    const stopResize = observeElementResize(node, place);
+    const stopResize = observeElementResize(node, () => {
+      if (resizeFrame && view?.cancelAnimationFrame) {
+        view.cancelAnimationFrame(resizeFrame);
+        resizeFrame = 0;
+      }
+      return preparePlace();
+    });
     view?.addEventListener("resize", schedulePlace, { passive: true });
     return () => {
       if (resizeFrame && view?.cancelAnimationFrame) view.cancelAnimationFrame(resizeFrame);
@@ -81,28 +98,36 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
     let lastX = "";
     let lastY = "";
     let lastW = "";
-    const measure = () => {
-      const box = node.getBoundingClientRect();
-      const view = scroller.getBoundingClientRect();
-      const x = `${box.left - view.left}px`;
-      const y = `${box.top - view.top}px`;
-      const w = `${box.width}px`;
-      if (x !== lastX) {
-        lastX = x;
-        scroller.style.setProperty("--acpmux-find-x", x);
-      }
-      if (y !== lastY) {
-        lastY = y;
-        scroller.style.setProperty("--acpmux-find-y", y);
-      }
-      if (w !== lastW) {
-        lastW = w;
-        scroller.style.setProperty("--acpmux-find-width", w);
-      }
-    };
     const doc = node.ownerDocument;
     let frame = 0;
     let pending = false;
+    const prepareMeasure = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const box = node.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      if (box.width <= 0 || view.width <= 0) return;
+      const x = `${box.left - view.left}px`;
+      const y = `${box.top - view.top}px`;
+      const w = `${box.width}px`;
+      if (x === lastX && y === lastY && w === lastW) return;
+      return () => {
+        if (x !== lastX) {
+          lastX = x;
+          scroller.style.setProperty("--acpmux-find-x", x);
+        }
+        if (y !== lastY) {
+          lastY = y;
+          scroller.style.setProperty("--acpmux-find-y", y);
+        }
+        if (w !== lastW) {
+          lastW = w;
+          scroller.style.setProperty("--acpmux-find-width", w);
+        }
+      };
+    };
     const scheduleMeasure = () => {
       if (isPageHidden(doc)) {
         pending = true;
@@ -111,7 +136,7 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        measure();
+        prepareMeasure()?.();
       });
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
@@ -123,11 +148,17 @@ export function ChatFindBar({ find, label }: { find: FindBarState; label?: strin
         }
       } else if (pending) {
         pending = false;
-        scheduleMeasure();
+        prepareMeasure()?.();
       }
     }, doc);
-    measure();
-    const stopResize = observeElementsResize([node, scroller], scheduleMeasure);
+    prepareMeasure()?.();
+    const stopResize = observeElementsResize([node, scroller], () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      return prepareMeasure();
+    });
     const shell = scroller.closest(".acpmux-shell");
     const moved = typeof MutationObserver === "function" ? new MutationObserver(scheduleMeasure) : undefined;
     if (shell) moved?.observe(shell, { attributes: true, attributeFilter: ["style"] });

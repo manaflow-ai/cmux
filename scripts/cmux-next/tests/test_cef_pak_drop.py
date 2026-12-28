@@ -472,6 +472,62 @@ def test_drops_chrome_shopping_distiller_and_additional_chrome_only_webui_pages(
         for kept_id in (61031, 61032, 61040, 61041, 61053):
             assert kept_id in after, (kept_id, sorted(after))
 
+
+def test_drops_dead_index_html_webui_maps_small_pages_history_component_and_extra_strings():
+    # Verifies WEBUI_INDEX_PAGES drops Chrome-only index.html maps matched by unique marker
+    # (sync_internals, access_code_cast) while keeping unrelated index.html maps (net-internals),
+    # drops cr_components/history/ and small Chrome-only pages (gcm_internals, profile_internals),
+    # and empties new Chrome-only STRING_PREFIXES in --strings mode.
+    sync_int = [("index.html", 62001), ("sync_node_browser.css", 62002), ("about.js", 62003)]
+    net_int = [("index.html", 62010), ("dns_view.js", 62011), ("main.js", 62012)]
+    gcm_int = [("gcm_internals.html", 62020), ("gcm.js", 62021)]
+    shared_res = [
+        ("cr_components/history/history.mojom-webui.js", 62030),
+        ("cr_components/localized_link/localized_link.js", 62031),
+    ]
+    maps = [sync_int, net_int, gcm_int, shared_res]
+    strings = sorted({p for run in maps for p, _ in run})
+    fw = macho_with_named_table(strings, maps, [])
+    source = pak([
+        (62001, b"<sync>"), (62002, b".sync{}"), (62003, b"sync()"),
+        (62010, b"<net>"), (62011, b"dns()"), (62012, b"net()"),
+        (62020, b"<gcm>"), (62021, b"gcm()"),
+        (62030, b"hist()"), (62031, b"link()"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER)
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (62001, 62002, 62003, 62020, 62021, 62030):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (62010, 62011, 62012, 62031):
+            assert kept_id in after, (kept_id, sorted(after))
+
+        # Verify new Chrome-only STRING_PREFIXES in --strings mode.
+        str_hdr = os.path.join(tmp, "cef_pack_strings.h")
+        lpak_path = os.path.join(tmp, "locale.pak")
+        Path(str_hdr).write_text(
+            "#define IDS_MEDIA_ROUTER_CAST_BUTTON 63001\n"
+            "#define IDS_UPDATER_STATUS_TEXT 63002\n"
+            "#define IDS_ASH_SHELF_TOOLTIP 63003\n"
+            "#define IDS_SETTINGS_PRIVACY_TITLE 63004\n"
+        )
+        Path(lpak_path).write_bytes(pak([
+            (63001, b"Cast"), (63002, b"Checking for updates"),
+            (63003, b"Shelf"), (63004, b"Privacy and security"),
+        ]))
+        done_s = subprocess.run([sys.executable, "-I", str(SCRIPT), "--strings", str_hdr, lpak_path],
+                                capture_output=True, text=True)
+        assert done_s.returncode == 0, done_s
+        after_s = read(Path(lpak_path).read_bytes())
+        assert after_s[63001] == b"" and after_s[63002] == b"" and after_s[63003] == b""
+        assert after_s[63004] == b"Privacy and security"
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:
