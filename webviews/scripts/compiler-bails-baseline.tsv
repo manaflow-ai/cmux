@@ -15,12 +15,8 @@ src/agent-session/acpmux/ModelPicker.tsx	1
 src/agent-session/acpmux/NewTabPage.tsx	1
 src/agent-session/acpmux/QuickModelColumns.tsx	1
 src/agent-session/acpmux/replay/ReplayScreen.tsx	1
-src/agent-session/acpmux/session-info/sameValue.ts	1
 src/agent-session/acpmux/session-info/SessionInfoPresence.tsx	1
-src/agent-session/acpmux/session-info/useStableCallback.ts	1
 src/agent-session/acpmux/spareRehearsal.tsx	1
-src/agent-session/acpmux/stableHandlers.ts	1
-src/agent-session/acpmux/stableProps.ts	1
 src/agent-session/acpmux/subagents/SubagentTray.tsx	1
 src/agent-session/acpmux/subagents/trayGlide.ts	1
 src/agent-session/acpmux/subagents/trayMotion.tsx	1
