@@ -27,11 +27,8 @@ extension WindowController {
         if let kept { for pane in kept.panes.values { if let key = pane.currentTabKey { chosen[pane.paneKey] = key } } }
         return shownTabs(in: screen, chosen: chosen)
     }
-    /// The tabs an inactive screen draws when selected (hover browser wake uses `limit: 8`; terminal prewarm passes `nil` for all panes).
-    func shownTabsIfScreenSelected(_ screen: String, limit: Int? = 8) -> [String] {
-        guard let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }
-        return shownTabs(in: model, limit: limit ?? model.panes.count)
-    }
+    /// Tabs an inactive screen draws when selected (hover browser wake: `limit: 8`; terminal prewarm: `nil` = all panes).
+    func shownTabsIfScreenSelected(_ screen: String, limit: Int? = 8) -> [String] { guard let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }; return shownTabs(in: model, limit: limit ?? model.panes.count) }
     /// The tabs `screen` draws when shown: parked/remembered live tab or default per pane, zoomed pane alone when zoomed.
     private func shownTabs(in screen: ScreenModel, chosen: [String: String] = [:], limit: Int = 8) -> [String] {
         let panes = screen.panes.map { pane in HoverWakePanes.Pane(id: pane.id, selected: chosen[pane.id] ?? state.selection.selection(in: pane.id).flatMap { tab in pane.tabs.contains { $0.id == tab } ? tab : nil } ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id)) }
