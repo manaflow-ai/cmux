@@ -226,6 +226,7 @@ mimalloc = { version = "0.1", default-features = false, features = ["override"] 
 cmux-computer-use = { workspace = true, features = ["desktop", "server"] }
 
 [target.'cfg(unix)'.dependencies]
+cmux-tui-link-sync.workspace = true
 # `cmux link live` (cmux-tui/src/link/sync_cli/live.rs, compiled into this lib too): AutoCloud live two-way sync;
 # unix-only, as in cmux-tui's manifest.
 cmux-live-sync.workspace = true

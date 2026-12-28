@@ -195,7 +195,7 @@ pub(super) fn run(args: &[String]) -> i32 {
             // `--store PLATFORM|default`: content store, credential on stdin.
             if let Some(platform) = flags.one("--store")
                 && let Err(error) =
-                    super::sync_cli::store_from_stdin(platform, &mut std::io::stdin().lock())
+                    { super::install_sync_hooks(); super::sync_cli::store_from_stdin(platform, &mut std::io::stdin().lock()) }
             {
                 eprintln!("{}", json!({"store": {"used": false, "error": error}}));
             }

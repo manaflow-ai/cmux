@@ -1,0 +1,59 @@
+[package]
+name = "cmux-tui-link-sync"
+autotests = false
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Link folder sync, git seed CLI, machine capability gate, and timing spans extracted from cmux-tui"
+
+[lints]
+workspace = true
+
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
+base64.workspace = true
+cmux-build-space.workspace = true
+cmux-bytes.workspace = true
+cmux-cloud-start-core.workspace = true
+cmux-config.workspace = true
+cmux-egress.workspace = true
+cmux-git.workspace = true
+cmux-json.workspace = true
+cmux-live-sync.workspace = true
+cmux-process.workspace = true
+cmux-projection.workspace = true
+cmux-sync.workspace = true
+cmux-tui-git.workspace = true
+cmux-tui-platform.workspace = true
+cmux-unix-socket.workspace = true
+crossbeam-channel.workspace = true
+diffy.workspace = true
+flate2.workspace = true
+getrandom.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+ignore.workspace = true
+libc.workspace = true
+regex.workspace = true
+reqwest = { workspace = true, features = ["stream", "form"] }
+ring.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
+sha2.workspace = true
+tempfile = "3"
+tokio.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+uuid = { version = "1", default-features = false, features = ["v4"] }
+zstd.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+cmux-build-space = { workspace = true, features = ["testing"] }
+cmux-egress = { workspace = true, features = ["capture"] }
+cmux-tui-platform = { workspace = true, features = ["test-support"] }
+cmux-unix-socket = { workspace = true, features = ["test-support"] }
+http.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
