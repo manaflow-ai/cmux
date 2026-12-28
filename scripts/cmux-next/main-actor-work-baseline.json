@@ -62,7 +62,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": {
-  "exemption row whose site matches no line or more than one (scripts/cmux-next/main-actor-exemptions.toml: delete or sharpen the row)": 1
+  "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAXFrame.swift": {
   "Accessibility IPC (waits up to 6 s on an app that does not answer)": 8
