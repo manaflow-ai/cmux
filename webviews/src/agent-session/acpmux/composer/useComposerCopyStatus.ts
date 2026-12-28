@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 import type { ComposerCopyStatus } from "./composerCopy";
 
 /// Copy feedback belongs to the composer that started it. Leaving that chat cancels its bytes;
 /// late replies cannot draw feedback in the next chat or in an unmounted composer.
 export function useComposerCopyStatus(scope: string | undefined) {
   const owner = useRef(scope);
-  owner.current = scope;
+  useLayoutEffect(() => {
+    owner.current = scope;
+  }, [scope]);
   const mounted = useRef(false);
   const active = useRef<ComposerCopyStatus>(undefined);
   const [shown, setShown] = useState<{ scope: string | undefined; status: ComposerCopyStatus }>();
