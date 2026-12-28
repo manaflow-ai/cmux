@@ -49,28 +49,42 @@ impl BlockOnErased for tokio::runtime::Handle {
 /// Runs `future` to completion on `rt` through the single monomorphized `Runtime::block_on`.
 pub(crate) fn run<F: Future>(rt: &tokio::runtime::Runtime, future: F) -> F::Output {
     let mut output = None;
-    {
-        let slot = &mut output;
-        let fut = std::pin::pin!(async move {
-            *slot = Some(future.await);
-        });
-        runtime_block_on_unit(rt, fut);
+    let mut pending = Some(future);
+    // `tokio::runtime::Runtime::block_on` only returns after `fut` resolves to `Poll::Ready(())`
+    // (or unwinds on panic), so `*slot` is always populated on the first iteration.
+    loop {
+        if let Some(value) = output.take() {
+            return value;
+        }
+        if let Some(inner) = pending.take() {
+            let slot = &mut output;
+            let fut = std::pin::pin!(async move {
+                *slot = Some(inner.await);
+            });
+            runtime_block_on_unit(rt, fut);
+        }
     }
-    output.expect("tokio Runtime::block_on completed without resolving future")
 }
 
 /// Runs `future` to completion on `handle` through the single monomorphized `Handle::block_on`.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn on_handle<F: Future>(handle: &tokio::runtime::Handle, future: F) -> F::Output {
     let mut output = None;
-    {
-        let slot = &mut output;
-        let fut = std::pin::pin!(async move {
-            *slot = Some(future.await);
-        });
-        handle_block_on_unit(handle, fut);
+    let mut pending = Some(future);
+    // `tokio::runtime::Handle::block_on` only returns after `fut` resolves to `Poll::Ready(())`
+    // (or unwinds on panic), so `*slot` is always populated on the first iteration.
+    loop {
+        if let Some(value) = output.take() {
+            return value;
+        }
+        if let Some(inner) = pending.take() {
+            let slot = &mut output;
+            let fut = std::pin::pin!(async move {
+                *slot = Some(inner.await);
+            });
+            handle_block_on_unit(handle, fut);
+        }
     }
-    output.expect("tokio Handle::block_on completed without resolving future")
 }
 
 #[cfg(test)]
