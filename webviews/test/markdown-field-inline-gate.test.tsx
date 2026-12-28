@@ -89,7 +89,8 @@ async function render(
     ),
   );
   for (let turn = 0; turn < 200; turn++) {
-    if (document.querySelector(".acpmux-md-field .acpmux-md")?.textContent && handle.current?.element()) break;
+    const ready = props.value === "" || Boolean(document.querySelector(".acpmux-md-field .acpmux-md")?.textContent);
+    if (ready && handle.current?.element()) break;
     await settle();
   }
   // The draft's tokens become nodes a microtask after the view is up (inlinePlugin).
@@ -370,4 +371,71 @@ test("a placed attachment counts as one place in the field's plain text and its 
   const markdown = handle.current!.value();
   expect(markdown.slice(markdownOffset(markdown, caret - " here".length))).toBe(" here");
   expect(selectionStart).toBeLessThanOrEqual(value.length);
+});
+
+test("insertCompositionText without compositionstart preserves the active text node beside inline chips", async () => {
+  const transitions: boolean[] = [];
+  const editor = await render(() => {}, {
+    value: "",
+    onCompositionChange: (value) => transitions.push(value),
+  });
+  await act(async () => {
+    expect(handle.current!.insertInline(["first", "second"])).toBe(true);
+    handle.current!.setCaret(1);
+  });
+  await settle();
+  // No Chrome 98 cursor-helper widget spans between adjacent inline attachments, and a composing
+  // beforeinput between two chips must not synchronously inject literal text into the document.
+  expect(editor.querySelectorAll(".ProseMirror-widget").length).toBe(0);
+  const beforeBetween = handle.current!.value();
+  await act(async () => {
+    editor.dispatchEvent(
+      new dom.window.InputEvent("beforeinput", {
+        inputType: "insertCompositionText",
+        data: "t",
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(handle.current!.value()).toBe(beforeBetween);
+  expect(transitions).toEqual([true]);
+
+  // End that composition (which arms ProseMirror's 20 ms composingTimeout), then immediately start
+  // another via beforeinput(insertCompositionText) after both chips without compositionstart.
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.Event("compositionend", { bubbles: true }));
+    handle.current!.setCaret(2);
+    editor.dispatchEvent(
+      new dom.window.InputEvent("beforeinput", {
+        inputType: "insertCompositionText",
+        data: "t",
+        isComposing: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  // Wait past ProseMirror's 20 ms composingTimeout to ensure the stale timer was cancelled.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 35)));
+
+  // Simulate WebKit inserting the marked text node "t" after the second chip and moving the DOM
+  // selection to its end. Because ProseMirror's composing flag is still armed, protectLocalComposition
+  // must keep the original text node connected rather than replacing it on MutationObserver flush.
+  const paragraph = editor.querySelector("p")!;
+  const composed = dom.window.document.createTextNode("t");
+  const trailing = paragraph.querySelector("img.ProseMirror-separator, br.ProseMirror-trailingBreak");
+  await act(async () => {
+    paragraph.insertBefore(composed, trailing);
+    dom.window.getSelection()!.collapse(composed, 1);
+  });
+  await settle();
+  expect(composed.isConnected).toBe(true);
+  expect(handle.current!.value()).toBe(`${inlineToken("first")}${inlineToken("second")}t`);
+
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.Event("compositionend", { bubbles: true }));
+  });
+  expect(transitions).toEqual([true, false, true, false]);
 });
