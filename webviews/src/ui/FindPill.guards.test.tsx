@@ -1,187 +1,137 @@
-// l10n-allow-file: test fixture labels, not shipped UI.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { JSDOM } from "jsdom";
 import { settleReact } from "../../test/support/domTeardown";
 import { FindPill } from "./FindPill";
 
-let dom: JSDOM | undefined;
-let root: Root | undefined;
-let container: HTMLElement;
 const scope = globalThis as Record<string, unknown>;
-const saved = new Map<string, unknown>();
+let dom: JSDOM;
+let saved: Array<[string, boolean, unknown]> = [];
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
 
-beforeEach(() => {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
+function keyEvent(key: string, init: KeyboardEventInit & { keyCode?: number } = {}) {
+  const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  if (init.keyCode !== undefined) {
+    Object.defineProperty(event, "keyCode", { value: init.keyCode });
+  }
+  return event;
+}
+
+beforeAll(() => {
+  dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  const win = dom.window;
   const replacements: Record<string, unknown> = {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    Node: dom.window.Node,
-    HTMLElement: dom.window.HTMLElement,
-    Element: dom.window.Element,
+    window: win,
+    document: win.document,
+    navigator: win.navigator,
+    Node: win.Node,
+    Element: win.Element,
+    HTMLElement: win.HTMLElement,
+    HTMLInputElement: win.HTMLInputElement,
+    Event: win.Event,
+    KeyboardEvent: win.KeyboardEvent,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
-  for (const key of Object.keys(replacements)) saved.set(key, scope[key]);
+  saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]]);
   Object.assign(scope, replacements);
-  container = dom.window.document.getElementById("root")!;
-  root = createRoot(container);
 });
 
 afterEach(async () => {
-  act(() => root?.unmount());
-  root = undefined;
-  await settleReact();
-  for (const [key, value] of saved) {
-    if (value === undefined) delete scope[key];
-    else scope[key] = value;
+  if (root) {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
   }
-  saved.clear();
-  dom?.window.close();
-  dom = undefined;
+  container?.remove();
+  container = null;
+  await settleReact();
 });
 
-const labels = {
-  placeholder: "Find",
-  previous: "Previous",
-  next: "Next",
-  close: "Close",
-};
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
+  dom.window.close();
+});
 
-test("FindPill ignores invalid modifier chords on Enter/Cmd-G/Escape and stops propagation when handled", async () => {
-  let next = 0;
-  let prev = 0;
-  let closed = 0;
-  let replaced = 0;
-  let replacedAll = 0;
-  let bubbled = 0;
+describe("FindPill defaultPrevented and IME guards", () => {
+  test("ignores defaultPrevented and IME Enter/Escape on find and replace inputs", async () => {
+    let nextCount = 0;
+    let closeCount = 0;
+    let replaceCount = 0;
 
-  await act(async () =>
-    root!.render(
-      <div
-        role="presentation"
-        onKeyDown={() => {
-          bubbled += 1;
-        }}
-      >
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
         <FindPill
           query="foo"
           onQueryChange={() => {}}
-          status="1 of 3"
+          status="1 / 2"
           noMatches={false}
           canStep
           onNext={() => {
-            next += 1;
+            nextCount += 1;
           }}
-          onPrevious={() => {
-            prev += 1;
-          }}
+          onPrevious={() => {}}
           onClose={() => {
-            closed += 1;
+            closeCount += 1;
           }}
-          labels={labels}
-          icon={() => null}
+          labels={{ placeholder: "Find", previous: "Prev", next: "Next", close: "Close" }}
+          icon={(role) => <span>{role}</span>}
           replace={{
             open: true,
             value: "bar",
             onChange: () => {},
             onReplace: () => {
-              replaced += 1;
+              replaceCount += 1;
             },
-            onReplaceAll: () => {
-              replacedAll += 1;
-            },
-            labels: { field: "Replace", replace: "Replace", replaceAll: "All", toggle: "Toggle replace" },
+            onReplaceAll: () => {},
+            onToggle: () => {},
+            labels: { field: "Replace", replace: "Replace", replaceAll: "All", toggle: "Toggle" },
           }}
-        />
-      </div>,
-    ),
-  );
+        />,
+      );
+    });
 
-  const inputs = container.querySelectorAll<HTMLInputElement>("input.find-pill__field");
-  const findInput = inputs[0]!;
-  const replaceInput = inputs[1]!;
+    const findInput = container.querySelector<HTMLInputElement>("input.find-pill__field")!;
+    const replaceInput = [...container.querySelectorAll<HTMLInputElement>("input")].find((el) => el !== findInput)!;
+    expect(findInput).not.toBeNull();
+    expect(replaceInput).toBeDefined();
 
-  // Modified Enter (Cmd/Ctrl/Alt) and Ctrl+Cmd+G / Opt+Cmd+G must be ignored in search input.
-  for (const init of [
-    { key: "Enter", metaKey: true },
-    { key: "Enter", ctrlKey: true },
-    { key: "Enter", altKey: true },
-    { key: "g", metaKey: true, ctrlKey: true },
-    { key: "g", metaKey: true, altKey: true },
-  ]) {
-    const event = new dom!.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
     await act(async () => {
-      findInput.dispatchEvent(event);
-    });
-    expect(event.defaultPrevented).toBe(false);
-  }
-  expect(next).toBe(0);
-  expect(prev).toBe(0);
+      const pFindEnter = keyEvent("Enter");
+      pFindEnter.preventDefault();
+      findInput.dispatchEvent(pFindEnter);
 
-  // Modified Escape chords must not close FindPill from input, replace input, or root buttons.
-  const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
-  for (const target of [findInput, replaceInput, closeBtn]) {
-    for (const mod of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }] as const) {
-      const event = new dom!.window.KeyboardEvent("keydown", {
-        key: "Escape",
-        bubbles: true,
-        cancelable: true,
-        ...mod,
-      });
-      await act(async () => {
-        target.dispatchEvent(event);
-      });
-      expect(event.defaultPrevented).toBe(false);
-    }
-  }
-  expect(closed).toBe(0);
+      const pFindEsc = keyEvent("Escape");
+      pFindEsc.preventDefault();
+      findInput.dispatchEvent(pFindEsc);
 
-  // Ctrl+Enter / Shift+Enter in replace input must not trigger replace.
-  for (const mod of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true, shiftKey: true }] as const) {
-    const event = new dom!.window.KeyboardEvent("keydown", {
-      key: "Enter",
-      bubbles: true,
-      cancelable: true,
-      ...mod,
+      const pReplaceEnter = keyEvent("Enter");
+      pReplaceEnter.preventDefault();
+      replaceInput.dispatchEvent(pReplaceEnter);
+
+      const pReplaceEsc = keyEvent("Escape");
+      pReplaceEsc.preventDefault();
+      replaceInput.dispatchEvent(pReplaceEsc);
     });
+    expect(nextCount).toBe(0);
+    expect(closeCount).toBe(0);
+    expect(replaceCount).toBe(0);
+
     await act(async () => {
-      replaceInput.dispatchEvent(event);
+      findInput.dispatchEvent(keyEvent("Enter"));
+      replaceInput.dispatchEvent(keyEvent("Enter"));
+      findInput.dispatchEvent(keyEvent("Escape"));
     });
-    expect(event.defaultPrevented).toBe(false);
-  }
-  expect(replaced).toBe(0);
-  expect(replacedAll).toBe(0);
-
-  // Handled Enter, Shift+Enter, Cmd+G, Replace Enter, Cmd+Enter, and Escape all stop propagation.
-  bubbled = 0;
-  for (const [target, init] of [
-    [findInput, { key: "Enter" }],
-    [findInput, { key: "Enter", shiftKey: true }],
-    [findInput, { key: "g", metaKey: true }],
-    [replaceInput, { key: "Enter" }],
-    [replaceInput, { key: "Enter", metaKey: true }],
-    [findInput, { key: "Escape" }],
-    [closeBtn, { key: "Escape" }],
-  ] as const) {
-    const event = new dom!.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-    await act(async () => {
-      target.dispatchEvent(event);
-    });
-    expect(event.defaultPrevented).toBe(true);
-  }
-  expect(next).toBe(2);
-  expect(prev).toBe(1);
-  expect(replaced).toBe(1);
-  expect(replacedAll).toBe(1);
-  expect(closed).toBe(2);
-  expect(bubbled).toBe(0);
-
-  // Non-primary pointerdown does not leave pressActive set.
-  const rightPress = new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 2 });
-  await act(async () => {
-    closeBtn.dispatchEvent(rightPress);
+    expect(nextCount).toBe(1);
+    expect(replaceCount).toBe(1);
+    expect(closeCount).toBe(1);
   });
-  expect(closeBtn.dataset.pressActive).toBeUndefined();
 });

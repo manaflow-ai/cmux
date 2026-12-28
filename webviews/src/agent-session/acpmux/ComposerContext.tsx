@@ -1,6 +1,6 @@
 import { acpmuxPerf } from "./perf";
 import { useLocationShortcut } from "./composerControls";
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import React, { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { loadLocationPickerCombobox, loadedLocationPickerCombobox } from "./lazyAgentPaneChunks";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../ui/Menu";
 import { Popover } from "../../ui/Popover";
@@ -211,7 +211,7 @@ export function ComposerContext({
   onRefreshMachines: onRefreshPeers,
   onComputer,
   cloudMachines,
-  onCloudMachine = (machine) => void runCloudMachine(machine),
+  onCloudMachine = defaultRunCloudMachine,
   onCloudMachinePicked,
   runMode,
   closeOnTrustAsk = false,
@@ -354,14 +354,11 @@ export function ComposerContext({
   acpmuxPerf.render("composer:context");
   // Machines and folders read only where each chat runs (`placeFields`): other changes (status, unread,
   // title, cost) don't rebuild them (sessionList.ts `SessionsBy`).
-  const placeLists = useRef<SessionsBy | null>(null);
-  placeLists.current ??= new SessionsBy(placeFields);
-  const sessions = placeLists.current.of(listedSessions);
+  const [placeCache] = useState(createComposerPlaceCache);
+  const sessions = placeCache.sessionsOf(listedSessions);
   // The chat's own place (`placeFields` of its summary): same object while where it runs is unchanged, so the
   // lists don't rebuild when other summary fields change. A New Tab's summary is remade per snapshot.
-  const placedSummary = useRef<Summary | undefined>(undefined);
-  if (!samePlace(placedSummary.current, summary)) placedSummary.current = summary;
-  const summaryPlace = placedSummary.current;
+  const summaryPlace = placeCache.summaryOf(summary);
   const t = useT();
   const composerSettings = useComposerSettings();
   const newChat = !started && onProject !== undefined;
@@ -494,9 +491,8 @@ export function ComposerContext({
   const v2Pick = useSyncExternalStore(subscribeCloudV2MachinePick, cloudV2MachinePick, cloudV2MachinePick);
   useEffect(() => () => setCloudV2MachinePick(undefined), [pickKey]);
   const [picked, setPicked] = useState<{ key: string; computer?: string }>({ key: pickKey });
-  const [browseError, setBrowseError] = useState<string>();
-  // The failed browse, so Retry reruns it. retry-prompt-ok: it reopens the folder chooser.
-  const browseRetry = useRef<() => void>(undefined);
+  // The failed browse and its retry action. retry-prompt-ok: Retry reopens the folder chooser.
+  const [browseError, setBrowseError] = useState<{ message: string; retry: () => void }>();
   // Counts folder picks: a late folder-panel answer or failure after one is dropped.
   const folderPicks = useRef(0);
   // The folder picked in this menu: with Cloud picked, a folder of this Mac is named only then, never an inherited one (cmux#53226).
@@ -672,6 +668,7 @@ export function ComposerContext({
     if (readsV2Folders) void refreshCloudMachines();
   }, [readsV2Folders]);
   const cloudFolders = useMemo(() => {
+    void shownMachines;
     if (!cloudSide || readOnly) return [];
     if (!machineOnCloud)
       return [
@@ -691,7 +688,6 @@ export function ComposerContext({
     const listed = folders.map(({ id }) => ({ cwd: id, peer: selectedComputer }));
     return cloudSourceFolders([...sessions, ...listed], menuComputers, { ...peerKinds, [selectedComputer]: "cloud" });
     // `shownMachines`: the bridge's folders arrive with the machine list.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the list read is what changes them
   }, [
     cloudSide,
     cloudV2,
@@ -781,8 +777,7 @@ export function ComposerContext({
             })
             .catch((error: unknown) => {
               if (request !== browseRequest.current) return;
-              browseRetry.current = browseNewChat;
-              setBrowseError(browseFailureMessage(error));
+              setBrowseError({ message: browseFailureMessage(error), retry: () => browseNewChat?.() });
             });
         }
       : undefined;
@@ -801,8 +796,7 @@ export function ComposerContext({
           })
           .catch((error: unknown) => {
             if (picks === folderPicks.current) {
-              browseRetry.current = () => void browseProject?.();
-              setBrowseError(browseFailureMessage(error));
+              setBrowseError({ message: browseFailureMessage(error), retry: () => void browseProject?.() });
             }
             return undefined;
           });
@@ -889,14 +883,16 @@ export function ComposerContext({
     setSelectedComputer(peer);
     onProject?.(id, peer === "local" ? undefined : peer);
   };
-  arrive.current = (id) => {
-    if (waiting?.folder) {
-      pickCloudFolder({ id: waiting.folder, peer: id, machine: waiting.name, label: waiting.folder });
-    } else {
-      clearWaiting();
-      pickComputer(id);
-    }
-  };
+  useLayoutEffect(() => {
+    arrive.current = (id) => {
+      if (waiting?.folder) {
+        pickCloudFolder({ id: waiting.folder, peer: id, machine: waiting.name, label: waiting.folder });
+      } else {
+        clearWaiting();
+        pickComputer(id);
+      }
+    };
+  });
   // The machine control's name: the machine a Cloud pick waits for, as starting, else the current one.
   const waitingName = waiting
     ? `${waiting.name} · ${t(
@@ -1470,10 +1466,10 @@ export function ComposerContext({
           )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}
-        {browseError && browseRetry.current && (
+        {browseError && (
           <BrowseFailure
-            error={browseError}
-            onRetry={browseRetry.current}
+            error={browseError.message}
+            onRetry={browseError.retry}
             onDismiss={() => setBrowseError(undefined)}
           />
         )}
@@ -2014,4 +2010,22 @@ function LocationPicker({
 /// The Computer menu's setup rows without New Cloud Machine and Sign in for Cloud while cmux Cloud is off by release flag.
 function withoutCloudExtras<E extends { id: string }>(cloudOn: boolean, extras: E[] | undefined): E[] | undefined {
   return cloudOn || !extras ? extras : extras.filter((extra) => extra.id !== "cloud" && extra.id !== "cloudSignIn");
+}
+
+function defaultRunCloudMachine(machine: Parameters<typeof runCloudMachine>[0]): void {
+  void runCloudMachine(machine);
+}
+
+function createComposerPlaceCache() {
+  const placeLists = new SessionsBy(placeFields);
+  let placedSummary: Summary | undefined;
+  return {
+    sessionsOf(listed: Parameters<SessionsBy["of"]>[0]) {
+      return placeLists.of(listed);
+    },
+    summaryOf(summary: Summary | undefined): Summary | undefined {
+      if (!samePlace(placedSummary, summary)) placedSummary = summary;
+      return placedSummary;
+    },
+  };
 }

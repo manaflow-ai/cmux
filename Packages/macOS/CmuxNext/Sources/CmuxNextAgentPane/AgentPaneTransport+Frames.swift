@@ -250,10 +250,7 @@ extension AgentPaneTransport {
                                                     connection: challenge.connection) else { return }
             let id = ids.hostID()
             personProofID = id
-            let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": "_acpmux/person_prove",
-                                        "params": ["proof": proof]]
-            guard let data = try? JSONSerialization.data(withJSONObject: frame),
-                  let text = String(data: data, encoding: .utf8) else { return }
+            let text = AcpmuxProveRace.personProveFrame(id: id, proof: proof)
             let answer = await AcpmuxProveRace.first(
                 proved: key, socketPath: challenge.reprove ? socketPath : nil,
                 send: { done in
