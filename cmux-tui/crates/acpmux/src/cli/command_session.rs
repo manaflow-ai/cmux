@@ -368,11 +368,7 @@ pub enum SessionCmd {
         opts: SessionInboxOpts,
     },
     /// One line per turn.
-    History {
-        session: String,
-        #[arg(long, short = 'n', default_value_t = 20)]
-        limit: usize,
-    },
+    History(crate::cli::history_read::HistoryArgs),
     /// Find the session's messages that hold every word of TEXT, newest first.
     Search(crate::cli::session_search::SearchArgs),
     /// The prompts waiting for the running turn: list, remove PROMPT_ID..., clear --from-agents.
