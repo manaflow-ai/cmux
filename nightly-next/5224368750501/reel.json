@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "build": "5224368750501",
+  "notes": "notes/5224368750501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90446,
+      "title": "perf(webviews): eliminate last two .ts React Compiler bailouts in trayGlide and trayMotionModel (wave 17)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90446/hv-34c16b31976e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90435,
+      "title": "fix(cmux-palette-ranker): use split_whitespace and borrowed slices in query_sections",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90392,
+      "title": "perf(webviews): eliminate React Compiler bailouts in 6 hot chat components (wave 15)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90392/hv-524976c5adf1-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90406,
+      "title": "perf(macos): break below 100 main-actor hits with off-main JSON & direct UTF-8 builders (wave 29)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90423,
+      "title": "fix(webviews): guard annotation Enter, FindPill/Stash/PageMenu keys, and Home notice/copy lifecycles (Wave 32)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90423/hv-2dec8b08a486-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90429,
+      "title": "perf(cmux-palette-ranker): zero-alloc ASCII word_highlights, bucketed unranked, and low-alloc prefix_hints/keycap_key",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90417,
+      "title": "perf(webviews): wave 60 — O(1) bounded rings and zero-alloc hot paths across keptKeys, perfReporter, actionTrace, and flickerLog",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90389,
+      "title": "perf(acpmux): keep paged peer watch own-only and curb SSH forward-refused reconnect storms",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90426,
+      "title": "fix(webviews): guard MachineSignIn, CopyVersion, checkpoint copy, HistoryPage, and TunableControl (Wave 33)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90426/hv-e646d5c7a986-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90402,
+      "title": "perf(cmux-config): single-buffer JSON rendering, zero-alloc key_order, and shortcut/protected-path fast paths (Wave 47)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
