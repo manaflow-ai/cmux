@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "build": "5238029123901",
+  "notes": "notes/5238029123901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90700,
+      "title": "perf(cmux-feed-push-core): LUT hex, ASCII fast path in limited_utf16, streaming CloudOpReply::decode, borrowed wire serialization, zero-clone ops::call (Wave 73)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90664,
+      "title": "perf(webviews): two-phase chat resize and hidden-tab 0-size guards (Wave 9)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90664/hv-6a6b4c2e4e6d-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90126,
+      "title": "perf(macos): cache palette footer hints, WhichKey measurements, quiet popup/status/density caches",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90126/hv-d3815fedfbcc-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90692,
+      "title": "ci(nightly-golden): reuse verified golden compile on provably-non-compile pushes",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90688,
+      "title": "perf(cmux-team-messaging): zero-clone settings::view & navigator top-K, lazy knowledge reads, zero-TLS picker scoring, and prechecked TeamViewer (Wave 71)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90704,
+      "title": "fix(ci): map TanStackTranscript and useChatVirtualizer to transcript-streaming look-flow",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90155,
+      "title": "perf(macos): cache palette search/actions, teleport chip, and recipient avatar lookups",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90155/hv-dc86935392d7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90694,
+      "title": "perf(webviews): pause parked FrameGuard/ScrollPacing rAFs and cut hot-path O(N*M)/sort/scan churn (PR #2bb)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90694/hv-a7b6c69ab960-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90675,
+      "title": "perf(webviews): defer parked split/outline/rail/focus rAFs and trim regex/alloc churn (PR #2ax)",
+      "author": "cmux-app[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90675/hv-033b1bf16aea-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90649,
+      "title": "perf(webviews): defer parked menu/list/tray observers, cache changelog hash params, and hoist hot regexes (PR #2aq)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90649/hv-7095bf68a03f-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90695,
+      "title": "ci(measure): fail-fast sibling cancel and 600s symmetric peer-wait in screen-share-vs-pair",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 89833,
+      "title": "Name workspaces from a renamed chat tab, and keep chat titles when the title model fails",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/89833/hv-a17f218a60d2-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
