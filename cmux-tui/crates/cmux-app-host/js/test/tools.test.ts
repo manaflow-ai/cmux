@@ -203,7 +203,7 @@ describe("pack", () => {
     const d = outside()
     await expect(pack(d)).rejects.toThrow()
     const built = await pack(d, { sdk })
-    expect(built).toContain("var renderHello = section(")
+    expect(built).toMatch(/\bvar renderHello\s*=\s*section\(/)
     expect(built).toContain("globalThis.__cmuxAppExports")
   })
 
