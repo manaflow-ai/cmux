@@ -394,6 +394,8 @@ async fn hub_carrier_a_dialer_on_the_platforms_relay_moves_to_the_placed_one_whe
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
+    // Still on the platform's relay: a kept circuit may move back to the nearest one by itself.
+    assert_eq!(a.relay_of(&b_key).as_deref(), Some(platform.route().as_str()));
     platform.kill();
     let gap = first_echo(&a, &b_key, Duration::from_secs(30)).await;
     let gap = gap.expect("the dialer did not move to the placed relay");

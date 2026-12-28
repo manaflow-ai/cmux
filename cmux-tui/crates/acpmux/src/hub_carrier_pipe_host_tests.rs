@@ -749,7 +749,11 @@ async fn a_handed_client_is_whole_though_other_sockets_close_before_the_host_tak
 
 /// A client handed to a dial host that `host` plays, given `wait` to take it. After `host` has the
 /// connection to the daemon: the daemon's half ends, and the circuit and the client read the end.
-async fn untaken_client(wait: Duration, host: impl FnOnce(std::os::unix::net::UnixStream)) {
+async fn untaken_client(
+    wait: Duration,
+    pending: Vec<u8>,
+    host: impl FnOnce(std::os::unix::net::UnixStream),
+) {
     use std::io::Read as _;
     let ends = Duration::from_secs(5);
     let dir = tempfile::tempdir().unwrap();
@@ -760,7 +764,7 @@ async fn untaken_client(wait: Duration, host: impl FnOnce(std::os::unix::net::Un
     let dial = Dial::new(dir.path().join("acpmux.sock"), serde_json::json!({}));
     let (first, mut far) = tokio::io::duplex(1024);
     let daemon = tokio::spawn(async move {
-        let _ = hold_dialed_on(&socket, cli, b"pending".to_vec(), dial, first, wait).await;
+        let _ = hold_dialed_on(&socket, cli, pending, dial, first, wait).await;
     });
     let (conn, _) = tokio::task::spawn_blocking(move || listener.accept()).await.unwrap().unwrap();
     host(conn);
@@ -777,7 +781,7 @@ async fn untaken_client(wait: Duration, host: impl FnOnce(std::os::unix::net::Un
 async fn a_host_that_hangs_before_its_handshake_keeps_no_client() {
     use std::io::Read as _;
     let mut hung = None;
-    untaken_client(Duration::from_millis(200), |conn| hung = Some(conn)).await;
+    untaken_client(Duration::from_millis(200), b"pending".to_vec(), |conn| hung = Some(conn)).await;
     let mut conn = hung.unwrap();
     conn.set_nonblocking(true).unwrap();
     let mut left = Vec::new();
@@ -785,11 +789,20 @@ async fn a_host_that_hangs_before_its_handshake_keeps_no_client() {
     assert!(left.ends_with(b"\npending"));
 }
 
+/// A dial host that hangs while the pending bytes still go to it (more than the socket holds) keeps
+/// no client either, though a copy of the client waits unread in its socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_that_hangs_in_the_pending_bytes_keeps_no_client() {
+    let mut hung = None;
+    untaken_client(Duration::from_millis(200), vec![7; 4 << 20], |conn| hung = Some(conn)).await;
+    drop(hung);
+}
+
 /// A dial host that dies with the client, before the pipe's handshake, ends the pipe at once: the
 /// wait is far longer than this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_host_that_dies_before_its_handshake_ends_the_pipe_at_once() {
-    untaken_client(Duration::from_secs(600), |conn| {
+    untaken_client(Duration::from_secs(600), b"pending".to_vec(), |conn| {
         let (_, cli) = read_header_blocking(&conn).unwrap();
         assert!(cli.is_some(), "the host had the client");
     })
