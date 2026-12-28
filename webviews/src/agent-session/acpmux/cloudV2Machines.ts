@@ -15,6 +15,7 @@
 import { CLOUD_SIZES } from "./cloudPlans";
 import { cloudV2ListSignedIn } from "./cloudV2";
 import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
+import { machineWakePending } from "./machineCardModel";
 import type { CloudFolder } from "./sourcePickerModel";
 import { releaseFlagOn } from "../../experiments/releaseFlags";
 
@@ -208,23 +209,43 @@ export function cloudV2MachinesCall(
   now: () => number = Date.now,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Call {
-  let last: { at: number; rows: CloudV2MachineRow[] } | undefined;
-  let running: Promise<CloudV2MachineRow[] | undefined> | undefined;
+  let last: { at: number; rows: CloudV2MachineRow[] | undefined } | undefined;
+  let running: { result: Promise<CloudV2MachineRow[] | undefined>; refused: Set<string> } | undefined;
   let failed: number | undefined;
   /// The bridge's reason its last list could not be read; a signed-out account must not read as signed in.
   let listError: string | undefined;
   /// The sizes Cloud v2 offers, as a plan (`cloudV2Plan`), from the newest list that said them.
   let plan: ReturnType<typeof cloudV2Plan>;
-  const keep = (rows: CloudV2MachineRow[]) => {
-    last = { at: now(), rows };
+  // Only the current wake may replace the cached list. Once a machine has moved on,
+  // even another pause belongs to a different wake.
+  const wakes = new Map<string, Promise<unknown>>();
+  const keep = (rows: CloudV2MachineRow[], refused?: ReadonlySet<string>) => {
+    for (const id of wakes.keys()) {
+      const machine = rows.find((row) => row.id === id);
+      if (!machineWakePending(machine?.stage)) wakes.delete(id);
+    }
+    // A read started before a refusal can still report a terminal state or removal.
+    // Its progress for that wake is stale. Show the refusal and read again next time.
+    let stale = false;
+    if (refused?.size) {
+      for (const row of rows) {
+        if (refused.has(row.id) && !wakes.has(row.id) && machineWakePending(row.stage)) {
+          row.stage = "failed";
+          stale = true;
+        }
+      }
+    }
+    last = stale ? undefined : { at: now(), rows };
     known = rows;
     return rows;
   };
   // What the bridge tells of the machines; undefined when it said nothing (an older bridge, Cloud v2 unreachable).
   const read = (fresh: boolean): Promise<CloudV2MachineRow[] | undefined> => {
-    if (!fresh && last && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
-    if (running) return running;
+    if (!fresh && last?.rows && now() - last.at < CLOUD_V2_MACHINES_FRESH_MS) return Promise.resolve(last.rows);
+    if (running) return running.result;
     if (failed !== undefined && now() - failed < CLOUD_V2_MACHINES_RETRY_MS) return Promise.resolve(last?.rows);
+    const before = last;
+    const refused = new Set<string>();
     let heardRows: CloudV2MachineRow[] | undefined;
     const heard = (meta: unknown) => {
       const rows = cloudV2MachineRows(meta);
@@ -248,18 +269,35 @@ export function cloudV2MachinesCall(
         reached = await asked();
       }
       running = undefined;
+      // An action answered with a newer list while this read was in flight.
+      if (last !== before) return last?.rows;
       // Only a bridge that was asked and said nothing holds the next reads back.
       failed = heardRows || !reached ? undefined : now();
-      return heardRows ? keep(heardRows) : undefined;
+      return heardRows ? keep(heardRows, refused) : undefined;
     })();
-    running = reading;
+    running = { result: reading, refused };
     return reading;
   };
   const act = async (action: "resume" | "pause" | "delete", id: string) => {
-    const rows = cloudV2MachineRows(((await port.ask(`${action}:${id}`)) as { _meta?: unknown } | undefined)?._meta);
-    if (rows) keep(rows);
-    else last = undefined;
-    return {};
+    const answer = port.ask(`${action}:${id}`);
+    if (action === "resume") wakes.set(id, answer);
+    try {
+      const reply = await answer;
+      if (action === "resume" && wakes.get(id) !== answer) return {};
+      const rows = cloudV2MachineRows((reply as { _meta?: unknown } | undefined)?._meta);
+      if (rows) keep(rows);
+      else last = undefined;
+      return {};
+    } catch (error) {
+      // Invalidate both sources of progress for the current wake: cached and in flight.
+      if (wakes.get(id) === answer) {
+        if (last) last.rows = undefined;
+        running?.refused.add(id);
+      }
+      throw error;
+    } finally {
+      if (wakes.get(id) === answer) wakes.delete(id);
+    }
   };
   return async (method, params = {}) => {
     if (!port.on()) return host(method, params);

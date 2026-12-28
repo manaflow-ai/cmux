@@ -13,6 +13,7 @@ import { cloudV2StartOptions, CLOUD_V2_OPTION } from "./cloudV2Moves";
 import { isCloneFolder } from "./githubRepos";
 import { cloudStartMode } from "./harnessModes";
 import type { StringKey } from "./i18n";
+import { machineCardStatus } from "./machineCardModel";
 import { cachedStartMode } from "./startMode";
 
 /// The harness id the bridge's profile carries (cloud-ts/apps/cmux-bridge/src/config.ts `HARNESS_ID`).
@@ -314,8 +315,9 @@ const STAGES_ON_A_MACHINE = new Set(["clone", "folder", "setup", "harness"]);
 /// plane says it (protocol ThreadInfo `status`: `starting`, `ready`, `working`, `idle`, `error`) and the listed
 /// machine's own stage (`listedStage`).
 ///
-/// A thread that is ready, works or idles is on a machine that is up, unless the list says that machine has paused
-/// since; a working one's machine is up whatever the list says. A starting thread's machine is on its way up only
+/// Only a working thread proves the machine is awake. An idle or ready thread can outlive a pause, a wake request
+/// and even a failed wake. Use its machine's listed stage when the card recognizes it, ignoring any leftover
+/// thread start stage. A starting thread's machine is on its way up only
 /// while its start is getting the machine (`stage` `machine`, or no stage the list does not answer): past that stage
 /// (clone, folder, setup, harness) the machine is awake. Issue https://github.com/manaflow-ai/cmux/issues/76198:
 /// the panel read Waking for a running chat because `ready` and `working` were not known here and a start's `stage`
@@ -327,7 +329,7 @@ export function cloudV2Stage(meta: CloudV2Meta | undefined, listedStage?: string
     case "ready":
     case "idle":
     case "running":
-      return listedStage === "paused" ? "paused" : "ready";
+      return listedStage && machineCardStatus({ stage: listedStage }, undefined) ? listedStage : "ready";
     case "paused":
       return "paused";
     case "error":

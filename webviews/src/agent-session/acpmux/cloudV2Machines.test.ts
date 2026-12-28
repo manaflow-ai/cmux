@@ -116,6 +116,146 @@ test("the machine list is the bridge's machines in the app's reply shape, read o
   expect(p.reads()).toBe(3);
 });
 
+test("a slow list cannot put a machine back to sleep after a successful wake", async () => {
+  const release = Promise.withResolvers<void>();
+  let reads = 0;
+  const p = page(undefined, {
+    told: async (heard) => {
+      if (++reads === 2) await release.promise;
+      heard(meta([sleeper]));
+    },
+    ask: async () => ({ _meta: meta([{ ...sleeper, stage: "ready" }]) }),
+  });
+  await p.call("cloudMachine.list");
+  p.tick(5_000);
+  await p.call("cloudMachine.list");
+  expect(reads).toBe(1);
+  p.tick(20_000);
+  const old = p.call("cloudMachine.list");
+  await p.call("cloudMachine.resume", { id: sleeper.id });
+  release.resolve();
+  expect(cloudMachinesFromReply(await old)[0]?.stage).toBe("ready");
+  expect(cloudV2MachineById(sleeper.id)?.stage).toBe("ready");
+  expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
+});
+
+for (const listed of ["requesting", "ready"]) {
+  test(`an ordinary refresh after a refused wake with a cached ${listed} machine`, async () => {
+    const wake = Promise.withResolvers<unknown>();
+    const machine = { ...sleeper };
+    const p = page(meta([machine]), { ask: () => wake.promise });
+    await p.call("cloudMachine.list");
+    const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+    machine.stage = listed;
+    p.tick(20_000);
+    await p.call("cloudMachine.list");
+    expect(p.reads()).toBe(2);
+    wake.reject(new Error("wake refused"));
+    await expect(resume).rejects.toThrow("wake refused");
+    // The next ordinary refresh is within the cache lifetime. Only a still-pending
+    // machine needs a new read. A later ready row already superseded the refused wake.
+    machine.stage = "failed";
+    p.tick(5_000);
+    const rows = cloudMachinesFromReply(await p.call("cloudMachine.list"));
+    expect(rows[0]?.stage).toBe(listed === "ready" ? "ready" : "failed");
+    expect(p.reads()).toBe(listed === "ready" ? 2 : 3);
+  });
+}
+
+for (const [stage, expected, readsAfterRefresh] of [
+  ["requesting", "failed", 4],
+  ["resuming", "failed", 4],
+  ["paused", "failed", 4],
+  ["ready", "ready", 3],
+  ["failed", "failed", 3],
+  ["removed", undefined, 3],
+] as const) {
+  test(`a list reporting ${stage} across a wake refusal leaves the machine ${expected ?? "absent"}`, async () => {
+    const wake = Promise.withResolvers<unknown>();
+    const release = Promise.withResolvers<void>();
+    const other = { ...paint, name: sleeper.name, stage: "booting" };
+    let reads = 0;
+    const p = page(undefined, {
+      told: async (heard) => {
+        reads++;
+        if (reads === 3) await release.promise;
+        const listed = ["paused", "requesting", stage, "failed"][reads - 1];
+        heard(meta(listed === "removed" ? [other] : [other, { ...sleeper, stage: listed }]));
+      },
+      ask: () => wake.promise,
+    });
+    await p.call("cloudMachine.list");
+    const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+    await p.call("cloudMachine.list", { fresh: true });
+    const overlapping = p.call("cloudMachine.list", { fresh: true });
+    wake.reject(new Error("wake refused"));
+    await expect(resume).rejects.toThrow("wake refused");
+    release.resolve();
+    const rows = cloudMachinesFromReply(await overlapping);
+    p.tick(5_000);
+    const next = cloudMachinesFromReply(await p.call("cloudMachine.list"));
+    expect(next.find((row) => row.id === sleeper.id)?.stage).toBe(expected);
+    expect(rows.find((row) => row.id === sleeper.id)?.stage).toBe(expected);
+    expect(rows.find((row) => row.id === other.id)?.stage).toBe("booting");
+    expect(reads).toBe(readsAfterRefresh);
+  });
+}
+
+test("a replacement wake can make progress while a read from the refused wake is still pending", async () => {
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  const release = Promise.withResolvers<void>();
+  let asked = 0;
+  let reads = 0;
+  const p = page(undefined, {
+    told: async (heard) => {
+      if (++reads === 2) await release.promise;
+      heard(meta([{ ...sleeper, stage: reads === 1 ? "paused" : "requesting" }]));
+    },
+    ask: () => (++asked === 1 ? first : second).promise,
+  });
+  await p.call("cloudMachine.list");
+  const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+  const overlapping = p.call("cloudMachine.list", { fresh: true });
+  first.reject(new Error("wake refused"));
+  await expect(resume).rejects.toThrow("wake refused");
+  const retry = p.call("cloudMachine.resume", { id: sleeper.id });
+  release.resolve();
+  expect(cloudMachinesFromReply(await overlapping)[0]?.stage).toBe("requesting");
+  second.resolve({ _meta: meta([{ ...sleeper, stage: "ready" }]) });
+  await retry;
+  expect(cloudMachinesFromReply(await p.call("cloudMachine.list"))[0]?.stage).toBe("ready");
+});
+
+for (const [stages, reply, expected] of [
+  [["requesting", "resuming"], "ready", "ready"],
+  [["ready"], "booting", "ready"],
+  [["ready", "paused"], "ready", "paused"],
+  [["failed"], "ready", "failed"],
+  [["removed"], "ready", undefined],
+] as const) {
+  test(`a ${reply} wake reply after ${stages.join(" then ")} leaves the machine ${expected ?? "absent"}`, async () => {
+    const first = Promise.withResolvers<unknown>();
+    let stage = "paused";
+    const p = page(undefined, {
+      told: async (heard) => {
+        heard(meta(stage === "removed" ? [] : [{ ...sleeper, stage }]));
+      },
+      ask: () => first.promise,
+    });
+    await p.call("cloudMachine.list");
+    const resume = p.call("cloudMachine.resume", { id: sleeper.id });
+    for (const next of stages) {
+      stage = next;
+      await p.call("cloudMachine.list", { fresh: true });
+    }
+    first.resolve({ _meta: meta([{ ...sleeper, stage: reply }]) });
+    await resume;
+    expect(cloudV2MachineById(sleeper.id)?.stage).toBe(expected);
+    expect(cloudMachinesFromReply(await p.call("cloudMachine.list")).at(0)?.stage).toBe(expected);
+  });
+}
+
 test("a bridge that says nothing leaves the app's own list", async () => {
   const p = page(undefined, {}, false);
   expect(await p.call("cloudMachine.list", {})).toMatchObject({ signedIn: false, machines: [{ id: "v1" }] });
