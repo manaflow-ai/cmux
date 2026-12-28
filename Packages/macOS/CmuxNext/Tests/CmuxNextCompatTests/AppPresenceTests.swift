@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import AppKit
 import CmuxNextCompat
 import Testing
@@ -28,3 +29,4 @@ struct AppPresenceTests {
         #expect(heard.count == 5)
     }
 }
+#endif

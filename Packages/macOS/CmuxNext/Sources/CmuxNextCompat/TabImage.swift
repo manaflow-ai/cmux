@@ -1,3 +1,4 @@
+#if canImport(CoreGraphics)
 public import CoreGraphics
 
 /// A full-color tab image (favicon). Compared by identity so that updating
@@ -13,3 +14,4 @@ public final class TabImage: Hashable, @unchecked Sendable {
     public static func == (lhs: TabImage, rhs: TabImage) -> Bool { lhs === rhs }
     public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(ImageIO)
 public import CoreGraphics
 public import Foundation
 import ImageIO
@@ -107,3 +108,4 @@ public final class PNGDataURLCache {
         return urls
     }
 }
+#endif
