@@ -90,7 +90,7 @@ pub(crate) fn compile_schema_value(
 pub(crate) fn schema_validator() -> Result<&'static jsonschema::Validator, &'static str> {
     static VALIDATOR: OnceLock<Result<jsonschema::Validator, String>> = OnceLock::new();
     VALIDATOR
-        .get_or_init(|| compile_schema("the embedded manifest schema", SCHEMA))
+        .get_or_init(|| compile_schema("the embedded manifest schema", &schema()))
         .as_ref()
         .map_err(String::as_str)
 }
