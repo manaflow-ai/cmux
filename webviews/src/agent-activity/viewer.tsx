@@ -47,8 +47,16 @@ export const FrameLoaderProvider = FrameLoaderContext.Provider;
 
 /** The frame step a key asks for: Left / Right one frame, Home / End the first or last; undefined for
  * any other key or a chord (those belong to the host). */
-export function frameKeyStep(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">) {
-  if (event.metaKey || event.ctrlKey || event.altKey) return undefined;
+export function frameKeyStep(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey"> & {
+    shiftKey?: boolean;
+    defaultPrevented?: boolean;
+    isComposing?: boolean;
+    keyCode?: number;
+  },
+) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return undefined;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return undefined;
   if (event.key === "ArrowLeft") return -1;
   if (event.key === "ArrowRight") return 1;
   if (event.key === "Home") return -Infinity;
@@ -86,12 +94,16 @@ function useInView(): [(element: Element | null) => void, boolean] {
  * moves with the arrows: in the split layout and in the dialog over the timeline or grid alike (only
  * one viewer is ever shown). F turns Full Screen on or off and Escape leaves it. A chord stays the
  * host's. */
-function useFrameKeys(step: (delta: number) => void, full: boolean, setFull: ((on: boolean) => void) | undefined) {
+export function useFrameKeys(
+  step: (delta: number) => void,
+  full: boolean,
+  setFull: ((on: boolean) => void) | undefined,
+) {
   const latest = useRef({ step, full, setFull });
   latest.current = { step, full, setFull };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || ownsArrows(event.target)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || ownsArrows(event.target)) return;
       const chord = event.metaKey || event.ctrlKey || event.altKey;
       const { setFull } = latest.current;
       if (!chord && setFull && (event.key === "f" || event.key === "F")) {
@@ -99,7 +111,7 @@ function useFrameKeys(step: (delta: number) => void, full: boolean, setFull: ((o
         setFull(!latest.current.full);
         return;
       }
-      if (!chord && event.key === "Escape" && latest.current.full) {
+      if (!chord && !event.shiftKey && event.key === "Escape" && latest.current.full) {
         event.preventDefault();
         setFull?.(false);
         return;

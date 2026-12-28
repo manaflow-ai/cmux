@@ -55,7 +55,17 @@ export function usePopoverTrigger(
       // those clear the marker too.
       const view = target.ownerDocument.defaultView;
       const onKey = (key: KeyboardEvent) => {
-        if (key.key === "Escape") clear();
+        if (
+          key.key === "Escape" &&
+          !key.defaultPrevented &&
+          !key.isComposing &&
+          key.keyCode !== 229 &&
+          !key.metaKey &&
+          !key.ctrlKey &&
+          !key.altKey &&
+          !key.shiftKey
+        )
+          clear();
       };
       const clear = () => {
         delete target.dataset.pressActive;

@@ -91,8 +91,21 @@ export function leaveOnScreenRef(element: HTMLElement | null): (() => void) | un
 /// A Tab key press inside `layer`: when it would leave the layer, focus goes to the nearest tab
 /// stop on screen in that direction (with its focus ring) and the press is taken. Within the layer,
 /// or with nothing on screen that way, the browser moves focus as usual.
+function isComposingTab(event: KeyboardEvent | ReactKeyboardEvent): boolean {
+  const native = "nativeEvent" in event ? event.nativeEvent : event;
+  return Boolean(native.isComposing || native.keyCode === 229 || event.keyCode === 229);
+}
+
 export function leaveLayerOnScreen(layer: HTMLElement, event: KeyboardEvent | ReactKeyboardEvent): void {
-  if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (
+    event.key !== "Tab" ||
+    event.defaultPrevented ||
+    isComposingTab(event) ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey
+  )
+    return;
   if (ownsTab(layer.ownerDocument.activeElement)) return;
   const inside = layerStops(layer);
   const edge = event.shiftKey ? inside[0] : inside.at(-1);
@@ -143,7 +156,15 @@ export function keepTabOnScreen(region: HTMLElement): () => void {
     return hit === null || region.contains(hit);
   };
   const key = (event: KeyboardEvent) => {
-    if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (
+      event.key !== "Tab" ||
+      event.defaultPrevented ||
+      isComposingTab(event) ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return;
     const from = doc.activeElement as HTMLElement | null;
     if (!from || ownsTab(from)) return;
     const stops = tabStops(doc);
