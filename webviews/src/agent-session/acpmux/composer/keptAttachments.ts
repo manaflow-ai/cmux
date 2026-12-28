@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { appendAttachments } from "./attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
@@ -99,9 +99,7 @@ export function useKeptAttachments(
   /// The newest write: only its answer says what the host holds.
   const sequence = useRef(0);
   const carry = useRef(carrying);
-  carry.current = carrying;
   const suppressCarryRef = useRef(suppressCarry);
-  suppressCarryRef.current = suppressCarry;
   /// The chat whose chips are currently shown (undefined when sessionless / New Chat) and its store,
   /// so leaving a chat saves any unsaved chips and clears visible state synchronously unless carried.
   const ownerSession = useRef<string | undefined>(undefined);
@@ -121,7 +119,6 @@ export function useKeptAttachments(
   const removedWhileUnread = useRef(new Set<string>());
   /// What a web update's reload would bring back (pages/shared/webSwap.ts).
   const shown = useRef({ sessionId, attachments, readFor, store });
-  shown.current = { sessionId, attachments, readFor, store };
 
   /// Writes chat `sessionId`'s chips: the shown chat's (`shownChat`) also says what the host holds now.
   const write = (sessionId: string, chips: ComposerAttachment[], sent: ComposerAttachment[], shownChat: boolean) => {
@@ -159,7 +156,6 @@ export function useKeptAttachments(
     write(sessionId, chips, sent, true);
   };
   const writeNow = useRef(write);
-  writeNow.current = write;
   const flush = () => {
     const next = pending.current;
     if (!next) return;
@@ -168,9 +164,7 @@ export function useKeptAttachments(
     send(next.sessionId, next.chips);
   };
   const flushNow = useRef(flush);
-  flushNow.current = flush;
   const sendNow = useRef(send);
-  sendNow.current = send;
   /// Merges `chips` into `chat`'s saved draft only after reading `chat` succeeds; if either the
   /// read or write fails, keeps `chips` in `pendingHandoffs` without overwriting saved attachments.
   const handoffUnsaved = (targetStore: KeptAttachments, chat: string, chips: ComposerAttachment[]) => {
@@ -203,7 +197,15 @@ export function useKeptAttachments(
     });
   };
   const handoffNow = useRef(handoffUnsaved);
-  handoffNow.current = handoffUnsaved;
+  useLayoutEffect(() => {
+    carry.current = carrying;
+    suppressCarryRef.current = suppressCarry;
+    shown.current = { sessionId, attachments, readFor, store };
+    writeNow.current = write;
+    flushNow.current = flush;
+    sendNow.current = send;
+    handoffNow.current = handoffUnsaved;
+  });
   const retryReadNow = useRef(() => setReadRetry((n) => n + 1));
 
   useEffect(() => {
