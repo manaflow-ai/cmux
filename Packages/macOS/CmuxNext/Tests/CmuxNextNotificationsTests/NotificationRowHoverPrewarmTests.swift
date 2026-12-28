@@ -80,7 +80,7 @@ import Testing
         #expect(s2.events.count == 1)
         #expect(s2.events.last?.0 == "w1" && s2.events.last?.1 == "t1")
 
-        tracker.reset(apply: apply)
+        tracker.reset { $0.events.append((nil, nil)) }
         #expect(s2.events.count == 2)
         #expect(s2.events.last?.0 == nil && s2.events.last?.1 == nil)
     }

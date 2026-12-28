@@ -44,10 +44,10 @@ public final class NotificationsPanelPrewarmTracker<Receiver: AnyObject> {
         apply(receiver, workspace, tab)
     }
 
-    public func reset(apply: (Receiver, String?, String?) -> Void) {
+    public func reset(clear: (Receiver) -> Void) {
         hoveredRow = nil
         prewarmByHover = false
-        clearTarget(apply: apply)
+        clearTarget { receiver, _, _ in clear(receiver) }
     }
 
     private func clearTarget(apply: (Receiver, String?, String?) -> Void) {
