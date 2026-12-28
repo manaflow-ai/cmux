@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52258476109",
+  "recorded_at": "2026-12-28T08:49:41Z",
+  "reason": "cmux-tui cb3ca048fb26 changes the image's cmux-tui (pinned cbe4e961eefb)",
+  "dry_run": false,
+  "cmux_tui": "cb3ca048fb2631fd5548757f7c5e6a487ae1ed52",
+  "fixes": [
+    {
+      "sha": "457d2726000be6441570560576a519ae1eed6ba7",
+      "mergedAt": "2026-12-28T08:03:05Z",
+      "subject": "perf(bundle): solid zstd-19 bundle for acpmux embedded agent-pane assets (~-235 KiB/arch) (#90447)"
+    },
+    {
+      "sha": "4005494349b62e9fdd051585242b9d47782372cb",
+      "mergedAt": "2026-12-28T08:01:08Z",
+      "subject": "perf(bundle): gate acpmux schemars behind protocol-ir and serve zstd-19 protocol IR (~-400 KiB/arch) (#90457)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T08:49:41Z",
+    "snapshot_id": "sh-0ebbc2f48ee0422a93d9ab599d51acbe",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52258476109): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fa8a18f0ed61f8c3bbc73a69a2d0f2547b92f01d",
+    "image": "cloud-native-auto-cb3ca048-52258476109-1",
+    "revision": "ci-52258476109-1",
+    "at": "2026-12-28T08:49:41Z"
+  },
+  "rolled_back": false
+}
