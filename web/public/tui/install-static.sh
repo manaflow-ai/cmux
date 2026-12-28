@@ -33,6 +33,10 @@ set -eu
 # logout, and linger is left as it is. `--dry-run` prints what would happen
 # and changes nothing.
 #
+# `--with-acpmux` also installs the same build's acpmux beside cmux. Pairing
+# joins this machine to the team with it, so the lines cmux shows for a new
+# device (Add Device, a pairing invite) pass it.
+#
 # `--system` (Linux) stages the signed apt/yum source and archive keyring, then
 # installs the build's exact .deb with `apt-get`, or its exact .rpm with `dnf`,
 # through sudo: /usr/bin/cmux and the other cmux binaries are owned by the
@@ -43,6 +47,7 @@ want_stable=""
 server_user=""
 dry_run=""
 want_system=""
+want_acpmux=""
 pinned_commit=""
 join_ticket="${CMUX_JOIN_TICKET:-}"
 unset CMUX_JOIN_TICKET
@@ -95,6 +100,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     --dry-run) dry_run=1; shift ;;
     --system) want_system=1; shift ;;
+    --with-acpmux) want_acpmux=1; shift ;;
     --commit)
       if [ "$#" -lt 2 ]; then
         echo "cmux: --commit needs a 40-character commit" >&2
@@ -106,13 +112,17 @@ while [ "$#" -gt 0 ]; do
     --commit=*) pinned_commit="${1#--commit=}"; shift ;;
     cmxt1.*) join_ticket="$1"; join_ticket_in_argv=1; shift ;;
     *)
-      echo "cmux: unknown argument $1 (pass --server, --user, --system, --channel stable|nightly, --nightly, --commit <sha>, --dry-run or a pairing ticket, cmxt1.…)" >&2
+      echo "cmux: unknown argument $1 (pass --server, --user, --system, --channel stable|nightly, --nightly, --commit <sha>, --with-acpmux, --dry-run or a pairing ticket, cmxt1.…)" >&2
       exit 2
       ;;
   esac
 done
 if [ -n "$want_stable" ] && { [ -n "$want_nightly" ] || [ -n "$pinned_commit" ]; }; then
   echo "cmux: --channel stable does not go with --nightly or --commit" >&2
+  exit 2
+fi
+if [ -n "$want_acpmux" ] && [ -n "$want_system" ]; then
+  echo "cmux: --with-acpmux does not go with --system" >&2
   exit 2
 fi
 if [ -n "$join_ticket_in_argv" ]; then
@@ -751,6 +761,9 @@ if [ -n "$dry_run" ]; then
   else
     echo "Would download $base_url/manifest.json and $artifact, check its SHA-256, and install it to $bin_dir/cmux"
   fi
+  if [ -n "$want_acpmux" ]; then
+    echo "Would also install the same build's acpmux to $bin_dir/acpmux"
+  fi
   if [ -n "$want_server" ]; then
     echo "Would run: $bin_dir/cmux server install${server_user:+ --user}"
   fi
@@ -862,7 +875,8 @@ if [ -n "$want_system" ]; then
   bin_dir=/usr/bin
   echo "Installed cmux $clr_version to $bin_dir/cmux ($package_install)"
 elif [ "$os" = Linux ]; then
-  if ! clr_tools || ! clr_pick "$@" || ! clr_download "$target" cmux-tui "$tmp_dir/cmux"; then
+  if ! clr_tools || ! clr_pick "$@" || ! clr_download "$target" cmux-tui "$tmp_dir/cmux" ||
+    { [ -n "$want_acpmux" ] && ! clr_download "$target" cmux-tui-acpmux "$tmp_dir/acpmux"; }; then
     clr_report
     exit 1
   fi
@@ -899,6 +913,25 @@ else
     echo "next: run this again; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2
     exit 1
   fi
+  if [ -n "$want_acpmux" ]; then
+    acpmux_artifact="cmux-tui-acpmux-${artifact#cmux-tui-}"
+    checksum="$(
+      sed -n "s/.*\"$acpmux_artifact\"[[:space:]]*:[[:space:]]*\"\\([0-9a-f][0-9a-f]*\\)\".*/\\1/p" \
+        "$tmp_dir/manifest.json"
+    )"
+    if [ "${#checksum}" -ne 64 ]; then
+      echo "cmux: $acpmux_artifact is unavailable for this release; nothing was installed" >&2
+      echo "next: pick another build with --commit <sha>" >&2
+      exit 1
+    fi
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "$artifact_base_url/$acpmux_artifact" \
+      -o "$tmp_dir/acpmux" # unsigned: macOS only
+    if [ "$(clr_sha "$tmp_dir/acpmux")" != "$checksum" ]; then
+      echo "cmux: checksum verification failed for $acpmux_artifact; nothing was installed" >&2
+      echo "next: run this again; if it repeats, report it at https://github.com/manaflow-ai/cmux/issues" >&2
+      exit 1
+    fi
+  fi
 fi
 umask "$old_umask"
 
@@ -909,6 +942,10 @@ if [ -z "$want_system" ]; then
   # ("Text file busy"), and a rename never leaves a half-written binary.
   install -m 755 "$tmp_dir/cmux" "$bin_dir/.cmux.new"
   mv -f "$bin_dir/.cmux.new" "$bin_dir/cmux"
+  if [ -n "$want_acpmux" ]; then
+    install -m 755 "$tmp_dir/acpmux" "$bin_dir/.acpmux.new"
+    mv -f "$bin_dir/.acpmux.new" "$bin_dir/acpmux"
+  fi
   # The version and sequence installed, so a later run refuses an older build.
   if [ "$os" = Linux ] && ! clr_record; then
     echo "cmux: installed, but could not write $clr_state (a later install cannot refuse an older build)" >&2

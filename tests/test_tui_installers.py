@@ -14,6 +14,7 @@ UNIX_INSTALLER = ROOT / "web/public/tui/install-static.sh"
 WINDOWS_INSTALLER = ROOT / "web/public/tui/install-static.ps1"
 COMMIT = "a" * 40
 PAYLOAD = b"real cmux binary fixture\n"
+ACPMUX = b"real acpmux binary fixture\n"
 
 
 def write_executable(path: Path, contents: str) -> None:
@@ -41,12 +42,15 @@ def run_unix_installer(
     manifest = {
         "binaries": {
             "cmux-tui-aarch64-apple-darwin": hashlib.sha256(binary or PAYLOAD).hexdigest(),
+            "cmux-tui-acpmux-aarch64-apple-darwin": hashlib.sha256(ACPMUX).hexdigest(),
         },
     }
     if commit is not None:
         manifest["commit"] = commit
     (tmp_path / "manifest.json").write_text(json.dumps(manifest, indent=2))
     (tmp_path / "binary").write_bytes(payload)
+    if not (tmp_path / "acpmux").exists():
+        (tmp_path / "acpmux").write_bytes(ACPMUX)
     downloads = tmp_path / "downloads"
 
     write_executable(
@@ -74,6 +78,9 @@ case "$url" in
     ;;
   */manifest.json)
     cp "$FIXTURES/manifest.json" "$out"
+    ;;
+  */cmux-tui-acpmux-aarch64-apple-darwin)
+    cp "$FIXTURES/acpmux" "$out"
     ;;
   */cmux-tui-aarch64-apple-darwin)
     case "$url" in
@@ -127,6 +134,24 @@ def test_unix_installer_selects_verifies_and_installs_native_binary(
         f"https://fixtures.invalid/cmux-tui/{COMMIT}/cmux-tui-aarch64-apple-darwin",
     ]
     assert sum(url.endswith("/manifest.json") for url in downloads) == 1
+
+
+def test_unix_installer_adds_acpmux_only_when_asked() -> None:
+    # The lines cmux shows for a new device pass --with-acpmux: pairing joins the machine with it.
+    for args, bad, code, wanted in (([], False, 0, False), (["--with-acpmux"], False, 0, True), (["--with-acpmux"], True, 1, False)):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            if bad:
+                (tmp / "acpmux").write_bytes(b"another file\n")
+            result, installed, downloads = run_unix_installer(tmp, "https://fixtures.invalid/cmux-tui/latest", args=args)
+            acpmux = installed.with_name("acpmux")
+            assert result.returncode == code, (args, result.stderr)
+            assert acpmux.exists() == wanted, args
+            assert (f"https://fixtures.invalid/cmux-tui/{COMMIT}/cmux-tui-acpmux-aarch64-apple-darwin" in downloads) == bool(args)
+            if wanted:
+                assert acpmux.read_bytes() == ACPMUX and acpmux.stat().st_mode & stat.S_IXUSR
+            if bad:
+                assert "checksum verification failed" in result.stderr and not installed.exists()
 
 
 def test_install_scripts_are_public_and_checksum_verified() -> None:

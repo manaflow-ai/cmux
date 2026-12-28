@@ -2,6 +2,7 @@
 
 use std::io::Write;
 
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 use super::{Args, Context, Output, lifecycle};
@@ -19,6 +20,12 @@ fn path(ctx: &Context<'_>, mutating: bool) -> Result<std::path::PathBuf> {
 
 fn output(value: Value, invited_as: Option<&str>) -> Output {
     let messages = messages::current();
+    // Approved is not reachable: "paired" is only said once this machine joined the team's machines.
+    if value.pointer("/machine/state").and_then(Value::as_str) == Some("failed") {
+        let code = value.pointer("/machine/code").and_then(Value::as_str).unwrap_or_default();
+        let human = messages.not_joined(code);
+        return Output::new(value, human);
+    }
     let human = match value.get("state").and_then(Value::as_str) {
         Some("paired") if invited_as.is_some() => {
             format!("{} {}\n", messages.paired_as, invited_as.unwrap_or_default())
@@ -70,7 +77,7 @@ pub(super) fn begin(ctx: &Context<'_>, args: &Args) -> Result<Output> {
         "os_version":pairing::info::os_version(),"arch":std::env::consts::ARCH,"cmux_version":ctx.running_cmux});
     let network = Network::with_client_version(&ctx.running_cmux)?;
     let messages = messages::current();
-    let value = pairing::enroll_with_invite(
+    let mut value = pairing::enroll_with_invite(
         &path,
         &api,
         info,
@@ -96,6 +103,11 @@ pub(super) fn begin(ctx: &Context<'_>, args: &Args) -> Result<Output> {
             stderr.flush().map_err(|_| Error::unreachable("server.pair.progress_unavailable"))
         },
     )?;
+    if value.get("state").and_then(Value::as_str) == Some("paired")
+        && value.get("machine").is_none()
+    {
+        value.set("machine", pairing::machine_join::recorded(&api));
+    }
     Ok(output(value, invite.is_some().then_some(name.as_str())))
 }
 
@@ -179,4 +191,49 @@ fn progress_text(
         words,
         messages.approve
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paired(machine: Value) -> Value {
+        json!({"state":"paired","host":"host_1","machine":machine})
+    }
+
+    #[test]
+    fn paired_is_only_said_once_the_machine_joined() {
+        let messages = messages::current();
+        let joined = || paired(json!({"state":"joined","machine_id":"machine_1"}));
+        assert_eq!(output(joined(), Some("box")).human, format!("{} box\n", messages.paired_as));
+        assert_eq!(output(joined(), None).human, format!("{} host_1\n", messages.paired));
+        for (code, reason) in [
+            ("server.pair.machine_join_no_acpmux", messages.join_no_acpmux),
+            ("server.pair.machine_join_timeout", messages.join_timeout),
+            ("server.pair.machine_join_missing", messages.join_no_credential),
+            ("server.pair.machine_join_refused", messages.join_failed),
+        ] {
+            for invited_as in [Some("box"), None] {
+                let value = paired(json!({"state":"failed","code":code}));
+                let out = output(value.clone(), invited_as);
+                assert!(!out.human.contains(messages.paired_as), "{}", out.human);
+                assert!(!out.human.contains("host_1"), "{}", out.human);
+                assert!(out.human.contains(reason) && out.human.contains(code), "{}", out.human);
+                assert!(out.human.ends_with(&format!("{}\n", messages.join_next)), "{}", out.human);
+                assert_eq!(out.json, value);
+            }
+        }
+    }
+
+    #[test]
+    fn every_language_names_the_reason_and_the_next_step() {
+        let mut seen = std::collections::BTreeSet::new();
+        for locale in ["en", "ja", "de", "fr", "es", "ar", "ko", "zh-Hant", "zh-Hans"] {
+            let messages = messages::for_locale(locale);
+            let text = messages.not_joined("server.pair.machine_join_no_acpmux");
+            assert!(text.contains("acpmux") && text.contains("`cmux server unpair`"), "{text}");
+            assert!(!text.contains("{reason}"), "{text}");
+            assert!(seen.insert(text), "{locale} repeats another language");
+        }
+    }
 }

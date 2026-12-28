@@ -41,3 +41,25 @@ fn a_join_without_its_update_timer_says_why_and_nothing_else() {
     assert_eq!(timer_note("acpmux update timer: cmm_secret\n"), None);
     assert_eq!(timer_note(&format!("acpmux update timer: {}\n", "x".repeat(400))), None);
 }
+
+#[test]
+fn only_a_live_credential_of_this_machine_for_this_platform_counts_as_joined() {
+    let hub = "https://platform.example.com";
+    let live = json!({"credentialPresent":true,"revoked":false,"cloned":false,"hubOrigin":hub,
+        "machineId":"machine_1","teamId":"team_1"});
+    assert_eq!(
+        from_status(&live, hub),
+        json!({"state":"joined","already_joined":true,"machine_id":"machine_1","team":"team_1"})
+    );
+    for (key, value) in [
+        ("credentialPresent", json!(false)),
+        ("revoked", json!(true)),
+        ("cloned", json!(true)),
+        ("hubOrigin", json!("https://other.example.com")),
+    ] {
+        let mut status = live.clone();
+        status.as_object_mut().unwrap().insert(key.into(), value);
+        assert_eq!(from_status(&status, hub), failed(MISSING), "{key}");
+    }
+    assert_eq!(from_status(&Value::Null, hub), failed(MISSING));
+}

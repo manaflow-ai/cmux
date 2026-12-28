@@ -27,7 +27,7 @@ use cmux_json::JsonSet as _;
 /// [`install_url`]; `cmux-tui/scripts/install-static-pin.py --write` sets
 /// this, and its check (tests/test_tui_install_pin.py) fails when it differs.
 const INSTALL_STATIC_SHA256: &str =
-    "62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c";
+    "6d5f725bf2d1f38df87996f4660bf7e4561aad2a21ad21e2752fa218e03a83a6";
 
 /// The immutable copy of the install script at [`INSTALL_STATIC_SHA256`].
 /// `CMUX_INSTALL_URL` overrides it; the line still checks the pinned sha256.
