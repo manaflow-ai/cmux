@@ -75,6 +75,7 @@ pub use session_records::{
     WatchedTurn, Watching,
 };
 
+mod created_by;
 mod session_meta;
 pub use session_meta::{
     AuthChange, ColdPreview, CreatedBy, CreatorKind, Lineage, PreviewMessage,

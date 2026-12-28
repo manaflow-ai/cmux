@@ -115,8 +115,8 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
                 continue;
             }
         };
-        let row = |t: i64, state: RunState, reason: Option<String>| Run {
-            id: run_id(&a.id, t),
+        let make_row = |id: String, t: i64, state: RunState, reason: Option<String>| Run {
+            id,
             automation: a.id.clone(),
             trigger: "schedule".into(),
             scheduled_at: Some(t),
@@ -136,14 +136,19 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
             retry_of: None,
         };
         for (t, why) in &plan.skipped {
-            if store.insert_run(&row(*t, RunState::Skipped, Some(why.clone())))? {
+            let row = make_row(run_id(&a.id, *t), *t, RunState::Skipped, Some(why.clone()));
+            if store.insert_run(&row)? {
                 report.skipped += 1;
             }
         }
+        // Load run history once for this automation and keep it in sync with
+        // every row inserted below, avoiding redundant `runs.jsonl` reads and
+        // JSON parses across due fires, retry queueing, and queued-run launch.
+        let mut history = store.runs(&a.id)?;
         let queue_all = matches!(a.catch_up, CatchUp::All { .. });
         for &t in &plan.run {
-            let history = store.runs(&a.id)?;
-            if history.iter().any(|r| r.id == run_id(&a.id, t)) {
+            let id = run_id(&a.id, t);
+            if history.iter().any(|r| r.id == id) {
                 continue;
             }
             let stop = match verdict(&a.gate, &history, now, &|pid| exec.is_alive(pid)) {
@@ -154,12 +159,21 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
             };
             match stop {
                 Some(why) => {
-                    if store.insert_run(&row(t, RunState::Skipped, Some(why.into())))? {
+                    let row = make_row(id, t, RunState::Skipped, Some(why.into()));
+                    if store.insert_run(&row)? {
                         report.skipped += 1;
+                        history.push(row);
+                    } else {
+                        history = store.runs(&a.id)?;
                     }
                 }
                 None => {
-                    store.insert_run(&row(t, RunState::Queued, None))?;
+                    let row = make_row(id, t, RunState::Queued, None);
+                    if store.insert_run(&row)? {
+                        history.push(row);
+                    } else {
+                        history = store.runs(&a.id)?;
+                    }
                 }
             }
         }
@@ -168,14 +182,15 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
         {
             store.note_slot(&a.id, newest)?;
         }
-        store.set_handled_through(&a.id, plan.handled_through)?;
-        queue_retries(store, &a.id, now)?;
+        if plan.handled_through != since {
+            store.set_handled_through(&a.id, plan.handled_through)?;
+        }
+        queue_retries(store, &mut history, now)?;
         // Start the oldest queued run when none is running.
-        let history = store.runs(&a.id)?;
         let running = history
             .iter()
             .any(|r| r.state == RunState::Running && r.pid.is_some_and(|p| exec.is_alive(p)));
-        if !running {
+        if !running && history.iter().any(|r| r.state == RunState::Queued) {
             let (queued, settled): (Vec<Run>, Vec<Run>) =
                 history.into_iter().partition(|r| r.state == RunState::Queued);
             for mut next in queued {
@@ -209,9 +224,9 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
 /// start ([`is_retryable`]) gets one more try after its backoff, at most
 /// [`MAX_RETRIES`] in a chain. The retry's id is derived from the run it
 /// retries, so a tick that sees it twice makes one run.
-fn queue_retries(store: &Store, automation: &str, now: i64) -> Result<(), StoreError> {
-    let history = store.runs(automation)?;
-    for r in &history {
+fn queue_retries(store: &Store, history: &mut Vec<Run>, now: i64) -> Result<(), StoreError> {
+    let mut pending: Vec<Run> = Vec::new();
+    for r in history.iter() {
         let Some(reason) = r.reason.as_deref() else { continue };
         if r.state != RunState::Failed || !is_retryable(reason) || r.attempt >= MAX_RETRIES {
             continue;
@@ -226,7 +241,7 @@ fn queue_retries(store: &Store, automation: &str, now: i64) -> Result<(), StoreE
         if history.iter().any(|h| h.id == id) {
             continue;
         }
-        let retry = Run {
+        pending.push(Run {
             id,
             state: RunState::Queued,
             reason: None,
@@ -240,8 +255,12 @@ fn queue_retries(store: &Store, automation: &str, now: i64) -> Result<(), StoreE
             attempt,
             retry_of: Some(r.id.clone()),
             ..r.clone()
-        };
-        store.insert_run(&retry)?;
+        });
+    }
+    for retry in pending {
+        if store.insert_run(&retry)? {
+            history.push(retry);
+        }
     }
     Ok(())
 }

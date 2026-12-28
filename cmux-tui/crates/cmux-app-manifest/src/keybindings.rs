@@ -72,7 +72,6 @@ pub(crate) fn check(m: &Value, out: &mut Vec<Issue>) {
     let mut seen = HashSet::new();
     let has_catalog = m.get("catalog").is_some();
     for (i, row) in rows(m) {
-        let at = format!("/contributes/keybindings/{i}");
         let entry = match parse_entry(row) {
             Ok(entry) => entry,
             Err(diagnostic) => {
@@ -83,7 +82,7 @@ pub(crate) fn check(m: &Value, out: &mut Vec<Issue>) {
                     _ => "/key",
                 };
                 out.push(Issue::error(
-                    format!("{at}{field}"),
+                    format!("/contributes/keybindings/{i}{field}"),
                     "keybindings.invalid",
                     diagnostic.message,
                 ));
@@ -92,7 +91,7 @@ pub(crate) fn check(m: &Value, out: &mut Vec<Issue>) {
         };
         if !seen.insert((entry.keys.clone(), entry.when.clone())) {
             out.push(Issue::warning(
-                format!("{at}/key"),
+                format!("/contributes/keybindings/{i}/key"),
                 "keybindings.shortcutConflict",
                 format!(
                     "{} is bound twice in this app for the same condition",
@@ -105,7 +104,7 @@ pub(crate) fn check(m: &Value, out: &mut Vec<Issue>) {
         }
         if !has_catalog {
             out.push(Issue::error(
-                format!("{at}/command"),
+                format!("/contributes/keybindings/{i}/command"),
                 "keybindings.unknownCommand",
                 format!(
                     "{} is not a cmux action, and the app has no catalog with ops to bind",
@@ -114,7 +113,7 @@ pub(crate) fn check(m: &Value, out: &mut Vec<Issue>) {
             ));
         } else if entry.args.is_some() {
             out.push(Issue::error(
-                format!("{at}/args"),
+                format!("/contributes/keybindings/{i}/args"),
                 "keybindings.opArgs",
                 "an app op runs as its palette row does, with no arguments",
             ));
@@ -147,10 +146,9 @@ pub(crate) fn check_ops(m: &Value, catalog: &Value, out: &mut Vec<Issue>) {
         if command.starts_with('-') || is_builtin_action(command) {
             continue;
         }
-        let at = format!("/contributes/keybindings/{i}/command");
-        if !command.starts_with(&format!("{family}.")) {
+        if !command.strip_prefix(family).is_some_and(|rest| rest.starts_with('.')) {
             out.push(Issue::error(
-                at,
+                format!("/contributes/keybindings/{i}/command"),
                 "keybindings.unknownCommand",
                 format!(
                     "{command} is neither a cmux action nor an op of the app's family {family}"
@@ -158,7 +156,7 @@ pub(crate) fn check_ops(m: &Value, catalog: &Value, out: &mut Vec<Issue>) {
             ));
         } else if !names.contains(command) {
             out.push(Issue::error(
-                at,
+                format!("/contributes/keybindings/{i}/command"),
                 "keybindings.unknownOp",
                 format!("{command} is not in the app's catalog"),
             ));

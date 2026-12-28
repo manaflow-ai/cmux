@@ -862,7 +862,18 @@ function PanelFrame({
       data-expanded={expanded || undefined}
       // ui-allow: Escape steps back out of a transcript, else closes the panel
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || !(back || onClose)) return;
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          !(back || onClose)
+        )
+          return;
         event.preventDefault();
         if (back) back();
         else onClose?.();

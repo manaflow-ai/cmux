@@ -124,16 +124,20 @@ jobs:
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$report_check" --detach)
           fi
           "$client" run --class exclusive --measurement --label bench \
-            --script scripts/measure/perf-bench.sh --ref "$sha" --timeout 23400 \
+            --script scripts/measure/perf-bench.sh --ref "$sha" --timeout 23400 --queue-timeout 1800 \
             --artifact artifacts/perf-bench/results.json ${target[@]+"${target[@]}"} \
             --arg="rounds=$ROUNDS" --arg="browsers=$BROWSERS" --arg="gate=$GATE" \
             --arg="tabswitch=$TABSWITCH" --arg="palette=$PALETTE" \
-            ${detach[@]+"${detach[@]}"} | tee "$RUNNER_TEMP/bench.log" || status=$?
+            ${detach[@]+"${detach[@]}"} 2>&1 | tee "$RUNNER_TEMP/bench.log" || status=${PIPESTATUS[0]}
           if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$RUNNER_TEMP/bench.log"; then
             cat "$RUNNER_TEMP/bench.log"
             echo "::notice title=Perf bench::the fleet posts \"$report_check\" on ${sha:0:12} when the bench ends"
             echo "### Perf bench at ${sha:0:12}: submitted; the check \"$report_check\" carries the verdict" >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          step="$(grep -o -E '\b[0-9a-f]{24}\b' "$RUNNER_TEMP/bench.log" | head -1 || true)"
+          if [[ "$status" == 75 && -n "$step" ]]; then
+            "$client" cancel "$step" --reason "perf bench: not started within 1800s; verdict unconsumed" || true
           fi
           # The report prints BENCH.md into the step log; show it on the run page.
           sed -n '/^# xbench, /,$p' "$RUNNER_TEMP/bench.log" | grep -v '^PERF-BENCH-' >> "$GITHUB_STEP_SUMMARY" || true

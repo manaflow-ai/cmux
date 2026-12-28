@@ -181,7 +181,7 @@ function rowsFromResult(result: Record<string, unknown>): AcpmuxRow[] {
   return Array.isArray(rows) ? (rows as AcpmuxRow[]) : [];
 }
 
-function mapAttempt(attempt: RunApiAttempt, artifacts: RunApiArtifact[]): RunAttempt {
+function mapAttempt(attempt: RunApiAttempt, attemptArtifacts: readonly RunArtifact[] | undefined): RunAttempt {
   const result = record(attempt.result);
   const tests = record(resultValue(result, "tests"));
   const passed = numberValue(tests.passed) ?? numberValue(resultValue(result, "testsPassed")) ?? 0;
@@ -215,7 +215,7 @@ function mapAttempt(attempt: RunApiAttempt, artifacts: RunApiArtifact[]): RunAtt
           ? "passed"
           : "pending",
     tests: { passed, failed },
-    artifacts: artifacts.filter((item) => item.attemptId === attempt.id).map(mapArtifact),
+    artifacts: attemptArtifacts ? [...attemptArtifacts] : [],
     rows: rowsFromResult(result),
   };
 }
@@ -224,13 +224,25 @@ export function normalizeRunSnapshot(value: RunApiSnapshot | RunBoardSnapshot): 
   if (!isSnapshot(value)) return value;
   const source = value.run.source ?? {};
   const commit = source.commit ? ` @ ${source.commit.slice(0, 12)}` : "";
+  const artifactsByAttempt = new Map<string, RunArtifact[]>();
+  for (let i = 0; i < value.artifacts.length; i += 1) {
+    const item = value.artifacts[i]!;
+    let list = artifactsByAttempt.get(item.attemptId);
+    if (!list) artifactsByAttempt.set(item.attemptId, (list = []));
+    list.push(mapArtifact(item));
+  }
+  const attempts = new Array<RunAttempt>(value.attempts.length);
+  for (let i = 0; i < value.attempts.length; i += 1) {
+    const attempt = value.attempts[i]!;
+    attempts[i] = mapAttempt(attempt, artifactsByAttempt.get(attempt.id));
+  }
   return {
     id: value.run.id,
     title: `Run ${value.run.id.slice(0, 8)}`,
     intent: `${value.run.recipe} on ${source.repository ?? "the attached repository"}${commit}`,
     source: `${source.repository ?? "repository"}${commit}`,
     cursor: value.cursor ?? "0",
-    attempts: value.attempts.map((attempt) => mapAttempt(attempt, value.artifacts)),
+    attempts,
   };
 }
 

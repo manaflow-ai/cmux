@@ -6,7 +6,6 @@
 use crate::machine_repo::{self, Repo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
 
 /// The server's limits (autosize.ts `parseAutosizeRepo`): at most 500 names of at most 255
 /// characters, a key of at most 200 characters.
@@ -38,16 +37,19 @@ pub enum TaskKind {
 /// over building because a test run builds first.
 pub fn task_kind(text: Option<&str>) -> TaskKind {
     let Some(text) = text else { return TaskKind::Chat };
-    let lower = text.to_lowercase();
-    let words: BTreeSet<&str> =
-        lower.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
-    if TEST_WORDS.iter().any(|word| words.contains(word)) {
-        TaskKind::Test
-    } else if BUILD_WORDS.iter().any(|word| words.contains(word)) {
-        TaskKind::Build
-    } else {
-        TaskKind::Chat
+    let mut found_build = false;
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        if word.is_empty() {
+            continue;
+        }
+        if TEST_WORDS.iter().any(|target| word.eq_ignore_ascii_case(target)) {
+            return TaskKind::Test;
+        }
+        if !found_build && BUILD_WORDS.iter().any(|target| word.eq_ignore_ascii_case(target)) {
+            found_build = true;
+        }
     }
+    if found_build { TaskKind::Build } else { TaskKind::Chat }
 }
 
 /// `POST /api/vm`'s `autosize`.
@@ -75,7 +77,12 @@ impl Autosize {
             repo.insert("rootFiles".into(), json!(self.root_files));
         }
         let mut body = Map::new();
-        body.insert("taskKind".into(), serde_json::to_value(self.task_kind).unwrap_or(Value::Null));
+        let kind_str = match self.task_kind {
+            TaskKind::Chat => "chat",
+            TaskKind::Build => "build",
+            TaskKind::Test => "test",
+        };
+        body.insert("taskKind".into(), Value::String(kind_str.to_owned()));
         if !repo.is_empty() {
             body.insert("repo".into(), Value::Object(repo));
         }
@@ -128,47 +135,107 @@ pub fn objects_mb(text: &str) -> Option<i64> {
 pub fn repo_key(remote: &str) -> Option<String> {
     let text = remote.trim();
     let (host, path) = if let Some((scheme, rest)) = text.split_once("://") {
-        if !["https", "http", "ssh", "git"].contains(&scheme.to_lowercase().as_str()) {
+        if !["https", "http", "ssh", "git"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
             return None;
         }
-        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (authority, path) = match rest.split_once('/') {
+            Some((authority, _)) => (authority, rest.strip_prefix(authority).unwrap_or_default()),
+            None => (rest, ""),
+        };
         let host_port = authority.rsplit('@').next().unwrap_or(authority);
         let host = if host_port.starts_with('[') {
-            host_port.split(']').next().map(|host| format!("{host}]")).unwrap_or_default()
+            host_port.find(']').and_then(|end| host_port.get(..=end)).unwrap_or("")
         } else {
-            host_port.split(':').next().unwrap_or("").to_owned()
+            host_port.split(':').next().unwrap_or("")
         };
         let path = path.split(['?', '#']).next().unwrap_or("");
         if host.is_empty() || path.contains(char::is_whitespace) {
             return None;
         }
-        (host, path.to_owned())
-    } else if let Some(colon) = text.find(':').filter(|_| !text.starts_with('/')) {
-        let (authority, rest) = text.split_at_checked(colon)?;
-        let rest = rest.strip_prefix(':').unwrap_or(rest);
-        (authority.rsplit('@').next().unwrap_or(authority).to_owned(), rest.to_owned())
+        (host, path)
+    } else if let Some((authority, rest)) = text.split_once(':').filter(|_| !text.starts_with('/'))
+    {
+        (authority.rsplit('@').next().unwrap_or(authority), rest)
     } else {
         return None;
     };
-    let mut segments: Vec<String> =
-        path.split('/').filter(|segment| !segment.is_empty()).map(str::to_owned).collect();
+    if host.is_empty() {
+        return None;
+    }
+    let mut segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
     if let Some(last) = segments.last_mut()
-        && last.to_lowercase().ends_with(".git")
+        && let Some(trim_len) = last.len().checked_sub(4)
+        && last.as_bytes().get(trim_len..).is_some_and(|tail| tail.eq_ignore_ascii_case(b".git"))
+        && let Some(stripped) = last.get(..trim_len)
     {
-        last.truncate(last.len().saturating_sub(4));
+        *last = stripped;
     }
     if segments.len() < 2
-        || segments.iter().any(|segment| segment.is_empty() || segment == "." || segment == "..")
-        || host.is_empty()
+        || segments.iter().any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
     {
         return None;
     }
-    let key = std::iter::once(host).chain(segments).collect::<Vec<_>>().join("/").to_lowercase();
-    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._~-/".contains(c);
-    (key.chars().count() <= MAX_KEY_LENGTH
-        && key.chars().all(allowed)
-        && key.starts_with(|c: char| c.is_ascii_alphanumeric()))
-    .then_some(key)
+    let total_len = host.len() + segments.iter().map(|s| s.len() + 1).sum::<usize>();
+    let mut key = String::with_capacity(total_len.min(MAX_KEY_LENGTH));
+    let all_ascii = host.is_ascii() && segments.iter().all(|s| s.is_ascii());
+    if all_ascii {
+        if total_len > MAX_KEY_LENGTH {
+            return None;
+        }
+        fn push_ascii_part(key: &mut String, part: &str) -> bool {
+            for &byte in part.as_bytes() {
+                let b = byte.to_ascii_lowercase();
+                if !(b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'.' | b'_' | b'~' | b'-' | b'/'))
+                {
+                    return false;
+                }
+                key.push(char::from(b));
+            }
+            true
+        }
+        if !push_ascii_part(&mut key, host) {
+            return None;
+        }
+        for seg in segments {
+            key.push('/');
+            if !push_ascii_part(&mut key, seg) {
+                return None;
+            }
+        }
+        key.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric).then_some(key)
+    } else {
+        let mut chars = 0usize;
+        fn push_unicode_part(key: &mut String, chars: &mut usize, part: &str) -> bool {
+            let allowed =
+                |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._~-/".contains(c);
+            for raw_c in part.chars() {
+                for c in raw_c.to_lowercase() {
+                    *chars += 1;
+                    if *chars > MAX_KEY_LENGTH || !allowed(c) {
+                        return false;
+                    }
+                    key.push(c);
+                }
+            }
+            true
+        }
+        if !push_unicode_part(&mut key, &mut chars, host) {
+            return None;
+        }
+        for seg in segments {
+            chars += 1;
+            if chars > MAX_KEY_LENGTH {
+                return None;
+            }
+            key.push('/');
+            if !push_unicode_part(&mut key, &mut chars, seg) {
+                return None;
+            }
+        }
+        key.starts_with(|c: char| c.is_ascii_alphanumeric()).then_some(key)
+    }
 }
 
 /// The names at the folder's top within the server's limits: never `.git`, sorted.

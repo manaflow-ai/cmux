@@ -139,8 +139,9 @@ package nonisolated struct HoverWakePanes: Sendable {
     package func shownTabs(limit: Int = 8) -> [String] {
         let shown = zoomed.flatMap { id in panes.first { $0.id == id }.map { [$0] } } ?? panes
         var keys: [String] = []
+        var seen: Set<String> = []
         for pane in shown {
-            guard let key = pane.selected, !keys.contains(key) else { continue }
+            guard let key = pane.selected, seen.insert(key).inserted else { continue }
             keys.append(key)
             if keys.count == limit { break }
         }

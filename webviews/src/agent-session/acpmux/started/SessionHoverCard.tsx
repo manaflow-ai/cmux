@@ -55,7 +55,19 @@ export function SessionHoverContent({
       onFocus={onFocus}
       // ui-allow: Escape hands focus back to the reference the card belongs to.
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !onEscape) return;
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          event.key !== "Escape" ||
+          !onEscape
+        )
+          return;
+        event.preventDefault();
         event.stopPropagation();
         onEscape();
       }}

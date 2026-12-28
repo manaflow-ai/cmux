@@ -176,10 +176,10 @@ pub struct Configuration {
 /// The configuration of a build running `inputs.selection` (the app's `CloudConfiguration.from`).
 pub fn from_selection(inputs: &Inputs) -> Configuration {
     let selection = &inputs.selection;
-    let value = |key: &str| -> Option<String> {
+    let value = |key: &str| -> Option<&str> {
         let raw = inputs.bundled.get(key).or_else(|| inputs.process.get(key))?;
         let trimmed = raw.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        (!trimmed.is_empty()).then_some(trimmed)
     };
     let bundle_id = inputs.bundle_id.clone().unwrap_or_else(|| selection.bundle_id.clone());
     // A shipped channel (release, RC, nightly) derives its scheme and ignores every override. A dev
@@ -190,16 +190,12 @@ pub fn from_selection(inputs: &Inputs) -> Configuration {
     let configured_scheme = if inputs.is_debug_build {
         value(CALLBACK_SCHEME)
     } else if is_dev_bundle(&bundle_id) {
-        inputs.bundled.get(CALLBACK_SCHEME).cloned()
+        inputs.bundled.get(CALLBACK_SCHEME).map(String::as_str)
     } else {
         None
     };
-    let callback_scheme = callback_scheme(
-        configured_scheme.as_deref(),
-        &bundle_id,
-        value("CMUX_TAG").as_deref(),
-        inputs.is_debug_build,
-    );
+    let callback_scheme =
+        callback_scheme(configured_scheme, &bundle_id, value("CMUX_TAG"), inputs.is_debug_build);
     let production = selection.name == "prod";
     // A selected local backend (`name: local`, a loopback origin) is development, never `LocalOnly`:
     // the person chose it, so it is reachable (the app's CloudRuntimeSelectionTests before this move:
@@ -308,32 +304,55 @@ fn namespaced_legacy_store(bundle_id: &str, selection: &Selection) -> Option<Leg
     })
 }
 
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
 /// The hosted sign-in entry: `handler/native-sign-in` wraps Stack sign-in and returns to
 /// `<scheme>://auth-callback` (with `cmux_auth_state` when a state is given) through
 /// `handler/after-sign-in`. Each nested URL is one percent-encoded query value.
 pub fn sign_in_url(auth_web_origin: &str, callback_scheme: &str, state: Option<&str>) -> String {
     let origin = auth_web_origin.trim_end_matches('/');
-    let mut callback = format!("{callback_scheme}://auth-callback");
-    if let Some(state) = state {
-        callback = format!("{callback}?cmux_auth_state={}", encode_component(state));
-    }
-    let after = format!(
-        "{origin}/handler/after-sign-in?native_app_return_to={}",
-        encode_component(&callback)
+    let mut callback = String::with_capacity(
+        callback_scheme.len() + "://auth-callback".len() + state.map_or(0, |s| s.len() + 17),
     );
-    format!("{origin}/handler/native-sign-in?after_auth_return_to={}", encode_component(&after))
+    callback.push_str(callback_scheme);
+    callback.push_str("://auth-callback");
+    if let Some(state) = state {
+        callback.push_str("?cmux_auth_state=");
+        push_encoded_component(&mut callback, state);
+    }
+    let mut after = String::with_capacity(
+        origin.len() + "/handler/after-sign-in?native_app_return_to=".len() + callback.len() + 16,
+    );
+    after.push_str(origin);
+    after.push_str("/handler/after-sign-in?native_app_return_to=");
+    push_encoded_component(&mut after, &callback);
+    let mut out = String::with_capacity(
+        origin.len() + "/handler/native-sign-in?after_auth_return_to=".len() + after.len() + 32,
+    );
+    out.push_str(origin);
+    out.push_str("/handler/native-sign-in?after_auth_return_to=");
+    push_encoded_component(&mut out, &after);
+    out
+}
+
+fn push_encoded_component(out: &mut String, raw: &str) {
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else if let (Some(&hi), Some(&lo)) =
+            (HEX_UPPER.get(usize::from(byte >> 4)), HEX_UPPER.get(usize::from(byte & 0x0f)))
+        {
+            out.push('%');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
+        }
+    }
 }
 
 /// Percent-encodes everything but RFC 3986's unreserved characters.
 pub fn encode_component(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    for byte in raw.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
+    push_encoded_component(&mut out, raw);
     out
 }
 
@@ -384,12 +403,15 @@ pub fn backend_label(backend: &Backend) -> BackendLabel {
 
 /// `host:port` of a loopback origin (an IPv6 host in brackets); the host alone without a port.
 fn local_host_port(url: &str) -> Option<String> {
-    let parts = origin::parse(url).filter(|parts| !parts.host.is_empty())?;
-    let host =
-        if parts.host.contains(':') { format!("[{}]", parts.host) } else { parts.host.clone() };
-    Some(match parts.port.filter(|port| !port.is_empty()) {
-        Some(port) => format!("{host}:{port}"),
-        None => host,
+    let parts = origin::parse_raw(url).filter(|parts| !parts.host.is_empty())?;
+    let host = parts.host.to_ascii_lowercase();
+    let port = parts.port.filter(|port| !port.is_empty());
+    let bracketed = host.contains(':');
+    Some(match (bracketed, port) {
+        (true, Some(port)) => format!("[{host}]:{port}"),
+        (true, None) => format!("[{host}]"),
+        (false, Some(port)) => format!("{host}:{port}"),
+        (false, None) => host,
     })
 }
 
@@ -408,9 +430,7 @@ pub fn callback_scheme(
     tag: Option<&str>,
     is_debug_build: bool,
 ) -> String {
-    if let Some(scheme) = configured
-        .map(str::trim)
-        .filter(|scheme| origin::parse(&format!("{scheme}://auth-callback")).is_some())
+    if let Some(scheme) = configured.map(str::trim).filter(|scheme| origin::is_valid_scheme(scheme))
     {
         return scheme.to_owned();
     }
@@ -435,19 +455,35 @@ pub fn default_scheme(bundle_id: Option<&str>) -> &'static str {
 
 /// `[a-z0-9]` runs joined by single hyphens, as the old app registered.
 pub fn sanitized_scheme_tag(raw: &str) -> Option<String> {
-    let mut result = String::new();
-    let mut last_hyphen = false;
-    for c in raw.to_lowercase().chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            result.push(c);
-            last_hyphen = false;
-        } else if !last_hyphen {
-            result.push('-');
-            last_hyphen = true;
+    let mut result = String::with_capacity(raw.len());
+    let mut pending_hyphen = false;
+    if raw.is_ascii() {
+        for &byte in raw.as_bytes() {
+            let lower = byte.to_ascii_lowercase();
+            if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+                if pending_hyphen && !result.is_empty() {
+                    result.push('-');
+                }
+                result.push(char::from(lower));
+                pending_hyphen = false;
+            } else {
+                pending_hyphen = true;
+            }
+        }
+    } else {
+        for c in raw.to_lowercase().chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                if pending_hyphen && !result.is_empty() {
+                    result.push('-');
+                }
+                result.push(c);
+                pending_hyphen = false;
+            } else {
+                pending_hyphen = true;
+            }
         }
     }
-    let trimmed = result.trim_matches('-');
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    (!result.is_empty()).then_some(result)
 }
 
 #[cfg(test)]

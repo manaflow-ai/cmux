@@ -16,7 +16,8 @@ mod permission;
 pub(crate) use permission::{Answer, answer_permission, answer_question};
 pub(crate) use send_async::{list_lines as sent_list_lines, status_line as sent_status_line};
 
-mod batch_read;
+pub(crate) mod batch_read;
+mod batch_tail;
 mod extra;
 pub(crate) mod fanout;
 mod history_upkeep;
@@ -31,6 +32,7 @@ mod ls_pages;
 mod ls_tools;
 mod machine_unreachable;
 pub use batch_read::{InfoArgs, LastArgs};
+pub use batch_tail::TailArgs;
 pub use ls::LsArgs;
 mod move_end;
 mod parent;
