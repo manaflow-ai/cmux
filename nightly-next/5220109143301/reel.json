@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "build": "5220109143301",
+  "notes": "notes/5220109143301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90304,
+      "title": "perf(macos): settle returned connected/painted spares on demand and reuse idle New Tab pages on Cmd+D split",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90304/hv-91f79c6cc02e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90302,
+      "title": "perf(bundle): consolidate webviews-app and agent-pane chunks into chunks.pack (-1,344 KiB APFS)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90313,
+      "title": "perf(webviews): eliminate 12 React Compiler bailouts across 12 acpmux hooks (253 memo slots)",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90284,
+      "title": "perf(cmux-home-rules): zero-DOM Part ser/de, direct Visitor read_pairs & streaming Frame/Tool deserializers (Wave 39)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
