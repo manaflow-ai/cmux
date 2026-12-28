@@ -513,6 +513,16 @@ const Minimap = memo(function Minimap({
           if (!seekState.frame) seekState.frame = requestAnimationFrame(flushSeek);
         }}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           const node = scroller.current;
           if (!node) return;
           const page = Math.max(KEY_STEP, live.current.viewportHeight - PAGE_OVERLAP);

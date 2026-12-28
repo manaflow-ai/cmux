@@ -159,3 +159,18 @@ test("PaletteMenu ignores modified keys in search and listbox, keeps Shift+Tab c
   );
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
+
+test("PaletteMenu trigger ignores already-prevented ArrowDown/ArrowUp", async () => {
+  await act(async () =>
+    root!.render(
+      <PaletteMenu label="Insert" button="+" sections={[{ title: "Tools", choices: [{ id: "a", name: "Alpha" }] }]} />,
+    ),
+  );
+  const trigger = container.querySelector<HTMLButtonElement>("button.acpmux-picker-button")!;
+  for (const key of ["ArrowDown", "ArrowUp"]) {
+    const event = new dom!.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    event.preventDefault();
+    await act(async () => void trigger.dispatchEvent(event));
+  }
+  expect(container.querySelector(".acpmux-palette-menu")).toBeNull();
+});
