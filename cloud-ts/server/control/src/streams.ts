@@ -8,7 +8,7 @@ import { ACK, DATA, STREAM_WINDOW, TERM_NS, type TermAttached, StreamEnd, getCha
 import { visibleTo } from "./control.ts";
 import type { FeatureCtx, LiveClient } from "./features/types.ts";
 
-type WaitingKeys = { since: number; frames: Uint8Array[]; bytes: number; expiry?: ReturnType<typeof setTimeout> };
+type WaitingKeys = { through?: number; since: number; frames: Uint8Array[]; bytes: number; expiry?: ReturnType<typeof setTimeout> };
 type ClientPeer = { keys?: WaitingKeys; nextInput?: number; kind: "client"; machineId: string; mchan: number; client: LiveClient; cchan: number };
 type LocalPeer = { kind: "local"; machineId: string; mchan: number; end: StreamEnd; done: (body: Record<string, unknown>) => void };
 type Peer = ClientPeer | LocalPeer;
@@ -39,8 +39,8 @@ export function touch(ctx: FeatureCtx, machineId: string) {
 /**
  * A client's channel is kept in memory, and also in SQL when its socket has a name (`LiveClient.id`): on a
  * runtime that drops memory while sockets stay connected (edge), a terminal left quiet for a while is found
- * again by the first frame on either side. A numbered terminal also keeps its input offset here so a retry
- * after a memory drop is still passive. Input bytes are never stored in SQL. A local channel is not
+ * again by the first frame on either side. A numbered terminal stores the offset attempted at the machine
+ * socket. After a restart only input beyond it can wake the machine. No input bytes go to SQL. A local channel is not
  * stored either: its request keeps the control plane in memory for as long as it lasts.
  */
 type StoredPeer = { next_input: number | null; machine_id: string; mchan: number; client_id: string; cchan: number };
@@ -208,6 +208,11 @@ export class StreamHub {
     const peer = this.machinePeer(machineId, getChan(payload));
     if (!peer) return;
     if (peer.kind === "client") {
+      // The machine's ACK can outlive a relay interrupted between send and SQL update.
+      if (peer.nextInput !== undefined && payload[0] === ACK) {
+        const ack = streamParse(payload);
+        if (ack && ack.offset > peer.nextInput) this.inputOffset(peer, ack.offset);
+      }
       setChan(payload, peer.cchan);
       peer.client.sendBin?.(this.ns, payload);
     } else {
@@ -220,6 +225,7 @@ export class StreamHub {
     const peer = this.clientPeer(client, getChan(payload));
     if (!peer) return;
     setChan(payload, peer.mchan);
+    let through: number | undefined;
     if (this.ns === TERM_NS) {
       // Render acknowledgements are passive, even if they arrive long after the last output.
       if (payload[0] === ACK) {
@@ -230,23 +236,28 @@ export class StreamHub {
       if (frame?.kind !== DATA || !frame.data.length) return;
       if (peer.nextInput !== undefined) {
         // Numbered retries can repair a gap on a running machine, but are not new activity.
-        const end = frame.offset + frame.data.length;
-        if (end <= peer.nextInput) {
+        through = frame.offset + frame.data.length;
+        if (through <= (peer.keys?.through ?? peer.nextInput)) {
           if (!peer.keys) this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
           return;
         }
-        this.inputOffset(peer, end);
       }
-      if (peer.keys) return this.waitForTyping(peer, payload);
+      if (peer.keys) return this.waitForTyping(peer, payload, through);
     }
-    const sent = this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
-    if (!sent && this.ns === TERM_NS) return this.waitForTyping(peer, payload);
+    const sent = this.dispatch(peer, payload, through);
+    if (!sent && this.ns === TERM_NS) return this.waitForTyping(peer, payload, through);
     touch(this.ctx, peer.machineId);
+  }
+
+  /** Queued input exists only in this relay. Until the handoff, a retry after a restart
+   * must still be able to wake the machine. Only the machine can confirm delivery. */
+  private dispatch(peer: ClientPeer, payload: Uint8Array, through?: number) {
+    return this.ctx.sendBinToMachine(peer.machineId, this.ns, payload, through === undefined ? undefined : () => this.inputOffset(peer, through));
   }
 
   /** A paused link can buffer keys until an unrelated later open. Keep them here instead, in order,
    * only while the original viewer is attached. The machine confirms the numbered bytes it took. */
-  private waitForTyping(peer: ClientPeer, payload: Uint8Array) {
+  private waitForTyping(peer: ClientPeer, payload: Uint8Array, through: number | undefined) {
     const { machineId, client, cchan } = peer;
     const waiting = !!peer.keys;
     const keys: WaitingKeys = (peer.keys ??= { since: Date.now(), frames: [], bytes: 0 });
@@ -258,6 +269,7 @@ export class StreamHub {
     keys.bytes += payload.length;
     if (keys.bytes > STREAM_WINDOW) return fail("Too much input while waiting for the terminal.");
     keys.frames.push(new Uint8Array(payload));
+    keys.through = through;
     if (waiting) return;
     const machine = this.ctx.control.getMachine(machineId);
     if (!machine || machine.state === "deleted" || !visibleTo(client.principal, machine.teamId)) return fail("no such machine");
@@ -268,7 +280,8 @@ export class StreamHub {
       clearTimeout(keys.expiry);
       if (!wanted()) return expired();
       for (const frame of keys.frames) {
-        if (!this.ctx.sendBinToMachine(machineId, this.ns, frame)) return fail("The terminal disconnected while waking.");
+        const input = peer.nextInput === undefined ? null : streamParse(frame);
+        if (!this.dispatch(peer, frame, input ? input.offset + input.data.length : undefined)) return fail("The terminal disconnected while waking.");
       }
       peer.keys = undefined;
     }).catch((e) => fail(e instanceof Error ? e.message : "The terminal did not wake."));

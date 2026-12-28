@@ -309,9 +309,9 @@ test("a lost key frame, a retry and a late input ACK type the command once in or
   const receive = app.control.onMachineBin.bind(app.control);
   let sent = 0;
   let delayed: Uint8Array | undefined;
-  const send = spyOn(app.control.ctx, "sendBinToMachine").mockImplementation((id, ns, payload) => {
+  const send = spyOn(app.control.ctx, "sendBinToMachine").mockImplementation((id, ns, payload, commit) => {
     if (ns === "term" && streamParse(payload)?.kind === DATA && ++sent === 1) return true; // died after send
-    return relay(id, ns, payload);
+    return relay(id, ns, payload, commit);
   });
   const ack = spyOn(app.control, "onMachineBin").mockImplementation((id, raw) => {
     const msg = binParse(raw);
@@ -357,9 +357,9 @@ test("a lost input ACK retries without waking a subsequently paused machine or r
   const resume = spyOn(app.driver, "resume");
   const relay = app.control.ctx.sendBinToMachine;
   let sends = 0;
-  const send = spyOn(app.control.ctx, "sendBinToMachine").mockImplementation((id, ns, payload) => {
+  const send = spyOn(app.control.ctx, "sendBinToMachine").mockImplementation((id, ns, payload, commit) => {
     if (ns === "term" && streamParse(payload)?.kind === DATA) sends++;
-    return relay(id, ns, payload);
+    return relay(id, ns, payload, commit);
   });
   try {
     v.s.write("n=$((n+1)); echo done-$n\n");
@@ -514,6 +514,110 @@ test("a restored named channel recognizes a retry after a lost ACK without wakin
     await app.control.resumeMachine(machineId);
   }
 }, 15_000);
+
+for (const cut of ["before dispatch", "before wake", "before persistence", "after persistence without ACK", "during send without ACK", "before ACK"] as const) {
+  test(`restoring the relay ${cut} does not confuse receipt with terminal delivery`, async () => {
+    const pending = cut === "before dispatch" || cut === "before wake";
+    const loseAck = cut.endsWith("ACK");
+    const chan = 47;
+    let output = "";
+    let confirmed = 0;
+    const named = {
+      id: "restart-viewer", principal: null, send() {},
+      sendBin(_ns: string, payload: Uint8Array) {
+        const frame = streamParse(payload)!;
+        if (frame.kind === ACK) confirmed = frame.offset;
+        if (frame.kind === DATA) output += new TextDecoder().decode(frame.data);
+      },
+    };
+    const ctx = { ...app.control.ctx, clientById: (id: string) => id === named.id ? named : undefined };
+    let hub = new StreamHub("term", ctx);
+    const receive = spyOn(app.control, "onMachineBin").mockImplementation((id, raw) => {
+      const msg = binParse(raw);
+      if (msg?.ns !== "term") return;
+      if (loseAck && streamParse(msg.payload)?.kind === ACK && confirmed === 24) return;
+      hub.onMachineBin(id, msg.payload);
+    });
+    const resume = spyOn(app.driver, "resume");
+    const stored = () => ctx.sql.get<{ next_input: number }>("SELECT next_input FROM stream_peers WHERE ns = 'term' AND client_id = ? AND cchan = ?", named.id, chan)?.next_input;
+    const input = (offset: number, line: string) => hub.onClientBin(named, streamFrame(DATA, chan, offset, new TextEncoder().encode(line)));
+    const next = () => input(24, "n=$((n+1)); echo ok-$n\n");
+    try {
+      await hub.openForClient(named, machineId, chan, "attach", {
+        termId: `t-crash-${cut.replaceAll(" ", "-")}`, create: { cmd: ["/bin/sh"] }, typed: { w: "viewer", from: 0 },
+      });
+      input(0, "n=0; echo init-$((1+1))\n");
+      await until(() => confirmed === 24 && output.includes("init-2"));
+      expect(stored()).toBe(24);
+      if (pending) await app.control.pauseMachine(machineId);
+      if (cut === "before ACK") {
+        next(); // handoff completed, but the ACK never reaches Control
+      } else if (cut === "before persistence" || cut === "after persistence without ACK") {
+        const run = ctx.sql.run.bind(ctx.sql);
+        const write = spyOn(ctx.sql, "run").mockImplementation((sql, ...args) => {
+          if (!sql.startsWith("UPDATE stream_peers SET next_input")) return run(sql, ...args);
+          if (cut === "after persistence without ACK") run(sql, ...args);
+          throw new Error("relay interrupted");
+        });
+        try {
+          expect(next).toThrow("relay interrupted");
+        } finally {
+          write.mockRestore();
+        }
+        expect(stored()).toBe(loseAck ? 47 : 24);
+      } else if (cut === "during send without ACK") {
+        const link = await app.control.waitLink(machineId);
+        const send = link.sendBin!;
+        link.sendBin = (frame) => {
+          send(frame);
+          throw new Error("relay interrupted");
+        };
+        try {
+          expect(next).toThrow("relay interrupted");
+        } finally {
+          link.sendBin = send;
+        }
+      } else {
+        const dispatch = ctx.sendBinToMachine;
+        ctx.sendBinToMachine = (...args) => {
+          if (cut === "before wake") expect(dispatch(...args)).toBe(false);
+          throw new Error("relay interrupted");
+        };
+        expect(next).toThrow("relay interrupted");
+        ctx.sendBinToMachine = dispatch;
+      }
+      hub = new StreamHub("term", ctx);
+      if (pending) {
+        expect(confirmed).toBe(24);
+        expect(stored()).toBe(24);
+        next(); // the client still has its unconfirmed bytes
+        expect(stored()).toBe(24);
+        next(); // another retry while those same bytes wait in memory
+        await until(() => confirmed === 47 && output.includes("ok-1"));
+        expect(resume).toHaveBeenCalledTimes(1);
+      } else {
+        // The shell saw the frame even if the relay never got its send result or the ACK.
+        await until(() => output.includes("ok-1") && (loseAck || confirmed === 47));
+        expect(confirmed).toBe(loseAck ? 24 : 47);
+      }
+      expect(stored()).toBe(47);
+      await app.control.pauseMachine(machineId);
+      const activity = app.control.getMachine(machineId)?.lastActiveAt;
+      hub = new StreamHub("term", ctx);
+      next();
+      expect(app.control.getMachine(machineId)).toMatchObject({ state: "paused", lastActiveAt: activity });
+      expect(resume).toHaveBeenCalledTimes(pending ? 1 : 0);
+      input(47, "echo count-$n; exit\n");
+      await until(() => output.includes("count-1"));
+      expect(output.match(/ok-1/g)).toHaveLength(1);
+    } finally {
+      hub.onClientClose(named);
+      receive.mockRestore();
+      resume.mockRestore();
+      await app.control.resumeMachine(machineId);
+    }
+  }, 15_000);
+}
 
 test("reconnecting before the overdue retry tick never types an expired command", async () => {
   const c = client();

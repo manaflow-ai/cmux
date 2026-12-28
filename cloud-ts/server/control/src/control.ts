@@ -429,7 +429,7 @@ export class Control {
         l.send(m);
         return true;
       },
-      sendBinToMachine: (id, ns, payload) => {
+      sendBinToMachine: (id, ns, payload, commit) => {
         const l = self.links.get(id);
         if (!l?.sendBin) return false;
         if (ns === "term") {
@@ -438,7 +438,14 @@ export class Control {
           const state = self.machines.get(id)?.state;
           if (payload[0] === DATA && (state === "paused" || state === "resuming" || state === "pausing" || self.linkQuiet(id, l))) return false;
         }
-        l.sendBin(binFrame(ns, payload));
+        const frame = binFrame(ns, payload);
+        try {
+          l.sendBin(frame);
+        } finally {
+          // Even a throw can follow a successful write. Allow numbered retries on a live
+          // link, but don't wake the machine again for an uncertain attempt.
+          commit?.();
+        }
         if (ns !== "term" && self.linkQuiet(id, l)) self.rt.waitUntil(self.probed(id, l).catch(() => {}));
         return true;
       },
