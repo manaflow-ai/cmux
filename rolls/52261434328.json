@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52261434328",
+  "recorded_at": "2026-12-28T09:09:48Z",
+  "reason": "cmux-tui dd4a4aea547f changes the image's cmux-tui (pinned 93d42f2543ef)",
+  "dry_run": false,
+  "cmux_tui": "dd4a4aea547f04aeab201dc9d21361cfd35c83b4",
+  "fixes": [
+    {
+      "sha": "dd4a4aea547f04aeab201dc9d21361cfd35c83b4",
+      "mergedAt": "2026-12-28T08:41:36Z",
+      "subject": "feat(acpmux): add CLI ls --sort/--reverse and stdin - session piping for last/info/search (#90486)"
+    },
+    {
+      "sha": "16e8b416129b4da220e3bbac866e4e589dc65ce3",
+      "mergedAt": "2026-12-28T08:37:16Z",
+      "subject": "perf(cmux-cloud-start-core): zero-alloc autosize/request_id/retry checks and move-based JSON deserialization (#90496)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T09:09:48Z",
+    "snapshot_id": "sh-df417a4320a9406a9c57083eb8f64c2a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52261434328): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6fbc6d327495fc4747e483f7982084305d63d014",
+    "image": "cloud-native-auto-dd4a4aea-52261434328-1",
+    "revision": "ci-52261434328-1",
+    "at": "2026-12-28T09:09:48Z"
+  },
+  "rolled_back": false
+}
