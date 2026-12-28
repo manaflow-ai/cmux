@@ -45,6 +45,7 @@ pub mod backend;
 #[cfg(feature = "http")]
 pub mod connect_retry;
 mod error;
+mod error_decode;
 pub mod lifecycle;
 pub mod machine;
 #[cfg(feature = "http")]
