@@ -406,6 +406,56 @@ test("a refused Cloud model never replaces the accepted model for messages, toke
   }
 }, 30_000);
 
+test("generic settings cannot bypass a Cloud chat's confirmed model", async () => {
+  const token = await jwt({ sub: "generic-model", email: "generic-model@example.test", email_verified: true });
+  const client = new CloudClient({ baseUrl: app.url, token });
+  await (await fetch(`${app.url}/v1/model-route/inference`, { headers: { ...as(token), "x-cmux-account-token": token } })).json();
+  const model = "particle-ai/particle-1";
+  const inferenceMode = "zdr";
+  const { id } = await client.createThread({ agent: "claude", prompt: "!config", model, inferenceMode, config: { fast: "on" } });
+  await until(() => app.control.getThread(id)?.marks.turn_end !== undefined);
+  const ready = await client.thread(id);
+  const link = await app.control.waitLink(ready.machineId!);
+  const send = link.send;
+  const changes: ToMachine[] = [];
+  link.send = (m) => {
+    if (m.op === "session.config" && m.sessionId === ready.sessionId) changes.push(m);
+    send(m);
+  };
+  try {
+    // Both the older and pinned endpoints, including a mixed patch, must refuse before sending anything.
+    await expect(client.configure(id, { config: { model: "beta" } })).rejects.toThrow("model field");
+    await expect(client.configure(id, { inferenceMode, model: "alpha", config: { model: "beta", fast: "off" } })).rejects.toThrow("model field");
+    // The id is adapter-specific. Only its category says what this picker controls.
+    const config = ready.options!.config!.map((c) => c.category === "model" ? { ...c, id: "engine" } : c);
+    app.control.updateThread(id, { options: { ...ready.options, config } });
+    await expect(client.configure(id, { inferenceMode, config: { engine: "beta" } })).rejects.toThrow("model field");
+    await expect(client.createThread({ agent: "claude", model, inferenceMode, config: { model: "beta" } })).rejects.toThrow("model field");
+    await expect(client.createThread({ agent: "claude", forkSourceThreadId: id, config: { engine: "beta" } })).rejects.toThrow("model field");
+    expect(changes).toHaveLength(0);
+    const current = await client.thread(id);
+    expect(current).toMatchObject({ model, inferenceMode, options: { model } });
+    expect(current.config).toEqual({ fast: "on" });
+    expect(current.pendingInference).toBeUndefined();
+    // A record written by an older controller must not replay a second model on a cold machine.
+    app.control.updateThread(id, { config: { fast: "on", model: "beta", engine: "alpha" } });
+    await client.configure(id, { inferenceMode, config: { fast: "off" } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ op: "session.config", resume: { model }, config: { fast: "off" } });
+    if (changes[0]?.op === "session.config") expect(changes[0].resume?.config).toEqual({ fast: "on" });
+    expect((await client.thread(id)).config).toEqual({ fast: "off" });
+    const routeToken = modelRouteFeature.of(app.control.ctx).mint(ready.machineId!);
+    for (const suffix of ["", "/count_tokens"]) {
+      const response = await messageWithRouteToken(routeToken, id, "beta", suffix);
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+    expect(seen.map((r) => [r.mode, r.body.model])).toEqual([[inferenceMode, model], [inferenceMode, model]]);
+  } finally {
+    link.send = send;
+  }
+}, 30_000);
+
 test("a pending or rejected first model change cannot authorize prepaid inference", async () => {
   const token = await jwt({ sub: "unconfirmed-model", email: "unconfirmed-model@example.test", email_verified: true });
   const client = new CloudClient({ baseUrl: app.url, token });

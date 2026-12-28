@@ -21,8 +21,11 @@ import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/
 import {
   changesInferenceMode,
   isInferenceMode,
+  isModelSetting,
+  MODEL_FIELD_REQUIRED,
   NEW_INFERENCE_CHAT,
   newId,
+  restoredConfig,
   TYPED_MS,
   speaksProtocol,
 } from "@cloud-ts/protocol";
@@ -185,6 +188,11 @@ const AWAKE_MAX = 64;
 
 /** Pickers a client may change on a thread: model, effort, mode, and other harness settings by config id. */
 export type ThreadConfig = { model?: string; inferenceMode?: ThreadInfo["inferenceMode"]; effort?: string; mode?: string; config?: Record<string, string> };
+
+function checkExtraSettings(config: ThreadConfig["config"], thread?: ThreadInfo) {
+  if (config && Object.keys(config).some((id) => isModelSetting(id, thread?.options?.config))) throw new Error(MODEL_FIELD_REQUIRED);
+}
+
 export type PromptExtras = { content?: PromptPart[]; steer?: boolean; submissionId?: string; onReplay?: (seq: number) => void };
 
 /** `ownerId`: the person the machine was made for (null: a pool spare, an internal caller). `held`: the
@@ -2018,12 +2026,13 @@ export class Control {
     if (req.inferenceMode !== undefined && !isInferenceMode(req.inferenceMode)) throw new Error("Unknown inference mode");
     // A fork inherits its source's choice even when a retry only carries the source id.
     let inferenceMode = req.inferenceMode;
+    const source = req.forkSourceThreadId !== undefined ? this.threads.get(req.forkSourceThreadId) : undefined;
     if (req.forkSourceThreadId !== undefined) {
-      const source = this.threads.get(req.forkSourceThreadId);
       if (!source || !visibleTo(principal, source.teamId)) throw new Error("The source chat is unavailable");
       if (changesInferenceMode(source.inferenceMode, inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
       inferenceMode ??= source.inferenceMode;
     }
+    checkExtraSettings(req.config, source);
     // A chat is one thread: a start sent twice under the same `clientRef` by the same person (a client that
     // retried a request whose answer it lost) answers the thread the first one made, and makes no second
     // machine. One that failed does not count: starting the chat again is how a person retries it.
@@ -2386,7 +2395,7 @@ export class Control {
       model: t.model ?? undefined,
       effort: t.effort ?? undefined,
       mode: t.mode ?? undefined,
-      config: t.config ?? undefined,
+      config: restoredConfig(t.config, t.options?.config),
     };
   }
 
@@ -2471,6 +2480,7 @@ export class Control {
     if (!t) throw new Error(`no thread ${threadId}`);
     if (patch.inferenceMode !== undefined && (!isInferenceMode(patch.inferenceMode) || !patch.model)) throw new Error("An inference mode requires a model selection");
     const checkRoute = () => {
+      checkExtraSettings(patch.config, t);
       if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || ((t.inferenceMode || t.pendingInference) && patch.model !== undefined)))
         throw new Error("Only the chat owner can change its inference route");
       if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
@@ -2501,7 +2511,7 @@ export class Control {
     }
     if (patch.effort !== undefined) next.effort = patch.effort;
     if (patch.mode !== undefined) next.mode = patch.mode;
-    if (patch.config) next.config = { ...t.config, ...patch.config };
+    if (patch.config) next.config = { ...restoredConfig(t.config, t.options?.config), ...patch.config };
     this.setThread(t, next);
     this.sendNamed(t, link, { op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume }, mid);
     return next.pendingInference ? { configMid: mid } : undefined;

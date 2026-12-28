@@ -11,6 +11,19 @@ export type Choice = { id: string; name: string; description?: string };
  */
 export type ConfigOption = { id: string; name: string; description?: string; category?: string; current: string; choices: Choice[] };
 
+// A model change must travel in the dedicated field so the controller can confirm it
+// with the machine. An adapter can call that picker something other than "model".
+export const MODEL_FIELD_REQUIRED = "Use the model field to change models.";
+export function isModelSetting(id: string, options?: ConfigOption[]): boolean {
+  return id === "model" || !!options?.some((c) => c.id === id && c.category === "model");
+}
+
+/** Older controllers and machine indexes could save a second model in the generic settings. */
+export function restoredConfig(config: Record<string, string> | null | undefined, options?: ConfigOption[]) {
+  if (!config) return undefined;
+  return Object.fromEntries(Object.entries(config).filter(([id]) => !isModelSetting(id, options)));
+}
+
 /**
  * The picker state of a session, or a harness's defaults before a thread starts: the current
  * model, effort and mode with the lists to choose from, plus every setting the harness

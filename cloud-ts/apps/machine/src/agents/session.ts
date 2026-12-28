@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
 import type { ChatEvent, PromptPart, QueuedPrompt, SessionOptions, SessionResume, SlashCommand } from "@cloud-ts/protocol";
-import { newId } from "@cloud-ts/protocol";
+import { newId, restoredConfig } from "@cloud-ts/protocol";
 import type { AcpHost, AcpProcess, Live } from "./acp.ts";
 import { type Json, UpdateMapper, questionFields, slashCommands, toAcpPrompt, toolContent, toolLocations, turnUsage } from "./map.ts";
-import { type AcpState, type Want, applyUpdate, applyWant, stateFrom, toOptions } from "./options.ts";
+import { type AcpState, type Want, applyUpdate, applyWant, configOptions, stateFrom, toOptions } from "./options.ts";
 import type { AgentSession, ConfigPatch, Emit, PromptOpts } from "./types.ts";
 import type { LoadWatch } from "../ext/move-load.ts";
 
@@ -282,6 +282,8 @@ export class AcpSession implements AgentSession {
     const st = stateFrom(result);
     // A load/resume answer may leave settings out; keep what we knew then.
     this.state = { ...this.state, ...st };
+    // The machine's on-disk index can predate model confirmation on the controller.
+    if (this.want.config) this.want.config = restoredConfig(this.want.config, configOptions(this.state));
     // A moved chat arriving is the thread's start (or its return), not a restart to report.
     if (!o.replay) this.emit({ t: "resumed", how, reason });
     for (const message of await applyWant(this.setter(), this.state, this.host.harness, this.want)) this.emit({ t: "error", message });

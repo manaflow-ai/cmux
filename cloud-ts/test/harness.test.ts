@@ -215,6 +215,44 @@ test("model, effort, mode and other settings change mid-thread; a refused change
   expect(s.session.resumeInfo!()).toMatchObject({ model: "beta", effort: "low", mode: "acceptEdits", config: { fast: "on" } });
 });
 
+test("generic settings cannot write an adapter's model option even when the control plane hasn't seen it", async () => {
+  const model = { id: "engine", category: "model", currentValue: "alpha", options: [{ value: "alpha" }, { value: "beta" }] };
+  const st = stateFrom({ configOptions: [model] });
+  const sent: string[] = [];
+  const set = {
+    sessionId: "s",
+    request: async <T,>(method: string) => {
+      sent.push(method);
+      return {} as T;
+    },
+  };
+  for (const patch of [{ config: { engine: "beta" } }, { model: "beta", config: { engine: "alpha" } }]) {
+    const errors = await applyWant(set, st, HARNESSES.claude, patch);
+    expect(errors[0]).toContain("model field");
+    expect(sent).toEqual([]);
+    expect(toOptions(st, HARNESSES.claude).model).toBe("alpha");
+  }
+  expect(await applyWant(set, st, HARNESSES.claude, { model: "beta" })).toEqual([]);
+  expect(sent).toEqual(["session/set_config_option"]);
+  expect(toOptions(st, HARNESSES.claude).model).toBe("beta");
+});
+
+test("a generic setting cannot write a picker that became the model during the same request", async () => {
+  const choice = { currentValue: "off", options: [{ value: "on" }, { value: "off" }] };
+  const st = stateFrom({ configOptions: [{ ...choice, id: "fast" }, { ...choice, id: "engine" }] });
+  const calls: unknown[] = [];
+  const set = {
+    sessionId: "s",
+    request: async <T,>(_method: string, params: Record<string, unknown>) => {
+      calls.push(params.configId);
+      return { configOptions: [{ ...choice, id: "engine", category: "model" }] } as T;
+    },
+  };
+  const errors = await applyWant(set, st, HARNESSES.claude, { config: { fast: "on", engine: "on" } });
+  expect(errors[0]).toContain("model field");
+  expect(calls).toEqual(["fast"]);
+});
+
 test("a setting changes while a turn runs", async () => {
   const s = await open(makeHost());
   const running = s.session.prompt("!slow 12");
@@ -566,6 +604,19 @@ test("session/resume is used when the adapter has it; without load or resume the
   const lost = await turn(n, "!history");
   expect(of(lost, "resumed")[0]).toMatchObject({ how: "new" });
   expect(said(lost)).toBe("history=0");
+});
+
+test("a machine restart drops an old duplicate model setting and keeps other settings", async () => {
+  const a = makeHost();
+  const first = await open(a, { model: "beta", config: { fast: "on" } });
+  await turn(first, "before the restart");
+  const resume = first.session.resumeInfo!()!;
+  first.session.close();
+  const config = { model: "alpha", fast: "on" };
+  const restored = await open(makeHost("", {}, a.dir), { model: resume.model, config, resume: { ...resume, config } });
+  expect(of(restored.evs, "error")).toEqual([]);
+  expect(said(await turn(restored, "!config"))).toBe("model=beta effort=medium mode=default fast=on");
+  expect(restored.session.resumeInfo!()?.config).toEqual({ fast: "on" });
 });
 
 test("a machine that restarted loads a thread's session from what the first one recorded", async () => {
