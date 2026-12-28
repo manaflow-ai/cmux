@@ -109,7 +109,7 @@ async fn write(d: &TerminalDriver, mut params: Value) -> Result<(), String> {
         }
         daemon.request("send", params).map(drop).map_err(|e| e.to_string())
     });
-    match tokio::time::timeout(IO_TIMEOUT, run).await {
+    match crate::timeout(IO_TIMEOUT, run).await {
         Ok(Ok(done)) => done,
         Ok(Err(e)) => Err(format!("the request to the cmux session daemon stopped: {e}")),
         Err(_) => Err("the cmux session daemon did not answer in time".into()),
@@ -277,7 +277,7 @@ async fn type_waiting(session: &super::Session, d: &TerminalDriver, agent_sessio
                 let woken = TURN_ENDED.notified();
                 // poll: bounded by the queue's life (the terminal's binding); the session daemon
                 // has no event for its agent turning idle, so a missed wake looks again.
-                let _ = tokio::time::timeout(RELOOK, woken).await;
+                let _ = crate::timeout(RELOOK, woken).await;
                 continue;
             }
             Typed::Sent => {}

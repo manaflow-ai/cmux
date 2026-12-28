@@ -97,7 +97,7 @@ async fn flood_interactive_tool_calls_answer_while_replays_hold_the_link() {
     )
     .await
     .unwrap();
-    let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+    let first = crate::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
     assert!(first.contains("\"id\":0"), "{first}");
     let conn = conn_named(&name).await;
 
@@ -128,7 +128,7 @@ async fn flood_interactive_tool_calls_answer_while_replays_hold_the_link() {
     let mut next_seq = [0u64; REPLAYS];
     let mut waits = Vec::new();
     while replayed < REPLAYS * LINES_PER_REPLAY || waits.len() < CALLERS * CALLS_PER_CALLER {
-        let line = tokio::time::timeout(Duration::from_secs(60), rx.recv())
+        let line = crate::timeout(Duration::from_secs(60), rx.recv())
             .await
             .expect("the replays and answers keep coming")
             .expect("the connection stays open");

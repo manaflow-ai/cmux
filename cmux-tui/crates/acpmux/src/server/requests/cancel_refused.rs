@@ -84,7 +84,7 @@ pub(super) async fn forward(
     forwarded: Value,
 ) {
     let answer =
-        tokio::time::timeout(FORWARD_ANSWER, peer.request(method::SESSION_CANCEL, forwarded)).await;
+        crate::timeout(FORWARD_ANSWER, peer.request(method::SESSION_CANCEL, forwarded)).await;
     let e = match answer {
         Ok(Ok(_)) => return,
         Ok(Err(e)) => e,

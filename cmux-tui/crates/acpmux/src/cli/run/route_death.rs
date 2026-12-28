@@ -63,7 +63,7 @@ async fn reach_answers(host: &str) -> OtherRoutes {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
     // timeout: reach's own --timeout plus room to exit; a reach that outlives it is `Unrun`.
-    match tokio::time::timeout(OTHER_ROUTES_BUDGET + Duration::from_secs(5), cmd.status()).await {
+    match crate::timeout(OTHER_ROUTES_BUDGET + Duration::from_secs(5), cmd.status()).await {
         Ok(Ok(st)) if st.success() => OtherRoutes::Answered,
         Ok(Ok(_)) => OtherRoutes::Silent,
         _ => OtherRoutes::Unrun,

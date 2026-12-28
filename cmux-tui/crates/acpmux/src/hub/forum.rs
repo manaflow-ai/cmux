@@ -588,7 +588,7 @@ impl Hub {
             tokio::spawn(
                 async move { hub.prompt_with(&to, blocks, "acpmux-forum", true, opts).await },
             );
-        match tokio::time::timeout(PUSH_WAIT, rx).await {
+        match crate::timeout(PUSH_WAIT, rx).await {
             // Still on its way (a slow agent start): it may yet be queued.
             Err(_) => Push::Pending,
             Ok(Ok(accepted)) => {

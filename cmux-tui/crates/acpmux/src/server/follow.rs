@@ -319,16 +319,14 @@ async fn follow(
     // The link streams a chat it attached (`peer_forward.rs`); first, so a record the page
     // below does not hold comes live.
     if peer.mark_attached(id)
-        && !matches!(tokio::time::timeout(PEER_WAIT, peer.attach_hidden(id)).await, Ok(Ok(_)))
+        && !matches!(crate::timeout(PEER_WAIT, peer.attach_hidden(id)).await, Ok(Ok(_)))
     {
         tracing::warn!(peer = %peer.name, session = %id, "a chat that moved was not attached on its peer in time: its stream resumes with its next attach");
     }
     let mut cursor = after;
     loop {
         let ask = json!({"sessionId": id, "afterSeq": cursor, "limit": PAGE_RECORDS});
-        let page = match tokio::time::timeout(PEER_WAIT, peer.request(method::MUX_EVENTS, ask))
-            .await
-        {
+        let page = match crate::timeout(PEER_WAIT, peer.request(method::MUX_EVENTS, ask)).await {
             Ok(Ok(page)) => page,
             Ok(Err(e)) => {
                 tracing::warn!(peer = %peer.name, session = %id, "a chat that moved: its records past {cursor} were not read from its peer: {}", e.message);

@@ -1134,7 +1134,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 // Leo, 2026-10-29, of a lane's report left behind its coordinator's 15-minute
                 // turn: "the drain guy came back but it's still not doing the right thing".
                 if no_wait {
-                    let _ = tokio::time::timeout(PRE_QUEUE_WAIT, announce_machine_wake(&client, &session)).await;
+                    let _ = crate::timeout(PRE_QUEUE_WAIT, announce_machine_wake(&client, &session)).await;
                     return super::send_async::queue(
                         &client,
                         &session,

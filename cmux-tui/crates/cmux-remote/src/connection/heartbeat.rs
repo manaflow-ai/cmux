@@ -220,7 +220,7 @@ impl ClientConnection {
         tokio::select! {
             biased;
             _ = close_state.changed() => false,
-            done = tokio::time::timeout(bound, round) => matches!(done, Ok(Some(()))),
+            done = crate::timeout(bound, round) => matches!(done, Ok(Some(()))),
         }
     }
 }
@@ -295,7 +295,7 @@ async fn probe_by<T>(
     loop {
         tokio::select! {
             biased;
-            result = tokio::time::timeout_at(*deadline, phase.as_mut()) => return Ok(result.ok()),
+            result = crate::timeout_at(*deadline, phase.as_mut()) => return Ok(result.ok()),
             _ = close_state.changed() => return Err(()),
             Ok(()) = network.changed() => {
                 // A route whose address is gone cannot answer: end the probe now.
