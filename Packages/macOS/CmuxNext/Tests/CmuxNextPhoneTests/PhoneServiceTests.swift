@@ -78,4 +78,20 @@ import Testing
         let decoded = try JSONDecoder().decode(PhoneElement.self, from: Data(json.utf8))
         #expect(decoded == tree)
     }
+
+    @Test func encodedDeviceListJSONProducesSortedKeyRows() async throws {
+        let phones = try service(FakePhoneRunner())
+        let devices = try await phones.reload()
+        let encoded = try await phones.encodedDeviceListJSON(devices)
+        let parsed = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [[String: Any]])
+        #expect(parsed.count == devices.count)
+        let first = try #require(parsed.first)
+        #expect(first["id"] as? String == devices[0].id.description)
+        #expect(first["name"] as? String == devices[0].name)
+        #expect(first["ready"] as? Bool == devices[0].state.isReady)
+        #expect(first["capabilities"] as? [String] == phones.capabilities(devices[0]).names)
+        let keyOrder = try #require(encoded.range(of: #""capabilities""#)).lowerBound
+            < (try #require(encoded.range(of: #""id""#)).lowerBound)
+        #expect(keyOrder)
+    }
 }

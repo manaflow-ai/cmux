@@ -345,6 +345,19 @@
   --glass-tint: var(--acpmux-stack-tint);
   --glass-backdrop: var(--acpmux-stack-backdrop);
 }
+/* WebKit scroll compositor: on an opaque window with the shipped dock band, the transcript is
+   hidden beneath the composer and the surface behind it is the flat opaque page ground. Blurring
+   a flat solid fill on every scroll frame changes no pixels while forcing WebKit to re-run a 32px
+   Gaussian blur across the full composer box. See-through/wallpaper windows keep the full blur. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through])
+    .acpmux-main[data-dock="float"]
+    > .acpmux-dock:not([data-mask-required])
+    .acpmux-composer
+    > :is(.acpmux-composer-box, .acpmux-composer-strip) {
+    --glass-backdrop: none;
+  }
+}
 /* The strip has no glass class of its own (ComposerContext also draws the New Tab's plain strip):
    it takes the same fill and the same frost. */
 .acpmux-composer > .acpmux-composer-strip {

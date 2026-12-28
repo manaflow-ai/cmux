@@ -86,7 +86,9 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
   const key = order.join(" ");
   const [fold, setFold] = useState(0);
   const folded = useRef(0);
-  folded.current = Math.min(fold, count);
+  useLayoutEffect(() => {
+    folded.current = Math.min(fold, count);
+  }, [fold, count]);
   useLayoutEffect(() => {
     // The header's row holds the tools inside its trailing group (App's presence stack and inline
     // status beside them): that group is what must fit. Outside a chat header (a gallery frame
