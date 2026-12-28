@@ -153,9 +153,33 @@ struct MacScreenAppKitViewTests {
         let noDaemon = MacScreenHomeSnapshot.Device(id: "other-mac", name: "Studio", isPhone: false, online: false,
                                                      macScreenShared: true, access: MacScreenAccess(.full))
         home.build(MacScreenHomeSnapshot(devices: .list([offline, noDaemon]), sharingLook: .list, devicesLook: .offlineLines))
-        #expect(findView("macScreen.home.start.Air Blue", under: home) != nil)
+        let start = try #require(findView("macScreen.home.start.Air Blue", under: home) as? NSButton)
+        #expect(start.attributedTitle.string == "Start cmux", "the row says the name already")
+        #expect(start.accessibilityLabel() == "Start cmux on Air Blue")
         #expect(findView("macScreen.home.start.Studio", under: home) == nil)
         pages.tabClosed("home")
+    }
+
+    /// A long name keeps its place in the row beside the button.
+    @Test func aLongNameStaysReadableBesideStartCmux() throws {
+        let pages = makePages()
+        pages.prepare("home", record: MacScreenRecord(macID: nil), byPerson: true)
+        let tab = pages.makeView(for: "home")
+        let window = window(tab)
+        window.setContentSize(NSSize(width: 760, height: 620))
+        let home = try #require(views(under: tab).compactMap { $0 as? MacScreenHomeView }.first)
+        let long = "Conference Room Mac Studio (Third Floor, North Wing)"
+        home.build(MacScreenHomeSnapshot(devices: .list([
+            MacScreenHomeSnapshot.Device(id: viewDeviceID, name: long, isPhone: false, online: false, macScreenShared: true, access: MacScreenAccess(.full),
+                                         setup: .make(isMac: true, online: false, verbs: .all, run: nil)),
+        ]), sharingLook: .list, devicesLook: .offlineLines))
+        window.layoutIfNeeded()
+        let button = try #require(findView("macScreen.home.start.\(long)", under: home))
+        let name = try #require(findView("macScreen.home.name.\(long)", under: home))
+        #expect(button.frame.width <= 240 && name.frame.width >= 200, "button \(button.frame), name \(name.frame)")
+        #expect(home.convert(button.bounds, from: button).maxX <= home.bounds.maxX, "the button leaves the page")
+        pages.tabClosed("home")
+        window.close()
     }
 
     /// A usable Mac says nothing about access: name, dot and the buttons.

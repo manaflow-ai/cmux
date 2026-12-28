@@ -310,7 +310,7 @@ final class MacScreenCardView: MacScreenThemedView {
         start.isEnabled = setup.canRun(.start)
         stack.addArrangedSubview(start)
         if let run = setup.run {
-            let list = MacScreenSetupChecklist.make(run, name: name, id: "macScreen.card.setupSteps") { deviceSetup?.dismiss(id: id) }
+            let list = MacScreenSetupChecklist.make(run, name: name, id: "macScreen.card.setupSteps", details: { deviceSetup?.toggleDetails(id: id) }) { deviceSetup?.dismiss(id: id) }
             stack.addArrangedSubview(list)
             list.widthAnchor.constraint(equalToConstant: Self.textWidth).isActive = true
         }
