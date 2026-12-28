@@ -79,12 +79,41 @@ WEBUI_PAGES = {
     # Chrome's AI assistant, visual search and writing help.
     "AI assistant": {"glic.html", "glic_overlay.html"},
     "AI assistant selection overlay": {"selection_overlay.html"},
-    "AI assistant context hub": {"context_hub.html", "save_to_memory_bank.html", "topic_details.html"},
+    "AI assistant context hub": {
+        "context_hub.html",
+        "memory_banks_palette.html",
+        "save_to_memory_bank.html",
+        "topic_details.html",
+    },
     "AI assistant contextual tasks": {"contextual_tasks.html", "ghost_loader.html", "toolbar.html"},
+    "AI assistant contextual tasks extension": {
+        "contextual_tasks_extension/context_library.html",
+        "contextual_tasks_extension/lens_button.html",
+        "contextual_tasks_extension/lens_chip.html",
+        "contextual_tasks_extension/tab_picker.html",
+    },
+    "New Tab page extension": {"new_tab_page_extension/new_tab_page.html"},
+    "reading mode side panel": {"app/read_anything.html"},
     "AI assistant skills": {"skills.html", "skills_dialog.html"},
     "AI overlay": {"ai_overlay_dialog.html"},
     "visual search overlay": {"lens_overlay.html"},
     "Help me write": {"compose.html"},
+    # Chrome account sign-in, Google Updater, feedback, support tool and WebUI gallery;
+    # cmux has no Google account sign-in, updates via Sparkle, and ships its own feedback UI.
+    "Chrome sign-in dialogs": {
+        "cross_device_signin_qr_bubble/cross_device_signin_qr_bubble.html",
+        "dice_web_signin_intercept/chrome_signin/chrome_signin.html",
+        "dice_web_signin_intercept/dice_web_signin_intercept.html",
+        "managed_user_profile_notice/managed_user_profile_notice.html",
+        "managed_user_profile_notice/managed_user_profile_notice_refresh.html",
+        "profile_customization/profile_customization.html",
+        "signin_email_confirmation/signin_email_confirmation.html",
+        "signin_error/signin_error.html",
+    },
+    "Chrome updater": {"updater.html"},
+    "WebUI gallery": {"webui_gallery.html"},
+    "Chrome feedback": {"feedback.html", "report_unsafe_site.html"},
+    "Chrome support tool": {"support_tool_container.html", "url_generator_container.html"},
 }
 
 # Strings of Chrome features cmux does not have: their pages above, and
@@ -348,12 +377,29 @@ def resource_maps(macho, ids):
 
 
 def webui_ids(maps, named):
-    """({id: page group}, [page groups found]) of the maps WEBUI_PAGES names."""
-    groups = {frozenset(files): label for label, files in WEBUI_PAGES.items()}
+    """({id: page group}, [page groups found]) of the maps WEBUI_PAGES names.
+
+    Entries whose paths contain no '/' match a map's top-level .html files (preserving
+    exact matching for maps that also hold nested helper HTML); entries with '/' match
+    the map's full set of .html paths (e.g. app/read_anything.html or extension maps).
+    """
+    top_groups = {
+        frozenset(files): label
+        for label, files in WEBUI_PAGES.items()
+        if files and all("/" not in f for f in files)
+    }
+    nested_groups = {
+        frozenset(files): label
+        for label, files in WEBUI_PAGES.items()
+        if files and any("/" in f for f in files)
+    }
     drop, keep, found = {}, set(), []
     for run in maps:
-        pages = frozenset(path for path, _ in run if path.endswith(".html") and "/" not in path)
-        label = groups.get(pages)
+        top_pages = frozenset(path for path, _ in run if path.endswith(".html") and "/" not in path)
+        label = top_groups.get(top_pages) if top_pages else None
+        if not label:
+            all_pages = frozenset(path for path, _ in run if path.endswith(".html"))
+            label = nested_groups.get(all_pages) if all_pages else None
         if label:
             found.append(label)
             for _, rid in run:
