@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52205731705",
+  "recorded_at": "2026-12-28T02:07:28Z",
+  "reason": "cmux-tui e9d9276bd828 changes the image's cmux-tui (pinned 57c00e08a3f1)",
+  "dry_run": false,
+  "cmux_tui": "e9d9276bd8284ae72f3d1b8ada55b0095120024d",
+  "fixes": [
+    {
+      "sha": "7483ecc199267b7e2a239d3475be5d7a498c0190",
+      "mergedAt": "2026-12-28T01:37:12Z",
+      "subject": "perf(cmux-cloud-wire): zero-Content OwnerFrame decode, zero-alloc mirror hot paths, single-pass HandFrame decode, and bounded Tracker ended cache (Wave 40) (#90308)"
+    },
+    {
+      "sha": "05b033091199a59449e25ba722e181900b981d30",
+      "mergedAt": "2026-12-28T01:28:10Z",
+      "subject": "perf(cmux-layout-reducer): flat open-addressed LiveIndex, zero-alloc search filter & drag acceptance, zero-clone apply_batch, and borrowed repair (#90277)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T02:07:28Z",
+    "snapshot_id": "sh-9b317e1e8b21429598c920c27033cbad",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52205731705): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1eddeb7d63b19acd64fa9d10235eb05e80689412",
+    "image": "cloud-native-auto-e9d9276b-52205731705-1",
+    "revision": "ci-52205731705-1",
+    "at": "2026-12-28T02:07:28Z"
+  },
+  "rolled_back": false
+}
