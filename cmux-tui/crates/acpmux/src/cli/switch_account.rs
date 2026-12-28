@@ -6,7 +6,7 @@
 //! Uses only cmux's official `_acpmux/chat/route.set`, `acp.session.fork`, `session/prompt`,
 //! and cmux app tab actions (`agent.openSessionTab`, `tab.close`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,6 +25,8 @@ use crate::rpc::method;
 pub const CHAT_ROUTE_STOP_WORK_FEATURE: &str = "chatRouteStopWork";
 /// Wire error reason returned by `_acpmux/chat/route.set` when switching across isolated account homes.
 pub const ACCOUNT_HOME_MISMATCH_REASON: &str = "route.account_home_mismatch";
+/// Wire error reason returned when a connected peer runs an older build without `peerAccounts`.
+const PEER_ACCOUNTS_UNSUPPORTED_REASON: &str = "peer.accounts_unsupported";
 
 /// Arguments for `acpmux switch-account` / `cmux agent switch-account`.
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -57,6 +59,9 @@ pub struct SwitchAccountArgs {
     /// Apply the switch after any running turn ends instead of cancelling/stopping work immediately.
     #[arg(long)]
     pub after_turn: bool,
+    /// Scope batch selection or target account lookup to a connected peer / Cloud V3 machine.
+    #[arg(long, value_name = "PEER")]
+    pub peer: Option<String>,
 }
 
 /// One open conversation tab discovered in the cmux app snapshot/topology.
@@ -396,20 +401,115 @@ fn non_empty<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// Extract the owning peer (if any) and normalized routed session id (`PEER/ID` for peer chats).
+fn session_peer_and_routed_id(sid: &str, info: &Value) -> (Option<String>, String) {
+    if let Some((peer, _)) = sid.split_once('/')
+        && !peer.is_empty()
+    {
+        return (Some(peer.to_owned()), sid.to_owned());
+    }
+    if let Some(peer) = non_empty(info, "peer").or_else(|| non_empty(info, "host")) {
+        return (Some(peer.to_owned()), format!("{peer}/{sid}"));
+    }
+    (None, sid.to_owned())
+}
+
+enum PeerAccountsFetch {
+    Ok(Value),
+    Unsupported,
+    Err { message: String, reason: Option<String> },
+}
+
+async fn fetch_peer_accounts<'a>(
+    cache: &'a mut HashMap<String, PeerAccountsFetch>,
+    transport: &dyn SwitchTransport,
+    peer_name: &str,
+) -> &'a PeerAccountsFetch {
+    if !cache.contains_key(peer_name) {
+        let entry = match transport.request(method::MUX_ACCOUNTS, json!({"peer": peer_name})).await
+        {
+            Ok(reply) => PeerAccountsFetch::Ok(reply),
+            Err(err) => {
+                let (reason, _) = daemon_error_parts(&err);
+                if reason.as_deref() == Some(PEER_ACCOUNTS_UNSUPPORTED_REASON) {
+                    PeerAccountsFetch::Unsupported
+                } else {
+                    PeerAccountsFetch::Err { message: err.to_string(), reason }
+                }
+            }
+        };
+        cache.insert(peer_name.to_owned(), entry);
+    }
+    &cache[peer_name]
+}
+
+fn resolve_from_account(
+    accounts: &[AccountEntry],
+    from_query: &str,
+    to_query: &str,
+) -> Result<AccountEntry> {
+    let to_family_hint =
+        accounts::resolve_account(accounts, to_query, None).ok().map(|a| a.family.clone());
+    accounts::resolve_account(accounts, from_query, to_family_hint.as_deref())
+        .or_else(|_| accounts::resolve_account(accounts, from_query, None))
+        .cloned()
+}
+
 /// Resolve `--to` into `(routeId_or_none_for_default, display_label)`.
+///
+/// When `peer_name` is `Some(peer)`, errors name that peer and the resolved account must be
+/// enabled and signed in on that peer (strictly fail-closed).
 fn resolve_target_route(
     accounts: &[AccountEntry],
     to: &str,
     family_hint: Option<&str>,
+    peer_name: Option<&str>,
 ) -> Result<(Option<String>, String)> {
     let trimmed = to.trim();
     if trimmed.is_empty() {
         bail!("--to cannot be empty");
     }
     match accounts::resolve_account(accounts, trimmed, family_hint) {
-        Ok(acct) => Ok((Some(acct.route_id.clone()), acct.route_id.clone())),
-        Err(_) if trimmed.eq_ignore_ascii_case("default") => Ok((None, "default".to_owned())),
-        Err(err) => Err(err),
+        Ok(acct) => {
+            if let Some(peer) = peer_name {
+                if !acct.enabled {
+                    bail!("account {:?} is disabled on peer {peer:?}", acct.route_id);
+                }
+                if !acct.signed_in {
+                    bail!(
+                        "account {:?} is not signed in on peer {peer:?}; sign it in on {peer:?} before switching",
+                        acct.route_id
+                    );
+                }
+            }
+            Ok((Some(acct.route_id.clone()), acct.route_id.clone()))
+        }
+        Err(_) if trimmed.eq_ignore_ascii_case("default") => {
+            if let Some(peer) = peer_name
+                && let Some(fam) = family_hint
+                && let Some(default_acct) = accounts.iter().find(|a| a.family == fam && a.default)
+            {
+                if !default_acct.enabled {
+                    bail!(
+                        "default {fam} account {:?} is disabled on peer {peer:?}",
+                        default_acct.route_id
+                    );
+                }
+                if !default_acct.signed_in {
+                    bail!(
+                        "default {fam} account {:?} is not signed in on peer {peer:?}; sign it in on {peer:?} before switching",
+                        default_acct.route_id
+                    );
+                }
+            }
+            Ok((None, "default".to_owned()))
+        }
+        Err(err) => {
+            if let Some(peer) = peer_name {
+                bail!("on peer {peer:?}: {err}");
+            }
+            Err(err)
+        }
     }
 }
 
@@ -422,6 +522,16 @@ pub async fn execute_with_ops(
     if args.to.trim().is_empty() {
         bail!("--to <ROUTE_ID|EMAIL> is required");
     }
+    let explicit_peer = match &args.peer {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                bail!("--peer must be a non-empty peer name");
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
     if args.sessions.is_empty()
         && args.from.is_none()
         && args.pane.is_none()
@@ -461,20 +571,8 @@ pub async fn execute_with_ops(
 
     // Load open conversation tabs lazily when `--pane` or `--replace-tab` is requested.
     let mut tabs_cache: Option<Result<Vec<ConversationTab>, String>> = None;
-
-    // If `--from` is specified, resolve it against local accounts. If ambiguous across families,
-    // use `--to`'s family (when unambiguous) as a hint!
-    let from_account: Option<AccountEntry> = if let Some(from_query) = &args.from {
-        let to_family_hint = accounts::resolve_account(&local_accounts, &args.to, None)
-            .ok()
-            .map(|a| a.family.clone());
-        let resolved =
-            accounts::resolve_account(&local_accounts, from_query, to_family_hint.as_deref())
-                .or_else(|_| accounts::resolve_account(&local_accounts, from_query, None))?;
-        Some(resolved.clone())
-    } else {
-        None
-    };
+    // Cache `_acpmux/accounts {"peer": peer}` per peer during one execution.
+    let mut peer_accounts_cache: HashMap<String, PeerAccountsFetch> = HashMap::new();
 
     // Build the candidate list of `(routed_session_id, session_summary)`.
     let mut candidates: Vec<(String, Value)> = Vec::new();
@@ -482,9 +580,24 @@ pub async fn execute_with_ops(
 
     if !args.sessions.is_empty() {
         for raw_key in &args.sessions {
-            let (id, info) = transport.resolve_session(raw_key).await?;
-            if seen_ids.insert(id.clone()) {
-                candidates.push((id, info));
+            let lookup_key = match &explicit_peer {
+                Some(p) if !raw_key.contains('/') => format!("{p}/{raw_key}"),
+                _ => raw_key.clone(),
+            };
+            let (raw_id, info) = transport.resolve_session(&lookup_key).await?;
+            let (session_peer, routed_id) = session_peer_and_routed_id(&raw_id, &info);
+            if let Some(want_peer) = &explicit_peer
+                && session_peer.as_deref() != Some(want_peer.as_str())
+            {
+                match session_peer {
+                    Some(other) => {
+                        bail!("session {routed_id:?} is on peer {other:?}, not {want_peer:?}")
+                    }
+                    None => bail!("session {routed_id:?} is local, not on peer {want_peer:?}"),
+                }
+            }
+            if seen_ids.insert(routed_id.clone()) {
+                candidates.push((routed_id, info));
             }
         }
     } else {
@@ -501,11 +614,12 @@ pub async fn execute_with_ops(
             else {
                 continue;
             };
-            let peer = non_empty(session, "peer").or_else(|| non_empty(session, "host"));
-            let routed = match peer {
-                Some(p) if !raw_id.starts_with(&format!("{p}/")) => format!("{p}/{raw_id}"),
-                _ => raw_id.to_owned(),
-            };
+            let (peer, routed) = session_peer_and_routed_id(raw_id, session);
+            if let Some(want_peer) = &explicit_peer
+                && peer.as_deref() != Some(want_peer.as_str())
+            {
+                continue;
+            }
             if seen_ids.insert(routed.clone()) {
                 candidates.push((routed, session.clone()));
             }
@@ -533,60 +647,214 @@ pub async fn execute_with_ops(
         candidates.retain(|(_, info)| accounts::is_quota_blocked(info));
     }
 
-    // Filter by `--from`.
-    if let Some(from_acct) = &from_account {
-        let mut filtered = Vec::new();
-        for (sid, info) in candidates {
-            let fam = accounts::session_family(&info);
-            if !fam.is_empty() && fam != from_acct.family {
-                continue;
-            }
-            // Fast path via local bindings for local sessions, then confirm via per-session
-            // `_acpmux/route/list` so isolated-home sessions whose family default moved still match.
-            let is_peer = sid.contains('/');
-            let active_route = if is_peer {
-                transport
-                    .request(method::MUX_ROUTE_LIST, json!({"sessionId": sid}))
-                    .await
-                    .ok()
-                    .and_then(|r| {
-                        r.pointer("/active/routeId").and_then(Value::as_str).map(str::to_owned)
-                    })
-            } else {
-                let fast = accounts::session_route_id(&info, &local_bindings, &local_accounts);
-                if fast.as_deref() == Some(from_acct.route_id.as_str()) {
-                    fast
-                } else {
-                    transport
-                        .request(method::MUX_ROUTE_LIST, json!({"sessionId": sid}))
-                        .await
-                        .ok()
-                        .and_then(|r| {
-                            r.pointer("/active/routeId").and_then(Value::as_str).map(str::to_owned)
-                        })
-                        .or(fast)
-                }
+    // Filter by `--from` (resolving against the peer's accounts for peer chats, local accounts for
+    // local chats).
+    if let Some(from_query) = &args.from {
+        if let Some(peer_name) = &explicit_peer {
+            let peer_entries =
+                match fetch_peer_accounts(&mut peer_accounts_cache, transport, peer_name).await {
+                    PeerAccountsFetch::Ok(reply) => Some(accounts::collect_accounts_for_host(
+                        reply,
+                        &Value::Null,
+                        &sessions_reply,
+                        Some(peer_name),
+                        None,
+                    )),
+                    PeerAccountsFetch::Unsupported => None,
+                    PeerAccountsFetch::Err { message, .. } => bail!("{message}"),
+                };
+            let peer_from = match &peer_entries {
+                Some(entries) => Some(
+                    resolve_from_account(entries, from_query, &args.to)
+                        .map_err(|err| anyhow!("on peer {peer_name:?}: {err}"))?,
+                ),
+                None => None,
             };
-            if active_route.as_deref() == Some(from_acct.route_id.as_str()) {
-                filtered.push((sid, info));
+            let mut filtered = Vec::new();
+            for (sid, info) in candidates {
+                let fam = accounts::session_family(&info);
+                if let Some(from_acct) = &peer_from
+                    && !fam.is_empty()
+                    && fam != from_acct.family
+                {
+                    continue;
+                }
+                let Ok(peer_routes) =
+                    transport.request(method::MUX_ROUTE_LIST, json!({"sessionId": sid})).await
+                else {
+                    continue;
+                };
+                let target_from = match &peer_from {
+                    Some(acct) => Some(acct.clone()),
+                    None => {
+                        let fallback = accounts::collect_peer_accounts(
+                            &peer_routes,
+                            &sessions_reply,
+                            peer_name,
+                            None,
+                        );
+                        resolve_from_account(&fallback, from_query, &args.to).ok()
+                    }
+                };
+                let Some(from_acct) = target_from else { continue };
+                let active_route = peer_routes
+                    .pointer("/active/routeId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if active_route.as_deref() == Some(from_acct.route_id.as_str()) {
+                    filtered.push((sid, info));
+                }
+            }
+            candidates = filtered;
+        } else {
+            let has_peer_candidate =
+                candidates.iter().any(|(sid, info)| session_peer_and_routed_id(sid, info).0.is_some());
+            let local_from = resolve_from_account(&local_accounts, from_query, &args.to);
+            if !has_peer_candidate {
+                let from_acct = local_from?;
+                let mut filtered = Vec::new();
+                for (sid, info) in candidates {
+                    let fam = accounts::session_family(&info);
+                    if !fam.is_empty() && fam != from_acct.family {
+                        continue;
+                    }
+                    let fast = accounts::session_route_id(&info, &local_bindings, &local_accounts);
+                    let active_route = if fast.as_deref() == Some(from_acct.route_id.as_str()) {
+                        fast
+                    } else {
+                        transport
+                            .request(method::MUX_ROUTE_LIST, json!({"sessionId": sid}))
+                            .await
+                            .ok()
+                            .and_then(|r| {
+                                r.pointer("/active/routeId")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .or(fast)
+                    };
+                    if active_route.as_deref() == Some(from_acct.route_id.as_str()) {
+                        filtered.push((sid, info));
+                    }
+                }
+                candidates = filtered;
+            } else {
+                let mut any_resolved = local_from.is_ok();
+                let mut filtered = Vec::new();
+                for (sid, info) in candidates {
+                    let (peer_opt, _) = session_peer_and_routed_id(&sid, &info);
+                    if let Some(peer_name) = peer_opt {
+                        let peer_accts_opt = match fetch_peer_accounts(
+                            &mut peer_accounts_cache,
+                            transport,
+                            &peer_name,
+                        )
+                        .await
+                        {
+                            PeerAccountsFetch::Ok(reply) => Some(reply.clone()),
+                            PeerAccountsFetch::Unsupported => None,
+                            PeerAccountsFetch::Err { .. } => continue,
+                        };
+                        let Ok(peer_routes) = transport
+                            .request(method::MUX_ROUTE_LIST, json!({"sessionId": sid}))
+                            .await
+                        else {
+                            continue;
+                        };
+                        let peer_entries = match &peer_accts_opt {
+                            Some(reply) => accounts::collect_accounts_for_host(
+                                reply,
+                                &peer_routes,
+                                &sessions_reply,
+                                Some(&peer_name),
+                                None,
+                            ),
+                            None => accounts::collect_peer_accounts(
+                                &peer_routes,
+                                &sessions_reply,
+                                &peer_name,
+                                None,
+                            ),
+                        };
+                        let Ok(from_acct) =
+                            resolve_from_account(&peer_entries, from_query, &args.to)
+                        else {
+                            continue;
+                        };
+                        any_resolved = true;
+                        let fam = accounts::session_family(&info);
+                        if !fam.is_empty() && fam != from_acct.family {
+                            continue;
+                        }
+                        let active_route = peer_routes
+                            .pointer("/active/routeId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if active_route.as_deref() == Some(from_acct.route_id.as_str()) {
+                            filtered.push((sid, info));
+                        }
+                    } else if let Ok(from_acct) = &local_from {
+                        let fam = accounts::session_family(&info);
+                        if !fam.is_empty() && fam != from_acct.family {
+                            continue;
+                        }
+                        let fast =
+                            accounts::session_route_id(&info, &local_bindings, &local_accounts);
+                        let active_route = if fast.as_deref() == Some(from_acct.route_id.as_str()) {
+                            fast
+                        } else {
+                            transport
+                                .request(method::MUX_ROUTE_LIST, json!({"sessionId": sid}))
+                                .await
+                                .ok()
+                                .and_then(|r| {
+                                    r.pointer("/active/routeId")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned)
+                                })
+                                .or(fast)
+                        };
+                        if active_route.as_deref() == Some(from_acct.route_id.as_str()) {
+                            filtered.push((sid, info));
+                        }
+                    }
+                }
+                if !any_resolved {
+                    local_from?;
+                }
+                candidates = filtered;
             }
         }
-        candidates = filtered;
     }
 
     let matched = candidates.len();
     let mut results = Vec::new();
     let mut errors = Vec::new();
 
-    for (sid, info) in candidates {
-        let peer = sid.split_once('/').map(|(p, _)| p.to_owned());
+    for (raw_sid, info) in candidates {
+        let (peer, sid) = session_peer_and_routed_id(&raw_sid, &info);
         let family_from_info = {
             let f = accounts::session_family(&info);
             (!f.is_empty()).then_some(f)
         };
 
-        // Resolve target route against peer's routes (for peer / Cloud V3 chats) or local accounts.
+        // Resolve target route against peer's accounts/routes (for peer / Cloud V3 chats) or
+        // local accounts (for local chats). Peer chats strictly check accounts on THAT peer via
+        // `_acpmux/accounts {"peer": peer}` and never fall back to local accounts.
         let resolved_target = if let Some(peer_name) = &peer {
+            let peer_accts_opt =
+                match fetch_peer_accounts(&mut peer_accounts_cache, transport, peer_name).await {
+                    PeerAccountsFetch::Ok(reply) => Some(reply.clone()),
+                    PeerAccountsFetch::Unsupported => None,
+                    PeerAccountsFetch::Err { message, reason } => {
+                        errors.push(SwitchItemError {
+                            session_id: sid,
+                            error: message.clone(),
+                            reason: reason.clone(),
+                        });
+                        continue;
+                    }
+                };
             match transport.request(method::MUX_ROUTE_LIST, json!({"sessionId": sid})).await {
                 Ok(peer_routes) => {
                     let peer_family = peer_routes
@@ -594,14 +862,28 @@ pub async fn execute_with_ops(
                         .and_then(Value::as_str)
                         .map(accounts::normalize_family)
                         .or_else(|| family_from_info.clone());
-                    let peer_accounts = accounts::collect_peer_accounts(
-                        &peer_routes,
-                        &sessions_reply,
-                        peer_name,
-                        None,
-                    );
-                    resolve_target_route(&peer_accounts, &args.to, peer_family.as_deref())
-                        .map(|(rid, label)| (rid, label, peer_family))
+                    let peer_accounts = match &peer_accts_opt {
+                        Some(reply) => accounts::collect_accounts_for_host(
+                            reply,
+                            &peer_routes,
+                            &sessions_reply,
+                            Some(peer_name),
+                            None,
+                        ),
+                        None => accounts::collect_peer_accounts(
+                            &peer_routes,
+                            &sessions_reply,
+                            peer_name,
+                            None,
+                        ),
+                    };
+                    resolve_target_route(
+                        &peer_accounts,
+                        &args.to,
+                        peer_family.as_deref(),
+                        Some(peer_name),
+                    )
+                    .map(|(rid, label)| (rid, label, peer_family))
                 }
                 Err(err) => Err(err),
             }
@@ -618,7 +900,7 @@ pub async fn execute_with_ops(
                         r.get("family").and_then(Value::as_str).map(accounts::normalize_family)
                     })
             };
-            resolve_target_route(&local_accounts, &args.to, family.as_deref())
+            resolve_target_route(&local_accounts, &args.to, family.as_deref(), None)
                 .map(|(rid, label)| (rid, label, family))
         };
 

@@ -5,6 +5,8 @@
 //! 100% manual / read-only: never modifies routes or switches accounts.
 
 use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 
 use anyhow::{Result, bail};
 use clap::Args;
@@ -32,6 +34,9 @@ pub struct AccountsArgs {
     /// Inspect accounts for a specific session (supports peer / Cloud V3 chats via `HOST/SESSION`).
     #[arg(long, value_name = "SESSION")]
     pub session: Option<String>,
+    /// Inspect accounts and usage on a connected peer / Cloud V3 machine (read-only).
+    #[arg(long, value_name = "PEER")]
+    pub peer: Option<String>,
 }
 
 /// One normalized usage window (e.g. 5-hour session or 7-day weekly quota).
@@ -202,11 +207,14 @@ pub fn session_route_id(
             .find(|a| a.route_id == route_id)
             .is_none_or(|a| family.is_empty() || a.family == family)
     };
-    if let Some(chat_route) =
-        bindings.pointer(&format!("/chats/{session_id}")).and_then(Value::as_str)
-        && !chat_route.is_empty()
-    {
-        return Some(chat_route.to_owned());
+    let bare_id = session_id.split_once('/').map_or(session_id, |(_, bare)| bare);
+    for key in [session_id, bare_id] {
+        if let Some(chat_route) =
+            bindings.pointer(&format!("/chats/{key}")).and_then(Value::as_str)
+            && !chat_route.is_empty()
+        {
+            return Some(chat_route.to_owned());
+        }
     }
     let workspace_id = session
         .pointer("/sessionEnv/CMUX_WORKSPACE_ID")
@@ -245,6 +253,18 @@ pub fn collect_local_accounts(
     accounts_reply: &Value,
     routes_reply: &Value,
     sessions_reply: &Value,
+    family_filter: Option<&str>,
+) -> Vec<AccountEntry> {
+    collect_accounts_for_host(accounts_reply, routes_reply, sessions_reply, None, family_filter)
+}
+
+/// Merge `_acpmux/accounts`, optional `_acpmux/route/list`, and `_acpmux/list` into normalized
+/// account rows for either the local host (`peer_name == None`) or a connected peer (`Some(peer)`).
+pub fn collect_accounts_for_host(
+    accounts_reply: &Value,
+    routes_reply: &Value,
+    sessions_reply: &Value,
+    peer_name: Option<&str>,
     family_filter: Option<&str>,
 ) -> Vec<AccountEntry> {
     let filter = family_filter.map(normalize_family);
@@ -294,6 +314,9 @@ pub fn collect_local_accounts(
     for raw in routes_reply.get("routes").and_then(Value::as_array).into_iter().flatten() {
         let Some(id) = non_empty(raw, "id") else { continue };
         if seen.contains(id) {
+            continue;
+        }
+        if raw.get("serves").and_then(Value::as_bool) == Some(false) {
             continue;
         }
         let families: Vec<String> = raw
@@ -348,7 +371,8 @@ pub fn collect_local_accounts(
         if session.get("ephemeral").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        if non_empty(session, "peer").is_some() || non_empty(session, "host").is_some() {
+        let session_peer = non_empty(session, "peer").or_else(|| non_empty(session, "host"));
+        if session_peer != peer_name {
             continue;
         }
         if let Some(route_id) = session_route_id(session, bindings, &entries) {
@@ -749,6 +773,24 @@ pub fn format_table(accounts: &[AccountEntry], show_usage: bool) -> Vec<String> 
     lines
 }
 
+/// Render human-readable table lines for `accounts`, with an optional peer header.
+pub fn format_table_for_peer(
+    accounts: &[AccountEntry],
+    show_usage: bool,
+    peer: Option<&str>,
+) -> Vec<String> {
+    let Some(peer) = peer.map(str::trim).filter(|p| !p.is_empty()) else {
+        return format_table(accounts, show_usage);
+    };
+    if accounts.is_empty() {
+        return vec![format!("No matching accounts configured on {peer}.")];
+    }
+    let mut lines = Vec::with_capacity(accounts.len() + 2);
+    lines.push(format!("Accounts on {peer}:"));
+    lines.extend(format_table(accounts, show_usage));
+    lines
+}
+
 fn format_usage_cols(usage: Option<&AccountUsageSummary>) -> (String, String) {
     let Some(u) = usage else {
         return ("-".to_owned(), "-".to_owned());
@@ -812,24 +854,87 @@ fn now_unix_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Execute `accounts` against a connected daemon client and return the structured JSON payload.
-pub async fn execute(client: &Client, args: &AccountsArgs) -> Result<Value> {
+/// Abstract daemon transport so `accounts` execution (including `--peer` and `--usage`) is
+/// unit-tested hermetically.
+pub trait AccountsTransport {
+    fn request<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value>> + 'a>>;
+    fn list_sessions<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<Value>> + 'a>>;
+    fn resolve_id<'a>(&'a self, key: &'a str)
+        -> Pin<Box<dyn Future<Output = Result<String>> + 'a>>;
+}
+
+struct DaemonAccountsTransport<'c> {
+    client: &'c Client,
+}
+
+impl AccountsTransport for DaemonAccountsTransport<'_> {
+    fn request<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value>> + 'a>> {
+        Box::pin(async move { self.client.request(method, params).await })
+    }
+
+    fn list_sessions<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<Value>> + 'a>> {
+        Box::pin(async move {
+            self.client.whole_list(method::MUX_SESSIONS, json!({"excludeStatus": ["closed"]})).await
+        })
+    }
+
+    fn resolve_id<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String>> + 'a>> {
+        Box::pin(async move { crate::cli::run::resolve_id(self.client, key).await })
+    }
+}
+
+/// Execute `accounts` against an injected transport and return the structured JSON payload.
+pub async fn execute_with_transport(
+    transport: &dyn AccountsTransport,
+    args: &AccountsArgs,
+) -> Result<Value> {
+    let explicit_peer = match &args.peer {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                bail!("--peer must be a non-empty peer name");
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
     let family_filter = args.family.as_deref().map(normalize_family);
-    let sessions_reply = client
-        .whole_list(method::MUX_SESSIONS, json!({"excludeStatus": ["closed"]}))
-        .await
-        .unwrap_or_else(|_| json!({"sessions": []}));
+    let sessions_reply =
+        transport.list_sessions().await.unwrap_or_else(|_| json!({"sessions": []}));
 
     let mut resolved_session: Option<String> = None;
     let mut peer_name: Option<String> = None;
 
     let mut accounts = if let Some(session_key) = &args.session {
-        let sid = crate::cli::run::resolve_id(client, session_key).await?;
-        let peer = sid.split_once('/').map(|(p, _)| p.to_owned());
+        let lookup_key = match &explicit_peer {
+            Some(peer) if !session_key.contains('/') => format!("{peer}/{session_key}"),
+            _ => session_key.clone(),
+        };
+        let sid = transport.resolve_id(&lookup_key).await?;
+        let session_peer = sid.split_once('/').map(|(p, _)| p.to_owned());
+        if let Some(want_peer) = &explicit_peer
+            && session_peer.as_deref() != Some(want_peer.as_str())
+        {
+            match session_peer {
+                Some(other) => bail!("session {sid:?} is on peer {other:?}, not {want_peer:?}"),
+                None => bail!("session {sid:?} is local, not on peer {want_peer:?}"),
+            }
+        }
         resolved_session = Some(sid.clone());
         let routes_reply =
-            client.request(method::MUX_ROUTE_LIST, json!({"sessionId": sid})).await?;
-        if let Some(peer) = peer {
+            transport.request(method::MUX_ROUTE_LIST, json!({"sessionId": sid})).await?;
+        if let Some(peer) = session_peer {
             peer_name = Some(peer.clone());
             collect_peer_accounts(&routes_reply, &sessions_reply, &peer, family_filter.as_deref())
         } else {
@@ -837,7 +942,7 @@ pub async fn execute(client: &Client, args: &AccountsArgs) -> Result<Value> {
                 Some(f) => json!({"family": f}),
                 None => json!({}),
             };
-            let accounts_reply = client.request(method::MUX_ACCOUNTS, acct_params).await?;
+            let accounts_reply = transport.request(method::MUX_ACCOUNTS, acct_params).await?;
             collect_local_accounts(
                 &accounts_reply,
                 &routes_reply,
@@ -845,14 +950,28 @@ pub async fn execute(client: &Client, args: &AccountsArgs) -> Result<Value> {
                 family_filter.as_deref(),
             )
         }
+    } else if let Some(peer) = explicit_peer {
+        peer_name = Some(peer.clone());
+        let mut acct_params = json!({"peer": peer});
+        if let Some(f) = &family_filter {
+            acct_params["family"] = json!(f);
+        }
+        let accounts_reply = transport.request(method::MUX_ACCOUNTS, acct_params).await?;
+        collect_accounts_for_host(
+            &accounts_reply,
+            &Value::Null,
+            &sessions_reply,
+            Some(&peer),
+            family_filter.as_deref(),
+        )
     } else {
         let acct_params = match &family_filter {
             Some(f) => json!({"family": f}),
             None => json!({}),
         };
         let (accounts_reply, routes_reply) = tokio::try_join!(
-            client.request(method::MUX_ACCOUNTS, acct_params),
-            client.request(method::MUX_ROUTE_LIST, json!({})),
+            transport.request(method::MUX_ACCOUNTS, acct_params),
+            transport.request(method::MUX_ROUTE_LIST, json!({})),
         )?;
         collect_local_accounts(
             &accounts_reply,
@@ -862,20 +981,27 @@ pub async fn execute(client: &Client, args: &AccountsArgs) -> Result<Value> {
         )
     };
 
-    if args.usage && peer_name.is_none() {
+    if args.usage {
         let now = now_unix_secs();
         let kept_only = args.cached;
+        let peer_for_usage = peer_name.clone();
         let futs = accounts.iter().map(|entry| {
             let id = entry.route_id.clone();
+            let peer_arg = peer_for_usage.clone();
             let eligible = entry.signed_in
                 && matches!(entry.family.as_str(), "claude" | "codex" | "antigravity");
             async move {
                 if !eligible {
                     return None;
                 }
-                let params =
-                    if kept_only { json!({"id": id, "keptOnly": true}) } else { json!({"id": id}) };
-                match client.request(method::MUX_ACCOUNT_USAGE, params).await {
+                let mut params = json!({"id": id});
+                if let Some(peer) = peer_arg {
+                    params["peer"] = json!(peer);
+                }
+                if kept_only {
+                    params["keptOnly"] = json!(true);
+                }
+                match transport.request(method::MUX_ACCOUNT_USAGE, params).await {
                     Ok(reply) => Some(summarize_usage(&reply, now)),
                     Err(err) => Some(AccountUsageSummary {
                         error: Some(err.to_string()),
@@ -898,6 +1024,12 @@ pub async fn execute(client: &Client, args: &AccountsArgs) -> Result<Value> {
     }))
 }
 
+/// Execute `accounts` against a connected daemon client and return the structured JSON payload.
+pub async fn execute(client: &Client, args: &AccountsArgs) -> Result<Value> {
+    let transport = DaemonAccountsTransport { client };
+    execute_with_transport(&transport, args).await
+}
+
 /// CLI entrypoint for `acpmux accounts` / `cmux agent accounts`.
 pub async fn run(args: AccountsArgs, json_out: bool) -> Result<()> {
     let client = crate::daemon::connect(true).await?;
@@ -908,7 +1040,8 @@ pub async fn run(args: AccountsArgs, json_out: bool) -> Result<()> {
     }
     let accounts: Vec<AccountEntry> =
         serde_json::from_value(payload["accounts"].clone()).unwrap_or_default();
-    for line in format_table(&accounts, args.usage) {
+    let peer = payload.get("peer").and_then(Value::as_str);
+    for line in format_table_for_peer(&accounts, args.usage, peer) {
         println!("{line}");
     }
     Ok(())
