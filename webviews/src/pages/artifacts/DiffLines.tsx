@@ -25,6 +25,7 @@ import {
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from "@tanstack/react-virtual";
 import type { DiffHunk, DiffLine } from "./lineDiff";
+import { flushSync } from "react-dom";
 import { watchPress } from "../../ui/pressRelease";
 import { registerVirtualCopy } from "./virtualCopy";
 
@@ -117,20 +118,26 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
   // box between the lines and the pane resizes, never on a scroll.
   const [scrollMargin, setScrollMargin] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const measureMargin = useCallback(() => {
+  const readMetrics = useCallback(() => {
     const scroller = findViewport();
     const start = body.current;
-    if (!scroller || !start) return;
-    const next =
+    if (!scroller || !start) return undefined;
+    const margin =
       start.getBoundingClientRect().top -
       scroller.getBoundingClientRect().top +
       scroller.scrollTop -
       scroller.clientTop;
-    setScrollMargin((previous) => (previous === next ? previous : next));
-    setViewportHeight(scroller.clientHeight);
+    return { margin, height: scroller.clientHeight };
   }, [findViewport]);
   useLayoutEffect(() => {
-    measureMargin();
+    const initial = readMetrics();
+    let lastMargin = initial?.margin ?? 0;
+    let lastHeight = initial?.height ?? 0;
+    if (initial) {
+      setScrollMargin((previous) => (previous === initial.margin ? previous : initial.margin));
+      if (initial.height > 0)
+        setViewportHeight((previous) => (previous === initial.height ? previous : initial.height));
+    }
     const scroller = findViewport();
     if (!scroller) return;
     const targets: Element[] = [];
@@ -138,8 +145,20 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
       targets.push(node);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [findViewport, measureMargin]);
+    return observeElementsResize(targets, () => {
+      const next = readMetrics();
+      if (!next || next.height <= 0) return;
+      if (next.margin === lastMargin && next.height === lastHeight) return;
+      lastMargin = next.margin;
+      lastHeight = next.height;
+      return () => {
+        flushSync(() => {
+          setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+          setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+        });
+      };
+    });
+  }, [findViewport, readMetrics]);
 
   // The lines a selection starts and ends on stay mounted: removing one would move that end of the
   // selection. A caret is a selection too (a Shift-click extends from it), so a click that puts one

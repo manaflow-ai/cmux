@@ -13,6 +13,7 @@
 // line fills the header's free room, so the time and the controls after it never move or clip.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Translate } from "../i18n";
 import { PHASE_DWELL_MS } from "./hatStep";
 import { useDwell } from "./useDwell";
@@ -75,15 +76,25 @@ export function HeadSummary({
     const probes = probe.current;
     if (!box || !probes) return undefined;
     const measured = readWidths(probes, kinds.length);
-    const fit = () => {
-      const fitted = nextSummaryLevel(measured, box.clientWidth, levelRef.current);
-      const next = countOnly && fitted > 0 ? Math.max(fitted, SUMMARY_COUNT_LEVEL) : fitted;
-      levelRef.current = next;
-      setLevel(next);
+    const fitWidth = (width: number) => {
+      const fitted = nextSummaryLevel(measured, width, levelRef.current);
+      return countOnly && fitted > 0 ? Math.max(fitted, SUMMARY_COUNT_LEVEL) : fitted;
     };
     setWidths(measured);
-    fit();
-    return observeElementResize(box, fit);
+    const initial = fitWidth(box.clientWidth);
+    levelRef.current = initial;
+    setLevel(initial);
+    return observeElementResize(box, (entry) => {
+      const raw = entry?.contentRect?.width;
+      const width = raw && raw > 0 ? raw : box.clientWidth;
+      if (width <= 0) return;
+      const next = fitWidth(width);
+      if (next === levelRef.current) return;
+      levelRef.current = next;
+      return () => {
+        flushSync(() => setLevel(next));
+      };
+    });
   }, [kinds, countOnly]);
   const step =
     widths && level !== undefined && widths.kinds.length === kinds.length

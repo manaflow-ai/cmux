@@ -130,22 +130,32 @@ export function useSlidingIndicator(
     const element = mark.current;
     const parent = element?.parentElement;
     if (!parent || !element) return;
-    const place = () => {
+    const readTarget = (): Box | undefined => {
       const item = parent.querySelector<HTMLElement>(selector);
-      if (!item) return;
+      if (!item) return undefined;
       const target = boxIn(parent, item);
-      if (rest.current && same(rest.current, target)) return;
+      if (target.w <= 0 || target.h <= 0) return undefined;
+      if (rest.current && same(rest.current, target)) return undefined;
+      return target;
+    };
+    const applyBox = (target: Box) => {
       rest.current = target;
       element.style.width = `${target.w}px`;
       element.style.height = `${target.h}px`;
       element.style.transform = `translate(${target.x}px, ${target.y}px)`;
     };
-    settle.current = place;
+    settle.current = () => {
+      const target = readTarget();
+      if (target) applyBox(target);
+    };
     // During a slide the box is read again when it finishes (onfinish calls settle).
     const targets: Element[] = [parent];
     for (const child of parent.children) if (child !== element) targets.push(child);
     const stopResize = observeElementsResize(targets, () => {
-      if (!slide.current) place();
+      if (slide.current) return;
+      const target = readTarget();
+      if (!target) return;
+      return () => applyBox(target);
     });
     return () => {
       stopResize();
