@@ -164,6 +164,17 @@ struct WorkspacePrewarmTests {
 
             let resolved = controller.prewarmHooks.screenTabs(added.id)
             #expect(resolved == [liveTabID], "expected only the zoomed pane's live fallback tab, got \(resolved)")
+
+            // An unzoomed screen with >8 panes must keep all panes in `screenTabs` so `attachAhead` applies the budget.
+            let tenPanes = (0..<10).map { i in PaneSnapshot(id: PaneID(rawValue: 950 + UInt64(i)), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 9500 + UInt64(i)), title: "shell-\(i)")]) }
+            let tenLayout = tenPanes.dropFirst().reduce(LayoutNode.leaf(tenPanes[0].id)) { acc, pane in
+                .split(id: SplitID(rawValue: pane.id.rawValue), resourceID: nil, direction: .right, ratio: 0.5, a: acc, b: .leaf(pane.id))
+            }
+            let wideScreen = ScreenSnapshot(id: ScreenID(rawValue: 950), active: false, activePane: tenPanes[0].id, layout: tenLayout, panes: tenPanes)
+            store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: workspace.handle, key: workspace.key, name: workspace.name,
+                                                                            screens: [activeSnapshot, wideScreen])]))
+            let wideAdded = try #require(workspace.screens.first { $0.handle == wideScreen.id })
+            #expect(controller.prewarmHooks.screenTabs(wideAdded.id).count == 10, "screenTabs must not truncate >8 panes before attachAhead filters")
         }
     }
 
