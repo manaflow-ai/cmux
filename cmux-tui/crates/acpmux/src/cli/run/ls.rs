@@ -289,6 +289,7 @@ async fn scoped_output_with_budget(
         all,
         wide,
         quiet,
+        count,
         sort,
         reverse,
         leads,
@@ -308,7 +309,7 @@ async fn scoped_output_with_budget(
     // The leaders need every live row: the sessions that report are read with them.
     // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
     // `--all`, `--closed`, `--archived`, or an explicit `--status` is requested.
-    let live = live || leads || (quiet && !all && status.is_none() && !closed && !archived);
+    let live = live || leads || ((quiet || count) && !all && status.is_none() && !closed && !archived);
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
     let machines = named_machines(&patterns, host.as_deref());
@@ -328,10 +329,10 @@ async fn scoped_output_with_budget(
         || archived;
     // The compact view: closed rows are hidden and counted, so only the live view is read and
     // the count comes from `_acpmux/status`.
-    let compact = !json_out && !quiet && fields.is_none() && !filtered && !all;
+    let compact = !json_out && !quiet && !count && fields.is_none() && !filtered && !all;
     // The text view says which peers are down; read alongside the list. A bounded compact listing
     // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
-    let mut peers = (!json_out && !quiet && fields.is_none() && (budget.is_none() || compact))
+    let mut peers = (!json_out && !quiet && !count && fields.is_none() && (budget.is_none() || compact))
         .then(|| {
             let client = client.clone();
             let budget = budget.cloned();
@@ -625,7 +626,7 @@ async fn scoped_output_with_budget(
     }
     // Only JSON and field projections can display links. Keep the text
     // table cheap even when listing thousands of archived chats.
-    if json_out || fields.is_some() {
+    if (json_out || fields.is_some()) && !count {
         for session in &mut sessions {
             add_session_links(session);
         }
@@ -637,6 +638,18 @@ async fn scoped_output_with_budget(
     };
     if let Some(fields) = fields.as_deref() {
         sessions = sessions.into_iter().map(|s| project_fields(&s, fields)).collect();
+    }
+    if count {
+        if json_out {
+            let mut v = json!({"count": sessions.len()});
+            if let Some(remote) = remote {
+                v.set("remote", remote);
+            }
+            let mut out = serde_json::to_string_pretty(&v).unwrap_or_default();
+            out.push('\n');
+            return Ok((out, scope));
+        }
+        return Ok((format!("{}\n", sessions.len()), None));
     }
     let mut v = json!({"sessions": sessions});
     // A paged read hands on where the next rows start (null: none is left; absent: the whole

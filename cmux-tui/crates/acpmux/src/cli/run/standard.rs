@@ -37,7 +37,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Skill
             | Command::Last(..)
             | Command::LastMessage { .. }
-            | Command::Pending
+            | Command::Pending(_)
             | Command::Ls(..)
             | Command::New(..)
             | Command::Send { .. }
@@ -277,10 +277,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let id = resolve_id(&client, &session).await?;
             crate::last_reply::print_slot(&client, &id, count, json_out).await
         }
-        Command::Pending => {
+        Command::Pending(args) => {
             let client = connect(true).await?;
             let via = crate::cli::list_read::Via::daemon();
-            print!("{}", pending_output(&client, via, json_out).await?);
+            print!("{}", super::pending::pending_output_with(&client, via, &args, json_out).await?);
             Ok(())
         }
         Command::Ls(args) => super::ls::run(args, json_out).await,
@@ -1850,119 +1850,14 @@ fn new_requires_tty(
     !json_out && new_without_prompt_requires_tty(no_prompt, detach, stdin_terminal, stdout_terminal)
 }
 
-/// What `acpmux pending` prints: each pending permission of a listed session (read with one
-/// `_acpmux/info` a session that has one) and the messages a listed session's Claude Code holds.
-/// `via` the v2 list it reads every live row, fetched as the list writes it; else the v1 list.
+/// Default `acpmux pending` output (delegates to [`super::pending::pending_output_with`]).
 pub(crate) async fn pending_output(
     client: &Arc<Client>,
     via: crate::cli::list_read::Via,
     json_out: bool,
 ) -> Result<String> {
-    let source = via.open(client).await?;
-    let sessions = match source {
-        Some(mut source) => {
-            // Only the rows that wait on a permission or hold a message are fetched: the
-            // whole live view's rows cost the daemon as much as every chat on each call.
-            let may_keep =
-                |s: &_| crate::cli::list_read::pending(s) || crate::cli::list_read::held(s);
-            source.rows(acpmux_client::wire::ListView::Live, &may_keep).await?
-        }
-        None => {
-            let v = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
-            v.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default()
-        }
-    };
-    let mut out = Vec::new();
-    // Other sessions' messages a chat's Claude Code holds (`hub/native_messaging.rs`).
-    let held = held_messages(&sessions);
-    for s in sessions {
-        if s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) == 0 {
-            continue;
-        }
-        let id = s.get("sessionId").and_then(Value::as_str).unwrap_or("").to_owned();
-        let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
-        let d = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
-        for p in d.get("pending").and_then(Value::as_array).cloned().unwrap_or_default() {
-            let req = p.get("request").cloned().unwrap_or(Value::Null);
-            let title = req
-                .pointer("/toolCall/title")
-                .and_then(Value::as_str)
-                .unwrap_or("permission")
-                .to_owned();
-            let kind =
-                req.pointer("/toolCall/kind").and_then(Value::as_str).unwrap_or("").to_owned();
-            let options: Vec<Value> =
-                req.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
-            let hint = crate::question_answer::pending_hint(&req, &name);
-            let is_question = crate::question_answer::question(&req).is_some();
-            // The ask's Needs you link: an agent writes it in a reply instead of restating
-            // the ask, and the pane draws it as a chip that opens the list on this ask.
-            let needs_you = p
-                .get("permissionId")
-                .and_then(Value::as_str)
-                .map(|pid| format!("cmux://needs-you/{pid}"));
-            out.push(json!({"session": name, "sessionId": id, "permissionId": p.get("permissionId"), "title": title, "kind": kind, "options": options, "question": is_question, "answer": hint, "needsYou": needs_you}));
-        }
-    }
-    let mut text = String::new();
-    if json_out {
-        let v = json!({"pending": out, "heldMessages": held});
-        text.push_str(&serde_json::to_string_pretty(&v).unwrap_or_default());
-        text.push('\n');
-    } else if out.is_empty() && held.is_empty() {
-        text.push_str("no pending permissions\n");
-    } else {
-        for p in &out {
-            let g = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-            text.push_str(&format!(
-                "{:<24} {} [{}]  answer: {}\n",
-                g("session"),
-                g("title"),
-                g("kind"),
-                g("answer")
-            ));
-        }
-        for h in &held {
-            text.push_str(&held_message_line(h));
-            text.push('\n');
-        }
-    }
-    Ok(text)
-}
-
-/// The messages each listed session's Claude Code holds (`heldMessages` of its row), as
-/// `pending` lists them: each with its session's name and id, and what the person can do.
-fn held_messages(sessions: &[Value]) -> Vec<Value> {
-    let mut out = Vec::new();
-    for s in sessions {
-        let name = s.get("name").cloned().unwrap_or(Value::Null);
-        let id = s.get("sessionId").cloned().unwrap_or(Value::Null);
-        for h in s.get("heldMessages").and_then(Value::as_array).into_iter().flatten() {
-            let mut row = h.clone();
-            row.set("session", name.clone());
-            row.set("sessionId", id.clone());
-            row.set("answer", json!(format!(
-                "Claude Code holds it for approval (it expires); acpmux cannot release it. Have the sender send it again with {} send",
-                crate::program_name::program()
-            )));
-            out.push(row);
-        }
-    }
-    out
-}
-
-/// One `pending` line for a held message.
-fn held_message_line(h: &Value) -> String {
-    let g = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-    let from = Some(g("fromName")).filter(|n| !n.is_empty()).unwrap_or_else(|| g("from"));
-    let from = if from.is_empty() { "another session".to_owned() } else { from };
-    let cause = g("cause");
-    let cause = if cause.is_empty() { String::new() } else { format!(" ({cause})") };
-    format!(
-        "{:<24} message from {from} held by Claude Code{cause}  answer: {}",
-        g("session"),
-        g("answer")
-    )
+    super::pending::pending_output_with(client, via, &super::pending::PendingArgs::default(), json_out)
+        .await
 }
 
 /// Notes this send with the daemon (`send_fanout.rs`) on a task of its own, started before
