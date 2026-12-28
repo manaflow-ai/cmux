@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52241857472",
+  "recorded_at": "2026-12-28T06:55:13Z",
+  "reason": "cmux-tui fe1d3739973a changes the image's cmux-tui (pinned d8acb6b237c0)",
+  "dry_run": false,
+  "cmux_tui": "fe1d3739973ad5f15e4d587742df97d003454ec7",
+  "fixes": [
+    {
+      "sha": "fe1d3739973ad5f15e4d587742df97d003454ec7",
+      "mergedAt": "2026-12-28T06:14:00Z",
+      "subject": "perf(acpmux): keep paged peer watch own-only and curb SSH forward-refused reconnect storms (#90389)"
+    },
+    {
+      "sha": "baf25c3b16ec25b3b80343015278b2850c3e2eca",
+      "mergedAt": "2026-12-28T06:11:32Z",
+      "subject": "perf(cmux-config): single-buffer JSON rendering, zero-alloc key_order, and shortcut/protected-path fast paths (Wave 47) (#90402)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T06:55:13Z",
+    "snapshot_id": "sh-3654016e3a844668808ade66995b5f5b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52241857472): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "acd64d1eb5795f9a51632ec5b0d0a37ba72e0e4f",
+    "image": "cloud-native-auto-fe1d3739-52241857472-1",
+    "revision": "ci-52241857472-1",
+    "at": "2026-12-28T06:55:13Z"
+  },
+  "rolled_back": false
+}
