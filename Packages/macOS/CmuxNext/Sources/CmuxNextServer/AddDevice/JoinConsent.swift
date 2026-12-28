@@ -103,10 +103,13 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
     public var signedInMachinesAskOpen: Bool
     /// When acpmux recorded the last refusal, a `signedInMachines` one (its milliseconds); nil otherwise.
     public var lastRefusalAt: Double?
+    /// The account this Mac is joined as now (acpmux's `account`), which a `signedInMachines` answer is for; nil when
+    /// it is joined to none, or from an acpmux that does not say.
+    public var account: String?
 
     public init(screen: Bool = false, control: Bool = false, lastRefusal: JoinConsentSurface? = nil, consentRequired: Bool? = nil,
                 signedInMachines: Bool = false, lastRefusalFrom: String? = nil, signedInMachinesAskOpen: Bool = false,
-                lastRefusalAt: Double? = nil) {
+                lastRefusalAt: Double? = nil, account: String? = nil) {
         self.screen = screen
         self.control = control
         self.lastRefusal = lastRefusal
@@ -115,6 +118,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         self.lastRefusalFrom = lastRefusalFrom
         self.signedInMachinesAskOpen = signedInMachinesAskOpen
         self.lastRefusalAt = lastRefusalAt
+        self.account = account
     }
 
     /// The record in a result; nil without a `consent` object. Only the word `granted` is on.
@@ -122,7 +126,7 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         guard let consent = result["consent"] as? [String: Any] else { return nil }
         let refusal = result["lastRefusal"] as? [String: Any]
         let surface = (refusal?["surface"] as? String).flatMap(JoinConsentSurface.init(rawValue:))
-        let from = (refusal?["from"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(128)) }
+        let from = (refusal?["from"] as? String).flatMap(JoinConsentRefusal.plainName)
         // Both times are acpmux's milliseconds: the refusal's a number, the answer's a string.
         let askedAt = (refusal?["at"] as? NSNumber)?.doubleValue
         let answeredAt = (consent["signedInMachinesAnsweredAt"] as? String).flatMap(Double.init)
@@ -130,7 +134,26 @@ public nonisolated struct JoinConsentRecord: Equatable, Sendable {
         return JoinConsentRecord(screen: consent["screen"] as? String == "granted", control: consent["control"] as? String == "granted",
                                  lastRefusal: surface, consentRequired: result["consentRequired"] as? Bool,
                                  signedInMachines: consent["signedInMachines"] as? String == "granted", lastRefusalFrom: from,
-                                 signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil)
+                                 signedInMachinesAskOpen: open, lastRefusalAt: surface == .signedInMachines ? askedAt : nil,
+                                 account: result["account"] as? String)
+    }
+
+    /// Another Mac's `ask` is over: the person answered it (each cmux on this Mac shows it, and acpmux keeps the one
+    /// answer), or this Mac is joined as another account than the one asked (SECURITY: its Allow would grant that one).
+    func ends(_ ask: JoinConsentRefusal) -> Bool {
+        ask.surface == .signedInMachines && (signedInMachines || lastRefusal == .signedInMachines && !signedInMachinesAskOpen || ask.account != account)
+    }
+
+    /// This record with `surface` off and its "not joined" gone.
+    func narrowed(_ surface: JoinConsentSurface) -> JoinConsentRecord {
+        var record = self
+        switch surface {
+        case .screen: record.screen = false
+        case .control: record.control = false
+        case .signedInMachines: record.signedInMachines = false
+        }
+        record.consentRequired = nil
+        return record
     }
 
     public func allows(_ surface: JoinConsentSurface) -> Bool {

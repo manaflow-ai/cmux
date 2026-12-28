@@ -91,17 +91,15 @@ extension AcpmuxPersonLine: JoinedDialLine {}
 
     /// The person's Macs with no session here yet, for the machine picker and the palette; this Mac is left out.
     static func openableMacs(_ services: AppServices) -> [PaletteTargetOption] {
-        let opened = Set(services.serverReach.signedIn.joinedByMachine.values), own = ownHostName
-        return services.joinedMachines.openOptions(opened: opened).filter { $0.subtitle.map(shortHost) != own }
+        services.joinedMachines.openOptions(opened: Set(services.serverReach.signedIn.joinedByMachine.values),
+                                            own: services.joinConsent.status?.machineId, hostName: ownHostName)
     }
 
     private static var ownHostName: String {
         var buffer = [CChar](repeating: 0, count: 256)
         guard gethostname(&buffer, buffer.count) == 0 else { return "" }
-        return shortHost(String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
-
-    private static func shortHost(_ name: String) -> String { name.lowercased().split(separator: ".").first.map(String.init) ?? "" }
 
     /// The root palette's "Open <Mac>" rows, for a typed name.
     static func bindOpenRows(_ services: AppServices) {

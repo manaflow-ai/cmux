@@ -28,12 +28,23 @@ extension JoinedMachineStore {
     }
 
     /// The person's online Macs with no session here yet (`opened`: the joined ids that have one), as the machine
-    /// picker lists them: by row id, named for what the pick does ("Open Studio").
-    public func openOptions(opened: Set<String>) -> [PaletteTargetOption] {
-        machines.filter { $0.isMac && $0.opensOverHub && !opened.contains($0.id) }.map {
-            PaletteTargetOption(id: JoinedMachine.healthID($0.id), title: $0.openTitle, subtitle: $0.hostname, symbol: "laptopcomputer")
+    /// picker lists them: by row id, named for what the pick does ("Open Studio"). This Mac is left out, each cmux on
+    /// it: its own row (`own`, its joined id) and every row of its host name, as that row or the system
+    /// (`hostName`) says it. Rows of one name say the end of their id too.
+    public func openOptions(opened: Set<String>, own: String? = nil, hostName: String? = nil) -> [PaletteTargetOption] {
+        let here = Set([hostName, machines.first { $0.id == own }?.hostname].compactMap { $0.map(Self.shortHost) }.filter { !$0.isEmpty })
+        let macs = machines.filter {
+            $0.isMac && $0.opensOverHub && !opened.contains($0.id) && $0.id != own && !($0.hostname.map { here.contains(Self.shortHost($0)) } ?? false)
+        }
+        let named = Dictionary(grouping: macs) { $0.name.lowercased() }
+        return macs.map { mac in
+            let one = named[mac.name.lowercased()]?.count == 1
+            let subtitle = one ? mac.hostname : [mac.hostname, "…" + mac.id.suffix(6)].compactMap(\.self).joined(separator: " · ")
+            return PaletteTargetOption(id: JoinedMachine.healthID(mac.id), title: mac.openTitle, subtitle: subtitle, symbol: "laptopcomputer")
         }
     }
+
+    private nonisolated static func shortHost(_ name: String) -> String { name.lowercased().split(separator: ".").first.map(String.init) ?? "" }
 
     /// Each joined machine `action` can run on (a revoked one only for Check), by name.
     public func paletteOptions(for action: JoinedMachineAction) -> [PaletteTargetOption] {

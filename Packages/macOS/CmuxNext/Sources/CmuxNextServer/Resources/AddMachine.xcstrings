@@ -9960,130 +9960,130 @@
     "machineFileOpen.consent": {
       "extractionState": "manual",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this Mac on %1$@ first: open Settings > Devices there and turn on “%2$@”."
+          }
+        },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "اسمح لهذا الـ Mac على %@ أولاً."
+            "value": "اسمح لهذا الـ Mac على %1$@ أولاً: افتح الإعدادات > الأجهزة هناك وشغّل «%2$@»."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Prvo dozvolite ovaj Mac na %@."
+            "value": "Prvo dozvolite ovaj Mac na %1$@: tamo otvorite Postavke > Uređaji i uključite „%2$@“."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tillad denne Mac på %@ først."
+            "value": "Tillad denne Mac på %1$@ først: Åbn Indstillinger > Enheder der, og slå “%2$@” til."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Erlaube diesen Mac zuerst auf %@."
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow this Mac on %@ first."
+            "value": "Erlaube diesen Mac zuerst auf %1$@: Öffne dort Einstellungen > Geräte und schalte „%2$@“ ein."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Primero permite este Mac en %@."
+            "value": "Primero permite este Mac en %1$@: abre allí Ajustes > Dispositivos y activa «%2$@»."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Autorisez d’abord ce Mac sur %@."
+            "value": "Autorisez d’abord ce Mac sur %1$@ : ouvrez-y Réglages > Appareils et activez « %2$@ »."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Consenti prima questo Mac su %@."
+            "value": "Consenti prima questo Mac su %1$@: apri lì Impostazioni > Dispositivi e attiva “%2$@”."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "translated",
-            "value": "先に %@ でこの Mac を許可してください。"
+            "state": "needs_review",
+            "value": "先に %1$@ でこの Mac を許可してください。その Mac で「設定」>「デバイス」を開き、「%2$@」をオンにします。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "អនុញ្ញាត Mac នេះនៅលើ %@ ជាមុនសិន។"
+            "value": "អនុញ្ញាត Mac នេះនៅលើ %1$@ ជាមុនសិន៖ បើក ការកំណត់ > ឧបករណ៍ នៅទីនោះ ហើយបើក “%2$@”។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "먼저 %@에서 이 Mac을 허용하세요."
+            "value": "먼저 %1$@에서 이 Mac을 허용하세요. 그 Mac에서 설정 > 기기를 열고 ‘%2$@’을(를) 켜세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tillat denne Macen på %@ først."
+            "value": "Tillat denne Macen på %1$@ først: Åpne Innstillinger > Enheter der, og slå på «%2$@»."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Najpierw zezwól na tego Maca na %@."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Primeiro permita este Mac em %@."
+            "value": "Najpierw zezwól na tego Maca na %1$@: otwórz tam Ustawienia > Urządzenia i włącz „%2$@”."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Сначала разрешите этот Mac на %@."
+            "value": "Сначала разрешите этот Mac на %1$@: откройте там «Настройки» > «Устройства» и включите «%2$@»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "อนุญาต Mac เครื่องนี้บน %@ ก่อน"
+            "value": "อนุญาต Mac เครื่องนี้บน %1$@ ก่อน: เปิด การตั้งค่า > อุปกรณ์ บนเครื่องนั้น แล้วเปิด “%2$@”"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Önce %@ üzerinde bu Mac’e izin verin."
+            "value": "Önce %1$@ üzerinde bu Mac’e izin verin: orada Ayarlar > Aygıtlar’ı açın ve “%2$@” seçeneğini etkinleştirin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Спершу дозвольте цей Mac на %@."
+            "value": "Спершу дозвольте цей Mac на %1$@: відкрийте там «Налаштування» > «Пристрої» й увімкніть «%2$@»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hãy cho phép máy Mac này trên %@ trước."
+            "value": "Hãy cho phép máy Mac này trên %1$@ trước: mở Cài đặt > Thiết bị ở đó và bật “%2$@”."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Primeiro permita este Mac em %1$@: abra Ajustes > Dispositivos nele e ative “%2$@”."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请先在 %@ 上允许这台 Mac。"
+            "value": "请先在 %1$@ 上允许这台 Mac：在那里打开“设置”>“设备”，然后开启“%2$@”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請先在 %@ 上允許這台 Mac。"
+            "value": "請先在 %1$@ 上允許這台 Mac：在那裡打開「設定」>「裝置」，然後開啟「%2$@」。"
           }
         }
       }

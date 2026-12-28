@@ -249,7 +249,7 @@ import Testing
                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
         }
         var genuine: Set<Int> = []
-        panel.isPersonEvent = { genuine.contains($0.eventNumber) }
+        panel.isPersonEvent = { genuine.contains($0.eventNumber) }; panel.personClick.shown(at: 0) // long before the first click
         var current: NSEvent?
         panel.eventInHand = { current }
         let settle = { for _ in 0..<50 { await Task.yield() } }
@@ -264,12 +264,13 @@ import Testing
         #expect(fake.writes.isEmpty && fake.confirms.isEmpty, "refused before the confirm, nothing sent")
         #expect(model.ask != nil && model.askError == JoinConsentStrings.personOnly)
         #expect(shown(JoinConsentStrings.personOnly), "the sheet draws the reason")
-        // An Accessibility press, outside any click, on a new ask.
+        // An Accessibility press and a program's click, outside any click of the person, on a new ask.
         _ = await model.answer(allow: false)
         fake.askShown = false
         model.refused(JoinConsentRefusal(requester: "lane-vm-3", surface: .control))
         #expect(model.askError == nil && !shown(JoinConsentStrings.personOnly))
-        _ = try allow().accessibilityPerformPress()
+        #expect(try !allow().accessibilityPerformPress(), "a person-only button takes no Accessibility press") // #77010
+        try allow().performClick(nil) // a program's click
         await settle()
         #expect(fake.writes.isEmpty && fake.confirms.isEmpty && model.askError == JoinConsentStrings.personOnly)
         #expect(shown(JoinConsentStrings.personOnly))
@@ -842,7 +843,7 @@ import Testing
         #expect(await model.set(.screen, on: false) == JoinConsentStrings.noAnswer)
     }
 
-    @Test func theRecordReadsOnlyGrantedAsOnAndTheSwitchesShowOnlyWhenJoinedAndTheLabsSwitchIsOn() async throws {
+    @Test func theRecordReadsOnlyGrantedAsOnAndTheSwitchesShowOnlyWhenJoined() async throws {
         let status = try #require(JoinStatus.parse(Data(#"{"credentialPresent":true,"machineId":"m_1","teamId":"t_1","revoked":false,"consent":{"screen":"granted"}}"#.utf8)))
         #expect(status.credentialPresent && status.machineId == "m_1")
         let words = try #require(JoinConsentRecord.parse(["consent": ["screen": "granted", "control": "none", "grantedAt": 1] as [String: Any], "lastRefusal": NSNull()]))
@@ -862,7 +863,7 @@ import Testing
         #expect((json["switches"] as? [[String: Any]])?.map { $0["on"] as? Bool } == [false, false, false], "all off by default")
         fake.enabled = false
         await model.refresh()
-        #expect(!model.shown && model.pageData() == nil)
+        #expect(model.shown, "Your other Macs needs no Labs switch (JoinConsentOtherMacsTests)")
         fake.enabled = true
         fake.status = JoinStatus(credentialPresent: false)
         await model.refresh()
@@ -1018,7 +1019,7 @@ import Testing
                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
         }
         var genuine: Set<Int> = []
-        panel.isPersonEvent = { genuine.contains($0.eventNumber) }
+        panel.isPersonEvent = { genuine.contains($0.eventNumber) }; panel.personClick.shown(at: 0) // long before the first click
         var current: NSEvent?
         panel.eventInHand = { current }
         let settle = { for _ in 0..<50 { await Task.yield() } }
@@ -1035,7 +1036,6 @@ import Testing
         _ = allow.accessibilityPerformPress()
         allow.performClick(nil)
         try click(allow, allow, false) { allow.performClick(nil) } // the check refuses it
-        try click(deny, deny, true) { _ = allow.accessibilityPerformPress() } // inside the person's click on Deny
         try click(allow, deny, true) { allow.performClick(nil) } // pressed on Allow, released on Deny
         try click(allow, allow, true) { // while Allow is still held
             current = try? event(.leftMouseDragged, center(allow))
@@ -1088,7 +1088,7 @@ import Testing
                                                    windowNumber: panel.windowNumber, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
         }
         var genuine: Set<Int> = []
-        panel.isPersonEvent = { genuine.contains($0.eventNumber) }
+        panel.isPersonEvent = { genuine.contains($0.eventNumber) }; panel.personClick.shown(at: 0) // long before the first click
         var current: NSEvent?
         panel.eventInHand = { current }
         /// The person's mouse-down dispatched on `down`'s view, then `between`, then the mouse-up on `up`'s view

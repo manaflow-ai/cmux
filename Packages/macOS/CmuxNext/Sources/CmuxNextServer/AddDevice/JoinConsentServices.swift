@@ -18,7 +18,7 @@ public struct JoinConsentServices {
     /// ``openLine`` that says why it got no line; what the model reads with. Without one given, a nil
     /// ``openLine`` is ``JoinConsentUnread/noAnswer``.
     public var open: @MainActor () async -> JoinConsentOpen
-    /// `labs.machineJoin`.
+    /// `labs.machineJoin`: the screen and control consents (``JoinConsentModel/offers(_:)``).
     public var enabled: @MainActor () -> Bool
     /// Moves on every settings load (`SettingsController.loadCount`): a grant is sent only when no load
     /// came since it started, so the Labs switch turned off and on again in between (which no observer

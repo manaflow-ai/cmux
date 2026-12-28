@@ -33,9 +33,10 @@ public nonisolated enum JoinConsentUnread: Equatable, Sendable, CustomStringConv
         }
     }
 
-    /// The page's line for it.
-    var pageText: String {
+    /// The page's line for it. `macScreen`: Mac Screen is refused meanwhile (the Labs switch is on), which the line says.
+    func pageText(macScreen: Bool) -> String {
         switch self {
+        case .notRunning where !macScreen, .refused where !macScreen, .noAnswer where !macScreen, .readFailed where !macScreen: JoinConsentStrings.otherMacsUnread
         case .notRunning: JoinConsentStrings.notRunning
         case .refused: JoinConsentStrings.refusedDaemon
         case .noAnswer: JoinConsentStrings.noAnswer

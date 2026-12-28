@@ -46,11 +46,51 @@ public nonisolated struct JoinConsentGrantTicket: Sendable {
 /// A request acpmux refused with `consent_required`: a team machine's screen or control, or one of the person's
 /// other Macs asking to open a workspace here (`signedInMachines`).
 public nonisolated struct JoinConsentRefusal: Equatable, Sendable {
-    public var requester: String
-    public var surface: JoinConsentSurface
+    /// Who asked: a name that machine reports for itself, made plain (``plainName(_:)``), or cmux's own words.
+    public let requester: String
+    public let surface: JoinConsentSurface
+    /// The account this Mac was joined as when it was asked (a `signedInMachines` ask).
+    public let account: String?
 
-    public init(requester: String, surface: JoinConsentSurface) {
-        self.requester = requester
+    public init(requester: String, surface: JoinConsentSurface, account: String? = nil) {
+        self.requester = Self.plainName(requester) ?? Self.unnamed(surface)
         self.surface = surface
+        self.account = account
+    }
+
+    /// ``requester`` is the asking machine's own word, which the sheet says.
+    var namesItself: Bool { requester != Self.unnamed(surface) }
+
+    private static func unnamed(_ surface: JoinConsentSurface) -> String {
+        surface == .signedInMachines ? JoinConsentStrings.otherMac : JoinConsentStrings.teamMachine
+    }
+
+    /// SECURITY: a name another machine reports, as one short plain line, so it can't add lines to the sheet, turn its
+    /// text around or hide in it: line breaks and other space are one space, control, text-direction and invisible
+    /// characters go, and a letter keeps at most three marks. Nil when nothing is left.
+    static func plainName(_ name: String) -> String? {
+        var plain = String.UnicodeScalarView(), marks = 0, count = 0
+        for scalar in name.unicodeScalars.prefix(4096) where count < 64 {
+            let properties = scalar.properties
+            if properties.isWhitespace || scalar == "\u{2800}" {
+                guard let last = plain.last, last != " " else { continue }
+                plain.append(" ")
+                count += 1
+                continue
+            }
+            if properties.isDefaultIgnorableCodePoint { continue }
+            switch properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned: continue
+            case .nonspacingMark, .enclosingMark, .spacingMark:
+                marks += 1
+                guard marks <= 3, !plain.isEmpty else { continue }
+            default:
+                marks = 0
+                count += 1
+            }
+            plain.append(scalar)
+        }
+        if plain.last == " " { plain.removeLast() }
+        return plain.isEmpty ? nil : String(plain)
     }
 }

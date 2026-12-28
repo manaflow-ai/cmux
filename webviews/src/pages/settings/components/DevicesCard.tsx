@@ -152,7 +152,7 @@ export function JoinGroup({
                 <div className="row-title" data-devices-join="">
                   {join.joined}
                 </div>
-                <div className="row-help">{join.help}</div>
+                {join.help && <div className="row-help">{join.help}</div>}
               </div>
             </div>
           </div>

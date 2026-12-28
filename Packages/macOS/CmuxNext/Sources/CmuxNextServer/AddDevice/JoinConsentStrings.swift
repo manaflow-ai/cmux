@@ -66,6 +66,10 @@ public nonisolated struct JoinConsentStrings {
     static var unread: String {
         s("devices.join.unread", "This Mac could not read what it allows, so Mac Screen is refused until it can. The switches come back when it reads again.")
     }
+    /// ``unread`` with the Labs switch off: one switch, and nothing about Mac Screen.
+    static var otherMacsUnread: String {
+        s("devices.join.otherMacsUnread", "This Mac could not read what it allows. The switch comes back when it reads again.")
+    }
     static var notRunning: String {
         s("devices.join.notRunning", "cmux's background service isn't running, so Mac Screen is refused.")
     }
@@ -121,6 +125,8 @@ public nonisolated struct JoinConsentStrings {
         case .signedInMachines: s("devices.join.ask.signedInMachinesQuestion", "Allow your other Macs signed in to this account to open workspaces here?")
         }
     }
+    /// Whose word the asking machine's name is.
+    static var askNameNote: String { s("devices.join.ask.nameNote", "This is the name the other machine gives itself.") }
     static var askNote: String { s("devices.join.ask.note", "You can change this later in Settings > Devices.") }
     static var deny: String { s("devices.join.ask.deny", "Deny") }
     /// The sheet's decline: Not now for a workspace ask (it is answered once), Deny otherwise.
