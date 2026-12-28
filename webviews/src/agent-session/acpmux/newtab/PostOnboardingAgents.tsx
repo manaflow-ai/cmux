@@ -53,6 +53,7 @@ async function executePostOnboardingInstall({
   callNative,
   live,
   mark,
+  onLine,
   rescan,
   t,
 }: {
@@ -62,6 +63,7 @@ async function executePostOnboardingInstall({
   callNative: Native;
   live: { current: boolean };
   mark: (harness: string, next: RowProgress | undefined) => void;
+  onLine: (line: string) => void;
   rescan: (row: HarnessRow) => Promise<void>;
   t: ReturnType<typeof useT>;
 }) {
@@ -69,9 +71,7 @@ async function executePostOnboardingInstall({
     const ended = await runHostCommand(callNative, command, {
       ...inFolder,
       alive: () => live.current,
-      onLine: (line) => {
-        mark(row.harness, { kind: "installing", line: installProgress(line, t) });
-      },
+      onLine,
     });
     if (ended === "stopped" || !live.current) return;
     await rescan(row);
@@ -255,7 +255,19 @@ export function PostOnboardingAgents({
 
   const runInstall = (row: HarnessRow, command: string) => {
     mark(row.harness, { kind: "installing" });
-    void executePostOnboardingInstall({ row, command, inFolder, callNative, live, mark, rescan, t });
+    void executePostOnboardingInstall({
+      row,
+      command,
+      inFolder,
+      callNative,
+      live,
+      mark,
+      onLine: (line) => {
+        mark(row.harness, { kind: "installing", line: installProgress(line, t) });
+      },
+      rescan,
+      t,
+    });
   };
 
   const runSignIn = (row: HarnessRow, login: string) => {
