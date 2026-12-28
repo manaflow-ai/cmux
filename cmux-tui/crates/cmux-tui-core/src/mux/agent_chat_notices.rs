@@ -717,6 +717,40 @@ fn follow(
 /// `hub/row_log.rs`). acpmux's capability, read from its reply: cmux-tui's `identify` does not
 /// advertise it, so it is not named as one of cmux-tui's `*_CAPABILITY` constants.
 const ACPMUX_LIST_FOLLOW: &str = "session-list-follow-v1";
+const ACPMUX_LIST_FILTERS: &str = "session-list-filters-v1";
+
+/// Every top-level session summary field read by `agent_chat_notices` and `chat_index`.
+/// Passing this to `_acpmux/watch` and `_acpmux/sessions` drops multi-megabyte unused fields
+/// (`coldArchive`, `enforcement`, `sessionReceipt`, `lastPrompt`, `mcpServers`, `close`, etc.).
+const NOTICE_SESSION_FIELDS: [&str; 27] = [
+    "sessionId",
+    "peer",
+    "status",
+    "displayName",
+    "title",
+    "name",
+    "harness",
+    "family",
+    "cwd",
+    "parent",
+    "lane",
+    "tags",
+    "waitingOn",
+    "indicator",
+    "unread",
+    "unreadTurns",
+    "lastTurn",
+    "subagentsWorkingSince",
+    "lastMessage",
+    "lastSeq",
+    "pullRequests",
+    "createdAt",
+    "updatedAt",
+    "usageStats",
+    "usageLimits",
+    "gitBranch",
+    "preview",
+];
 
 /// The highest list position the watch applied, and the acpmux run it counts in. Kept across
 /// reconnects: a reconnect, or a watch acpmux says lagged, reads the rows changed since it
@@ -733,9 +767,26 @@ fn watch_request(id: u64, cursor: Option<&ListCursor>) -> Value {
     let params = match cursor {
         Some(cursor) => json!({"enabled": true, "limit": PAGE_SESSIONS,
             "afterSeq": cursor.seq, "listEpoch": cursor.epoch}),
-        None => json!({"enabled": true, "limit": PAGE_SESSIONS}),
+        None => json!({"enabled": true, "limit": PAGE_SESSIONS, "fields": NOTICE_SESSION_FIELDS}),
     };
     json!({"jsonrpc": "2.0", "id": id, "method": "_acpmux/watch", "params": params})
+}
+
+/// Parameters for a follow-up `_acpmux/sessions` page after `_acpmux/watch`: when the daemon
+/// advertises [`ACPMUX_LIST_FILTERS`], exclude closed sessions (neither `chat_index` nor notices
+/// keep them; unlisted closed shares are still swept on list end) and project only
+/// [`NOTICE_SESSION_FIELDS`].
+fn sessions_page_params(list_cursor: &str, can_filter: bool) -> Value {
+    if can_filter {
+        json!({
+            "limit": PAGE_SESSIONS,
+            "cursor": list_cursor,
+            "excludeStatus": ["closed"],
+            "fields": NOTICE_SESSION_FIELDS,
+        })
+    } else {
+        json!({"limit": PAGE_SESSIONS, "cursor": list_cursor})
+    }
 }
 
 /// Asks for the rows changed after `at` with the next request id; answers that id.
@@ -745,12 +796,17 @@ fn ask_follow(writer: &mut UnixStream, last_id: &mut u64, at: &ListCursor) -> st
     Ok(*last_id)
 }
 
-/// Whether acpmux's `initialize` reply names [`ACPMUX_LIST_FOLLOW`].
-fn follows(initialized: &Value) -> bool {
+/// Whether acpmux's `initialize` reply names `capability`.
+fn has_capability(initialized: &Value, capability: &str) -> bool {
     initialized
         .pointer("/result/_meta/acpmux/capabilities")
         .and_then(Value::as_array)
-        .is_some_and(|ids| ids.iter().any(|id| id == ACPMUX_LIST_FOLLOW))
+        .is_some_and(|ids| ids.iter().any(|id| id == capability))
+}
+
+/// Whether acpmux's `initialize` reply names [`ACPMUX_LIST_FOLLOW`].
+fn follows(initialized: &Value) -> bool {
+    has_capability(initialized, ACPMUX_LIST_FOLLOW)
 }
 
 /// The rows of the peer batches (`_acpmux/peer_rows_changed`, acpmux `hub/list_guard.rs`
@@ -868,6 +924,8 @@ fn read_watch(
     let mut listed = HashSet::new();
     // This acpmux follows a cursor ([`ACPMUX_LIST_FOLLOW`]).
     let mut capable = false;
+    // This acpmux filters `_acpmux/sessions` server-side ([`ACPMUX_LIST_FILTERS`]).
+    let mut can_filter = false;
     // The position of the list being read: its rows come with it, and the cursor is it once the
     // list is whole (a list cut short leaves no cursor, so the next connection reads it whole).
     let mut list_seq = 0_u64;
@@ -893,6 +951,7 @@ fn read_watch(
         let Some(mux) = mux.upgrade() else { return Ok(None) };
         if message.get("id").and_then(Value::as_u64) == Some(1) {
             capable |= follows(&message);
+            can_filter |= has_capability(&message, ACPMUX_LIST_FILTERS);
             if !capable {
                 *cursor = None;
             }
@@ -1020,8 +1079,12 @@ fn read_watch(
                 page = match next {
                     Value::String(list_cursor) => {
                         last_id += 1;
-                        let more = json!({"jsonrpc": "2.0", "id": last_id, "method": "_acpmux/sessions",
-                            "params": {"limit": PAGE_SESSIONS, "cursor": list_cursor}});
+                        let more = json!({
+                            "jsonrpc": "2.0",
+                            "id": last_id,
+                            "method": "_acpmux/sessions",
+                            "params": sessions_page_params(&list_cursor, can_filter),
+                        });
                         writer.write_all(format!("{more}\n").as_bytes())?;
                         page_is_watch = false;
                         Some(last_id)
