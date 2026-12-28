@@ -4,27 +4,25 @@ import Testing
 
 @MainActor
 @Suite struct PaletteKeycapsGlyphCacheTests {
-    @Test func glyphMetricsCacheReusesAcrossRedrawsAndInvalidatesOnFontChange() {
+    @Test func glyphMetricsCachePopulatesReusesAndSeparatesByFont() {
         let view = PaletteKeycapsView(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
-        var calls = 0
-        view.measureGlyphMetrics = { text, font in
-            calls += 1
-            return PaletteKeycapsView.defaultGlyphMetrics(text, font: font)
-        }
         let regular = NSFont.systemFont(ofSize: 13.5, weight: .medium)
         let larger = NSFont.systemFont(ofSize: 16, weight: .medium)
 
+        #expect(view.glyphMetricsCache.isEmpty)
         let first = view.cachedGlyphMetrics(for: "⌘", font: regular)
         let second = view.cachedGlyphMetrics(for: "⌘", font: regular)
         #expect(first == second)
+        #expect(first == PaletteKeycapsView.defaultGlyphMetrics("⌘", font: regular))
         #expect(first.centersOwnInk)
-        #expect(calls == 1)
+        #expect(view.glyphMetricsCache.count == 1)
 
         let letter = view.cachedGlyphMetrics(for: "K", font: regular)
         #expect(!letter.centersOwnInk)
-        #expect(calls == 2)
+        #expect(view.glyphMetricsCache.count == 2)
 
-        _ = view.cachedGlyphMetrics(for: "⌘", font: larger)
-        #expect(calls == 3)
+        let enlarged = view.cachedGlyphMetrics(for: "⌘", font: larger)
+        #expect(enlarged == PaletteKeycapsView.defaultGlyphMetrics("⌘", font: larger))
+        #expect(view.glyphMetricsCache.count == 3)
     }
 }

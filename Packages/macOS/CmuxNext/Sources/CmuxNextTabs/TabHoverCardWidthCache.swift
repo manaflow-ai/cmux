@@ -5,11 +5,10 @@ import AppKit
 /// live font and `Metrics` invalidation exact.
 @MainActor
 struct TabHoverCardWidthCache {
-    private var placeEntry: (text: String, font: NSFont, width: CGFloat)?
-    private var statusEntry: (text: String, font: NSFont, width: CGFloat)?
-    var measure: @MainActor (String, NSFont) -> CGFloat = TabHoverCardWidthCache.defaultMeasure
+    private(set) var placeEntry: (text: String, font: NSFont, width: CGFloat)?
+    private(set) var statusEntry: (text: String, font: NSFont, width: CGFloat)?
 
-    static func defaultMeasure(_ text: String, font: NSFont) -> CGFloat {
+    static func measure(_ text: String, font: NSFont) -> CGFloat {
         (text as NSString).size(withAttributes: [.font: font]).width
     }
 
@@ -20,7 +19,7 @@ struct TabHoverCardWidthCache {
         if let cached = placeEntry, cached.text == place, cached.font == font {
             width = cached.width
         } else {
-            width = measure(place, font)
+            width = Self.measure(place, font: font)
             placeEntry = (place, font, width)
         }
         return min(max(restWidth, (textLeading + width + padding).rounded(.up)), maxWidth)
@@ -30,7 +29,7 @@ struct TabHoverCardWidthCache {
         if let cached = statusEntry, cached.text == status, cached.font == font {
             return cached.width
         }
-        let width = measure(status, font)
+        let width = Self.measure(status, font: font)
         statusEntry = (status, font, width)
         return width
     }

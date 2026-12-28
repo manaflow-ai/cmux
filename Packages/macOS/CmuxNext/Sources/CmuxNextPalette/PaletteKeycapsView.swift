@@ -42,8 +42,7 @@ final class PaletteKeycapsView: NSView {
     }
 
     private static let glyphMetricsCacheLimit = 64
-    private var glyphMetricsCache: [GlyphMetricsKey: GlyphMetrics] = [:]
-    var measureGlyphMetrics: @MainActor (String, NSFont) -> GlyphMetrics = PaletteKeycapsView.defaultGlyphMetrics
+    private(set) var glyphMetricsCache: [GlyphMetricsKey: GlyphMetrics] = [:]
 
     private var layoutCache: LayoutCache?
 
@@ -186,7 +185,7 @@ final class PaletteKeycapsView: NSView {
     func cachedGlyphMetrics(for text: String, font: NSFont) -> GlyphMetrics {
         let key = GlyphMetricsKey(text: text, font: font)
         if let cached = glyphMetricsCache[key] { return cached }
-        let measured = measureGlyphMetrics(text, font)
+        let measured = Self.defaultGlyphMetrics(text, font: font)
         if glyphMetricsCache.count >= Self.glyphMetricsCacheLimit { glyphMetricsCache.removeAll(keepingCapacity: true) }
         glyphMetricsCache[key] = measured
         return measured
