@@ -231,8 +231,8 @@ extension AcpmuxEnvironment {
                                                session: AcpmuxStatusSession? = nil) async throws -> Data {
         if method.requiresPersonProof { return try await personHarness(method, params: params) }
         do {
-            let result = try await session?.call(method: method.rawValue, params: params, deadline: method.deadline, detailed: true)
-                ?? AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params, deadline: method.deadline, detailed: true)
+            let result: [String: Any] = if let session { try await session.call(method: method.rawValue, params: params, deadline: method.deadline, detailed: true) }
+            else { try await AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params, deadline: method.deadline, detailed: true) }
             return try JSONSerialization.data(withJSONObject: result)
         } catch AcpmuxStatusClient.Failure.unreachable(let detail) {
             throw AcpmuxRPCError(name: AcpmuxRPCError.unreachable, message: detail)
