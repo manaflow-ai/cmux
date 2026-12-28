@@ -137,6 +137,41 @@ type Props = NewTabCommandActions & {
 /// A new tab before it is anything: one field, a Terminal | Browser | Agent switch that
 /// Tab cycles, each option with its own shortcut, and the recent sessions below. Enter
 /// makes the tab that kind: a terminal running the command, a page, or a chat.
+async function runBrowseProject(
+  request: BrowseRequest | undefined,
+  ctx: {
+    pending: { current: boolean };
+    requestId: { current: number };
+    onBrowseProject?: (request?: BrowseRequest) => Promise<BrowseResult>;
+    setBrowseError: (error: string | undefined) => void;
+    setProjectCwd: (path: string) => void;
+    home?: string;
+    callNative: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  },
+): Promise<BrowseResult> {
+  if (ctx.pending.current) return BROWSE_BUSY;
+  ctx.pending.current = true;
+  // The Add Project dialog owns its result and errors until it commits the choice.
+  try {
+    if (request?.deferPick) return (await ctx.onBrowseProject?.(request)) ?? undefined;
+    const id = ++ctx.requestId.current;
+    ctx.setBrowseError(undefined);
+    try {
+      const path = await ctx.onBrowseProject?.(request);
+      if (ctx.requestId.current === id && typeof path === "string" && path.length > 0) {
+        ctx.setProjectCwd(path);
+        if (ctx.home) rememberStartedProject(path, ctx.callNative);
+      }
+      return path;
+    } catch (error) {
+      if (ctx.requestId.current === id) ctx.setBrowseError(browseFailureMessage(error));
+      return undefined;
+    }
+  } finally {
+    ctx.pending.current = false;
+  }
+}
+
 export function NewTabPage({
   snapshot,
   hotkeys = {},
@@ -208,29 +243,16 @@ export function NewTabPage({
     pickProject(path);
     if (home && !peer) rememberStartedProject(path, callNative);
   };
-  const browseProject = async (request?: BrowseRequest): Promise<BrowseResult> => {
-    if (browsePending.current) return BROWSE_BUSY;
-    browsePending.current = true;
-    // The Add Project dialog owns its result and errors until it commits the choice.
-    try {
-      if (request?.deferPick) return (await onBrowseProject?.(request)) ?? undefined;
-      const id = ++browseRequest.current;
-      setBrowseError(undefined);
-      try {
-        const path = await onBrowseProject?.(request);
-        if (browseRequest.current === id && typeof path === "string" && path.length > 0) {
-          setProjectCwd(path);
-          if (home) rememberStartedProject(path, callNative);
-        }
-        return path;
-      } catch (error) {
-        if (browseRequest.current === id) setBrowseError(browseFailureMessage(error));
-        return undefined;
-      }
-    } finally {
-      browsePending.current = false;
-    }
-  };
+  const browseProject = (request?: BrowseRequest): Promise<BrowseResult> =>
+    runBrowseProject(request, {
+      pending: browsePending,
+      requestId: browseRequest,
+      onBrowseProject,
+      setBrowseError,
+      setProjectCwd,
+      home,
+      callNative,
+    });
   // The chats' folders newest first (sessionList.ts `FolderRecency`) and the recent rows
   // (newTabModel.ts `RecentChats`), each kept at the cost of the chats that changed: a key typed, or a
   // chat working elsewhere, costs this page no pass over every listed chat
@@ -268,15 +290,15 @@ export function NewTabPage({
   // it goes in escaped. A carried composer draft is already Markdown, attachment tokens included.
   const field = useRef<MarkdownFieldHandle | null>(null);
   const [fieldReady, setFieldReady] = useState(false);
+  const [readyField, setReadyField] = useState<MarkdownFieldHandle | null>(null);
   const fieldElement = () => field.current?.element() ?? null;
-  const untouchedText = useRef(escapedLiteral(location ?? ""));
-  const [text, setText] = useState(carried?.text || untouchedText.current);
+  const [untouchedText, setUntouchedText] = useState(() => escapedLiteral(location ?? ""));
+  const [text, setText] = useState(() => carried?.text || escapedLiteral(location ?? ""));
   // What was typed, as the agent, a terminal or an address bar gets it: the characters themselves,
   // never the field's Markdown escaping (the screen's `typed`).
   const typed = useMemo(
-    () =>
-      fieldReady ? (field.current?.agentText(text) ?? text) : text === untouchedText.current ? (location ?? "") : text,
-    [text, fieldReady, location],
+    () => (fieldReady ? (readyField?.agentText(text) ?? text) : text === untouchedText ? (location ?? "") : text),
+    [text, fieldReady, readyField, untouchedText, location],
   );
   /// The last open was refused (the host made no tab): a note under the field until the next edit,
   /// saying which kind did not open, with Retry (the same open again) and the host's words under Details.
@@ -311,6 +333,10 @@ export function NewTabPage({
   // The location stays a suggestion until edited: the rows are the empty bar's.
   const [touched, setTouched] = useState(Boolean(carried?.text));
   const query = touched ? typed : "";
+  const queryRef = useRef(query);
+  useLayoutEffect(() => {
+    queryRef.current = query;
+  }, [query]);
   const [selected, setSelected] = useState(-1);
   // The field was wholly selected before this edit, so a typed prefix starts it over.
   const replacing = useRef(false);
@@ -350,14 +376,18 @@ export function NewTabPage({
       cancelHeldSend: holdForAttachments.cancel,
     },
   );
-  attachmentRef.current = attachments;
+  useLayoutEffect(() => {
+    attachmentRef.current = attachments;
+  }, [attachments]);
   useEffect(() => {
     if (carried?.attachments.length) setAttachments(carried.attachments);
   }, [carried, setAttachments]);
   // The Agent draft as it is now, for `onLeaveDraft` when the page goes (a terminal command or an
   // address has no chat composer to go to).
   const leaving = useRef({ text, attachments, typed: false, kind, onLeaveDraft });
-  leaving.current = { text, attachments, typed: text !== untouchedText.current, kind, onLeaveDraft };
+  useLayoutEffect(() => {
+    leaving.current = { text, attachments, typed: text !== untouchedText, kind, onLeaveDraft };
+  });
   useEffect(
     () => () => {
       const draft = leaving.current;
@@ -371,7 +401,7 @@ export function NewTabPage({
   // query (the location comes back with the page), staged attachments, and a kind or folder picked
   // (pages/shared/webSwap.ts).
   useWebSwapHold(
-    text !== untouchedText.current
+    text !== untouchedText
       ? "newtab.draft"
       : attachments.length || pending.length
         ? "newtab.attachments"
@@ -385,7 +415,7 @@ export function NewTabPage({
     setDropHost(element ? (element.closest(".acpmux-newtab") ?? element.ownerDocument.body) : null);
   }, [fieldReady]);
   // The input card, which a file drag rings (composer/DropOverlay.tsx).
-  const dropLandingTarget = useCallback(() => field.current?.element()?.closest(".acpmux-newtab-box") ?? null, []);
+  const dropLandingTarget = () => field.current?.element()?.closest(".acpmux-newtab-box") ?? null;
   // Cmd-V anywhere on the page outside a text field (a row, a card, the empty page) goes into the
   // field, caret at the end, as in a chat (composer/pasteAnywhere.ts; Leo 2026-10-22: "cmd v anywhere
   // in chat should put it in chat").
@@ -400,9 +430,9 @@ export function NewTabPage({
   // The suggestions float over the page under the field (cx-6k6cg), so they show only while the
   // field has the keyboard and something is typed: at rest nothing covers the page below.
   const [focused, setFocused] = useState(false);
-  const queryRef = useRef(query);
-  queryRef.current = query;
-  retryStart.current = () => make("agent", queryRef.current);
+  useLayoutEffect(() => {
+    retryStart.current = () => make("agent", queryRef.current);
+  });
   // The failure line sits where the rows float: they wait for the next edit, which clears the line.
   const open = focused && query.trim() !== "" && query !== dismissed && !openFailed;
   // The recent chats are sorted only while the rows show: a page at rest never sorts every chat.
@@ -464,7 +494,9 @@ export function NewTabPage({
   // never moves its caret or restarts its blink.
   // The editor mounts a moment after the field (`fieldReady`): the first focus waits for it.
   const inputReady = useRef(onInputReady);
-  inputReady.current = onInputReady;
+  useLayoutEffect(() => {
+    inputReady.current = onInputReady;
+  }, [onInputReady]);
   const inputReadyReported = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!fieldReady) return;
@@ -552,13 +584,15 @@ export function NewTabPage({
     if (holdForAttachments(() => runResumed(sendResuming, () => submitNow.current()))) return;
     submitNow.current();
   };
-  submitNow.current = () => {
-    if (kind === "agent" && command.intercept(query.trim(), harness, attachments.length)) return;
-    const row = rows[selected];
-    if (row) return activate(row);
-    if (kind === "browser" && !query.trim()) return;
-    make(kind, query.trim(), kind === "browser" ? undefined : projectCwd);
-  };
+  useLayoutEffect(() => {
+    submitNow.current = () => {
+      if (kind === "agent" && command.intercept(query.trim(), harness, attachments.length)) return;
+      const row = rows[selected];
+      if (row) return activate(row);
+      if (kind === "browser" && !query.trim()) return;
+      make(kind, query.trim(), kind === "browser" ? undefined : projectCwd);
+    };
+  });
   // `app.keyStyle`. The prompt keeps its typing: Emacs' Ctrl-N/P step the rows as the arrows do,
   // and Vim's Esc (Emacs' Ctrl-G) gives the keyboard to the rows, where j/k, gg/G and l or Return
   // pick as the arrows and Return do and / goes back to the prompt. Their Esc is the page's.
@@ -630,7 +664,7 @@ export function NewTabPage({
     // The editor canonicalizes the location's escaping as it mounts: still the untouched location,
     // not a typed draft, a reason to show suggestions or a web swap to hold.
     if (!fieldReady && field.current?.agentText(next) === (location ?? "")) {
-      untouchedText.current = next;
+      setUntouchedText(next);
       setText(next);
       return;
     }
@@ -696,7 +730,10 @@ export function NewTabPage({
               multiline
               plainInput
               literal={kind !== "agent"}
-              onReady={() => setFieldReady(true)}
+              onReady={() => {
+                setFieldReady(true);
+                setReadyField(field.current);
+              }}
               onChange={(value) => edit(value)}
               onKeyDown={keyDown}
               onCompositionChange={(value) => {
