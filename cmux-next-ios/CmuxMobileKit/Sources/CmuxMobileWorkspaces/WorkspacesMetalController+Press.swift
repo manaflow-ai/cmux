@@ -27,8 +27,8 @@ extension WorkspacesMetalController {
         list.setNeedsRedraw()
     }
 
-    /// A tap on a group header that ended before its press showed: the fill shows in the next frame and holds until the
-    /// fold is drawn.
+    /// A tap on a group header that ended before its press showed: the fill is drawn in the tap's own turn, in a commit
+    /// of its own, and holds until the fold is drawn (`showsTapPressNow`).
     func showTapPress(_ id: String) {
         guard let list, pressedID != id else { return }
         if let last = lastPressEnd, last.id == id, CACurrentMediaTime() - last.at < 0.5 { return }
@@ -45,6 +45,7 @@ extension WorkspacesMetalController {
             self.tapPress.releases = false
             self.clearPress()
         }
+        showsTapPressNow(on: list)
     }
 
     /// After a frame is drawn: once the fold's second frame is drawn (the first after an apply made after the tap shows

@@ -76,8 +76,7 @@ import UIKit
 
         list.onSelect?("group.g")
         #expect(list.engine.pressedID == "group.g", "the tap shows the press it ended before")
-        #expect(list.drawWithCommit())
-        #expect(pressFill(list.engine.lastFrame.rows.first { $0.id == "group.g" }))
+        #expect(pressFill(list.engine.lastFrame.rows.first { $0.id == "group.g" }), "drawn in the tap's own turn")
         #expect(list.engine.pressedID == "group.g", "held: the fold is not drawn yet")
 
         // The fold's apply, then its first frame (the fold at its start) and its second (the rows move): the fill is
@@ -117,7 +116,6 @@ import UIKit
         // host waking it after a 1 s deadline let the fill go before the fold came.
         controller.tapPress.deadline = .seconds(3600)
         list.onSelect?("group.g")
-        #expect(list.drawWithCommit())
         try await Task.sleep(for: .milliseconds(400))
         #expect(list.engine.pressedID == "group.g", "held: the fold has not come")
         controller.update(model: folded(), actions: actions, animated: true, membershipKey: 0)
@@ -158,7 +156,6 @@ import UIKit
         // 20261226T010311Z-95838).
         controller.tapPress.deadline = .zero
         list.onSelect?("group.g")
-        #expect(list.drawWithCommit())
         #expect(list.engine.pressedID == "group.g")
         let deadline = try #require(controller.tapPress.task)
         await deadline.value
@@ -173,7 +170,6 @@ import UIKit
         controller.update(model: grouped(), actions: actions, animated: false, membershipKey: 0)
         let list = try #require(controller.list)
         list.onSelect?("group.g")
-        #expect(list.drawWithCommit())
         let header = try #require(list.engine.lastFrame.rows.first { $0.id == "group.g" })
         let fill = try #require(header.display.items.first { $0.tag == WorkspacesMetalController.pressFillTag })
         let traits = UITraitCollection(userInterfaceStyle: list.engine.appearance.isDark ? .dark : .light)
