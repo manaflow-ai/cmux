@@ -6,10 +6,11 @@ import Foundation
 
 /// Settings > Models / Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
 /// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
-/// at rest"). Reads every signed-in Codex, Claude, and Antigravity account via `_acpmux/account/usage`,
-/// streaming each account's kept snapshot and live refresh immediately as it lands (never waiting for
-/// the slowest account), skipping redundant live/Keychain reads within the 60s fresh window, and
-/// tracking `usagePending` for unshown accounts so rows paint at final geometry.
+/// at rest"). Reads every signed-in Codex, Claude, and Antigravity account via `_acpmux/account/usage`
+/// in one independent per-account pipeline (`keptOnly` -> live read), streaming each account's kept
+/// snapshot and live refresh immediately as it lands without waiting on slow siblings, skipping
+/// redundant live/Keychain reads within the 60s fresh window, and tracking `usagePending` for
+/// unshown accounts so rows paint at final geometry.
 enum SettingsAccountUsage {
     /// How long a usage reading stays fresh before a non-recheck refresh asks the daemon again.
     nonisolated static let freshWindow: Duration = .seconds(60)
@@ -51,6 +52,44 @@ enum SettingsAccountUsage {
         usageReply(data).limits
     }
 
+    /// Publishes an account's kept snapshot immediately; returns true when the snapshot is already
+    /// fresh and no live read is needed.
+    @MainActor
+    private static func applyKept(
+        for harnesses: SettingsHarnesses,
+        id: String,
+        limits: JSONValue,
+        isFresh: Bool,
+        recheck: Bool,
+        listed: Set<String>
+    ) -> Bool {
+        guard limits != .null, listed.contains(id) else { return false }
+        if harnesses.accountUsage[id] == nil { harnesses.accountUsage[id] = limits }
+        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
+        if isFresh && !recheck {
+            harnesses.usageReading.remove(id)
+            harnesses.usageReadAt[id] = .now
+            return true
+        }
+        return false
+    }
+
+    /// Publishes an account's live usage reading immediately, skipping no-op writes when unchanged.
+    @MainActor
+    private static func applyLive(
+        for harnesses: SettingsHarnesses,
+        id: String,
+        limits: JSONValue?,
+        listed: Set<String>
+    ) {
+        harnesses.usageReading.remove(id)
+        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
+        if let limits, limits != .null { harnesses.usageReadAt[id] = .now }
+        if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
+            harnesses.accountUsage[id] = limits
+        }
+    }
+
     @MainActor
     static func read(
         for harnesses: SettingsHarnesses,
@@ -79,55 +118,26 @@ enum SettingsAccountUsage {
             let nextPending = harnesses.usagePending.union(unshown)
             if nextPending != harnesses.usagePending { harnesses.usagePending = nextPending }
         }
-        var freshFromKept: Set<String> = []
-        if !unshown.isEmpty {
-            await withTaskGroup(of: (String, JSONValue?, Bool).self) { group in
-                for id in unshown {
-                    group.addTask {
-                        let data = try? await harnesses.callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true])
-                        guard let data else { return (id, nil, false) }
+        // One independent task per account: keptOnly -> live runs end-to-end without waiting on
+        // any slower sibling's keptOnly or live read.
+        await withTaskGroup(of: Void.self) { group in
+            for id in start {
+                let service = services[id]
+                let needsKept = harnesses.accountUsage[id] == nil
+                group.addTask {
+                    if needsKept,
+                       let data = try? await harnesses.callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true]) {
                         let parsed = usageReply(data)
-                        return (id, parsed.limits, parsed.fresh)
-                    }
-                }
-                for await (id, limits, isFresh) in group {
-                    if let limits, limits != .null, listed.contains(id) {
-                        if harnesses.accountUsage[id] != limits, harnesses.accountUsage[id] == nil {
-                            harnesses.accountUsage[id] = limits
-                        }
-                        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
-                        if isFresh && !recheck {
-                            freshFromKept.insert(id)
-                            harnesses.usageReading.remove(id)
-                            harnesses.usageReadAt[id] = .now
+                        if await applyKept(for: harnesses, id: id, limits: parsed.limits, isFresh: parsed.fresh, recheck: recheck, listed: listed) {
+                            return
                         }
                     }
-                }
-            }
-        }
-        let liveIds = start.filter { !freshFromKept.contains($0) }
-        if !liveIds.isEmpty {
-            await withTaskGroup(of: (String, JSONValue?).self) { group in
-                for id in liveIds {
-                    let service = services[id]
-                    group.addTask {
-                        var params: [String: any Sendable] = ["id": id]
-                        if let service, let text = await keychainText(service: service) {
-                            params["claudeCredentials"] = text
-                        }
-                        let data = try? await harnesses.callAccounts(environment, .accountUsage, params)
-                        return (id, data.map(usageLimits))
+                    var params: [String: any Sendable] = ["id": id]
+                    if let service, let text = await keychainText(service: service) {
+                        params["claudeCredentials"] = text
                     }
-                }
-                // One read per account at a time, streaming each answer as soon as it lands.
-                for await (id, limits) in group {
-                    harnesses.usageReading.remove(id)
-                    if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
-                    if let limits, limits != .null { harnesses.usageReadAt[id] = .now }
-                    // A read with no numbers keeps the ones shown; skip no-op writes when unchanged.
-                    if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
-                        harnesses.accountUsage[id] = limits
-                    }
+                    let data = try? await harnesses.callAccounts(environment, .accountUsage, params)
+                    await applyLive(for: harnesses, id: id, limits: data.map(usageLimits), listed: listed)
                 }
             }
         }

@@ -291,8 +291,8 @@ import Testing
         #expect(Self.usageAsks(h.calls).count > countAfterFirst)
     }
 
-    /// A fast account publishes both its kept snapshot and live refresh immediately without waiting
-    /// for a slow sibling account in the same refresh.
+    /// A fast account completes BOTH its kept snapshot and its live refresh immediately while a
+    /// slow sibling account is still blocked inside `keptOnly`.
     @Test func fastAccountPublishesImmediatelyWithoutWaitingForSlowAccount() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-stream-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
@@ -332,24 +332,9 @@ import Testing
             userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
 
         let task = Task { await harnesses.refresh() }
-        // While slow account's keptOnly read is still blocked, fast account's kept snapshot is already shown.
+        // While slow account is STILL blocked inside keptOnly, fast account finishes BOTH its
+        // keptOnly snapshot AND its live refresh without waiting on the slow sibling.
         await slowKeptGate.untilStarted()
-        while harnesses.accountUsage["antigravity-login"] == nil {
-            await withCheckedContinuation { cont in
-                withObservationTracking {
-                    _ = harnesses.accountUsage["antigravity-login"]
-                } onChange: {
-                    cont.resume()
-                }
-            }
-        }
-        #expect(harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(10))
-        #expect(!harnesses.usagePending.contains("antigravity-login"))
-        #expect(harnesses.usagePending.contains("antigravity-3"))
-
-        await slowKeptGate.release()
-        // While slow account's live read is still blocked, fast account's updated live usage is already shown.
-        await slowLiveGate.untilStarted()
         while harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] != .number(55) {
             await withCheckedContinuation { cont in
                 withObservationTracking {
@@ -360,7 +345,11 @@ import Testing
             }
         }
         #expect(harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(55))
+        #expect(!harnesses.usagePending.contains("antigravity-login"))
+        #expect(harnesses.usagePending.contains("antigravity-3"))
 
+        await slowKeptGate.release()
+        await slowLiveGate.untilStarted()
         await slowLiveGate.release()
         await task.value
         #expect(harnesses.accountUsage["antigravity-3"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(80))
