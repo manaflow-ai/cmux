@@ -29,16 +29,12 @@ static JAPANESE: ServerMountText = ServerMountText {
 
 /// The messages in the language of [`super::catalog`].
 pub(crate) fn server_mount() -> &'static ServerMountText {
-    if std::ptr::eq(super::catalog(), &super::JAPANESE) { &JAPANESE } else { &ENGLISH }
+    if super::catalog().is_japanese() { &JAPANESE } else { &ENGLISH }
 }
 
 #[cfg(test)]
 fn server_mount_for_locale(locale: &str) -> &'static ServerMountText {
-    if std::ptr::eq(super::catalog_for_locale(locale), &super::JAPANESE) {
-        &JAPANESE
-    } else {
-        &ENGLISH
-    }
+    if super::catalog_for_locale(locale).is_japanese() { &JAPANESE } else { &ENGLISH }
 }
 
 #[cfg(test)]
