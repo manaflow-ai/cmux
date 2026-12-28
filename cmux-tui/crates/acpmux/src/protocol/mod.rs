@@ -36,12 +36,18 @@ pub const CREATE_KEY_FIELD: &str = "createKey";
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::generate::{SchemaGenerator, SchemaSettings};
-use serde_json::{Map, Value, json};
+#[cfg(any(test, feature = "protocol-ir"))]
+use serde_json::Map;
+use serde_json::{Value, json};
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use crate::rpc::method;
 
 /// The IR format version. Bump on a change to the IR's own shape.
@@ -79,6 +85,7 @@ pub enum Kind {
     ClientLocal,
 }
 
+#[cfg(any(test, feature = "protocol-ir"))]
 impl Kind {
     fn as_str(self) -> &'static str {
         match self {
@@ -92,12 +99,14 @@ impl Kind {
 }
 
 /// `_acpmux/protocol` takes no params.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct ProtocolParams {}
 
 /// The sender and receiver projection of a persisted session-to-session message.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageEvent {
     pub at: u64,
@@ -107,7 +116,8 @@ pub struct MessageEvent {
     pub text: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSender {
     /// The sender's given name (`session_handle.rs`), shown first: "Mango · HOST/NAME".
@@ -125,9 +135,33 @@ pub fn served() -> &'static Value {
     IR.get_or_init(ir)
 }
 
+#[cfg(not(any(test, feature = "protocol-ir")))]
+static PACKED_PROTOCOL_IR: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../spec/acpmux-protocol.json"));
+
+/// The committed protocol IR (`spec/acpmux-protocol.json`), zstd-compressed in
+/// release builds so shipping binaries omit `schemars` and ~2,000 generated
+/// `JsonSchema` functions. `protocol_ir_is_current` and `acpmux-protocol-ir --check`
+/// prove this matches the live `schemars` generator byte for byte.
+#[cfg(not(any(test, feature = "protocol-ir")))]
+#[cfg(any(test, feature = "protocol-ir"))]
+pub fn ir_text() -> String {
+    PACKED_PROTOCOL_IR.inflate()
+}
+
+/// The protocol IR document (`{version, methods[], types{}}`), parsed from the
+/// packed `spec/acpmux-protocol.json` in shipping builds.
+#[cfg(not(any(test, feature = "protocol-ir")))]
+#[cfg(any(test, feature = "protocol-ir"))]
+pub fn ir() -> Value {
+    serde_json::from_str(&ir_text()).unwrap_or(Value::Null)
+}
+
+#[cfg(any(test, feature = "protocol-ir"))]
 type SchemaFn = fn(&mut SchemaGenerator) -> schemars::Schema;
 
 /// One registry entry.
+#[cfg(any(test, feature = "protocol-ir"))]
 #[derive(Clone, Copy)]
 pub struct MethodDecl {
     pub name: &'static str,
@@ -140,18 +174,22 @@ pub struct MethodDecl {
     pub result: Option<SchemaFn>,
 }
 
+#[cfg(any(test, feature = "protocol-ir"))]
 fn schema_of<T: JsonSchema>(generator: &mut SchemaGenerator) -> schemars::Schema {
     generator.subschema_for::<T>()
 }
 
+#[cfg(any(test, feature = "protocol-ir"))]
 const fn untyped(name: &'static str, kind: Kind) -> MethodDecl {
     MethodDecl { name, kind, acp: false, params: None, result: None }
 }
 
+#[cfg(any(test, feature = "protocol-ir"))]
 const fn acp(name: &'static str, kind: Kind) -> MethodDecl {
     MethodDecl { name, kind, acp: true, params: None, result: None }
 }
 
+#[cfg(any(test, feature = "protocol-ir"))]
 fn request<P: JsonSchema, R: JsonSchema>(name: &'static str) -> MethodDecl {
     MethodDecl {
         name,
@@ -162,6 +200,7 @@ fn request<P: JsonSchema, R: JsonSchema>(name: &'static str) -> MethodDecl {
     }
 }
 
+#[cfg(any(test, feature = "protocol-ir"))]
 fn notification<P: JsonSchema>(name: &'static str) -> MethodDecl {
     MethodDecl {
         name,
@@ -174,17 +213,20 @@ fn notification<P: JsonSchema>(name: &'static str) -> MethodDecl {
 
 /// A method whose params are the closed key set `P` (`params.rs`) and whose result is not
 /// declared yet.
+#[cfg(any(test, feature = "protocol-ir"))]
 fn keyed<P: JsonSchema>(name: &'static str, kind: Kind) -> MethodDecl {
     MethodDecl { name, kind, acp: false, params: Some(schema_of::<P>), result: None }
 }
 
 /// [`keyed`] for a standard ACP method.
+#[cfg(any(test, feature = "protocol-ir"))]
 fn acp_keyed<P: JsonSchema>(name: &'static str, kind: Kind) -> MethodDecl {
     MethodDecl { name, kind, acp: true, params: Some(schema_of::<P>), result: None }
 }
 
 /// Every method and notification acpmux serves or sends, in wire-name order
 /// within each group.
+#[cfg(any(test, feature = "protocol-ir"))]
 pub fn registry() -> Vec<MethodDecl> {
     use Kind::*;
     use mailbox::*;
@@ -845,6 +887,7 @@ pub fn ir_text() -> String {
 /// A schemars transform: every property is required, `Option` ones too
 /// (they stay nullable). For shapes whose nullable fields are always on
 /// the wire, as `json!` wrote them.
+#[cfg(any(test, feature = "protocol-ir"))]
 pub fn require_all(schema: &mut schemars::Schema) {
     let Some(object) = schema.as_object_mut() else { return };
     let names: Vec<Value> = object
@@ -857,6 +900,7 @@ pub fn require_all(schema: &mut schemars::Schema) {
 
 /// `value` with every object's keys sorted, so the IR does not depend on
 /// serde_json's map order in this build.
+#[cfg(any(test, feature = "protocol-ir"))]
 fn canonical(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
