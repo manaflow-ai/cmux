@@ -17,6 +17,10 @@ export type DrillAction =
 
 export interface DrillKey {
   key: string;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
   shiftKey?: boolean;
   ctrlKey?: boolean;
   metaKey?: boolean;
@@ -40,6 +44,14 @@ export const DRILL_WIDGET_CHORDS = ["Meta+ArrowUp", "Control+n", "Control+p"] as
  * end and the start of the text, so they still move the caret inside a query.
  */
 export function drillKeyAction(event: DrillKey, state: DrillKeyState): DrillAction {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.isComposing ||
+    event.nativeEvent?.keyCode === 229
+  )
+    return null;
   const plain = !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey;
   const controlText = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
   const caretAtEnd = state.caretStart === state.query.length && state.caretEnd === state.caretStart;

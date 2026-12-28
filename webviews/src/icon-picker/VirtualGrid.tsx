@@ -4,12 +4,15 @@
 // external store driven by the scroll and resize events (no effects).
 import { observeElementResize } from "../ui/sharedResizeObserver";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { rowAt, scrollToReveal, visibleRows, type GridLayout } from "./gridModel";
 
 export class GridViewport {
   private element: HTMLElement | null = null;
   private stopResize?: () => void;
   private state = { row: 0, height: 0, top: 0 };
+  private lastWidth = -1;
+  private observing = false;
   private readonly listeners = new Set<() => void>();
   /** Called with the usable width when it changes (the store derives columns from it). */
   onWidth?: (width: number) => void;
@@ -32,7 +35,9 @@ export class GridViewport {
     this.element = element;
     if (!element) return;
     element.addEventListener("scroll", this.onScroll, { passive: true });
-    this.stopResize = observeElementResize(element, () => this.measure());
+    this.observing = false;
+    this.stopResize = observeElementResize(element, () => this.measureOnResize());
+    this.observing = true;
     this.measure();
   };
 
@@ -55,8 +60,34 @@ export class GridViewport {
 
   private measure() {
     if (!this.element) return;
-    this.onWidth?.(this.element.clientWidth);
-    this.publish({ row: this.state.row, height: this.element.clientHeight, top: this.element.scrollTop });
+    const width = this.element.clientWidth;
+    const height = this.element.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    this.lastWidth = width;
+    this.onWidth?.(width);
+    this.publish({ row: this.state.row, height, top: this.element.scrollTop });
+  }
+
+  private measureOnResize(): (() => void) | undefined {
+    if (!this.element) return undefined;
+    const width = this.element.clientWidth;
+    const height = this.element.clientHeight;
+    if (width <= 0 || height <= 0) return undefined;
+    const top = this.element.scrollTop;
+    const widthChanged = width !== this.lastWidth;
+    const heightChanged = height !== this.state.height;
+    if (!widthChanged && !heightChanged) return undefined;
+    return () => {
+      const commit = () => {
+        if (widthChanged) {
+          this.lastWidth = width;
+          this.onWidth?.(width);
+        }
+        this.publish({ row: this.state.row, height, top });
+      };
+      if (this.observing && this.listeners.size > 0) flushSync(commit);
+      else commit();
+    };
   }
 
   private readonly onScroll = () => {

@@ -335,7 +335,7 @@ pub(super) async fn dispatch(
             "Only this machine's person-facing chat may request PR actions",
         )));
     }
-    Some(match tokio::time::timeout(Duration::from_secs(90), handle(hub, params)).await {
+    Some(match crate::timeout(Duration::from_secs(90), handle(hub, params)).await {
         Ok(result) => result,
         Err(_) => Err(error("pr.read_timeout", "The pull request action exceeded 90 seconds")),
     })

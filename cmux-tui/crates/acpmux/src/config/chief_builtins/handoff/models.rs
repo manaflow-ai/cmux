@@ -104,7 +104,7 @@ impl crate::hub::Hub {
 
 async fn backend_at(control: &str) -> Option<Backend> {
     // timeout: discovery is on the cold start path. A busy owner may retry on the next lookup.
-    tokio::time::timeout(std::time::Duration::from_millis(350), async {
+    crate::timeout(std::time::Duration::from_millis(350), async {
         let mut stream = tokio::net::UnixStream::connect(control).await.ok()?;
         // SAFETY: geteuid takes no arguments and has no preconditions.
         let uid = unsafe { libc::geteuid() };

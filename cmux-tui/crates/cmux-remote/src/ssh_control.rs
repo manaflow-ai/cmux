@@ -414,12 +414,11 @@ impl ControlMaster {
                 "ssh stdout pipe is unavailable",
             )));
         };
-        let ready =
-            match tokio::time::timeout(SSH_MASTER_AUTH_TIMEOUT, read_ready_line(stdout)).await {
-                Err(_) => return Err(SshConnectionError::Timeout),
-                Ok(Err(error)) => return Err(SshConnectionError::Io(error)),
-                Ok(Ok(ready)) => ready,
-            };
+        let ready = match crate::timeout(SSH_MASTER_AUTH_TIMEOUT, read_ready_line(stdout)).await {
+            Err(_) => return Err(SshConnectionError::Timeout),
+            Ok(Err(error)) => return Err(SshConnectionError::Io(error)),
+            Ok(Ok(ready)) => ready,
+        };
         if !ready || !matches!(child.try_wait(), Ok(None)) {
             // Without the ready line ssh closed stdout because it is exiting.
             // `cmux_process::Child` is the owner and reaps it on drop; stdout's EOF means

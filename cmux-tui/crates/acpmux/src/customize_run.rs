@@ -144,7 +144,7 @@ fn cmux_binary() -> std::ffi::OsString {
 
 async fn output_of(mut command: tokio::process::Command) -> Result<std::process::Output, String> {
     command.kill_on_drop(true).stdin(std::process::Stdio::null());
-    tokio::time::timeout(LIMIT, command.output())
+    crate::timeout(LIMIT, command.output())
         .await
         .map_err(|_| "share took too long".to_owned())?
         .map_err(|e| format!("could not start: {e}"))
@@ -230,7 +230,7 @@ pub(crate) async fn run(params: &Value) -> Result<Value, String> {
     if let Some(socket) = std::env::var_os("CMUX_SOCKET_PATH").filter(|v| !v.is_empty()) {
         command.env("CMUX_SOCKET_PATH", socket);
     }
-    let output = tokio::time::timeout(LIMIT, command.output())
+    let output = crate::timeout(LIMIT, command.output())
         .await
         .map_err(|_| "customize took too long".to_owned())?
         .map_err(|e| format!("cmux customize did not start: {e}"))?;

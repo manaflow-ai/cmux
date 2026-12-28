@@ -833,6 +833,7 @@ import { failedRuns, type FailedRun } from "./sendFailure";
 import { clientWaiter, lostPrompt, resentAfterLoss } from "./lostPrompt";
 import { sessionReplay } from "./replay/replay.experiment";
 import { readSteerLog, type SteerAct } from "./steerQueue/log";
+import { isSteerQueueToggleKey } from "./steerQueue/model";
 import { SteerQueueReader } from "./sessionReaders";
 import { type SteerActions } from "./steerQueue/SteerQueue";
 import { steerQueueExperiment } from "./steerQueue/steerQueue.experiment";
@@ -4271,17 +4272,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // First open after launch: acpmux hasn't listed its harnesses yet, so none counts as missing.
   const harnessesChecking = useIsFetching({ queryKey: ["acpmux", "harnesses"] }) > 0 && snapshot.catalog.length === 0;
   // Add harness (cx-uj5g8): the Harnesses page, replacing what the pane shows.
-  const [harnessesOpen, setHarnessesOpen] = useState(false);
+  const [harnessesOpen, setHarnessesOpen] = useSessionScopedState(snapshot.sessionId, false);
   const setupContinuation = useRef<((harness: string) => void) | undefined>(undefined);
   const setupStart = useRef<{ harness: string; resume: (harness: string) => void } | undefined>(undefined);
   // Session Info's View Prompt: the Context screen (context/ContextScreen.tsx), replacing the chat.
-  const [contextOpen, setContextOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useSessionScopedState(snapshot.sessionId, false);
   // Another chat in this pane (sidebar, link) shows that chat, not the page.
   useEffect(() => {
     setupContinuation.current = undefined;
     setupStart.current = undefined;
-    setHarnessesOpen(false);
-    setContextOpen(false);
   }, [snapshot.sessionId]);
   useEffect(() => {
     if (harnessesOpen) return;
@@ -6916,7 +6915,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setBackgroundPanel(undefined);
       setWorkflowSideTabId(id);
     },
-    [closeInspector, setImageView],
+    [closeInspector, setContextOpen, setHarnessesOpen, setImageView],
   );
   // Labs: the chat's workflows head Session Info's Background tasks (session-info/WorkflowTasks.tsx).
   const sessionInfoWorkflows = useMemo(
@@ -9976,6 +9975,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     pendingPaneDraw,
     chrome,
     setContinuing,
+    setHarnessesOpen,
   ]);
   const registryChips = (window.cmuxAcpmuxRegistry as unknown as Record<string, unknown> | undefined)?.composerChips as
     | React.ComponentType<{ snapshot: AcpmuxSnapshot }>
@@ -10691,7 +10691,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!steerQueueOn) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.repeat || !(event.metaKey && event.shiftKey && event.key.toLowerCase() === "j")) return;
+      if (!isSteerQueueToggleKey(event)) return;
       event.preventDefault();
       setSteering((open) => !open);
     };

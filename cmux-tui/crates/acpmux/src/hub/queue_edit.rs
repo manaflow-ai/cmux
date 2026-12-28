@@ -724,7 +724,7 @@ impl Hub {
             return Ok(Some("steer"));
         };
         let ask = child.request(method::MUX_STEP_NOW, step_now_params(session, &sid, prompt_id));
-        let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
+        let answer = crate::timeout(STEP_NOW_WAIT, ask).await;
         if matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true) {
             return Ok(Some("now"));
         }

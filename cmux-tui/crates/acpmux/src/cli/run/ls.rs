@@ -79,9 +79,7 @@ pub(super) async fn bounded_step<T>(
     if remaining.is_zero() {
         return Err(timeout_error(budget, step, LS_TOTAL_DEADLINE));
     }
-    tokio::time::timeout(remaining, future)
-        .await
-        .map_err(|_| timeout_error(budget, step, remaining))
+    crate::timeout(remaining, future).await.map_err(|_| timeout_error(budget, step, remaining))
 }
 
 async fn bounded_total<T>(
@@ -93,7 +91,7 @@ async fn bounded_total<T>(
     if remaining.is_zero() {
         return Err(timeout_error(budget, step, LS_TOTAL_DEADLINE));
     }
-    tokio::time::timeout(remaining, future)
+    crate::timeout(remaining, future)
         .await
         .map_err(|_| timeout_error(budget, step, LS_TOTAL_DEADLINE))
 }

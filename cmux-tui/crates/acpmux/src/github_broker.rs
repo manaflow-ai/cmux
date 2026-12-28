@@ -599,7 +599,7 @@ async fn execute(
             tokio::join!(read_bounded(stdout), read_bounded(stderr), child.wait());
         status.map(|status| (status, out, err))
     };
-    let (status, stdout, stderr) = tokio::time::timeout(GH_TIMEOUT, run)
+    let (status, stdout, stderr) = crate::timeout(GH_TIMEOUT, run)
         .await
         .map_err(|_| {
             RpcError::internal(format!("gh did not finish within {}s", GH_TIMEOUT.as_secs()))

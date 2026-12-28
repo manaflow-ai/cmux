@@ -87,7 +87,7 @@ impl StderrTail {
     /// command wrote.
     async fn describe(&mut self) -> String {
         if let Some(task) = &mut self.task
-            && tokio::time::timeout(Duration::from_millis(100), task).await.is_ok()
+            && crate::timeout(Duration::from_millis(100), task).await.is_ok()
         {
             // A finished handle must not be polled again.
             self.task = None;

@@ -11,6 +11,7 @@
 // scroller is shared by every card, so taking it over must not move it. A card's reveal waits for
 // `ready` (the scroller found and the rows near it drawn), so it scrolls the page once, to the card
 // as it settles.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
@@ -84,22 +85,39 @@ export function useCardWindow(
     setScroller(next ? scrollParent(next) : undefined);
   }, []);
   const [scrollMargin, setScrollMargin] = useState(0);
+  const lastMarginRef = useRef(0);
   // The first row's top in the scroller's content (the first row always stays mounted; a card may
   // draw a line of help above its rows): read once per render of the card and when the page's
   // column changes size (a card above it opening), one rect each, never per row.
-  const measureMargin = useCallback(() => {
-    if (!node || !scroller) return;
+  const readMargin = useCallback((): number | undefined => {
+    if (!node || !scroller || scroller.clientHeight <= 0) return undefined;
     const first =
       node.querySelector<HTMLElement>(':scope > [data-index="0"], :scope > .card-busy > [data-index="0"]') ?? node;
-    const next = first.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    setScrollMargin((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+    return first.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
   }, [node, scroller]);
+  const measureMargin = useCallback(() => {
+    const next = readMargin();
+    if (next === undefined || Math.abs(lastMarginRef.current - next) < 0.5) return;
+    lastMarginRef.current = next;
+    setScrollMargin((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+  }, [readMargin]);
   useLayoutEffect(measureMargin);
   useLayoutEffect(() => {
     const column = scroller?.querySelector(":scope > .column") ?? scroller?.firstElementChild;
     if (!column) return;
-    return observeElementResize(column, measureMargin);
-  }, [measureMargin, scroller]);
+    let observing = false;
+    const stop = observeElementResize(column, () => {
+      const next = readMargin();
+      if (next === undefined || Math.abs(lastMarginRef.current - next) < 0.5) return;
+      const commit = () => {
+        lastMarginRef.current = next;
+        setScrollMargin((previous) => (Math.abs(previous - next) < 0.5 ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
+  }, [readMargin, scroller]);
 
   // Built once per list: a key's row, so the focused row is found without a scan.
   const place = useMemo(() => new Map(keys.map((key, index) => [key, index])), [keys]);

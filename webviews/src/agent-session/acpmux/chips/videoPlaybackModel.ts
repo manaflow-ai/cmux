@@ -55,13 +55,29 @@ export type PlaybackKey =
 
 export function playbackKey(event: {
   key: string;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
   metaKey?: boolean;
   ctrlKey?: boolean;
   altKey?: boolean;
+  shiftKey?: boolean;
 }): PlaybackKey | undefined {
-  if (event.metaKey || event.ctrlKey || event.altKey) return undefined;
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.isComposing ||
+    event.nativeEvent?.keyCode === 229 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  )
+    return undefined;
   switch (event.key) {
     case " ":
+      return event.shiftKey ? undefined : { kind: "toggle" };
     case "k":
     case "K":
       return { kind: "toggle" };

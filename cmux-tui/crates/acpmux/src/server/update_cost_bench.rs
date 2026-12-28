@@ -43,7 +43,7 @@ async fn watching(hub: &Arc<crate::hub::Hub>) -> (mpsc::Sender<String>, mpsc::Re
     let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "cost-test", "version": "0"}});
     input.send(Message::request(1, method::INITIALIZE, hello).to_line()).await.unwrap();
     input.send(Message::request(2, method::MUX_WATCH, json!({})).to_line()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
+    crate::timeout(Duration::from_secs(60), async {
         loop {
             let reply: Value = serde_json::from_str(&outgoing.recv().await.unwrap()).unwrap();
             if reply["id"] == 2 {
@@ -76,7 +76,7 @@ async fn update_cost_watchers_session_changed() {
         }
         for client in &mut clients {
             let mut got = 0;
-            tokio::time::timeout(Duration::from_secs(60), async {
+            crate::timeout(Duration::from_secs(60), async {
                 while got < RECORDS {
                     if client.recv().await.unwrap().contains(method::MUX_SESSION_CHANGED) {
                         got += 1;

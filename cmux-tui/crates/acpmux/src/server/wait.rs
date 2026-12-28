@@ -293,7 +293,7 @@ pub(super) async fn wait(
         };
         match deadline {
             Some(d) => {
-                if tokio::time::timeout_at(d, wake).await.is_err() {
+                if crate::timeout_at(d, wake).await.is_err() {
                     let (rows, resolved) = evaluate(hub);
                     let finished =
                         if all { resolved.len() == ids.len() } else { !resolved.is_empty() };
