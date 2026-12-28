@@ -110,9 +110,14 @@ export function keepSubagentDraft(key: string, draft: Draft, now = Date.now()) {
   }
   keptAt.set(key, now);
   const store = storage();
+  const storageKey = PREFIX + key;
   try {
-    if (empty) store?.removeItem(PREFIX + key);
-    else store?.setItem(PREFIX + key, JSON.stringify({ ...draft, at: now } satisfies Kept));
+    if (empty) {
+      if (store && store.getItem(storageKey) !== null) store.removeItem(storageKey);
+    } else if (store) {
+      const raw = JSON.stringify({ ...draft, at: now } satisfies Kept);
+      if (store.getItem(storageKey) !== raw) store.setItem(storageKey, raw);
+    }
     if (empty || store) unsaved.delete(key);
     else unsaved.add(key);
   } catch {
@@ -124,7 +129,10 @@ export function keepSubagentDraft(key: string, draft: Draft, now = Date.now()) {
 /// Puts `draft` in as `key`'s and hands it to the composer showing that subagent, if one is.
 export function restoreSubagentDraft(key: string, draft: Draft, now = Date.now()) {
   keepSubagentDraft(key, draft, now);
-  for (const listener of listeners.get(key) ?? []) listener(draft);
+  const subscribed = listeners.get(key);
+  if (subscribed) {
+    for (const listener of subscribed) listener(draft);
+  }
 }
 
 /// Calls `listener` with each draft restored as `key`'s while it is subscribed; returns the
@@ -156,9 +164,15 @@ export function sendingSubagentDraft(key: string, message: string): () => void {
   };
 }
 
+const EMPTY_STRINGS: readonly string[] = [];
+
 /// The messages in flight for `key`, oldest first.
-function inFlight(key: string): string[] {
-  return [...(sending.get(key) ?? [])].map((token) => token.slice(token.indexOf("\u0001") + 1));
+function inFlight(key: string): readonly string[] {
+  const tokens = sending.get(key);
+  if (!tokens || tokens.size === 0) return EMPTY_STRINGS;
+  const out: string[] = [];
+  for (const token of tokens) out.push(token.slice(token.indexOf("\u0001") + 1));
+  return out;
 }
 
 /// Whether a draft is kept only in memory (the storage refused it, or a send has not settled): the
@@ -200,18 +214,28 @@ holdWebSwap(() => (unsaved.size > 0 || sending.size > 0 ? "subagents.draft-unsav
 /// What `draft` says as one message: its pasted chips' text in their places (one not placed goes
 /// after), since the relay to the subagent is text only.
 export function draftMessage(draft: Draft): string {
+  const attachments = draft.attachments;
+  if (attachments.length === 0) return draft.text.trim();
   let message = draft.text;
-  const loose: string[] = [];
-  for (const chip of draft.attachments) {
+  let loose: string[] | undefined;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const chip = attachments[i]!;
     const pasted = chip.kind === "pasted" ? (chip.text ?? "") : "";
     const token = inlineToken(chip.id);
     if (message.includes(token)) message = message.split(token).join(pasted);
-    else if (pasted) loose.push(pasted);
+    else if (pasted) {
+      if (!loose) loose = [];
+      loose.push(pasted);
+    }
   }
-  return [message, ...loose]
-    .filter((part) => part.trim())
-    .join("\n\n")
-    .trim();
+  if (!loose) return message.trim();
+  let out = message.trim() ? message : "";
+  for (let i = 0; i < loose.length; i += 1) {
+    const part = loose[i]!;
+    if (!part.trim()) continue;
+    out = out ? `${out}\n\n${part}` : part;
+  }
+  return out.trim();
 }
 
 /// A draft as a page's wake state carries it: its text (`draftMessage`) and when it was kept. An
@@ -223,9 +247,17 @@ export type WokenDraft = { text: string; at: number };
 /// goes whatever its size: the host keeps its text in a file of its own.
 export function wakeSubagentDrafts(chat?: string, now = Date.now()): Record<string, WokenDraft> | undefined {
   load(now);
+  if (keptHere.size === 0 && sending.size === 0 && (chat === undefined || drafts.size === 0)) return undefined;
+  const keys = new Set<string>();
+  for (const key of keptHere) keys.add(key);
+  for (const key of sending.keys()) keys.add(key);
+  if (chat !== undefined) {
+    const chatPrefix = `${chat}\u0000`;
+    for (const key of drafts.keys()) if (key.startsWith(chatPrefix)) keys.add(key);
+  }
+  if (keys.size === 0) return undefined;
   const out: Record<string, WokenDraft> = {};
-  const keys = new Set([...keptHere, ...sending.keys()]);
-  if (chat !== undefined) for (const key of drafts.keys()) if (key.startsWith(`${chat}\u0000`)) keys.add(key);
+  let hasEntries = false;
   for (const key of keys) {
     const draft = drafts.get(key);
     const pending = inFlight(key);
@@ -233,10 +265,20 @@ export function wakeSubagentDrafts(chat?: string, now = Date.now()): Record<stri
     const at = pending.length ? now : (keptAt.get(key) ?? now);
     // A cleared draft is handed on only while an older copy could still be around.
     if (!draft && !pending.length && now - at > DRAFT_DAYS * 86_400_000) continue;
-    const text = [...pending, draft ? draftMessage(draft) : ""].filter((part) => part).join("\n\n");
+    let text = "";
+    for (let i = 0; i < pending.length; i += 1) {
+      const part = pending[i]!;
+      if (!part) continue;
+      text = text ? `${text}\n\n${part}` : part;
+    }
+    if (draft) {
+      const msg = draftMessage(draft);
+      if (msg) text = text ? `${text}\n\n${msg}` : msg;
+    }
     out[key] = { text, at };
+    hasEntries = true;
   }
-  return Object.keys(out).length ? out : undefined;
+  return hasEntries ? out : undefined;
 }
 
 /// Takes back the drafts a woken page's wake state carries (`wakeSubagentDrafts`): each one newer
