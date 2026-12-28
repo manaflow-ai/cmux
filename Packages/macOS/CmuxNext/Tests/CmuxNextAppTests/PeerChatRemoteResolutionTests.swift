@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextDaemonService
@@ -133,6 +134,7 @@ struct PeerChatRemoteResolutionTests {
         let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [makeChat(10, peerTabID, peerSession), makeChat(11, unknownTabID, unknownSession)])
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])
         services.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "cloud-files", name: "Local", screens: [screen])]))
+        fixture.pane.syncStripFromStore()
         services.agentLanes.lanes[peerSession] = AgentActivityLane(id: peerSession, name: "move-vm.invalid/w", title: "w", peer: "move-vm.invalid", parent: nil, state: .idle, since: nil, error: nil)
         services.agentLanes.lanes[unknownSession] = AgentActivityLane(id: unknownSession, name: "Move VM/w", title: "w", peer: "Move VM", parent: nil, state: .idle, since: nil, error: nil)
         defer {
@@ -144,8 +146,10 @@ struct PeerChatRemoteResolutionTests {
         let path = fixture.root.appendingPathComponent("notes.md").path
         try Data("# local copy\n".utf8).write(to: URL(fileURLWithPath: path))
 
+        let peerTab = try #require(services.daemon.store.tab(idOrResource: peerTabID))
+        let unknownTab = try #require(services.daemon.store.tab(idOrResource: unknownTabID))
         // Resolved peer chat opens via unique.daemon, never locally.
-        let peerInvocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: peerTabID),
+        let peerInvocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: peerTab.id),
                                               arguments: ["path": .string(path)], origin: .cli)
         var refusal: String?
         let work = services.registry.capturingWork {
@@ -161,7 +165,7 @@ struct PeerChatRemoteResolutionTests {
         #expect(services.viewers.markdownPages.localFile(key) == nil)
 
         // Unresolved/label-only peer chat refuses with machineNotConnected and never reads local disk.
-        let unknownInvocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: unknownTabID),
+        let unknownInvocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: unknownTab.id),
                                                  arguments: ["path": .string(path)], origin: .cli)
         var unknownRefusal: String?
         _ = services.registry.capturingWork {
@@ -188,6 +192,7 @@ struct PeerChatRemoteResolutionTests {
         let pane = PaneSnapshot(id: PaneID(rawValue: 1), tabs: [makeChat(20, peerTabID, peerSession), makeChat(21, unknownTabID, unknownSession)])
         let screen = ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(pane.id), panes: [pane])
         services.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "cloud-files", name: "Local", screens: [screen])]))
+        fixture.pane.syncStripFromStore()
         services.agentLanes.lanes[peerSession] = AgentActivityLane(id: peerSession, name: "move-vm.invalid/w", title: "w", peer: "move-vm.invalid", parent: nil, state: .idle, since: nil, error: nil)
         services.agentLanes.lanes[unknownSession] = AgentActivityLane(id: unknownSession, name: "Move VM/w", title: "w", peer: "Move VM", parent: nil, state: .idle, since: nil, error: nil)
         defer {
@@ -197,22 +202,18 @@ struct PeerChatRemoteResolutionTests {
 
         // Offline resolved peer daemon: openToolScoped refuses via RemoteTerminalService and returns true
         // so AgentChatTabActions never falls back to spawning a local shell in `~`.
-        var peerRefusal: String?
-        let peerHandled = services.registry.reportingRefusal({
-            peerRefusal = $0
-        }, perform: {
-            services.agentTabs.openToolScoped?(AgentTabKey(machine: MachineRegistry.localID, key: peerTabID), .terminal, "/Users/cmux/Projects/cmux") ?? false
-        })
+        var peerHandled = false
+        let peerRefusal = services.registry.reportingRefusal {
+            peerHandled = services.agentTabs.openToolScoped?(AgentTabKey(machine: MachineRegistry.localID, key: peerTabID), .terminal, "/Users/cmux/Projects/cmux") ?? false
+        }
         #expect(peerHandled == true)
         #expect(peerRefusal != nil)
 
         // Unresolved peer: refuses with machineNotConnected and returns true (never local fallback).
-        var unknownRefusal: String?
-        let unknownHandled = services.registry.reportingRefusal({
-            unknownRefusal = $0
-        }, perform: {
-            services.agentTabs.openToolScoped?(AgentTabKey(machine: MachineRegistry.localID, key: unknownTabID), .terminal, "/Users/cmux/Projects/cmux") ?? false
-        })
+        var unknownHandled = false
+        let unknownRefusal = services.registry.reportingRefusal {
+            unknownHandled = services.agentTabs.openToolScoped?(AgentTabKey(machine: MachineRegistry.localID, key: unknownTabID), .terminal, "/Users/cmux/Projects/cmux") ?? false
+        }
         #expect(unknownHandled == true)
         #expect(unknownRefusal == WorkspaceVerbStrings.machineNotConnected)
     }

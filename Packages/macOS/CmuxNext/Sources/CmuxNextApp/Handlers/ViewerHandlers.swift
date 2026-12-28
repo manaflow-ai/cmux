@@ -130,7 +130,7 @@ enum ViewerHandlers {
     /// The tab `invocation` names in `pane` when targeting a tab, else `pane`'s selected tab.
     static func targetedTab(in pane: PaneController, invocation: ActionInvocation) -> TabModel? {
         if invocation.target?.kind == .tab, let id = invocation.target?.id {
-            return pane.pane.tabs.first { $0.id == id }
+            return pane.pane.tabs.first { $0.id == id || $0.resourceID?.rawValue == id }
         }
         return pane.selectedTab
     }
