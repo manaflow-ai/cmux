@@ -61,6 +61,40 @@ pub(crate) async fn tail(
     }
 }
 
+/// Collect a non-following tail snapshot for one session (used by multi-session batch `acpmux tail`).
+pub(crate) async fn collect_tail(
+    client: &Arc<Client>,
+    key: &str,
+    last: u64,
+    since: Option<String>,
+    suppress_reads: bool,
+) -> Result<(String, Vec<Value>)> {
+    let id = resolve_id(client, &expand_session_key(key)?).await?;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut out = Out::new(&id, suppress_reads, &mut buf);
+    match since {
+        Some(cursor) if cursor == "seen" => {
+            stream_seen(client, &id, &mut out).await?;
+        }
+        Some(cursor) => {
+            let seq = parse_cursor(&cursor, &id)?;
+            stream_after(client, &id, seq, None, |page| out.events(page)).await?;
+        }
+        None => {
+            stream_last(client, &id, last, &mut out).await?;
+        }
+    }
+    let text = String::from_utf8(buf)?;
+    let mut events = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            events.push(serde_json::from_str(trimmed)?);
+        }
+    }
+    Ok((id, events))
+}
+
 async fn run(
     client: &Arc<Client>,
     id: &str,
