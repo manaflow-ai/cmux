@@ -11,19 +11,9 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GitOpError {
-    OperationFailed {
-        operation: String,
-        reason: String,
-        extra: Value,
-    },
-    ValidationInvalid {
-        field: Option<String>,
-        message: String,
-    },
-    NotFound {
-        kind: String,
-        id: String,
-    },
+    OperationFailed { operation: String, reason: String, extra: Value },
+    ValidationInvalid { field: Option<String>, message: String },
+    NotFound { kind: String, id: String },
 }
 
 impl GitOpError {
@@ -32,25 +22,15 @@ impl GitOpError {
         reason: impl Into<String>,
         extra: Value,
     ) -> Self {
-        Self::OperationFailed {
-            operation: operation.into(),
-            reason: reason.into(),
-            extra,
-        }
+        Self::OperationFailed { operation: operation.into(), reason: reason.into(), extra }
     }
 
     pub fn validation_invalid(field: Option<&str>, message: impl Into<String>) -> Self {
-        Self::ValidationInvalid {
-            field: field.map(str::to_owned),
-            message: message.into(),
-        }
+        Self::ValidationInvalid { field: field.map(str::to_owned), message: message.into() }
     }
 
     pub fn not_found(kind: impl Into<String>, id: impl Into<String>) -> Self {
-        Self::NotFound {
-            kind: kind.into(),
-            id: id.into(),
-        }
+        Self::NotFound { kind: kind.into(), id: id.into() }
     }
 }
 
@@ -78,6 +58,9 @@ pub fn open_failed(operation: &'static str, directory: &Path, error: OpenError) 
 }
 
 /// The repository `directory` is in, as `operation`'s errors.
-pub fn open_repository(directory: &Path, operation: &'static str) -> Result<Repository, GitOpError> {
+pub fn open_repository(
+    directory: &Path,
+    operation: &'static str,
+) -> Result<Repository, GitOpError> {
     Repository::open(directory).map_err(|error| open_failed(operation, directory, error))
 }

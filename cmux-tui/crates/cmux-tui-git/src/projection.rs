@@ -597,14 +597,14 @@ fn away_teller() -> &'static OnceLock<AwayTeller> {
 
 /// Sends every projection's away notices through `teller` (the first call wins): the daemon
 /// hands each one to the agent sessions working in the folder.
-pub(crate) fn tell_away_with(
+pub fn tell_away_with(
     teller: impl Fn(&Path, Option<&str>, &str, &str, &str) + Send + Sync + 'static,
 ) {
     let _ = away_teller().set(Box::new(teller));
 }
 
 /// The sender an away notice names.
-pub(crate) const AWAY_SENDER: &str = "cmux";
+pub const AWAY_SENDER: &str = "cmux";
 
 /// The title and body of the notice that tells the agent about away episode `report` of the
 /// projection mounted at `at` (RFD 0007: "The session tells the agent once, in its context, that
@@ -676,21 +676,26 @@ fn send_line(writer: &mut impl Write, value: &Value) -> std::io::Result<()> {
     writer.flush()
 }
 
-
 mod git_stat;
-mod mount;
+mod mounting;
 mod reap;
 mod way_back;
 
-pub use mount::{FSNAME, fsname_for};
+pub use mounting::{FSNAME, fsname_for};
+#[cfg(test)]
+use mounting::{
+    HEAD_ALONE_GRACE_FOR, allow_redial, fnv, head_only_notice, mount, mount_point,
+    swap_link_served, with_pins,
+};
+use mounting::{attach, head_only, watch_head_alone};
 pub use reap::{age_once, reap_once_with, start_reaper_with};
-use mount::{attach, end_at_head, fnv, head_only, mount_point};
+use way_back::{WayBackLine, attached_in, end, pin_status, state_of, valid_name, way_back};
+#[cfg(test)]
 use way_back::{
-    WayBackLine, attached_in, detach, detach_with_timeout, end, free, is_mount, pin_answer,
-    state_of, unsynced, valid_name, way_back, way_back_answer,
+    detach, detach_notice, detach_with_timeout, free, pin_answer, pin_refusal, unsynced,
 };
 
 #[cfg(test)]
-mod tests;
+mod lifecycle_tests;
 #[cfg(test)]
-mod tests_lifecycle;
+mod tests;

@@ -7,9 +7,9 @@ use cmux_git::{Repository, refs};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
-use super::{GitOpError, clamp, git_failed, open_failed, open_repository, read_cache};
 #[cfg(any(test, feature = "test-support"))]
 use super::read_probe;
+use super::{GitOpError, clamp, git_failed, open_failed, open_repository, read_cache};
 
 pub const MAX_SMALL_OUTPUT_BYTES: usize = cmux_git::MAX_SMALL_OUTPUT_BYTES;
 pub const MAX_STATUS_BYTES: usize = 256 * 1024;
@@ -159,4 +159,3 @@ fn branch_json(branch: &refs::BranchRef) -> Value {
     }
     value
 }
-

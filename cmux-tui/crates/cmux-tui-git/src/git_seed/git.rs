@@ -3,11 +3,11 @@
 //! CmuxNextCloud/Bootstrap/CloudMachineRepo.swift), progress read from
 //! `--progress`, and the failures a seed tells apart.
 
+use cmux_process::{Command, Stdio};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// The Cloud agent's socket: `cmux github credential` mints a short

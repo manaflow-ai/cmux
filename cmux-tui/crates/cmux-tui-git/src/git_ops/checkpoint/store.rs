@@ -104,11 +104,7 @@ impl Store {
 
     /// The repository and worktree ids for a common and a per-worktree git
     /// directory, or `None` when they were never minted.
-    pub fn known(
-        &self,
-        common_dir: &Path,
-        git_dir: &Path,
-    ) -> io::Result<Option<(String, String)>> {
+    pub fn known(&self, common_dir: &Path, git_dir: &Path) -> io::Result<Option<(String, String)>> {
         let identities: Identities =
             read_json(&self.root.join("identities.json"))?.unwrap_or_default();
         let common = common_dir.to_string_lossy();
@@ -126,11 +122,7 @@ impl Store {
     /// directory, minting new ones the first time. Minting holds only the
     /// identity lock, never the mutation lock, so a read never waits behind
     /// a capture.
-    pub fn identify(
-        &self,
-        common_dir: &Path,
-        git_dir: &Path,
-    ) -> io::Result<(String, String)> {
+    pub fn identify(&self, common_dir: &Path, git_dir: &Path) -> io::Result<(String, String)> {
         if let Some(known) = self.known(common_dir, git_dir)? {
             return Ok(known);
         }
@@ -175,11 +167,7 @@ impl Store {
 
     /// A record of `repository_id`, or `None`. Ids that are not well formed
     /// are never found.
-    pub fn load(
-        &self,
-        repository_id: &str,
-        checkpoint_id: &str,
-    ) -> io::Result<Option<Stored>> {
+    pub fn load(&self, repository_id: &str, checkpoint_id: &str) -> io::Result<Option<Stored>> {
         if !well_formed("ckpt", checkpoint_id) || !well_formed("repo", repository_id) {
             return Ok(None);
         }
@@ -312,9 +300,7 @@ pub fn private_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub fn read_json<T: serde::de::DeserializeOwned>(
-    path: &Path,
-) -> io::Result<Option<T>> {
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)

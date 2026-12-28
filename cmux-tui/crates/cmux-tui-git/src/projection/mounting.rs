@@ -134,7 +134,10 @@ pub(super) fn with_pins(mut data: Value, projected: &Projected) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn allow_replacement(existing: Option<&Arc<Projected>>, name: &str) -> Result<(), Refusal> {
+pub(super) fn allow_replacement(
+    existing: Option<&Arc<Projected>>,
+    name: &str,
+) -> Result<(), Refusal> {
     if existing.is_some_and(|projected| projected.overlay.is_sealed()) {
         return Err((
             "projection.busy",
@@ -288,7 +291,11 @@ pub(super) fn head_only(line: &WayBackLine) -> Result<Value, Refusal> {
 /// (`cmux_git::sync_barrier::partial`), and the agents working there are told once. False when no
 /// head is held (never one, or the extend or an earlier end took it).
 #[cfg(target_os = "linux")]
-pub(super) fn end_at_head(name: &str, projected: &Projected, reason: &str) -> Result<bool, Refusal> {
+pub(super) fn end_at_head(
+    name: &str,
+    projected: &Projected,
+    reason: &str,
+) -> Result<bool, Refusal> {
     let held = projected.barrier.lock().unwrap_or_else(PoisonError::into_inner).take();
     let Some(barrier) = held else { return Ok(false) };
     barrier
@@ -309,7 +316,11 @@ pub(super) fn end_at_head(name: &str, projected: &Projected, reason: &str) -> Re
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn end_at_head(_name: &str, _projected: &Projected, _reason: &str) -> Result<bool, Refusal> {
+pub(super) fn end_at_head(
+    _name: &str,
+    _projected: &Projected,
+    _reason: &str,
+) -> Result<bool, Refusal> {
     Err(("projection.unavailable", "projected folders mount on Linux only".into()))
 }
 
@@ -332,7 +343,8 @@ pub(crate) fn head_only_notice(at: &Path, reason: &str) -> (String, String) {
 /// The test hook for [`HEAD_ALONE_GRACE`]: one projection's name and its grace, so a test's
 /// short grace never ends another test's head.
 #[cfg(test)]
-static HEAD_ALONE_GRACE_FOR: Mutex<Option<(String, std::time::Duration)>> = Mutex::new(None);
+pub(super) static HEAD_ALONE_GRACE_FOR: Mutex<Option<(String, std::time::Duration)>> =
+    Mutex::new(None);
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn head_alone_grace(name: &str) -> std::time::Duration {
@@ -753,11 +765,9 @@ pub const FSNAME: &str = "cmux-projection";
 /// The longest Mac folder name a mount carries; a longer one is left out.
 const MAX_FROM_BYTES: usize = 1024;
 
-
 /// FNV-1a of the manifest's bytes: which manifest a mount serves.
-fn fnv(bytes: &[u8]) -> u64 {
+pub(super) fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
 }
-

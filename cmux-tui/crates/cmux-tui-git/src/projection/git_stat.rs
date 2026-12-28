@@ -70,9 +70,8 @@ fn sections(text: &str, stat: &Path) -> Vec<String> {
         let [head, next] = pair else {
             continue;
         };
-        let Some(at) = head
-            .strip_prefix("[includeIf \"gitdir:")
-            .and_then(|rest| rest.strip_suffix("/\"]"))
+        let Some(at) =
+            head.strip_prefix("[includeIf \"gitdir:").and_then(|rest| rest.strip_suffix("/\"]"))
         else {
             continue;
         };

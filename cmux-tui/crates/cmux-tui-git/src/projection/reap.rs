@@ -34,12 +34,12 @@ pub fn reap_once_with(
     fetch_chats: impl FnOnce(&Path, std::time::Duration) -> cmux_projection::reap::Chats,
 ) -> cmux_projection::reap::Report {
     use cmux_projection::reap;
-    let chats = acpmux_socket.map_or_else(reap::Chats::unread, |socket| {
-        fetch_chats(socket, CHATS_WITHIN)
-    });
+    let chats =
+        acpmux_socket.map_or_else(reap::Chats::unread, |socket| fetch_chats(socket, CHATS_WITHIN));
     let started = std::time::Instant::now();
     let places = reap::Places {
-        projections: cmux_tui_platform::platform::workspace_state_dir().map(|dir| dir.join("projections")),
+        projections: cmux_tui_platform::platform::workspace_state_dir()
+            .map(|dir| dir.join("projections")),
     };
     let report = reap::pass(
         &places,
@@ -109,7 +109,8 @@ pub fn age_once() -> Option<cmux_projection::hold::Held> {
             let Some(report) = projected.overlay.age(now, &aging) else { continue };
             log(&name, "", &report);
         }
-        let states = cmux_tui_platform::platform::workspace_state_dir().map(|dir| dir.join("projections"));
+        let states =
+            cmux_tui_platform::platform::workspace_state_dir().map(|dir| dir.join("projections"));
         for entry in states.iter().flat_map(std::fs::read_dir).flatten().filter_map(Result::ok) {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
             // Held across the pass: a mount of this name waits for it (`mount` opens the store
@@ -187,4 +188,3 @@ pub fn start_reaper_with(
         eprintln!("cmux projection reaper: not started: {error}");
     }
 }
-

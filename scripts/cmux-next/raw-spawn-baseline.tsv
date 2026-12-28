@@ -4,7 +4,7 @@ cmux-tui/crates/cmux-pty/src/macos.rs	7	PL-holder (cmux-pty and cmux-tui-platfor
 cmux-tui/crates/cmux-tui-apps/src/apps/servers.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/browser_host.rs	3	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/chief_brains.rs	3	PL-daemon (cmux-tui-core and cmux-tui migration)
-cmux-tui/crates/cmux-tui-core/src/git_ops/user_run.rs	3	PL-daemon (cmux-tui-core and cmux-tui migration)
+cmux-tui/crates/cmux-tui-git/src/git_ops/user_run.rs	3	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/journal_plugin.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)
 cmux-tui/crates/cmux-tui-core/src/server/browser_runtime.rs	2	PL-daemon (cmux-tui-core and cmux-tui migration)

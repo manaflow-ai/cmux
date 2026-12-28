@@ -70,9 +70,9 @@ mod conversation_store;
 pub mod daemon_env;
 mod server_hooks;
 mod thread_qos;
-use cmux_tui_util::debug_spans;
 #[cfg(unix)]
 pub use cmux_tui_git::blob_fetch;
+use cmux_tui_util::debug_spans;
 mod browser_profile_ops;
 mod browser_site_engines;
 pub mod device_setup;

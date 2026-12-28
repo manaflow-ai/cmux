@@ -894,6 +894,7 @@ mod selector;
 mod tab_identity;
 mod wire_name;
 
+pub use cmux_tui_git::wire_decimal::WireDecimal;
 pub use envelope::{
     RequestEnvelope, ResourceCursor, ResponseEnvelope, StreamEndEnvelope, StreamEndReason,
     StreamItemEnvelope,
@@ -905,7 +906,6 @@ pub use selector::{
     unmatched_id_prefix_message,
 };
 pub use tab_identity::TabResourceIdentity;
-pub use cmux_tui_git::wire_decimal::WireDecimal;
 
 macro_rules! public_id {
     ($name:ident, $prefix:literal) => {

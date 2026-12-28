@@ -36,7 +36,6 @@
 use std::io::Read as _;
 use std::path::Path;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::work_tree_entry::{Kind, NoEntry, Tree};

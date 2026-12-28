@@ -12,9 +12,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::record::SkipCode;
+use crate::git_ops::GitOpError;
 use crate::git_ops::Repository;
 use crate::git_ops::run::GitFailure;
-use crate::git_ops::GitOpError;
 use cmux_json::JsonSet as _;
 
 /// Listings larger than this cannot be trusted to be complete.
@@ -28,10 +28,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn locate(
-        repository: &Repository,
-        operation: &'static str,
-    ) -> Result<Self, GitOpError> {
+    pub fn locate(repository: &Repository, operation: &'static str) -> Result<Self, GitOpError> {
         let arguments = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"];
         let output = repository
             .run(&arguments, MAX_SMALL_BYTES)
@@ -381,32 +378,24 @@ pub fn refused(
     GitOpError::operation_failed(operation, reason, Value::Object(extra))
 }
 
-pub fn failed(
-    operation: &'static str,
-    reason: &str,
-    message: impl Into<String>,
-) -> GitOpError {
+pub fn failed(operation: &'static str, reason: &str, message: impl Into<String>) -> GitOpError {
     refused(operation, reason, message, Value::Null)
 }
 
 /// Rewrites a shared git refusal that carries its reason in `extra.code`
 /// (target, repository and git failures) into the checkpoint shape.
 pub fn normalized(error: GitOpError) -> GitOpError {
-    if error.code != "operation.failed" {
-        return error;
-    }
-    let details = &error.details;
-    let (Some(code), Some(operation)) =
-        (details["extra"]["code"].as_str(), details["operation"].as_str())
-    else {
+    let GitOpError::OperationFailed { operation, reason, mut extra } = error else {
         return error;
     };
-    let mut extra = details["extra"].clone();
+    let Some(code) = extra.get("code").and_then(Value::as_str).map(str::to_owned) else {
+        return GitOpError::OperationFailed { operation, reason, extra };
+    };
     if let Some(fields) = extra.as_object_mut() {
         fields.remove("code");
     }
-    let message = details["reason"].as_str().unwrap_or(code).to_string();
-    refused(operation, code, message, extra)
+    let message = if reason.is_empty() { code.clone() } else { reason };
+    refused(&operation, &code, message, extra)
 }
 
 fn unsupported(operation: &'static str, mode: &str, path: Option<&[u8]>) -> GitOpError {

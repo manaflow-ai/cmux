@@ -21,13 +21,12 @@
 //! handle, parsers, diff scopes and branch refs) live in the `cmux-git`
 //! crate, which the diff sidecar links too.
 
-
 mod checkpoint;
 mod commit;
+use cmux_tui_git::git_ops::clamp;
 pub(self) use cmux_tui_git::git_ops::commit_args;
 pub(self) use cmux_tui_git::git_ops::diff;
 mod diff_comments;
-pub(self) use cmux_tui_git::git_ops::diff_pages;
 pub(self) use cmux_tui_git::git_ops::files;
 pub(self) use cmux_tui_git::git_ops::fingerprint;
 mod journal;
@@ -183,13 +182,13 @@ pub(crate) fn dispatch(
     let directory = target::directory(mux, &request, operation)?;
     if operation == "git.status" {
         let github = request.fields.get("github").and_then(Value::as_bool).unwrap_or(false);
-        return cmux_tui_git::git_ops::status_reply(&directory, github).map_err(ResourceError::from);
+        return cmux_tui_git::git_ops::status_reply(&directory, github).map_err(git_err);
     }
     if operation == "git.fingerprint" {
-        return fingerprint::read(&directory, &request.fields).map_err(ResourceError::from);
+        return fingerprint::read(&directory, &request.fields).map_err(git_err);
     }
     if operation == "git.branches" {
-        return cmux_tui_git::git_ops::branches_reply(&directory, &request.fields).map_err(ResourceError::from);
+        return cmux_tui_git::git_ops::branches_reply(&directory, &request.fields).map_err(git_err);
     }
     if operation == "git.files.list" {
         // A folder in no repository still lists, from the disk: git only adds to a file tree.
@@ -197,17 +196,19 @@ pub(crate) fn dispatch(
             // The home folder's repository holds every folder of the home
             // folder: its listing would walk all of them (`cmux_git::home`).
             Ok(repository) if !repository.lists_untracked() => {
-                list::list_folder(&directory, &request.fields).map_err(ResourceError::from)
+                list::list_folder(&directory, &request.fields).map_err(git_err)
             }
-            Ok(repository) => list::list(&repository, &directory, &request.fields).map_err(ResourceError::from),
-            Err(OpenError::NotARepository) => list::list_folder(&directory, &request.fields).map_err(ResourceError::from),
+            Ok(repository) => list::list(&repository, &directory, &request.fields).map_err(git_err),
+            Err(OpenError::NotARepository) => {
+                list::list_folder(&directory, &request.fields).map_err(git_err)
+            }
             Err(error) => Err(open_failed(operation, &directory, error)),
         };
     }
     let repository = open_repository(&directory, operation)?;
     match operation {
-        "git.diff" => diff::read(&repository, &request.fields).map_err(ResourceError::from),
-        _ => files::search(&repository, &directory, &request.fields).map_err(ResourceError::from),
+        "git.diff" => diff::read(&repository, &request.fields).map_err(git_err),
+        _ => files::search(&repository, &directory, &request.fields).map_err(git_err),
     }
 }
 
@@ -223,27 +224,24 @@ fn open_failed(operation: &'static str, directory: &Path, error: OpenError) -> R
     }
 }
 
-
 fn not_a_repository(operation: &'static str, directory: &Path) -> ResourceError {
-    cmux_tui_git::git_ops::not_a_repository(operation, directory).into()
+    git_err(cmux_tui_git::git_ops::not_a_repository(operation, directory))
 }
 
 fn git_failed(operation: &'static str, failure: &GitFailure) -> ResourceError {
-    cmux_tui_git::git_ops::git_failed(operation, failure).into()
+    git_err(cmux_tui_git::git_ops::git_failed(operation, failure))
 }
 
-impl From<cmux_tui_git::git_ops::GitOpError> for ResourceError {
-    fn from(error: cmux_tui_git::git_ops::GitOpError) -> Self {
-        match error {
-            cmux_tui_git::git_ops::GitOpError::OperationFailed { operation, reason, extra } => {
-                ResourceError::operation_failed(operation, reason, extra)
-            }
-            cmux_tui_git::git_ops::GitOpError::ValidationInvalid { field, message } => {
-                ResourceError::validation_invalid(field.as_deref(), message)
-            }
-            cmux_tui_git::git_ops::GitOpError::NotFound { kind, id } => {
-                ResourceError::not_found(&kind, &id)
-            }
+pub(self) fn git_err(error: cmux_tui_git::git_ops::GitOpError) -> ResourceError {
+    match error {
+        cmux_tui_git::git_ops::GitOpError::OperationFailed { operation, reason, extra } => {
+            ResourceError::operation_failed(operation, reason, extra)
+        }
+        cmux_tui_git::git_ops::GitOpError::ValidationInvalid { field, message } => {
+            ResourceError::validation_invalid(field.as_deref(), message)
+        }
+        cmux_tui_git::git_ops::GitOpError::NotFound { kind, id } => {
+            ResourceError::not_found(&kind, &id)
         }
     }
 }

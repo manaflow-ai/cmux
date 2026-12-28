@@ -61,7 +61,7 @@ pub(super) fn dispatch(
         // crash-allow: pre-existing invariant; hidden from the ratchet behind a test module until the unit-test deletion (cx-034r)
         other => unreachable!("checkpoint does not handle {other:?}"),
     };
-    result.map_err(scan::normalized)
+    result.map_err(super::mutation::normalized)
 }
 
 /// The repository a request names, with its git directories and ids.
@@ -161,7 +161,7 @@ fn create(
         let pending = Pending { idempotency_key: key.clone(), fingerprint, draft: stored.clone() };
         // Journal the intent first: a retry after a crash finds the ref.
         store.journal(&pending).map_err(|error| io_failed(OPERATION, &error))?;
-        refs::publish(&git, &stored, OPERATION)?;
+        refs::publish(&git, &stored, OPERATION).map_err(super::git_err)?;
         let reply = finish(mux, store, &pending, false, &request.actor)?;
         refs::prune(store, &git, &target.repository_id);
         Ok(reply)
@@ -236,7 +236,8 @@ fn capture(
         &arguments.request,
         &stamp,
         OPERATION,
-    )?;
+    )
+    .map_err(super::git_err)?;
     drop(scratch);
     let mut stored = Stored {
         record: Checkpoint {
@@ -386,10 +387,10 @@ fn pin(
 }
 
 pub(self) fn refused(
-    operation: &'static str,
-    code: &'static str,
+    operation: &str,
+    code: &str,
     message: impl Into<String>,
     extra: Value,
 ) -> ResourceError {
-    scan::refused(operation, code, message, extra).into()
+    super::git_err(scan::refused(operation, code, message, extra))
 }

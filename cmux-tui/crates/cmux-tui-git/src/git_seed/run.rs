@@ -24,7 +24,7 @@ use super::git::{Credential, Failure, Git};
 use super::job::{Failed, Job, Phase};
 use super::params::{HeadFirst, StartParams};
 use super::snapshot::Snapshot;
-use super::{SeedRefusal, place, worktree};
+use super::{place, worktree};
 use crate::fs_ops::Roots;
 
 /// The refspec of the Mac's bundle. It lands beside the folder's seed record
@@ -44,12 +44,15 @@ const INDEX_LOCK_WAIT: Duration =
 mod run_checkout;
 #[path = "run_helpers.rs"]
 mod run_helpers;
-pub use run_helpers::check_folder;
-pub(super) use run_helpers::{
-    Widened, download_missing, download_missing_counted, fill_after, fill_unfinished,
-    head_ledger, head_patterns, literal_path, same_github_repo, write_fill,
-};
 use run_checkout::{classify, clean_folder, failed, step_failed};
+pub use run_helpers::check_folder;
+#[cfg(test)]
+pub(super) use run_helpers::download_missing;
+use run_helpers::{HELPER_KEY, USE_HTTP_PATH_KEY, origin_url};
+pub(super) use run_helpers::{
+    Widened, download_missing_counted, fill_after, fill_unfinished, head_ledger, head_patterns,
+    literal_path, same_github_repo, write_fill,
+};
 
 pub struct Seed {
     job: Arc<Job>,
@@ -604,7 +607,6 @@ impl Seed {
         }
         Ok(())
     }
-
 }
 
 /// `git-seed-carry-v1`: the base from the sender's own objects.

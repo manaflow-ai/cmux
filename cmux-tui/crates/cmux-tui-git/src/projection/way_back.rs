@@ -292,13 +292,13 @@ pub(super) fn pin_status(overlay: &cmux_projection::overlay::Overlay) -> Value {
 impl Projected {
     /// The overlay whose pins this mount keeps.
     #[cfg(target_os = "linux")]
-    fn pins(&self) -> Option<&cmux_projection::overlay::Overlay> {
+    pub(super) fn pins(&self) -> Option<&cmux_projection::overlay::Overlay> {
         Some(&self.overlay)
     }
 
     /// None off Linux, where nothing mounts.
     #[cfg(not(target_os = "linux"))]
-    fn pins(&self) -> Option<&cmux_projection::overlay::Overlay> {
+    pub(super) fn pins(&self) -> Option<&cmux_projection::overlay::Overlay> {
         None
     }
 }
@@ -517,4 +517,3 @@ pub(super) fn attached_in(state: &Path, at: &Path) {
         record.detached = None;
     });
 }
-

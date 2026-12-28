@@ -123,11 +123,7 @@ mod through_folders {
     }
 
     /// `name` in `folder`, opened with `flags`.
-    pub fn open_at(
-        folder: RawFd,
-        name: &CStr,
-        flags: libc::c_int,
-    ) -> io::Result<OwnedFd> {
+    pub fn open_at(folder: RawFd, name: &CStr, flags: libc::c_int) -> io::Result<OwnedFd> {
         // SAFETY: a live descriptor and a NUL-terminated name; the result is checked.
         let fd = unsafe { libc::openat(folder, name.as_ptr(), flags) };
         if fd < 0 {

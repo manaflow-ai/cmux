@@ -248,8 +248,10 @@ fn a_dial_mounts_its_manifest_and_reads_ask_the_mac() {
         mounted.unmount();
     }
     // The edit outlives the mount, in the daemon's own state folder.
-    let state =
-        cmux_tui_platform::platform::workspace_state_dir().unwrap().join("projections").join("test-chat");
+    let state = cmux_tui_platform::platform::workspace_state_dir()
+        .unwrap()
+        .join("projections")
+        .join("test-chat");
     assert_eq!(std::fs::read_to_string(state.join("upper/src/new.rs")).unwrap(), "new");
     let _ = std::fs::remove_dir_all(&state);
 }
@@ -557,4 +559,3 @@ fn brought_back_and_release_are_projection_frames() {
     }
     assert_eq!(frame_command(r#"{"id":1,"cmd":"projection.unknown_op","name":"a"}"#), None);
 }
-

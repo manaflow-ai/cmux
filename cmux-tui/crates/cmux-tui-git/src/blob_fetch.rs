@@ -224,7 +224,8 @@ fn checked_origin(origin: &str) -> Result<String, Refusal> {
     let rest = origin
         .strip_prefix("https://")
         .or_else(|| {
-            if cfg!(debug_assertions) { // dev-nightly: debug-only loopback HTTP store for tests
+            let allow_loopback = cfg!(debug_assertions); // dev-nightly: debug-only loopback HTTP store for tests
+            if allow_loopback {
                 origin
                     .strip_prefix("http://")
                     .filter(|rest| rest.starts_with("127.0.0.1:") || rest.starts_with("localhost:"))

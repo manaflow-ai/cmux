@@ -9,8 +9,8 @@ use std::time::Duration;
 use super::record::{self, Stored, now_ms};
 use super::scan;
 use super::store::Store;
-use crate::git_ops::write_run::{Bound, WriteGit};
 use crate::git_ops::GitOpError;
+use crate::git_ops::write_run::{Bound, WriteGit};
 
 const NAMESPACE: &str = "refs/cmux/checkpoints/";
 const LOOKUP_DEADLINE: Duration = Duration::from_secs(20);

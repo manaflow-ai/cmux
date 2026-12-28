@@ -67,7 +67,8 @@ impl Recipe {
     }
 }
 
-use own_folder::{Access, OwnFolder};
+use own_folder::Access;
+pub use own_folder::OwnFolder;
 
 const STATUS_FILE: &str = "cmux-setup.json";
 const LOG_FILE: &str = "cmux-setup.log";
@@ -514,11 +515,7 @@ fn exited(_pid: u32) -> bool {
 /// still running there. Answers what `git.worktree.remove` reports of it.
 /// `consent`: as for [`start`]; a teardown from the repository's files that
 /// the person never approved does not run, and the reply says so.
-pub fn teardown(
-    place: &Place,
-    teardown: Option<&str>,
-    consent: Option<&str>,
-) -> Option<Value> {
+pub fn teardown(place: &Place, teardown: Option<&str>, consent: Option<&str>) -> Option<Value> {
     stop(place);
     let script = teardown?;
     if consent.is_some_and(|fingerprint| !approvals::approved(&place.shared, fingerprint)) {
@@ -638,7 +635,6 @@ pub fn put(value: &mut Value, key: &str, item: Value) {
         object.insert(key.to_owned(), item);
     }
 }
-
 
 pub fn same_folder(left: &Path, right: &Path) -> bool {
     match (fs::canonicalize(left), fs::canonicalize(right)) {
@@ -844,7 +840,7 @@ fn read_status(folder: &OwnFolder) -> Option<Status> {
 
 /// A file that cmux keeps in a git folder is larger than [`MAX_OWN_BYTES`].
 #[derive(Clone, Copy, Debug)]
-struct TooLarge;
+pub struct TooLarge;
 
 /// The bytes of the small file `name` in the folder `folder` of a work
 /// tree, read as a file that cmux keeps in a git folder is read

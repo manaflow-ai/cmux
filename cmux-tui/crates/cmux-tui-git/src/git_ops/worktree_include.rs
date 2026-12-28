@@ -798,11 +798,7 @@ mod at {
     }
 
     impl Folder {
-        pub fn folder(
-            &self,
-            _relative: &Path,
-            _like: Option<&Folder>,
-        ) -> io::Result<Folder> {
+        pub fn folder(&self, _relative: &Path, _like: Option<&Folder>) -> io::Result<Folder> {
             Err(io::ErrorKind::Unsupported.into())
         }
 

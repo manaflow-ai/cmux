@@ -16,10 +16,10 @@ use serde_json::json;
 use super::record::{Base, Bytes, Coverage, Included, Limits, Skip, SkipCode, saturate};
 use super::scan::{self, Kind, Layout, failed, refused};
 use super::store::Scratch;
+use crate::git_ops::GitOpError;
 use crate::git_ops::Repository;
 use crate::git_ops::run::GitFailure;
 use crate::git_ops::write_run::{Bound, WriteGit};
-use crate::git_ops::GitOpError;
 
 /// Reading and hashing a repository's files.
 const HASH_DEADLINE: Duration = Duration::from_secs(120);

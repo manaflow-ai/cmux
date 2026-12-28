@@ -741,8 +741,10 @@ fn a_head_dial_holds_the_barrier_at_head_ready_until_the_extend() {
     if let Some(mounted) = projected.mounted.lock().unwrap().take() {
         mounted.unmount();
     }
-    let state =
-        cmux_tui_platform::platform::workspace_state_dir().unwrap().join("projections").join("test-extend");
+    let state = cmux_tui_platform::platform::workspace_state_dir()
+        .unwrap()
+        .join("projections")
+        .join("test-extend");
     let _ = std::fs::remove_dir_all(&state);
 }
 
@@ -825,7 +827,8 @@ fn a_whole_remount_after_the_head_daemon_ended_opens_the_barrier() {
     if let Some(mounted) = projected.mounted.lock().unwrap().take() {
         mounted.unmount();
     }
-    let state = cmux_tui_platform::platform::workspace_state_dir().unwrap().join("projections").join(name);
+    let state =
+        cmux_tui_platform::platform::workspace_state_dir().unwrap().join("projections").join(name);
     let _ = std::fs::remove_dir_all(&state);
 }
 
@@ -968,7 +971,10 @@ fn a_head_whose_whole_folder_never_comes_ends_at_its_head() {
         {
             mounted.unmount();
         }
-        let state = cmux_tui_platform::platform::workspace_state_dir().unwrap().join("projections").join(name);
+        let state = cmux_tui_platform::platform::workspace_state_dir()
+            .unwrap()
+            .join("projections")
+            .join(name);
         let _ = std::fs::remove_dir_all(&state);
     };
 

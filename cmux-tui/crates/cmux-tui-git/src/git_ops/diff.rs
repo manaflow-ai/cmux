@@ -180,10 +180,7 @@ pub fn continuation(
     Ok(Some(metadata))
 }
 
-pub fn read(
-    repository: &Repository,
-    fields: &Map<String, Value>,
-) -> Result<Value, GitOpError> {
+pub fn read(repository: &Repository, fields: &Map<String, Value>) -> Result<Value, GitOpError> {
     let scope = fields.get("scope").and_then(Value::as_str).unwrap_or("uncommitted");
     pathspecs(fields)?;
     if let Some(value) = continuation(repository, fields, OPERATION)? {
@@ -200,10 +197,7 @@ pub fn read(
 /// commit ids the repository already has (a pull request's head and base, read
 /// with no fetch). A missing one is `commit_missing`, so the caller reads the
 /// diff elsewhere.
-fn commits(
-    repository: &Repository,
-    fields: &Map<String, Value>,
-) -> Result<Comparison, GitOpError> {
+fn commits(repository: &Repository, fields: &Map<String, Value>) -> Result<Comparison, GitOpError> {
     let field = |name: &'static str| {
         fields.get(name).and_then(Value::as_str).ok_or_else(|| {
             GitOpError::validation_invalid(Some(name), "the commits scope needs base and head")

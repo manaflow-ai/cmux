@@ -1,21 +1,22 @@
 //! Checkout, head-first fill, delta checkout, submodule/LFS, and failure-classification helpers for [`super::Seed`].
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use cmux_git::sync_barrier::Sync as Barrier;
 
+use super::run_helpers::{HOT_COMMITS, HOT_MAX};
 use super::*;
 
 impl Seed {
-    fn checkout(&mut self) -> Result<(), Failed> {
+    pub(super) fn checkout(&mut self) -> Result<(), Failed> {
         let sparse = self.params.sparse.clone();
         self.check_out_work(sparse.as_deref())?;
         self.finish_checkout()
     }
 
     /// The head: WORK through [`head_patterns`], the index left at WORK for the fill.
-    fn checkout_head(&mut self, head: &HeadFirst) -> Result<(), Failed> {
+    pub(super) fn checkout_head(&mut self, head: &HeadFirst) -> Result<(), Failed> {
         let marker = self.folder.join(".git").join(FILLING);
         std::fs::write(&marker, b"{\"fill\":0}\n")
             .map_err(|error| failed("seed.checkout_failed", format!("fatal: {error}")))?;
@@ -70,7 +71,7 @@ impl Seed {
     /// Marks the head on the barrier unless a start there would run a command or miss its
     /// instructions ([`cmux_git::harness_head::head_allowed`]); the job's status says so.
     /// Whether it marked the head.
-    fn mark_head(&self, head: &HeadFirst, barrier: &mut Barrier) -> bool {
+    pub(super) fn mark_head(&self, head: &HeadFirst, barrier: &mut Barrier) -> bool {
         let folders = head.folders();
         let folders: Vec<&Path> = folders.iter().map(Path::new).collect();
         let marked = cmux_git::harness_head::head_allowed(&self.folder, &folders)
@@ -95,7 +96,7 @@ impl Seed {
     /// barrier's ledger ([`Barrier::filled`]), so a tool that only reads it runs now
     /// (`cmux_git::native_hook`). Nothing here fails the seed: whatever did not land, the
     /// whole checkout in [`Self::fill`] fetches, as before.
-    fn play_while_filling(
+    pub(super) fn play_while_filling(
         &mut self,
         head: &HeadFirst,
         barrier: &mut Barrier,
@@ -234,7 +235,7 @@ impl Seed {
     /// The rest of the checkout, under the barrier the head was marked on. The index is
     /// still WORK, so `/*` brings every other path in as WORK has it (the person's
     /// edits, deletes and untracked files); only then does the index become INDEX.
-    fn fill(&mut self) -> Result<(), Failed> {
+    pub(super) fn fill(&mut self) -> Result<(), Failed> {
         self.recheck()?;
         let wrap = |failure: Failure| step_failed(&failure, "seed.checkout_failed");
         worktree::configure(&self.git, &self.chosen, &self.folder, Some("/*")).map_err(wrap)?;
@@ -258,7 +259,7 @@ impl Seed {
                 {
                     let pause = Duration::from_millis(20);
                     std::thread::sleep(pause);
-                    super::git::count("sleep index.lock", pause);
+                    crate::git_seed::git::count("sleep index.lock", pause);
                 }
                 result => return result,
             }
@@ -269,7 +270,7 @@ impl Seed {
     /// adds and deletes, the previous seed's untracked files included),
     /// HEAD moves to the new head, then INDEX and the stash as in a full
     /// seed. Ignored files stay.
-    fn checkout_delta(&mut self, since: &str) -> Result<(), Failed> {
+    pub(super) fn checkout_delta(&mut self, since: &str) -> Result<(), Failed> {
         self.recheck()?;
         self.job.enter(Phase::Checkout);
         let wrap = |failure: Failure| step_failed(&failure, "seed.checkout_failed");
@@ -350,7 +351,7 @@ impl Seed {
     /// `changed`: a delta seed's `diff-tree -z` of the two WORK trees; it
     /// needs the network only when a submodule commit or `.gitmodules`
     /// changed.
-    fn submodules(&mut self, changed: Option<&[u8]>) -> Result<(), Failed> {
+    pub(super) fn submodules(&mut self, changed: Option<&[u8]>) -> Result<(), Failed> {
         self.recheck()?;
         if !self.folder.join(".gitmodules").is_file() {
             return Ok(());
@@ -375,7 +376,7 @@ impl Seed {
 
     /// `changed`: as for [`Self::submodules`]; a delta seed pulls only the
     /// changed paths, and only when one of them is an LFS file.
-    fn lfs(&mut self, changed: Option<&[u8]>) -> Result<(), Failed> {
+    pub(super) fn lfs(&mut self, changed: Option<&[u8]>) -> Result<(), Failed> {
         self.recheck()?;
         if !self.params.lfs {
             return Ok(());
@@ -501,4 +502,3 @@ pub(super) fn clean_folder(folder: &Path, existed: bool) {
         }
     }
 }
-

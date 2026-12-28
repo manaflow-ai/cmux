@@ -2,13 +2,13 @@
 
 use std::path::Path;
 
-use super::FILLING;
-use super::super::git::Git;
-use super::super::params::HeadFirst;
 use super::super::SeedRefusal;
+use super::super::git::{Credential, Git};
+use super::super::params::HeadFirst;
+use super::FILLING;
 
 /// Whether `folder`'s last head-first seed never finished its fill.
-pub(super) fn fill_unfinished(folder: &Path) -> bool {
+pub(in crate::git_seed) fn fill_unfinished(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder.join(".git").join(FILLING)).is_ok()
 }
 
@@ -16,7 +16,7 @@ pub(super) fn fill_unfinished(folder: &Path) -> bool {
 /// (RFD 0139 readiness: acpmux reads it and tells a client that asked, `_acpmux/fill`). Only
 /// the marker's presence means "not whole"; its text is a hint, written whole by a rename, and
 /// nothing fails on it. Never writes once the marker is gone (the fill ended).
-pub(super) fn write_fill(folder: &Path, fill: u8) {
+pub(in crate::git_seed) fn write_fill(folder: &Path, fill: u8) {
     let git_dir = folder.join(".git");
     let marker = git_dir.join(FILLING);
     if std::fs::symlink_metadata(&marker).is_err() {
@@ -32,7 +32,7 @@ pub(super) fn write_fill(folder: &Path, fill: u8) {
 /// The fill after `done` of `total` download chunks: the head and hot files are in place
 /// before the first chunk, so the figure starts at 10 and reaches 99 with the last chunk; 100
 /// is the marker's removal, once the whole tree is checked out.
-pub(super) fn fill_after(done: usize, total: usize) -> u8 {
+pub(in crate::git_seed) fn fill_after(done: usize, total: usize) -> u8 {
     if total == 0 {
         return 99;
     }
@@ -46,7 +46,7 @@ pub(super) fn fill_after(done: usize, total: usize) -> u8 {
 /// `/.claude/` matches only `.claude`: with a subpath inside it (`.claude/skills/task`),
 /// `!/.claude/*/` would leave `.claude/rules/` out. So each harness folder also gets
 /// `/.claude/**`, which matches every folder below it, after every exclusion.
-pub(super) fn head_patterns(head: &HeadFirst) -> String {
+pub(in crate::git_seed) fn head_patterns(head: &HeadFirst) -> String {
     let mut patterns = String::from("/*\n!/*/\n");
     let mut folders = vec![String::new()];
     let mut at = String::new();
@@ -65,13 +65,13 @@ pub(super) fn head_patterns(head: &HeadFirst) -> String {
 }
 
 /// How many of HEAD's last commits name the hot files ([`Seed::hot_files`]).
-const HOT_COMMITS: usize = 50;
+pub(super) const HOT_COMMITS: usize = 50;
 /// Most hot files a seed checks out before the rest downloads.
-const HOT_MAX: usize = 4000;
+pub(super) const HOT_MAX: usize = 4000;
 
 /// The ledger lines of a marked head ([`head_patterns`]): the root's own files, each
 /// subpath folder's own files, and every head folder's harness folders whole.
-pub(super) fn head_ledger(head: &HeadFirst) -> Vec<String> {
+pub(in crate::git_seed) fn head_ledger(head: &HeadFirst) -> Vec<String> {
     let mut lines = vec![String::from("/")];
     let mut folders = vec![String::new()];
     let mut at = String::new();
@@ -92,8 +92,8 @@ pub(super) fn head_ledger(head: &HeadFirst) -> Vec<String> {
 /// What a filling checkout holds past its head, as ledger lines: a file (`a/b.rs`), a
 /// folder's own files (`a/`) or a folder whole (`a/**`).
 #[derive(Default)]
-pub(super) struct Widened {
-    pub(super) lines: std::collections::BTreeSet<String>,
+pub(in crate::git_seed) struct Widened {
+    pub(in crate::git_seed) lines: std::collections::BTreeSet<String>,
 }
 
 impl Widened {
@@ -102,7 +102,7 @@ impl Widened {
     /// it that an earlier line brought in, and a later pattern wins: so every such pair
     /// comes first, parents before children (the set's order), and the lines that only
     /// include (files, whole folders) come last, where nothing excludes them again.
-    pub(super) fn patterns(&self, head: &HeadFirst) -> String {
+    pub(in crate::git_seed) fn patterns(&self, head: &HeadFirst) -> String {
         let mut patterns = head_patterns(head);
         for line in &self.lines {
             if line != "/" && line.ends_with('/') {
@@ -122,7 +122,7 @@ impl Widened {
 
 /// Whether a non-cone sparse pattern names `path` as it is: no glob, escape or comment
 /// character, no leading `!` and no surrounding space.
-pub(super) fn literal_path(path: &str) -> bool {
+pub(in crate::git_seed) fn literal_path(path: &str) -> bool {
     !path.is_empty()
         && path.trim() == path
         && !path.starts_with('!')
@@ -143,7 +143,7 @@ const DOWNLOAD_CHUNK: usize = 1000;
 /// not. `git backfill` would do it too, but it walks the whole history's trees first:
 /// minutes of CPU on cmux before its first blob. False when a fetch failed.
 #[cfg(test)]
-pub(super) fn download_missing(
+pub(in crate::git_seed) fn download_missing(
     git: &Git,
     credential: &Credential,
     folder: &Path,
@@ -154,7 +154,7 @@ pub(super) fn download_missing(
 
 /// [`download_missing`], calling `chunk_done(done, total)` after each chunk lands (and once
 /// with `(0, total)` before the first).
-pub(super) fn download_missing_counted(
+pub(in crate::git_seed) fn download_missing_counted(
     git: &Git,
     credential: &Credential,
     folder: &Path,
@@ -200,8 +200,8 @@ pub(super) fn download_missing_counted(
 /// Refuses a folder that holds something other than this repository: a
 /// non-empty folder without `.git`, or a clone of another remote.
 /// The checkout's github.com helper (`cmux github setup`'s key, local).
-const HELPER_KEY: &str = "credential.https://github.com.helper";
-const USE_HTTP_PATH_KEY: &str = "credential.https://github.com.useHttpPath";
+pub(super) const HELPER_KEY: &str = "credential.https://github.com.helper";
+pub(super) const USE_HTTP_PATH_KEY: &str = "credential.https://github.com.useHttpPath";
 
 pub fn check_folder(git: &Git, folder: &Path, url: &str) -> Result<(), SeedRefusal> {
     let not_empty =
@@ -227,7 +227,7 @@ pub fn check_folder(git: &Git, folder: &Path, url: &str) -> Result<(), SeedRefus
 }
 
 /// `remote.origin.url` as configured (never rewritten by `insteadOf`).
-fn origin_url(git: &Git, folder: &Path) -> Option<String> {
+pub(super) fn origin_url(git: &Git, folder: &Path) -> Option<String> {
     let out = git
         .quiet(
             Some(folder),
@@ -241,7 +241,7 @@ fn origin_url(git: &Git, folder: &Path) -> Option<String> {
 /// Whether two remote URLs name one GitHub repository: `https://github.com/O/N(.git)`,
 /// `git@github.com:O/N(.git)` and `ssh://git@github.com/O/N(.git)` alike, owner and name
 /// compared as GitHub does (case aside). Any other URL must be the same string.
-pub(super) fn same_github_repo(a: &str, b: &str) -> bool {
+pub(in crate::git_seed) fn same_github_repo(a: &str, b: &str) -> bool {
     fn repo(url: &str) -> Option<String> {
         let url = url.trim();
         let rest = ["https://github.com/", "ssh://git@github.com/", "git@github.com:"]
@@ -258,4 +258,3 @@ pub(super) fn same_github_repo(a: &str, b: &str) -> bool {
     }
     a == b || matches!((repo(a), repo(b)), (Some(x), Some(y)) if x == y)
 }
-
