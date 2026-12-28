@@ -62,6 +62,7 @@ describe("Combobox keyboard IME and Shift guards", () => {
     const submitted: string[] = [];
     let cancels = 0;
     const queries: string[] = [];
+    const commands: string[] = [];
     root = createRoot(container);
     act(() => {
       root!.render(
@@ -72,6 +73,7 @@ describe("Combobox keyboard IME and Shift guards", () => {
             label="Projects"
             defaultValue="al"
             suggestions={["alpha", "beta"]}
+            onCommand={(event) => commands.push(event.key)}
             onQuery={(q) => queries.push(q)}
             onSubmit={(v) => submitted.push(v)}
             onCancel={() => (cancels += 1)}
@@ -84,14 +86,21 @@ describe("Combobox keyboard IME and Shift guards", () => {
     expect(input).toBeTruthy();
 
     act(() => {
+      const prevented = keyEvent("Escape");
+      prevented.preventDefault();
+      input.dispatchEvent(prevented);
       input.dispatchEvent(keyEvent("Enter", { isComposing: true }));
       input.dispatchEvent(keyEvent("Enter", { keyCode: 229 }));
-      input.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
       input.dispatchEvent(keyEvent("Escape", { isComposing: true }));
       input.dispatchEvent(keyEvent("Escape", { keyCode: 229 }));
-      input.dispatchEvent(keyEvent("Escape", { shiftKey: true }));
       input.dispatchEvent(keyEvent("Tab", { isComposing: true }));
       input.dispatchEvent(keyEvent("Tab", { keyCode: 229 }));
+    });
+    expect(commands).toEqual([]);
+
+    act(() => {
+      input.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+      input.dispatchEvent(keyEvent("Escape", { shiftKey: true }));
     });
     expect(submitted).toEqual([]);
     expect(cancels).toBe(0);

@@ -418,8 +418,9 @@ export function Combobox({
     return selected ?? completedKey ?? matchingCurrent ?? firstMatch ?? typed;
   };
   const onKeyDown = (event: BaseUIKeyEvent) => {
-    onCommand?.(event);
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    onCommand?.(event);
+    if (event.defaultPrevented) return;
     const plainArrow =
       !event.metaKey &&
       !event.ctrlKey &&
