@@ -2594,7 +2594,8 @@ export function ContextRing({
     // Escape closes the card however it opened and takes the press from the composer.
     if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
       // Move focus to the ring before closing, or the ring's focus would reopen the card.
@@ -2632,7 +2633,8 @@ export function ContextRing({
   // Tab in the open card: Shift-Tab off the first button goes to the ring, Tab off the last goes past it. A document listener like Escape's, since the card is a portal.
   const tabFromCard = useRef<(event: KeyboardEvent) => void>(() => {});
   tabFromCard.current = (event) => {
-    if (event.key !== "Tab") return;
+    if (event.key !== "Tab" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const buttons = cardButtons();
     const at = buttons.indexOf(event.target as HTMLElement);
     if (at < 0) return;
@@ -2671,7 +2673,18 @@ export function ContextRing({
         }}
         onKeyDown={(event) => {
           // Tab enters the open card (a portal, outside the page's tab order).
-          if (event.key !== "Tab" || event.shiftKey || !shown) return;
+          if (
+            event.key !== "Tab" ||
+            event.shiftKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            !shown
+          )
+            return;
           const first = cardButtons()[0];
           if (!first) return;
           event.preventDefault();
