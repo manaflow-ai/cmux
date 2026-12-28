@@ -748,10 +748,98 @@ def _prism_cached_tree(target_commit: str) -> Optional[Tuple[Path, str, str]]:
     return store, tree_hash, bench
 
 
+def _prism_install_index_atomic(src: Path, dst: Path) -> None:
+    try:
+        os.replace(src, dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    fd, tmp_name = tempfile.mkstemp(prefix=".cmux-prism-index-", dir=str(dst.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.close(fd)
+        shutil.copyfile(src, tmp_path)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _prism_resolve_wt_gitdir(path: Path) -> Optional[Path]:
+    dot_git = path / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        raw = dot_git.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw.startswith("gitdir: "):
+        return None
+    gd = Path(raw[len("gitdir: ") :])
+    if not gd.is_absolute():
+        gd = (path / gd).resolve()
+    return gd if gd.is_dir() else None
+
+
+def _try_prism_git_index(
+    stage_dir: Path,
+    wt_gitdir: Optional[Path],
+    common_gitdir: Optional[Path],
+    target_commit: str,
+    bench: str,
+    env: dict,
+) -> bool:
+    """Write a stat-exact Git index inside STAGE_DIR via `prism-bench git-index`.
+
+    Leaves `path/.git` untouched and installs the index atomically into
+    `wt_gitdir/index`. Returns False on any failure so `_try_prism_materialize`
+    falls back cleanly to `git read-tree HEAD` + `git update-index --refresh`.
+    """
+    if wt_gitdir is None or common_gitdir is None or not (common_gitdir / "objects").is_dir():
+        return False
+    shim = stage_dir / ".git"
+    try:
+        shim.mkdir()
+        os.symlink(common_gitdir / "objects", shim / "objects")
+        for extra in ("refs", "packed-refs"):
+            src = common_gitdir / extra
+            if src.exists():
+                os.symlink(src, shim / extra)
+        (shim / "HEAD").write_text(f"{target_commit}\n", encoding="utf-8")
+        proc = subprocess.run(
+            [bench, "git-index", str(stage_dir), target_commit],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        idx_file = shim / "index"
+        if proc.returncode != 0 or not idx_file.is_file():
+            return False
+        _prism_install_index_atomic(idx_file, wt_gitdir / "index")
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        shutil.rmtree(shim, ignore_errors=True)
+
+
 def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_hash: str, bench: str) -> bool:
     """Hydrate PATH directly from local Prism CAS via APFS CoW `prism-bench materialize --clone`."""
     try:
         env = _prism_daemon_env()
+        wt_gitdir = _prism_resolve_wt_gitdir(path)
+        common_gitdir: Optional[Path] = None
+        if wt_gitdir is not None:
+            try:
+                raw_common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+                if raw_common:
+                    common_gitdir = Path(raw_common)
+            except GitError:
+                common_gitdir = None
+        indexed = False
         with tempfile.TemporaryDirectory(prefix=".cmux-prism-stage-", dir=str(path.parent)) as stage_parent:
             stage_dir = Path(stage_parent) / "checkout"
             proc = subprocess.run(
@@ -764,12 +852,14 @@ def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_has
             )
             if proc.returncode != 0 or not stage_dir.is_dir():
                 return False
+            indexed = _try_prism_git_index(stage_dir, wt_gitdir, common_gitdir, target_commit, bench, env)
             for name in os.listdir(stage_dir):
                 if name == ".git":
                     continue
                 os.replace(stage_dir / name, path / name)
-        git(path, "read-tree", "HEAD")
-        git(path, "update-index", "--refresh", "-q", check=False)
+        if not indexed:
+            git(path, "read-tree", "HEAD")
+            git(path, "update-index", "--refresh", "-q", check=False)
         return True
     except (OSError, subprocess.SubprocessError, GitError):
         _empty_except_git(path)

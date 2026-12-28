@@ -318,6 +318,7 @@ export class SpanNotes {
   private key = "";
   private store: ChangelogStore | null = null;
   private loaded: ReleaseNotes[] | undefined;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The span's notes loaded, failed, came back empty or took too long: the card's words are final. */
   settled = false;
   /** The span's notes answered (loaded, failed or came back empty), not only took too long: no later
@@ -342,7 +343,16 @@ export class SpanNotes {
     this.onChange();
   }
 
+  /** Cancels any pending settle timer and drops in-flight loads so unmounted surfaces receive no stale callbacks. */
+  dispose(): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+    this.store = null;
+  }
+
   private load(key: string, span: UpdateSpan): void {
+    clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
     this.key = key;
     this.loaded = undefined;
     this.done = false;
@@ -351,7 +361,8 @@ export class SpanNotes {
     const store = new ChangelogStore(this.client);
     this.store = store;
     // Notes that never answer leave the card showing the host's items after a while.
-    setTimeout(() => {
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = undefined;
       if (this.store === store) this.settle();
     }, SPAN_SETTLE_MS);
     // The build list the host kept on disk first: after a relaunch the network's answered after the
@@ -368,6 +379,8 @@ export class SpanNotes {
       .catch(() => undefined)
       .finally(() => {
         if (this.store !== store) return;
+        clearTimeout(this.settleTimer);
+        this.settleTimer = undefined;
         this.done = true;
         if (this.settled) this.onChange();
         else this.settle();

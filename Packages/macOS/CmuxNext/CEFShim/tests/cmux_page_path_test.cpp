@@ -822,6 +822,107 @@ int main() {
            "C++ artifact bootstrap deduplicates unchanged cmux-render-size heights");
   }
 
+  // CMUXPK02 solid-block XZ + standalone archive lookup.
+  {
+    auto append_le32 = [](std::string* dst, uint32_t v) {
+      dst->push_back(static_cast<char>(v & 0xff));
+      dst->push_back(static_cast<char>((v >> 8) & 0xff));
+      dst->push_back(static_cast<char>((v >> 16) & 0xff));
+      dst->push_back(static_cast<char>((v >> 24) & 0xff));
+    };
+    struct V2Rec {
+      std::string name;
+      uint32_t block_idx;
+      uint32_t data_off;
+      uint32_t data_len;
+      std::string standalone;
+    };
+    auto make_v2 = [&](std::vector<V2Rec> recs, const std::vector<std::string>& blocks) {
+      std::sort(recs.begin(), recs.end(), [](const V2Rec& a, const V2Rec& b) { return a.name < b.name; });
+      std::string out("CMUXPK02", 8);
+      append_le32(&out, static_cast<uint32_t>(recs.size()));
+      append_le32(&out, static_cast<uint32_t>(blocks.size()));
+      const uint32_t entries_end = 16u + static_cast<uint32_t>(recs.size()) * 20u;
+      const uint32_t tables_end = entries_end + static_cast<uint32_t>(blocks.size()) * 8u;
+      uint32_t name_off = tables_end;
+      uint32_t data_off = tables_end;
+      for (const auto& r : recs) data_off += static_cast<uint32_t>(r.name.size());
+      for (const auto& r : recs) {
+        append_le32(&out, name_off);
+        append_le32(&out, static_cast<uint32_t>(r.name.size()));
+        append_le32(&out, r.block_idx);
+        if (!r.standalone.empty()) {
+          append_le32(&out, data_off);
+          append_le32(&out, static_cast<uint32_t>(r.standalone.size()));
+          data_off += static_cast<uint32_t>(r.standalone.size());
+        } else {
+          append_le32(&out, r.data_off);
+          append_le32(&out, r.data_len);
+        }
+        name_off += static_cast<uint32_t>(r.name.size());
+      }
+      for (const auto& blk : blocks) {
+        append_le32(&out, data_off);
+        append_le32(&out, static_cast<uint32_t>(blk.size()));
+        data_off += static_cast<uint32_t>(blk.size());
+      }
+      for (const auto& r : recs) out.append(r.name);
+      for (const auto& r : recs) {
+        if (!r.standalone.empty()) out.append(r.standalone);
+      }
+      for (const auto& blk : blocks) out.append(blk);
+      return out;
+    };
+
+    const std::string v2dir = base + "/archive-v2-root";
+    mkdir(v2dir.c_str(), 0700);
+    mkdir((v2dir + "/chunks").c_str(), 0700);
+    const std::string part_a = "export const solidA = 'alpha';\n";
+    const std::string part_b = "export const solidB = 'beta';\n";
+    const std::string hot_js = "export const hotDeflate = 1;\n";
+    const std::string solo_xz_raw = "export const soloXz = 2;\n";
+#ifdef __APPLE__
+    const std::string solid_blk = CompressXZ(part_a + part_b);
+    const std::string solo_xz = CompressXZ(solo_xz_raw);
+#else
+    const std::string solid_blk = "\xfd\x37\x7a\x58\x5a\x00";
+    const std::string solo_xz = "\xfd\x37\x7a\x58\x5a\x00";
+#endif
+    WriteBytes(
+        v2dir + "/chunks/chunks.pack",
+        make_v2(
+            {
+                {"a.mjs", 0u, 0u, static_cast<uint32_t>(part_a.size()), ""},
+                {"b.mjs", 0u, static_cast<uint32_t>(part_a.size()), static_cast<uint32_t>(part_b.size()), ""},
+                {"hot.mjs", cmux_shim::kPackedArchiveV2StandaloneDeflate, 0u, 0u, DeflateRaw(hot_js)},
+                {"solo.mjs", cmux_shim::kPackedArchiveV2StandaloneXz, 0u, 0u, solo_xz},
+                {"oob.mjs", 0u, 9999u, 10u, ""},
+                {"badblk.mjs", 1u, 0u, 4u, ""},
+            },
+            {solid_blk, "\xfd\x37\x7a\x58\x5a\x00\xff\xff"}));
+    std::string arch, entry, mime, body;
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/hot.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == hot_js,
+           "CMUXPK02 serves standalone raw-DEFLATE entry");
+#ifdef __APPLE__
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/a.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == part_a,
+           "CMUXPK02 serves first entry from solid XZ block");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/b.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == part_b,
+           "CMUXPK02 serves second entry from solid XZ block");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(v2dir, "/chunks/solo.mjs", &arch, &entry, &mime) &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == solo_xz_raw,
+           "CMUXPK02 serves standalone XZ entry");
+    Expect(!cmux_shim::ReadPackedArchivePage(arch, "oob.mjs", &body) && body.empty(),
+           "CMUXPK02 rejects out-of-bounds solid slice");
+#endif
+    Expect(!cmux_shim::ReadPackedArchivePage(arch, "badblk.mjs", &body) && body.empty(),
+           "CMUXPK02 rejects corrupt solid XZ block");
+    Expect(!cmux_shim::ReadPackedArchivePage(arch, "missing.mjs", &body) && body.empty(),
+           "CMUXPK02 returns false for missing entry");
+  }
+
   std::string cleanup = "rm -rf '" + made + "' '" + base + "'";
   if (system(cleanup.c_str()) != 0) std::cerr << "warning: could not remove " << base << "\n";
   std::cout << g_cases << " cases, " << g_failures << " failures\n";

@@ -36,6 +36,7 @@
 //! it answered ok (start 20.9 s, at about 100 s), and the retry's machine then lost its start to its own approvals
 //! restart (`daemon.restarting`), so the run failed though its first machine worked.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
@@ -489,7 +490,7 @@ fn kept(released: &Released) -> Option<&str> {
 fn titled(machines: Vec<Value>, name: &str) -> Vec<Value> {
     let mut rows: Vec<Value> =
         machines.into_iter().filter(|row| at(row, "title").as_str() == Some(name)).collect();
-    rows.sort_by_key(|row| made_ms(row).unwrap_or(i64::MAX));
+    rows.sort_by_key_erased(|row| made_ms(row).unwrap_or(i64::MAX));
     rows
 }
 

@@ -105,7 +105,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "reorder"],
         category: "tab",
         symbol: "arrow.left",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabGroup", "move", 200).folder("move").label(t("Localizable", "menu.object.moveLeft", "Move Left"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabGroup", "move", 200).folder("move").label(&t("Localizable", "menu.object.moveLeft", "Move Left"))], ..SurfacePlan::DEFAULT },
         targets: &["tab-group"],
         cli_name: "tab-group move-left",
         ..Action::DEFAULT
@@ -117,7 +117,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "reorder"],
         category: "tab",
         symbol: "arrow.right",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabGroup", "move", 201).folder("move").label(t("Localizable", "menu.object.moveRight", "Move Right"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tabGroup", "move", 201).folder("move").label(&t("Localizable", "menu.object.moveRight", "Move Right"))], ..SurfacePlan::DEFAULT },
         targets: &["tab-group"],
         cli_name: "tab-group move-right",
         ..Action::DEFAULT
@@ -898,7 +898,7 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("LayoutActions", "action.terminal.scrollToSelection", "Scroll to Selection"),
         keywords: &["scroll", "scrollback", "selection", "jump"],
-        default_chord: Some(Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "j", modifiers: 0 } }),
+        default_chord: Some(&Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "j", modifiers: 0 } }),
         category: "terminal",
         symbol: "text.viewfinder",
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menu_exemption: Some("liveInput"), ..SurfacePlan::DEFAULT },

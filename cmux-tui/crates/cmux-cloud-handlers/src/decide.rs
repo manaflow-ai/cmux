@@ -3,7 +3,9 @@
 //! list, the creation), asks here, and does the platform work.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
 use crate::args::PortNames;
 use crate::fields::{self, Machine};
@@ -145,6 +147,31 @@ pub enum Prewarm {
     Skip(&'static str),
 }
 
+pub(crate) fn prewarm_borrowed(
+    allowed: bool,
+    loaded: bool,
+    status: Option<&str>,
+    since_failure_ms: Option<u64>,
+    since_attempt_ms: Option<u64>,
+) -> Prewarm {
+    if !allowed {
+        return Prewarm::Skip("notAllowed");
+    }
+    match status {
+        Some(status) if PREWARM_GONE.contains(&status) => return Prewarm::Skip("gone"),
+        // Not in a loaded list: not this account's machine. An unloaded list knows nothing yet.
+        None if loaded => return Prewarm::Skip("notListed"),
+        _ => {}
+    }
+    if since_failure_ms.is_some_and(|ms| ms < PREWARM_RETRY_AFTER_MS) {
+        return Prewarm::Skip("coolingDown");
+    }
+    if since_attempt_ms.is_some_and(|ms| ms < PREWARM_REPEAT_AFTER_MS) {
+        return Prewarm::Skip("recent");
+    }
+    Prewarm::Resume
+}
+
 /// Starts the machine on any sign of intent, whatever status the app last saw, while Cloud may be
 /// called: the app's status lags the platform's (a machine the idle window paused still reads
 /// `running` here until the next list), and a start of an awake machine changes nothing on the
@@ -153,22 +180,13 @@ pub enum Prewarm {
 /// is skipped. Before, only a machine the app saw `paused` was started, and the production census
 /// showed almost no prewarm reaching the platform (2026-12-04). Leo, 2026-12-03: "use the tech".
 pub fn prewarm(facts: &PrewarmFacts) -> Prewarm {
-    if !facts.allowed {
-        return Prewarm::Skip("notAllowed");
-    }
-    match facts.status.as_deref() {
-        Some(status) if PREWARM_GONE.contains(&status) => return Prewarm::Skip("gone"),
-        // Not in a loaded list: not this account's machine. An unloaded list knows nothing yet.
-        None if facts.loaded => return Prewarm::Skip("notListed"),
-        _ => {}
-    }
-    if facts.since_failure_ms.is_some_and(|ms| ms < PREWARM_RETRY_AFTER_MS) {
-        return Prewarm::Skip("coolingDown");
-    }
-    if facts.since_attempt_ms.is_some_and(|ms| ms < PREWARM_REPEAT_AFTER_MS) {
-        return Prewarm::Skip("recent");
-    }
-    Prewarm::Resume
+    prewarm_borrowed(
+        facts.allowed,
+        facts.loaded,
+        facts.status.as_deref(),
+        facts.since_failure_ms,
+        facts.since_attempt_ms,
+    )
 }
 
 /// Whether the app last saw the machine paused: only a start of such a machine is a wake the
@@ -285,13 +303,13 @@ pub fn settled(settled: &Settled) -> Result<Fields, Failure> {
         Some(Creation::Gone) => {
             Err(Failure { reason: Said::key("createDeclined"), code: None, refusal: true })
         }
-        _ => Ok(
-            match json!({"pending": true, "status": "creating", "creation_id": settled.creation_id})
-            {
-                Value::Object(map) => map,
-                _ => Fields::new(),
-            },
-        ),
+        _ => {
+            let mut map = Fields::new();
+            map.insert("pending".to_owned(), Value::Bool(true));
+            map.insert("status".to_owned(), Value::String("creating".to_owned()));
+            map.insert("creation_id".to_owned(), Value::String(settled.creation_id.clone()));
+            Ok(map)
+        }
     }
 }
 
@@ -342,36 +360,59 @@ fn palette_status(
     desktop: bool,
     wants_desktop: bool,
 ) -> (PaletteTargetState, Option<PaletteTargetIntent>) {
-    let status = status.trim().to_ascii_lowercase();
-    match status.as_str() {
-        // These are in-flight transitions. Keep the row visible with its transition state,
-        // but do not offer setup/recovery until the Cloud control plane settles it.
-        "pausing" => (
+    let s = status.trim();
+    let first = s.as_bytes().first().copied().unwrap_or(0) | 0x20;
+    enum StatusClass {
+        Pausing,
+        Paused,
+        Starting,
+        Running,
+        Deleting,
+        Other,
+    }
+    let class = match (s.len(), first) {
+        (5, b'r') if s.eq_ignore_ascii_case("ready") => StatusClass::Running,
+        (6, b'p') if s.eq_ignore_ascii_case("paused") => StatusClass::Paused,
+        (6, b'a') if s.eq_ignore_ascii_case("active") => StatusClass::Running,
+        (7, b'p') if s.eq_ignore_ascii_case("pausing") => StatusClass::Pausing,
+        (7, b'b') if s.eq_ignore_ascii_case("booting") => StatusClass::Starting,
+        (7, b'r') if s.eq_ignore_ascii_case("running") => StatusClass::Running,
+        (8, b's') if s.eq_ignore_ascii_case("starting") => StatusClass::Starting,
+        (8, b'c') if s.eq_ignore_ascii_case("creating") => StatusClass::Starting,
+        (8, b'r') if s.eq_ignore_ascii_case("resuming") => StatusClass::Starting,
+        (8, b'd') if s.eq_ignore_ascii_case("deleting") => StatusClass::Deleting,
+        (9, b's') if s.eq_ignore_ascii_case("suspended") => StatusClass::Paused,
+        (9, b'c') if s.eq_ignore_ascii_case("connected") => StatusClass::Running,
+        (12, b'p') if s.eq_ignore_ascii_case("provisioning") => StatusClass::Starting,
+        _ => StatusClass::Other,
+    };
+    match class {
+        StatusClass::Pausing => (
             PaletteTargetState::Resume,
             if wants_desktop { None } else { Some(PaletteTargetIntent::Choose) },
         ),
-        "paused" | "suspended" => {
+        StatusClass::Paused => {
             if wants_desktop && !desktop {
                 (PaletteTargetState::Resume, Some(PaletteTargetIntent::StartDesktop))
             } else {
                 (PaletteTargetState::Resume, Some(PaletteTargetIntent::Choose))
             }
         }
-        "starting" | "creating" | "provisioning" | "resuming" | "booting" => {
+        StatusClass::Starting => {
             (PaletteTargetState::Starting, (!wants_desktop).then_some(PaletteTargetIntent::Choose))
         }
-        "running" | "ready" | "connected" | "active" => {
+        StatusClass::Running => {
             if wants_desktop && !desktop {
                 (PaletteTargetState::DesktopUnavailable, Some(PaletteTargetIntent::StartDesktop))
             } else {
                 (PaletteTargetState::Ready, Some(PaletteTargetIntent::Choose))
             }
         }
-        "deleting" => (
+        StatusClass::Deleting => (
             PaletteTargetState::Unavailable,
             if wants_desktop { None } else { Some(PaletteTargetIntent::Choose) },
         ),
-        _ => (
+        StatusClass::Other => (
             PaletteTargetState::Unavailable,
             if wants_desktop && !desktop {
                 Some(PaletteTargetIntent::CreateDesktop)
@@ -396,29 +437,33 @@ pub fn palette_targets(wants_desktop: bool, machines: &[PaletteMachine]) -> Vec<
             intent: Some(PaletteTargetIntent::CreateDesktop),
         }];
     }
-    let mut rows: Vec<(usize, PaletteTargetRow, bool, u8)> = machines
-        .iter()
-        .enumerate()
-        .map(|(index, machine)| {
-            let (state, intent) = palette_status(&machine.status, machine.desktop, wants_desktop);
-            let actionability = match state {
-                PaletteTargetState::Ready => 0,
-                PaletteTargetState::Resume => 1,
-                PaletteTargetState::Starting => 2,
-                PaletteTargetState::DesktopUnavailable => 3,
-                PaletteTargetState::Unavailable | PaletteTargetState::Empty => 4,
-            };
-            let title = machine.title.trim();
-            (
-                index,
-                PaletteTargetRow { id: machine.id.clone(), title: title.to_owned(), state, intent },
-                machine.desktop,
-                actionability,
-            )
-        })
-        .collect();
-    rows.sort_by_key(|(index, _, desktop, actionability)| (!*desktop, *actionability, *index));
-    rows.into_iter().map(|(_, row, _, _)| row).collect()
+    let mut order: Vec<(u8, usize, PaletteTargetState, Option<PaletteTargetIntent>)> =
+        Vec::with_capacity(machines.len());
+    for (index, machine) in machines.iter().enumerate() {
+        let (state, intent) = palette_status(&machine.status, machine.desktop, wants_desktop);
+        let actionability: u8 = match state {
+            PaletteTargetState::Ready => 0,
+            PaletteTargetState::Resume => 1,
+            PaletteTargetState::Starting => 2,
+            PaletteTargetState::DesktopUnavailable => 3,
+            PaletteTargetState::Unavailable | PaletteTargetState::Empty => 4,
+        };
+        let rank = (u8::from(!machine.desktop) << 4) | actionability;
+        order.push((rank, index, state, intent));
+    }
+    order.sort_unstable_by_key(|&(rank, index, _, _)| (rank, index));
+    let mut out = Vec::with_capacity(order.len());
+    for (_, index, state, intent) in order {
+        if let Some(machine) = machines.get(index) {
+            out.push(PaletteTargetRow {
+                id: machine.id.clone(),
+                title: machine.title.trim().to_owned(),
+                state,
+                intent,
+            });
+        }
+    }
+    out
 }
 
 /// How Open Desktop shows a machine's desktop.
@@ -518,7 +563,7 @@ pub fn detail(text: &str) -> String {
 pub fn port_failure(code: Option<&str>, text: &str, names: &PortNames) -> Said {
     match code {
         Some("cmux.cloud.port_limit") => names.said("portLimit", &[]),
-        _ => names.said("portFailed", &[&detail(text)]),
+        _ => names.said("portFailed", &[text.trim().trim_end_matches('.')]),
     }
 }
 

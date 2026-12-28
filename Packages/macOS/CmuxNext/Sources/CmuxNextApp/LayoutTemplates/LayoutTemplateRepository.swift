@@ -79,10 +79,7 @@ actor LayoutTemplateRepository {
 
     private func write(_ list: [LayoutTemplate]) throws {
         if let fileURL {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(Document(templates: list))
+            let data = try JSONCoders.encodeISO8601PrettySorted(Document(templates: list))
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
         }

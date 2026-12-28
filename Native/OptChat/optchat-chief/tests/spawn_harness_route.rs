@@ -3,7 +3,7 @@
 //! grokbot they auto route stuff all the time"), unless the person turned it
 //! off with cmux.json `chief.autoRouteSubagents`.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -64,6 +64,7 @@ fn sub_harnesses(h: &Harness) -> Vec<String> {
 /// defaults or whatnot yet"): only the person turns it on.
 #[test]
 fn auto_route_is_off_unless_the_person_turns_it_on() {
+    let _env = crate::env_guard::lock();
     assert!(!auto_route_on(None));
     assert!(!auto_route_on(Some(&json!({}))));
     assert!(auto_route_on(Some(
@@ -80,10 +81,10 @@ fn auto_route_is_off_unless_the_person_turns_it_on() {
 /// One test, so the settings file the env names is not shared across threads.
 #[test]
 fn spawn_harness_routes_the_subagents_and_the_setting_turns_it_off() {
+    let mut _env = crate::env_guard::lock();
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), r#"{"chief": {"autoRouteSubagents": true}}"#).unwrap();
-    // SAFETY: the only test in this binary that reads the settings file.
-    unsafe { std::env::set_var("CMUX_NEXT_CONFIG_FILE", config.path()) };
+    _env.set("CMUX_NEXT_CONFIG_FILE", config.path());
 
     let mut h = Harness::new(default_script());
     h.agents.hold(true);
@@ -134,6 +135,7 @@ fn spawn_harness_routes_the_subagents_and_the_setting_turns_it_off() {
 
 #[test]
 fn pinned_harness_controls_machine_login_selection_and_cached_auth_fallback() {
+    let _env = crate::env_guard::lock();
     for cached_signed_out in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let mut settings = settings(dir.path());
@@ -232,6 +234,7 @@ fn pinned_harness_controls_machine_login_selection_and_cached_auth_fallback() {
 
 #[test]
 fn gateway_fallback_allows_codex_when_subagent_routing_is_off() {
+    let _env = crate::env_guard::lock();
     let engine_dir = tempfile::tempdir().unwrap();
     let engine_file = engine_dir.path().join("engine.json");
     optchat_chief::engine::save(

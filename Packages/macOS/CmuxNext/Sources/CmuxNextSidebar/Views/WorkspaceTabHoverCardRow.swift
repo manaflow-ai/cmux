@@ -51,6 +51,10 @@ final class WorkspaceTabHoverCardRow: NSView {
     private var state: StatusIndicatorState = .idle
     /// The shown tab's line; the detail label shows it fitted to the row (`layout`).
     private var line: WorkspaceTabHoverCardLine?
+    private var cachedDetailTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    var measureDetailTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
 
     override var isFlipped: Bool { true }
 
@@ -138,17 +142,23 @@ final class WorkspaceTabHoverCardRow: NSView {
     /// The width the row needs to show its title and its whole detail line, fill outsets included.
     var preferredWidth: CGFloat {
         let outset = Self.fillOutset
-        let text = title.naturalSize.width + Metrics.space3 + detailWidth(line?.detail ?? "")
+        let detailWidth = self.detailWidth(line?.detail ?? "")
         let trailing = trailingLabel.isHidden ? 0 : trailingLabel.naturalSize.width + Metrics.space3
         // The status mark after the title, and the trailing slot the ✕ (or the unread dot) takes.
         let mark = activity.showsGlyph ? Metrics.space2 + Metrics.smallIconSize : 0
-        let titleLine = title.naturalSize.width + mark
-        let lines = style.twoLines ? max(titleLine, detailWidth(line?.detail ?? "")) : text + mark
+        let titleWidth = title.naturalSize.width
+        let lines = style.twoLines ? max(titleWidth + mark, detailWidth) : titleWidth + Metrics.space3 + detailWidth + mark
         return ceil(2 * outset + WorkspaceHoverCardView.textInset + lines + trailing + Metrics.space2 + Metrics.smallIconSize)
     }
 
     private func detailWidth(_ text: String) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: detail.font ?? Typography.system(.default, size: WorkspaceHoverCardView.tokens.captionSize, weight: .regular)]).width) + 2 * detail.alignmentRectInsets.left
+        let pad = 2 * detail.alignmentRectInsets.left
+        guard !text.isEmpty else { return pad }
+        let font = detail.font ?? Typography.system(.default, size: WorkspaceHoverCardView.tokens.captionSize, weight: .regular)
+        if let cached = cachedDetailTextWidth, cached.text == text, cached.font == font { return cached.width + pad }
+        let measured = measureDetailTextWidth(text, font)
+        cachedDetailTextWidth = (text, font, measured)
+        return measured + pad
     }
 
     override func setFrameSize(_ newSize: NSSize) {

@@ -63,7 +63,7 @@ public final class PaletteController {
     /// (the App's cmux.json writer) to enable it.
     public private(set) lazy var shortcutRecorder = PaletteShortcutRecorder(registry: registry, model: model)
     private var panel: PalettePanel?
-    private weak var parentWindow: NSWindow?
+    weak var parentWindow: NSWindow?
     /// The view the palette centers on instead of its whole window (a chat's own pane, so a split opening beside it
     /// leaves the palette over that chat, not over the divider); nil centers on the window.
     private weak var anchorView: NSView?
@@ -79,13 +79,13 @@ public final class PaletteController {
         frecencyPersistence: (any FrecencyPersisting)? = UserDefaultsFrecencyPersistence(),
         usage: (any PaletteUsageStore)? = nil
     ) {
-        self.registry = registry
-        self.sources = sources
+        self.registry = registry; self.sources = sources
         self.model = PaletteModel(usage: usage ?? LocalPaletteUsageStore(persistence: frecencyPersistence))
         // What an open's first frame does not show (the command page's workspaces and tabs)
         // loads once that frame is committed.
         model.afterFrame = { work in scheduleAfterFrameCommit(work) }
         model.onDismiss = { [weak self] in self?.hide() }
+        model.onHighlightTarget = { [weak self] in self?.sources.onHighlightTarget?($0, self?.parentWindow) }
         // A command that refuses shows why on its row instead of beeping,
         // and the palette comes back on the same page.
         model.performer = { [registry] handler in registry.reportingRefusal(handler) }

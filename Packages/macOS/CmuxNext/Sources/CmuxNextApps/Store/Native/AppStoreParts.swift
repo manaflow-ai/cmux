@@ -9,7 +9,7 @@ class AppStoreSurfaceView: NSView {
         didSet { needsDisplay = true }
     }
     var corner: CGFloat = 0 {
-        didSet { layer?.cornerRadius = corner }
+        didSet { if corner != oldValue { layer?.cornerRadius = corner } }
     }
 
     override init(frame frameRect: NSRect) {

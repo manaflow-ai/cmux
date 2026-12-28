@@ -41,17 +41,28 @@ pub fn secrets_path(dir: &Path, name: &str) -> PathBuf {
 /// A server name: `[a-z0-9_]`, starting with a letter (also the code-mode
 /// namespace `mcp.<name>` and the file name).
 pub fn clean_name(raw: &str) -> String {
-    let mut s: String = raw
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    while s.contains("__") {
-        s = s.replace("__", "_");
+    let trimmed = raw.trim();
+    let first_alnum = trimmed.bytes().find(u8::is_ascii_alphanumeric);
+    let needs_prefix = !first_alnum.is_some_and(|b| b.is_ascii_alphabetic());
+    let mut out = String::with_capacity(trimmed.len() + if needs_prefix { 2 } else { 0 });
+    if needs_prefix {
+        out.push_str("s_");
     }
-    let s = s.trim_matches('_').to_owned();
-    if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) { s } else { format!("s_{s}") }
+    let mut started = false;
+    let mut pending_sep = false;
+    for c in trimmed.chars() {
+        if c.is_ascii_alphanumeric() {
+            if pending_sep {
+                out.push('_');
+                pending_sep = false;
+            }
+            out.push(c.to_ascii_lowercase());
+            started = true;
+        } else if started {
+            pending_sep = true;
+        }
+    }
+    out
 }
 
 /// The record of a remote server someone in cmux connected. `state` is
@@ -120,18 +131,20 @@ pub enum Viewer {
 ///
 /// An unknown scope is seen by the person only (fail closed).
 pub fn visible(scope: Option<&str>, owner: Option<&str>, viewer: &Viewer) -> bool {
-    let chief_of = |v: &Viewer| match v {
-        Viewer::Chief(home) => Some(home.clone()),
-        Viewer::Agent { chief, .. } => chief.clone(),
-        Viewer::Person => None,
-    };
+    fn chief_of(v: &Viewer) -> Option<&str> {
+        match v {
+            Viewer::Chief(home) => Some(home.as_str()),
+            Viewer::Agent { chief, .. } => chief.as_deref(),
+            Viewer::Person => None,
+        }
+    }
     match (scope, viewer) {
         (_, Viewer::Person) => true,
         (None | Some("agents" | "everywhere"), _) => true,
         (Some("allChiefs"), v) => matches!(v, Viewer::Chief(_)),
         (Some("chief"), v) => match owner {
             None => matches!(v, Viewer::Chief(_)),
-            Some(home) => chief_of(v).as_deref() == Some(home),
+            Some(home) => chief_of(v) == Some(home),
         },
         (Some("chat"), Viewer::Agent { session, .. }) => owner == Some(session.as_str()),
         _ => false,

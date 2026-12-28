@@ -7,6 +7,7 @@
 // itself, read once at its start, so a move renders nothing; only the drop changes React state.
 // Starred is never movable and never moves: it carries no `data-movable`.
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How far a press moves, in px, before it is a drag rather than a click.
 const DRAG_START = 4;
@@ -53,6 +54,8 @@ export function startRailDrag(
   let lastTo = -1;
   let frame = 0;
   let moveFrame = 0;
+  let pendingMove = false;
+  let pendingEdge = false;
   const shift = (px: number) => (y ? `translate3d(0, ${px}px, 0)` : `translate3d(${px}px, 0, 0)`);
 
   const place = () => {
@@ -76,11 +79,43 @@ export function startRailDrag(
     }
   };
 
+  const scheduleMove = () => {
+    if (isPageHidden(doc)) {
+      pendingMove = true;
+      return;
+    }
+    if (!moveFrame) {
+      moveFrame = win.requestAnimationFrame(() => {
+        moveFrame = 0;
+        if (!lifted) return;
+        if (isPageHidden(doc)) {
+          pendingMove = true;
+          return;
+        }
+        pendingMove = false;
+        place();
+      });
+    }
+  };
+
+  const scheduleEdge = () => {
+    if (isPageHidden(doc)) {
+      pendingEdge = true;
+      return;
+    }
+    if (!frame) frame = win.requestAnimationFrame(scrollEdge);
+  };
+
   // Near the rail's edge, scroll it each frame while the pointer stays there. A rail the menu took
   // away (it closed under the drag) ends the drag.
   const scrollEdge = () => {
     frame = 0;
     if (!lifted) return;
+    if (isPageHidden(doc)) {
+      pendingEdge = true;
+      return;
+    }
+    pendingEdge = false;
     if (!rail.isConnected) {
       finish(false, false);
       return;
@@ -100,12 +135,40 @@ export function startRailDrag(
     // At its end the rail scrolls no further: nothing moves until the pointer does.
     if (scrollAt() === was) return;
     place();
-    frame = win.requestAnimationFrame(scrollEdge);
+    scheduleEdge();
   };
+
+  const stopVisibility =
+    typeof doc.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (moveFrame) {
+              win.cancelAnimationFrame(moveFrame);
+              moveFrame = 0;
+              pendingMove = true;
+            }
+            if (frame) {
+              win.cancelAnimationFrame(frame);
+              frame = 0;
+              pendingEdge = true;
+            }
+          } else if (lifted) {
+            if (pendingMove) {
+              pendingMove = false;
+              scheduleMove();
+            }
+            if (pendingEdge) {
+              pendingEdge = false;
+              scheduleEdge();
+            }
+          }
+        }, doc)
+      : () => {};
 
   /// `drop`: the release places the tab. `guard`: a click is still to come from this press (a release,
   /// or Escape with the button still down), which must not pick the tab.
   const finish = (drop: boolean, guard = true) => {
+    stopVisibility();
     win.removeEventListener("pointermove", move, true);
     win.removeEventListener("pointerup", up, true);
     win.removeEventListener("pointercancel", cancel, true);
@@ -113,11 +176,14 @@ export function startRailDrag(
     win.removeEventListener("blur", blur);
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    pendingEdge = false;
+    const hadPendingMove = Boolean(moveFrame) || pendingMove;
     if (moveFrame) {
       win.cancelAnimationFrame(moveFrame);
       moveFrame = 0;
-      if (drop && lifted) place();
     }
+    pendingMove = false;
+    if (hadPendingMove && drop && lifted) place();
     if (!lifted) return;
     // The click the release makes on the tab is the drag's, never a pick of the tab. The next click
     // anywhere ends this guard; one elsewhere goes on as usual. A cancelled press (pointercancel, the
@@ -149,13 +215,8 @@ export function startRailDrag(
       tab.setAttribute("data-lifted", "");
     }
     next.preventDefault();
-    if (!moveFrame) {
-      moveFrame = win.requestAnimationFrame(() => {
-        moveFrame = 0;
-        if (lifted) place();
-      });
-    }
-    if (!frame) frame = win.requestAnimationFrame(scrollEdge);
+    scheduleMove();
+    scheduleEdge();
   };
   const up = (next: PointerEvent) => {
     if (next.pointerId === pointer) finish(true);

@@ -54,6 +54,11 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     private var borderColor: NSColor?
     private var borderWidth: CGFloat = 0.5
     private var isDarkTheme = true
+    private var cachedTitleSize: (title: String, font: NSFont, size: NSSize)?
+    private var cachedTintedMark: (ink: NSColor, image: NSImage)?
+    var measureTitleSize: @MainActor (String, NSFont) -> NSSize = { text, font in
+        (text as NSString).size(withAttributes: [.font: font, .paragraphStyle: HomeChiefQuietPopUpButton.rightTruncatingStyle])
+    }
 
     override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
         super.init(frame: buttonFrame, pullsDown: flag)
@@ -93,9 +98,18 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         return compactTitle?(item) ?? item.title
     }
 
+    private func measuredTitleSize(for title: String, font: NSFont) -> NSSize {
+        if let cached = cachedTitleSize, cached.title == title, cached.font == font {
+            return cached.size
+        }
+        let size = measureTitleSize(title, font)
+        cachedTitleSize = (title, font, size)
+        return size
+    }
+
     override var intrinsicContentSize: NSSize {
         let font = self.font ?? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        let textWidth = ceil((shownTitle as NSString).size(withAttributes: [.font: font]).width)
+        let textWidth = ceil(measuredTitleSize(for: shownTitle, font: font).width)
         let trailing = Self.textChevronGap + Self.chevronSide + Self.trailingPadding + Self.pillInset
         let leading = Self.pillInset + Self.leadingPadding
         let width = min(textWidth + leading + trailing, Self.maxWidth)
@@ -201,11 +215,10 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             height: Self.chevronSide
         )
         // Apple's pop-up mark, an up and a down chevron (Messages' info panel, System Settings' forms).
-        let mark = Self.mark ?? NSImage.icon(.disclosureExpanded, size: Self.chevronSide)
         let markSize = Self.mark?.size ?? chevronRect.size
         let markRect = NSRect(x: (chevronRect.midX - markSize.width / 2).rounded(), y: (chevronRect.midY - markSize.height / 2).rounded(),
                               width: markSize.width, height: markSize.height)
-        Self.tinted(mark, color: chevronInk).draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        tintedMark(for: chevronInk).draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
 
         let text = shownTitle
         guard !text.isEmpty else { return }
@@ -222,7 +235,7 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             width: max(0, pillRect.width - Self.leadingPadding - trailing),
             height: pillRect.height
         )
-        let textSize = (text as NSString).size(withAttributes: attributes)
+        let textSize = measuredTitleSize(for: text, font: font)
         let drawRect = NSRect(
             x: textRect.minX,
             y: textRect.midY - textSize.height / 2,
@@ -236,6 +249,14 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     private static let mark: NSImage? = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: markPointSize, weight: .semibold))
     static let markPointSize: CGFloat = 9
+
+    private func tintedMark(for ink: NSColor) -> NSImage {
+        if let cached = cachedTintedMark, cached.ink == ink { return cached.image }
+        let mark = Self.mark ?? NSImage.icon(.disclosureExpanded, size: Self.chevronSide)
+        let image = Self.tinted(mark, color: ink)
+        cachedTintedMark = (ink, image)
+        return image
+    }
 
     private static func tinted(_ image: NSImage, color: NSColor) -> NSImage {
         let tinted = NSImage(size: image.size, flipped: false) { rect in

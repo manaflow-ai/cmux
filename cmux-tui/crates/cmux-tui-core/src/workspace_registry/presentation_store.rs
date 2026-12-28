@@ -42,13 +42,12 @@ pub(crate) use saved_tab_groups::{
 
 mod frontend_browser_history;
 mod frontend_browser_profiles;
-pub(crate) use frontend_browser_profiles::clear_frontend_browser_profile;
-mod icon;
-pub use icon::{
+pub use cmux_tui_stores::presentation_icon::icon::{
     IconAssetKind, is_sha256_hex, parse_icon_asset, validate_icon_value,
     validate_presentation_icon_asset,
 };
-pub(crate) mod svg_icon;
+pub(crate) use cmux_tui_stores::presentation_icon::svg_icon;
+pub(crate) use frontend_browser_profiles::clear_frontend_browser_profile;
 
 /// Longest accepted group name or workspace title, in characters.
 pub const MAX_PRESENTATION_TEXT_CHARS: usize = 256;

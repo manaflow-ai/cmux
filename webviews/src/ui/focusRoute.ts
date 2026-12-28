@@ -24,8 +24,8 @@ export interface FocusRouteRecord {
 /** A key this recent (ms) in another text input means the person is typing there. */
 export const TYPING_GRACE_MS = 1000;
 
-const recent: FocusRouteRecord[] = [];
-const RECENT_LIMIT = 50;
+let lastRecord: FocusRouteRecord | undefined;
+const NON_TYPING_INPUT_TYPES = new Set(["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"]);
 let typedAt = Number.NEGATIVE_INFINITY;
 let typedInto: Element | null = null;
 let watching: Window | undefined;
@@ -59,10 +59,7 @@ export function isTypingTarget(element: Element | null | undefined): boolean {
   if (!isElement(element)) return false;
   const tag = element.tagName.toLowerCase();
   if (tag === "textarea") return true;
-  if (tag === "input")
-    return !["button", "checkbox", "radio", "submit", "reset", "range", "color", "file"].includes(
-      (element as HTMLInputElement).type,
-    );
+  if (tag === "input") return !NON_TYPING_INPUT_TYPES.has((element as HTMLInputElement).type);
   return (element as HTMLElement).isContentEditable === true;
 }
 
@@ -89,8 +86,7 @@ export function refusesSystemMove(
 }
 
 function remember(record: FocusRouteRecord): void {
-  recent.push(record);
-  if (recent.length > RECENT_LIMIT) recent.shift();
+  lastRecord = record;
 }
 
 /**
@@ -126,8 +122,7 @@ export function blurRoute(element: HTMLElement | null | undefined, origin: Focus
 
 /** The newest route record, if it is at most `withinMs` old (focusLossWatch names the cause). */
 export function lastFocusRoute(withinMs: number, at: number = now()): FocusRouteRecord | undefined {
-  const last = recent[recent.length - 1];
-  return last && at - last.at <= withinMs ? last : undefined;
+  return lastRecord && at - lastRecord.at <= withinMs ? lastRecord : undefined;
 }
 
 /** Notes typing the route did not see (tests; a host-sent key): into `element`, at `at`. */

@@ -1,6 +1,8 @@
 //! The servers cmux knows by name (`registry.json`, probed live; see its
 //! `probed` line). A registry hit is the only way a card shows "Verified".
 
+use std::sync::OnceLock;
+
 use serde::Deserialize;
 
 /// How a server signs in.
@@ -65,20 +67,66 @@ pub struct Registry {
     pub entries: Vec<Entry>,
 }
 
-/// Lower case, with spaces, `-`, `_` and `.` dropped: "Hugging Face",
-/// "hugging-face" and "huggingface" are one key.
+/// Writes the normalized key of `s` into `out`: lower case, with spaces, `-`,
+/// `_` and `.` dropped: "Hugging Face", "hugging-face" and "huggingface" are
+/// one key.
+fn key_into(s: &str, out: &mut String) {
+    out.clear();
+    let trimmed = s.trim();
+    if trimmed.is_ascii() {
+        out.reserve(trimmed.len());
+        for &b in trimmed.as_bytes() {
+            if !matches!(b, b' ' | b'-' | b'_' | b'.') {
+                out.push(b.to_ascii_lowercase() as char);
+            }
+        }
+        return;
+    }
+    for c in trimmed.chars() {
+        if !matches!(c, ' ' | '-' | '_' | '.') {
+            for lc in c.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+}
+
 fn key(s: &str) -> String {
-    s.trim()
+    let mut out = String::new();
+    key_into(s, &mut out);
+    out
+}
+
+/// Zero-alloc comparison between `key(raw)` and an already-normalized `normalized_key`.
+fn key_eq(raw: &str, normalized_key: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_ascii() && normalized_key.is_ascii() {
+        let mut iter = normalized_key.bytes();
+        for &b in trimmed.as_bytes() {
+            if matches!(b, b' ' | b'-' | b'_' | b'.') {
+                continue;
+            }
+            if iter.next() != Some(b.to_ascii_lowercase()) {
+                return false;
+            }
+        }
+        return iter.next().is_none();
+    }
+    trimmed
         .chars()
         .filter(|c| !matches!(c, ' ' | '-' | '_' | '.'))
         .flat_map(char::to_lowercase)
-        .collect()
+        .eq(normalized_key.chars())
 }
+
+static BUILTIN_REGISTRY: OnceLock<Registry> = OnceLock::new();
 
 impl Registry {
     /// The registry shipped in this build.
     pub fn builtin() -> Self {
-        Self::parse(include_str!("registry.json")).unwrap_or_default()
+        BUILTIN_REGISTRY
+            .get_or_init(|| Self::parse(include_str!("registry.json")).unwrap_or_default())
+            .clone()
     }
 
     /// Parses a registry file.
@@ -94,11 +142,14 @@ impl Registry {
         if k.is_empty() {
             return None;
         }
+        let want_url = text.contains(':').then(|| normalize(text)).flatten();
         self.entries.iter().find(|e| {
-            normalize(&e.url).is_some_and(|u| Some(u) == normalize(text))
-                || key(&e.name) == k
-                || key(&e.title) == k
-                || e.aliases.iter().any(|a| key(a) == k)
+            want_url
+                .as_deref()
+                .is_some_and(|want| e.url == want || normalize(&e.url).as_deref() == Some(want))
+                || key_eq(&e.name, &k)
+                || key_eq(&e.title, &k)
+                || e.aliases.iter().any(|a| key_eq(a, &k))
         })
     }
 
@@ -106,18 +157,25 @@ impl Registry {
     /// for a URL input).
     pub fn by_url(&self, url: &str) -> Option<&Entry> {
         let want = normalize(url)?;
-        self.entries.iter().find(|e| normalize(&e.url).as_deref() == Some(want.as_str()))
+        self.entries
+            .iter()
+            .find(|e| e.url == want || normalize(&e.url).as_deref() == Some(want.as_str()))
     }
 
     /// Up to three names close to `text`, for an unknown input.
     pub fn near(&self, text: &str) -> Vec<String> {
         let k = key(text);
-        let mut scored: Vec<(usize, &str)> = self
-            .entries
-            .iter()
-            .map(|e| (distance(&k, &key(&e.name)), e.name.as_str()))
-            .filter(|(d, name)| *d <= 2.max(name.len() / 3))
-            .collect();
+        let mut name_key = String::new();
+        let mut row: Vec<usize> = Vec::new();
+        let mut chars_buf: Vec<char> = Vec::new();
+        let mut scored: Vec<(usize, &str)> = Vec::new();
+        for e in &self.entries {
+            key_into(&e.name, &mut name_key);
+            let d = distance_reuse(&k, &name_key, &mut row, &mut chars_buf);
+            if d <= 2.max(e.name.len() / 3) {
+                scored.push((d, e.name.as_str()));
+            }
+        }
         scored.sort();
         scored.into_iter().take(3).map(|(_, n)| n.to_owned()).collect()
     }
@@ -125,22 +183,48 @@ impl Registry {
 
 /// A URL as the parser writes it (`https://a.com` and `https://a.com/` are one).
 fn normalize(url: &str) -> Option<String> {
-    url::Url::parse(url.trim()).ok().map(|u| u.to_string())
+    url::Url::parse(url.trim()).ok().map(String::from)
 }
 
-/// Levenshtein distance.
-fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
+/// Levenshtein distance reusing caller scratch buffers.
+fn distance_reuse(a: &str, b: &str, row: &mut Vec<usize>, b_chars: &mut Vec<char>) -> usize {
+    if a.is_ascii() && b.is_ascii() {
+        let (ab, bb) = (a.as_bytes(), b.as_bytes());
+        row.clear();
+        row.extend(0..=bb.len());
+        for (i, &ca) in ab.iter().enumerate() {
+            let mut prev = row.first().copied().unwrap_or(0);
+            if let Some(first) = row.first_mut() {
+                *first = i + 1;
+            }
+            for (j, &cb) in bb.iter().enumerate() {
+                let above = row.get(j + 1).copied().unwrap_or(usize::MAX);
+                let left = row.get(j).copied().unwrap_or(usize::MAX);
+                let next = (prev + usize::from(ca != cb))
+                    .min(above.saturating_add(1))
+                    .min(left.saturating_add(1));
+                prev = above;
+                if let Some(cell) = row.get_mut(j + 1) {
+                    *cell = next;
+                }
+            }
+        }
+        return row.last().copied().unwrap_or(0);
+    }
+
+    b_chars.clear();
+    b_chars.extend(b.chars());
+    row.clear();
+    row.extend(0..=b_chars.len());
     for (i, ca) in a.chars().enumerate() {
         let mut prev = row.first().copied().unwrap_or(0);
         if let Some(first) = row.first_mut() {
             *first = i + 1;
         }
-        for (j, cb) in b.iter().enumerate() {
+        for (j, &cb) in b_chars.iter().enumerate() {
             let above = row.get(j + 1).copied().unwrap_or(usize::MAX);
             let left = row.get(j).copied().unwrap_or(usize::MAX);
-            let next = (prev + usize::from(ca != *cb))
+            let next = (prev + usize::from(ca != cb))
                 .min(above.saturating_add(1))
                 .min(left.saturating_add(1));
             prev = above;

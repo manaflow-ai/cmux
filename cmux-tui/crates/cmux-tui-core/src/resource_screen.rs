@@ -6,6 +6,7 @@
 //! repair) all build screen values here from durable registry rows, so an
 //! event-feed client that applies a screen upsert holds exactly what a fresh
 //! snapshot would show (projection convergence).
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -62,7 +63,7 @@ pub(crate) fn tabs_by_pane(tabs: &[RegistryTab]) -> HashMap<&PanePublicId, Vec<&
         by_pane.entry(&tab.pane_id).or_default().push(tab);
     }
     for pane_tabs in by_pane.values_mut() {
-        pane_tabs.sort_by_key(|tab| tab.position);
+        pane_tabs.sort_by_key_erased(|tab| tab.position);
     }
     by_pane
 }

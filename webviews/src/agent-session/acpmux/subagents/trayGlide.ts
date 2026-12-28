@@ -1,4 +1,5 @@
 import { createSharedResizeObserver, type SharedResizeObserverHandle } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useRef } from "react";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { TEXT_ROLL_WIDTH } from "../../../ui/motion/TextRoll";
@@ -33,6 +34,8 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
   const rowRendered = useRef(false);
   const laid = useRef<Placed | undefined>(undefined);
   const observer = useRef<SharedResizeObserverHandle | undefined>(undefined);
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const pendingResize = useRef(false);
   const observedChildren = useRef(new Set<Element>());
   const glideChild = useCallback(() => {
     // If the row also rendered, its layout effect runs after its children's and owns this move.
@@ -55,17 +58,31 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
     const first = !easing && laid.current ? stillDrawnAt(laid.current) : undefined;
     laid.current = glideFrom(node, selector, first);
     // Watch every child the row has now, so a child that changes size on its own moves the parts too.
-    if (!observer.current)
+    if (!observer.current) {
+      const doc = node.ownerDocument;
+      stopVisibility.current = onPageVisibilityChange((hidden) => {
+        if (!hidden && pendingResize.current) {
+          pendingResize.current = false;
+          const current = rowRef.current;
+          if (current && laid.current) laid.current = glideFrom(current, selector, undefined);
+        }
+      }, doc);
       observer.current = createSharedResizeObserver(() => {
-        const node = rowRef.current;
-        if (!node || !laid.current) return;
+        const current = rowRef.current;
+        if (!current || !laid.current) return;
+        if (isPageHidden(current.ownerDocument)) {
+          pendingResize.current = true;
+          return;
+        }
         // A width ease in the row (Tick slide) carries what follows it; don't glide on top of it. A roll
         // or a crossfade (opacity, transform) moves nothing after it, so it never stops a glide: the
         // subagent icon row widening while the count rolls still glides the kinds after it.
-        const easing = node.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
-        laid.current = glideFrom(node, selector, easing ? undefined : stillDrawnAt(laid.current));
+        const easing = current.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
+        laid.current = glideFrom(current, selector, easing ? undefined : stillDrawnAt(laid.current));
       });
-    const next = new Set<Element>(Array.from(node.children));
+    }
+    const next = new Set<Element>();
+    for (let i = 0; i < node.children.length; i += 1) next.add(node.children[i]!);
     for (const prev of observedChildren.current) {
       if (!next.has(prev)) {
         observer.current.unobserve(prev);
@@ -81,6 +98,8 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
   });
   useLayoutEffect(
     () => () => {
+      stopVisibility.current?.();
+      stopVisibility.current = undefined;
       observer.current?.disconnect();
       observedChildren.current.clear();
     },

@@ -42,6 +42,7 @@ fn turn(dir: &Path, texts: &[&str], key: &str) {
 
 #[test]
 fn every_line_holding_a_gitleaks_secret_is_kept_out_and_a_crash_stops_the_push() {
+    let mut _env = crate::env_guard::lock();
     let root = tempfile::tempdir().unwrap();
     let (chat, bare, bin) = (
         root.path().join("chat"),
@@ -66,8 +67,7 @@ fn every_line_holding_a_gitleaks_secret_is_kept_out_and_a_crash_stops_the_push()
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    // SAFETY: the only test in this binary, before any thread reads PATH.
-    unsafe { std::env::set_var("PATH", path) };
+    _env.set("PATH", path);
     assert!(
         Command::new("git")
             .args(["init", "-q", "--bare"])
