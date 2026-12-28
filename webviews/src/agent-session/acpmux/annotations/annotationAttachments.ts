@@ -29,34 +29,36 @@ export function isImageMedia(file: Pick<File, "name" | "type">): boolean {
   return isImageFile(file) || file.type.startsWith("image/") || EXTRA_IMAGE_NAME.test(file.name);
 }
 
-const MIME_BY_EXT: Readonly<Record<string, string>> = {
-  mov: "video/quicktime",
-  mp4: "video/mp4",
-  m4v: "video/mp4",
-  webm: "video/webm",
-  mkv: "video/x-matroska",
-  avi: "video/x-msvideo",
-  ogv: "video/ogg",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  heic: "image/heic",
-  heif: "image/heif",
-  svg: "image/svg+xml",
-  tiff: "image/tiff",
-  tif: "image/tiff",
-  bmp: "image/bmp",
-  avif: "image/avif",
-};
+const MIME_BY_EXT = new Map<string, string>(
+  Object.entries({
+    mov: "video/quicktime",
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    webm: "video/webm",
+    mkv: "video/x-matroska",
+    avi: "video/x-msvideo",
+    ogv: "video/ogg",
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    heic: "image/heic",
+    heif: "image/heif",
+    svg: "image/svg+xml",
+    tiff: "image/tiff",
+    tif: "image/tiff",
+    bmp: "image/bmp",
+    avif: "image/avif",
+  }),
+);
 
 function fallbackMimeType(file: Pick<File, "name" | "type">): string {
   if (file.type) return file.type;
   const dot = file.name.lastIndexOf(".");
   if (dot < 0 || dot === file.name.length - 1) return "application/octet-stream";
   const ext = file.name.slice(dot + 1).toLowerCase();
-  return MIME_BY_EXT[ext] ?? "application/octet-stream";
+  return MIME_BY_EXT.get(ext) ?? "application/octet-stream";
 }
 
 export type AnnotationAttachmentOptions = {

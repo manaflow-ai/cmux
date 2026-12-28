@@ -128,20 +128,22 @@ function watchTheme(doc: Document): void {
   // host event. Only the theme attributes: the root's style carries the selection fill, set on every
   // selection change (adaptiveSelection.ts).
   observeRootAttributes(doc, THEME_ATTRIBUTES, schedule);
-  onPageVisibilityChange((hidden) => {
-    if (hidden) {
-      if (frame) {
-        view.cancelAnimationFrame(frame);
-        frame = 0;
-        if (hasDocPaint(doc)) pendingWhileHidden = true;
+  if (typeof doc.addEventListener === "function") {
+    onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          view.cancelAnimationFrame(frame);
+          frame = 0;
+          if (hasDocPaint(doc)) pendingWhileHidden = true;
+        }
+        return;
       }
-      return;
-    }
-    if (pendingWhileHidden) {
-      pendingWhileHidden = false;
-      if (!frame && hasDocPaint(doc)) frame = view.requestAnimationFrame(repaint);
-    }
-  }, doc);
+      if (pendingWhileHidden) {
+        pendingWhileHidden = false;
+        if (!frame && hasDocPaint(doc)) frame = view.requestAnimationFrame(repaint);
+      }
+    }, doc);
+  }
 }
 
 /** Root attributes that change a page's colors: its scheme class, the agent pane's theme and the
