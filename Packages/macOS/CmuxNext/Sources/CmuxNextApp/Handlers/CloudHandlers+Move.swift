@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextTabs
 import Foundation
 
 extension CloudHandlers {
@@ -23,8 +24,7 @@ extension CloudHandlers {
             return CloudMoveTargets.chat(for: services.agentTabs.resolvedKey(tab), services: services).map { CloudMoveTargetRules().targets($0).map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) } } ?? []
         }
         let moveAction: @MainActor (AgentTabKey, String) -> (ActionID, ActionInvocation)? = { [weak services] tab, machine in
-            guard let services else { return nil }; let key = services.agentTabs.resolvedKey(tab)
-            guard let chat = CloudMoveTargets.chat(for: key, services: services), let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return nil }
+            guard let services else { return nil }; let key = services.agentTabs.resolvedKey(tab); guard let chat = CloudMoveTargets.chat(for: key, services: services), let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return nil }
             return (ActionID(rawValue: target.action), ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine))
         }
         services.agentTabs.moveAgentToMachine = { [weak registry] tab, machine in guard let registry, let (id, inv) = moveAction(tab, machine) else { return false }; return registry.perform(id, invocation: inv) }

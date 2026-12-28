@@ -38,7 +38,7 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         #expect(!nestedButtons[0].isAccessibilityElement())
     }
 
-    @Test func moveToMachineAwaitsCompletionAndMapsRefusal() async {
+    @Test func moveToMachineAwaitsCompletionAndMapsRefusal() async throws {
         let model = AgentPaneModel(host: AgentPaneNoHost())
         var header = AgentPaneHeaderHooks(
             run: { _, _ in },
@@ -61,22 +61,21 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         finish?.resume(returning: .completed)
         let reply = await inFlight.value
         #expect(reply["ok"] as? Bool == true)
-        let value = reply["value"] as? [String: Any]
-        #expect(value?["ran"] as? Bool == true)
-        #expect(value?["completed"] as? Bool == true)
+        let value = try #require(reply["value"] as? [String: Any])
+        #expect(value["ran"] as? Bool == true)
+        #expect(value["completed"] as? Bool == true)
 
         header.moveToMachineCompleted = { _, _ in .refused("Peer rejected the move.") }
         model.header = header
         model.transport.gestures.record()
         let refused = await model.respond(to: .moveToMachine("peer:cloud-box", session: "chat-1"))
         #expect(refused["ok"] as? Bool != true)
-        let error = refused["error"] as? [String: Any]
-        let details = error?["details"] as? [String: Any]
-        #expect(details?["reason"] as? String == "Peer rejected the move.")
+        let error = try #require(refused["error"] as? [String: Any])
+        let details = try #require(error["details"] as? [String: Any])
+        #expect(details["reason"] as? String == "Peer rejected the move.")
     }
 }
 
-private final class AgentPaneNoHost: AgentPaneHost {
-    func send(_ data: Data) {}
-    func request(_ body: [String: Any]) async -> [String: Any] { ["ok": false] }
+private actor AgentPaneNoHost: AgentPaneHostProviding {
+    func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
 }
