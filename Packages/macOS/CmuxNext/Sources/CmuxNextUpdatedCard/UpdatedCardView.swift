@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
-import CmuxNextUpdater
+import CmuxNextCompat
 import CmuxNextWakeups
 
 /// The card's own view: the title on one line and the change line wrapped in full, drawn with TextKit so each

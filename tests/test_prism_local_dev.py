@@ -24,8 +24,9 @@ RUN_CI_GUARDS_PY = REPO_ROOT / "scripts/ci/run_ci_guards.py"
 
 
 class _FakePrismd:
-    def __init__(self, sock_path: str) -> None:
+    def __init__(self, sock_path: str, *, support_ac_has: bool = True) -> None:
         self.sock_path = sock_path
+        self.support_ac_has = support_ac_has
         self.ac_store: dict[str, bytes] = {}
         self.requests: list[tuple[str, str]] = []
         self._stop = threading.Event()
@@ -98,6 +99,17 @@ class _FakePrismd:
                 elif (method, path) == ("POST", "/v1/gc"):
                     body = b'{"reclaimed_bytes":512}'
                     status = "200 OK"
+                elif (method, path) == ("POST", "/v1/ac/has"):
+                    if not self.support_ac_has:
+                        body = b'{"error":"not found"}'
+                        status = "404 Not Found"
+                    else:
+                        req_json = json.loads(req_body.decode("utf-8"))
+                        keys = req_json.get("keys") or []
+                        present = [k for k in keys if f"/v1/ac/{k}" in self.ac_store]
+                        missing = [k for k in keys if f"/v1/ac/{k}" not in self.ac_store]
+                        body = json.dumps({"present": present, "missing": missing}).encode("utf-8")
+                        status = "200 OK"
                 elif path.startswith("/v1/ac/"):
                     if method == "PUT":
                         self.ac_store[path] = req_body
@@ -1068,6 +1080,151 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             self.assertTrue(ok_fb)
             self.assertEqual(subprocess.check_output(["git", "-C", str(wt_fb), "status", "--porcelain"], text=True).strip(), "")
             self.assertTrue((wt_fb / ".git").is_file())
+
+    def test_verify_local_batch_ac_has_preflight_skips_miss_gets_and_fails_open(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "scripts/lint-pbxproj-test-wiring.sh").write_text("# stub\n", encoding="utf-8")
+
+            c1 = root / "c1.txt"
+            c2 = root / "c2.txt"
+            s1 = repo / "tests/test_ci_pbxproj_test_wiring.sh"
+            s1.write_text(f"#!/bin/sh\necho x >> '{c1}'\necho wiring ok\n", encoding="utf-8")
+            os.chmod(s1, 0o755)
+            s2 = repo / "scripts/lint-feature-flags.py"
+            s2.write_text(
+                f"from pathlib import Path\nwith open({str(c2)!r}, 'a') as f: f.write('x\\n')\nprint('flags ok')\n",
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True,
+                timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                p_warm = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_warm.returncode, 0, p_warm.stderr)
+                self.assertEqual(len(srv.ac_store), 1)
+                srv.requests.clear()
+
+                p_both = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_both.returncode, 0, p_both.stderr)
+                has_reqs = [r for r in srv.requests if r == ("POST", "/v1/ac/has")]
+                get_reqs = [r for r in srv.requests if r[0] == "GET" and r[1].startswith("/v1/ac/")]
+                self.assertEqual(len(has_reqs), 1, srv.requests)
+                self.assertEqual(len(get_reqs), 1, srv.requests)
+                execs = {e["id"]: e for e in json.loads(p_both.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs["test-wiring"].get("cache"), "prismd")
+                self.assertIsNone(execs["feature-flags"].get("cache"))
+
+                srv.support_ac_has = False
+                srv.requests.clear()
+                p_fo = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "test-wiring", "--only", "feature-flags", "--receipt", "-"],
+                    env=env, capture_output=True, text=True, timeout=15, check=False,
+                )
+                self.assertEqual(p_fo.returncode, 0, p_fo.stderr)
+                execs_fo = {e["id"]: e for e in json.loads(p_fo.stdout)["evidence"]["executions"]}
+                self.assertEqual(execs_fo["test-wiring"].get("cache"), "prismd")
+                self.assertEqual(execs_fo["feature-flags"].get("cache"), "prismd")
+                self.assertEqual(len(c1.read_text().splitlines()), 1)
+                self.assertEqual(len(c2.read_text().splitlines()), 1)
+            finally:
+                srv.close()
+
+    def test_cmux_worktree_ensure_seed_uses_prism_and_falls_back_cleanly(self) -> None:
+        wt_py = REPO_ROOT / "scripts" / "cmux_worktree.py"
+        if not wt_py.is_file():
+            self.skipTest("scripts/cmux_worktree.py not present")
+        spec = importlib.util.spec_from_file_location("cmux_worktree_seed_mod", wt_py)
+        assert spec and spec.loader
+        wt_mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = wt_mod
+        spec.loader.exec_module(wt_mod)
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (repo / "hello.txt").write_text("seed ok\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True,
+                timeout=10,
+            )
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, timeout=10).strip()
+
+            store = root / "store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / sha).write_text("e" * 64 + "\n", encoding="utf-8")
+
+            log_file = root / "bench.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_bench = bin_dir / "prism-bench"
+            fake_bench.write_text(
+                "#!/bin/sh\n"
+                f'echo "$*" >> "{log_file}"\n'
+                'if [ "$1" = "materialize" ]; then\n'
+                '  if [ "${FAIL_SEED_MAT:-0}" = "1" ]; then exit 1; fi\n'
+                f'  mkdir -p "$4" && cp -R "{repo}/." "$4/" && rm -rf "$4/.git"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "$1" = "git-index" ]; then\n'
+                '  git -C "$2" read-tree "$3" && git -C "$2" update-index --refresh -q\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_bench, 0o755)
+
+            orig_env = dict(os.environ)
+            try:
+                os.environ["PATH"] = f"{bin_dir}:{orig_env.get('PATH', '/usr/bin:/bin')}"
+                os.environ["PRISM_STORE"] = str(store)
+                os.environ.pop("CMUX_PRISM_WORKTREE", None)
+                os.environ.pop("CMUX_WORKTREE_NO_CLONE", None)
+
+                seed1 = wt_mod.ensure_seed(repo, root / "seed-prism", sha)
+                self.assertTrue(seed1.exists())
+                self.assertTrue(seed1.is_clean())
+                self.assertEqual((seed1.root / "hello.txt").read_text(encoding="utf-8"), "seed ok\n")
+                bench_log = log_file.read_text(encoding="utf-8")
+                self.assertIn("materialize ", bench_log)
+                self.assertIn("git-index ", bench_log)
+
+                # Failure in prism materialize must fall back cleanly to plain git checkout
+                os.environ["FAIL_SEED_MAT"] = "1"
+                seed2 = wt_mod.ensure_seed(repo, root / "seed-fallback", sha)
+                self.assertTrue(seed2.exists())
+                self.assertTrue(seed2.is_clean())
+                self.assertEqual((seed2.root / "hello.txt").read_text(encoding="utf-8"), "seed ok\n")
+            finally:
+                os.environ.clear()
+                os.environ.update(orig_env)
 
 
 if __name__ == "__main__":

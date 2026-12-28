@@ -121,18 +121,39 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     };
   }, [client, refresh]);
 
-  // Report tight rendered height to AddDeviceSheetPanel on every layout change.
+  // Report tight rendered height to AddDeviceSheetPanel synchronously before paint and on layout changes.
+  const lastReportedHeightRef = useRef<{ client: PageClient; height: number } | null>(null);
   useLayoutEffect(() => {
-    const reportSize = () => {
+    const readHeight = (): number | undefined => {
       const el = rootRef.current;
-      if (!el || !client) return;
+      if (!el || !client) return undefined;
       const height = Math.ceil(el.getBoundingClientRect().height);
-      if (height > 0) void client.call(AddDeviceOps.ready, { height }).catch(() => undefined);
+      if (height <= 0) return undefined;
+      if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
+        return undefined;
+      }
+      return height;
     };
-    const frame = requestAnimationFrame(reportSize);
-    const stopResize = rootRef.current ? observeElementResize(rootRef.current, reportSize) : undefined;
+    const sendHeight = (height: number | undefined) => {
+      if (height === undefined || !client) return;
+      if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
+        return;
+      }
+      const report = { client, height };
+      lastReportedHeightRef.current = report;
+      void client.call(AddDeviceOps.ready, { height }).catch(() => {
+        if (lastReportedHeightRef.current === report) lastReportedHeightRef.current = null;
+      });
+    };
+    sendHeight(readHeight());
+    const stopResize = rootRef.current
+      ? observeElementResize(rootRef.current, () => {
+          const height = readHeight();
+          if (height === undefined) return;
+          return () => sendHeight(height);
+        })
+      : undefined;
     return () => {
-      cancelAnimationFrame(frame);
       stopResize?.();
     };
   }, [client, snapshot?.screen, snapshot?.invite?.kind, showQr, installMode]);

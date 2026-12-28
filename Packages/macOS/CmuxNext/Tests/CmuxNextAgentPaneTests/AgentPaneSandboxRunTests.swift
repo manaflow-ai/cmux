@@ -348,4 +348,40 @@ struct AgentPaneSandboxRunTests {
         _ = await lost.run(task: "x", key: "k-3") { AgentPaneReply.failure(code: "timeout", message: "x") }
         #expect(lost.refusal == "sandbox_spent")
     }
+
+    @Test func restoredSeedDecodesCardOffMainAndHonorsLateSettle() async {
+        let runs = AgentPaneSandboxRuns()
+        let card = Data(#"{"receipt":{"status":"succeeded","reply":"ok","exitCode":0,"timedOut":false}}"#.utf8)
+        runs.restore(AgentPaneSeed.SandboxResult(task: "check", key: "k-seed", card: card))
+        #expect(runs.holds(key: "k-seed"))
+        #expect(runs.refusal == "sandbox_spent")
+        // A valid restored card already has ok:true, so a late settle does not overwrite it.
+        runs.settle(key: "k-seed", snapshot: ["receipt": ["status": "failed"]])
+        let state = await runs.state(wait: false)
+        let reply = (state["value"] as? [String: Any])?["reply"] as? [String: Any]
+        let receipt = (reply?["value"] as? [String: Any])?["receipt"] as? [String: Any]
+        #expect(reply?["ok"] as? Bool == true)
+        #expect(receipt?["status"] as? String == "succeeded")
+        #expect(runs.settledLate == nil)
+
+        // A restored seed whose card lacks a receipt still accepts a late settle.
+        let incomplete = AgentPaneSandboxRuns()
+        incomplete.restore(AgentPaneSeed.SandboxResult(task: "check", key: "k-late", card: Data("{}".utf8)))
+        incomplete.settle(key: "k-late", snapshot: ["receipt": ["status": "succeeded", "reply": "late"]])
+        let settled = await incomplete.state(wait: false)
+        let settledReply = (settled["value"] as? [String: Any])?["reply"] as? [String: Any]
+        let settledReceipt = (settledReply?["value"] as? [String: Any])?["receipt"] as? [String: Any]
+        #expect(settledReply?["ok"] as? Bool == true)
+        #expect(settledReceipt?["reply"] as? String == "late")
+        #expect(incomplete.settledLate == "k-late")
+
+        // Off-main gitFailure details decode preserves JSON details and drops invalid bytes.
+        let failure = AgentPaneGitFailure(code: "operation.failed", details: Data(#"{"path":"a.swift"}"#.utf8), retryable: true, origin: .sessionHost)
+        let replyFailure = await AgentPaneModel.gitFailure(failure)
+        let err = replyFailure["error"] as? [String: Any]
+        #expect((err?["details"] as? [String: Any])?["path"] as? String == "a.swift")
+        let badDetails = AgentPaneGitFailure(code: "operation.failed", details: Data("{bad".utf8), retryable: false, origin: .sessionHost)
+        let badReply = await AgentPaneModel.gitFailure(badDetails)
+        #expect((badReply["error"] as? [String: Any])?["details"] == nil)
+    }
 }

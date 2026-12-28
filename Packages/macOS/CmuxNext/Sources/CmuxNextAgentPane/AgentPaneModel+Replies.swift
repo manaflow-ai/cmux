@@ -17,8 +17,8 @@ extension AgentPaneModel {
 
     /// The page's reply for a failed git read: the failure's code, origin,
     /// details and retryable under the localized text.
-    static func gitFailure(_ failure: AgentPaneGitFailure, message: String = gitFailedMessage) -> [String: Any] {
-        let details = failure.details.flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) }
+    static func gitFailure(_ failure: AgentPaneGitFailure, message: String = gitFailedMessage) async -> [String: Any] {
+        let details: Any? = if let data = failure.details { await parseGitReply(data)?.value } else { nil }
         return AgentPaneReply.failure(
             code: failure.code, message: message, details: details,
             retryable: failure.retryable, origin: failure.origin.rawValue)
@@ -31,11 +31,11 @@ extension AgentPaneModel {
         do {
             let data = try await run()
             guard let value = await parseGitReply(data)?.value else {
-                return gitFailure(.failed, message: message)
+                return await gitFailure(.failed, message: message)
             }
             return AgentPaneReply.success(value)
         } catch {
-            return gitFailure(error as? AgentPaneGitFailure ?? .failed, message: message)
+            return await gitFailure(error as? AgentPaneGitFailure ?? .failed, message: message)
         }
     }
 

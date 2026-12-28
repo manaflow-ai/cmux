@@ -129,20 +129,10 @@ path = "tests/carrier_sim.rs"
 name = "direct_wss_e2e"
 path = "tests/direct_wss_e2e.rs"
 
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "first_dial_e2e"
-path = "tests/first_dial_e2e.rs"
-
 # referenced by --test in CI/scripts; crate-level inner attribute; owns submodule(s): net, rng; uses crate::net
 [[test]]
 name = "lane_setup_latency"
 path = "tests/lane_setup_latency.rs"
-
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "machine_scale_stress_e2e"
-path = "tests/machine_scale_stress_e2e.rs"
 
 # crate-level inner attribute; a measurement (scripts/measure/mux-bridge-output-linux.sh)
 [[test]]
@@ -154,42 +144,17 @@ path = "tests/mux_bridge_output_bench.rs"
 name = "no_dead_view_mux_e2e"
 path = "tests/no_dead_view_mux_e2e.rs"
 
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "rc_faults"
-path = "tests/rc_faults.rs"
-
-# referenced by --test in CI/scripts; crate-level inner attribute
-[[test]]
-name = "redial_budget_e2e"
-path = "tests/redial_budget_e2e.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "relay_busy_backoff_e2e"
-path = "tests/relay_busy_backoff_e2e.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "relay_do_batch_e2e"
-path = "tests/relay_do_batch_e2e.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "relay_mint_down_e2e"
-path = "tests/relay_mint_down_e2e.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "relay_registration_renewal_e2e"
-path = "tests/relay_registration_renewal_e2e.rs"
-
 # mutates process env/cwd
 [[test]]
 name = "relay_wss_diagnostic"
 path = "tests/relay_wss_diagnostic.rs"
 
-# referenced by --test in CI/scripts; crate-level inner attribute
+# mutates process-wide switch_duplicate::WINDOW_OVERRIDE_MS
 [[test]]
 name = "switch_duplicate_e2e"
 path = "tests/switch_duplicate_e2e.rs"
+
+# Consolidated end-to-end integration test harness (unrun by default CI steps).
+[[test]]
+name = "it_e2e"
+path = "tests/it_e2e/main.rs"

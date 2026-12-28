@@ -51,7 +51,8 @@ const PROSE = new Set(["md", "markdown", "mdx", "txt", "text", "rst", "adoc", "a
 
 /// The kind of an edit's block, from its file's name.
 export function fileBlockKind(path: string): BlockKind {
-  const name = path.split("/").pop() ?? path;
+  const slash = path.lastIndexOf("/");
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
   const dot = name.lastIndexOf(".");
   return dot > 0 && PROSE.has(name.slice(dot + 1).toLowerCase()) ? "prose" : "code";
 }
@@ -111,7 +112,11 @@ function subscribe(listener: () => void) {
 export function setBlockWrap(kind: BlockKind, wrap: boolean) {
   fallback = { ...current(), [kind]: wrap };
   const stored: Record<string, boolean> = {};
-  for (const [each, choice] of Object.entries(fallback) as [BlockKind, boolean][]) stored[FIELD[each]] = choice;
+  for (let i = 0; i < KINDS.length; i += 1) {
+    const each = KINDS[i]!;
+    const choice = fallback[each];
+    if (choice !== undefined) stored[FIELD[each]] = choice;
+  }
   const raw = JSON.stringify(stored);
   try {
     if (globalThis.localStorage) {
