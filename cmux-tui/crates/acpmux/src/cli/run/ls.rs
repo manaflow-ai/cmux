@@ -39,9 +39,12 @@ pub struct LsArgs {
     /// rows' are read from each session's peer.
     #[arg(long)]
     with_tools: bool,
-    /// Only sessions in this state: running, ready, idle, closed, waiting.
+    /// Only sessions in these states (comma-separated): running, ready, idle, closed, waiting, stuck.
     #[arg(long)]
     status: Option<String>,
+    /// Only sessions whose working directory contains this substring (case-insensitive).
+    #[arg(long, alias = "folder", value_name = "SUBSTR")]
+    cwd: Option<String>,
     /// Only sessions with a pending permission request.
     #[arg(long)]
     pending: bool,
@@ -93,7 +96,7 @@ pub struct LsArgs {
     /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
     /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
     #[arg(long, conflicts_with_all = [
-        "patterns", "name_patterns", "status", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
+        "patterns", "name_patterns", "status", "cwd", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
     ])]
     leads: bool,
     /// Only the archived chats (the chat menu's Archive, `acpmux archive`, or the setting
@@ -356,6 +359,7 @@ async fn scoped_output_with_budget(
         mut patterns,
         name_patterns,
         status,
+        cwd,
         pending,
         tag,
         settled,
@@ -376,6 +380,8 @@ async fn scoped_output_with_budget(
     let tag = tag.or_else(|| settled.then(|| crate::hub::auto_settle::SETTLED_TAG.to_owned()));
     // `--closed` is `--status closed` (clap refuses the two together).
     let status = if closed { Some("closed".to_owned()) } else { status };
+    let statuses = super::ls_filter::parse_status_filters(status.as_deref());
+    let cwd = cwd.filter(|s| !s.trim().is_empty());
     // The leaders need every live row: the sessions that report are read with them.
     let live = live || leads;
     patterns.extend(name_patterns);
@@ -387,7 +393,8 @@ async fn scoped_output_with_budget(
     let rows = RowFilter::new(live, host.as_deref(), crate::pairing::machine_name())?;
     // Any filter at all: the text view hides none of the rows it keeps (`ls_table.rs`).
     let filtered = rows.narrows()
-        || status.is_some()
+        || !statuses.is_empty()
+        || cwd.is_some()
         || pending
         || tag.is_some()
         || selected
@@ -428,10 +435,10 @@ async fn scoped_output_with_budget(
     if usage {
         params.set("usage", json!(true));
     }
-    if live {
+    if live || super::ls_filter::exclude_closed_for_statuses(&statuses) {
         params.set("excludeStatus", json!(["closed"]));
     }
-    let daemon_status = status.as_deref().filter(|s| !matches!(*s, "stuck" | "waiting"));
+    let daemon_status = super::ls_filter::daemon_status_filter(&statuses);
     if let Some(status) = daemon_status {
         params.set("status", json!(status));
     }
@@ -443,10 +450,11 @@ async fn scoped_output_with_budget(
     // here. A daemon from before it sends whole rows, cut below as before.
     let reads_more = named
         || tag.is_some()
+        || cwd.is_some()
         || pending
         || leads
         || with_tools
-        || matches!(status.as_deref(), Some("stuck" | "waiting"));
+        || (!statuses.is_empty() && daemon_status.is_none());
     if let Some(fields) = fields.as_deref()
         && !reads_more
     {
@@ -455,17 +463,18 @@ async fn scoped_output_with_budget(
     let cutoff = since_ms.map(|duration| crate::store::now_ms().saturating_sub(duration));
     let keeps = |s: &Value| {
         let pend = s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
-        let st = s.get("status").and_then(Value::as_str).unwrap_or("");
-        let status_ok = match status.as_deref() {
-            None => true,
-            Some("stuck") => s["state"] == "stuck",
-            Some("waiting") => pend,
-            Some(want) => st == want,
-        };
+        let status_ok = super::ls_filter::status_matches(s, &statuses);
+        let cwd_ok = super::ls_filter::cwd_matches(s, cwd.as_deref());
         let tag_ok = tag.as_deref().is_none_or(|t| select::tag_matches(s, t));
         let name_ok = !named || select::name_matches(s, &patterns);
         let archive_ok = !archived || super::ls_archived::archived(s);
-        status_ok && (!pending || pend) && tag_ok && name_ok && archive_ok && rows.keeps(s)
+        status_ok
+            && cwd_ok
+            && (!pending || pend)
+            && tag_ok
+            && name_ok
+            && archive_ok
+            && rows.keeps(s)
     };
     let step = |s: &Value| {
         // Newest first: a row older than `--since` ends the read.

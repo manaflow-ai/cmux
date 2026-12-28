@@ -597,7 +597,9 @@ pub enum Command {
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
-        session: String,
+        /// One or more session names, ids, or host/name targets.
+        #[arg(required = true, value_name = "SESSION")]
+        sessions: Vec<String>,
         /// How many replies, newest last.
         #[arg(long, short = 'n', default_value_t = 1)]
         count: usize,
@@ -1112,7 +1114,8 @@ pub enum Command {
     SpareShapes,
     #[command(hide = true)]
     Info {
-        session: String,
+        #[arg(required = true, value_name = "SESSION")]
+        sessions: Vec<String>,
         #[arg(long, value_name = "FIELD[,FIELD…]")]
         fields: Option<String>,
     },
@@ -1598,7 +1601,7 @@ pub struct CloseArgs {
 pub fn flatten(c: Command) -> Command {
     match c {
         Command::Session(sc) => match sc {
-            SessionCmd::Info { session, fields } => Command::Info { session, fields },
+            SessionCmd::Info { sessions, fields } => Command::Info { sessions, fields },
             SessionCmd::Cancel { session } => Command::Cancel { session },
             SessionCmd::Stop { session, purge, now, all_hosts, mesh, condition, close }
                 if !mesh.mesh =>
