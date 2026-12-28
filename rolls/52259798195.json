@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52259798195",
+  "recorded_at": "2026-12-28T08:59:50Z",
+  "reason": "cmux-tui 93d42f2543ef changes the image's cmux-tui (pinned cb3ca048fb26)",
+  "dry_run": false,
+  "cmux_tui": "93d42f2543ef7b76721b846838bc22330236eea8",
+  "fixes": [
+    {
+      "sha": "8444e7fe8724311343550a4540de54f0b4eec37b",
+      "mergedAt": "2026-12-28T08:15:01Z",
+      "subject": "perf(cmux-customize): zero-alloc secret/path matching, single-pass line redaction, and direct swatch extraction (#90477)"
+    },
+    {
+      "sha": "8feb3a89cfe95a94712b980be8364a0f534091de",
+      "mergedAt": "2026-12-28T08:06:59Z",
+      "subject": "perf(cmux-pane-protocol): single-pass op param decode, constant JWS header with stack token decode, and zero-clone error envelope (#90487)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T08:59:50Z",
+    "snapshot_id": "sh-4fc9f961b7924f1889b79edd75e1e7e1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52259798195): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5e16b276a87f0617ed18b57aef396fa8f6568514",
+    "image": "cloud-native-auto-93d42f25-52259798195-1",
+    "revision": "ci-52259798195-1",
+    "at": "2026-12-28T08:59:50Z"
+  },
+  "rolled_back": false
+}
