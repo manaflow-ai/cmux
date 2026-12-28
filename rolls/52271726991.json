@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52271726991",
+  "recorded_at": "2026-12-28T10:18:41Z",
+  "reason": "cmux-tui 9c3feb9066ac changes the image's cmux-tui (pinned 16309a4c8e9f)",
+  "dry_run": false,
+  "cmux_tui": "9c3feb9066ac9bff3a42d6d159943fd3c26ac999",
+  "fixes": [
+    {
+      "sha": "9c3feb9066ac9bff3a42d6d159943fd3c26ac999",
+      "mergedAt": "2026-12-28T09:42:24Z",
+      "subject": "perf(bundle): zstd-19 pack cmux-action-catalog per-locale strings (~-3.7 MiB/arch) (#90439)"
+    },
+    {
+      "sha": "48cd31f014fcdf336f1f412c38ef68c4c4dd93c5",
+      "mergedAt": "2026-12-28T09:27:45Z",
+      "subject": "feat(acpmux): add stdin - piping for CLI wait (visible --any) and multi-session batch CLI tail (#90510)"
+    },
+    {
+      "sha": "190f80290ca1e1cd3a9dad93a2b0acb81780eb1e",
+      "mergedAt": "2026-12-28T09:24:27Z",
+      "subject": "perf(cmux-computer-use): zero-alloc policy/key/session matching and single-buffer UI outline/diff rendering (#90516)"
+    },
+    {
+      "sha": "898286fd2791daae0a4aaf260636ebcdaf99268a",
+      "mergedAt": "2026-12-28T01:15:27-08:00",
+      "subject": "build(rust): extract cmux-tui-hosts (27.6k LOC) from cmux-tui-core to parallelize Rust builds (Wave 31C) (#90434)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T10:18:41Z",
+    "snapshot_id": "sh-06fc4a350cb64fa5a972589fc5cf6767",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52271726991): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c6cd36546783de75b2d35c800e46eb3634a6ab06",
+    "image": "cloud-native-auto-9c3feb90-52271726991-1",
+    "revision": "ci-52271726991-1",
+    "at": "2026-12-28T10:18:41Z"
+  },
+  "rolled_back": false
+}
