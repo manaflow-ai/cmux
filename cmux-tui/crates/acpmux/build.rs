@@ -39,7 +39,7 @@ fn browser_assets() -> Result<()> {
     if files.is_empty() {
         let generated = concat!(
             "static SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = None;\n",
-            "static SHIPPED_INDEX: &[(&'static str, usize, usize)] = &[];\n",
+            "static SHIPPED_INDEX: &[(&str, usize, usize)] = &[];\n",
         );
         return write_if_changed(&out.join("browser_app_assets.rs"), generated.as_bytes());
     }
@@ -68,9 +68,9 @@ fn browser_assets() -> Result<()> {
         .to_str()
         .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", bundle_path.display())))?;
 
-    index.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+    index.sort_by_key(|&(name, _, _)| name);
     let mut generated = format!(
-        "static SHIPPED_BUNDLE_DATA: cmux_embed::PackedStr =\n    cmux_embed::packed_str!(include_str!({bundle_path_str:?}));\nstatic SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = Some(&SHIPPED_BUNDLE_DATA);\nstatic SHIPPED_INDEX: &[(&'static str, usize, usize)] = &[\n"
+        "static SHIPPED_BUNDLE_DATA: cmux_embed::PackedStr =\n    cmux_embed::packed_str!(include_str!({bundle_path_str:?}));\nstatic SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = Some(&SHIPPED_BUNDLE_DATA);\nstatic SHIPPED_INDEX: &[(&str, usize, usize)] = &[\n"
     );
     for (name, start, len) in index {
         let _ = writeln!(generated, "    ({name:?}, {start}, {len}),");
