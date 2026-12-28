@@ -40,7 +40,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
                 guard allowsLocalFiles, safeTerminalURL(url), localFile(url, hostNames: resolveHostNames) else { return nil }
                 return existing(url.path, fileManager: fileManager)
             }
-            guard !trimmed.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains),
+            guard !Self.containsWhitespace(trimmed),
                   safeTerminalURL(url), webURL(url) else { return nil }
             return .url(url)
         }
@@ -86,6 +86,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
     /// read: `NSString.standardizingPath` resolves `..` through this Mac's symlinks and drops
     /// `/private` when that path exists here, which is this Mac's disk, not the VM's.
     private static func lexical(_ path: String) -> String {
+        if let fast = fastLexical(path) { return fast }
         var parts: [Substring] = []
         for part in path.split(separator: "/", omittingEmptySubsequences: true) {
             switch part {
@@ -103,6 +104,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
     /// `text` without surrounding quotes and brackets and trailing punctuation; a closing
     /// parenthesis stays when it closes one in the text (`wiki/Foo_(bar)`).
     public func trim(_ text: String) -> String {
+        if let fast = Self.fastTrim(text) { return fast }
         var value = Substring(text.trimmingCharacters(in: .whitespacesAndNewlines))
         while let first = value.first, Self.openers.contains(first) { value.removeFirst() }
         while let last = value.last {
@@ -115,6 +117,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
 
     /// `mailto:`, `https://`; not `localhost:3000` or `app.ts:3` (a port or a line).
     private func hasScheme(_ text: String) -> Bool {
+        if let fast = Self.fastHasScheme(text) { return fast }
         guard let colon = text.firstIndex(of: ":"), let first = text.first, first.isASCII, first.isLetter else { return false }
         let scheme = text[..<colon]
         guard scheme.count > 1, scheme.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+.-".contains($0)) }) else { return false }
@@ -126,6 +129,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
     public func location(_ text: String) -> (line: Int, column: Int?)? {
         let trimmed = trim(text)
         guard !hasScheme(trimmed) else { return nil }
+        if let fast = Self.fastLocation(trimmed) { return fast }
         var numbers: [Int] = []
         var value = Substring(trimmed)
         for _ in 0..<2 {
@@ -141,6 +145,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
 
     /// `path` without a trailing `:line` or `:line:col`.
     private func withoutLocation(_ path: String) -> String {
+        if let fast = Self.fastWithoutLocation(path) { return fast }
         var value = Substring(path)
         for _ in 0..<2 {
             guard let colon = value.lastIndex(of: ":"), colon != value.startIndex else { break }
@@ -181,8 +186,8 @@ public nonisolated struct TerminalLinkResolver: Sendable {
     private func localFile(_ url: URL, hostNames: () -> Set<String>) -> Bool {
         guard url.isFileURL, url.user == nil, url.password == nil, url.port == nil,
               url.query == nil, url.fragment == nil else { return false }
-        guard let host = url.host?.lowercased(), !host.isEmpty else { return true }
-        return hostNames().contains(host)
+        guard let rawHost = url.host, !rawHost.isEmpty else { return true }
+        return hostNames().contains(OmniboxText.fastLowercased(rawHost))
     }
 
     /// Host names OSC 7 emitted by a shell on this Mac may use.
@@ -198,14 +203,24 @@ public nonisolated struct TerminalLinkResolver: Sendable {
 
     /// Explicit terminal URLs are web-only and never carry credentials.
     private func webURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+        guard let scheme = url.scheme,
+              BrowserUTF8FastPaths.equalsLowerASCII(scheme, "http") || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "https"),
               url.host?.isEmpty == false, url.user == nil, url.password == nil else { return false }
         return true
     }
 
     /// Reject invisible or control characters before URL parsing can escape them.
     private func safeTerminalText(_ text: String) -> Bool {
-        !text.isEmpty && !text.unicodeScalars.contains { scalar in
+        guard !text.isEmpty else { return false }
+        let fast: Bool? = text.utf8.withContiguousStorageIfAvailable { buf -> Bool? in
+            for b in buf {
+                if b >= 0x80 { return nil }
+                if BrowserUTF8FastPaths.isControl(b) { return false }
+            }
+            return true
+        } ?? nil
+        if let fast { return fast }
+        return !text.unicodeScalars.contains { scalar in
             CharacterSet.controlCharacters.contains(scalar)
                 || invisibleFormat(scalar.value)
         }
@@ -213,7 +228,13 @@ public nonisolated struct TerminalLinkResolver: Sendable {
 
     /// Percent escapes must not smuggle controls or invisible formatting past the raw check.
     private func safeTerminalURL(_ url: URL) -> Bool {
-        guard let decoded = url.absoluteString.removingPercentEncoding else { return false }
+        let raw = url.absoluteString
+        let hasPercent: Bool = raw.utf8.withContiguousStorageIfAvailable { buf in
+            for b in buf where b == 0x25 { return true }
+            return false
+        } ?? true
+        if !hasPercent { return safeTerminalText(raw) }
+        guard let decoded = raw.removingPercentEncoding else { return false }
         return safeTerminalText(decoded)
     }
 
@@ -247,6 +268,7 @@ public nonisolated struct TerminalLinkResolver: Sendable {
     /// port (http), or a dotted name whose last label is a top-level domain (https). A bare
     /// name with no path or port (`README.md`, `notes.sh`) is a file name, not a host.
     private func webURL(_ text: String, isTopLevelDomain: (String) -> Bool) -> URL? {
+        if let fast = Self.fastWebURL(text, isTopLevelDomain: isTopLevelDomain) { return fast }
         guard !text.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains) else { return nil }
         let authority = text.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
         guard !authority.isEmpty, !authority.contains("@") else { return nil }
