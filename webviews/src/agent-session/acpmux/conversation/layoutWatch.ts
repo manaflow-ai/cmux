@@ -126,8 +126,17 @@ export function clockSeconds(text: string): number | undefined {
 /// A clock's shape: its text with every digit as 0, so "9s" -> "10s" is a new shape and may widen.
 const clockShape = (text: string) => text.replace(/\d/g, "0");
 
-const live = (expects: readonly Expectation[], at: number) =>
-  expects.filter((expect) => at >= expect.from && at <= expect.until);
+const EMPTY_EXPECTATIONS: readonly Expectation[] = [];
+
+const live = (expects: readonly Expectation[], at: number): readonly Expectation[] => {
+  if (expects.length === 0) return EMPTY_EXPECTATIONS;
+  let out: Expectation[] | undefined;
+  for (let i = 0; i < expects.length; i += 1) {
+    const item = expects[i]!;
+    if (at >= item.from && at <= item.until) (out ??= []).push(item);
+  }
+  return out ?? EMPTY_EXPECTATIONS;
+};
 
 const named = (expects: readonly Expectation[], id: string) =>
   expects.some((expect) => !expect.rows || expect.rows.has(id));
@@ -395,7 +404,9 @@ export function leftovers(root: ParentNode): ShiftFlag[] {
 
 let expects: Expectation[] = [];
 let frameCount = 0;
-const kept: ShiftFlag[] = [];
+const kept: (ShiftFlag | undefined)[] = [];
+let keptHead = 0;
+let keptCount = 0;
 const counts = new Map<Invariant, number>();
 const listeners = new Set<(flags: ShiftFlag[]) => void>();
 let closeChecks: { until: number; reason: string }[] = [];
@@ -433,6 +444,8 @@ export function resetLayoutWatch(): void {
   expects = [];
   closeChecks = [];
   kept.length = 0;
+  keptHead = 0;
+  keptCount = 0;
   counts.clear();
   frameCount = 0;
 }
@@ -532,8 +545,9 @@ export function startLayoutWatch(scroller: HTMLElement, options: LayoutWatchOpti
     const stack = new Error().stack?.split("\n").slice(2, 6).join("\n");
     for (const item of flags) {
       if (stack) item.stack = stack;
-      kept.push(item);
-      if (kept.length > KEPT_FLAGS) kept.shift();
+      kept[keptHead] = item;
+      keptHead = (keptHead + 1) % KEPT_FLAGS;
+      if (keptCount < KEPT_FLAGS) keptCount += 1;
       counts.set(item.invariant, (counts.get(item.invariant) ?? 0) + 1);
       options.onFlag?.(item);
       if (options.overlay) outline(scroller, item);
@@ -550,11 +564,34 @@ export function startLayoutWatch(scroller: HTMLElement, options: LayoutWatchOpti
       const now = next.at;
       const flags = judgeFrame(prev, next, { inputAt, expects, state });
       // I4 when a declared move's window closes.
-      if (closeChecks.some((check) => check.until <= now)) {
-        closeChecks = closeChecks.filter((check) => check.until > now);
-        if (!live(expects, now).length) flags.push(...leftovers(scroller));
+      if (closeChecks.length > 0) {
+        let write = 0;
+        let closed = false;
+        for (let i = 0; i < closeChecks.length; i += 1) {
+          const check = closeChecks[i]!;
+          if (check.until <= now) closed = true;
+          else {
+            if (write !== i) closeChecks[write] = check;
+            write += 1;
+          }
+        }
+        if (closed) {
+          closeChecks.length = write;
+          if (!live(expects, now).length) flags.push(...leftovers(scroller));
+        }
       }
-      expects = expects.filter((item) => item.until > now - INPUT_GRACE_MS);
+      if (expects.length > 0) {
+        const cutoff = now - INPUT_GRACE_MS;
+        let write = 0;
+        for (let i = 0; i < expects.length; i += 1) {
+          const item = expects[i]!;
+          if (item.until > cutoff) {
+            if (write !== i) expects[write] = item;
+            write += 1;
+          }
+        }
+        if (write !== expects.length) expects.length = write;
+      }
       raise(flags);
       prev = next;
     } else prev = undefined;
