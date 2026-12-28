@@ -199,7 +199,7 @@ fn eq_lowercased(raw: &str, target: &str) -> bool {
         raw.len() == target.len()
             && raw.bytes().zip(target.bytes()).all(|(a, b)| a.to_ascii_lowercase() == b)
     } else {
-        raw.chars().flat_map(char::to_lowercase).eq(target.chars())
+        raw.to_lowercase() == target
     }
 }
 

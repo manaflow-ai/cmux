@@ -36,6 +36,11 @@ fn a_browser_only_chord_is_only_the_page_back_and_forward_keys() {
         &typed(&["B"], COMMAND),
         &BrowserOnlyChords { back: Some(Shortcut::command("b")), forward: None },
     ));
+    // Context-sensitive Unicode lowercasing (Greek final sigma: "ΟΣ" -> "ος") matches Shortcut::new.
+    assert!(is_browser_only_chord(
+        &typed(&["ΟΣ"], COMMAND),
+        &BrowserOnlyChords { back: Some(Shortcut::command("ΟΣ")), forward: None },
+    ));
 }
 
 #[test]
