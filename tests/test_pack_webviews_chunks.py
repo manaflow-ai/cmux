@@ -292,12 +292,18 @@ class PackWebviewsChunksTests(unittest.TestCase):
         shared = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
         shared.mkdir(parents=True)
 
-        # Unpacked first-window files stay untouched.
-        (shared / "page-base.css").write_bytes(b".base{margin:0}\n")
-        (shared / "kept.js").write_bytes(b"export const kept = 1;\n")
+        # Raw first-window JS/CSS files fold into chunks.pack as raw-DEFLATE (never .xz),
+        # even when >= 4 KiB, to eliminate APFS slack without adding XZ first-window latency.
+        base_css = b".base{margin:0;padding:0}\n" * 400
+        kept_js = b"export const kept = 1;\n"
+        (shared / "page-base.css").write_bytes(base_css)
+        (shared / "kept.js").write_bytes(kept_js)
 
         # 20 tiny .deflate files (20 * 4 KiB = 80 KiB on APFS -> 1 single 4 KiB block in chunks.pack).
-        expected: dict[bytes, bytes] = {}
+        expected: dict[bytes, bytes] = {
+            b"page-base.css": base_css,
+            b"kept.js": kept_js,
+        }
         for i in range(20):
             name = f"chunk-{i:04d}.js"
             raw = f"export const c{i} = {i};\n".encode()
@@ -315,8 +321,8 @@ class PackWebviewsChunksTests(unittest.TestCase):
 
         archive_path = shared / self.pack.ARCHIVE_NAME
         self.assertTrue(archive_path.is_file())
-        self.assertTrue((shared / "page-base.css").is_file())
-        self.assertTrue((shared / "kept.js").is_file())
+        self.assertFalse((shared / "page-base.css").exists())
+        self.assertFalse((shared / "kept.js").exists())
         self.assertTrue((shared / "escape.js.deflate").is_symlink())
         for i in range(20):
             self.assertFalse((shared / f"chunk-{i:04d}.js.deflate").exists())
