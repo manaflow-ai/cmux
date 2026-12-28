@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
 import { useChatDisplay } from "../chatDisplay";
 import { useKept } from "./keptValue";
@@ -53,12 +54,22 @@ function useNarrowPane(shell: HTMLElement | null | undefined, live: boolean, bes
   const [narrow, setNarrow] = useState<boolean>();
   useLayoutEffect(() => {
     if (!shell || !live) return;
-    const measure = () => {
+    let lastNarrow: boolean | undefined;
+    const initialWidth = paneRoom(shell).width;
+    if (initialWidth > 0) {
+      lastNarrow = !sessionInfoFits(initialWidth);
+      setNarrow(lastNarrow);
+    }
+    return observeElementResize(shell, () => {
       const width = paneRoom(shell).width;
-      if (width > 0) setNarrow(!sessionInfoFits(width));
-    };
-    measure();
-    return observeElementResize(shell, measure);
+      if (width <= 0) return;
+      const next = !sessionInfoFits(width);
+      if (next === lastNarrow) return;
+      lastNarrow = next;
+      return () => {
+        flushSync(() => setNarrow(next));
+      };
+    });
   }, [shell, live, beside]);
   return narrow;
 }

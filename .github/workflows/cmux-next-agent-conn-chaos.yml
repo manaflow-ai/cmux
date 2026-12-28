@@ -171,11 +171,14 @@ jobs:
           mkdir -p "$out"
           status=0
           "$client" run --class light --display \
-            --script scripts/measure/agent-conn-chaos.sh --ref "$SHA" --timeout 5400 \
+            --script scripts/measure/agent-conn-chaos.sh --ref "$SHA" --timeout 5400 --queue-timeout 1800 \
             --key "agent-conn-chaos-$SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --artifact artifacts/agent-conn-chaos/result.json ${extra[@]+"${extra[@]}"} \
-            2>&1 | tee "$out/step.log" || status=1
+            2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E '\b[0-9a-f]{24}\b' "$out/step.log" | head -1 || true)"
+          if [[ "$status" == 75 && -n "$step" ]]; then
+            "$client" cancel "$step" --reason "agent connection chaos: not started within 1800s" || true
+          fi
           if [[ -n "$step" ]]; then
             "$client" artifact "$step" "$out/result.json" || "$client" artifact --failed "$step" "$out/result.json" || true
           fi

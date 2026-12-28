@@ -6,12 +6,15 @@
 use crate::cli::orchestrate::{self, expand_session_key};
 use crate::cli::run::resolve_id;
 use crate::client::Client;
-use crate::output::print_json;
+use crate::output::{print_json, short};
 use crate::rpc::method;
 use anyhow::{Result, bail};
 use clap::Args;
+use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+
+const BATCH_CONCURRENCY: usize = 8;
 
 /// Default number of turn summaries when running bare `acpmux history SESSION`.
 const DEFAULT_TURN_LIMIT: usize = 20;
@@ -19,8 +22,9 @@ const DEFAULT_TURN_LIMIT: usize = 20;
 /// Arguments for `acpmux history` and `acpmux session history`.
 #[derive(Args, Debug, Default, Clone)]
 pub struct HistoryArgs {
-    /// Session name, id, or host/name.
-    pub session: String,
+    /// One or more session names, ids, or host/name targets (pass `-` to read from stdin).
+    #[arg(required = true, value_name = "SESSION")]
+    pub sessions: Vec<String>,
     /// Maximum turns (default 20) or packed outline/batch records (1..=200; daemon default otherwise).
     #[arg(long, short = 'n')]
     pub limit: Option<usize>,
@@ -271,10 +275,10 @@ fn outline_next_before(answer: &Value, text: &str) -> Option<u64> {
     None
 }
 
-/// Format CLI continuation flags for `_acpmux/history/read` pagination fields.
-pub fn format_text(args: &HistoryArgs, answer: &Value) -> String {
+/// Format CLI continuation flags for `_acpmux/history/read` pagination fields for a named session.
+pub fn format_text_for(session_label: &str, args: &HistoryArgs, answer: &Value) -> String {
     let mut out = answer.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let session = shell_quote(&args.session);
+    let session = shell_quote(session_label);
     if let Some(next) = answer.get("nextOffset").and_then(Value::as_u64) {
         let seq = answer.get("seq").and_then(Value::as_u64).unwrap_or(0);
         let bytes = answer.get("bytes").and_then(Value::as_u64).unwrap_or(0);
@@ -356,20 +360,208 @@ pub fn format_text(args: &HistoryArgs, answer: &Value) -> String {
     out
 }
 
-/// Dispatch `acpmux history` / `acpmux session history`: bare invocations run turn summaries
-/// (`_acpmux/history`); any packed-history flag runs `_acpmux/history/read`.
-pub async fn run(client: Arc<Client>, args: HistoryArgs, json_out: bool) -> Result<()> {
-    if !args.wants_packed_read() {
-        let limit = args.limit.unwrap_or(DEFAULT_TURN_LIMIT);
-        return orchestrate::history(client, &args.session, limit, json_out).await;
+/// Format CLI continuation flags using the first session in `args`.
+pub fn format_text(args: &HistoryArgs, answer: &Value) -> String {
+    let first = args.sessions.first().map(String::as_str).unwrap_or_default();
+    format_text_for(first, args, answer)
+}
+
+/// Validate multi-session `acpmux history` constraints before contacting the daemon.
+pub(crate) fn validate_batch_history_flags(session_count: usize, args: &HistoryArgs) -> Result<()> {
+    if session_count <= 1 {
+        return Ok(());
     }
-    let id = resolve_id(&client, &expand_session_key(&args.session)?).await?;
-    let params = build_request(&id, &args)?;
-    let answer = client.request(method::MUX_HISTORY_READ, params).await?;
+    if args.range.is_some() || args.offset.is_some() || args.before.is_some() {
+        bail!("--range, --offset, and --before are session-specific and require a single session");
+    }
+    if args.wants_packed_read() {
+        let _ = build_request("validate", args)?;
+    }
+    Ok(())
+}
+
+/// Format bare turn-summary response (`_acpmux/history`) for one session in multi-session text mode.
+pub(crate) fn format_turn_summary_text(v: &Value) -> String {
+    let turns = v.get("turns").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    if turns.is_empty() {
+        return "no turns yet".to_owned();
+    }
+    let secs = |t: &Value, k: &str| {
+        t.get(k)
+            .and_then(Value::as_u64)
+            .map(|ms| format!("{:.1}s", ms as f64 / 1000.0))
+            .unwrap_or_else(|| "-".into())
+    };
+    let mut lines = Vec::new();
+    if v.get("stale").and_then(Value::as_bool) == Some(true) {
+        lines.push(format!(
+            "peer {} did not answer: turns from this machine's copy of the chat",
+            v.get("peer").and_then(Value::as_str).unwrap_or("?")
+        ));
+    }
+    lines.push(format!(
+        "{:<5} {:<10} {:>7} {:>7} {:>9} {:>7} {:>5} {:>8} PROMPT",
+        "SEQ", "STATUS", "WALL", "START", "QUEUED", "MODEL", "TOOLS", "TOKENS"
+    ));
+    for t in turns {
+        let g = |k: &str| t.get(k).and_then(Value::as_str).unwrap_or("");
+        let tokens = t
+            .get("tokens")
+            .and_then(Value::as_u64)
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "-".into());
+        let queued = match t.get("queuedOn").and_then(Value::as_str).and_then(|s| s.chars().next())
+        {
+            Some(ch) => format!("{} {ch}", secs(t, "queuedMs")),
+            None => secs(t, "queuedMs"),
+        };
+        lines.push(format!(
+            "{:<5} {:<10} {:>7} {:>7} {:>9} {:>7} {:>5} {:>8} {}",
+            t.get("seq").and_then(Value::as_u64).unwrap_or(0),
+            g("status"),
+            secs(t, "wallMs"),
+            secs(t, "toAgentMs"),
+            queued,
+            secs(t, "firstModelMs"),
+            t.get("toolCalls").and_then(Value::as_u64).unwrap_or(0),
+            tokens,
+            short(g("prompt"), 60),
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Format one session row for multi-session batch `acpmux history --json`.
+pub(crate) fn history_batch_item(query: &str, res: Result<(String, Value), String>) -> Value {
+    let mut obj = Map::new();
+    obj.insert("session".to_owned(), json!(query));
+    match res {
+        Ok((session_id, history)) => {
+            obj.insert("ok".to_owned(), json!(true));
+            obj.insert("sessionId".to_owned(), json!(session_id));
+            obj.insert("history".to_owned(), history);
+        }
+        Err(error) => {
+            obj.insert("ok".to_owned(), json!(false));
+            obj.insert("error".to_owned(), json!(error));
+        }
+    }
+    Value::Object(obj)
+}
+
+/// Build the batch JSON envelope returned by multi-session `acpmux history --json`.
+pub(crate) fn batch_json_envelope(rows: Vec<Value>, failed: usize) -> Value {
+    let mut envelope = Map::new();
+    envelope.insert("ok".to_owned(), json!(failed == 0));
+    envelope.insert("failedCount".to_owned(), json!(failed));
+    envelope.insert("results".to_owned(), Value::Array(rows));
+    Value::Object(envelope)
+}
+
+/// Fetch history across multiple sessions concurrently in order with per-session error isolation.
+pub(crate) async fn run_batch_rows(
+    client: Arc<Client>,
+    sessions: Vec<String>,
+    args: &HistoryArgs,
+) -> Result<(Vec<Value>, usize)> {
+    validate_batch_history_flags(sessions.len(), args)?;
+    let packed = args.wants_packed_read();
+    let turn_limit = args.limit.unwrap_or(DEFAULT_TURN_LIMIT);
+    let args_arc = Arc::new(args.clone());
+
+    let rows: Vec<Value> = stream::iter(sessions)
+        .map(|query| {
+            let client = Arc::clone(&client);
+            let args = Arc::clone(&args_arc);
+            async move {
+                let res = match expand_session_key(&query) {
+                    Ok(expanded) => match resolve_id(&client, &expanded).await {
+                        Ok(id) => {
+                            let req_res = if packed {
+                                match build_request(&id, &args) {
+                                    Ok(params) => {
+                                        client.request(method::MUX_HISTORY_READ, params).await
+                                    }
+                                    Err(e) => Err(e),
+                                }
+                            } else {
+                                client
+                                    .request(
+                                        method::MUX_HISTORY,
+                                        json!({"sessionId": id, "limit": turn_limit}),
+                                    )
+                                    .await
+                            };
+                            req_res.map(|v| (id, v)).map_err(|e| e.to_string())
+                        }
+                        Err(e) => Err(e.to_string()),
+                    },
+                    Err(e) => Err(e.to_string()),
+                };
+                history_batch_item(&query, res)
+            }
+        })
+        .buffered(BATCH_CONCURRENCY)
+        .collect()
+        .await;
+
+    let failed = rows.iter().filter(|r| r.get("ok").and_then(Value::as_bool) != Some(true)).count();
+    Ok((rows, failed))
+}
+
+/// Dispatch `acpmux history` / `acpmux session history`: single-session preserves exact existing
+/// output; multiple sessions (or stdin `-`) fetch concurrently in order with per-session error
+/// isolation.
+pub async fn run(client: Arc<Client>, args: HistoryArgs, json_out: bool) -> Result<()> {
+    let sessions = crate::cli::run::batch_read::expand_session_targets(&args.sessions)?;
+    if sessions.len() == 1 {
+        let single = sessions.first().map(String::as_str).unwrap_or_default();
+        if !args.wants_packed_read() {
+            let limit = args.limit.unwrap_or(DEFAULT_TURN_LIMIT);
+            return orchestrate::history(client, single, limit, json_out).await;
+        }
+        let id = resolve_id(&client, &expand_session_key(single)?).await?;
+        let params = build_request(&id, &args)?;
+        let answer = client.request(method::MUX_HISTORY_READ, params).await?;
+        if json_out {
+            print_json(&answer);
+        } else {
+            println!("{}", format_text_for(single, &args, &answer));
+        }
+        return Ok(());
+    }
+
+    let packed = args.wants_packed_read();
+    let (rows, failed) = run_batch_rows(client, sessions, &args).await?;
     if json_out {
-        print_json(&answer);
-    } else {
-        println!("{}", format_text(&args, &answer));
+        let envelope = batch_json_envelope(rows, failed);
+        print_json(&envelope);
+        if failed > 0 {
+            crate::cli::errors::exit_code(1);
+        }
+        return Ok(());
+    }
+    for (idx, row) in rows.iter().enumerate() {
+        if idx > 0 {
+            println!();
+        }
+        let name = row.get("session").and_then(Value::as_str).unwrap_or("?");
+        println!("=== {name} ===");
+        if row.get("ok").and_then(Value::as_bool) == Some(true) {
+            if let Some(history) = row.get("history") {
+                if packed {
+                    println!("{}", format_text_for(name, &args, history));
+                } else {
+                    println!("{}", format_turn_summary_text(history));
+                }
+            }
+        } else {
+            let err = row.get("error").and_then(Value::as_str).unwrap_or("unknown error");
+            println!("error: {err}");
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} of {} session(s) failed", rows.len());
     }
     Ok(())
 }

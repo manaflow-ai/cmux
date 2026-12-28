@@ -14,7 +14,9 @@ import { HarnessUpdateDismissButton, HarnessUpdatesSection } from "./HarnessUpda
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
+import { Button } from "../../ui/Button";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
+import { tooltipProps } from "./shortcuts";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
 import { DrivenList, DrivenRow } from "../../ui/DrivenList";
@@ -306,17 +308,159 @@ function withoutChoice(model: QuickModel): QuickModel {
   return base;
 }
 
+function rectWithVertical(horizontal: DOMRect, vertical: DOMRect): DOMRect {
+  if (typeof DOMRect === "function") {
+    return new DOMRect(horizontal.left, vertical.top, horizontal.width, vertical.height);
+  }
+  return {
+    x: horizontal.left,
+    y: vertical.top,
+    left: horizontal.left,
+    top: vertical.top,
+    right: horizontal.right,
+    bottom: vertical.bottom,
+    width: horizontal.width,
+    height: vertical.height,
+    toJSON: () => ({
+      x: horizontal.left,
+      y: vertical.top,
+      left: horizontal.left,
+      top: vertical.top,
+      right: horizontal.right,
+      bottom: vertical.bottom,
+      width: horizontal.width,
+      height: vertical.height,
+    }),
+  } as DOMRect;
+}
+
+function makeVirtualAnchor(state: QuickModelAnchorState, _bump: number): UiVirtualAnchor {
+  return {
+    getBoundingClientRect: () => state.readRect(),
+    get contextElement() {
+      return state.chip ?? undefined;
+    },
+  };
+}
+
+class QuickModelAnchorState {
+  button: HTMLButtonElement | null = null;
+  trigger: HTMLButtonElement | null = null;
+  pinned: { rect: DOMRect; width: number; height: number } | undefined = undefined;
+
+  get chip(): HTMLButtonElement | null {
+    return this.button ?? this.trigger;
+  }
+
+  setElements(button: HTMLButtonElement | null, trigger: HTMLButtonElement | null): void {
+    this.button = button;
+    this.trigger = trigger;
+  }
+
+  syncTrigger(trigger: HTMLButtonElement | null, open: boolean): void {
+    this.trigger = trigger;
+    if (!open) this.pinned = undefined;
+  }
+
+  syncVertical(chip: HTMLButtonElement | null): boolean {
+    const pin = this.pinned;
+    if (!chip || !pin) return false;
+    const rect = chip.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (Math.abs(rect.top - pin.rect.top) > 0.5 || Math.abs(rect.bottom - pin.rect.bottom) > 0.5)
+    ) {
+      this.pinned = { ...pin, rect: rectWithVertical(pin.rect, rect) };
+      return true;
+    }
+    return false;
+  }
+
+  readRect(): DOMRect {
+    const chip = this.chip;
+    const view = chip?.ownerDocument.defaultView;
+    const size = { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 };
+    const rect =
+      chip?.getBoundingClientRect() ??
+      (typeof DOMRect === "function"
+        ? new DOMRect()
+        : ({
+            x: 0,
+            y: 0,
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: 0,
+            height: 0,
+            toJSON: () => ({}),
+          } as DOMRect));
+    const pin = this.pinned;
+    if (pin && pin.width === size.width && pin.height === size.height) {
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        (Math.abs(rect.top - pin.rect.top) > 0.5 || Math.abs(rect.bottom - pin.rect.bottom) > 0.5)
+      ) {
+        const moved = rectWithVertical(pin.rect, rect);
+        this.pinned = { rect: moved, ...size };
+        return moved;
+      }
+      return pin.rect;
+    }
+    this.pinned = rect.width > 0 ? { rect, ...size } : undefined;
+    return rect;
+  }
+}
+
+function TuneRow({
+  checked,
+  disabled,
+  highlighted,
+  lit = false,
+  kind = "radio",
+  title,
+  onPick,
+  children,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  highlighted: boolean;
+  lit?: boolean;
+  kind?: "radio" | "switch";
+  title?: string;
+  onPick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <DrivenRow
+      kind={kind}
+      aria-checked={checked}
+      aria-disabled={disabled ? true : undefined}
+      className="acpmux-cols-row"
+      data-hl={highlighted ? "" : undefined}
+      // The level or Fast a search named: Enter lands it (`named`).
+      data-named={lit ? "" : undefined}
+      title={title}
+      onPick={onPick}
+    >
+      {children}
+    </DrivenRow>
+  );
+}
+
 function Columns({
   open,
   onOpenChange,
-  trigger,
+  trigger: triggerRef,
   chip,
   menu,
   children,
 }: QuickSurfaceProps & { menu: QuickMenu & { families: NonNullable<QuickMenu["families"]> } }) {
   const t = useT();
   const newTab = useContext(OnNewTab);
-  const { open: sideOpen, setOpen: setSideOpen, side } = useOpenSide(trigger, newTab ? "bottom" : "top", 280);
+  const { open: sideOpen, setOpen: setSideOpen, side } = useOpenSide(triggerRef, newTab ? "bottom" : "top", 280);
   if (sideOpen !== open) setSideOpen(open);
   // On close the keyboard goes: after a pick, to the picker (which focuses the prompt); otherwise to the
   // chip once the popup has gone (after a pointerup's focus), unless the press focused something else.
@@ -326,8 +470,23 @@ function Columns({
   useLayoutEffect(() => {
     if (open) opens.current += 1;
   }, [open]);
+  // The menu's button is read each time the popup is placed: a composer can remount its controls row as
+  // the menu opens, and an element read once has no box (the menu went to New Tab's top left).
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  // A pick of another model (with level, Fast or provider) lands at once; its check shows until the
+  // session reports the model (the Fast switch keeps the menu open on it).
+  type Pending = { model: QuickModel; viaSearch: boolean };
+  const [pending, setPendingState] = useState<Pending>();
+  const pendingRef = useRef<Pending | undefined>(undefined);
+  useLayoutEffect(() => {
+    pendingRef.current = pending;
+  }, [pending]);
+  const setPending = (next: Pending | undefined) => {
+    pendingRef.current = next;
+    setPendingState(next);
+  };
   const returnToChip = () => {
-    const chip = button.current ?? trigger.current;
+    const chip = buttonRef.current ?? triggerRef.current;
     const closedAt = opens.current;
     const doc = chip?.ownerDocument;
     const view = doc?.defaultView;
@@ -350,9 +509,6 @@ function Columns({
     onOpenChange(next);
   };
   const press = usePopoverTrigger(open, finish);
-  // The menu's button is read each time the popup is placed: a composer can remount its controls row as
-  // the menu opens, and an element read once has no box (the menu went to New Tab's top left).
-  const button = useRef<HTMLButtonElement | null>(null);
   // The chip's edge that stays put as its name changes. In a row packed to its end (the chat's quiet row)
   // the chip's start moves, so the menu lines up with its end and never jumps.
   // A chip in the end half of its chat column lines up with its end too (New Tab spreads its chips): start
@@ -361,7 +517,7 @@ function Columns({
   // and only size changes").
   const [align, setAlign] = useState<"start" | "end">("start");
   useLayoutEffect(() => {
-    const chip = button.current ?? trigger.current;
+    const chip = buttonRef.current ?? triggerRef.current;
     if (!open || !chip) return;
     const box = chip.getBoundingClientRect();
     const column = chip.ownerDocument.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
@@ -369,106 +525,29 @@ function Columns({
     const right = column?.right ?? chip.ownerDocument.defaultView?.innerWidth ?? box.right;
     const endHalf = box.left + box.width / 2 > (left + right) / 2;
     setAlign(rowPackedToEnd(chip) || endHalf ? "end" : "start");
-  }, [open, trigger]);
+  }, [open, triggerRef]);
   // The menu stays horizontally put where it opened: a pick renames the chip, and a changed name
   // never slides the menu sideways under the pointer. Vertical moves (e.g. a composer top strip or
   // attachment shifting the chip's row) always re-anchor so the menu never covers the model chip.
-  const pinned = useRef<{ rect: DOMRect; width: number; height: number } | undefined>(undefined);
+  const [anchorState] = useState(() => new QuickModelAnchorState());
   const [anchorBump, setAnchorBump] = useState(0);
-  const rectWithVertical = (horizontal: DOMRect, vertical: DOMRect): DOMRect => {
-    if (typeof DOMRect === "function") {
-      return new DOMRect(horizontal.left, vertical.top, horizontal.width, vertical.height);
-    }
-    return {
-      x: horizontal.left,
-      y: vertical.top,
-      left: horizontal.left,
-      top: vertical.top,
-      right: horizontal.right,
-      bottom: vertical.bottom,
-      width: horizontal.width,
-      height: vertical.height,
-      toJSON: () => ({
-        x: horizontal.left,
-        y: vertical.top,
-        left: horizontal.left,
-        top: vertical.top,
-        right: horizontal.right,
-        bottom: vertical.bottom,
-        width: horizontal.width,
-        height: vertical.height,
-      }),
-    } as DOMRect;
-  };
   useLayoutEffect(() => {
-    if (!open) pinned.current = undefined;
-  }, [open]);
+    anchorState.syncTrigger(triggerRef.current, open);
+  }, [open, anchorState, triggerRef]);
   const syncVerticalAnchor = useCallback(() => {
-    const chip = button.current ?? trigger.current;
-    const pin = pinned.current;
-    if (!chip || !pin) return;
-    const rect = chip.getBoundingClientRect();
-    if (
-      rect.width > 0 &&
-      rect.height > 0 &&
-      (Math.abs(rect.top - pin.rect.top) > 0.5 || Math.abs(rect.bottom - pin.rect.bottom) > 0.5)
-    ) {
-      pinned.current = { ...pin, rect: rectWithVertical(pin.rect, rect) };
+    if (anchorState.syncVertical(buttonRef.current ?? triggerRef.current)) {
       setAnchorBump((n) => n + 1);
     }
-  }, [trigger]);
+  }, [anchorState, triggerRef]);
   useLayoutEffect(() => {
     if (!open) return;
-    const chip = button.current ?? trigger.current;
+    const chip = buttonRef.current ?? triggerRef.current;
     const box = chip?.closest<HTMLElement>(".nt-box, .acpmux-composer-box");
     const composer = chip?.closest<HTMLElement>(".nt-composer, .acpmux-composer");
     if (!chip || (!box && !composer)) return;
     return observeElementsResize([box, composer], syncVerticalAnchor);
-  }, [open, trigger, syncVerticalAnchor]);
-  const anchor = useMemo<UiVirtualAnchor>(
-    () => ({
-      getBoundingClientRect: () => {
-        const chip = button.current ?? trigger.current;
-        const view = chip?.ownerDocument.defaultView;
-        const size = { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 };
-        const rect =
-          chip?.getBoundingClientRect() ??
-          (typeof DOMRect === "function"
-            ? new DOMRect()
-            : ({
-                x: 0,
-                y: 0,
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-                width: 0,
-                height: 0,
-                toJSON: () => ({}),
-              } as DOMRect));
-        const pin = pinned.current;
-        if (pin && pin.width === size.width && pin.height === size.height) {
-          if (
-            rect.width > 0 &&
-            rect.height > 0 &&
-            (Math.abs(rect.top - pin.rect.top) > 0.5 || Math.abs(rect.bottom - pin.rect.bottom) > 0.5)
-          ) {
-            const moved = rectWithVertical(pin.rect, rect);
-            pinned.current = { rect: moved, ...size };
-            return moved;
-          }
-          return pin.rect;
-        }
-        pinned.current = rect.width > 0 ? { rect, ...size } : undefined;
-        return rect;
-      },
-      get contextElement() {
-        return button.current ?? trigger.current ?? undefined;
-      },
-    }),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `anchorBump` forces Popover to re-read vertical bounds after a composer box resize.
-    [trigger, anchorBump],
-  );
+  }, [open, triggerRef, syncVerticalAnchor]);
+  const anchor = useMemo<UiVirtualAnchor>(() => makeVirtualAnchor(anchorState, anchorBump), [anchorState, anchorBump]);
   const { families, current, effort, fast, auth, search, setup } = menu;
   const account = menu.ownModel ? undefined : menu.account;
 
@@ -488,8 +567,7 @@ function Columns({
   const [accountView, setAccountView] = useState<"closed" | "accounts" | "add">("closed");
   const [addReturnTo, setAddReturnTo] = useState<"accounts" | "models">("accounts");
   const [addPending, setAddPending] = useState(false);
-  const pendingOpenAdd = useRef(false);
-  const pendingOpenAccounts = useRef(false);
+  const [pendingOpenView, setPendingOpenView] = useState<"add" | "accounts" | null>(null);
   const parked = useContext(ChatViewParked);
   const accountsOpen = accountView !== "closed";
   const signInCtx = useSignIn();
@@ -535,15 +613,6 @@ function Columns({
   }, [open, families.list, signInCtx?.readSessionAuth, signInCtx?.harnessAuth, targetAuthEpoch]);
   // The running model's level or Fast shows at once, until the session reports its own.
   const [held, setHeld] = useState<{ key: string; effort?: string; fast?: boolean }>();
-  // A pick of another model (with level, Fast or provider) lands at once; its check shows until the
-  // session reports the model (the Fast switch keeps the menu open on it).
-  type Pending = { model: QuickModel; viaSearch: boolean };
-  const [pending, setPendingState] = useState<Pending>();
-  const pendingRef = useRef<Pending | undefined>(undefined);
-  const setPending = (next: Pending | undefined) => {
-    pendingRef.current = next;
-    setPendingState(next);
-  };
   // The row and query a level or Fast was picked by hand under: that pick, not the query's level or Fast, shows.
   const [handPicked, setHandPicked] = useState<{ query: string; key: string; level?: true; fast?: true }>();
   // A shown, unpicked model whose Fast was switched off here lands without Fast, and a click on the
@@ -933,9 +1002,10 @@ function Columns({
   // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.
   const shownSetup = shown?.setup ?? setup;
   const found = useMemo(() => (query && search ? search.find(query) : undefined), [query, search]);
+  const currentFamilyId = families.current;
   const groups = useMemo(
-    () => (found ? searchGroups(found, list, families.current) : undefined),
-    [found, list, families],
+    () => (found ? searchGroups(found, list, currentFamilyId) : undefined),
+    [found, list, currentFamilyId],
   );
   // The list: a search's matches under their family's name, else the tab's models, then Legacy ones.
   const fresh: QuickModel[] = groups
@@ -953,13 +1023,15 @@ function Columns({
   // A tab keeps the order it first drew in this opening (pickerHeldOrder.ts): a pick, or data landing
   // late, re-sorts the tab's models (the running model leads its line), and the open list shuffled under
   // the pointer (Leo 2026-12-08: "weird shuffle aniation behaviour"). The next opening sorts afresh.
-  const heldOrders = useRef(new Map<string, Map<string, number>>());
-  if (!open && heldOrders.current.size > 0) heldOrders.current = new Map();
+  const [heldOrders, setHeldOrders] = useState<Map<string, Map<string, number>>>(() => new Map());
+  if (!open && heldOrders.size > 0) setHeldOrders(new Map());
   const heldTabId = !groups && open && shown ? shown.id : undefined;
-  let heldOrder = heldTabId !== undefined ? heldOrders.current.get(heldTabId) : undefined;
+  let heldOrder = heldTabId !== undefined ? heldOrders.get(heldTabId) : undefined;
   if (heldTabId !== undefined && !heldOrder && fresh.length > 0) {
     heldOrder = heldRanks(fresh, rowKey);
-    heldOrders.current.set(heldTabId, heldOrder);
+    const nextHeldOrders = new Map(heldOrders);
+    nextHeldOrders.set(heldTabId, heldOrder);
+    setHeldOrders(nextHeldOrders);
   }
   const rows: QuickModel[] = heldOrder ? inHeldOrder(fresh, heldOrder, rowKey) : fresh;
   // Rows listed twice under one name (two routes of one model) show their model id under the name, so
@@ -995,13 +1067,12 @@ function Columns({
       setRailKeys(false);
       setTuneKeys(false);
       setTuneHl(0);
-      if (pendingOpenAdd.current) {
-        pendingOpenAdd.current = false;
-        pendingOpenAccounts.current = false;
+      if (pendingOpenView === "add") {
+        setPendingOpenView(null);
         setAddReturnTo("models");
         setAccountView("add");
-      } else if (pendingOpenAccounts.current) {
-        pendingOpenAccounts.current = false;
+      } else if (pendingOpenView === "accounts") {
+        setPendingOpenView(null);
         setAccountView("accounts");
       } else {
         setAccountView("closed");
@@ -1009,7 +1080,7 @@ function Columns({
       setAddPending(false);
       setModelHl(-1);
       setHeld(undefined);
-      setPending(undefined);
+      setPendingState(undefined);
       setChosenLevel(undefined);
       setHandPicked(undefined);
       setFastOffFor(undefined);
@@ -1028,7 +1099,7 @@ function Columns({
       setCol(1);
       setModelHl(-1);
       setHeld(undefined);
-      setPending(undefined);
+      setPendingState(undefined);
       setChosenLevel(undefined);
       setHandPicked(undefined);
       setFastOffFor(undefined);
@@ -1867,51 +1938,61 @@ function Columns({
     (faceName.includes("@") || !faceName.toLowerCase().startsWith(ownerName.toLowerCase()));
   const currentFamily = list.find((family) => family.id === (heldTab(families) ?? families.current)) ?? owner;
   const canAddCurrent = !!addAccount && Boolean(accounts.list?.family ?? currentFamily?.accountFamily);
-  const openAddRef = useRef<() => void>(() => {});
-  openAddRef.current = () => {
-    if (open) {
-      if (currentFamily && tab !== currentFamily.id) {
-        setTab(currentFamily.id);
-        setQuery("");
-      }
-      if (canAddCurrent) {
-        setAddReturnTo("models");
-        setAddPending(false);
-        setAccountView("add");
-      } else if (canAdd) {
-        openAdd("models");
-      }
-      return;
-    }
-    if (!canAddCurrent) return;
-    pendingOpenAdd.current = true;
-    onOpenChange(true);
+  const openAdd = (from: "accounts" | "models" = "accounts") => {
+    if (!addAccount || !addFamily) return;
+    setAddReturnTo(from);
+    setAddPending(false);
+    setAccountView("add");
   };
+  const openAddRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    openAddRef.current = () => {
+      if (open) {
+        if (currentFamily && tab !== currentFamily.id) {
+          setTab(currentFamily.id);
+          setQuery("");
+        }
+        if (canAddCurrent) {
+          setAddReturnTo("models");
+          setAddPending(false);
+          setAccountView("add");
+        } else if (canAdd) {
+          openAdd("models");
+        }
+        return;
+      }
+      if (!canAddCurrent) return;
+      setPendingOpenView("add");
+      onOpenChange(true);
+    };
+  });
   useEffect(() => {
     if (parked || !canAddCurrent) return;
     return registerAddAccountOpener(() => {
-      if (button.current?.closest("[inert]")) return;
+      if (buttonRef.current?.closest("[inert]")) return;
       openAddRef.current();
     });
   }, [parked, canAddCurrent]);
   const openAccountsRef = useRef<() => void>(() => {});
-  openAccountsRef.current = () => {
-    if (open) {
-      if (currentFamily && tab !== currentFamily.id) {
-        setTab(currentFamily.id);
-        setQuery("");
+  useLayoutEffect(() => {
+    openAccountsRef.current = () => {
+      if (open) {
+        if (currentFamily && tab !== currentFamily.id) {
+          setTab(currentFamily.id);
+          setQuery("");
+        }
+        setAddPending(false);
+        setAccountView("accounts");
+        return;
       }
-      setAddPending(false);
-      setAccountView("accounts");
-      return;
-    }
-    pendingOpenAccounts.current = true;
-    onOpenChange(true);
-  };
+      setPendingOpenView("accounts");
+      onOpenChange(true);
+    };
+  });
   useEffect(() => {
     if (parked) return;
     return registerAccountsOpener(() => {
-      if (button.current?.closest("[inert]")) return;
+      if (buttonRef.current?.closest("[inert]")) return;
       openAccountsRef.current();
     });
   }, [parked]);
@@ -1927,12 +2008,6 @@ function Columns({
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusField);
     else focusField();
   };
-  const openAdd = (from: "accounts" | "models" = "accounts") => {
-    if (!addAccount || !addFamily) return;
-    setAddReturnTo(from);
-    setAddPending(false);
-    setAccountView("add");
-  };
   const closeAdd = () => {
     if (addPending) return;
     if (addReturnTo === "models") returnToModels();
@@ -1943,7 +2018,9 @@ function Columns({
   // The harness the picker shows now: a failure that lands after the person moved to another tab
   // leaves that tab alone.
   const shownOwner = useRef(owner?.id);
-  shownOwner.current = owner?.id;
+  useLayoutEffect(() => {
+    shownOwner.current = owner?.id;
+  }, [owner?.id]);
   const pickAccount = async (routeId: string | null) => {
     const pickedOn = owner?.id;
     returnToModels();
@@ -2015,15 +2092,17 @@ function Columns({
   // The rows keep the order they had when the menu opened: a pick moves only the check, and the
   // picked account goes first the next time the menu opens.
   const activeKey = activeGroup ? groupKey(activeGroup) : "active";
-  const rowOrder = useRef<{ family?: string; keys: string[] } | undefined>(undefined);
-  if (!open || rowOrder.current?.family !== addFamily) rowOrder.current = undefined;
-  if (open && !rowOrder.current && showAccountsForOwner && accounts.list)
-    rowOrder.current = {
+  const [rowOrder, setRowOrder] = useState<{ family?: string; keys: string[] } | undefined>(undefined);
+  let effectiveRowOrder = !open || rowOrder?.family !== addFamily ? undefined : rowOrder;
+  if (open && !effectiveRowOrder && showAccountsForOwner && accounts.list) {
+    effectiveRowOrder = {
       family: addFamily,
       keys: [...(notConnected ? [] : [activeKey]), ...others.map((other) => other.key)],
     };
+  }
+  if (effectiveRowOrder !== rowOrder) setRowOrder(effectiveRowOrder);
   const placeOf = (key: string) => {
-    const index = rowOrder.current?.keys.indexOf(key) ?? -1;
+    const index = effectiveRowOrder?.keys.indexOf(key) ?? -1;
     return index < 0 ? Number.MAX_SAFE_INTEGER : index;
   };
   const accountRowKeys = [...(notConnected ? [] : [activeKey]), ...others.map((other) => other.key)]
@@ -2057,7 +2136,7 @@ function Columns({
   // pick (2026-12-16). Its sign-in runs in place when acpmux signs it in (`localAccountSignIn`), else the
   // harness's own login (`agy acp --login`). Claude and Codex keep their account footer and Add account.
   const terminalLogIn = ownerLogInCommand && signInCtx?.logIn ? signInCtx.logIn : undefined;
-  const footerLogIn =
+  const hasFooterLogIn =
     notConnected &&
     !!owner &&
     !owner.notInstalled &&
@@ -2065,16 +2144,16 @@ function Columns({
     !owner.locked &&
     !planAccount &&
     addFamily !== "claude" &&
-    addFamily !== "codex"
-      ? inPlaceAdd
-        ? () => openAdd("models")
-        : terminalLogIn
-          ? () => {
-              close();
-              terminalLogIn(owner.id, ownerLogInCommand!);
-            }
-          : undefined
-      : undefined;
+    addFamily !== "codex" &&
+    (inPlaceAdd || !!terminalLogIn);
+  const onFooterLogIn = () => {
+    if (inPlaceAdd) {
+      openAdd("models");
+    } else if (terminalLogIn && owner) {
+      close();
+      terminalLogIn(owner.id, ownerLogInCommand!);
+    }
+  };
   const openAccountsFromFooter = () => {
     if (offerSettingsSignIn && others.length === 0 && harnessRows.length === 0) {
       openAdd("models");
@@ -2110,10 +2189,16 @@ function Columns({
   const accountsPanel = (
     <div className="acpmux-cols-accounts" data-testid="picker-accounts-panel">
       <header className="acpmux-cols-subhead">
-        <button type="button" className="acpmux-cols-back" aria-label={t("composer.listBack")} onClick={returnToModels}>
+        <Button
+          bare
+          type="button"
+          className="acpmux-cols-back"
+          aria-label={t("composer.listBack")}
+          onClick={returnToModels}
+        >
           <BackIcon />
           <span>Models</span>
-        </button>
+        </Button>
         <span className="acpmux-cols-subhead-center">
           {badge && (
             <span className="acpmux-cols-subhead-mark" aria-hidden="true">
@@ -2136,7 +2221,8 @@ function Columns({
             <div className="acpmux-cols-acct-empty-title">No {emptyBrand} accounts yet</div>
             <div className="acpmux-cols-acct-empty-sub">{emptyAccountSub}</div>
           </div>
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-cols-signin"
             onClick={() => {
@@ -2150,7 +2236,7 @@ function Columns({
             }}
           >
             {!offerSettingsSignIn && owner?.logInLabel ? owner.logInLabel : `Add ${emptyBrand} account`}
-          </button>
+          </Button>
         </div>
       ) : (
         <div className="acpmux-cols-accounts-body" data-cmux-card-scroll="" data-cmux-scroll-only="">
@@ -2160,7 +2246,8 @@ function Columns({
               {(hasAuthLogin || auth!.onRefresh) && (
                 <div className="acpmux-cols-auth-actions">
                   {hasAuthLogin && (
-                    <button
+                    <Button
+                      bare
                       type="button"
                       className="acpmux-cols-update-action"
                       onClick={() => {
@@ -2169,12 +2256,17 @@ function Columns({
                       }}
                     >
                       {authLoginText(auth!.verdict, t)}
-                    </button>
+                    </Button>
                   )}
                   {auth!.onRefresh && (
-                    <button type="button" className="acpmux-cols-update-action" onClick={() => auth!.onRefresh?.()}>
+                    <Button
+                      bare
+                      type="button"
+                      className="acpmux-cols-update-action"
+                      onClick={() => auth!.onRefresh?.()}
+                    >
                       {t("harnesses.checkAgain")}
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -2182,7 +2274,8 @@ function Columns({
           )}
           {(canSignIn || offerSettingsSignIn) && !hasAuthLogin && (
             <div className="acpmux-cols-card-cta">
-              <button
+              <Button
+                bare
                 type="button"
                 className="acpmux-cols-signin"
                 onClick={() => {
@@ -2198,7 +2291,7 @@ function Columns({
                 {!offerSettingsSignIn && owner?.logInLabel
                   ? owner.logInLabel
                   : t("picker.signInTo", { harness: ownerName })}
-              </button>
+              </Button>
             </div>
           )}
           {harnessRows.length > 0 && (
@@ -2397,32 +2490,37 @@ function Columns({
         {twins.has(model) ? (
           <span className="acpmux-cols-text">
             {/* tooltip-allow: a cut model name in full. */}
-            <span className="acpmux-cols-name" title={model.name} data-tooltip-instant="">
+            <span className="acpmux-cols-name" {...tooltipProps(model.name, undefined)} data-tooltip-instant="">
               {model.name}
             </span>
             <span className="acpmux-cols-id">{model.id}</span>
           </span>
         ) : (
           // tooltip-allow: a cut model name in full.
-          <span className="acpmux-cols-name" title={model.name} data-tooltip-instant="">
+          <span className="acpmux-cols-name" {...tooltipProps(model.name, undefined)} data-tooltip-instant="">
             {model.name}
           </span>
         )}
         {model.tag && (
           // tooltip-allow: a short or cut note in full.
-          <span className="acpmux-cols-tag" title={model.tagTitle ?? model.tag} data-tooltip-instant="">
+          <span
+            className="acpmux-cols-tag"
+            {...tooltipProps(model.tagTitle ?? model.tag, undefined)}
+            data-tooltip-instant=""
+          >
             {model.tag}
           </span>
         )}
         {stars && (
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-cols-star"
             tabIndex={-1}
             data-on={starred ? "" : undefined}
             aria-pressed={starred}
             aria-label={`${t(starred ? "picker.unstar" : "picker.star")}: ${model.name}`}
-            title={t(starred ? "picker.unstar" : "picker.star")}
+            {...tooltipProps(t(starred ? "picker.unstar" : "picker.star"), undefined)}
             onPointerDown={(event) => event.preventDefault()}
             onClick={(event) => {
               event.stopPropagation();
@@ -2430,7 +2528,7 @@ function Columns({
             }}
           >
             <StarIcon filled={starred} />
-          </button>
+          </Button>
         )}
         {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
             the check it replaces, so picking another model moves nothing. */}
@@ -2468,69 +2566,65 @@ function Columns({
     );
   };
 
-  let tuneIndex = -1;
-  const tuneRow = (
-    key: string,
-    checked: boolean,
-    disabled: boolean,
-    onClick: () => void,
-    body: React.ReactNode,
-    kind: "radio" | "switch" = "radio",
-    title?: string,
-    lit = false,
-  ) => {
-    tuneIndex += 1;
-    const index = tuneIndex;
-    return (
-      <DrivenRow
-        key={key}
-        kind={kind}
-        aria-checked={checked}
-        aria-disabled={disabled ? true : undefined}
-        className="acpmux-cols-row"
-        data-hl={col === 2 && index === tuneHl ? "" : undefined}
-        // The level or Fast a search named: Enter lands it (`named`).
-        data-named={lit ? "" : undefined}
-        title={title}
-        onPick={() => {
-          if (disabled) return;
-          setCol(2);
-          setTuneKeys(false);
-          setTuneHl(index);
-          // A level, provider or Fast lands at once; the menu stays open (#50998).
-          onClick();
-        }}
-      >
-        {body}
-      </DrivenRow>
-    );
+  const pickTune = (index: number, disabled: boolean, action: () => void) => {
+    if (disabled) return;
+    setCol(2);
+    setTuneKeys(false);
+    setTuneHl(index);
+    // A level, provider or Fast lands at once; the menu stays open (#50998).
+    action();
   };
 
   const tabEmpty = !query && !!shown && !shown.cloudSoon && rows.length === 0;
   const shownNote = shownNeedsLogIn ? t("harnesses.signedOut") : shown?.note;
+  const shownId = shown?.id;
+  const ownerId = owner?.id;
+  const shownAuthLogin = auth?.onLogin;
+  const shownCanAuthLogin =
+    shownId === ownerId && authAppliesToOwner && Boolean(shownAuthLogin) && canSessionLogin(auth!.verdict);
+  const shownCtxLogIn = signInCtx?.logIn;
   const shownLogIn = shownNeedsLogIn
-    ? shown?.id === owner?.id && authAppliesToOwner && auth?.onLogin && canSessionLogin(auth.verdict)
-      ? () => auth.onLogin?.()
-      : shownLogInCommand && signInCtx?.logIn
-        ? () => signInCtx.logIn(shown!.id, shownLogInCommand)
+    ? shownCanAuthLogin
+      ? () => shownAuthLogin?.()
+      : shownLogInCommand && shownCtxLogIn
+        ? () => shownCtxLogIn(shown!.id, shownLogInCommand)
         : undefined
     : shown?.logIn;
   const shownLogInLabel = shownNeedsLogIn ? undefined : shown?.logInLabel;
   const shownLogInKeepsOpen = shownNeedsLogIn ? false : !!shown?.logInKeepsOpen;
+  const onUpdateArrowUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key !== "ArrowUp"
+    )
+      return;
+    event.preventDefault();
+    field.current?.focus();
+  };
   return (
     <>
-      <button
+      <Button
+        bare
         ref={(node) => {
-          button.current = node;
-          trigger.current = node;
+          const el = node as HTMLButtonElement | null;
+          buttonRef.current = el;
+          triggerRef.current = el;
+          anchorState.setElements(el, el);
         }}
         type="button"
         className="ui-button acpmux-picker-button"
         data-menu={chip["data-menu"]}
         data-popup-open={open ? "" : undefined}
         aria-label={chip.label}
-        title={chip.title}
-        data-tooltip-shortcut={chip["data-tooltip-shortcut"]}
+        {...(chip.title !== undefined
+          ? tooltipProps(chip.title, chip["data-tooltip-shortcut"])
+          : { "data-tooltip-shortcut": chip["data-tooltip-shortcut"] })}
         {...press}
         // A mouse press never focuses the chip, as in the list menu: a press that closes the menu and lands a pick leaves the keyboard in the prompt.
         onPointerDown={(event) => {
@@ -2539,13 +2633,24 @@ function Columns({
         }}
         // The closed chip opens on ArrowDown too, as the list menu did.
         onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" || open) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey ||
+            event.key !== "ArrowDown" ||
+            open
+          )
+            return;
           event.preventDefault();
           onOpenChange(true);
         }}
       >
         {children}
-      </button>
+      </Button>
       <Popover
         id={press["aria-controls"]}
         open={open}
@@ -2793,20 +2898,21 @@ function Columns({
                           <span>{shownSetup.text}</span>
                           {shownSetup.detail && (
                             // tooltip-allow: the installer's last line can run long; the strip shows one line
-                            <span className="acpmux-cols-setup-detail" title={shownSetup.detail}>
+                            <span className="acpmux-cols-setup-detail" {...tooltipProps(shownSetup.detail, undefined)}>
                               {shownSetup.detail}
                             </span>
                           )}
                         </span>
                         {shownSetup.actions.map((action) => (
-                          <button
+                          <Button
+                            bare
                             key={action.label}
                             type="button"
                             className="acpmux-cols-update-action"
                             onClick={action.run}
                           >
                             {action.label}
-                          </button>
+                          </Button>
                         ))}
                       </output>
                       <hr className="acpmux-cols-sep" />
@@ -2975,31 +3081,37 @@ function Columns({
                             <span className="acpmux-cols-name">{t("picker.effortNone")}</span>
                           </div>
                         )}
-                        {ladder.map((choice) =>
-                          tuneRow(
-                            choice.id,
-                            levelChosen && choice.id === level,
-                            focusOff || !canLandEffort,
-                            () => pickLevel(choice.id),
-                            <>
+                        {ladder.map((choice, index) => {
+                          const disabled = focusOff || !canLandEffort;
+                          return (
+                            <TuneRow
+                              key={choice.id}
+                              checked={levelChosen && choice.id === level}
+                              disabled={disabled}
+                              highlighted={col === 2 && index === tuneHl}
+                              lit={!!named?.effort && choice.id === named.effort}
+                              onPick={() => pickTune(index, disabled, () => pickLevel(choice.id))}
+                            >
                               <span className="acpmux-cols-name">{choice.name}</span>
                               <span className="acpmux-cols-check">
                                 {levelChosen && choice.id === level && <CheckIcon />}
                               </span>
-                            </>,
-                            "radio",
-                            undefined,
-                            !!named?.effort && choice.id === named.effort,
-                          ),
-                        )}
+                            </TuneRow>
+                          );
+                        })}
                         {offers.length > 0 && <div className="acpmux-cols-caption">{t("picker.provider")}</div>}
-                        {offers.map((offer) =>
-                          tuneRow(
-                            offer.id,
-                            offer === runningOffer,
-                            focusOff || !!offer.disabled,
-                            () => pickOffer(offer),
-                            <>
+                        {offers.map((offer, index) => {
+                          const disabled = focusOff || !!offer.disabled;
+                          const rowIndex = ladder.length + index;
+                          return (
+                            <TuneRow
+                              key={offer.id}
+                              checked={offer === runningOffer}
+                              disabled={disabled}
+                              highlighted={col === 2 && rowIndex === tuneHl}
+                              title={`${offer.provider} · ${offer.id}`}
+                              onPick={() => pickTune(rowIndex, disabled, () => pickOffer(offer))}
+                            >
                               <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
                               <span className="acpmux-cols-check">
                                 {offer === runningOffer ? (
@@ -3008,29 +3120,26 @@ function Columns({
                                   <UsedMark look={used} />
                                 ) : null}
                               </span>
-                            </>,
-                            "radio",
-                            `${offer.provider} · ${offer.id}`,
-                          ),
-                        )}
+                            </TuneRow>
+                          );
+                        })}
                       </>
                     )}
                   </div>
                   {focus && fastShown && (
                     <div className="acpmux-cols-tune-foot">
-                      {tuneRow(
-                        "fast",
-                        fastOn,
-                        focusOff,
-                        toggleFast,
-                        <>
-                          <span className="acpmux-cols-name">{t("picker.chipFast")}</span>
-                          <span className="acpmux-cols-switch" data-on={fastOn ? "" : undefined} aria-hidden="true" />
-                        </>,
-                        "switch",
-                        undefined,
-                        !!named?.fast,
-                      )}
+                      <TuneRow
+                        key="fast"
+                        kind="switch"
+                        checked={fastOn}
+                        disabled={focusOff}
+                        highlighted={col === 2 && ladder.length + offers.length === tuneHl}
+                        lit={!!named?.fast}
+                        onPick={() => pickTune(ladder.length + offers.length, focusOff, toggleFast)}
+                      >
+                        <span className="acpmux-cols-name">{t("picker.chipFast")}</span>
+                        <span className="acpmux-cols-switch" data-on={fastOn ? "" : undefined} aria-hidden="true" />
+                      </TuneRow>
                     </div>
                   )}
                 </div>
@@ -3043,15 +3152,16 @@ function Columns({
                     data-split={showDirectFooterAdd ? "" : undefined}
                     data-unsigned={unsigned ? "" : undefined}
                   >
-                    {avatarShown && footerLogIn ? (
-                      <button
+                    {avatarShown && hasFooterLogIn ? (
+                      <Button
+                        bare
                         type="button"
                         className="acpmux-cols-profile-bar"
                         data-log-in=""
                         aria-label={t("picker.signInTo", { harness: ownerName })}
-                        title={t("picker.signInTo", { harness: ownerName })}
+                        {...tooltipProps(t("picker.signInTo", { harness: ownerName }), undefined)}
                         onPointerDown={(event) => event.preventDefault()}
-                        onClick={footerLogIn}
+                        onClick={onFooterLogIn}
                       >
                         <span className="acpmux-cols-profile-lead">
                           <span className="acpmux-cols-profile-icon" aria-hidden="true">
@@ -3059,16 +3169,17 @@ function Columns({
                           </span>
                           <span className="acpmux-cols-profile-name">{t("harness.logIn")}</span>
                         </span>
-                      </button>
+                      </Button>
                     ) : avatarShown ? (
                       showDirectFooterAdd ? (
                         <>
                           <div className="acpmux-cols-profile-foot-main">
-                            <button
+                            <Button
+                              bare
                               type="button"
                               className="acpmux-cols-profile-bar"
                               aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
-                              title={showFooterHarness ? `${ownerName} ${faceName}` : faceName}
+                              {...tooltipProps(showFooterHarness ? `${ownerName} ${faceName}` : faceName, undefined)}
                               onPointerDown={(event) => event.preventDefault()}
                               onClick={openAccountsFromFooter}
                             >
@@ -3080,11 +3191,12 @@ function Columns({
                                 <span className="acpmux-cols-profile-name">{faceName}</span>
                                 <ChevronRightIcon />
                               </span>
-                            </button>
+                            </Button>
                           </div>
                           <div className="acpmux-cols-profile-foot-add">
                             <span className="acpmux-cols-profile-divider" aria-hidden="true" />
-                            <button
+                            <Button
+                              bare
                               type="button"
                               className="acpmux-cols-profile-add"
                               onPointerDown={(event) => event.preventDefault()}
@@ -3092,15 +3204,16 @@ function Columns({
                             >
                               <PlusIcon size={12} />
                               <span>{t("picker.addAccount")}</span>
-                            </button>
+                            </Button>
                           </div>
                         </>
                       ) : (
-                        <button
+                        <Button
+                          bare
                           type="button"
                           className="acpmux-cols-profile-bar"
                           aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
-                          title={`${ownerName} ${faceName}`}
+                          {...tooltipProps(`${ownerName} ${faceName}`, undefined)}
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={openAccountsFromFooter}
                         >
@@ -3117,7 +3230,7 @@ function Columns({
                             )}
                             <ChevronRightIcon />
                           </span>
-                        </button>
+                        </Button>
                       )
                     ) : (
                       <span className="acpmux-cols-profile-bar" data-placeholder="">
@@ -3144,11 +3257,7 @@ function Columns({
                   updates={menu.updates}
                   onOwnUpdate={close}
                   firstAction={updateAction}
-                  onFirstKeyDown={(event) => {
-                    if (event.key !== "ArrowUp") return;
-                    event.preventDefault();
-                    field.current?.focus();
-                  }}
+                  onFirstKeyDown={onUpdateArrowUp}
                 />
               ) : (
                 menu.update && (
@@ -3157,22 +3266,19 @@ function Columns({
                     <div className="acpmux-cols-update">
                       <span>{menu.update.text}</span>
                       {menu.update.skip && <HarnessUpdateDismissButton onDismiss={menu.update.skip} />}
-                      <button
+                      <Button
+                        bare
                         ref={updateAction}
                         type="button"
                         className="acpmux-cols-update-action"
-                        onKeyDown={(event) => {
-                          if (event.key !== "ArrowUp") return;
-                          event.preventDefault();
-                          field.current?.focus();
-                        }}
+                        onKeyDown={onUpdateArrowUp}
                         onClick={() => {
                           menu.update?.run();
                           close();
                         }}
                       >
                         {t("harness.update")}
-                      </button>
+                      </Button>
                     </div>
                   </>
                 )
