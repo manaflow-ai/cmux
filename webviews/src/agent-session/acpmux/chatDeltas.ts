@@ -45,13 +45,26 @@ const isCount = (value: unknown): value is number =>
 export function applyRowPatch(held: unknown, patch: unknown): unknown {
   if (!isObject(patch)) return patch;
   const splice = patch.$splice;
-  if (Array.isArray(splice) && Object.keys(patch).length === 1) {
-    const [from, keep, items] = splice as [number, number, unknown[]];
-    const list = Array.isArray(held) ? held : [];
-    return [...list.slice(from, from + keep), ...(Array.isArray(items) ? items : [])];
+  if (Array.isArray(splice)) {
+    let onlySplice = true;
+    for (const key in patch) {
+      if (Object.prototype.hasOwnProperty.call(patch, key) && key !== "$splice") {
+        onlySplice = false;
+        break;
+      }
+    }
+    if (onlySplice) {
+      const [from, keep, items] = splice as [number, number, unknown[]];
+      const list = Array.isArray(held) ? held : [];
+      const out = list.slice(from, from + keep);
+      if (Array.isArray(items)) for (let i = 0; i < items.length; i += 1) out.push(items[i]);
+      return out;
+    }
   }
   const out: Json = isObject(held) ? { ...held } : {};
-  for (const [key, value] of Object.entries(patch)) {
+  for (const key in patch) {
+    if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+    const value = patch[key];
     if (value === null) delete out[key];
     else out[key] = applyRowPatch(out[key], value);
   }
@@ -63,9 +76,15 @@ export function applyRowPatch(held: unknown, patch: unknown): unknown {
 /// that was only left out kept its old value there: a chat that took its conversation back from a terminal still
 /// said it only viewed it. The row held for the next patch stays without the field.
 function withRemoved(session: unknown, patch: Json): unknown {
-  const removed = Object.keys(patch).filter((key) => patch[key] === null);
-  if (!removed.length || !isObject(session)) return session;
-  return { ...session, ...Object.fromEntries(removed.map((key) => [key, null])) };
+  if (!isObject(session)) return session;
+  let out: Json | undefined;
+  for (const key in patch) {
+    if (Object.prototype.hasOwnProperty.call(patch, key) && patch[key] === null) {
+      if (!out) out = { ...session };
+      out[key] = null;
+    }
+  }
+  return out ?? session;
 }
 
 export class ChatDeltas {
@@ -118,7 +137,13 @@ export class ChatDeltas {
       const before = this.refOf.get(sessionId);
       if (before !== undefined) this.templates.delete(before);
       this.refOf.set(sessionId, chunkRef);
-      this.templates.set(chunkRef, { sessionId, params: event, seq: event.seq, at: event.at });
+      // Strip `prev` once when saving the template so hot-path chunk decoding never rest-copies `params`.
+      let templateParams = event;
+      if ("prev" in event) {
+        const { prev: _templatePrev, ...withoutPrev } = event;
+        templateParams = withoutPrev;
+      }
+      this.templates.set(chunkRef, { sessionId, params: templateParams, seq: event.seq, at: event.at });
     }
     return { ...frame, params: event };
   }
@@ -144,10 +169,9 @@ export class ChatDeltas {
     const msg = template.params.msg as Json;
     const msgParams = msg.params as Json;
     const update = msgParams.update as Json;
-    // `prev` (acpmux `Conn::stream_prev`) is this frame's own, never its template's.
-    const { prev: _templatePrev, ...params } = template.params;
+    // `prev` (acpmux `Conn::stream_prev`) is this frame's own, never its template's (stripped on template save).
     const event = {
-      ...params,
+      ...template.params,
       seq,
       at,
       ...(isCount(prev) ? { prev } : {}),

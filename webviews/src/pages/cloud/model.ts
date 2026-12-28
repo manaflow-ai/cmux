@@ -250,11 +250,24 @@ export function canResume(row: MachineRow): boolean {
 
 /** The next selectable row id for plain Up/Down. */
 export function moveSelection(rows: MachineRow[], selection: string | undefined, delta: 1 | -1): string | undefined {
-  const real = rows.filter((row) => row.machine);
-  if (real.length === 0) return undefined;
-  const index = real.findIndex((row) => row.id === selection);
-  if (index < 0) return (delta > 0 ? real[0] : real.at(-1))?.id;
-  return real[Math.max(0, Math.min(real.length - 1, index + delta))].id;
+  let firstId: string | undefined;
+  let lastId: string | undefined;
+  let prevId: string | undefined;
+  let found = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!row.machine) continue;
+    if (firstId === undefined) firstId = row.id;
+    lastId = row.id;
+    if (found) return row.id;
+    if (row.id === selection) {
+      if (delta < 0) return prevId ?? row.id;
+      found = true;
+    }
+    prevId = row.id;
+  }
+  if (found) return lastId;
+  return delta > 0 ? firstId : lastId;
 }
 
 export function formatMegabytes(mb: number, t: (key: string) => string, language: string): string {
@@ -303,14 +316,47 @@ export interface MemoryChoice {
 /** The plan's memory sizes, locked ones included and marked, smallest first. */
 export function memoryChoices(plan: CloudPlan | undefined): MemoryChoice[] {
   if (!plan) return [];
-  const locked = new Set(plan.limits.locked_memory_options_mb);
-  const all = new Set([...plan.limits.memory_options_mb, ...plan.limits.locked_memory_options_mb]);
-  return [...all].sort((a, b) => a - b).map((mb) => ({ mb, allowed: !locked.has(mb) }));
+  const allowedList = plan.limits.memory_options_mb;
+  const lockedList = plan.limits.locked_memory_options_mb;
+  const locked = new Set<number>(lockedList);
+  const seen = new Set<number>();
+  const unique: number[] = [];
+  for (let i = 0; i < allowedList.length; i += 1) {
+    const mb = allowedList[i]!;
+    if (!seen.has(mb)) {
+      seen.add(mb);
+      unique.push(mb);
+    }
+  }
+  for (let i = 0; i < lockedList.length; i += 1) {
+    const mb = lockedList[i]!;
+    if (!seen.has(mb)) {
+      seen.add(mb);
+      unique.push(mb);
+    }
+  }
+  if (unique.length > 1) unique.sort((a, b) => a - b);
+  const out: MemoryChoice[] = [];
+  for (let i = 0; i < unique.length; i += 1) {
+    const mb = unique[i]!;
+    out.push({ mb, allowed: !locked.has(mb) });
+  }
+  return out;
 }
 
 /** The first memory size the plan allows; undefined when the plan did not load or allows none. */
 export function defaultMemory(plan: CloudPlan | undefined): number | undefined {
-  return memoryChoices(plan).find((choice) => choice.allowed)?.mb;
+  if (!plan) return undefined;
+  const allowedList = plan.limits.memory_options_mb;
+  const lockedList = plan.limits.locked_memory_options_mb;
+  const locked = lockedList.length > 0 ? new Set<number>(lockedList) : undefined;
+  let smallest: number | undefined;
+  for (let i = 0; i < allowedList.length; i += 1) {
+    const mb = allowedList[i]!;
+    if (locked?.has(mb)) continue;
+    if (smallest === undefined || mb < smallest) smallest = mb;
+  }
+  return smallest;
 }
 
 export function formatDate(value: number | null | undefined, language: string, withTime = true): string {

@@ -1,52 +1,15 @@
+public import CmuxNextCompat
 public import Foundation
 
-/// The native sidebar update surfaces' words (`UpdatedCardIsland`, `UpdatedNotesIsland`,
-/// `UpdateReadyHighlightsIsland`), from an `UpdateHighlights` snapshot and the span's verified
-/// release notes: "Updated to Nightly", the top change's line ("Sidebar: …", worded as the React
-/// card words it: ``UpdatedCardWording``), the popover's rows, and the staged update's version span
-/// and change list.
-public nonisolated struct UpdatedCardText: Equatable, Sendable {
-    public struct Change: Equatable, Sendable {
-        /// The change's group (`new`, `fixed`, …): What's New opens at it.
-        public var group: String
-        public var area: String
-        public var title: String
-        public var summary: String?
-        public var pr: URL?
-    }
+public typealias UpdatedCardText = CmuxNextCompat.UpdatedCardText
 
-    /// "Updated to Nightly", or "Updated to Nightly in the background" after an automatic relaunch.
-    public var headline: String
-    /// The part of ``headline`` that names the build (a click copies ``version``).
-    public var name: String
-    public var version: String
-    /// The running version before this update when different from ``version``.
-    public var fromVersion: String?
-    /// Short display version for ``version`` ("nightly 3845050" for nightlies, else ``version``).
-    public var shortVersion: String
-    /// Short display version for ``fromVersion`` when present.
-    public var shortFromVersion: String?
-    /// The top change's area label ("Sidebar:", else its group, "Fixed:"); nil when the line is a fallback.
-    public var area: String?
-    /// The second line, as the React card says it (UpdateSurfaces.tsx `UpdatedCard`): the first row of the
-    /// update's summary in full, else "Maintenance and fixes" when the span's notes loaded with nothing
-    /// a person would notice, else "What's new in this build".
-    public var line: String
-    /// The popover's header ("Version 1.2.3 · 2026-11-30").
-    public var versionLine: String
-    public var changes: [Change]
-    /// Extra changes not included in ``changes`` (older snapshots without `rest`).
-    public var trailingMoreCount: Int
-    /// Optional pull requests in this build (staged update popover).
-    public var pullRequests: BuildPullRequests?
+nonisolated extension UpdatedCardText {
     public var whatsNew: String { UpdaterStrings.text("updater.updatedCard.whatsNew", "What's New") }
     public var otherBuilds: String { UpdaterStrings.text("updater.updatedCard.otherBuilds", "Other builds") }
     public var seeAllChanges: String { UpdaterStrings.seeAllChanges }
     public var releaseNotes: String { UpdaterStrings.releaseNotes }
     public var pullRequestsTitle: String { UpdaterStrings.pullRequestsTitle }
     public var pullRequestsOther: String { UpdaterStrings.pullRequestsOther }
-    public var copied: String { UpdaterStrings.text("updater.updatedCard.copied", "Copied") }
-    public var copyVersion: String { UpdaterStrings.format("updater.updatedCard.copyVersion", "Copy Version %@", version) }
     /// "+3 more" for the changes past the first `shown`; nil when every change shows.
     public func more(past shown: Int) -> String? {
         let extra = max(0, changes.count - shown) + trailingMoreCount
@@ -63,26 +26,28 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
     ///   - spanLoaded: the span's notes finished loading (an empty `span` then means no build to read):
     ///     the line words the span, and says "Maintenance and fixes" when nothing in it is readable.
     public init(_ highlights: UpdateHighlights, background: Bool, span: [ReleaseNotes] = [], spanLoaded: Bool = false) {
-        version = highlights.version
-        fromVersion = !highlights.fromVersion.isEmpty && highlights.fromVersion != highlights.version ? highlights.fromVersion : nil
-        shortVersion = Self.cardVersion(highlights.version)
-        shortFromVersion = fromVersion.map(Self.cardVersion)
+        let version = highlights.version
+        let fromVersion = !highlights.fromVersion.isEmpty && highlights.fromVersion != highlights.version ? highlights.fromVersion : nil
+        let shortVersion = Self.cardVersion(highlights.version)
+        let shortFromVersion = fromVersion.map(Self.cardVersion)
         let nightly = Self.nightlyVersionRegex?.firstMatch(in: highlights.version, range: NSRange(highlights.version.startIndex..., in: highlights.version)) != nil
-        name = nightly ? UpdaterStrings.text("updater.updatedCard.nightly", "Nightly") : highlights.version
-        headline = background
+        let name = nightly ? UpdaterStrings.text("updater.updatedCard.nightly", "Nightly") : highlights.version
+        let headline = background
             ? UpdaterStrings.format("updater.updatedCard.updatedBehind", "Updated to %@ in the background", name)
             : UpdaterStrings.format("updater.updatedCard.updatedTo", "Updated to %@", name)
         let all = highlights.items + (highlights.rest ?? [])
         let host = all.map { Change(group: $0.category.rawValue, area: Self.area($0.category), title: $0.title, summary: $0.summary, pr: $0.pr) }
         var seen = Set<String>()
-        changes = (Self.spanChanges(span) + host).filter { seen.insert($0.title.lowercased()).inserted }
-        trailingMoreCount = highlights.rest == nil ? max(0, highlights.moreCount) : 0
-        pullRequests = highlights.pullRequests
+        let changes = (Self.spanChanges(span) + host).filter { seen.insert($0.title.lowercased()).inserted }
+        let trailingMoreCount = highlights.rest == nil ? max(0, highlights.moreCount) : 0
+        let pullRequests = highlights.pullRequests
         // The React card: `span ? summarizeUpdate(span, language) : summarizeHighlights(readableUpdate(data))`.
         let useSpan = spanLoaded || !span.isEmpty
         let summary = useSpan
             ? UpdatedCardWording.summarizeUpdate(span, language: Self.spanLanguage)
             : UpdatedCardWording.summarizeHighlights(UpdatedCardWording.readableUpdate(highlights))
+        let area: String?
+        let line: String
         if let top = summary.rows.first, let said = top.full.first ?? top.phrases.first {
             area = UpdaterStrings.format("updater.updatedCard.areaLabel", "%@:", Self.rowLabel(top))
             line = said
@@ -92,7 +57,13 @@ public nonisolated struct UpdatedCardText: Equatable, Sendable {
                 ? UpdaterStrings.text("updater.updatedCard.maintenance", "Maintenance and fixes")
                 : UpdaterStrings.text("updater.updatedCard.whatsNewInBuild", "What's new in this build")
         }
-        versionLine = highlights.date.map { UpdaterStrings.versionFrom(highlights.version, $0) } ?? highlights.version
+        let versionLine = highlights.date.map { UpdaterStrings.versionFrom(highlights.version, $0) } ?? highlights.version
+        self.init(headline: headline, name: name, version: version, fromVersion: fromVersion,
+                  shortVersion: shortVersion, shortFromVersion: shortFromVersion, area: area,
+                  line: line, versionLine: versionLine, changes: changes,
+                  trailingMoreCount: trailingMoreCount, pullRequests: pullRequests,
+                  copied: UpdaterStrings.text("updater.updatedCard.copied", "Copied"),
+                  copyVersion: UpdaterStrings.format("updater.updatedCard.copyVersion", "Copy Version %@", version))
     }
 
     private static let nightlyVersionRegex = try? NSRegularExpression(pattern: #"^[^-]+-nightly\.\d+$"#)

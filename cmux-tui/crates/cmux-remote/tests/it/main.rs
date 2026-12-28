@@ -63,7 +63,11 @@ mod wireguard_hub_e2e;
 fn every_test_file_in_tests_is_registered() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
-    let main_rs = std::fs::read_to_string(manifest_dir.join("tests/it/main.rs")).unwrap();
+    let main_rs = format!(
+        "{}\n{}",
+        std::fs::read_to_string(manifest_dir.join("tests/it/main.rs")).unwrap(),
+        std::fs::read_to_string(manifest_dir.join("tests/it_e2e/main.rs")).unwrap()
+    );
     let mut missing = Vec::new();
     for entry in std::fs::read_dir(manifest_dir.join("tests")).unwrap() {
         let path = entry.unwrap().path();

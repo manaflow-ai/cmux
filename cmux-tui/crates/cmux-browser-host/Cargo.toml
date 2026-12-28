@@ -1,5 +1,6 @@
 [package]
 name = "cmux-browser-host"
+autotests = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -43,3 +44,11 @@ rquickjs = "0.14"
 libc.workspace = true
 # The on-demand host start (cli.rs): a child with an owner, detached on purpose.
 cmux-process.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "chromium"
+path = "tests/chromium.rs"

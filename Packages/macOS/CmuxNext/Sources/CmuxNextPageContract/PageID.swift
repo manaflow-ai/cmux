@@ -1,5 +1,6 @@
 public import Foundation
 import CmuxNextFirstPartyPages
+import os
 
 /// Page ids and their trust (coordinator rule from the P8 review): a page id is its origin host
 /// (`cmux-page://<id>`), and a first-party host inherits first-party access (`cmux.agent` reaches
@@ -55,5 +56,45 @@ public extension PageDescriptor {
         // only its namespaces.
         return PageDescriptor(id: host, resource: resource, namespaces: namespaces, entry: entry, acceptsFirstMouse: false,
                               servesHostOps: false)
+    }
+}
+
+private nonisolated enum PageBundledRoots {
+    static let registeredRoots = OSAllocatedUnfairLock<[String: URL]>(initialState: [:])
+}
+
+public nonisolated extension PageID {
+    /// Names the bundled root of a page the app ships whose files live in another module's resource
+    /// bundle (`cmux.agent` in CmuxNextAgentPane, `cmux.agent-activity` in CmuxNextAgentActivity).
+    /// Only a reserved (`cmux.`) id, only once: the first registration wins, so a later caller
+    /// cannot move a cmux origin to other files. An app manifest has no Swift code and cannot call
+    /// it. Registering a root grants no trust: that stays with ``firstParty``.
+    static func registerBundledRoot(_ root: URL, for id: String) {
+        guard isReserved(id) else { return }
+        PageBundledRoots.registeredRoots.withLock { roots in
+            if roots[id.lowercased()] == nil { roots[id.lowercased()] = root }
+        }
+    }
+
+    /// The bundled root registered for `id`, else nil.
+    static func bundledRoot(for id: String) -> URL? {
+        PageBundledRoots.registeredRoots.withLock { $0[id.lowercased()] }
+    }
+}
+
+public nonisolated extension PageDescriptor {
+    /// The diff page's root: the one webviews-app build (`markdown-viewer/webviews-app` in the
+    /// app bundle's resources, built by scripts/build-webviews-app.sh), not a copy under this
+    /// module's `Resources/pages/`. Its files live outside this module, so the app registers the
+    /// root once at launch with ``registerDiffRoot(appResources:)``; the DEBUG override
+    /// `CMUX_NEXT_PAGE_ROOT_cmux_diff` still wins for the page dev loop. The one place to change
+    /// if the page moves.
+    static let diffResource = "webviews-app"
+    /// The diff page's entry html inside ``diffResource`` (named by the S3 lane).
+    static let diffEntry = "diff-page.html"
+    /// Where the diff page's root sits inside the app bundle's resources directory.
+    static func diffRoot(inAppResources resources: URL) -> URL {
+        resources.appending(path: "markdown-viewer", directoryHint: .isDirectory)
+            .appending(path: diffResource, directoryHint: .isDirectory)
     }
 }

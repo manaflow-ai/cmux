@@ -15,16 +15,27 @@ export function SetupCardPage({ store, strings: stringsProp }: { store: SetupCar
   // layout change. A hidden page gets no ResizeObserver callbacks, so the render's own report is
   // what makes a card the host has not sized yet appear.
   const last = useRef(-1);
-  const report = useCallback(() => {
+  const readHeight = useCallback((): number | undefined => {
     const node = frame.current;
-    if (!node) return;
+    if (!node) return undefined;
     const height = Math.ceil(node.getBoundingClientRect().height);
-    if (height === last.current) return;
-    last.current = height;
-    store.send(SETUP_OPS.size, { height });
-  }, [store]);
-  useLayoutEffect(report);
-  useEffect(() => {
+    // Ignore hidden 0-height collapse once a non-zero height has been reported.
+    if (height <= 0 && last.current > 0) return undefined;
+    if (height === last.current) return undefined;
+    return height;
+  }, []);
+  const sendHeight = useCallback(
+    (height: number | undefined) => {
+      if (height === undefined || height === last.current) return;
+      last.current = height;
+      store.send(SETUP_OPS.size, { height });
+    },
+    [store],
+  );
+  useLayoutEffect(() => {
+    sendHeight(readHeight());
+  });
+  useLayoutEffect(() => {
     const node = frame.current;
     if (!node) return;
     const doc = node.ownerDocument;
@@ -35,19 +46,21 @@ export function SetupCardPage({ store, strings: stringsProp }: { store: SetupCar
         return;
       }
       pending = false;
-      report();
+      const height = readHeight();
+      if (height === undefined) return;
+      return () => sendHeight(height);
     });
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
-        report();
+        sendHeight(readHeight());
       }
     }, doc);
     return () => {
       stopResize();
       stopVisibility();
     };
-  }, [report]);
+  }, [readHeight, sendHeight]);
   useEffect(() => {
     const onFocus = () => store.send(SETUP_OPS.focused, {});
     window.addEventListener("focus", onFocus);
