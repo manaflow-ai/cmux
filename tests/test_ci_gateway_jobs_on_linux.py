@@ -258,9 +258,22 @@ def submits_compile_check(job: dict) -> bool:
                if not line.lstrip().startswith("#"))
 
 
+# scripts/ci/ios_verify.py submits --sign-in agent (pair-e2e), cross-ref --ref <PR_HEAD> from a feat-cmux-next
+# workflow_dispatch, and custom --key ios-verify-... for head_jobs() deduplication across resume/requeue. On a packed
+# cmux-ctl-linux-x64 slot the OIDC public route rewrites ref to GITHUB_SHA (feat-cmux-next) and step_key to
+# gha-ci-<RUN_ID>-..., breaking dedup into an amplifying fork bomb (136 wasted shards in 4.77 h on #90509, 2026-12-28).
+IOS_VERIFY_RUN = re.compile(r'(?:^|\s|["\'])scripts/ci/ios_verify\.py\b')
+
+
+def runs_ios_verify(job: dict) -> bool:
+    runs = (str(step.get("run", "")) for step in job.get("steps") or [] if isinstance(step, dict))
+    return any(IOS_VERIFY_RUN.search(line) for run in runs for line in run.splitlines()
+               if not line.lstrip().startswith("#"))
+
+
 def tailnet_only(job: dict) -> bool:
-    """A client the public route cannot carry: a --sign-in step or a compile-check submit."""
-    return signs_in(job) or submits_compile_check(job)
+    """A client the public route cannot carry: --sign-in, compile-check, or ios_verify.py (cross-ref + custom key + --sign-in)."""
+    return signs_in(job) or submits_compile_check(job) or runs_ios_verify(job)
 
 
 # A packed cmux-ctl-linux-x64 slot hands the job's steps to a Linux pool machine, which has no ~/.local/bin/cmux-ci (a
@@ -373,6 +386,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
         self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
         self.assertIn("fleet-compile-check.yml#compile-check", signed_in)
+        self.assertIn("cmux-next-ios-verify-auto.yml#verify-fleet", signed_in)
         for key, job in jobs():
             if key not in signed_in:
                 continue
@@ -393,6 +407,8 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertTrue(submits_compile_check({"steps": [{"run": "cmux-ci compile-check --app"}]}))
         self.assertFalse(submits_compile_check({"steps": [{"run": "# `cmux-ci compile-check --app`\ntrue"}]}))
         self.assertFalse(submits_compile_check({"steps": [{"run": '"$client" run --script x'}]}))
+        self.assertTrue(runs_ios_verify({"steps": [{"run": "python3 -I scripts/ci/ios_verify.py --pr 1"}]}))
+        self.assertFalse(runs_ios_verify({"steps": [{"run": "# scripts/ci/ios_verify.py\ntrue"}]}))
 
     def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
         refused = set(gateway_jobs_the_hook_refuses())

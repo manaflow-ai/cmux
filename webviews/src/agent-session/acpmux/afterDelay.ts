@@ -4,7 +4,7 @@
 // much at all just a tiny bit of extra time that you mostly perceive as "thinking" / But it's all
 // still responsive on the ui side"). Every resume note in the pane (the composer queue's "Waking the
 // machine…", the peer copy's banner, the paused card and its spinner) waits on this one threshold.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 /// How long a pause or resume stays invisible before the pane says anything about it.
 export const RESUME_NOTE_DELAY_MS = 1_500;
@@ -88,6 +88,36 @@ type Settled = {
 /// that waits on the person, never a transient). `items` itself comes back when all show, so memos
 /// downstream keep their identity. Each waiting id keeps the time it came across renders; its timer
 /// is cleared when the list changes or the component goes: nothing runs at idle.
+class SettledHolder {
+  value: Settled;
+
+  constructor(initial: Settled) {
+    this.value = initial;
+  }
+
+  commit(next: Settled): void {
+    this.value = next;
+  }
+
+  add(scope: unknown, key: string): boolean {
+    if (this.value.scope !== scope || this.value.ids.has(key)) return false;
+    this.value = { scope, ids: new Set([...this.value.ids, key]) };
+    return true;
+  }
+}
+
+function nextSettled(previous: Settled, scope: unknown, present: ReadonlySet<string>): Settled {
+  if (previous.scope !== scope) return { scope, ids: present };
+  for (const key of previous.ids) {
+    if (!present.has(key)) {
+      const kept = new Set<string>();
+      for (const existing of previous.ids) if (present.has(existing)) kept.add(existing);
+      return { scope, ids: kept };
+    }
+  }
+  return previous;
+}
+
 export function useSettledItems<T>(
   items: readonly T[],
   id: (item: T) => string,
@@ -95,15 +125,18 @@ export function useSettledItems<T>(
   ms: number = TRANSIENT_SHOW_MS,
   immediate?: (item: T) => boolean,
 ): readonly T[] {
-  const [settled, setSettled] = useState<Settled>(() => ({ scope, ids: new Set(items.map(id)) }));
+  const [holder] = useState(() => new SettledHolder({ scope, ids: new Set(items.map(id)) }));
+  // Bumped only when a waiting transient item crosses `ms` in its timer callback.
+  const [, setSettledVersion] = useState(0);
   // When each waiting id came, read and written in effects only.
   const cameAt = useRef(new Map<string, number>());
   const present = useMemo(() => new Set(items.map(id)), [items, id]);
   // Another chat: what it holds shows at once. An id gone from the list is forgotten, so one that
-  // comes again waits again (state adjusted while rendering, as React's docs do for a changed prop).
-  if (settled.scope !== scope) setSettled({ scope, ids: present });
-  else if ([...settled.ids].some((key) => !present.has(key)))
-    setSettled({ scope, ids: new Set([...settled.ids].filter((key) => present.has(key))) });
+  // comes again waits again — computed synchronously on Pass 1 with zero render-phase setState retries.
+  const settled = nextSettled(holder.value, scope, present);
+  useLayoutEffect(() => {
+    holder.commit(settled);
+  }, [holder, settled]);
   useEffect(() => {
     const came = cameAt.current;
     for (const key of came.keys()) if (!present.has(key) || settled.ids.has(key)) came.delete(key);
@@ -117,19 +150,18 @@ export function useSettledItems<T>(
       came.set(key, at);
       timers.push(
         setTimeout(
-          () =>
-            setSettled((was) =>
-              was.scope !== scope || was.ids.has(key) ? was : { scope, ids: new Set([...was.ids, key]) },
-            ),
+          () => {
+            if (holder.add(scope, key)) setSettledVersion((version) => version + 1);
+          },
           Math.max(0, ms - (now - at)),
         ),
       );
     }
     return () => timers.forEach(clearTimeout);
-  }, [items, id, scope, ms, immediate, present, settled]);
+  }, [holder, items, id, scope, ms, immediate, present, settled]);
   return useMemo(() => {
-    if (ms <= 0 || settled.scope !== scope) return items;
+    if (ms <= 0) return items;
     const shown = items.filter((item) => settled.ids.has(id(item)) || immediate?.(item) === true);
     return shown.length === items.length ? items : shown;
-  }, [items, id, scope, ms, immediate, settled]);
+  }, [items, id, ms, immediate, settled]);
 }

@@ -6,6 +6,10 @@ export type DotenvPair = { name: string; value: string };
 export const DOTENV_LINE_BREAK = /\r\n|\r|\n|\u2028|\u2029|\u000b|\u000c|\u0085/;
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+const ESCAPED_NL_RE = /\\n/g;
+const ESCAPED_CR_RE = /\\r/g;
+const ESCAPED_QUOTE_RE = /\\(["\\])/g;
+const INLINE_COMMENT_RE = /\s#/;
 
 const CLOSING_QUOTE: Record<string, string> = {
   '"': '"',
@@ -22,16 +26,14 @@ function unquote(raw: string): string {
     const end = raw.indexOf(closer, 1);
     if (end > 0) {
       const inner = raw.slice(1, end);
-      return quote === '"' || quote === "\u201c"
-        ? inner
-            .replace(/\\n/g, "\n")
-            .replace(/\\r/g, "\r")
-            .replace(/\\(["\\])/g, "$1")
-        : inner;
+      if ((quote === '"' || quote === "\u201c") && inner.includes("\\")) {
+        return inner.replace(ESCAPED_NL_RE, "\n").replace(ESCAPED_CR_RE, "\r").replace(ESCAPED_QUOTE_RE, "$1");
+      }
+      return inner;
     }
   }
   // An unquoted value ends at a ` #` comment.
-  const comment = raw.search(/\s#/);
+  const comment = raw.includes("#") ? raw.search(INLINE_COMMENT_RE) : -1;
   return (comment >= 0 ? raw.slice(0, comment) : raw).trim();
 }
 

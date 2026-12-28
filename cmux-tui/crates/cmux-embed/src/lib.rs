@@ -37,6 +37,7 @@ pub use cmux_embed_macros::minified_json_str;
 
 /// `packed_struct!(Expr)`: compresses all string literals and `include_str!` calls
 /// inside a struct initializer into one zstd-19 pool, decoded lazily on first call.
+pub use cmux_embed_macros::packed_files;
 pub use cmux_embed_macros::packed_struct;
 
 /// A text compiled in zstd-compressed by [`packed_str!`].
@@ -123,5 +124,92 @@ impl StrCursor {
         let end = start.saturating_add(len);
         self.pos = end;
         self.text.get(start..end).unwrap_or("")
+    }
+}
+
+/// A solid-packed table of named UTF-8 files compressed into one zstd-19 blob by
+/// [`packed_files!`].
+pub struct PackedFiles {
+    blob: PackedStr,
+    entries: &'static [(&'static str, u32, u32)],
+}
+
+impl PackedFiles {
+    /// What [`packed_files!`] expands to; not for direct use.
+    #[doc(hidden)]
+    pub const fn __new(blob: PackedStr, entries: &'static [(&'static str, u32, u32)]) -> Self {
+        Self { blob, entries }
+    }
+
+    /// Looks up `key`, inflating and caching the solid blob on first call.
+    #[inline(never)]
+    pub fn get(&'static self, key: &str) -> Option<&'static str> {
+        let &(_, off, len) = self.entries.iter().find(|(k, _, _)| *k == key)?;
+        let text = self.blob.get();
+        let start = off as usize;
+        let end = start.saturating_add(len as usize);
+        text.get(start..end)
+    }
+
+    /// Returns the entry keys in declaration order without inflating the payload.
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
+        self.entries.iter().map(|(k, _, _)| *k)
+    }
+
+    /// Iterates `(key, text)` in declaration order, inflating and caching the blob once.
+    pub fn iter(&'static self) -> impl ExactSizeIterator<Item = (&'static str, &'static str)> {
+        let text = self.blob.get();
+        self.entries.iter().map(move |&(k, off, len)| {
+            let start = off as usize;
+            let end = start.saturating_add(len as usize);
+            (k, text.get(start..end).unwrap_or_default())
+        })
+    }
+
+    /// Inflates the solid blob transiently without caching it for the process.
+    pub fn inflate_blob(&self) -> String {
+        self.blob.inflate()
+    }
+
+    /// Slices `key` out of an already-inflated blob returned by [`Self::inflate_blob`].
+    #[inline(never)]
+    pub fn slice<'a>(&self, inflated: &'a str, key: &str) -> Option<&'a str> {
+        let &(_, off, len) = self.entries.iter().find(|(k, _, _)| *k == key)?;
+        let start = off as usize;
+        let end = start.saturating_add(len as usize);
+        inflated.get(start..end)
+    }
+
+    /// Inflates all `(key, text)` pairs transiently without caching the blob.
+    pub fn inflate_all(&self) -> Vec<(&'static str, String)> {
+        let text = self.blob.inflate();
+        self.entries
+            .iter()
+            .map(|&(k, off, len)| {
+                let start = off as usize;
+                let end = start.saturating_add(len as usize);
+                (k, text.get(start..end).unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+
+    /// Number of entries in the table.
+    pub const fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when the table has no entries.
+    pub const fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Total uncompressed bytes of unique files in the solid blob.
+    pub const fn raw_len(&self) -> usize {
+        self.blob.len()
+    }
+
+    /// Compressed bytes of the solid blob in the binary.
+    pub const fn packed_len(&self) -> usize {
+        self.blob.packed_len()
     }
 }

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Exercise concurrent pack publication and the blocking public readback."""
 
+from dataclasses import replace
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -147,6 +150,44 @@ class PublishLanguagePacksTest(unittest.TestCase):
         self.assertEqual([attempt.kwargs.get("timeout") for attempt in run.call_args_list], [40.0, 16.0])
         for attempt in run.call_args_list:
             self.assertNotIn("--retry", attempt.args[0])
+
+    @unittest.skipUnless(shutil.which("curl"), "curl is required for the pack readback")
+    def test_stalled_cdn_response_retries_within_the_same_deadline(self):
+        payload = b"verified pack"
+        attempts = []
+        finish_stall = threading.Event()
+
+        class ServerHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                attempts.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                if len(attempts) == 1:
+                    finish_stall.wait(timeout=10)
+                else:
+                    self.wfile.write(payload)
+
+            def log_message(self, format, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), ServerHandler) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                item = pack(Path("en.tar.zst"), payload)
+                item = replace(item, url=f"http://127.0.0.1:{server.server_port}/pack")
+                with patch.dict(publisher.os.environ, {"no_proxy": "127.0.0.1"}), \
+                        patch.object(publisher, "READBACK_SECONDS", 5.0), \
+                        patch.object(publisher, "READBACK_PAUSE_SECONDS", 0.0), \
+                        patch.object(publisher, "READBACK_STALL_SECONDS", 1, create=True):
+                    publisher.verify(item)
+            finally:
+                finish_stall.set()
+                server.shutdown()
+                worker.join(timeout=5)
+
+        self.assertEqual(attempts, ["/pack", "/pack"])
 
     def test_public_readback_gives_up_after_its_window(self):
         item = pack(Path("en.tar.zst"), b"correct")

@@ -1,5 +1,4 @@
 import CmuxNextProcessEnvironment
-public import CmuxNextSettings
 public import Foundation
 import os
 
@@ -11,27 +10,28 @@ import os
 @MainActor
 public final class AgentToolsCLISource: AgentToolsSource {
     private let cli: @MainActor () async -> URL?
-    private let settings: @MainActor () -> SettingsController?
+    private let readSetting: @MainActor ([String]) -> String?
+    private let writeSetting: @MainActor ([String], String) async throws -> Bool
     private let rememberedPath: @Sendable () -> String?
 
-    /// `settings` is the app's settings owner (nil before it started).
-    public init(cli: @escaping @MainActor () async -> URL?, settings: @escaping @MainActor () -> SettingsController?,
+    public init(cli: @escaping @MainActor () async -> URL?,
+                readSetting: @escaping @MainActor ([String]) -> String?,
+                writeSetting: @escaping @MainActor ([String], String) async throws -> Bool,
                 rememberedPath: @escaping @Sendable () -> String? = { nil }) {
         self.cli = cli
-        self.settings = settings
+        self.readSetting = readSetting
+        self.writeSetting = writeSetting
         self.rememberedPath = rememberedPath
     }
 
     /// Read inside observation, so a view of it follows an answer given anywhere.
     public func agentToolsChoice() -> AgentToolsChoice {
-        AgentToolsChoice(settingsValue: settings()?.snapshot.root.value(at: AgentToolsChoice.path)?.stringValue)
+        AgentToolsChoice(settingsValue: readSetting(AgentToolsChoice.path))
     }
 
     public func setAgentToolsChoice(_ choice: AgentToolsChoice) async -> Bool {
-        guard let settings = settings() else { return false }
         do {
-            try await settings.setSetting(at: AgentToolsChoice.path, to: .string(choice.rawValue), by: .user)
-            return true
+            return try await writeSetting(AgentToolsChoice.path, choice.rawValue)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "onboarding")
                 .error("agents.cmuxMcp write refused: \(String(describing: error), privacy: .public)")

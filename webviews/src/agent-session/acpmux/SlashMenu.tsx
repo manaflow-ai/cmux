@@ -1,4 +1,5 @@
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useEscapingList } from "../../ui/popupHost";
@@ -92,25 +93,48 @@ export function SlashMenu({
       }
     }
     const row = node.querySelector<HTMLElement>(".acpmux-slash-row");
-    return observeElementsResize([node, row], () => {
-      const next = read();
-      if (!next) return;
+    const doc = node.ownerDocument;
+    let pending = false;
+    const planCommit = (next: { height: number; nextRow: number | undefined }) => {
       const heightChanged = next.height !== lastHeight;
       const rowChanged =
         next.nextRow !== undefined && (lastRow === undefined || Math.abs(lastRow - next.nextRow) >= 0.5);
-      if (!heightChanged && !rowChanged) return;
+      if (!heightChanged && !rowChanged) return undefined;
       if (heightChanged) lastHeight = next.height;
       if (rowChanged) lastRow = next.nextRow;
       return () => {
-        flushSync(() => {
-          if (heightChanged) setViewportPx((old) => (old === next.height ? old : next.height));
-          if (rowChanged && next.nextRow !== undefined) {
-            const measuredRow = next.nextRow;
-            setRowPx((old) => (Math.abs(old - measuredRow) < 0.5 ? old : measuredRow));
-          }
-        });
+        if (heightChanged) setViewportPx((old) => (old === next.height ? old : next.height));
+        if (rowChanged && next.nextRow !== undefined) {
+          const measuredRow = next.nextRow;
+          setRowPx((old) => (Math.abs(old - measuredRow) < 0.5 ? old : measuredRow));
+        }
+      };
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = read();
+        if (!next) return;
+        planCommit(next)?.();
+      }
+    }, doc);
+    const stopResize = observeElementsResize([node, row], () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const next = read();
+      if (!next) return;
+      const commit = planCommit(next);
+      if (!commit) return;
+      return () => {
+        flushSync(commit);
       };
     });
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [virtual, matches.length]);
 
   // Leaving virtual mode clears any prior scroll offset so re-entering it starts fresh.

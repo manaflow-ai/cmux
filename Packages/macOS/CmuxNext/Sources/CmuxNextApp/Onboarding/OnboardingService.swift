@@ -104,7 +104,7 @@ final class OnboardingService {
     private(set) lazy var signInHarnesses = SettingsHarnesses(environment: { [weak services] in services.flatMap(QuitAgents.environment) },
         openTerminal: { [weak self] line in await self?.openSignIn(line) ?? false }, openSignInPage: { [weak self] url, hosts in self?.openSignInPage(url, hosts) }, personOnlyMessage: { RefusalStrings.personOnlyFromPage })
     /// Settings > Agents' cmux Tools card: `agents.cmuxMcp` and `cmux setup mcp`'s report.
-    private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings }, rememberedPath: { LoginEnvironment.shared.rememberedPath() })
+    private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, readSetting: { [weak services] in services?.settings?.snapshot.root.value(at: $0)?.stringValue }, writeSetting: { [weak services] path, value in guard let settings = services?.settings else { return false }; try await settings.setSetting(at: path, to: .string(value), by: .user); return true }, rememberedPath: { LoginEnvironment.shared.rememberedPath() })
     /// Make cmux Yours' choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.
     private(set) lazy var firstRunChoices = FirstRunChoicesSettingsSource(settings: { [weak services] in services?.settings },
         windowOpacity: { [weak services] in (services?.windows.active?.themeScope ?? ThemeScope.app).shownWindowOpacity })

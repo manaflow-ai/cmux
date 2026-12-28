@@ -1,6 +1,6 @@
 import AppKit
 import CmuxNextCompat
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 
 /// Settings > Agents > Claude Code & Codex > Skills (Labs `labs.agentCustomization`): every skill

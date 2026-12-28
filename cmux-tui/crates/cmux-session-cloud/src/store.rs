@@ -21,12 +21,15 @@ pub trait BlobStore: Send + Sync {
 
 /// The tree blob a root names: `cmux-sync-tree 1`, then one hash per line (cmux-platform README, "Sync blob store").
 pub fn tree_bytes(hashes: &[String]) -> Vec<u8> {
-    let mut text = String::from("cmux-sync-tree 1\n");
+    const HEADER: &[u8] = b"cmux-sync-tree 1\n";
+    let capacity = HEADER.len() + hashes.iter().map(|h| h.len() + 1).sum::<usize>();
+    let mut out = Vec::with_capacity(capacity);
+    out.extend_from_slice(HEADER);
     for hash in hashes {
-        text.push_str(hash);
-        text.push('\n');
+        out.extend_from_slice(hash.as_bytes());
+        out.push(b'\n');
     }
-    text.into_bytes()
+    out
 }
 
 /// A folder laid out as the store lays out R2: `<sha[0..2]>/<sha>`.
