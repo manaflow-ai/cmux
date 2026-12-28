@@ -2,9 +2,9 @@
 //!
 //! Orchestrators routinely check 5–20 worker sessions in a single turn. Passing `names: [...]`
 //! fetches them concurrently over the same daemon connection with per-session error isolation and
-//! a strict 64 KiB combined cap across both rendered text and `structuredContent` (including
-//! envelope and continuation metadata), replacing N sequential tool calls with 1 while keeping
-//! single-`name` calls 100% backwards-compatible.
+//! a strict 64 KiB cap on the complete serialized MCP tool result (including outer JSON envelope,
+//! JSON-escaped `content[0].text`, `structuredContent`, and continuation metadata), replacing N
+//! sequential tool calls with 1 while keeping single-`name` calls 100% backwards-compatible.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use crate::secret_mcp::error_result;
 /// Maximum number of sessions accepted in a single batch `names` call.
 pub(super) const MAX_BATCH_NAMES: usize = 20;
 
-/// Maximum combined serialized bytes across `content[0].text` and `structuredContent`.
+/// Maximum serialized bytes of the entire MCP tool result (`ok(text, structured).to_string()`).
 const MAX_BATCH_BYTES: usize = 64 * 1024;
 
 /// Core high-signal `MUX_INFO` fields kept when an oversized `info` payload is compacted
@@ -119,7 +119,12 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
-fn build_structured(sessions: &[Value], truncated: bool, remaining: &[String]) -> Value {
+fn build_structured(
+    sessions: &[Value],
+    truncated: bool,
+    remaining: &[String],
+    remaining_omitted: usize,
+) -> Value {
     let mut obj = Map::new();
     obj.insert("sessions".to_owned(), Value::Array(sessions.to_vec()));
     if truncated {
@@ -127,15 +132,30 @@ fn build_structured(sessions: &[Value], truncated: bool, remaining: &[String]) -
         if !remaining.is_empty() {
             obj.insert("remainingNames".to_owned(), json!(remaining));
         }
+        if remaining_omitted > 0 {
+            obj.insert("remainingOmitted".to_owned(), json!(remaining_omitted));
+        }
     }
     Value::Object(obj)
 }
 
-fn build_text(sections: &[String], truncated: bool, remaining: &[String]) -> String {
+fn build_text(
+    sections: &[String],
+    truncated: bool,
+    remaining: &[String],
+    remaining_omitted: usize,
+) -> String {
     let mut text = sections.join("\n\n");
     if truncated {
-        let notice = if remaining.is_empty() {
+        let notice = if remaining.is_empty() && remaining_omitted == 0 {
             "\n\n… (truncated to fit 64 KiB batch cap)".to_owned()
+        } else if remaining_omitted > 0 && remaining.is_empty() {
+            format!("\n\n… (truncated; {remaining_omitted} remaining session(s) omitted)")
+        } else if remaining_omitted > 0 {
+            format!(
+                "\n\n… (truncated; remaining names: {} +{remaining_omitted} more)",
+                remaining.join(", ")
+            )
         } else {
             format!("\n\n… (truncated; remaining names: {})", remaining.join(", "))
         };
@@ -144,15 +164,18 @@ fn build_text(sections: &[String], truncated: bool, remaining: &[String]) -> Str
     text
 }
 
-fn combined_size(
+/// Exact byte length of the complete serialized MCP tool result, including the outer
+/// `{"content":[{"type":"text","text":...}],"structuredContent":...,"isError":false}`
+/// envelope, JSON escaping of `text`, and all continuation fields.
+fn serialized_result_len(
     sessions: &[Value],
     sections: &[String],
     truncated: bool,
     remaining: &[String],
 ) -> usize {
-    let structured_len = build_structured(sessions, truncated, remaining).to_string().len();
-    let text_len = build_text(sections, truncated, remaining).len();
-    structured_len.saturating_add(text_len)
+    let text = build_text(sections, truncated, remaining, 0);
+    let structured = build_structured(sessions, truncated, remaining, 0);
+    ok(text, structured).to_string().len()
 }
 
 fn format_entry_section(name: &str, entry: &Value) -> String {
@@ -173,8 +196,9 @@ fn format_entry_section(name: &str, entry: &Value) -> String {
     format!("## {name}\n{entry}")
 }
 
-/// Compact a single oversized entry (`info` or `replies`) so that the complete batch result
-/// (including envelope JSON, continuation metadata, and rendered text) fits within `max_bytes`.
+/// Compact a single oversized entry (`info` or `replies`) so that the complete serialized MCP
+/// result (outer envelope, JSON-escaped text, `structuredContent`, and continuation metadata)
+/// fits within `max_bytes`.
 fn shrink_oversized_entry(
     name: &str,
     entry: Value,
@@ -195,7 +219,7 @@ fn shrink_oversized_entry(
             let candidate =
                 json!({"name": name, "info": Value::Object(compact), "infoTruncated": true});
             let section = format_entry_section(name, &candidate);
-            if combined_size(
+            if serialized_result_len(
                 std::slice::from_ref(&candidate),
                 std::slice::from_ref(&section),
                 true,
@@ -207,7 +231,8 @@ fn shrink_oversized_entry(
         }
     }
 
-    // 2. For `last` entries with replies, binary-search a UTF-8 reply byte limit that fits both outputs.
+    // 2. For `last` entries with replies, binary-search a UTF-8 reply byte limit that fits the
+    //    complete serialized MCP result.
     if let Some(replies) = entry.get("replies").and_then(Value::as_array)
         && !replies.is_empty()
     {
@@ -244,7 +269,7 @@ fn shrink_oversized_entry(
         while lo <= hi {
             let mid = lo + (hi - lo) / 2;
             let (cand, sec) = make_reply_candidate(mid);
-            if combined_size(
+            if serialized_result_len(
                 std::slice::from_ref(&cand),
                 std::slice::from_ref(&sec),
                 true,
@@ -271,7 +296,7 @@ fn shrink_oversized_entry(
         "error": "session payload exceeded batch size cap; call with single `name`"
     });
     let section = format_entry_section(name, &fallback);
-    if combined_size(
+    if serialized_result_len(
         std::slice::from_ref(&fallback),
         std::slice::from_ref(&section),
         true,
@@ -285,11 +310,40 @@ fn shrink_oversized_entry(
     (minimal, min_section)
 }
 
+/// Binary-search the longest UTF-8 prefix of `text` (with `"…"` suffix when shortened) such that
+/// `ok(prefix, structured).to_string().len() <= max_bytes`.
+fn trim_text_to_fit(text: &str, structured: &Value, max_bytes: usize) -> String {
+    if ok(text.to_owned(), structured.clone()).to_string().len() <= max_bytes {
+        return text.to_owned();
+    }
+    if ok(String::new(), structured.clone()).to_string().len() > max_bytes {
+        return String::new();
+    }
+    let suffix = "…";
+    let mut lo = 0usize;
+    let mut hi = text.len();
+    let mut best = String::new();
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let cut = truncate_utf8(text, mid);
+        let cand = if cut.is_empty() { String::new() } else { format!("{cut}{suffix}") };
+        if ok(cand.clone(), structured.clone()).to_string().len() <= max_bytes {
+            best = cand;
+            lo = mid.saturating_add(1);
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    best
+}
+
 fn pack_batch_results(
     names: &[String],
     rows: Vec<Option<(Value, String)>>,
     max_bytes: usize,
-) -> (String, Value) {
+) -> Value {
     let mut sessions: Vec<Value> = Vec::with_capacity(names.len());
     let mut sections: Vec<String> = Vec::with_capacity(names.len());
     let mut remaining_names: Vec<String> = Vec::new();
@@ -308,12 +362,12 @@ fn pack_batch_results(
         cand_sessions.push(entry.clone());
         cand_sections.push(section.clone());
 
-        // Check whether including this entry fits within `max_bytes`. When more sessions follow,
-        // reserve space for `truncated: true` + `remainingNames: rest` so we never accept an entry
-        // that leaves no room for its own continuation metadata if the next entry overflows.
-        let exact_fit = combined_size(&cand_sessions, &cand_sections, truncated, &[]) <= max_bytes;
+        // Check exact complete serialized MCP result size (`ok(text, structured).to_string()`).
+        // When more sessions follow, also reserve room for `truncated: true` + `remainingNames: rest`.
+        let exact_fit =
+            serialized_result_len(&cand_sessions, &cand_sections, truncated, &[]) <= max_bytes;
         let fit_with_rest = rest.is_empty()
-            || combined_size(&cand_sessions, &cand_sections, true, rest) <= max_bytes;
+            || serialized_result_len(&cand_sessions, &cand_sections, true, rest) <= max_bytes;
 
         if exact_fit && fit_with_rest {
             sessions = cand_sessions;
@@ -322,8 +376,6 @@ fn pack_batch_results(
         }
 
         if sessions.is_empty() {
-            // Even the first session alone exceeded the cap: shrink it so neither `text` nor
-            // `structuredContent` can bypass `max_bytes`, and report any remaining names.
             let (fitted_entry, fitted_section) =
                 shrink_oversized_entry(name, entry, rest, max_bytes);
             sessions.push(fitted_entry);
@@ -338,20 +390,35 @@ fn pack_batch_results(
         break;
     }
 
-    let structured = build_structured(&sessions, truncated, &remaining_names);
-    let mut text = build_text(&sections, truncated, &remaining_names);
-    let structured_len = structured.to_string().len();
-    if text.len().saturating_add(structured_len) > max_bytes {
-        let text_budget = max_bytes.saturating_sub(structured_len);
-        let suffix = "…";
-        if text_budget >= suffix.len() {
-            let cut = truncate_utf8(&text, text_budget - suffix.len());
-            text = format!("{cut}{suffix}");
+    // Final unconditional cap enforcement: even with pathologically long session names in
+    // `remainingNames` or `sessions[0]`, guarantee `result.to_string().len() <= max_bytes`.
+    let mut remaining_omitted = 0usize;
+    let mut structured =
+        build_structured(&sessions, truncated, &remaining_names, remaining_omitted);
+    while ok(String::new(), structured.clone()).to_string().len() > max_bytes {
+        if remaining_names.pop().is_some() {
+            remaining_omitted += 1;
+            truncated = true;
+        } else if sessions.len() > 1 {
+            sessions.pop();
+            sections.pop();
+            remaining_omitted += 1;
+            truncated = true;
+        } else if let Some(first) = sessions.first_mut()
+            && first.get("name").is_some()
+        {
+            *first = json!({"truncated": true});
+            sections = vec!["(truncated)".to_owned()];
+            truncated = true;
         } else {
-            text = truncate_utf8(&text, text_budget).to_owned();
+            break;
         }
+        structured = build_structured(&sessions, truncated, &remaining_names, remaining_omitted);
     }
-    (text, structured)
+
+    let raw_text = build_text(&sections, truncated, &remaining_names, remaining_omitted);
+    let text = trim_text_to_fit(&raw_text, &structured, max_bytes);
+    ok(text, structured)
 }
 
 pub(super) async fn call_last(daemon: &Arc<Client>, args: &Value) -> Value {
@@ -406,8 +473,7 @@ pub(super) async fn call_last(daemon: &Arc<Client>, args: &Value) -> Value {
                     *slot = Some((entry, section));
                 }
             }
-            let (text, structured) = pack_batch_results(&names, rows, MAX_BATCH_BYTES);
-            ok(text, structured)
+            pack_batch_results(&names, rows, MAX_BATCH_BYTES)
         }
     }
 }
@@ -444,8 +510,7 @@ pub(super) async fn call_info(daemon: &Arc<Client>, args: &Value) -> Value {
                     *slot = Some((entry, section));
                 }
             }
-            let (text, structured) = pack_batch_results(&names, rows, MAX_BATCH_BYTES);
-            ok(text, structured)
+            pack_batch_results(&names, rows, MAX_BATCH_BYTES)
         }
     }
 }
@@ -481,38 +546,38 @@ mod tests {
     }
 
     #[test]
-    fn pack_batch_results_enforces_complete_serialized_budget_and_continuation() {
+    fn pack_batch_results_enforces_complete_serialized_mcp_result_budget() {
         let names = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
-        let big = "é".repeat(40);
+        // Include quotes and newlines so JSON escaping inside `content[0].text` adds real overhead.
+        let big = "\"line\"\n".repeat(16);
         let rows = vec![
             Some((json!({"name": "a", "replies": [big]}), format!("## a\n{big}"))),
             Some((json!({"name": "b", "replies": [big]}), format!("## b\n{big}"))),
             None, // simulates a dropped/aborted lookup task
         ];
-        let budget = 420;
-        let (out_text, structured) = pack_batch_results(&names, rows, budget);
-        let total_serialized = out_text.len() + structured.to_string().len();
+        let budget = 600;
+        let result = pack_batch_results(&names, rows, budget);
+        let serialized_len = result.to_string().len();
         assert!(
-            total_serialized <= budget,
-            "combined output {total_serialized} exceeded budget {budget}: text={} json={}",
-            out_text.len(),
-            structured.to_string().len()
+            serialized_len <= budget,
+            "complete MCP result {serialized_len} exceeded budget {budget}: {result}"
         );
+        let structured = &result["structuredContent"];
         assert_eq!(structured["truncated"], json!(true));
         assert_eq!(structured["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(structured["remainingNames"], json!(["b", "c"]));
-        assert!(out_text.contains("remaining names: b, c"), "{out_text}");
+        assert!(text(&result).contains("remaining names: b, c"), "{result}");
 
         // Without overflow, a None slot surfaces an explicit per-session error entry.
-        let (err_text, err_structured) =
-            pack_batch_results(&["lost".to_owned()], vec![None], MAX_BATCH_BYTES);
-        assert!(err_text.contains("session lookup task did not finish"));
-        assert_eq!(err_structured["sessions"][0]["name"], "lost");
-        assert!(err_structured["sessions"][0]["error"].is_string());
+        let err_res = pack_batch_results(&["lost".to_owned()], vec![None], MAX_BATCH_BYTES);
+        assert!(err_res.to_string().len() <= MAX_BATCH_BYTES);
+        assert!(text(&err_res).contains("session lookup task did not finish"));
+        assert_eq!(err_res["structuredContent"]["sessions"][0]["name"], "lost");
+        assert!(err_res["structuredContent"]["sessions"][0]["error"].is_string());
     }
 
     #[test]
-    fn pack_batch_results_fits_oversized_first_info_and_last_entries() {
+    fn pack_batch_results_fits_oversized_first_info_last_and_long_names() {
         // Oversized first `info` entry (e.g. >64 KiB of slash-command descriptions) must not bypass cap.
         let giant_commands: Vec<Value> = (0..400)
             .map(|i| json!({"name": format!("cmd-{i}"), "description": "x".repeat(200)}))
@@ -542,9 +607,13 @@ mod tests {
                 "## lane-next\n{}".to_owned(),
             )),
         ];
-        let (out_text, structured) = pack_batch_results(&names, rows, MAX_BATCH_BYTES);
-        let total = out_text.len() + structured.to_string().len();
-        assert!(total <= MAX_BATCH_BYTES, "oversized first info exceeded cap: {total}");
+        let res = pack_batch_results(&names, rows, MAX_BATCH_BYTES);
+        assert!(
+            res.to_string().len() <= MAX_BATCH_BYTES,
+            "oversized first info exceeded cap: {}",
+            res.to_string().len()
+        );
+        let structured = &res["structuredContent"];
         assert_eq!(structured["truncated"], json!(true));
         assert_eq!(structured["sessions"][0]["name"], "lane-huge");
         assert_eq!(structured["sessions"][0]["info"]["sessionId"], "sid-1");
@@ -569,33 +638,55 @@ mod tests {
             }
         });
         let huge_q_sec = format_entry_section("lane-bigq", &huge_queue_info);
-        let (q_text, q_structured) = pack_batch_results(
+        let q_res = pack_batch_results(
             &["lane-bigq".to_owned()],
             vec![Some((huge_queue_info, huge_q_sec))],
             MAX_BATCH_BYTES,
         );
-        let q_total = q_text.len() + q_structured.to_string().len();
-        assert!(q_total <= MAX_BATCH_BYTES, "oversized queue info exceeded cap: {q_total}");
+        assert!(
+            q_res.to_string().len() <= MAX_BATCH_BYTES,
+            "oversized queue info exceeded cap: {}",
+            q_res.to_string().len()
+        );
+        let q_structured = &q_res["structuredContent"];
         assert_eq!(q_structured["sessions"][0]["info"]["queued"], json!(3));
         assert_eq!(q_structured["sessions"][0]["info"]["queuePaused"], json!(false));
         assert!(q_structured["sessions"][0]["info"].get("queue").is_none());
         assert_eq!(q_structured["sessions"][0]["infoTruncated"], json!(true));
 
-        // Oversized first `last` entry (>64 KiB reply) is truncated cleanly in both outputs.
-        let giant_reply = "é".repeat(50_000);
+        // Oversized first `last` entry (>64 KiB reply with quotes & newlines) fits complete MCP JSON.
+        let giant_reply = "\"é\"\n".repeat(25_000);
         let huge_last =
             json!({"name": "lane-chatty", "sessionId": "sid-3", "replies": [giant_reply]});
         let huge_last_sec = format_entry_section("lane-chatty", &huge_last);
-        let (last_text, last_structured) = pack_batch_results(
+        let last_res = pack_batch_results(
             &["lane-chatty".to_owned(), "lane-2".to_owned()],
             vec![Some((huge_last, huge_last_sec)), None],
             MAX_BATCH_BYTES,
         );
-        let last_total = last_text.len() + last_structured.to_string().len();
-        assert!(last_total <= MAX_BATCH_BYTES, "oversized first last exceeded cap: {last_total}");
-        assert_eq!(last_structured["truncated"], json!(true));
-        assert_eq!(last_structured["sessions"][0]["repliesTruncated"], json!(true));
-        assert_eq!(last_structured["remainingNames"], json!(["lane-2"]));
+        assert!(
+            last_res.to_string().len() <= MAX_BATCH_BYTES,
+            "oversized first last exceeded cap: {}",
+            last_res.to_string().len()
+        );
+        assert_eq!(last_res["structuredContent"]["truncated"], json!(true));
+        assert_eq!(last_res["structuredContent"]["sessions"][0]["repliesTruncated"], json!(true));
+        assert_eq!(last_res["structuredContent"]["remainingNames"], json!(["lane-2"]));
+
+        // Pathologically long session names in `remainingNames` still never exceed `max_bytes`.
+        let long_names: Vec<String> =
+            (0..20).map(|i| format!("s{i}-{}", "k".repeat(4_000))).collect();
+        let long_rows: Vec<Option<(Value, String)>> = long_names
+            .iter()
+            .map(|n| Some((json!({"name": n, "replies": ["ok"]}), format!("## {n}\nok"))))
+            .collect();
+        let long_res = pack_batch_results(&long_names, long_rows, MAX_BATCH_BYTES);
+        assert!(
+            long_res.to_string().len() <= MAX_BATCH_BYTES,
+            "long names batch exceeded cap: {}",
+            long_res.to_string().len()
+        );
+        assert_eq!(long_res["structuredContent"]["truncated"], json!(true));
     }
 
     #[tokio::test]
@@ -628,6 +719,7 @@ mod tests {
         )
         .await;
         assert_eq!(r["isError"], false, "{r}");
+        assert!(r.to_string().len() <= MAX_BATCH_BYTES);
         let sessions = r["structuredContent"]["sessions"].as_array().unwrap();
         assert_eq!(sessions.len(), 3, "{r}");
         assert_eq!(sessions[0]["name"], "batch-a");
@@ -649,6 +741,7 @@ mod tests {
         )
         .await;
         assert_eq!(r["isError"], false, "{r}");
+        assert!(r.to_string().len() <= MAX_BATCH_BYTES);
         let sessions = r["structuredContent"]["sessions"].as_array().unwrap();
         assert_eq!(sessions.len(), 3, "{r}");
         assert_eq!(sessions[0]["name"], "batch-b");
