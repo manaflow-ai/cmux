@@ -18,8 +18,8 @@ import Observation
         case connected(String)
         /// A joined Mac with no session yet: dial it first.
         case joined(JoinedMachine)
-        /// More than one machine has the name; their ids.
-        case shared([String])
+        /// More than one machine has the name; their ids. `byEnd`: one of them by the end of its id.
+        case shared([String], byEnd: Bool = false)
         case unknown
     }
 
@@ -38,7 +38,7 @@ import Observation
     /// Whether the session of a machine id is connected now.
     let isLive: @MainActor (String) -> Bool
     /// Whether a dial of this Mac may go ahead, asked before it: a dial can put that Mac's question on its screen,
-    /// so only the person here starts one (`JoinedMachine.askToOpen()` for a program's).
+    /// so only the person here starts one (`JoinedMachine.askToOpen(among:)` for a program's).
     let mayDial: @MainActor (JoinedMachine) async -> Bool
 
     public init(connected: @escaping @MainActor () -> [(id: String, name: String?)],
@@ -81,7 +81,7 @@ import Observation
         let machine: JoinedMachine
         switch found {
         case .unknown: return .failure(.noMachine(name))
-        case .shared(let ids): return .failure(.shared(name, ids))
+        case .shared(let ids, let byEnd): return .failure(.shared(name, ids, byEnd: byEnd))
         case .joined(let named): machine = named
         case .connected(let id):
             if macsOnly, !known.machines.contains(where: { $0.id == known.byMachine[id] && $0.opensAsMac }) { return .failure(.noMachine(name)) }
@@ -105,10 +105,10 @@ import Observation
         return shownPane(machineID)
     }
 
-    /// The machine whose id is `name`, else the one whose name it is (any case): a connected machine, or a joined Mac,
-    /// reached through its session when one is open (`joinedByMachine`: a server's machine id to the joined machine's
-    /// id). A name two machines have is no answer, a host name never is (each machine reports its own), and a revoked
-    /// machine is not there.
+    /// The machine whose id is `name`, else the one whose name it is (any case) or whose id ends in it, as the rows show
+    /// (``JoinedMachine/idEnd(_:among:)``): a connected machine, or a joined Mac, reached through its
+    /// session when one is open (`joinedByMachine`: a server's machine id to the joined machine's id). A text two machines
+    /// match is no answer, a host name never is (each machine reports its own), and a revoked machine is not there.
     public nonisolated static func reach(_ name: String, connected: [(id: String, name: String?)], joined: [JoinedMachine],
                                          joinedByMachine: [String: String]) -> Reach {
         let wanted = name.trimmingCharacters(in: .whitespaces)
@@ -119,14 +119,24 @@ import Observation
         let bare = wanted.hasPrefix("joined:") ? String(wanted.dropFirst("joined:".count)) : wanted
         if let machine = joined.first(where: { $0.id == bare }) { return session(machine) }
         // As the rows show them: a name that only hides a character is the same name.
-        let plain = { (name: String) in (JoinConsentRefusal.plainName(name) ?? name).lowercased() }
+        let plain = { (name: String) in (JoinedMachine.plainName(name) ?? name).lowercased() }
         let folded = plain(wanted)
+        // The end of an id, as the rows show it: it names its own machine, so a machine that has it as its name is a second match.
+        let end = String(folded.drop { $0 == "." || $0 == " " })
+        let ended = joined.filter { machine in
+            let id = machine.id.lowercased()
+            return id == end || (end.count >= JoinedMachine.idEndLength && id.hasSuffix(end))
+        }
+        // A text with the mark of an end is no name by itself: its machine may be gone, or not read yet.
+        if ended.isEmpty, let line = JoinConsentRefusal.plainName(wanted), ["…", "⋯", "‥", ".."].contains(where: line.hasPrefix) { return .unknown }
+        let fits = { (name: String) in plain(name) == folded || (!ended.isEmpty && plain(name) == end) }
         // A Mac with an open session is in both lists: it counts once, by its joined id.
-        var found = joined.filter { plain($0.name) == folded }.map { (id: $0.id, reach: session($0)) }
-        for machine in connected where machine.name.map(plain) == folded && !found.contains(where: { $0.reach == .connected(machine.id) }) {
+        let named = joined.filter { machine in fits(machine.name) && !ended.contains { $0.id == machine.id } }
+        var found = (ended + named).map { (id: $0.id, reach: session($0)) }
+        for machine in connected where machine.name.map(fits) == true && !found.contains(where: { $0.reach == .connected(machine.id) }) {
             found.append((machine.id, .connected(machine.id)))
         }
-        return found.count > 1 ? .shared(found.map(\.id)) : found.first?.reach ?? .unknown
+        return found.count > 1 ? .shared(found.map(\.id), byEnd: !ended.isEmpty) : found.first?.reach ?? .unknown
     }
 }
 
@@ -135,8 +145,8 @@ public nonisolated enum MachineFileOpenRefusal: Error, Equatable, Sendable {
     case noMachine(String)
     case unreachable(String)
     case consent(String)
-    /// More than one machine has the name; their ids.
-    case shared(String, [String])
+    /// More than one machine has the name; their ids. `byEnd`: one of them by the end of its id.
+    case shared(String, [String], byEnd: Bool = false)
     /// A program asked, and the person here did not agree.
     case personOnly
     case noPane
@@ -167,8 +177,9 @@ public nonisolated enum MachineFileOpenRefusal: Error, Equatable, Sendable {
         case .unreachable(let name): String(format: Self.s("machineFileOpen.unreachable", "%@ can’t be reached right now."), name)
         case .consent(let name): String(format: Self.s("machineFileOpen.consent", "Allow this Mac on %1$@ first: open Settings > Devices there and turn on “%2$@”."), name,
                                                  JoinConsentStrings.title(.signedInMachines))
-        case .shared(let name, let ids):
-            String(format: Self.s("machineFileOpen.shared", "More than one machine is named “%1$@”. Use an id: %2$@"), name, ids.joined(separator: ", "))
+        case .shared(let name, let ids, let byEnd):
+            String(format: byEnd ? Self.s("machineFileOpen.sharedEnd", "“%1$@” fits more than one machine, by name or by the end of its id. Use a full id: %2$@")
+                : Self.s("machineFileOpen.shared", "More than one machine is named “%1$@”. Use an id: %2$@"), name, ids.joined(separator: ", "))
         case .personOnly: Self.s("machineFileOpen.personOnly", "Only you can open another of your Macs.")
         case .noPane: nil
         }

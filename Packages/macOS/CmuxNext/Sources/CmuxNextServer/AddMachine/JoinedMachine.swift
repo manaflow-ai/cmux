@@ -119,22 +119,48 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
 }
 
 extension JoinedMachine {
+    /// The shortest end of an id a row shows.
+    nonisolated static let idEndLength = 6
+
     /// The end of its id, which tells machines of one name apart: six characters, more while another of `ids` ends the same.
     public nonisolated static func idEnd(_ id: String, among ids: [String] = []) -> String {
-        var length = 6
+        var length = idEndLength
         while length < id.count, ids.contains(where: { $0 != id && $0.hasSuffix(id.suffix(length)) }) { length += 1 }
         return "…" + id.suffix(length)
     }
 
     /// Its name as one plain line (the machine picks it itself), or the end of its id when nothing of it shows.
-    public nonisolated var shownName: String { JoinConsentRefusal.plainName(name) ?? Self.idEnd(id) }
+    public nonisolated var shownName: String { Self.plainName(name) ?? Self.idEnd(id) }
+
+    /// Its name with the end of its id, for a question about this one machine. The name is a text-direction isolate, so a
+    /// right-to-left one moves nothing beside it.
+    public nonisolated func named(among machines: [JoinedMachine]) -> String {
+        let end = Self.idEnd(id, among: Self.liveIDs(machines))
+        return Self.plainName(name).map { "\u{2068}\($0)\u{2069} (\(end))" } ?? end
+    }
+
+    /// SECURITY: a machine's name as one plain line (``JoinConsentRefusal/plainName(_:)``) that cannot look like an id's
+    /// end or cover the text beside it: no "…", "·" or marks like them, no run of dots, at most two accents on a letter.
+    nonisolated static func plainName(_ name: String) -> String? {
+        guard let line = JoinConsentRefusal.plainName(name) else { return nil }
+        var kept = String.UnicodeScalarView(), accents = 0
+        for scalar in line.decomposedStringWithCanonicalMapping.unicodeScalars {
+            if "…⋯‥·•∙⋅‧".unicodeScalars.contains(scalar) || (scalar == "." && kept.last == ".") { continue }
+            accents = accentBlocks.contains { $0.contains(scalar.value) } ? accents + 1 : 0
+            if accents <= 2 { kept.append(scalar) }
+        }
+        return JoinConsentRefusal.plainName(String(kept).precomposedStringWithCanonicalMapping)
+    }
+
+    /// The accents any letter can take; other scripts' own vowel and tone signs are not among them.
+    private nonisolated static let accentBlocks: [ClosedRange<UInt32>] = [0x300...0x36F, 0x1AB0...0x1AFF, 0x1DC0...0x1DFF, 0x20D0...0x20FF, 0xFE20...0xFE2F]
 
     /// Which machine this is, for a row: the end of its id first (the hub's, no machine picks its own), then "On this Mac"
-    /// for one of `here` (``JoinStatus/machineIdsHere``), then the host name it reports, with only a host name's
-    /// characters so it never reads as cmux's words. `machines` are the account's: the end differs from every live one.
+    /// for one of `here` (``JoinStatus/machineIdsHere``), then the host name it reports, labeled and with only
+    /// a host name's ASCII characters, so it never reads as cmux's words or another host's. `machines` are the account's: the end differs from every live one.
     public nonisolated func which(among machines: [JoinedMachine], here: [String]) -> String {
-        let host = (hostname ?? "").filter { $0.isLetter || $0.isNumber || ".-_".contains($0) }.prefix(64)
-        return [Self.idEnd(id, among: Self.liveIDs(machines)), here.contains(id) ? AddMachineStrings.onThisMac : nil, host.isEmpty ? nil : String(host)]
+        let host = (hostname ?? "").filter { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }.prefix(64)
+        return [Self.idEnd(id, among: Self.liveIDs(machines)), here.contains(id) ? AddMachineStrings.onThisMac : nil, host.isEmpty ? nil : AddMachineStrings.host(String(host))]
             .compactMap(\.self).joined(separator: " · ")
     }
 
