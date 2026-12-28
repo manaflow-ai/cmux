@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52281568338",
+  "recorded_at": "2026-12-28T11:17:52Z",
+  "reason": "cmux-tui da655348c81c changes the image's cmux-tui (pinned 19c058c007be)",
+  "dry_run": false,
+  "cmux_tui": "da655348c81c007a1a61453a9a2449d43837aad2",
+  "fixes": [
+    {
+      "sha": "da655348c81c007a1a61453a9a2449d43837aad2",
+      "mergedAt": "2026-12-28T10:48:22Z",
+      "subject": "perf(bundle): de-monomorphize high-fanout generic wrappers in cmux-scope and cmux-tui-core (Wave 55) (#90485)"
+    },
+    {
+      "sha": "5ed6e8a03a7a1aed2dcf848e19769a923e76f698",
+      "mergedAt": "2026-12-28T10:46:39Z",
+      "subject": "perf(bundle): type-erase cold tokio block_on calls in cmux-tui and acpmux (~-550 KiB/arch) (Wave 58) (#90523)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T11:17:52Z",
+    "snapshot_id": "sh-9448ff9464f5477e8742f07a38a561cd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52281568338): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "11cd335a3346d4646b71139ded07b458e8a60c32",
+    "image": "cloud-native-auto-da655348-52281568338-1",
+    "revision": "ci-52281568338-1",
+    "at": "2026-12-28T11:17:52Z"
+  },
+  "rolled_back": false
+}
