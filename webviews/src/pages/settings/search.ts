@@ -244,6 +244,12 @@ type StaticSearchFields = {
   key: string;
   keyTokens: string[];
   helpWords: string[];
+  titleMask: number;
+  keywordMask: number;
+  summaryMask: number;
+  keyTokensMask: number;
+  helpMask: number;
+  staticMask: number;
   boost: number;
 };
 
@@ -254,7 +260,26 @@ type ValueSearchEntry = {
   value: unknown;
   valueLower: string;
   valueWords: string[];
+  valueMask: number;
 };
+
+/** 32-bit bitmask of a word's leading code unit (a-z -> bits 0..25, 0-9 -> bits 26..30,
+ * non-ASCII/other -> bit 31). Sound over-approximation so non-matching rows reject in O(1). */
+function firstCharBit(word: string): number {
+  if (word.length === 0) return 0;
+  const code = word.charCodeAt(0);
+  if (code >= 97 && code <= 122) return 1 << (code - 97);
+  if (code >= 48 && code <= 57) return 1 << (26 + ((code - 48) >> 1));
+  return 1 << 31;
+}
+
+function wordsFirstCharMask(words: readonly string[]): number {
+  let mask = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    mask |= firstCharBit(words[i]!);
+  }
+  return mask;
+}
 
 // Schema rows are stable objects, so weak caches keep localization, tokenization and value
 // formatting work out of the per-keystroke path. The scope/revision/value tuple is part of the
@@ -271,8 +296,7 @@ export function searchTextBuilds(): number {
   return textBuilds;
 }
 
-function staticSearchFields(row: SchemaRow): StaticSearchFields {
-  const activeLocale = locale();
+function staticSearchFields(row: SchemaRow, activeLocale: string = locale()): StaticSearchFields {
   const cached = staticFieldsCache.get(row);
   if (cached?.locale === activeLocale) return cached;
   textBuilds += 1;
@@ -297,26 +321,45 @@ function staticSearchFields(row: SchemaRow): StaticSearchFields {
     // Index both visible labels as typed. Splitting on nonletters drops vowel marks in Khmer and Thai.
     for (const option of menuChoices(row, row.default).options) keywordWords.push(...queryTerms(option.label));
   }
+  const titleWords = tokenize(titleParts.join(" "));
+  const summaryWords = tokenize(summaryParts.join(" "));
+  const keyTokens = tokenize(row.key);
+  const helpWords = tokenize(help);
+  const titleMask = wordsFirstCharMask(titleWords);
+  const keywordMask = wordsFirstCharMask(keywordWords);
+  const summaryMask = wordsFirstCharMask(summaryWords);
+  const keyTokensMask = wordsFirstCharMask(keyTokens);
+  const helpMask = wordsFirstCharMask(helpWords);
   const entry: StaticSearchFields = {
     locale: activeLocale,
     displayTitle: displayRaw.toLowerCase(),
     title,
-    titleWords: tokenize(titleParts.join(" ")),
+    titleWords,
     groupWords: tokenize(groupTitle),
     categoryWords: tokenize(categoryTitle),
-    summaryWords: tokenize(summaryParts.join(" ")),
+    summaryWords,
     keywordWords,
     key: row.key.toLowerCase(),
-    keyTokens: tokenize(row.key),
-    helpWords: tokenize(help),
+    keyTokens,
+    helpWords,
+    titleMask,
+    keywordMask,
+    summaryMask,
+    keyTokensMask,
+    helpMask,
+    staticMask: titleMask | keywordMask | summaryMask | keyTokensMask | helpMask,
     boost: visibilityBoost(row),
   };
   staticFieldsCache.set(row, entry);
   return entry;
 }
 
-function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext): ValueSearchEntry {
-  const activeLocale = locale();
+function valueEntry(
+  row: SchemaRow,
+  value: unknown,
+  context: SearchTextContext,
+  activeLocale: string = locale(),
+): ValueSearchEntry {
   const cached = valueEntryCache.get(row);
   if (
     cached &&
@@ -329,13 +372,15 @@ function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext):
   }
   textBuilds += 1;
   const valueLower = valueText(row, value).toLowerCase();
+  const valueWords = tokenize(valueLower);
   const entry: ValueSearchEntry = {
     locale: activeLocale,
     scope: context.scope,
     revision: context.revision,
     value,
     valueLower,
-    valueWords: tokenize(valueLower),
+    valueWords,
+    valueMask: wordsFirstCharMask(valueWords),
   };
   valueEntryCache.set(row, entry);
   return entry;
@@ -379,44 +424,116 @@ export function searchTextPreparation({
   };
 }
 
-function matchWordScore(words: readonly string[], term: string, exactScore: number, prefixScore: number): number {
+type PreparedAlt = {
+  term: string;
+  firstCode: number;
+  bit: number;
+  hasDot: boolean;
+};
+
+type PreparedTerm = PreparedAlt & {
+  alts: readonly PreparedAlt[] | undefined;
+};
+
+function prepareAlt(term: string): PreparedAlt {
+  return {
+    term,
+    firstCode: term.charCodeAt(0),
+    bit: firstCharBit(term),
+    hasDot: term.includes("."),
+  };
+}
+
+function prepareTerms(terms: readonly string[]): PreparedTerm[] {
+  const prepared: PreparedTerm[] = new Array(terms.length);
+  for (let i = 0; i < terms.length; i += 1) {
+    const term = terms[i]!;
+    const rawAlts = SYNONYMS[term];
+    let alts: PreparedAlt[] | undefined;
+    if (rawAlts) {
+      alts = new Array(rawAlts.length);
+      for (let j = 0; j < rawAlts.length; j += 1) {
+        alts[j] = prepareAlt(rawAlts[j]!);
+      }
+    }
+    prepared[i] = {
+      term,
+      firstCode: term.charCodeAt(0),
+      bit: firstCharBit(term),
+      hasDot: term.includes("."),
+      alts,
+    };
+  }
+  return prepared;
+}
+
+function matchWordScore(
+  words: readonly string[],
+  term: string,
+  firstCode: number,
+  exactScore: number,
+  prefixScore: number,
+): number {
   let best = 0;
-  for (const word of words) {
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]!;
+    if (word.charCodeAt(0) !== firstCode) continue;
     if (word === term) return exactScore;
-    if (word.startsWith(term)) best = Math.max(best, prefixScore);
+    if (word.startsWith(term)) best = prefixScore;
   }
   return best;
 }
 
 /** Scores a single term against a row's own fields (title, keywords, summary, key, value, help)
  * strictly on word boundaries so short queries never match arbitrary mid-word substrings. */
-function ownFieldScore(fields: StaticSearchFields, val: ValueSearchEntry, term: string): number {
-  let best = matchWordScore(fields.titleWords, term, 240, 170);
-  if (best < 115) best = Math.max(best, matchWordScore(fields.keywordWords, term, 115, 95));
-  if (best < 90 && term.includes(".") && fields.key.includes(term)) best = 90;
-  if (best < 80) best = Math.max(best, matchWordScore(fields.summaryWords, term, 80, 66));
-  if (best < 72) best = Math.max(best, matchWordScore(fields.keyTokens, term, 72, 58));
-  if (best < 60) best = Math.max(best, matchWordScore(val.valueWords, term, 60, 48));
-  if (best < 60 && term.includes(".") && val.valueLower.includes(term)) best = 60;
+function ownFieldScore(fields: StaticSearchFields, val: ValueSearchEntry, alt: PreparedAlt): number {
+  const { term, firstCode, bit, hasDot } = alt;
+  if (!hasDot && ((fields.staticMask | val.valueMask) & bit) === 0) return 0;
+  let best = (fields.titleMask & bit) !== 0 ? matchWordScore(fields.titleWords, term, firstCode, 240, 170) : 0;
+  if (best < 115 && (fields.keywordMask & bit) !== 0) {
+    const score = matchWordScore(fields.keywordWords, term, firstCode, 115, 95);
+    if (score > best) best = score;
+  }
+  if (best < 90 && hasDot && fields.key.includes(term)) best = 90;
+  if (best < 80 && (fields.summaryMask & bit) !== 0) {
+    const score = matchWordScore(fields.summaryWords, term, firstCode, 80, 66);
+    if (score > best) best = score;
+  }
+  if (best < 72 && (fields.keyTokensMask & bit) !== 0) {
+    const score = matchWordScore(fields.keyTokens, term, firstCode, 72, 58);
+    if (score > best) best = score;
+  }
+  if (best < 60 && (val.valueMask & bit) !== 0) {
+    const score = matchWordScore(val.valueWords, term, firstCode, 60, 48);
+    if (score > best) best = score;
+  }
+  if (best < 60 && hasDot && val.valueLower.includes(term)) best = 60;
   // Long hidden help prose: match word prefixes only, ranked well below visible fields.
-  if (best === 0) {
-    best = matchWordScore(fields.helpWords, term, 22, 16);
+  if (best === 0 && (fields.helpMask & bit) !== 0) {
+    best = matchWordScore(fields.helpWords, term, firstCode, 22, 16);
   }
   return best;
 }
 
-function scoreTerm(fields: StaticSearchFields, val: ValueSearchEntry, term: string, allowFuzzy: boolean): number {
-  let own = ownFieldScore(fields, val, term);
-  if (own === 0) {
-    const alts = SYNONYMS[term];
-    if (alts) {
-      for (const alt of alts) {
-        const altScore = ownFieldScore(fields, val, alt);
-        if (altScore > 0) own = Math.max(own, Math.round(altScore * 0.78));
+function scoreTerm(
+  fields: StaticSearchFields,
+  val: ValueSearchEntry,
+  prepared: PreparedTerm,
+  allowFuzzy: boolean,
+): number {
+  let own = ownFieldScore(fields, val, prepared);
+  if (own === 0 && prepared.alts) {
+    const alts = prepared.alts;
+    for (let i = 0; i < alts.length; i += 1) {
+      const altScore = ownFieldScore(fields, val, alts[i]!);
+      if (altScore > 0) {
+        const scaled = Math.round(altScore * 0.78);
+        if (scaled > own) own = scaled;
       }
     }
   }
-  if (own === 0 && allowFuzzy && term.length >= 4) {
+  if (own === 0 && allowFuzzy && prepared.term.length >= 4) {
+    const term = prepared.term;
     if (fields.titleWords.some((word) => fuzzyWordMatch(word, term))) own = 115;
     else if (fields.keywordWords.some((word) => fuzzyWordMatch(word, term))) own = 70;
     else if (fields.keyTokens.some((token) => fuzzyWordMatch(token, term))) own = 48;
@@ -428,18 +545,20 @@ function scoreTerm(fields: StaticSearchFields, val: ValueSearchEntry, term: stri
 function scoreRow(
   row: SchemaRow,
   value: unknown,
-  terms: string[],
+  preparedTerms: readonly PreparedTerm[],
   phrase: string,
+  phraseHasSpace: boolean,
   context: SearchTextContext,
   allowFuzzy: boolean,
+  activeLocale: string,
 ): number {
-  if (terms.length === 0) return 0;
-  const fields = staticSearchFields(row);
-  const val = valueEntry(row, value, context);
+  if (preparedTerms.length === 0) return 0;
+  const fields = staticSearchFields(row, activeLocale);
+  const val = valueEntry(row, value, context, activeLocale);
   let total = 0;
 
-  for (const term of terms) {
-    const hit = scoreTerm(fields, val, term, allowFuzzy);
+  for (let i = 0; i < preparedTerms.length; i += 1) {
+    const hit = scoreTerm(fields, val, preparedTerms[i]!, allowFuzzy);
     if (hit === 0) return 0;
     total += hit;
   }
@@ -447,8 +566,8 @@ function scoreRow(
   // Phrase-level bonuses on the displayed title and exact key.
   if (fields.displayTitle === phrase || fields.key === phrase) total += 1200;
   else if (fields.displayTitle.startsWith(phrase)) total += 700;
-  else if (phrase.includes(" ") && fields.displayTitle.includes(phrase)) total += 450;
-  else if (phrase.includes(" ") && fields.title.includes(phrase)) total += 320;
+  else if (phraseHasSpace && fields.displayTitle.includes(phrase)) total += 450;
+  else if (phraseHasSpace && fields.title.includes(phrase)) total += 320;
 
   // Prefer visible curated settings over secondary settings of the same match tier.
   total += fields.boost;
@@ -462,7 +581,8 @@ export function rowMatches(
   context: SearchTextContext = { scope: "user", revision: 0 },
 ): boolean {
   if (terms.length === 0) return false;
-  return scoreRow(row, value, terms, terms.join(" "), context, false) > 0;
+  const phrase = terms.join(" ");
+  return scoreRow(row, value, prepareTerms(terms), phrase, phrase.includes(" "), context, false, locale()) > 0;
 }
 
 export type SearchGroup = { category: Category; groups: CategoryGroup[]; rows: SchemaRow[] };
@@ -488,12 +608,16 @@ export function narrows(query: string, prior: string): boolean {
   if (!qLower.startsWith(pLower)) return false;
   const qTerms = queryTerms(qLower);
   const pTerms = queryTerms(pLower);
-  // Completing or leaving a synonym alias changes expanded terms, so fall back to a full scan.
-  for (const term of qTerms) {
-    if (SYNONYMS[term]) return false;
+  if (pTerms.length === 0 || qTerms.length < pTerms.length) return false;
+  // Completed leading terms that stayed identical carry the exact same synonym expansions;
+  // only an extended trailing term or newly added terms can enter/leave SYNONYMS.
+  let shared = 0;
+  while (shared < pTerms.length && qTerms[shared] === pTerms[shared]) shared += 1;
+  for (let i = shared; i < pTerms.length; i += 1) {
+    if (SYNONYMS[pTerms[i]!]) return false;
   }
-  for (const term of pTerms) {
-    if (SYNONYMS[term]) return false;
+  for (let i = shared; i < qTerms.length; i += 1) {
+    if (SYNONYMS[qTerms[i]!]) return false;
   }
   return true;
 }
@@ -547,11 +671,14 @@ function categoryMatchBonus(category: Category, terms: string[], phrase: string,
 function runFilterPass(
   candidatesList: readonly { category: Category; groups: readonly CategoryGroup[] }[],
   terms: string[],
+  preparedTerms: readonly PreparedTerm[],
   phrase: string,
   valueOf: (key: string) => unknown,
   context: SearchTextContext,
   allowFuzzy: boolean,
 ): SearchGroup[] {
+  const phraseHasSpace = phrase.includes(" ");
+  const activeLocale = locale();
   const rankedCategories: Array<{ group: SearchGroup; topScore: number; navOrder: number }> = [];
   for (let navOrder = 0; navOrder < candidatesList.length; navOrder += 1) {
     const { category, groups: candidates } = candidatesList[navOrder]!;
@@ -562,7 +689,16 @@ function runFilterPass(
       for (let rowOrder = 0; rowOrder < group.rows.length; rowOrder += 1) {
         const row = group.rows[rowOrder]!;
         if (unlisted(row.key)) continue;
-        const score = scoreRow(row, valueOf(row.key), terms, phrase, context, allowFuzzy);
+        const score = scoreRow(
+          row,
+          valueOf(row.key),
+          preparedTerms,
+          phrase,
+          phraseHasSpace,
+          context,
+          allowFuzzy,
+          activeLocale,
+        );
         if (score > 0) scoredRows.push({ row, score, order: rowOrder });
       }
       if (scoredRows.length === 0) continue;
@@ -595,14 +731,15 @@ export function filterRows({
   const terms = queryTerms(query);
   if (terms.length === 0) return [];
   const phrase = terms.join(" ");
+  const preparedTerms = prepareTerms(terms);
   const context = { scope, revision };
   const source = within ?? visibleSearchCandidates(devBuild);
-  const exact = runFilterPass(source, terms, phrase, valueOf, context, false);
+  const exact = runFilterPass(source, terms, preparedTerms, phrase, valueOf, context, false);
   if (exact.length > 0) return exact;
   // Typo-tolerant 1-edit fallback: only runs when the exact pass found nothing (zero cost while
   // typing normal queries; skipped when `within` was explicitly provided so narrowing stays O(within)).
   if (!within && terms.some((term) => term.length >= 4)) {
-    return runFilterPass(visibleSearchCandidates(devBuild), terms, phrase, valueOf, context, true);
+    return runFilterPass(visibleSearchCandidates(devBuild), terms, preparedTerms, phrase, valueOf, context, true);
   }
   return exact;
 }
@@ -661,15 +798,23 @@ export function placeCategory(key: string): string | null {
   return phase1CustomRowSection(key);
 }
 
+const EMPTY_PLACES: PagePlace[] = [];
+const joinConsentPlacesCache = new WeakMap<DevicesJoinState, PagePlace[]>();
+
 /** The join consent switches as search places; none while this Mac shows no join group. */
 export function joinConsentPlaces(join: DevicesJoinState | null | undefined): PagePlace[] {
-  return (join?.switches ?? []).map((item) => ({
+  if (!join || !join.switches || join.switches.length === 0) return EMPTY_PLACES;
+  const cached = joinConsentPlacesCache.get(join);
+  if (cached) return cached;
+  const built = join.switches.map((item) => ({
     key: joinConsentKey(item.surface),
     category: "devices",
     title: item.title,
     help: item.help,
     keywords: item.keywords ?? [],
   }));
+  joinConsentPlacesCache.set(join, built);
+  return built;
 }
 
 type PlaceSearchEntry = {

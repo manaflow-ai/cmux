@@ -16,6 +16,7 @@
 // The probes are Unix only (joining is macOS and Linux); the steps build everywhere.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -748,7 +749,7 @@ fn output(program: &Path, args: &[&str]) -> Option<(i32, String)> {
 fn daemon_status() -> Option<Value> {
     let request = || {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        runtime.block_on(async {
+        runtime.block_on_erased(async {
             tokio::time::timeout(STATUS_TIMEOUT, async {
                 let client =
                     crate::client::Client::connect_without_caller(&crate::config::socket_path())

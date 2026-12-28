@@ -69,29 +69,34 @@ public nonisolated final class ChiefSettleWatch: Sendable {
         let queue = DispatchQueue(label: "com.cmuxterm.app.next.chief-settle")
         let send: @Sendable (String?) -> Void = { text in Task { @MainActor in report(text) } }
         queue.async { [weak self] in
-            guard let self, !self.state.withLock({ $0.cancelled }) else { return }
-            try? FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
-            let fd = open(folder.path, O_EVTONLY)
-            if fd >= 0 {
-                let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
-                source.setCancelHandler { close(fd) }
-                source.setEventHandler { Self.read(file, send) }
-                let attached = self.state.withLock { current -> Bool in
-                    guard !current.cancelled else { return false }
-                    current.source = source
-                    return true
-                }
-                if attached {
-                    source.resume()
-                } else {
-                    source.cancel()
-                    source.resume()
-                    return
-                }
-            }
-            guard !self.state.withLock({ $0.cancelled }) else { return }
-            Self.read(file, send)
+            guard let self else { return }
+            self.startOnWatchQueue(queue: queue, folder: folder, file: file, send: send)
         }
+    }
+
+    private func startOnWatchQueue(queue: DispatchQueue, folder: URL, file: URL, send: @escaping @Sendable (String?) -> Void) {
+        guard !state.withLock({ $0.cancelled }) else { return }
+        try? FileManager.checked.createDirectory(at: folder, withIntermediateDirectories: true)
+        let fd = open(folder.path, O_EVTONLY)
+        if fd >= 0 {
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: queue)
+            source.setCancelHandler { close(fd) }
+            source.setEventHandler { Self.read(file, send) }
+            let attached = state.withLock { current -> Bool in
+                guard !current.cancelled else { return false }
+                current.source = source
+                return true
+            }
+            if attached {
+                source.resume()
+            } else {
+                source.cancel()
+                source.resume()
+                return
+            }
+        }
+        guard !state.withLock({ $0.cancelled }) else { return }
+        Self.read(file, send)
     }
 
     deinit { cancel() }

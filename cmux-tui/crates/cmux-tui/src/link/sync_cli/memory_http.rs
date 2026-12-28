@@ -20,6 +20,7 @@
 //!   acceptance, then accept at the revision it was based on. A machine never
 //!   accepts; the service refuses it (`agent_home.person_only`) anyway.
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -231,7 +232,7 @@ impl HttpHead {
         if let Some(body) = body {
             request = request.json(body);
         }
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             let response =
                 request.send().await.with_context(|| format!("{method} {ROOT}{path}"))?;
             let status = response.status();

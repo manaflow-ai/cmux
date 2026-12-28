@@ -18,6 +18,7 @@
 //!  "accessToken": "…", "refreshToken": "…"}
 //! ```
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{Read as _, Write as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -53,7 +54,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 fn run_blocking(input: &[u8]) -> Value {
     let _ = rustls::crypto::ring::default_provider().install_default();
     match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-        Ok(runtime) => runtime.block_on(run(input)),
+        Ok(runtime) => runtime.block_on_erased(run(input)),
         Err(_) => failed("invalid", None),
     }
 }
