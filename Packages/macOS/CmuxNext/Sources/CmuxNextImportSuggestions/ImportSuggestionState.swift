@@ -1,6 +1,6 @@
 public import CmuxNextBrowserImport
-public import CmuxNextCompat
-import Foundation
+import CmuxNextCompat
+public import Foundation
 
 /// A card the Chief (or another agent) raised because it noticed a gap: a
 /// browser pane hit a sign-in page for a site another browser is signed
