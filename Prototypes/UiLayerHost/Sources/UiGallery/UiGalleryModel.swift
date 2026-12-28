@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import QuartzCore
 import UiShellShootKit
 
 // The gallery window's state: the catalog, the selected state, the window size preset and the look. The selection,
@@ -70,7 +71,8 @@ final class UiGalleryModel {
     private(set) var openedTitles: [String] = []
 
     @ObservationIgnored private let themes: URL
-    @ObservationIgnored private var scenes: [String: (group: UiGalleryGroup, scene: UiShellScene)] = [:]
+    @ObservationIgnored private var groupsByScene: [String: UiGalleryGroup] = [:]
+    @ObservationIgnored private var activeScene: (name: String, look: UiGalleryLook, scene: UiShellScene)?
     @ObservationIgnored private var opened: [NSWindow] = []
     /// The windows the selected state opened, for --tour.
     var openedWindows: [NSWindow] { opened }
@@ -82,7 +84,7 @@ final class UiGalleryModel {
         for group in UiGalleryCatalog.groups() {
             var entries: [UiGalleryEntry] = []
             for scene in group.make(themes) {
-                scenes[scene.name] = (group, scene)
+                groupsByScene[scene.name] = group
                 entries.append(UiGalleryEntry(group: group.name, product: group.product, scene: scene.name,
                                               module: scene.module, variant: nil))
                 for variant in scene.variants {
@@ -116,12 +118,38 @@ final class UiGalleryModel {
         defaults.set(look.rawValue, forKey: Keys.look)
     }
 
-    /// Hides the last state's windows and opens the selected one beside the gallery window.
-    func openSelection() {
-        opened.forEach { $0.orderOut(nil) }
+    /// Closes and detaches the currently opened scene windows so prior scenes do not stay resident.
+    func closeOpened() {
+        let windows = opened
         opened = []
         openedTitles = []
-        guard let entry = selected, let scene = scenes[entry.scene]?.scene else { return }
+        activeScene = nil
+        for window in windows {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+        }
+        if !windows.isEmpty { CATransaction.flush() }
+    }
+
+    /// Hides or closes the last state's windows and opens the selected one beside the gallery window.
+    func openSelection() {
+        guard let entry = selected else {
+            closeOpened()
+            return
+        }
+        let scene: UiShellScene
+        if let active = activeScene, active.name == entry.scene, active.look == look {
+            opened.forEach { $0.orderOut(nil) }
+            opened = []
+            openedTitles = []
+            scene = active.scene
+        } else {
+            closeOpened()
+            guard let made = groupsByScene[entry.scene]?.make(themes).first(where: { $0.name == entry.scene }) else { return }
+            activeScene = (entry.scene, look, made)
+            scene = made
+        }
         NSApp.appearance = look.appearance
         let start = ContinuousClock.now
         var windows: [NSWindow]
