@@ -51,4 +51,37 @@ import Testing
         #expect(list.hoveredID == nil)
         #expect((hovered.last ?? nil) == nil)
     }
+
+    @Test func prewarmTrackerPrioritizesKeyboardSelectionAndClearsPreviousReceiver() {
+        final class FakeSidebar {
+            var events: [(String?, String?)] = []
+        }
+
+        let r1 = Self.makeRow("n1", title: "One")
+        let r2 = Self.makeRow("n2", title: "Two")
+        let tracker = NotificationsPanelPrewarmTracker<FakeSidebar>()
+        let s1 = FakeSidebar()
+        let s2 = FakeSidebar()
+        let apply: (FakeSidebar, String?, String?) -> Void = { $0.events.append(($1, $2)) }
+
+        tracker.setHovered(r2)
+        #expect(tracker.targetRow(selected: r1)?.id == "n2")
+        tracker.sync(receiver: s1, workspace: "w2", tab: "t2", apply: apply)
+        #expect(s1.events.count == 1)
+        #expect(s1.events.last?.0 == "w2" && s1.events.last?.1 == "t2")
+
+        // Arrow-key navigation takes precedence over a stationary pointer hover.
+        tracker.preferSelection()
+        #expect(tracker.targetRow(selected: r1)?.id == "n1")
+        // Switching active window clears the previous sidebar before prewarming the new one.
+        tracker.sync(receiver: s2, workspace: "w1", tab: "t1", apply: apply)
+        #expect(s1.events.count == 2)
+        #expect(s1.events.last?.0 == nil && s1.events.last?.1 == nil)
+        #expect(s2.events.count == 1)
+        #expect(s2.events.last?.0 == "w1" && s2.events.last?.1 == "t1")
+
+        tracker.reset(apply: apply)
+        #expect(s2.events.count == 2)
+        #expect(s2.events.last?.0 == nil && s2.events.last?.1 == nil)
+    }
 }
