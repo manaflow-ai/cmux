@@ -40,7 +40,7 @@ import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { keepTabOnScreen } from "../../../ui/tabReach";
 import { trailingTimer, type TrailingTimer } from "../../../ui/trailingTimer";
-import { useChatVirtualizer } from "../../../ui/useChatVirtualizer";
+import { useChatVirtualizer, type ItemEstimateInvalidation } from "../../../ui/useChatVirtualizer";
 import { cssEscape } from "../../../cssEscape";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { useChatDisplay, useSendScrollsToTop } from "../chatDisplay";
@@ -263,18 +263,18 @@ class RowKeyVersionTracker {
   }
 }
 
-type ItemSizeChange = { index: number; size: number };
-
-/// Finds changed stable-key rows whose estimated size can leave an offscreen itemSizeCache entry
-/// stale. Structural changes rebuild positions through itemKeyVersion, while a streamed row keeps
-/// its key and needs only its changed suffix checked.
+/// Finds changed stable-key rows whose JS height or gap estimate changed while offscreen.
+/// Same-length edits refresh uncached estimates and evict stale body measurements; same-session
+/// tail appends/truncations also evict any offscreen row in the shared prefix whose body estimate
+/// changed (e.g. a previously measured tool call updating in the same commit a new row appends),
+/// while leaving gap-only changes to `GapSyncHolder` so real DOM heights are preserved.
 class RowSizeChangeTracker {
   private sessionId: string | undefined;
   private prevRows: readonly AcpmuxRow[] = [];
   private prevHeights: Float64Array<ArrayBufferLike> = new Float64Array(0);
   private prevGaps: Float64Array<ArrayBufferLike> = new Float64Array(0);
   private prevRough = false;
-  private readonly none: readonly ItemSizeChange[] = [];
+  private readonly none: readonly ItemEstimateInvalidation[] = [];
 
   changesOf(
     sessionId: string | undefined,
@@ -282,28 +282,31 @@ class RowSizeChangeTracker {
     heights: Float64Array,
     gaps: Float64Array,
     rough: boolean | undefined,
-  ): readonly ItemSizeChange[] {
+  ): readonly ItemEstimateInvalidation[] {
     const previousRows = this.prevRows;
     const previousHeights = this.prevHeights;
     const previousGaps = this.prevGaps;
     const sameSession = this.sessionId === sessionId;
     const sameLength = previousRows.length === rows.length;
     const roughChanged = this.prevRough !== Boolean(rough);
-    let changes: Map<number, number> | undefined;
+    const shared = Math.min(previousRows.length, rows.length);
+    let changes: ItemEstimateInvalidation[] | undefined;
 
-    if (sameSession && sameLength && (previousRows !== rows || roughChanged)) {
+    if (sameSession && shared > 0 && (previousRows !== rows || roughChanged)) {
       const start = roughChanged ? 0 : keptPrefix(previousRows, rows);
       let structural = false;
       const scanStart = Math.max(0, start - 1);
-      for (let index = scanStart; index < rows.length; index += 1) {
+      for (let index = scanStart; index < shared; index += 1) {
         if (rowFrameKey(previousRows[index]!) !== rowFrameKey(rows[index]!)) {
           structural = true;
           break;
         }
-        const current = heights[index]! + (index + 1 < gaps.length ? gaps[index + 1]! : 0);
-        const previous = previousHeights[index]! + (index + 1 < previousGaps.length ? previousGaps[index + 1]! : 0);
-        if (current !== previous) {
-          (changes ??= new Map()).set(index, current);
+        const heightChanged = heights[index]! !== previousHeights[index]!;
+        const nextGap = index + 1 < gaps.length ? gaps[index + 1]! : 0;
+        const prevGap = index + 1 < previousGaps.length ? previousGaps[index + 1]! : 0;
+        const gapChanged = nextGap !== prevGap;
+        if (heightChanged || (sameLength && gapChanged)) {
+          (changes ??= []).push({ index, evict: heightChanged });
         }
       }
       if (structural) changes = undefined;
@@ -314,8 +317,7 @@ class RowSizeChangeTracker {
     this.prevHeights = heights;
     this.prevGaps = gaps;
     this.prevRough = Boolean(rough);
-    if (!changes || changes.size === 0) return this.none;
-    return [...changes].map(([index, size]) => ({ index, size }));
+    return changes && changes.length > 0 ? changes : this.none;
   }
 }
 
@@ -1316,10 +1318,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const holdOffset = virtualizer.holdOffset;
   const virtualApi = virtualizer.api;
 
-  // Native scroll anchoring already moved scrollTop when an offscreen row changed. Refresh only
-  // that row's stale virtual size so TanStack's positions follow the browser without a second move.
+  // Rebuild offscreen virtualizer positions from updated JS estimates (e.g. cold-open rough->full
+  // refinement or offscreen tool-call recalculations) without writing estimates into `itemSizeCache`,
+  // so first-time above-fold DOM measurements still compensate cleanly during trackpad scroll.
   useLayoutEffect(() => {
-    if (itemSizeChanges.length > 0) virtualApi.refreshItemSizes(itemSizeChanges);
+    if (itemSizeChanges.length > 0) virtualApi.invalidateItemEstimates(itemSizeChanges);
   }, [virtualApi, itemSizeChanges]);
 
   const isCachedRowSizeFreshRef = useRef(isCachedRowSizeFresh);
@@ -2763,7 +2766,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     // Clear any virtualizer write delta emitted during this commit's `_willUpdate()` so it never
     // bleeds into the next commit's `<BeforeCommit>` snapshot.
     preCommitVirtualizerDeltaRef.current = 0;
-    committedRowsRef.current = released ? [] : captureCommittedRows(virtualItems, rows);
+    // Capture post-layout measurements (not the pre-effect `virtualItems` render closure) so any
+    // shift applied by `invalidateItemEstimates` in this commit is not re-applied on Commit 2.
+    committedRowsRef.current = released
+      ? []
+      : captureCommittedRows(
+          virtualItems,
+          rows,
+          holdOffset,
+          itemSizeChanges.length > 0 ? virtualApi.getMeasurements() : undefined,
+        );
   }, [
     sessionId,
     sessionKey,
@@ -2772,6 +2784,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     released,
     pendingScroll,
     rows,
+    itemSizeChanges,
     virtualItems,
     totalSize,
     holdOffset,
