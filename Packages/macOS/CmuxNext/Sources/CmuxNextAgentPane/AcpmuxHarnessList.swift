@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+public import CmuxNextCompat
 public import Foundation
 
 /// One harness of this app's acpmux daemon as Settings > Agents lists it
