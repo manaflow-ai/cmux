@@ -30,7 +30,7 @@ public struct TabUserIcon {
 /// every model change, so neither is recomputed per snapshot).
 final class TabUserIconImages {
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
-    private nonisolated static let defaultEmojiFont = CTFontCreateWithName("AppleColorEmoji" as CFString, CGFloat(TabUserIcon.emojiPixels) * 0.8, nil)
+    private static let defaultEmojiFont = CTFontCreateWithName("AppleColorEmoji" as CFString, CGFloat(TabUserIcon.emojiPixels) * 0.8, nil)
     static let shared = TabUserIconImages()
     private var emoji: [String: TabImage] = [:]
     private var symbols: [String: Bool] = [:]
