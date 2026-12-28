@@ -183,10 +183,130 @@ fn inflate_response(stored: &[u8], kind: &'static str) -> Response {
 #[cfg(target_os = "macos")]
 fn decompress_xz_response(stored: &[u8], kind: &'static str) -> Response {
     let Ok(max_bytes) = usize::try_from(MAX_ASSET_BYTES) else { return missing() };
-    let Some(body) = cmux_panic_log::symbol_map::decompress_xz(stored, max_bytes) else {
+    let Some(body) = decompress_xz(stored, max_bytes) else {
         return missing();
     };
     ("200 OK", body, kind)
+}
+
+#[cfg(target_os = "macos")]
+fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    const COMPRESSION_STREAM_DECODE: i32 = 1;
+    const COMPRESSION_LZMA: i32 = 0x306;
+    const COMPRESSION_STREAM_FINALIZE: i32 = 1;
+    const COMPRESSION_STATUS_OK: i32 = 0;
+    const COMPRESSION_STATUS_END: i32 = 1;
+
+    #[repr(C)]
+    struct CompressionStream {
+        dst_ptr: *mut u8,
+        dst_size: usize,
+        src_ptr: *const u8,
+        src_size: usize,
+        state: *mut c_void,
+    }
+
+    type InitFn = unsafe extern "C" fn(*mut CompressionStream, i32, i32) -> i32;
+    type ProcessFn = unsafe extern "C" fn(*mut CompressionStream, i32) -> i32;
+    type DestroyFn = unsafe extern "C" fn(*mut CompressionStream) -> i32;
+
+    #[derive(Clone, Copy)]
+    struct LibCompression {
+        init: InitFn,
+        process: ProcessFn,
+        destroy: DestroyFn,
+    }
+
+    struct StreamGuard {
+        stream: CompressionStream,
+        destroy: DestroyFn,
+    }
+
+    impl Drop for StreamGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.stream` was initialized by `compression_stream_init` and is destroyed once here.
+            unsafe {
+                (self.destroy)(&mut self.stream);
+            }
+        }
+    }
+
+    static LIB: OnceLock<Option<LibCompression>> = OnceLock::new();
+    let lib = (*LIB.get_or_init(|| {
+        // Loaded dynamically via dlopen so macOS cross-builds need no extra link stub;
+        // /usr/lib/libcompression.dylib has shipped in macOS since OS X 10.11.
+        // SAFETY: passing a NUL-terminated static path to dlopen.
+        let handle =
+            unsafe { libc::dlopen(c"/usr/lib/libcompression.dylib".as_ptr(), libc::RTLD_LAZY) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: `handle` is valid; symbols are NUL-terminated static names matching compression.h.
+        let init = unsafe { libc::dlsym(handle, c"compression_stream_init".as_ptr()) };
+        let process = unsafe { libc::dlsym(handle, c"compression_stream_process".as_ptr()) };
+        let destroy = unsafe { libc::dlsym(handle, c"compression_stream_destroy".as_ptr()) };
+        if init.is_null() || process.is_null() || destroy.is_null() {
+            // SAFETY: `handle` was returned by dlopen above and is not retained on error.
+            unsafe { libc::dlclose(handle) };
+            return None;
+        }
+        // SAFETY: function pointers match Apple's `<compression.h>` C ABI.
+        Some(unsafe {
+            LibCompression {
+                init: std::mem::transmute::<*mut c_void, InitFn>(init),
+                process: std::mem::transmute::<*mut c_void, ProcessFn>(process),
+                destroy: std::mem::transmute::<*mut c_void, DestroyFn>(destroy),
+            }
+        })
+    }))?;
+
+    if payload.is_empty() {
+        return None;
+    }
+
+    let mut stream = CompressionStream {
+        dst_ptr: std::ptr::null_mut(),
+        dst_size: 0,
+        src_ptr: std::ptr::null(),
+        src_size: 0,
+        state: std::ptr::null_mut(),
+    };
+    // SAFETY: `stream` is zero-initialized and outlives `StreamGuard`.
+    let rc = unsafe { (lib.init)(&mut stream, COMPRESSION_STREAM_DECODE, COMPRESSION_LZMA) };
+    if rc != COMPRESSION_STATUS_OK {
+        return None;
+    }
+    let mut guard = StreamGuard { stream, destroy: lib.destroy };
+    guard.stream.src_ptr = payload.as_ptr();
+    guard.stream.src_size = payload.len();
+
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        guard.stream.dst_ptr = chunk.as_mut_ptr();
+        guard.stream.dst_size = chunk.len();
+        let src_before = guard.stream.src_size;
+        // SAFETY: `guard.stream` is initialized, `src_ptr`/`src_size` stay within `payload`,
+        // and `dst_ptr`/`dst_size` point to `chunk`.
+        let status = unsafe { (lib.process)(&mut guard.stream, COMPRESSION_STREAM_FINALIZE) };
+        let written = chunk.len().checked_sub(guard.stream.dst_size)?;
+        if out.len().checked_add(written)? > max_bytes {
+            return None;
+        }
+        out.extend_from_slice(&chunk[..written]);
+        match status {
+            COMPRESSION_STATUS_END => return (guard.stream.src_size == 0).then_some(out),
+            COMPRESSION_STATUS_OK => {
+                if written == 0 && guard.stream.src_size == src_before {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// Fallback when a folder's lazy chunks are consolidated in sibling `chunks.pack`.
