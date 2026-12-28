@@ -53,7 +53,12 @@ describe("PerfPanel async toggle and copyDiagnosis guards", () => {
     const ops: string[] = [];
     let resolveToggle!: (value: unknown) => void;
     let resolveSnap!: (value: unknown) => void;
-    const reporter = { setOn: () => {} } as unknown as Parameters<typeof PerfPanel>[0]["reporter"];
+    const reporterStates: boolean[] = [];
+    const reporter = {
+      setOn: (value: boolean) => {
+        reporterStates.push(value);
+      },
+    } as unknown as Parameters<typeof PerfPanel>[0]["reporter"];
 
     const send: Parameters<typeof PerfPanel>[0]["send"] = (params) => {
       ops.push(String(params.op));
@@ -109,9 +114,10 @@ describe("PerfPanel async toggle and copyDiagnosis guards", () => {
     });
     root = null;
     await act(async () => {
-      resolveToggle({ on: true });
+      resolveToggle({ on: false });
       resolveSnap({ ok: true });
       await Promise.resolve();
     });
+    expect(reporterStates.at(-1)).toBe(false);
   });
 });

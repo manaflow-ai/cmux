@@ -3,7 +3,9 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../../test/support/domTeardown";
+import type { Strings } from "../shared/i18n";
 import { FormDialog } from "./FormDialog";
+import { PeoplePicker } from "./PeoplePicker";
 
 const scope = globalThis as Record<string, unknown>;
 let dom: JSDOM;
@@ -104,5 +106,58 @@ describe("FormDialog Cmd/Ctrl+Enter guards", () => {
       input.dispatchEvent(keyEvent("Enter", { metaKey: true }));
     });
     expect(submits).toBe(1);
+  });
+
+  test("ignores Cmd+Shift+Enter and composing Enter on a focused PeoplePicker checkbox, while allowing plain Enter and Cmd+Enter", async () => {
+    let submits = 0;
+    const strings: Strings = { language: "en", t: (key) => key, format: (key) => key };
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <FormDialog
+          title="Invite"
+          onClose={() => {}}
+          onSubmit={() => {
+            submits += 1;
+          }}
+          actions={<button type="submit">Add</button>}
+        >
+          <PeoplePicker
+            people={[{ id: "u1", name: "Alice", kind: "human", chief: false }]}
+            picked={["u1"]}
+            onPicked={() => {}}
+            strings={strings}
+          />
+        </FormDialog>,
+      );
+    });
+
+    const checkbox = document.body.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox).not.toBeNull();
+    checkbox.focus();
+
+    await act(async () => {
+      checkbox.dispatchEvent(keyEvent("Enter", { metaKey: true, shiftKey: true }));
+      checkbox.dispatchEvent(keyEvent("Enter", { metaKey: true, isComposing: true }));
+      checkbox.dispatchEvent(keyEvent("Enter", { isComposing: true }));
+      checkbox.dispatchEvent(keyEvent("Enter", { keyCode: 229 }));
+      checkbox.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+    });
+    expect(submits).toBe(0);
+
+    // Plain Enter on checkbox submits once via PeoplePicker
+    await act(async () => {
+      checkbox.dispatchEvent(keyEvent("Enter"));
+    });
+    expect(submits).toBe(1);
+
+    // Clean Cmd+Enter submits once via FormDialog without double-submitting via PeoplePicker
+    await act(async () => {
+      checkbox.dispatchEvent(keyEvent("Enter", { metaKey: true }));
+    });
+    expect(submits).toBe(2);
   });
 });

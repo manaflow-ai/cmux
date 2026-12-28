@@ -185,6 +185,9 @@ export function PerfPanel({
       (error: unknown) => ({ error }),
     );
     togglingRef.current = false;
+    if (!("error" in answer)) {
+      reporter.setOn(perfStatus(answer.value).on);
+    }
     if (!mountedRef.current) return;
     setBusy(false);
     if ("error" in answer) setNotice(t("inspector.perfFailed", { message: errorText(answer.error) }));
