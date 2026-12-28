@@ -68,10 +68,16 @@ export function planTierRank(plan: string | null | undefined): number {
   return 2;
 }
 
+const ORG_PLANS = ["enterprise", "business", "team", "edu"] as const;
+
 type RankedEntry<T> = {
   input: AccountDedupeInput<T>;
   index: number;
   email: string | null;
+  health: number;
+  trimmedPlan: string;
+  planRank: number;
+  accountKind: string | null;
 };
 
 function healthTier<T>(entry: AccountDedupeInput<T>): number {
@@ -87,7 +93,7 @@ function healthTier<T>(entry: AccountDedupeInput<T>): number {
 }
 
 function compareEntries<T>(a: RankedEntry<T>, b: RankedEntry<T>): number {
-  const healthDiff = healthTier(b.input) - healthTier(a.input);
+  const healthDiff = b.health - a.health;
   if (healthDiff !== 0) return healthDiff;
 
   const activeDiff = Number(b.input.active === true) - Number(a.input.active === true);
@@ -99,27 +105,10 @@ function compareEntries<T>(a: RankedEntry<T>, b: RankedEntry<T>): number {
   const builtinDiff = Number(b.input.builtin === true) - Number(a.input.builtin === true);
   if (builtinDiff !== 0) return builtinDiff;
 
-  const planDiff = planTierRank(b.input.plan) - planTierRank(a.input.plan);
+  const planDiff = b.planRank - a.planRank;
   if (planDiff !== 0) return planDiff;
 
   return a.index - b.index;
-}
-
-function pickBestPlan<T>(entries: readonly RankedEntry<T>[]): string | null {
-  const signedInPool = entries.filter((e) => e.input.signedIn === true && e.input.plan?.trim());
-  const pool = signedInPool.length > 0 ? signedInPool : entries.filter((e) => e.input.plan?.trim());
-  if (pool.length === 0) return null;
-  let best = pool[0]!.input.plan!.trim();
-  let bestScore = planTierRank(best);
-  for (let i = 1; i < pool.length; i += 1) {
-    const candidate = pool[i]!.input.plan!.trim();
-    const score = planTierRank(candidate);
-    if (score > bestScore) {
-      best = candidate;
-      bestScore = score;
-    }
-  }
-  return best;
 }
 
 /**
@@ -130,29 +119,50 @@ function pickBestPlan<T>(entries: readonly RankedEntry<T>[]): string | null {
 export function accountKindOfPlan(plan: string | null | undefined): string | null {
   const norm = plan?.trim().toLowerCase() ?? "";
   if (!norm) return null;
-  const org = ["enterprise", "business", "team", "edu"].find((kind) => norm.includes(kind));
-  return org ?? "personal";
+  for (let i = 0; i < ORG_PLANS.length; i += 1) {
+    const kind = ORG_PLANS[i]!;
+    if (norm.includes(kind)) return kind;
+  }
+  return "personal";
 }
 
-/**
- * One email can hold more than one account (a personal ChatGPT Plus and a Team workspace, a
- * Claude Pro and a Team org). Entries of one email whose known account kinds differ stay separate
- * rows; an entry with no plan joins the first one.
- */
-function splitByAccountKind<T, S extends { kind: "group"; email: string; entries: RankedEntry<T>[] }>(
-  slot: S | { kind: "singleton"; entry: RankedEntry<T> },
-): Array<S | { kind: "singleton"; entry: RankedEntry<T> }> {
-  if (slot.kind === "singleton") return [slot];
-  const kindOf = (e: RankedEntry<T>) => accountKindOfPlan(e.input.plan);
-  const kinds = [...new Set(slot.entries.map(kindOf).filter((k): k is string => k !== null))];
-  if (kinds.length <= 1) return [slot];
-  return kinds.map((kind, i) => ({
-    ...slot,
-    entries: slot.entries.filter((e) => {
-      const own = kindOf(e);
-      return own === kind || (own === null && i === 0);
-    }),
-  }));
+function buildGroup<T>(email: string, entries: RankedEntry<T>[]): MergedAccountGroup<T> {
+  const ranked = entries.length > 1 ? [...entries].sort(compareEntries) : entries;
+  const members: T[] = [];
+  let anyActive = false;
+  let anySignedIn = false;
+  let anyEnabled = false;
+  let bestSignedPlan: string | null = null;
+  let bestSignedScore = -1;
+  let bestAnyPlan: string | null = null;
+  let bestAnyScore = -1;
+  for (let i = 0; i < ranked.length; i += 1) {
+    const entry = ranked[i]!;
+    const { input, trimmedPlan, planRank } = entry;
+    members.push(input.item);
+    if (input.active === true) anyActive = true;
+    if (input.signedIn === true) anySignedIn = true;
+    if (input.enabled !== false) anyEnabled = true;
+    if (trimmedPlan) {
+      if (input.signedIn === true && planRank > bestSignedScore) {
+        bestSignedPlan = trimmedPlan;
+        bestSignedScore = planRank;
+      }
+      if (planRank > bestAnyScore) {
+        bestAnyPlan = trimmedPlan;
+        bestAnyScore = planRank;
+      }
+    }
+  }
+  return {
+    email,
+    primary: ranked[0]!.input.item,
+    members,
+    anyActive,
+    anySignedIn,
+    anyEnabled,
+    bestPlan: bestSignedPlan ?? bestAnyPlan,
+  };
 }
 
 /**
@@ -167,12 +177,22 @@ export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>
   const slots: Slot[] = [];
   const groupsByKey = new Map<string, Extract<Slot, { kind: "group" }>>();
 
-  entries.forEach((input, index) => {
+  for (let index = 0; index < entries.length; index += 1) {
+    const input = entries[index]!;
     const email = input.mergeable === false ? null : normalizeAccountEmail(input.email);
-    const entry: RankedEntry<T> = { input, index, email };
+    const trimmedPlan = input.plan?.trim() ?? "";
+    const entry: RankedEntry<T> = {
+      input,
+      index,
+      email,
+      health: email ? healthTier(input) : 0,
+      trimmedPlan,
+      planRank: email && trimmedPlan ? planTierRank(trimmedPlan) : 0,
+      accountKind: email && trimmedPlan ? accountKindOfPlan(trimmedPlan) : null,
+    };
     if (!email) {
       slots.push({ kind: "singleton", entry });
-      return;
+      continue;
     }
     const key = `${input.scope ?? ""}\u0000${email}`;
     const existing = groupsByKey.get(key);
@@ -183,30 +203,54 @@ export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>
       groupsByKey.set(key, group);
       slots.push(group);
     }
-  });
+  }
 
-  return slots.flatMap(splitByAccountKind).map((slot) => {
+  const out: MergedAccountGroup<T>[] = [];
+  for (let i = 0; i < slots.length; i += 1) {
+    const slot = slots[i]!;
     if (slot.kind === "singleton") {
-      const { input } = slot.entry;
-      return {
+      const { input, trimmedPlan } = slot.entry;
+      out.push({
         email: null,
         primary: input.item,
         members: [input.item],
         anyActive: input.active === true,
         anySignedIn: input.signedIn === true,
         anyEnabled: input.enabled !== false,
-        bestPlan: input.plan?.trim() || null,
-      };
+        bestPlan: trimmedPlan || null,
+      });
+      continue;
     }
-    const ranked = [...slot.entries].sort(compareEntries);
-    return {
-      email: slot.email,
-      primary: ranked[0]!.input.item,
-      members: ranked.map((r) => r.input.item),
-      anyActive: ranked.some((r) => r.input.active === true),
-      anySignedIn: ranked.some((r) => r.input.signedIn === true),
-      anyEnabled: ranked.some((r) => r.input.enabled !== false),
-      bestPlan: pickBestPlan(ranked),
-    };
-  });
+    // One email can hold more than one account (a personal ChatGPT Plus and a Team workspace, a
+    // Claude Pro and a Team org). Entries of one email whose known account kinds differ stay separate
+    // rows; an entry with no plan joins the first one.
+    let byKind: Map<string, RankedEntry<T>[]> | undefined;
+    let firstKind: string | null = null;
+    for (let j = 0; j < slot.entries.length; j += 1) {
+      const kind = slot.entries[j]!.accountKind;
+      if (kind === null) continue;
+      if (firstKind === null) {
+        firstKind = kind;
+      } else if (kind !== firstKind && !byKind) {
+        byKind = new Map([
+          [firstKind, []],
+          [kind, []],
+        ]);
+      } else if (byKind && !byKind.has(kind)) {
+        byKind.set(kind, []);
+      }
+    }
+    if (!byKind) {
+      out.push(buildGroup(slot.email, slot.entries));
+      continue;
+    }
+    const firstBucket = byKind.get(firstKind!)!;
+    for (let j = 0; j < slot.entries.length; j += 1) {
+      const entry = slot.entries[j]!;
+      const bucket = entry.accountKind === null ? firstBucket : byKind.get(entry.accountKind)!;
+      bucket.push(entry);
+    }
+    for (const bucket of byKind.values()) out.push(buildGroup(slot.email, bucket));
+  }
+  return out;
 }
