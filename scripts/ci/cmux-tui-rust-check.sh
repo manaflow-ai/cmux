@@ -1033,9 +1033,52 @@ channel_daemon_members() {
   read -r -a channel_members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
   ((${#channel_members[@]})) || { echo "error: cmux-next-daemon-test-packages.sh printed nothing" >&2; return 3; }
 }
+# Configure channel daemon tests to match cmux-next-daemon-tests.sh:
+# - fast-test profile (opt-level=0, debug=0) when Cargo.toml defines [profile.fast-test]
+# - acpmux debug=0 + codegen-units=16 (avoids 19.8 GiB single-unit compile and aligns kache keys)
+# - ACPMUX_TEST_SHARD scoped to cmux_next_ via acpmux-test-shards.py (1 shard instead of ~305k lines / 14k tests)
+# - ld.lld on Linux when available and no linker override is configured
+# - fixed non-shipping build stamps (matching feat-parity-check.sh) so acpmux-build-id / cmux-build-identity
+#   do not recompile and bust kache/warm targets on every commit (channel_build_acpmux stamps real HEAD).
+channel_daemon_test_setup() {
+  channel_test_profile_args=()
+  channel_test_acpmux_config=()
+  channel_test_deps_dir="$CARGO_TARGET_DIR/debug/deps"
+  channel_test_shard="${ACPMUX_TEST_SHARD:-}"
+  channel_test_rustflags="${RUSTFLAGS:-}"
+  if grep -q '^\[profile\.fast-test\]' Cargo.toml 2>/dev/null; then
+    channel_test_profile_args=(--profile fast-test)
+    channel_test_deps_dir="$CARGO_TARGET_DIR/fast-test/deps"
+    channel_test_acpmux_config=(
+      --config "profile.fast-test.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
+      --config "profile.fast-test.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+    )
+  else
+    channel_test_acpmux_config=(
+      --config "profile.dev.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
+      --config "profile.dev.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+    )
+  fi
+  if [[ -z "$channel_test_shard" && -f ../scripts/ci/acpmux-test-shards.py ]]; then
+    channel_test_shard="$(python3 ../scripts/ci/acpmux-test-shards.py cmux_next_ 2>/dev/null || true)"
+  fi
+  if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
+    && [[ -z "${CARGO_ENCODED_RUSTFLAGS:-}" && "$channel_test_rustflags" != *-fuse-ld* && "$channel_test_rustflags" != *linker=* ]]; then
+    local has_linker_override=0 var=""
+    while IFS= read -r var; do
+      [[ -n "$var" ]] || continue
+      if [[ "$var" == *_LINKER && -n "${!var:-}" ]]; then has_linker_override=1; break; fi
+      if [[ "$var" == *_RUSTFLAGS && ( "${!var:-}" == *-fuse-ld* || "${!var:-}" == *linker=* ) ]]; then has_linker_override=1; break; fi
+    done < <(compgen -v CARGO_TARGET_ || true)
+    if (( has_linker_override == 0 )); then
+      channel_test_rustflags="${channel_test_rustflags:+${channel_test_rustflags} }-C link-arg=-fuse-ld=lld"
+    fi
+  fi
+}
 channel_daemon_tests() {
   local status=0
   channel_daemon_members || return $?
+  channel_daemon_test_setup
   # acpmux refuses a state directory with an ancestor owned by another user (config.rs
   # validate_private_state_ancestors). On a worker that is not root, steps/<id> is the worker's and the step
   # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
@@ -1043,12 +1086,21 @@ channel_daemon_tests() {
   # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
   local tests_tmp
   tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || return 3
-  if [[ -n "${channel_jobserver_flag:-}" ]]; then
-    (unset CARGO_BUILD_JOBS; export MAKEFLAGS="$channel_jobserver_flag" CARGO_MAKEFLAGS="$channel_jobserver_flag"; \
-      TMPDIR="$tests_tmp" cargo test "${channel_members[@]}" --locked cmux_next_) 2>&1 | tee "$channel_out/daemon-tests.txt" || status=${PIPESTATUS[0]}
-  else
-    TMPDIR="$tests_tmp" cargo test "${channel_members[@]}" --locked cmux_next_ 2>&1 | tee "$channel_out/daemon-tests.txt" || status=${PIPESTATUS[0]}
-  fi
+  (
+    export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+    export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
+    export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}"
+    export CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}"
+    export CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
+    if [[ -n "$channel_test_shard" ]]; then export ACPMUX_TEST_SHARD="$channel_test_shard"; else unset ACPMUX_TEST_SHARD; fi
+    if [[ -n "$channel_test_rustflags" ]]; then export RUSTFLAGS="$channel_test_rustflags"; fi
+    if [[ -n "${channel_jobserver_flag:-}" ]]; then
+      unset CARGO_BUILD_JOBS
+      export MAKEFLAGS="$channel_jobserver_flag" CARGO_MAKEFLAGS="$channel_jobserver_flag"
+    fi
+    TMPDIR="$tests_tmp" cargo test ${channel_test_profile_args[@]+"${channel_test_profile_args[@]}"} \
+      "${channel_members[@]}" "${channel_test_acpmux_config[@]}" --locked cmux_next_
+  ) 2>&1 | tee "$channel_out/daemon-tests.txt" || status=${PIPESTATUS[0]}
   rm -rf "$tests_tmp"
   return "$status"
 }
@@ -1127,10 +1179,21 @@ PY
 }
 channel_prune_targets() {
   local list features cargo_build=(cargo build)
-  if [[ -d "$CARGO_TARGET_DIR/debug/deps" ]] && channel_daemon_members 2>/dev/null; then
+  channel_daemon_test_setup
+  if [[ -d "$channel_test_deps_dir" ]] && channel_daemon_members 2>/dev/null; then
     list="$(mktemp "${TMPDIR:-/tmp}/channel-debug-artifacts.XXXXXX")"
-    if cargo test "${channel_members[@]}" --locked --no-run --message-format=json >"$list" 2>/dev/null; then
-      channel_prune_deps_dir "$CARGO_TARGET_DIR/debug/deps" "$list" prefix-only
+    if (
+      export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
+      export CARGO_PROFILE_FAST_TEST_DEBUG="${CARGO_PROFILE_FAST_TEST_DEBUG:-${CARGO_PROFILE_DEV_DEBUG}}"
+      export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}"
+      export CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}"
+      export CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
+      if [[ -n "$channel_test_shard" ]]; then export ACPMUX_TEST_SHARD="$channel_test_shard"; else unset ACPMUX_TEST_SHARD; fi
+      if [[ -n "$channel_test_rustflags" ]]; then export RUSTFLAGS="$channel_test_rustflags"; fi
+      cargo test ${channel_test_profile_args[@]+"${channel_test_profile_args[@]}"} \
+        "${channel_members[@]}" "${channel_test_acpmux_config[@]}" --locked --no-run --message-format=json
+    ) >"$list" 2>/dev/null; then
+      channel_prune_deps_dir "$channel_test_deps_dir" "$list" prefix-only
     fi
     rm -f "$list"
   fi

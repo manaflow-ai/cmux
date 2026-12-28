@@ -91,6 +91,81 @@ printf '%s' "$got"
             ).stdout
             self.assertEqual(out, "7")
 
+    def test_channel_daemon_tests_uses_fast_test_shard_and_stable_stamps(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("channel_daemon_test_setup() {")
+        end = src.index("\nchannel_build_acpmux() {", start)
+        fn_src = src[start:end]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            (root / "cmux-tui/Cargo.toml").write_text("[profile.fast-test]\nopt-level = 0\n", encoding="utf-8")
+            (root / "scripts/ci/acpmux-test-shards.py").write_text('print("rest")\n', encoding="utf-8")
+            (root / "bin/ld.lld").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (root / "bin/ld.lld").chmod(0o755)
+            cap = root / "cargo-call.json"
+            fake_cargo = root / "bin/cargo"
+            fake_cargo.write_text(
+                f"""#!/usr/bin/env python3
+import json, os, sys
+with open({str(cap)!r}, "w", encoding="utf-8") as fh:
+    json.dump({{
+        "argv": sys.argv[1:],
+        "CARGO_PROFILE_DEV_DEBUG": os.environ.get("CARGO_PROFILE_DEV_DEBUG"),
+        "CARGO_PROFILE_FAST_TEST_DEBUG": os.environ.get("CARGO_PROFILE_FAST_TEST_DEBUG"),
+        "ACPMUX_TEST_SHARD": os.environ.get("ACPMUX_TEST_SHARD"),
+        "ACPMUX_BUILD_OVERRIDE": os.environ.get("ACPMUX_BUILD_OVERRIDE"),
+        "CMUX_TUI_BUILD_COMMIT": os.environ.get("CMUX_TUI_BUILD_COMMIT"),
+        "CMUX_TUI_BUILD_TIME": os.environ.get("CMUX_TUI_BUILD_TIME"),
+        "RUSTFLAGS": os.environ.get("RUSTFLAGS", ""),
+    }}, fh)
+print("test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
+""",
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+            runner = (
+                "set -euo pipefail\n"
+                f"cd {str(root / 'cmux-tui')!r}\n"
+                f"CARGO_TARGET_DIR={str(root / 'target')!r}\n"
+                f"channel_out={str(out_dir)!r}\n"
+                "channel_daemon_members() { channel_members=(-p acpmux --lib); }\n"
+                + fn_src
+                + "\nchannel_daemon_tests\n"
+            )
+            env = {k: v for k, v in os.environ.items() if k not in (
+                "ACPMUX_TEST_SHARD", "ACPMUX_BUILD_OVERRIDE", "CMUX_TUI_BUILD_COMMIT",
+                "CMUX_TUI_BUILD_TIME", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_FAST_TEST_DEBUG",
+                "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
+            )}
+            env["PATH"] = f"{root / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+            res = subprocess.run(["bash", "-c", runner], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            called = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(called["argv"][:4], ["test", "--profile", "fast-test", "-p"])
+            self.assertIn("profile.fast-test.package.acpmux.debug=0", called["argv"])
+            self.assertIn("profile.fast-test.package.acpmux.codegen-units=16", called["argv"])
+            self.assertEqual(called["CARGO_PROFILE_DEV_DEBUG"], "0")
+            self.assertEqual(called["CARGO_PROFILE_FAST_TEST_DEBUG"], "0")
+            self.assertEqual(called["ACPMUX_TEST_SHARD"], "rest")
+            self.assertEqual(called["ACPMUX_BUILD_OVERRIDE"], "clippy-seed")
+            self.assertEqual(called["CMUX_TUI_BUILD_COMMIT"], "clippy-seed")
+            self.assertEqual(called["CMUX_TUI_BUILD_TIME"], "0")
+            if os.uname().sysname == "Linux":
+                self.assertIn("-C link-arg=-fuse-ld=lld", called["RUSTFLAGS"])
+
+    def test_channel_build_acpmux_still_stamps_live_head_commit(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("channel_build_acpmux() {")
+        end = src.index("\n}", start)
+        body = src[start:end]
+        self.assertIn('CMUX_TUI_BUILD_COMMIT="$(git -C "$root" rev-parse HEAD)"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

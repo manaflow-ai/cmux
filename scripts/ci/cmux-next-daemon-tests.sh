@@ -18,6 +18,11 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root/cmux-tui"
 # Match the cmux-tui-artifacts job environment so the extracted gate stays identical to CI.
 export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
+# Match feat-parity-check.sh and cmux-tui-rust-check.sh channel tests so acpmux-build-id /
+# cmux-build-identity stay fresh across commits and share kache keys (non-shipping tests).
+export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}"
+export CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}"
+export CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
 unset CMUX_ZIG ZIG
 # Use lld on Linux when available and no linker override is already configured.
 if [[ "$(uname -s)" == Linux ]] && command -v ld.lld >/dev/null 2>&1 \
