@@ -305,7 +305,9 @@ async fn scoped_output_with_budget(
     let statuses = super::ls_filter::parse_status_filters(status.as_deref());
     let cwd = cwd.filter(|s| !s.trim().is_empty());
     // The leaders need every live row: the sessions that report are read with them.
-    let live = live || leads;
+    // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
+    // `--all`, `--closed`, `--archived`, or an explicit `--status` is requested.
+    let live = live || leads || (quiet && !all && status.is_none() && !closed && !archived);
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
     let machines = named_machines(&patterns, host.as_deref());
@@ -325,7 +327,7 @@ async fn scoped_output_with_budget(
         || archived;
     // The compact view: closed rows are hidden and counted, so only the live view is read and
     // the count comes from `_acpmux/status`.
-    let compact = !json_out && fields.is_none() && !filtered && !all;
+    let compact = !json_out && !quiet && fields.is_none() && !filtered && !all;
     // The text view says which peers are down; read alongside the list. A bounded compact listing
     // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
     let mut peers = (!json_out && !quiet && fields.is_none() && (budget.is_none() || compact))
