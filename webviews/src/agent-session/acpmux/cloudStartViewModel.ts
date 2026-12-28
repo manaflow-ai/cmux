@@ -4,6 +4,7 @@ import {
   type CloudStartupOperation,
   type CloudStartupSetup,
 } from "./cloudStartProgress";
+import { intl } from "../../ui/intl";
 import { fileSizeLabel } from "./fileAttachmentModel";
 import { githubFolderRepo } from "./githubRepos";
 import { paneLanguage, type StringKey, type Translate } from "./i18n";
@@ -109,8 +110,8 @@ function cloneDetail(operation: CloudStartupOperation | undefined, t: Translate,
     if (progress?.filesTotal !== undefined)
       parts.push(
         t("cloudStartup.copyingFiles", {
-          done: (progress.filesDone ?? 0).toLocaleString(language),
-          total: progress.filesTotal.toLocaleString(language),
+          done: intl.NumberFormat(language).format(progress.filesDone ?? 0),
+          total: intl.NumberFormat(language).format(progress.filesTotal),
         }),
       );
     if (progress?.receivedBytes !== undefined && progress.bytesTotal !== undefined)
@@ -132,7 +133,10 @@ function cloneDetail(operation: CloudStartupOperation | undefined, t: Translate,
   // A first pass of a very large folder: the files it left here, so the copy does not read as complete.
   if (operation.leftOnMac)
     parts.push(
-      t("cloudStartup.leftOnMac", { n: operation.leftOnMac, count: operation.leftOnMac.toLocaleString(language) }),
+      t("cloudStartup.leftOnMac", {
+        n: operation.leftOnMac,
+        count: intl.NumberFormat(language).format(operation.leftOnMac),
+      }),
     );
   return parts.filter(Boolean).join(" · ") || operation.error;
 }

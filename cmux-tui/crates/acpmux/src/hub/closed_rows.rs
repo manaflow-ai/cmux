@@ -97,16 +97,15 @@ impl ClosedRows {
         Some(cached.bytes.clone())
     }
 
-    /// Keeps `row` as session `id`'s `with_tools` form, built at `stamp`.
+    /// Keeps pre-serialized `bytes` as session `id`'s `with_tools` form, built at `stamp`.
     fn store(
         &mut self,
         id: String,
         with_tools: bool,
         (stamp, next_expiry): (SummaryStamp, u64),
-        row: &Value,
+        bytes: Arc<str>,
     ) {
         self.tick += 1;
-        let bytes: Arc<str> = serde_json::to_string(row).unwrap_or_default().into();
         let cached = self.entries.entry(id.clone()).or_default().form_mut(with_tools);
         let (old, new) = (cached.bytes.len(), bytes.len());
         self.forms = self.forms + usize::from(new > 0) - usize::from(old > 0);
@@ -200,8 +199,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return self.live_row_text(session, with_tools);
         }
-        let row = self.build_closed_summary(session, with_tools);
-        serde_json::to_string(&row).unwrap_or_default().into()
+        self.build_closed_summary_inner(session, with_tools, true).1.unwrap_or_default()
     }
 
     /// A closed `session`'s cached bytes in `with_tools`'s form, when they are current.
@@ -216,6 +214,18 @@ impl Hub {
 
     /// `session`'s row built now, and kept when it is closed.
     fn build_closed_summary(&self, session: &Session, with_tools: bool) -> Value {
+        self.build_closed_summary_inner(session, with_tools, false).0
+    }
+
+    /// Builds `session`'s row and, when closed or when the caller asked for bytes, serializes it
+    /// once outside `closed_summary_cache` so neither `own_row_text` double-serializes nor the
+    /// cache mutex is held across JSON formatting.
+    fn build_closed_summary_inner(
+        &self,
+        session: &Session,
+        with_tools: bool,
+        need_bytes: bool,
+    ) -> (Value, Option<Arc<str>>) {
         let id = session.id.clone();
         let now = now_ms();
         // Read before the row is built: a change while it builds leaves the cached bytes stale.
@@ -239,8 +249,11 @@ impl Hub {
         } else {
             self.session_list_summary(session)
         };
-        if session.status() != SessionStatus::Closed {
-            return row;
+        let closed = session.status() == SessionStatus::Closed;
+        let bytes = (closed || need_bytes)
+            .then(|| Arc::<str>::from(serde_json::to_string(&row).unwrap_or_default()));
+        if !closed {
+            return (row, bytes);
         }
         #[cfg(test)]
         self.closed_summary_builds.fetch_add(1, Ordering::SeqCst);
@@ -250,10 +263,12 @@ impl Hub {
         // A summary may have been built while purge was unregistering the session. Recheck
         // the tombstone while holding the cache lock so a late reader cannot recreate it.
         if session.purged.load(Ordering::SeqCst) {
-            return row;
+            return (row, bytes);
         }
-        cache.store(id, with_tools, (stamp, next_expiry), &row);
-        row
+        if let Some(ref bytes) = bytes {
+            cache.store(id, with_tools, (stamp, next_expiry), bytes.clone());
+        }
+        (row, bytes)
     }
 
     /// A closed row parsed back from its cached bytes.

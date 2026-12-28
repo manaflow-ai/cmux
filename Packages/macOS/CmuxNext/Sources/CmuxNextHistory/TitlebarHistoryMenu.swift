@@ -141,11 +141,19 @@ public struct TitlebarHistoryMenu {
         case .empty: return [note(HistoryStrings.menuNothingClosed)]
         case .unavailable: return [note(HistoryStrings.menuClosedUnavailable)]
         case .rows(let rows):
+            let iconConfig = iconPointSize.map { NSImage.SymbolConfiguration(pointSize: $0, weight: .regular) }
+            var rowSymbols: [String: NSImage] = [:]
             return rows.prefix(closedLimit).compactMap { closedRow in
                 guard let row = reopenRow(closedRow.id, closedTitle(closedRow, fitting: width)) else { return nil }
                 if icons {
-                    let image = NSImage(systemSymbolName: symbol(closedRow.kind), accessibilityDescription: nil)
-                    row.image = iconPointSize.flatMap { image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: $0, weight: .regular)) } ?? image
+                    let name = symbol(closedRow.kind)
+                    if let cached = rowSymbols[name] {
+                        row.image = cached
+                    } else if let raw = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
+                        let image = iconConfig.flatMap { raw.withSymbolConfiguration($0) } ?? raw
+                        rowSymbols[name] = image
+                        row.image = image
+                    }
                 }
                 row.identifier = NSUserInterfaceItemIdentifier(closedRow.id)
                 return row
@@ -161,16 +169,24 @@ public struct TitlebarHistoryMenu {
 
     /// The longest of `title(1...closedTitleLength)` no wider than `width`.
     static func fitting(_ width: CGFloat, _ title: (Int) -> String) -> String {
-        var low = 1, high = closedTitleLength
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0)]
+        let full = title(closedTitleLength)
+        if titleWidth(full, attributes: attributes) <= width { return full }
+        var low = 1
+        var high = closedTitleLength - 1
         while low < high {
             let length = (low + high + 1) / 2
-            if titleWidth(title(length)) <= width { low = length } else { high = length - 1 }
+            if titleWidth(title(length), attributes: attributes) <= width { low = length } else { high = length - 1 }
         }
         return title(low)
     }
 
     static func titleWidth(_ title: String) -> CGFloat {
-        ceil((title as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width)
+        titleWidth(title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+    }
+
+    private static func titleWidth(_ title: String, attributes: [NSAttributedString.Key: Any]) -> CGFloat {
+        ceil((title as NSString).size(withAttributes: attributes).width)
     }
 
     /// "title — detail" in at most `length` characters: the title cut at its end, the detail (an

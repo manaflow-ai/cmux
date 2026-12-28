@@ -2,7 +2,7 @@
 // renders the transcript alone, not the composer and header beside it. The pane's page actions
 // reach it through `findRef`.
 import { setStreamingRowBlocked } from "../streamingRow";
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import type { AcpmuxRow } from "../model";
 import { type ChatFind, type FindViewportAnchor, isFindRow, useChatFind } from "./chatFind";
 import { hiddenRowFolds } from "./turns";
@@ -31,7 +31,9 @@ export function ChatFindScope({
   children: (find: ChatFind) => ReactNode;
 }) {
   const find = useChatFind(rows, { readAnchor, shownRows: shown });
-  findRef.current = find;
+  useLayoutEffect(() => {
+    findRef.current = find;
+  }, [findRef, find]);
   // While Find is open it searches the pane's rows, so a streamed chunk draws through the pane
   // (streamingRow.ts) and new text is found as it comes.
   useLayoutEffect(() => {
@@ -48,12 +50,24 @@ export function ChatFindScope({
   // A match in a turn's closed "Worked for" opens it, so the transcript draws the row. Before
   // paint, so the transcript scrolls to the match in the same frame.
   const target = find.open ? find.matches[find.active] : undefined;
+  const targetRowId = target?.rowId;
+  const targetOccurrence = target?.occurrence;
+  const revealStateRef = useRef({ target, rows, shown, showHeld, openFold });
   useLayoutEffect(() => {
-    if (!target || !shown || shown.some((row) => isFindRow(row, target.rowId))) return;
-    showHeld?.(target.rowId);
+    revealStateRef.current = { target, rows, shown, showHeld, openFold };
+  });
+  useLayoutEffect(() => {
+    const {
+      target: activeTarget,
+      rows: activeRows,
+      shown: activeShown,
+      showHeld: activeShowHeld,
+      openFold: activeOpenFold,
+    } = revealStateRef.current;
+    if (!activeTarget || !activeShown || activeShown.some((row) => isFindRow(row, activeTarget.rowId))) return;
+    activeShowHeld?.(activeTarget.rowId);
     // Its turn's fold and the message run inside it (turns.ts hiddenRowFolds).
-    for (const fold of hiddenRowFolds(rows, shown, target.rowIndex)) openFold(fold);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new current match opens its fold once
-  }, [target?.rowId, target?.occurrence]);
+    for (const fold of hiddenRowFolds(activeRows, activeShown, activeTarget.rowIndex)) activeOpenFold(fold);
+  }, [targetRowId, targetOccurrence]);
   return children(find);
 }

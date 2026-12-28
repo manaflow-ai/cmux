@@ -149,8 +149,10 @@ fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
 fn a_copy_reads_back_whole_or_not_at_all() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
     let root = dir.path().join(".snapshots");
-    let records: BTreeMap<u64, Value> =
+    let raw: BTreeMap<u64, Value> =
         (1..=3).map(|s| (s, json!({"sessionId": "m1", "seq": s, "kind": "k"}))).collect();
+    let records: BTreeMap<u64, StoredRecord> =
+        raw.iter().map(|(&s, v)| (s, StoredRecord::from_value(v))).collect();
     let bytes = encode(&head("m1"), &records);
     write(crate::config::write_atomic, &root, &key("m1"), &bytes).unwrap();
     let file = path(&root, &key("m1")).unwrap();
@@ -257,4 +259,26 @@ fn a_head_reads_only_within_the_bound_the_writer_holds_it_to() {
         assert_eq!(read_head(&file, &key("m1")).is_ok(), fits);
         assert_eq!(read(&file, &key("m1")).is_ok(), fits);
     }
+}
+
+#[cfg(acpmux_tests_hub)]
+#[test]
+fn stored_record_matches_record_bytes_and_preserves_starts_turn() {
+    let prompt = json!({"sessionId": "m1", "seq": 1, "dir": "mux", "kind": "user_message", "msg": {"text": "hi"}});
+    let steer = json!({"sessionId": "m1", "seq": 2, "dir": "mux", "kind": "user_message", "msg": {"text": "wait", "steer": true}});
+    let chunk = json!({"sessionId": "m1", "seq": 3, "dir": "in", "kind": "agent_message_chunk", "msg": {"text": "ok"}});
+
+    let r_prompt = StoredRecord::from_value(&prompt);
+    let r_steer = StoredRecord::from_value(&steer);
+    let r_chunk = StoredRecord::from_value(&chunk);
+
+    assert_eq!(r_prompt.byte_len(), record_bytes(&prompt));
+    assert_eq!(r_steer.byte_len(), record_bytes(&steer));
+    assert_eq!(r_chunk.byte_len(), record_bytes(&chunk));
+    assert!(r_prompt.starts_turn);
+    assert!(!r_steer.starts_turn);
+    assert!(!r_chunk.starts_turn);
+    assert_eq!(r_prompt.to_value(), prompt);
+    assert_eq!(r_steer.to_value(), steer);
+    assert_eq!(r_chunk.to_value(), chunk);
 }

@@ -1,4 +1,4 @@
-import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { observeElementResize, createSharedResizeObserver } from "../../ui/sharedResizeObserver";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import {
   isAlternateLaunchTab,
@@ -1325,16 +1325,13 @@ export function ModelPicker(given: ModelPickerProps) {
     const list = rail?.querySelector<HTMLElement>(".acpmux-mp-rail-list");
     if (!rail || !container || !viewport || !list) return;
     const matchMedia = globalThis.matchMedia;
-    const ResizeObserverImpl = globalThis.ResizeObserver;
-    if (typeof matchMedia !== "function" || typeof ResizeObserverImpl !== "function") return;
-    const quantize = () => {
-      quantizePickerRail(rail, container, viewport, matchMedia.call(globalThis, "(max-width: 407px)").matches);
-    };
+    if (typeof matchMedia !== "function" || typeof globalThis.ResizeObserver !== "function") return;
+    const media = matchMedia.call(globalThis, "(max-width: 407px)");
+    const quantize = () => quantizePickerRail(rail, container, viewport, media.matches);
     quantize();
-    const observer = new ResizeObserverImpl(quantize);
+    const observer = createSharedResizeObserver(quantize);
     observer.observe(container);
     observer.observe(list);
-    const media = matchMedia.call(globalThis, "(max-width: 407px)");
     media.addEventListener?.("change", quantize);
     return () => {
       observer.disconnect();
@@ -1487,7 +1484,16 @@ export function ModelPicker(given: ModelPickerProps) {
     if (parked) return;
     const key = (event: KeyboardEvent) => {
       // Cmd-Ctrl-M opens the picker (Lawrence 2026-10-08); typing then searches every harness.
-      if (event.metaKey && event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
+      if (
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        event.metaKey &&
+        event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "m"
+      ) {
         event.preventDefault();
         if (quick !== undefined) {
           // While the compact menu is visible, the full picker replaces it.
@@ -1684,13 +1690,13 @@ export function ModelPicker(given: ModelPickerProps) {
     return (text: string, typed?: ParsedQuery): QuickModel[] => {
       if (typed) return search(typed);
       let rows = kept.get(text);
-      if (!rows) {
-        // Counted for tests: one search per typed text, not one per menu render.
-        acpmuxPerf.render("modelPicker:quickSearch");
+      if (rows) kept.delete(text);
+      else {
+        acpmuxPerf.render("modelPicker:quickSearch"); // One search per typed text, not per menu render.
         rows = search(parseQuery(text, vocabulary, spellings));
         if (kept.size >= 64) kept.delete(kept.keys().next().value!);
-        kept.set(text, rows);
       }
+      kept.set(text, rows);
       return rows;
     };
   }, [

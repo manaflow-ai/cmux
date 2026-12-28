@@ -110,7 +110,7 @@ pub(super) enum Saved {
     Store(crate::store::MetaDigest),
     Own {
         digest: [u8; 32],
-        commands: Option<crate::store::SharedValue>,
+        commands: Option<crate::store::CompactJson>,
         rows: crate::store::SharedRows,
     },
 }

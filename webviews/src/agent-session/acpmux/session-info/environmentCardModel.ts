@@ -28,10 +28,24 @@ export function environmentCardFits(paneWidth: number, column: number, fullWidth
   return gutter >= ENVIRONMENT_CARD_WIDTH + 2 * ENVIRONMENT_CARD_GAP;
 }
 
+const widthListeners = new Set<() => void>();
+let widthWindow: Window | null = null;
+const onWidthResize = () => {
+  for (const listener of widthListeners) listener();
+};
 const subscribeWidth = (listener: () => void) => {
-  if (typeof window === "undefined") return () => undefined;
-  window.addEventListener("resize", listener);
-  return () => window.removeEventListener("resize", listener);
+  widthListeners.add(listener);
+  if (!widthWindow && typeof window !== "undefined") {
+    widthWindow = window;
+    widthWindow.addEventListener("resize", onWidthResize, { passive: true });
+  }
+  return () => {
+    widthListeners.delete(listener);
+    if (widthListeners.size === 0 && widthWindow) {
+      widthWindow.removeEventListener("resize", onWidthResize);
+      widthWindow = null;
+    }
+  };
 };
 const paneWidth = () => (typeof window === "undefined" ? 0 : window.innerWidth);
 

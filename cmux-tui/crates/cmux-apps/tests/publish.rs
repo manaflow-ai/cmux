@@ -1,5 +1,5 @@
 //! Publish and rollback end to end over fakes.
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::time::Duration;

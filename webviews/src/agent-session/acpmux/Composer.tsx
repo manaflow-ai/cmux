@@ -1,3 +1,5 @@
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { acpmuxPerf } from "./perf";
 import { withoutHandedBack } from "./handedBack";
 import { sentWords } from "./computerUse/computerUseState";
@@ -56,7 +58,8 @@ import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import type { QueueReturns } from "./composerRestore";
-import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
+import type { ComposerQueueHandle } from "./ComposerQueue";
+import { LazyComposerQueue } from "./LazyComposerQueue";
 import { ownQueue } from "./conversation/queuedMessages";
 import { BuildIcon, PlanIcon, LiveContextRing } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
@@ -1003,19 +1006,16 @@ function ComposerFrame({
         if (live) textChanged.current();
       });
     });
-    const hidden = () => {
-      if (document.visibilityState === "hidden") flushTyped();
-    };
     const flushAll = () => flushTyped(true);
     window.addEventListener("pagehide", flushAll);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && flushTyped());
     return () => {
       // Unmounting or a new store: write what was typed first.
       flushTyped(true);
       live = false;
       stop();
       window.removeEventListener("pagehide", flushAll);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
     };
   }, [promptText]);
   const [doneWhen, setDoneWhen] = useState("");
@@ -1408,7 +1408,7 @@ function ComposerFrame({
       const annotated = parseAnnotatedPrompt(text);
       if (annotated) {
         if (sessionId) restoreAnnotations(sessionId, annotated.annotations);
-        restoredAnnotations ||= annotated.annotations.length > 0;
+        if (annotated.annotations.length > 0) restoredAnnotations = true;
         text = annotated.request;
       }
       for (const name of pickedSkillsOf(text, commandsNow.current)) pickedSkills.current.add(name);
@@ -1855,14 +1855,11 @@ function ComposerFrame({
     });
     unsentDraft.current = throttle;
     const flush = () => throttle.flush();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") throttle.flush();
-    };
     window.addEventListener("pagehide", flush);
-    document.addEventListener("visibilitychange", hidden);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(document) && throttle.flush());
     return () => {
       window.removeEventListener("pagehide", flush);
-      document.removeEventListener("visibilitychange", hidden);
+      stopVisibility();
       throttle.flush();
       throttle.dispose();
       if (unsentDraft.current === throttle) unsentDraft.current = undefined;
@@ -3243,41 +3240,32 @@ function ComposerFrame({
     const quick = Boolean(onOpenInWindow);
     const commandReturnKey = sendChoiceForKey(event, followUpMode);
     const commandReturn = (commandReturnKey === "queue" || commandReturnKey === "steer") && !quick;
-    const annotated = annotationsNow().length > 0;
-    if (commandReturn && queues && (text.trim() || attachments.length > 0 || annotated)) {
-      event.preventDefault();
-      send(false, followUpSteers("commandReturn", followUpMode, followUp));
-      return;
-    }
-    // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
-    if (
-      commandReturn &&
-      !event.repeat &&
-      !shell &&
-      running &&
-      snapshot.summary?.steering === false &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated &&
-      queueHandle.current?.stopAndSend()
-    ) {
-      event.preventDefault();
-      return;
-    }
-    // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
-    if (
-      commandReturn &&
-      onEmptyCommandReturn &&
-      !shell &&
-      remote.canSend &&
-      !snapshot.isWorking &&
-      !text.trim() &&
-      attachments.length === 0 &&
-      !annotated
-    ) {
-      event.preventDefault();
-      onEmptyCommandReturn();
-      return;
+    if (commandReturn) {
+      const annotated = annotationsNow().length > 0;
+      const hasContent = Boolean(text.trim()) || attachments.length > 0 || annotated;
+      if (queues && hasContent) {
+        event.preventDefault();
+        send(false, followUpSteers("commandReturn", followUpMode, followUp));
+        return;
+      }
+      // ⌘Return on an empty composer while a non-steering harness runs triggers Stop & send on the next queued follow-up.
+      if (
+        !event.repeat &&
+        !shell &&
+        running &&
+        snapshot.summary?.steering === false &&
+        !hasContent &&
+        queueHandle.current?.stopAndSend()
+      ) {
+        event.preventDefault();
+        return;
+      }
+      // ⌘Return on an empty prompt after a turn answers a waiting tagged ask (NextStepCard.tsx).
+      if (onEmptyCommandReturn && !shell && remote.canSend && !snapshot.isWorking && !hasContent) {
+        event.preventDefault();
+        onEmptyCommandReturn();
+        return;
+      }
     }
     // The @ picker owns arrows (and Ctrl-N/P/J/K), Return, Tab and Esc while it lists files.
     if (mentionAt) {
@@ -3676,7 +3664,7 @@ function ComposerFrame({
           />,
           findingFiles,
         )}
-      <ComposerQueue
+      <LazyComposerQueue
         // One per chat: a long queue keeps its fold state across chat switches.
         key={snapshot.summary?.sessionId || sessionId}
         chat={snapshot.summary?.sessionId || sessionId}

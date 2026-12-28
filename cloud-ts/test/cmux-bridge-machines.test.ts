@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { resolve } from "node:path";
 import type { MachineInfo, ThreadInfo } from "@cloud-ts/protocol";
 import { MAX_LINKED_FILE, localPath, promptParts, readLinked } from "../apps/cmux-bridge/src/bridge.ts";
@@ -24,7 +24,7 @@ afterAll(() => {
   removeDir(dir);
 });
 
-type Update = { sessionUpdate: string } & Json;
+type Update = { sessionUpdate: string; content?: { text?: string }; _meta?: Json } & Json;
 
 function bridge(state: string) {
   const proc = Bun.spawn(["bun", BRIDGE], {
@@ -234,6 +234,69 @@ test("the machine list, its pause, resume and delete, a start on a picked machin
   expect(rowsOf(await ask(first.sessionId, "delete:" + machineId))).toEqual([]);
   b.stop();
 }, 60_000);
+
+for (const method of ["session/load", "session/resume"]) {
+  test(`${method} shows the paused chat and its browser route without waking the machine until the next prompt`, async () => {
+    const state = method;
+    const init = (peer: RpcPeer) => peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const first = bridge(state);
+    const create = spyOn(app.driver, "create");
+    const wake = spyOn(app.driver, "resume");
+    let current = first;
+    let machineId: string | undefined;
+    try {
+      await init(first.peer);
+      const params = { cwd: "/tmp", mcpServers: [] };
+      const { sessionId } = await first.peer.request<{ sessionId: string }>("session/new", params);
+      const prompt = (peer: RpcPeer, text: string) =>
+        peer.request<{ stopReason: string; _meta: Json }>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+      const done = await prompt(first.peer, "one");
+      expect(done.stopReason).toBe("end_turn");
+      const threadId = String(cloud(done).threadId);
+      machineId = String(cloud(done).machineId);
+      // The proxy's route arrives in a later Session Info update. An assertion at the load reply alone can miss a wake.
+      const route = (updates: Update[]) => until(() => updates.find((u) =>
+        u.sessionUpdate === "session_info_update" && (cloud(u).browser as Json | undefined)?.machine === machineId));
+      await route(first.updates);
+      first.stop();
+      await until(() => app.control.getThread(threadId)?.status === "idle");
+      await app.control.pauseMachine(machineId);
+      const { lastActiveAt } = app.control.getMachine(machineId)!;
+      const { lastSeq } = app.control.getThread(threadId)!;
+
+      const b = bridge(state);
+      current = b;
+      await init(b.peer);
+      const opened = await b.peer.request<{ _meta: Json }>(method, { sessionId, ...params });
+      expect(cloud(opened)).toMatchObject({ machineId, threadId, status: "idle" });
+      expect(cloud(await route(b.updates))).toMatchObject({ machineId, threadId });
+      expect(wake).not.toHaveBeenCalled();
+      // cmux repeats the current mode when it opens the chat.
+      await b.peer.request("session/set_mode", { sessionId, modeId: "default" });
+      const list = await b.peer.request<{ _meta: Json }>("session/set_config_option", { sessionId, configId: "cloud_machines", value: "list" });
+      expect(rowsOf(list)?.find((m) => m.id === machineId)?.stage).toBe("paused");
+      const text = (kind: string) => b.updates.filter((u) => u.sessionUpdate === kind).map((u) => u.content?.text).join("");
+      expect(text("user_message_chunk")).toBe(method === "session/load" ? "one" : "");
+      const history = method === "session/load" ? "echo: one" : "";
+      expect(text("agent_message_chunk")).toBe(history);
+      expect(app.control.getMachine(machineId)).toMatchObject({ state: "paused", lastActiveAt });
+      expect(app.control.getThread(threadId)).toMatchObject({ machineId, lastSeq });
+      expect(wake).not.toHaveBeenCalled();
+
+      const reply = await prompt(b.peer, "two");
+      expect(reply.stopReason).toBe("end_turn");
+      expect(cloud(reply)).toMatchObject({ machineId, threadId });
+      expect(text("agent_message_chunk")).toBe(history + "echo: two");
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
+      wake.mockRestore();
+      current.stop();
+      if (machineId) await app.control.deleteMachine(machineId);
+    }
+  }, 60_000);
+}
 
 test("cloud_prewarm on a backend that makes no standbys answers at once, says nothing wrong and makes no machine", async () => {
   const b = bridge("prewarm");

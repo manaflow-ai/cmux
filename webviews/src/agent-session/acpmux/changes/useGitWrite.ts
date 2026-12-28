@@ -125,30 +125,34 @@ export function useGitWrite(
       last.current = { op, params };
       setState({ phase: "busy", op });
       const idempotency_key = keyRing.keyFor(op, params);
-      try {
-        const result = await send({ ...params, idempotency_key });
-        keyRing.succeeded(op);
-        if (write === writes.current) setState({ phase: "done", op, text: doneText(op, result) });
-        await readStatus();
-        onChanged(op);
-        return true;
-      } catch (error) {
-        const failure = readWriteFailure(error);
-        // A merge or rebase began after the status was read: read it again, so Commit turns off.
-        if (failure.reason === "merge_in_progress") void readStatus();
-        if (write === writes.current)
-          setState({
-            phase: "failed",
-            op,
-            failure,
-            text: failureText(op, failure),
-            canRetry: failure.kind === "uncertain" || RETRYABLE.has(failure.reason ?? ""),
-            canRefresh: REFRESH_REASONS.has(failure.reason ?? ""),
-          });
-        return false;
-      } finally {
-        busy.current = false;
-      }
+      return await runGitWrite(
+        async () => {
+          const result = await send({ ...params, idempotency_key });
+          keyRing.succeeded(op);
+          if (write === writes.current) setState({ phase: "done", op, text: doneText(op, result) });
+          await readStatus();
+          onChanged(op);
+          return true;
+        },
+        (error) => {
+          const failure = readWriteFailure(error);
+          // A merge or rebase began after the status was read: read it again, so Commit turns off.
+          if (failure.reason === "merge_in_progress") void readStatus();
+          if (write === writes.current)
+            setState({
+              phase: "failed",
+              op,
+              failure,
+              text: failureText(op, failure),
+              canRetry: failure.kind === "uncertain" || RETRYABLE.has(failure.reason ?? ""),
+              canRefresh: REFRESH_REASONS.has(failure.reason ?? ""),
+            });
+          return false;
+        },
+        () => {
+          busy.current = false;
+        },
+      );
     },
     [source, readStatus, onChanged, keyRing],
   );
@@ -239,3 +243,17 @@ function doneText(op: GitWriteOp, result: unknown): string {
 /// Refusals that can pass on their own, so Retry is offered: a timeout, the network, a lock,
 /// cmux failing to record a result it may have reached.
 const RETRYABLE = new Set(["timed_out", "network_failed", "index_locked", "store_failed"]);
+
+async function runGitWrite<T>(
+  work: () => Promise<T>,
+  onError: (error: unknown) => T,
+  onFinally: () => void,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    return onError(error);
+  } finally {
+    onFinally();
+  }
+}

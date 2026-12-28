@@ -1,19 +1,10 @@
-// The chat's images, kept so a re-render never blinks or reshapes one (Leo, 2026-10-21: chat
-// images kept blinking and turned from square to rectangle as they loaded).
-//
-// - Each image's box is known before it decodes: a data URL's size is read from its header (PNG,
-//   GIF, WebP, JPEG), and any image the pane has drawn keeps its measured size, so its frame is
-//   reserved at its own shape from the first frame and never snaps.
-// - A sent image (acpmux names it by the SHA-256 of its bytes) is read and decoded once, then
-//   served from here by the same entry, so a re-rendered or remounted bubble draws it at once with
-//   the same `src` and no placeholder in between. The pane primes the entry when it sends the
-//   image, so its bubble never waits on a read at all.
-// - An image fades in the first time it draws only: a row that remounts (the virtual transcript
-//   scrolling it back, a streaming turn) shows it as it was.
+// Sent and inline chat image cache: preserves measured/header sizes (LRU) so frames never snap,
+// reuses decoded sent image entries across remounts without placeholders, and fades in once only.
 
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { localImagePreview } from "../composer/imagePool";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { dataUrlSha256 } from "./sha256";
 import { withAttachmentRetries } from "../../../pages/shared/attachmentRetry";
 
@@ -26,8 +17,35 @@ export type ImageEntry = { src: string; size?: ImageSize; decoded?: boolean; thu
 /// Sent images by acpmux id, most recently drawn last, within a count and a total data URL length.
 const MAX_ENTRIES = 128;
 const MAX_CHARS = 48_000_000;
+/// Hidden-tab budget for sent image data URLs (matches `replyImageModel.ts`); measured `sizes` stay
+/// warm so returning to the tab never shifts layout while shedding up to ~46 MB of base64 strings.
+export const HIDDEN_SENT_IMAGE_MAX_ENTRIES = 8;
+export const HIDDEN_SENT_IMAGE_MAX_CHARS = 2_000_000;
 const entries = new Map<string, ImageEntry>();
 let entryChars = 0;
+
+/// Evicts oldest cached sent-image data URLs past the hidden budget while preserving `sizes` and `drawn`.
+export function trimSentImageCacheForHidden(
+  maxEntries = HIDDEN_SENT_IMAGE_MAX_ENTRIES,
+  maxChars = HIDDEN_SENT_IMAGE_MAX_CHARS,
+): number {
+  let evicted = 0;
+  while (entries.size > 0 && (entries.size > maxEntries || entryChars > maxChars)) {
+    const oldest = entries.entries().next().value;
+    if (oldest === undefined) break;
+    entries.delete(oldest[0]);
+    entryChars = Math.max(0, entryChars - oldest[1].src.length);
+    evicted += 1;
+  }
+  return evicted;
+}
+
+/// Current sent-image data URL cache occupancy (tests & benchmarks).
+export function sentImageCacheStats(): { entries: number; chars: number } {
+  return { entries: entries.size, chars: entryChars };
+}
+
+registerHiddenCacheTrimmer(() => trimSentImageCacheForHidden());
 /// Reads in flight, so two bubbles showing one image ask acpmux once.
 const reading = new Map<string, Promise<ImageEntry | undefined>>();
 // A sent file's existing worker job supplies its thumbnail even if the bubble mounts mid-decode.
@@ -78,6 +96,14 @@ export function sourceKey(src: string): string {
   return `${src.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
 }
 
+function readSize(key: string): ImageSize | undefined {
+  const size = sizes.get(key);
+  if (size) {
+    sizes.delete(key);
+    sizes.set(key, size);
+  }
+  return size;
+}
 function remember(key: string, size: ImageSize) {
   sizes.delete(key);
   sizes.set(key, size);
@@ -94,7 +120,7 @@ export function rememberImageSize(key: { id: string } | { src: string }, size: I
 /// header (read once per image).
 export function knownImageSize(src: string): ImageSize | undefined {
   const key = sourceKey(src);
-  const known = sizes.get(`src:${key}`);
+  const known = readSize(`src:${key}`);
   if (known || headless.has(key)) return known;
   const header = dataUrlImageSize(src);
   if (header) remember(`src:${key}`, header);
@@ -107,7 +133,7 @@ export function knownImageSize(src: string): ImageSize | undefined {
 
 /// The size a sent image `id` drew at, or that the pane read when it sent it.
 export function knownSentImageSize(id: string): ImageSize | undefined {
-  return sizes.get(`id:${id}`) ?? entries.get(id)?.size;
+  return readSize(`id:${id}`) ?? entries.get(id)?.size;
 }
 
 /// Whether `src` has drawn in this pane before (it then draws without the fade-in).
@@ -478,8 +504,8 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
   if (src !== undefined && fade.current?.src !== src) fade.current = { src, fresh: !hasDrawn(src) };
   // A size the pane measured wins, then the producer's metadata, then the image's header.
   const size =
-    (id !== undefined ? sizes.get(`id:${id}`) : undefined) ??
-    (src !== undefined ? sizes.get(`src:${sourceKey(src)}`) : undefined) ??
+    (id !== undefined ? readSize(`id:${id}`) : undefined) ??
+    (src !== undefined ? readSize(`src:${sourceKey(src)}`) : undefined) ??
     (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
     entry?.size ??
     (src !== undefined ? knownImageSize(src) : undefined);

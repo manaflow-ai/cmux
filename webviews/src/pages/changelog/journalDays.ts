@@ -1,5 +1,6 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
@@ -189,6 +190,10 @@ function nearViewport(el: HTMLElement): boolean {
   return rect.top < height + NEAR_MARGIN && rect.bottom > -NEAR_MARGIN;
 }
 
+function reducedMotionMatches(view: Window | null | undefined): boolean {
+  return prefersReducedMotion(view);
+}
+
 /** J and K (from any focused control in the page) jump to the next or previous section. The
     document scrolls, so Space, Page Down and the arrows work with nothing focused. */
 export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
@@ -200,10 +205,27 @@ export function journalKeys(event: KeyboardEvent<HTMLDivElement>) {
   // A section scrolled into view rests at the scroll padding, not at 0.
   const padding = Number.parseFloat(doc.defaultView?.getComputedStyle(doc.documentElement).scrollPaddingTop ?? "") || 0;
   const top = (r: HTMLElement) => r.getBoundingClientRect().top - padding;
-  const target = key === "j" ? sections.find((r) => top(r) > 8) : [...sections].reverse().find((r) => top(r) < -8);
+  let target: HTMLElement | undefined;
+  if (key === "j") {
+    for (let i = 0; i < sections.length; i += 1) {
+      const section = sections[i]!;
+      if (top(section) > 8) {
+        target = section;
+        break;
+      }
+    }
+  } else {
+    for (let i = sections.length - 1; i >= 0; i -= 1) {
+      const section = sections[i]!;
+      if (top(section) < -8) {
+        target = section;
+        break;
+      }
+    }
+  }
   if (!target) return;
   event.preventDefault();
-  const reduce = doc.defaultView?.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduce = reducedMotionMatches(doc.defaultView);
   target.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
   target.querySelector<HTMLElement>("button, a[href], summary")?.focus({ preventScroll: true });
 }

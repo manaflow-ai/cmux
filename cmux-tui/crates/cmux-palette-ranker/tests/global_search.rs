@@ -9,7 +9,7 @@
 //! and fails when key 12 tests more than 2% of the lines. The timing sweep (1x and 10x tabs, the
 //! old scan and the narrowed one in one harness) runs only when asked:
 //!
-//!   env CMUX_STRESS=1 cargo test -p cmux-palette-ranker --release --test global_search -- --nocapture
+//!   env CMUX_STRESS=1 cargo test -p cmux-palette-ranker --release --test it -- global_search -- --nocapture
 
 use cmux_palette_ranker::global_search::{Answer, Corpus, Hit, Text, words};
 use proptest::prelude::*;

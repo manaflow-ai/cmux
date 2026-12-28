@@ -20,6 +20,8 @@ import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { LIVE_THINKING } from "../conversation/turns";
 
 /// `hold`: how the wait for the chat's draft ran out (draftSettleHold.ts), when, and at a `cap`
@@ -492,7 +494,7 @@ function waitForSwapChange(doc: Document, root: HTMLElement, step: () => void, c
   };
   const observer = new view.MutationObserver(again);
   observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
-  view.addEventListener("resize", again);
+  view.addEventListener("resize", again, { passive: true });
   if (capMs === undefined) {
     answerLanded = again;
   } else {
@@ -591,7 +593,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     const resized = () => {
       frame ??= view.requestAnimationFrame(check);
     };
-    view.addEventListener("resize", resized);
+    view.addEventListener("resize", resized, { passive: true });
     stopCoverWait = () => {
       observer.disconnect();
       view.removeEventListener("resize", resized);
@@ -950,7 +952,7 @@ export function watchChatSnapshot(
       write("resize");
     }, RESIZE_QUIET_MS);
   };
-  view.addEventListener("resize", resized);
+  view.addEventListener("resize", resized, { passive: true });
   const now = (cause: string) => {
     idleWrite = false;
     slackTimers.cancel(timer);
@@ -968,11 +970,8 @@ export function watchChatSnapshot(
     }
     now(cause);
   };
-  const hidden = () => {
-    if (doc.visibilityState === "hidden") nowUnlessKept("hidden");
-  };
   const asked = () => nowUnlessKept("asked");
-  doc.addEventListener("visibilitychange", hidden);
+  const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && nowUnlessKept("hidden"), doc);
   view.addEventListener(SNAPSHOT_WRITE_EVENT, asked);
   // A web swap reloads the page next (pages/shared/swapHandoff.ts): the copy the reload paints first is this one.
   const swapping = () => now("swap");
@@ -986,7 +985,7 @@ export function watchChatSnapshot(
     view.removeEventListener("resize", resized);
     view.clearTimeout(resizeTimer);
     slackTimers.cancel(timer);
-    doc.removeEventListener("visibilitychange", hidden);
+    stopVisibility();
     view.removeEventListener(SNAPSHOT_WRITE_EVENT, asked);
     view.removeEventListener(SWAP_PREPARE_EVENT, swapping);
   };

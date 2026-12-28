@@ -52,21 +52,21 @@ pub struct Acceptance {
 
 /// What is dragged: its machine, and the most levels of groups one
 /// dragged item holds (0: no group).
-struct Dragged {
-    keys: HashSet<String>,
-    machines: HashSet<String>,
+struct Dragged<'a> {
+    keys: HashSet<&'a str>,
+    machines: HashSet<&'a str>,
     /// The machine section every dragged row sits loose in, when all are workspaces of one: they reorder there
     /// whatever their machine (a `cmux ssh` workspace listed among this Mac's rows).
-    list: Option<SectionId>,
+    list: Option<&'a str>,
     group_height: usize,
     /// The parents a dragged group may land beside a row of: its own parent and
     /// every group above it, and the top level (`None`). `None` when no group is
     /// dragged (a workspace or link lands beside any row it is allowed by).
-    group_levels: Option<HashSet<Option<String>>>,
+    group_levels: Option<HashSet<Option<&'a str>>>,
     /// Some dragged workspace or group is a pinned row (the top level of a top section).
     top: bool,
     /// The top sections the dragged pinned rows sit in: such a drag lands only in its one section.
-    top_sections: HashSet<String>,
+    top_sections: HashSet<&'a str>,
     /// Some dragged workspace or group is not (a member of a pinned group and an unplaced live workspace count).
     below: bool,
 }
@@ -78,9 +78,9 @@ fn is_top(doc: &Doc, item: &Item) -> bool {
         && doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
 }
 
-fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
+fn dragged<'a>(doc: &'a Doc, rows: &'a [Row], items: &'a [String]) -> Dragged<'a> {
     let mut result = Dragged {
-        keys: HashSet::new(),
+        keys: HashSet::with_capacity(items.len()),
         machines: HashSet::new(),
         list: None,
         group_height: 0,
@@ -92,38 +92,38 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
     let mut lists = items.iter().map(|key| {
         doc.item(key)
             .filter(|item| item.parent.is_none() && item.body.workspace().is_some())
-            .map(|item| item.section.clone())
+            .map(|item| item.section.as_str())
     });
     if let Some(Some(first)) = lists.next()
-        && lists.all(|list| list.as_ref() == Some(&first))
+        && lists.all(|list| list == Some(first))
     {
         result.list = Some(first);
     }
     for key in items {
-        result.keys.insert(key.clone());
+        result.keys.insert(key.as_str());
         if let Some(item) = doc.item(key) {
             if item.body.is_group() || item.body.workspace().is_some() {
                 if is_top(doc, item) {
                     result.top = true;
-                    result.top_sections.insert(item.section.clone());
+                    result.top_sections.insert(item.section.as_str());
                 } else {
                     result.below = true;
                 }
             }
             if item.body.is_group() {
                 result.group_height = result.group_height.max(doc.group_height(item));
-                let mut levels: HashSet<Option<String>> =
-                    doc.ancestors(item).into_iter().map(|group| Some(group.id.clone())).collect();
+                let mut levels: HashSet<Option<&'a str>> =
+                    doc.ancestors(item).into_iter().map(|group| Some(group.id.as_str())).collect();
                 levels.insert(None);
                 result.group_levels = Some(match result.group_levels.take() {
-                    Some(shared) => shared.intersection(&levels).cloned().collect(),
+                    Some(shared) => shared.intersection(&levels).copied().collect(),
                     None => levels,
                 });
                 for child in doc.descendants(item) {
-                    result.keys.insert(child.id.clone());
+                    result.keys.insert(child.id.as_str());
                 }
             }
-            if let Some(machine) = doc.item_machine(item) {
+            if let Some(machine) = doc.item_machine_str(item) {
                 result.machines.insert(machine);
             }
         } else {
@@ -132,7 +132,7 @@ fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
             if let Some(reference) =
                 rows.iter().find(|row| row.key == *key).and_then(|row| row.reference.as_ref())
             {
-                result.machines.insert(reference.session_id.clone());
+                result.machines.insert(reference.session_id.as_str());
             }
         }
     }
@@ -148,7 +148,7 @@ type TreeMachines<'a> = HashMap<&'a str, Option<&'a str>>;
 /// start walked a 100-member group once for each of its rows).
 fn group_machine<'a>(
     doc: &'a Doc,
-    dragged: &Dragged,
+    dragged: &Dragged<'_>,
     group: &str,
     trees: &mut TreeMachines<'a>,
 ) -> Option<&'a str> {
@@ -156,7 +156,7 @@ fn group_machine<'a>(
     *trees.entry(root.id.as_str()).or_insert_with(|| {
         doc.descendants(root)
             .into_iter()
-            .filter(|child| !dragged.keys.contains(&child.id))
+            .filter(|child| !dragged.keys.contains(child.id.as_str()))
             .find_map(|child| child.body.workspace().map(|r| r.session_id.as_str()))
     })
 }
@@ -165,7 +165,7 @@ fn group_machine<'a>(
 /// the top level) of `section`.
 fn can_place<'a>(
     doc: &'a Doc,
-    dragged: &Dragged,
+    dragged: &Dragged<'_>,
     section: &str,
     parent: Option<&str>,
     trees: &mut TreeMachines<'a>,
@@ -174,7 +174,7 @@ fn can_place<'a>(
         // A stand-in machine section (no stored section yet).
         return match section.strip_prefix(MACHINE_SECTION_PREFIX) {
             Some(_) if dragged.top => Err(Refusal::Pinned),
-            Some(session) if dragged.machines.iter().all(|m| m == session) => Ok(()),
+            Some(session) if dragged.machines.iter().all(|&m| m == session) => Ok(()),
             Some(_) => Err(Refusal::CrossMachine),
             None => Err(Refusal::UnknownSection),
         };
@@ -195,8 +195,8 @@ fn can_place<'a>(
         return Err(Refusal::Pinned);
     }
     if let Some(machine) = target.kind.machine()
-        && dragged.machines.iter().any(|m| m != machine)
-        && !(parent.is_none() && dragged.list.as_deref() == Some(section))
+        && dragged.machines.iter().any(|&m| m != machine)
+        && !(parent.is_none() && dragged.list == Some(section))
     {
         return Err(Refusal::CrossMachine);
     }
@@ -211,7 +211,7 @@ fn can_place<'a>(
             return Err(Refusal::CrossMachine);
         }
         if let Some(group_machine) = group_machine(doc, dragged, parent, trees)
-            && dragged.machines.iter().any(|m| m != group_machine)
+            && dragged.machines.iter().any(|&m| m != group_machine)
         {
             return Err(Refusal::CrossMachine);
         }
@@ -221,9 +221,9 @@ fn can_place<'a>(
 
 /// Whether a dragged group may land beside a row whose parent is `parent`: only
 /// at its own level or above, never one level in by a gap (see the module doc).
-fn beside(dragged: &Dragged, parent: Option<&str>) -> Result<(), Refusal> {
+fn beside(dragged: &Dragged<'_>, parent: Option<&str>) -> Result<(), Refusal> {
     match &dragged.group_levels {
-        Some(levels) if !levels.contains(&parent.map(str::to_string)) => Err(Refusal::Nesting),
+        Some(levels) if !levels.contains(&parent) => Err(Refusal::Nesting),
         _ => Ok(()),
     }
 }
@@ -235,8 +235,8 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
     let mut trees = TreeMachines::new();
     let mut table = BTreeMap::new();
     for row in rows {
-        if dragged.keys.contains(&row.key)
-            || row.parent.as_ref().is_some_and(|parent| dragged.keys.contains(parent))
+        if dragged.keys.contains(row.key.as_str())
+            || row.parent.as_deref().is_some_and(|parent| dragged.keys.contains(parent))
         {
             table.insert(
                 row.key.clone(),

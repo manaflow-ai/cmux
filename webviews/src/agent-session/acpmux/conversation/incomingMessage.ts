@@ -8,6 +8,8 @@
 // No provenance and no `_meta.origin` (acpmux's mark of the proven person's prompt) predates both: it keeps its plain bubble, unmarked.
 // A record with that mark is the person's whatever its client (the owner's `acpmux send` at a terminal keeps a CLI client): its text is never read for a sender label or notice, like the composer's (`ownerRecord`).
 // `inbox_notice` (hub/inbox.rs) threads draw as received lines (inboxNotice.ts); its agent-facing text never shows.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
+import { createTwoGenCache } from "./hiddenStringCache";
 import { clipMessagePreview as clip } from "./clipMessagePreview";
 import { eventsAsToolCallsOn } from "./eventsAsToolCalls.experiment";
 import { inboxNotice, type InboxNotice } from "./inboxNotice";
@@ -101,12 +103,12 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
   const program = provenance?.program as Record<string, unknown> | undefined;
   if (!program || typeof program !== "object" || Array.isArray(program)) return undefined;
   const name = typeof program.name === "string" ? program.name.trim() : "";
-  if (!name || /[\r\n]/.test(name) || Array.from(name).length > 64) return undefined;
+  if (!name || /[\r\n]/.test(name) || (name.length > 64 && Array.from(name).length > 64)) return undefined;
   const path =
     typeof program.path === "string" &&
     program.path.trim() &&
     !/[\r\n]/.test(program.path) &&
-    new TextEncoder().encode(program.path).length <= 256
+    !utf8ExceedsBytes(program.path, 256)
       ? program.path.trim()
       : undefined;
   const host =
@@ -201,33 +203,9 @@ function collectLinkDefinitions(text: string): ReadonlySet<string> {
 }
 
 /// The message's first line as it reads, for the closed line's preview (IncomingMessageCard.tsx, Minimal Mode): spaces collapsed, Markdown marks dropped (heading/quote/list leads, emphasis, code ticks, link targets/titles, image addresses). Mark-only lines and reference definitions are no text; a code fence's marker line is skipped and its first code line read as written, up to the closing fence.
-const PREVIEW_CACHE_GEN = 256;
-const PREVIEW_CACHE_MAX_LEN = 4096;
-let previewCurr = new Map<string, string>();
-let previewPrev = new Map<string, string>();
-
-function previewCacheGet(key: string): string | undefined {
-  const hit = previewCurr.get(key);
-  if (hit !== undefined) return hit;
-  const old = previewPrev.get(key);
-  if (old !== undefined) {
-    if (previewCurr.size >= PREVIEW_CACHE_GEN) {
-      previewPrev = previewCurr;
-      previewCurr = new Map();
-    }
-    previewCurr.set(key, old);
-  }
-  return old;
-}
-
-function previewCacheSet(key: string, value: string): void {
-  if (key.length > PREVIEW_CACHE_MAX_LEN) return;
-  if (previewCurr.size >= PREVIEW_CACHE_GEN) {
-    previewPrev = previewCurr;
-    previewCurr = new Map();
-  }
-  previewCurr.set(key, value);
-}
+const previewCache = createTwoGenCache<string>(256, 4096);
+const previewCacheGet = previewCache.get;
+const previewCacheSet = previewCache.set;
 
 export function messagePreview(text: string): string {
   const cached = previewCacheGet(text);

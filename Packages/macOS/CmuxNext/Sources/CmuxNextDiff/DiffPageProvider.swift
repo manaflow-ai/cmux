@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 public import Foundation
 
 /// One diff tab's `cmux.diff.*` namespace (diff-host.md decision a): the page
@@ -391,75 +391,16 @@ public final class DiffPageProvider: PageProvider {
     }
 
     private static func isRepositoryPath(_ path: String) -> Bool {
-        !path.isEmpty && path.utf8.count <= 4096 && !path.hasPrefix("/") && !path.contains("\u{0}")
-            && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+        DiffPathValidator().isRepositoryPath(path)
     }
 
     private static func remoteSides(_ patch: String, status: String, contextLimit: Int) -> (old: String?, new: String?)? {
-        guard patch.contains("@@") else { return nil }
-        var old = "", new = ""
-        var inHunk = false
-        var expectedOld = 0, expectedNew = 0
-        var seenOld = 0, seenNew = 0
-        var leadingContext = 0, trailingContext = 0
-        var changed = false
-        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
-            let text = String(line)
-            if text.hasPrefix("@@ ") {
-                if inHunk && (seenOld != expectedOld || seenNew != expectedNew) { return nil }
-                if inHunk && (leadingContext >= contextLimit || trailingContext >= contextLimit) { return nil }
-                guard let counts = hunkCounts(text) else { return nil }
-                expectedOld = counts.old
-                expectedNew = counts.new
-                seenOld = 0
-                seenNew = 0
-                leadingContext = 0
-                trailingContext = 0
-                changed = false
-                inHunk = true
-                continue
-            }
-            guard inHunk else { continue }
-            guard let first = line.first else { continue }
-            if first == "\\" { continue }
-            guard first == " " || first == "-" || first == "+" else { return nil }
-            let body = String(line.dropFirst()) + "\n"
-            switch first {
-            case " ":
-                seenOld += 1; seenNew += 1; old += body; new += body
-                if changed { trailingContext += 1 } else { leadingContext += 1 }
-            case "-":
-                seenOld += 1; old += body; changed = true; trailingContext = 0
-            case "+":
-                seenNew += 1; new += body; changed = true; trailingContext = 0
-            default: break
-            }
-        }
-        guard inHunk, seenOld == expectedOld, seenNew == expectedNew,
-              leadingContext < contextLimit, trailingContext < contextLimit else { return nil }
-        return (status == "added" || status == "untracked" ? nil : old,
-                status == "deleted" ? nil : new)
+        DiffUnifiedPatchEngine().remoteSides(patch, status: status, contextLimit: contextLimit)
     }
 
     /// The counts in a `@@ -a,b +c,d @@` header; nil when it has no two ranges (a remote patch is untrusted).
     static func hunkCounts(_ header: String) -> (old: Int, new: Int)? {
-        guard let start = header.index(header.startIndex, offsetBy: 3, limitedBy: header.endIndex),
-              let end = header[start...].range(of: " @@") else { return nil }
-        let ranges = header[start..<end.lowerBound]
-            .split(separator: " ")
-        guard ranges.count >= 2,
-              let old = hunkCount(ranges[0], prefix: "-"),
-              let new = hunkCount(ranges[1], prefix: "+") else { return nil }
-        return (old, new)
-    }
-
-    private static func hunkCount(_ range: Substring, prefix: Character) -> Int? {
-        guard range.first == prefix else { return nil }
-        let value = range.dropFirst().split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let start = Int(value[0]), start >= 0 else { return nil }
-        guard value.count == 2 else { return 1 }
-        guard let count = Int(value[1]), count >= 0 else { return nil }
-        return count
+        DiffUnifiedPatchEngine().hunkCounts(header)
     }
 
     /// Writes the tab's turn patch (``DiffTurnPatch``) from the session host's

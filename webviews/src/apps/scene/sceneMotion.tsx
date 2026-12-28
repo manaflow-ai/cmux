@@ -5,8 +5,10 @@
 // last props, until it has left. CSS draws every movement (scene.css) behind the motion gate:
 // WebTheme's `data-cmux-motion` off draws the end state at once; reduced (Reduce Motion, calm
 // motion) turns each movement into a crossfade.
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { createContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { MOTION_MS } from "../../motion/scale.generated";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { sceneMotionEnv, sceneTransitionKind, sceneTransitionLeaveMs, type SceneMotionEnv } from "./motionProps";
 import type { SceneNode, SceneStore } from "./store";
 
@@ -16,7 +18,7 @@ export const SCENE_LEAVE_MS = MOTION_MS.quick;
 /** The leave's length now: `--cmux-motion-quick` as the page computes it (ui.animationSpeed scales it). */
 function leaveMs(): number {
   try {
-    const value = getComputedStyle(document.documentElement).getPropertyValue("--cmux-motion-quick").trim();
+    const value = motionToken(document.documentElement, "--cmux-motion-quick", document);
     const number = Number.parseFloat(value);
     if (!Number.isFinite(number) || number < 0) return SCENE_LEAVE_MS;
     return value.endsWith("ms") ? number : value.endsWith("s") ? number * 1000 : number;
@@ -48,11 +50,7 @@ export function sceneMotion(): SceneMotion {
   const root = document.documentElement.dataset;
   if (root.cmuxMotion === "off" || root.agentMotion === "off") return "off";
   if (root.cmuxMotion === "reduced" || root.agentMotion === "reduced") return "reduced";
-  try {
-    if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) return "reduced";
-  } catch {
-    // No media queries: full motion.
-  }
+  if (prefersReducedMotion()) return "reduced";
   return "full";
 }
 

@@ -9,7 +9,7 @@
 //! same read. `presentedFrame` then retires held glyphs on a frame built
 //! before the parse.
 
-mod common;
+use super::common;
 
 use common::{PredictionBreakRig, RigScript};
 

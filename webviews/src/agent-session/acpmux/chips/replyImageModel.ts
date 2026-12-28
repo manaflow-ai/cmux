@@ -12,8 +12,13 @@ export function localImageSource(src: string): string | undefined {
   return src.split(/[?#]/)[0] || undefined;
 }
 
+const FAST_HTTPS_HOST_RE =
+  /^https:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
+
 /// The https image's site, or undefined for anything else.
 export function remoteImageHost(src: string): string | undefined {
+  const fast = FAST_HTTPS_HOST_RE.exec(src);
+  if (fast) return fast[1]!.toLowerCase();
   try {
     const url = new URL(src);
     return url.protocol === "https:" && !url.username && !url.password ? url.host : undefined;
@@ -39,7 +44,18 @@ export const started = new Set<string>();
 export const declined = new Set<string>();
 /// Images that loaded on their own (a file in the folders, a web image under "always"), the most
 /// recently drawn first. One it forgets loads again on its own when it draws.
+export const HIDDEN_IMAGE_CACHE_MAX_ENTRIES = 8;
+export const HIDDEN_IMAGE_CACHE_MAX_CHARS = 2_000_000;
 export const loaded = new DataUrlCache(IMAGE_CACHE_MAX_ENTRIES, IMAGE_CACHE_MAX_CHARS, (src) => started.delete(src));
+
+/// Trims auto-reloaded reply image data URLs when the page hides (keeps recent viewport thumbnails warm;
+/// never evicts `clicked`, which would require another user gesture to reload).
+export function trimReplyImageCacheForHidden(
+  maxEntries = HIDDEN_IMAGE_CACHE_MAX_ENTRIES,
+  maxChars = HIDDEN_IMAGE_CACHE_MAX_CHARS,
+): number {
+  return loaded.trimTo(maxEntries, maxChars);
+}
 /// Images the reader loaded with "Load image". They stay: loading one again would need another
 /// click (the host spends a gesture on each), so forgetting it would leave its placeholder.
 export const clicked = new Map<string, string>();

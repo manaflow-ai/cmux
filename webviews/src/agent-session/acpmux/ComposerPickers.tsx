@@ -17,6 +17,7 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
+import { canShowQuickAccount } from "./peerAccountSwitch";
 import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
@@ -53,7 +54,7 @@ import { useComposerLook } from "./composerLook";
 import { pendingSpeed } from "./pendingSpeed";
 import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
 import { type StringKey, useT } from "./i18n";
-import { ModelPicker } from "./ModelPicker";
+import { LazyModelPicker } from "./LazyModelPicker";
 import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
@@ -1845,23 +1846,19 @@ export function ComposerPickers({
     chipEntry?.family ??
     snapshot.catalog.find((entry) => entry.id === chipHarness)?.family ??
     (chipHarness ? agentKey(chipHarness) : undefined);
-  const quickAccount: QuickMenuExtras["account"] =
-    menuAccountRow &&
-    chatAccounts &&
-    !summary?.host &&
-    summary?.hostKind !== "cloud" &&
-    !onCloud &&
-    snapshot.origin !== "remote" &&
-    snapshot.origin !== "peer" &&
-    // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary) &&
-    (Boolean(summary?.sessionId) || Boolean(chatAccounts.listFamily || chatAccounts.add))
-      ? {
-          ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
-          ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
-          accounts: chatAccounts,
-        }
-      : undefined;
+  const quickAccount: QuickMenuExtras["account"] = canShowQuickAccount({
+    menuAccountRow,
+    chatAccounts,
+    origin: snapshot.origin,
+    onCloud,
+    summary,
+  })
+    ? {
+        ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
+        ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
+        accounts: chatAccounts!,
+      }
+    : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.
   const quickFast: QuickMenuExtras["fast"] =
@@ -2095,7 +2092,7 @@ export function ComposerPickers({
     <div className="acpmux-chips">
       {claudeConnect.card}
       {picksModel ? (
-        <ModelPicker
+        <LazyModelPicker
           catalog={pickerEntries}
           {...(cmuxAccess ? { cmuxAccess } : {})}
           {...(inferenceTarget ? { inferenceTarget, inferenceEntry: pickerHarness } : {})}
@@ -2761,7 +2758,8 @@ export function ContextRing({
     // Escape closes the card however it opened and takes the press from the composer.
     if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
       // Move focus to the ring before closing, or the ring's focus would reopen the card.
@@ -2799,7 +2797,8 @@ export function ContextRing({
   // Tab in the open card: Shift-Tab off the first button goes to the ring, Tab off the last goes past it. A document listener like Escape's, since the card is a portal.
   const tabFromCard = useRef<(event: KeyboardEvent) => void>(() => {});
   tabFromCard.current = (event) => {
-    if (event.key !== "Tab") return;
+    if (event.key !== "Tab" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const buttons = cardButtons();
     const at = buttons.indexOf(event.target as HTMLElement);
     if (at < 0) return;
@@ -2838,7 +2837,18 @@ export function ContextRing({
         }}
         onKeyDown={(event) => {
           // Tab enters the open card (a portal, outside the page's tab order).
-          if (event.key !== "Tab" || event.shiftKey || !shown) return;
+          if (
+            event.key !== "Tab" ||
+            event.shiftKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            !shown
+          )
+            return;
           const first = cardButtons()[0];
           if (!first) return;
           event.preventDefault();

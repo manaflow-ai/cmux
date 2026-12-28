@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// `cmux keys` (cmux-tui cli/key_broker.rs), run from the app's bundled `cmux` for Settings > Keys
@@ -38,12 +38,12 @@ nonisolated struct KeysCLI: Sendable {
     }
 
     /// `cmux keys ls --json`: `{version, providers, keys}`.
-    func list() async throws -> CmuxNextSettings.JSONValue {
+    func list() async throws -> CmuxNextPageContract.JSONValue {
         try await call(["keys", "ls", "--json"])
     }
 
     /// `cmux keys put NAME … --from-person --replace --json`, the value on stdin: the stored record's answer.
-    func put(_ put: Put, value: String) async throws -> CmuxNextSettings.JSONValue {
+    func put(_ put: Put, value: String) async throws -> CmuxNextPageContract.JSONValue {
         guard Self.validName(put.name) else { throw Failure(code: "keys.bad_name", message: "not a key name: \(put.name)") }
         var arguments = ["keys", "put", put.name]
         if let purpose = put.purpose, !purpose.isEmpty { arguments += ["--purpose", purpose] }
@@ -57,15 +57,15 @@ nonisolated struct KeysCLI: Sendable {
     }
 
     /// `cmux keys revoke ID --json`.
-    func revoke(id: String) async throws -> CmuxNextSettings.JSONValue {
+    func revoke(id: String) async throws -> CmuxNextPageContract.JSONValue {
         guard !id.isEmpty, !id.hasPrefix("-") else { throw Failure(code: "keys.bad_id", message: "not a key id: \(id)") }
         return try await call(["keys", "revoke", id, "--json"])
     }
 
-    private func call(_ arguments: [String], stdin: Data? = nil) async throws -> CmuxNextSettings.JSONValue {
+    private func call(_ arguments: [String], stdin: Data? = nil) async throws -> CmuxNextPageContract.JSONValue {
         let result = try await run(binary, arguments, stdin, timeout)
         let object = try Self.answer(status: result.status, stdout: result.stdout, stderr: result.stderr)
-        return CmuxNextSettings.JSONValue(foundation: object) ?? .object([:])
+        return CmuxNextPageContract.JSONValue(foundation: object) ?? .object([:])
     }
 
     /// The command's answer: the last JSON object on stdout, unwrapped from an `{ok, result}`

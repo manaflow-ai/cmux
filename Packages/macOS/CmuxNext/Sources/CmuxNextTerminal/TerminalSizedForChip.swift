@@ -27,6 +27,9 @@ final class TerminalSizedForChip: NSView {
     private let glyph = ThemedImageView()
     private let label = ThemedLabel(labelWithString: "")
     private let stack = NSStackView()
+    private var cachedGlyph: (symbol: String, image: NSImage)?
+    private var cachedGenericGlyph: NSImage?
+    var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
     /// The pill's glass, made when the chip first shows (a hidden glass view still lays out its host on
     /// every frame of a pane motion, `PaneZoomIndicatorView`).
     private(set) var surface: OverlaySurfaceView?
@@ -161,14 +164,24 @@ final class TerminalSizedForChip: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
         hover.state.pressed = true
         applyHoverInk()
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard hover.state.pressed else { return }
         hover.state.pressed = false
         applyHoverInk()
         if bounds.contains(convert(event.locationInWindow, from: nil)) { open() }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, hover.state.pressed {
+            hover.state.pressed = false
+            applyHoverInk()
+        }
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -193,10 +206,11 @@ final class TerminalSizedForChip: NSView {
         }
         let long = Self.text(for: sizedFor)
         _ = makeSurface()
-        label.stringValue = Self.dimensions(sizedFor)
-        glyph.image = NSImage(systemSymbolName: sizedFor.symbol, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: TerminalSizedFor.genericSymbol, accessibilityDescription: nil)
-        toolTip = long
+        let dims = Self.dimensions(sizedFor)
+        if label.stringValue != dims { label.stringValue = dims }
+        let image = resolvedGlyph(for: sizedFor.symbol)
+        if glyph.image !== image { glyph.image = image }
+        if toolTip != long { toolTip = long }
         setAccessibilityLabel(long)
         if isHidden, let layer {
             let seconds = Motion.overlays.duration(.fadeIn)
@@ -211,6 +225,19 @@ final class TerminalSizedForChip: NSView {
             }
         }
         isHidden = false
+    }
+
+    private func resolvedGlyph(for symbol: String) -> NSImage? {
+        if let cached = cachedGlyph, cached.symbol == symbol { return cached.image }
+        if let image = resolveSymbol(symbol) {
+            cachedGlyph = (symbol, image)
+            return image
+        }
+        guard symbol != TerminalSizedFor.genericSymbol else { return nil }
+        if let cachedGenericGlyph { return cachedGenericGlyph }
+        let fallback = resolveSymbol(TerminalSizedFor.genericSymbol)
+        if let fallback { cachedGenericGlyph = fallback }
+        return fallback
     }
 
     /// What the chip reads: the grid this pane shows, `54×44`.

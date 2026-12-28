@@ -292,12 +292,12 @@ pub struct SessionMeta {
     /// Claude Code's `rate_limit_event`; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_limits: Option<Value>,
-    /// The agent's newest `available_commands_update` (its slash commands), so
-    /// opening a chat names them without reading its log back to the start,
-    /// where an agent lists them once (perf100). Kept in `session.parts.json`, not
-    /// `session.json` (`store/meta_parts.rs`): every other metadata save leaves it unwritten.
-    #[serde(default, skip_serializing_if = "meta_parts::skip_commands")]
-    pub available_commands: Option<SharedValue>,
+    #[serde(
+        default,
+        skip_serializing_if = "meta_parts::skip_commands",
+        deserialize_with = "super::CompactJson::deserialize_opt_interned"
+    )]
+    pub available_commands: Option<CompactJson>,
     /// Last goal reported by the harness. Codex owns its persistence and continuation.
     #[serde(
         default,

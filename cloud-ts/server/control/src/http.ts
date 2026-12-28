@@ -51,11 +51,15 @@ export function coreRoutes(control: Control): Routes {
   const prompt = (pinned: boolean): RouteHandler => async (req, rc) => {
     const t = control.getThread(req.params.id!);
     if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
-    const b = (await req.json()) as { text?: string; content?: PromptPart[]; steer?: boolean; inferenceMode?: unknown };
+    const b = (await req.json()) as { text?: string; content?: PromptPart[]; steer?: boolean; inferenceMode?: unknown; submissionId?: string };
     if (pinned && (!isInferenceMode(b?.inferenceMode) || t.inferenceMode !== b.inferenceMode)) return json({ error: NEW_INFERENCE_CHAT }, 400);
     try {
-      const promptId = await control.prompt(t.id, b.text ?? "", { content: b.content, steer: b.steer });
-      return json({ ok: true, promptId });
+      let replayFrom: number | undefined;
+      const promptId = await control.prompt(t.id, b.text ?? "", {
+        content: b.content, steer: b.steer, submissionId: b.submissionId,
+        onReplay: (seq) => { replayFrom = seq; },
+      });
+      return json({ ok: true, promptId, replayFrom });
     } catch (e) {
       return failed(e, 400);
     }

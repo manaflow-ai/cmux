@@ -33,4 +33,24 @@ struct ViewerCommentPromptTests {
         #expect(added?.comment == "Why?")
         #expect(prompt.quote(for: CmuxDialogAnswer(button: "cancel", role: .cancel)) == nil)
     }
+
+    @Test func previewTruncatesOnlyWhenAFifthNonEmptyLineExists() {
+        let fourWithTrailingNewlines = ViewerCommentPrompt(
+            quote: ChatQuote(source: "/r/a.md", kind: .markdown, lines: 1...6, quoted: "a\nb\nc\nd\n\n"))
+        #expect(fourWithTrailingNewlines.spec.lines == ["a\nb\nc\nd"])
+
+        let fiveAfterBlankLine = ViewerCommentPrompt(
+            quote: ChatQuote(source: "/r/a.md", kind: .markdown, lines: 1...6, quoted: "a\nb\nc\nd\n\ne"))
+        #expect(fiveAfterBlankLine.spec.lines == ["a\nb\nc\nd\n…"])
+
+        let fiveLines = ViewerCommentPrompt(
+            quote: ChatQuote(source: "/r/a.md", kind: .markdown, lines: 1...5, quoted: "a\nb\nc\nd\ne"))
+        #expect(fiveLines.spec.lines == ["a\nb\nc\nd\n…"])
+    }
+
+    @Test func previewHandlesEmptyAndLeadingNewlines() {
+        #expect(ViewerCommentPrompt.preview(of: "") == "")
+        #expect(ViewerCommentPrompt.preview(of: "\n\n\n") == "")
+        #expect(ViewerCommentPrompt.preview(of: "\n\nfirst\n\nsecond\n") == "first\nsecond")
+    }
 }

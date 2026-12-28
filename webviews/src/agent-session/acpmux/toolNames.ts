@@ -20,6 +20,7 @@
 //                {url}, {query}, {command}).
 //   pi           the tool's name: read/edit/write {path}, grep {pattern, path}, find {pattern}, ls {path}.
 //   Muse         "<name>: <subject>" ("read_file: src/parser.rs").
+import { parseToolInputObject } from "./toolInputCache";
 import type { AcpmuxActivity } from "./model";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -115,20 +116,20 @@ export const HARNESS_TOOL_NAMES: Record<Harness, Record<string, CanonicalTool>> 
 };
 
 /// Every harness's names, case-blind. Two harnesses that share a name mean one tool by it.
-const BY_NAME = new Map<string, CanonicalTool>();
-/// Direct exact-case + lowercase lookup table so common names avoid trim/toLowerCase allocations.
-const BY_EXACT_NAME = new Map<string, CanonicalTool>();
+const LOWER_ENTRIES: Array<[string, CanonicalTool]> = [];
+const EXACT_ENTRIES: Array<[string, CanonicalTool]> = [];
 let MAX_NAME_LEN = 0;
-
 for (const names of Object.values(HARNESS_TOOL_NAMES)) {
   for (const [name, tool] of Object.entries(names)) {
     const lower = name.toLowerCase();
-    BY_NAME.set(lower, tool);
-    BY_EXACT_NAME.set(name, tool);
-    BY_EXACT_NAME.set(lower, tool);
+    LOWER_ENTRIES.push([lower, tool]);
+    EXACT_ENTRIES.push([name, tool], [lower, tool]);
     if (lower.length > MAX_NAME_LEN) MAX_NAME_LEN = lower.length;
   }
 }
+const BY_NAME: ReadonlyMap<string, CanonicalTool> = new Map(LOWER_ENTRIES);
+/// Direct exact-case + lowercase lookup table so common names avoid trim/toLowerCase allocations.
+const BY_EXACT_NAME: ReadonlyMap<string, CanonicalTool> = new Map(EXACT_ENTRIES);
 
 const WS_CHAR_RE = /\s/;
 
@@ -539,12 +540,4 @@ function looksLikePath(text: string): boolean {
   return true;
 }
 
-function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
-  if (!summary) return undefined;
-  try {
-    const value: unknown = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const parseInput = parseToolInputObject;

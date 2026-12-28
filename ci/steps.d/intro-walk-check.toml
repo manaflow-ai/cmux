@@ -22,33 +22,28 @@ inputs = [
   "webviews/scripts/intro-walk.mjs",
   "webviews/scripts/intro-walk-diff.mjs",
   "scripts/ci/playwright-install.sh",
-  # External inputs read by `bun run gallery:build` (gen-strings.mjs, gen-feature-tips.mjs,
-  # gen-design-scale.mjs, acpmux-protocol-codegen.ts, vite.config*.ts, dev-server/galleryHost.ts,
-  # and webviews/src/** including *.gallery.ts) — Wave 18 step-results false-hit closure.
+  # External inputs read by `bun install` (postinstall gen-strings.mjs) and the scoped
+  # `CMUX_GALLERY_ENTRIES=pages.onboarding CMUX_GALLERY_FRAME_ONLY=1` Vite build — Wave 18
+  # false-hit closure, trimmed to only inputs actually reachable by the scoped onboarding build.
   ".node-version",
   "config/vite-plus/**",
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
-  "schemas/**",
+  "schemas/design-scale/**",
+  "schemas/layout-motion/**",
+  "schemas/theme/**",
+  "schemas/settings/settings-schema.json",
   "release-notes/next/highlights/*.md",
-  "examples/gallery/**",
-  "examples/looks/**",
   "examples/setups/**",
-  "clients/ts/cloud/src/generated.ts",
   "Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift",
   "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
-  "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/**",
   "Resources/cmux-themes/**",
   "Resources/ghostty/themes/**",
-  "Resources/markdown-viewer/**",
-  "scripts/cmux-next/build-agent-pane-web.sh",
-  "web/data/model-catalog/**",
-  "web/services/upstreamError.ts",
 ]
-# Keep webviews/test/latency/** (gallery/frame/* imports mock-host) and release-notes/next/highlights/*.md
-# (gen-feature-tips.mjs compiles them into tips.generated.json); ignore other docs, benches, shots, and test suites.
+# Keep webviews/test/latency/** (gallery/frame/* imports mock-host), release-notes/next/highlights/*.md
+# (gen-feature-tips.mjs compiles them into tips.generated.json), and Localizable.xcstrings* (gen-strings
+# postinstall); ignore unrelated webview pages, diff-viewer, comments, viewer-empty, browser-chrome,
+# docs, benches, shots, and test suites unreachable by the scoped `pages.onboarding` build.
 ignore = [
   "**/*.md",
   "!release-notes/next/highlights/*.md",
@@ -58,6 +53,17 @@ ignore = [
   "webviews/test/**/*.spec.*",
   "webviews/src/**/*.test.*",
   "webviews/src/**/*.spec.*",
+  "webviews/src/pages/**",
+  "!webviews/src/pages/onboarding/**",
+  "!webviews/src/pages/shared/**",
+  "!webviews/src/pages/**/Localizable.xcstrings",
+  "!webviews/src/pages/**/Localizable.xcstrings.d/**",
+  "webviews/src/diff-viewer/**",
+  "webviews/src/comments/**",
+  "webviews/src/viewer-empty/**",
+  "!webviews/src/viewer-empty/Localizable.xcstrings",
+  "webviews/src/browser-chrome/**",
+  "!webviews/src/browser-chrome/**/Localizable.xcstrings",
 ]
 run = '''
 set -euo pipefail

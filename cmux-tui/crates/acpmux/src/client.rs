@@ -386,6 +386,14 @@ impl Client {
             || self.daemon_capabilities.lock_or_recover().iter().any(|f| f == feature)
     }
 
+    /// Whether the daemon explicitly advertised `surface` in `_meta.acpmux.v2Surfaces` at
+    /// initialize (`Some(true/false)`), or `None` when the field was absent.
+    pub fn v2_surface_advertised(&self, surface: &str) -> Option<bool> {
+        let guard = self.init_reply.lock_or_recover();
+        let surfaces = guard.as_ref()?.pointer("/_meta/acpmux/v2Surfaces")?.as_array()?;
+        Some(surfaces.iter().any(|v| v.as_str() == Some(surface)))
+    }
+
     /// The error for a connection that ended: says why, as far as the pid
     /// file and socket tell, and what to do.
     pub fn closed(&self, context: &str) -> anyhow::Error {

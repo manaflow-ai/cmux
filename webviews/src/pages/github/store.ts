@@ -4,6 +4,7 @@
 // not to GitHub), and while the page is shown it asks every REFRESH_MS so a push, a review or a
 // check shows up without a reload. The host reads GitHub at most once a minute per pull request
 // whatever the page asks.
+import { isPageHidden } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 
@@ -81,8 +82,7 @@ export class GitHubStore {
 
   constructor(
     private readonly client: PageClient | null,
-    private readonly visible: () => boolean = () =>
-      typeof document === "undefined" || document.visibilityState === "visible",
+    private readonly visible: () => boolean = () => typeof document === "undefined" || !isPageHidden(document),
   ) {}
 
   subscribe = (listener: () => void) => {

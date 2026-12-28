@@ -8,6 +8,14 @@ import { useT } from "../i18n";
 import { copyTextResult } from "./clipboard";
 import { Check, Copy } from "./icons";
 import { COPIED_MS } from "./copyButtonModel";
+async function runCopy(copy: (text: string) => Promise<boolean>, text: string): Promise<boolean> {
+  try {
+    return Boolean(await copy(text));
+  } catch {
+    return false;
+  }
+}
+
 export function CopyButton({
   text,
   label,
@@ -30,13 +38,27 @@ export function CopyButton({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const prevText = useRef(text);
   // Most buttons never set a timer; a chat switch unmounts every mounted one at once.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      request.current += 1;
       if (timer.current !== undefined) window.clearTimeout(timer.current);
-    },
-    [],
-  );
+      timer.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    if (prevText.current === text) return;
+    prevText.current = text;
+    request.current += 1;
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+    timer.current = undefined;
+    setCopied(false);
+  }, [text]);
   const name = copied ? t("code.copied") : label;
   return (
     <button
@@ -49,10 +71,21 @@ export function CopyButton({
       {...tabStop}
       data-copied={copied || undefined}
       onClick={async () => {
-        const done = await copy(text);
+        const id = ++request.current;
+        const done = await runCopy(copy, text);
+        if (!mounted.current || request.current !== id) return;
         window.clearTimeout(timer.current);
+        timer.current = undefined;
         setCopied(done);
-        if (done) timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+        if (done) {
+          const handle = window.setTimeout(() => {
+            if (mounted.current && timer.current === handle) {
+              timer.current = undefined;
+              setCopied(false);
+            }
+          }, COPIED_MS);
+          timer.current = handle;
+        }
       }}
     >
       {copied ? <Check size={size} /> : <Copy size={size} />}

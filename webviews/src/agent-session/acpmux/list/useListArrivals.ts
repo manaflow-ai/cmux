@@ -3,6 +3,8 @@
 // opens with. Returns what `drawRowFrames` takes for them.
 
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { type ChatOpen, type ChatRows, drawnKey, openChat } from "../conversation/openBreakpoint";
 import { holdUntilSettled, unsettledHeights } from "../conversation/unsettledHeights";
 import type { AcpmuxRow } from "../model";
@@ -29,6 +31,9 @@ export type ListArrivalProps = {
   clockOffset: number;
   /// A "Worked for" the reader opened reveals rows now (useListFolds.ts).
   foldOpening: () => boolean;
+  /// When provided by the transcript, true only when a sessionless new chat took its assigned id
+  /// (`didTakeSession`), preventing empty/New-Tab switches from sharing `frameKey === ""` across chats.
+  tookSession?: boolean;
 };
 
 /**
@@ -50,9 +55,10 @@ export function useListArrivals(
   // load, and the reset below runs after that frame.
   const [shownSession, setShownSession] = useState(sessionKey);
   const switched = shownSession !== sessionKey;
-  const tookSession = switched && shownSession === "";
+  const tookSession = props.tookSession ?? (switched && shownSession === "");
   const [frameSession, setFrameSession] = useState({ session: sessionKey, key: sessionKey });
-  const frameKey = frameSession.session === sessionKey || frameSession.session === "" ? frameSession.key : sessionKey;
+  const frameKey =
+    frameSession.session === sessionKey || (tookSession && frameSession.session === "") ? frameSession.key : sessionKey;
   if (frameSession.session !== sessionKey) setFrameSession({ session: sessionKey, key: frameKey });
   useEffect(() => {
     if (!switched) return;
@@ -61,13 +67,13 @@ export function useListArrivals(
     if (!tookSession) arrivals.entering.clear();
   }, [arrivals, switched, sessionKey, tookSession]);
   // A page that hides drops its pending entrances: WebKit would play them on return.
-  useEffect(() => {
-    const clear = () => {
-      if (document.visibilityState === "hidden") arrivals.entering.clear();
-    };
-    document.addEventListener("visibilitychange", clear);
-    return () => document.removeEventListener("visibilitychange", clear);
-  }, [arrivals]);
+  useEffect(
+    () =>
+      subscribePageVisibilityWake(() => {
+        if (isPageHidden(document)) arrivals.entering.clear();
+      }),
+    [arrivals],
+  );
   useEffect(() => () => arrivals.older.disconnect(), [arrivals]);
 
   // The tick the reader opened this chat: what it held before is history and never enters.

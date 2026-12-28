@@ -83,6 +83,19 @@ struct WebUpdatePointerTests {
         #expect(!WebUpdateKeys.bundled.keys.isEmpty)
     }
 
+    @Test func deflatedBundledKeysLoadIdenticallyToRaw() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("web-update-keys-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let deflated = try (WebUpdateKeys.bundled.json as NSData).compressed(using: .zlib) as Data
+        try deflated.write(to: dir.appendingPathComponent("web-update-keys.json.deflate"))
+        let bundle = try #require(Bundle(url: dir))
+        let loaded = try #require(WebUpdateKeys.loadJSON(from: bundle))
+        #expect(loaded == WebUpdateKeys.bundled.json)
+        #expect(WebUpdateKeys(json: loaded).keys.keys == WebUpdateKeys.bundled.keys.keys)
+    }
+
     // MARK: cas/1 (RFD 0166)
 
     @Test func aPointersCasFieldIsReadAndAMalformedOneIsDropped() throws {

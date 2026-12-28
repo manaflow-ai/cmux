@@ -41,16 +41,21 @@ pub(crate) const PROBE_RETRY_DELAYS: [Duration; 2] =
 /// How old a failed probe may be before a read of the lists (a picker open) probes it again.
 pub(crate) const FAILED_REPROBE_AGE: Duration = Duration::from_secs(60);
 
-/// Exponential backoff ages for re-probing a harness that keeps failing on `_acpmux/models`
-/// background revalidation: 1 m -> 2 m -> 10 m -> 30 m (capped). Explicit `refresh_models`,
-/// config reloads, Harness Health checks, and on-disk binary/auth fingerprint changes still
-/// probe immediately.
+/// Exponential backoff ages for re-probing a harness after an exhausted transient failure on
+/// `_acpmux/models` background revalidation: 1 m -> 2 m -> 10 m -> 30 m (capped).
 pub(crate) const FAILED_REPROBE_BACKOFF: [Duration; 4] = [
     FAILED_REPROBE_AGE,
     Duration::from_secs(2 * 60),
     Duration::from_secs(10 * 60),
     Duration::from_secs(30 * 60),
 ];
+
+/// Backoff ages for re-probing a harness whose latest failure is non-transient (`needs_person`:
+/// signed out, deprecated client, missing provider connection; or `missing_executable`: binary not
+/// installed): 15 m -> 30 m (capped). On-disk auth-file/binary changes, OpenRouter route changes,
+/// Harness Health checks, config reloads, and explicit `refresh_models` still probe immediately.
+pub(crate) const STANDING_REPROBE_BACKOFF: [Duration; 2] =
+    [super::live_ages::LIVE_MAX_AGE, Duration::from_secs(30 * 60)];
 
 /// Which probe a retry runs again. Each kind keeps its own streak: one kind's answer never ends
 /// another's, and a retry of one kind runs that kind's probe alone.
@@ -400,10 +405,11 @@ impl ProbeState {
         (reason, settled, checking)
     }
 
-    /// Per-harness re-probe max age for failed probes that are not currently checking: starts at
-    /// [`FAILED_REPROBE_AGE`] (60 s) on the first standing failure and backs off along
-    /// [`FAILED_REPROBE_BACKOFF`] (2 m -> 10 m -> 30 m) across consecutive standing failures.
-    /// Confirmed chat-start refusals keep `LIVE_MAX_AGE`.
+    /// Per-harness re-probe max age for failed probes that are not currently checking: exhausted
+    /// transient failures back off along [`FAILED_REPROBE_BACKOFF`] (1 m -> 2 m -> 10 m -> 30 m);
+    /// non-transient failures (`needs_person`, `missing_executable`) back off along
+    /// [`STANDING_REPROBE_BACKOFF`] (15 m -> 30 m) since sign-in/install hooks already trigger
+    /// immediate re-probes. Confirmed chat-start refusals keep `LIVE_MAX_AGE`.
     pub(crate) fn reprobe_ages(&self) -> HashMap<String, Duration> {
         self.errors
             .keys()
@@ -414,11 +420,17 @@ impl ProbeState {
                     && !self.checking(h)
             })
             .map(|h| {
+                let schedule: &[Duration] =
+                    if self.needs_person.contains(h) || self.missing_executable.contains(h) {
+                        &STANDING_REPROBE_BACKOFF
+                    } else {
+                        &FAILED_REPROBE_BACKOFF
+                    };
                 let streak = self.consecutive_stands.get(h).copied().unwrap_or(1);
                 let idx = usize::try_from(streak.saturating_sub(1)).unwrap_or(usize::MAX);
-                let age = FAILED_REPROBE_BACKOFF
+                let age = schedule
                     .get(idx)
-                    .or_else(|| FAILED_REPROBE_BACKOFF.last())
+                    .or_else(|| schedule.last())
                     .copied()
                     .unwrap_or(FAILED_REPROBE_AGE);
                 (h.clone(), age)
@@ -463,10 +475,23 @@ impl ProbeState {
 
     /// Whether any kind of `harness` has a retry pending or a probe running.
     fn active(&self, harness: &str) -> bool {
-        [ProbeKind::Acp, ProbeKind::Live].into_iter().any(|k| {
-            let episode = self.episode(harness, k);
-            episode.pending.is_some() || episode.running > 0
-        })
+        [ProbeKind::Acp, ProbeKind::Live].into_iter().any(|k| self.is_active(harness, k))
+    }
+
+    /// Whether `kind` of `harness` has a probe currently running or a retry pending.
+    pub(crate) fn is_active(&self, harness: &str, kind: ProbeKind) -> bool {
+        let episode = self.episode(harness, kind);
+        episode.pending.is_some() || episode.running > 0
+    }
+
+    /// Whether `kind` of `harness` has a probe task currently in flight.
+    pub(crate) fn is_running(&self, harness: &str, kind: ProbeKind) -> bool {
+        self.episode(harness, kind).running > 0
+    }
+
+    /// Whether `harness`'s latest failure was a missing/uninstalled executable.
+    pub(crate) fn is_missing_executable(&self, harness: &str) -> bool {
+        self.missing_executable.contains(harness)
     }
 
     fn episode(&self, harness: &str, kind: ProbeKind) -> Episode {
@@ -691,6 +716,21 @@ impl Hub {
     /// which keep `LIVE_MAX_AGE`).
     pub(crate) fn probe_reprobe_ages(&self) -> HashMap<String, Duration> {
         self.probe_state().reprobe_ages()
+    }
+
+    /// Whether `kind` of `harness` already has a probe running or a retry pending.
+    pub(crate) fn probe_is_active(&self, harness: &str, kind: ProbeKind) -> bool {
+        self.probe_state().is_active(harness, kind)
+    }
+
+    /// Whether `kind` of `harness` already has a probe task running.
+    pub(crate) fn probe_is_running(&self, harness: &str, kind: ProbeKind) -> bool {
+        self.probe_state().is_running(harness, kind)
+    }
+
+    /// Whether `harness`'s latest probe failure was a missing executable.
+    pub(crate) fn probe_is_missing_executable(&self, harness: &str) -> bool {
+        self.probe_state().is_missing_executable(harness)
     }
 
     /// Records `error` as `harness`'s probe reason without an announcement (tests seed state).

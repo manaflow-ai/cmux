@@ -65,10 +65,11 @@ export function setDetail(conversation: string, level: ChatDetail): void {
     const keys = Object.keys(map);
     for (const key of keys.slice(0, Math.max(0, keys.length - LIMIT))) delete map[key];
     const raw = JSON.stringify(map);
-    window.localStorage.setItem(STORAGE_KEY, raw);
+    if (window.localStorage.getItem(STORAGE_KEY) !== raw) window.localStorage.setItem(STORAGE_KEY, raw);
     storedCache = { raw, map };
     // The new map wins; the old key is no longer needed.
-    window.localStorage.removeItem(LEGACY_PREFIX + conversation);
+    const legacyKey = LEGACY_PREFIX + conversation;
+    if (window.localStorage.getItem(legacyKey) !== null) window.localStorage.removeItem(legacyKey);
     fallback.delete(conversation);
   } catch {
     // Storage can be unavailable; the choice still works for this page's lifetime.
@@ -82,7 +83,7 @@ export function resetDetails(): void {
   fallback.clear();
   storedCache = undefined;
   try {
-    window.localStorage.removeItem(STORAGE_KEY);
+    if (window.localStorage.getItem(STORAGE_KEY) !== null) window.localStorage.removeItem(STORAGE_KEY);
   } catch {
     // Nothing stored.
   }

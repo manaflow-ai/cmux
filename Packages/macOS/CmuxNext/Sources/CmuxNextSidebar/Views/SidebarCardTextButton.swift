@@ -89,7 +89,13 @@ final class SidebarCardTextButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false; isPressed = false }
-    override func mouseDown(with event: NSEvent) { isPressed = true }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            super.mouseDown(with: event)
+            return
+        }
+        isPressed = true
+    }
 
     /// Acts on release inside, like a button.
     override func mouseUp(with event: NSEvent) {

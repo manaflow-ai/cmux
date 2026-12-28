@@ -6,6 +6,7 @@
 // background (checkout or the billing portal in the browser), at most once every 30 s (reloadIfAway). A failed
 // read (not a signed-out one) reads again by itself with jittered backoff while the page is shown; the page says
 // so only once the failure lasts (useLasting). Signed out drops the last account's plan.
+import { isPageHidden } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import type { AccountUsage, BillingMeter, BillingSummary } from "../settings/ops";
 
@@ -111,7 +112,7 @@ export class BillingStore {
   private retryLater() {
     const delay = Math.min(60_000, 1_000 * 2 ** this.attempt++) * (0.5 + Math.random() * 0.5);
     this.retry = this.schedule(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") void this.load();
+      if (typeof document === "undefined" || !isPageHidden(document)) void this.load();
     }, delay);
   }
 

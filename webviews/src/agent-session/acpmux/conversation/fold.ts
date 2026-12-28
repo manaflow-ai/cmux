@@ -2,6 +2,8 @@
 // An open draws the body at full height and fades its ink in over the micro step (120 ms). A close fades the ink out over the exit lead (exitLead.ts, 40 ms) while keeping height, then removes the body in one frame.
 // Only opacity moves, so VirtualTranscript's observer places rows once before paint, not every frame. The chevron turns on the fold's token (conversation.css `.cv-rotor`).
 // Reduce Motion, host animation switches (`data-agent-motion="off"`, `data-cmux-motion` off or reduced, a 0 ms token) and pages without Web Animations skip the fade.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
@@ -16,14 +18,28 @@ export const FOLD_EASE_VAR = "--cv-fold-ease";
 export const FOLD_FALLBACK_MS = MOTION_SETTLE_MS;
 
 /// A CSS time ("190ms", ".19s") in ms; undefined if not one.
+const CSS_MIN_RE = /^\s*min\((.*)\)\s*$/;
+const CSS_TIME_RE = /^\s*(-?[\d.]+)(ms|s)\s*$/;
+
 export function cssTimeMs(value: string): number | undefined {
   // A token capped with `min()` (composerStates.css SEND-SLIM): the least time.
-  const capped = /^\s*min\((.*)\)\s*$/.exec(value);
+  const capped = CSS_MIN_RE.exec(value);
   if (capped) {
-    const times = capped[1]!.split(",").map(cssTimeMs);
-    return times.some((time) => time === undefined) ? undefined : Math.min(...(times as number[]));
+    const inner = capped[1]!;
+    let least = Infinity;
+    let start = 0;
+    while (start <= inner.length) {
+      const comma = inner.indexOf(",", start);
+      const part = comma === -1 ? inner.slice(start) : inner.slice(start, comma);
+      const time = cssTimeMs(part);
+      if (time === undefined) return undefined;
+      if (time < least) least = time;
+      if (comma === -1) break;
+      start = comma + 1;
+    }
+    return least;
   }
-  const match = /^\s*(-?[\d.]+)(ms|s)\s*$/.exec(value);
+  const match = CSS_TIME_RE.exec(value);
   if (!match) return undefined;
   const amount = Number(match[1]);
   if (!Number.isFinite(amount)) return undefined;
@@ -47,17 +63,15 @@ export function foldLook(node: Element): FoldLook {
 export const foldMotion = {
   /// The fold's duration on `node`, in ms.
   duration: (node: Element): number => {
-    const style = styleOf(node);
     // A host move duration of 0 (Reduce Motion, animation off) folds at once.
-    if (cssTimeMs(style?.getPropertyValue("--agent-motion-move") ?? "") === 0) return 0;
-    const ms = cssTimeMs(style?.getPropertyValue(FOLD_DURATION_VAR) ?? "") ?? FOLD_FALLBACK_MS;
+    if (cssTimeMs(motionToken(node, "--agent-motion-move")) === 0) return 0;
+    const ms = cssTimeMs(motionToken(node, FOLD_DURATION_VAR)) ?? FOLD_FALLBACK_MS;
     const look = foldLook(node);
     return look === "jump" ? 0 : look === "quick" ? Math.min(ms, MOTION_MS.quick) : ms;
   },
   /// The settle curve (`--cv-fold-ease`), or its generated copy.
-  easing: (node: Element): string => styleOf(node)?.getPropertyValue(FOLD_EASE_VAR).trim() || MOTION_SETTLE,
-  reducedMotion: (): boolean =>
-    typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true,
+  easing: (node: Element): string => motionToken(node, FOLD_EASE_VAR) || MOTION_SETTLE,
+  reducedMotion: (): boolean => typeof window !== "undefined" && prefersReducedMotion(window),
 };
 
 /// Whether a fold may move now: the pane's switch, Reduce Motion, and the app's motion gate (`data-cmux-motion`, as ui/motion/motionMode.ts reads it).

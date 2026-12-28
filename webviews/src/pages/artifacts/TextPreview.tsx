@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import { watchPress } from "../../ui/pressRelease";
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { copiedTextLines, registerVirtualCopy } from "./virtualCopy";
 
@@ -44,12 +45,17 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node) return;
-    const read = () => {
-      const next = node.clientHeight;
-      setViewportHeight((previous) => (previous === next ? previous : next));
-    };
-    read();
-    return observeElementResize(node, read);
+    let lastHeight = node.clientHeight;
+    if (lastHeight > 0) setViewportHeight((previous) => (previous === lastHeight ? previous : lastHeight));
+    return observeElementResize(node, (entry) => {
+      const raw = entry?.contentRect?.height;
+      const next = Math.round(raw && raw > 0 ? raw : node.clientHeight);
+      if (next <= 0 || next === lastHeight) return;
+      lastHeight = next;
+      return () => {
+        flushSync(() => setViewportHeight((previous) => (previous === next ? previous : next)));
+      };
+    });
   }, []);
 
   const [pinned, setPinned] = useState<readonly number[]>(NONE);

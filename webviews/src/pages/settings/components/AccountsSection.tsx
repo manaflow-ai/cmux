@@ -7,6 +7,8 @@ import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
 import type { AccountsCmux } from "../ops";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { CmuxAccountButtons } from "./CmuxAccountButtons";
 import { cmuxAccountView } from "./cmuxAccountView";
 import { TeamsGroup } from "./AccountsTeams";
@@ -83,13 +85,13 @@ export const AccountsSection = memo(function AccountsSection() {
   // Coming back to Settings frees rows a terminal login left busy.
   useEffect(() => {
     const focused = () => {
-      if (document.visibilityState === "visible") void store.runAccounts({ action: "focus" });
+      if (!isPageHidden(document)) void store.runAccounts({ action: "focus" });
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [store]);
   return (

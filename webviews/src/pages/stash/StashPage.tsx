@@ -251,9 +251,18 @@ export function StashPage({ store, strings }: { store: StashStore; strings: Stri
             value={snap.query}
             onChange={(event) => store.setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && snap.query && !event.metaKey && !event.ctrlKey && !event.altKey) {
+              if (
+                event.key === "Escape" &&
+                snap.query &&
+                !event.nativeEvent.isComposing &&
+                event.keyCode !== 229 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.altKey
+              ) {
                 store.setQuery("");
                 event.preventDefault();
+                event.stopPropagation();
               }
             }}
           />

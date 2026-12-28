@@ -22,26 +22,52 @@ function storage(): Storage | undefined {
   }
 }
 
+const projectListCache = new WeakMap<object, { raw: string; value: StoredProjectList | undefined }>();
+
+function cloneJsonValue(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(cloneJsonValue);
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>))
+    if (v !== undefined) copy[k] = cloneJsonValue(v);
+  return copy;
+}
+
+function cloneProjectList(entry: StoredProjectList): StoredProjectList {
+  return {
+    projects: entry.projects.slice(),
+    repos: cloneJsonValue(entry.repos) as Record<string, unknown>,
+  };
+}
+
 /// The last answer a page of this Mac kept, or undefined when none is kept or it is malformed.
 export function storedProjectList(): StoredProjectList | undefined {
+  let store: Storage | undefined;
   let raw: string | null | undefined;
   try {
-    raw = storage()?.getItem(KEY);
+    store = storage();
+    raw = store?.getItem(KEY);
   } catch {
     return undefined;
   }
   // A write holds at most MAX_PROJECTS short paths; anything far larger is not this store's, and is
   // not parsed on a page's first render.
-  if (!raw || raw.length > MAX_TEXT) return undefined;
+  if (!store || !raw || raw.length > MAX_TEXT) return undefined;
+  const cached = projectListCache.get(store);
+  if (cached && cached.raw === raw) return cached.value ? cloneProjectList(cached.value) : undefined;
+  let parsed: StoredProjectList | undefined;
   try {
     const value = JSON.parse(raw) as Partial<StoredProjectList> | null;
-    if (!value || !Array.isArray(value.projects)) return undefined;
-    const projects = value.projects.filter((path): path is string => typeof path === "string" && path.length > 0);
-    const repos = value.repos && typeof value.repos === "object" && !Array.isArray(value.repos) ? value.repos : {};
-    return projects.length > 0 ? { projects, repos } : undefined;
+    if (value && Array.isArray(value.projects)) {
+      const projects = value.projects.filter((path): path is string => typeof path === "string" && path.length > 0);
+      const repos = value.repos && typeof value.repos === "object" && !Array.isArray(value.repos) ? value.repos : {};
+      if (projects.length > 0) parsed = { projects, repos };
+    }
   } catch {
-    return undefined;
+    parsed = undefined;
   }
+  projectListCache.set(store, { raw, value: parsed });
+  return parsed ? cloneProjectList(parsed) : undefined;
 }
 
 /// Keeps a `project.list` answer of this Mac. An empty answer keeps nothing: a page the host has not
@@ -62,7 +88,16 @@ export function storeProjectList(answer: { projects?: unknown; repos?: unknown }
   const text = JSON.stringify({ projects, repos });
   try {
     const store = storage();
-    if (store && store.getItem(KEY) !== text) store.setItem(KEY, text);
+    if (!store) return;
+    if (store.getItem(KEY) !== text) store.setItem(KEY, text);
+    if (text.length <= MAX_TEXT) {
+      projectListCache.set(store, {
+        raw: text,
+        value: cloneProjectList({ projects, repos }),
+      });
+    } else {
+      projectListCache.delete(store);
+    }
   } catch {
     // A full or blocked store leaves each page its own list, as before.
   }

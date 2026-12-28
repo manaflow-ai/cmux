@@ -12,6 +12,7 @@
 // and nothing here runs. Reduce Motion and the cmux motion switch (data-cmux-motion other than full)
 // hold the light still and drop the motion energy: the frame is the settled one.
 
+import { prefersReducedMotion } from "../../mediaQuery";
 import type { GlassShaderDialect } from "../glslDialect";
 import { shaderSource } from "../glslDialect";
 import { PREFILTER_FRAGMENT, PREFILTER_VERTEX } from "./engineShader";
@@ -249,7 +250,7 @@ export class PointerLight {
 export function motionHeld(root: HTMLElement, view: Window): boolean {
   const policy = root.getAttribute("data-cmux-motion");
   if (policy === "off" || policy === "reduced") return true;
-  return typeof view.matchMedia === "function" && view.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return prefersReducedMotion(view);
 }
 
 /** How fast a glass moved this frame (CSS px) as motion energy: a jump up, then 15% less a frame. */

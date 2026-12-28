@@ -221,7 +221,10 @@ impl Hub {
     /// history, content-addressed, so a chat packed again keeps what it had and a chat that
     /// comes back is sent only what is new.
     pub(in crate::hub) fn pack_store(&self, id: &str) -> anyhow::Result<pack::Store> {
-        let chat = self.store.session_dir(id);
+        // The path only (`session_path`): `session_dir` of a fork materializes its whole parent
+        // history into `000000.ndjson` first, and a pack store is not a log record of the chat
+        // (`pack_trust.rs`, `pending_note_to_read`). All log reads still go through `self.store`.
+        let chat = self.store.session_path(id);
         let dir = chat.ok_or_else(|| anyhow::anyhow!("this store keeps no packs"))?.join(PACK_DIR);
         // In the chat's folder, which the store made owner-only; made through the held home.
         crate::home_fs::create_dir_all(&dir, 0o700)?;

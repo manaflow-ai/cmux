@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { ChevronDown } from "../conversation/icons";
 import { useT, type StringKey } from "../i18n";
 import { Button } from "../../../ui/Button";
@@ -50,12 +50,19 @@ export function CustomizeBar({
   const [typed, setTyped] = useState("");
   const busy = outcome.kind === "busy";
   const previewing = state.kind === "preview";
-  if (!customizeBarShows(state, outcome)) return null;
+  const shown = customizeBarShows(state, outcome);
+  useEffect(() => {
+    if (!shown) {
+      setNaming(false);
+      setTyped("");
+    }
+  }, [shown]);
+  if (!shown) return null;
 
   const name = profileName(typed);
   const save = (event: FormEvent) => {
     event.preventDefault();
-    if (!name) return;
+    if (!name || busy) return;
     run("save", name);
     setNaming(false);
     setTyped("");
@@ -90,14 +97,27 @@ export function CustomizeBar({
   const nameForm = naming ? (
     <form className="acpmux-customize-bar-name" onSubmit={save}>
       <input
-        // biome-ignore lint/a11y/noAutofocus: the field opens on the person's own click on Save as profile.
+        // oxlint-disable-next-line jsx-a11y/no-autofocus -- the field opens on the person's own click on Save as profile.
         autoFocus
         value={typed}
         placeholder={t("customizeBar.saveName")}
         aria-label={t("customizeBar.saveName")}
         onChange={(event) => setTyped(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setNaming(false);
+          if (
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setNaming(false);
+          }
         }}
       />
       <Button type="submit" variant="solid" size="sm" disabled={!name || busy}>
@@ -144,7 +164,13 @@ export function CustomizeBar({
           className="acpmux-customize-bar-chip"
           aria-expanded={open}
           aria-controls={bodyId}
-          onClick={() => setOpen((was) => !was)}
+          onClick={() => {
+            if (open) {
+              setNaming(false);
+              setTyped("");
+            }
+            setOpen((was) => !was);
+          }}
         >
           <span className="acpmux-customize-bar-dot" data-state={previewing ? "preview" : "applied"} />
           {previewing ? t("customizeBar.label") : title}

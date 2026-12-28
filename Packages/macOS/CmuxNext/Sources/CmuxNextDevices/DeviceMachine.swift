@@ -43,7 +43,7 @@ package struct DeviceMachine: Sendable, Equatable {
         }
         let message = buildSpace.map { "cmux.device-hub.machine\n\(uuid)\n\($0)" } ?? "cmux.device-hub.machine\n\(uuid)"
         let mac = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: SymmetricKey(data: secret))
-        id = mac.map { String(format: "%02x", $0) }.joined()
+        id = HexEncoding.lowercase(mac)
     }
 
     /// IOPlatformExpertDevice's IOPlatformUUID: the same for every app and user on this Mac.

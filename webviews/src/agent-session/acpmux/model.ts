@@ -586,6 +586,8 @@ export type AcpmuxRow = {
   /// each phrase draws a mark (conversation/ClaimMark.tsx).
   claims?: ClaimCheck[];
   streaming?: boolean;
+  /// Assistant reply text was authoritatively trimmed (leaked `<SYSTEM_MESSAGE>` trailer or hidden error chunk), allowing stream reveal to shrink.
+  trimmed?: boolean;
   pending?: boolean;
   failed?: boolean;
   /// A prompt this pane sent: its delivery state (PromptDelivery).
@@ -1682,6 +1684,7 @@ export type AcpmuxSnapshot = {
   /// acpmux forks a subagent's context into its own chat (`acp.session.fork.subagent.v1`):
   /// subagent chips offer Fork with <model>… / <mode>… (SubagentForkChips.tsx).
   canForkSubagent?: true;
+  canSwitchPeerAccount?: true;
   /// Chat's own machine (Cloud or SSH) opens its side chats there: New side chat and `/side`
   /// (direct.ts `sideChatOnMachine`).
   sideChatOnMachine?: true;
@@ -2184,7 +2187,7 @@ const noteGap = () => TRANSCRIPT_RUN_GAP * chromeScale;
 /// Prepared texts of notes for estimates; cleared past 256, as a row's are.
 const notePrepared = new Map<string, PreparedText | null>();
 function noteHeight(text: string | undefined, width: number): number {
-  if (notePrepared.size > 256) notePrepared.clear();
+  while (notePrepared.size > 256) notePrepared.delete(notePrepared.keys().next().value!);
   // `.cv-tool-note` wraps with `white-space: normal`, so newlines and space runs draw as one space: measure that way,
   // not as the replies' pre-wrap.
   const flat = text?.replace(/\s+/g, " ").trim();
@@ -2315,7 +2318,7 @@ const TOOL_TEXT_INSET_PT = 24;
 /// An opened thought's text (ThoughtRow.tsx): the fold's gap, then parts on 20px lines from the text column, a title
 /// 10px under the text before it (`.cv-thought__title`).
 function openThoughtBody(text: string, width: number): number {
-  if (openedPrepared.size > 256) openedPrepared.clear();
+  while (openedPrepared.size > 256) openedPrepared.delete(openedPrepared.keys().next().value!);
   const room = Math.max(80, width - TOOL_TEXT_INSET_PT * chromeScale);
   let height = gridLength("base") * chromeScale;
   let after = false;
@@ -2333,7 +2336,7 @@ function openThoughtBody(text: string, width: number): number {
 function noticeHeight(text: string, width: number): number {
   const line = toolRowHeight();
   if (!text) return line;
-  if (openedPrepared.size > 256) openedPrepared.clear();
+  while (openedPrepared.size > 256) openedPrepared.delete(openedPrepared.keys().next().value!);
   const lines = textHeight(text, Math.max(80, width), openedPrepared, undefined, 20 * chromeScale);
   return Math.max(line, lines + line - 22 * chromeScale);
 }
@@ -2382,7 +2385,7 @@ function openSendBody(
   let height = 0;
   for (const send of sends) {
     if (!send.text?.trim() || !lineOpen(sessionId, sendDisclosureKey(tool.id, send.index), false, false)) continue;
-    if (openedPrepared.size > 256) openedPrepared.clear();
+    while (openedPrepared.size > 256) openedPrepared.delete(openedPrepared.keys().next().value!);
     height += 12 + 24 + textHeight(send.text.trim(), Math.max(80, width - 62), openedPrepared) + 24 + 12;
   }
   return height;
@@ -2660,7 +2663,7 @@ function inboxThreadCard(
   // A short one-line newest message reads on the line, no card (inboxThreadRead.ts `fitsLine`).
   if (!messageOpened(sessionId, key) && fitsLine(messages?.at(-1)?.text ?? newest)) return messagePreviewLine(true);
   const { lineHeight } = metrics();
-  if (receivedPrepared.size > 256) receivedPrepared.clear();
+  while (receivedPrepared.size > 256) receivedPrepared.delete(receivedPrepared.keys().next().value!);
   const measure = (text: string) => (text ? textHeight(text, Math.max(80, width - 44), receivedPrepared) : lineHeight);
   // 2px above, 4px below, 8px padding each side, as an opened received message's panel.
   const panel = 2 + 4 + 16;
@@ -3882,7 +3885,7 @@ function measuredRowHeight(
     if (!opened && !card) return finish(line + messagePreviewLine(!message.notice));
     const { lineHeight } = metrics();
     const text = message.text;
-    if (receivedPrepared.size > 256) receivedPrepared.clear();
+    while (receivedPrepared.size > 256) receivedPrepared.delete(receivedPrepared.keys().next().value!);
     // A title-only notice opens to its title (agentNotice.ts `openedNoticeText`).
     const shown = text || (message.notice?.title ?? "");
     const whole = shown ? textHeight(shown, Math.max(80, width - 44), receivedPrepared) : lineHeight;

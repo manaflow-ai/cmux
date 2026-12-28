@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 import CmuxNextSettings
 import Foundation
 
@@ -60,26 +60,31 @@ struct DiffRevertState {
     static let maximumUndoBytes = 4 << 20
 
     private(set) var undos: [DiffRevertUndo] = []
+    private var totalUndoBytes = 0
     /// The key or mouse event (its `systemUptime`) the last revert spent: one event, one revert.
     var spentGesture: TimeInterval?
     var running = false
 
     mutating func push(_ undo: DiffRevertUndo) {
         undos.append(undo)
-        while undos.count > Self.maximumUndos || undos.reduce(0, { $0 + $1.undo.patch.utf8.count }) > Self.maximumUndoBytes {
-            undos.removeFirst()
+        totalUndoBytes += undo.undo.patch.utf8.count
+        while undos.count > Self.maximumUndos || totalUndoBytes > Self.maximumUndoBytes {
+            totalUndoBytes -= undos.removeFirst().undo.patch.utf8.count
         }
     }
 
     /// Removes and answers the hunk `token` names, when it was reverted in `repository`.
     mutating func take(_ token: String, in repository: String) -> DiffRevertUndo? {
         guard let index = undos.firstIndex(where: { $0.token == token && $0.repository == repository }) else { return nil }
-        return undos.remove(at: index)
+        let removed = undos.remove(at: index)
+        totalUndoBytes -= removed.undo.patch.utf8.count
+        return removed
     }
 
     /// A new repository: nothing reverted in the old one can come back here.
     mutating func reset() {
         undos.removeAll()
+        totalUndoBytes = 0
     }
 }
 
@@ -118,11 +123,11 @@ extension DiffPageProvider {
         var fields = (params.objectValue ?? [:]).mapValues(\.foundationObject)
         fields["cwd"] = repository
         guard let request = AgentPaneGitDiscard(method: "git." + op.dropFirst("cmux.diff.git.".count), params: fields) else {
-            throw PageError.invalidParams(AgentPaneGitDiscard.invalidMessage)
+            throw PageError.invalidParams("The app refused the revert request.")
         }
         if request.hunk == nil {
             let sources = Set(params["sources"]?.arrayValue?.compactMap(\.stringValue) ?? [])
-            guard sources.isSubset(of: request.paths) else { throw PageError.invalidParams(AgentPaneGitDiscard.invalidMessage) }
+            guard sources.isSubset(of: request.paths) else { throw PageError.invalidParams("The app refused the revert request.") }
             guard let confirmRevert, await confirmRevert(DiffRevertPrompt(request, sources: sources)) else { throw PageError.cancelled }
         }
         switch await reverter.discard(request, in: repository) {
@@ -139,10 +144,10 @@ extension DiffPageProvider {
 
 extension DiffAgentGit: DiffGitReverting {
     public func discard(_ request: AgentPaneGitDiscard, in repository: String) async -> AgentPaneGitDiscard.Outcome {
-        await AgentPaneGitDiscard.run(request, roots: [repository])
+        await local.discard(request, repository)
     }
 
     public func reapply(_ undo: AgentPaneGitDiscard.Undo, in repository: String) async -> String? {
-        await AgentPaneGitDiscard.reapply(undo, cwd: repository, roots: [repository])
+        await local.reapply(undo, repository)
     }
 }

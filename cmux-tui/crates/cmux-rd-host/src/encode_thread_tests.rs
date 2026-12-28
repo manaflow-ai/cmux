@@ -154,3 +154,52 @@ fn a_frame_names_only_the_profile_its_encoder_applied() {
         Some(EncodeProfile::Ultra)
     );
 }
+
+#[test]
+fn wake_coalesces_signals_clears_and_races_cleanly() -> Res<()> {
+    let wake = Arc::new(Wake::new()?);
+    let is_readable = |fd: RawFd| -> bool {
+        let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: one valid pollfd, 0 ms non-blocking check.
+        unsafe { libc::poll(&mut pfd, 1, 0) > 0 && (pfd.revents & libc::POLLIN) != 0 }
+    };
+    let fd = wake.read.as_raw_fd();
+
+    // Idle fast-path clear does not alter pipe state.
+    assert!(!is_readable(fd));
+    wake.clear();
+    assert!(!is_readable(fd));
+
+    // Repeated signals coalesce into a single readable state that one clear drains completely.
+    wake.signal();
+    wake.signal();
+    wake.signal();
+    assert!(is_readable(fd));
+    wake.clear();
+    assert!(!is_readable(fd));
+    // Second clear hits the atomic fast path cleanly.
+    wake.clear();
+    assert!(!is_readable(fd));
+
+    // Concurrent signal/clear stress: no lost final wake and no stranded bytes after final clear.
+    let producer_wake = wake.clone();
+    let producer =
+        std::thread::Builder::new().name("wake-test-producer".into()).spawn(move || {
+            for _ in 0..500 {
+                producer_wake.signal();
+                std::thread::yield_now();
+            }
+        })?;
+    for _ in 0..500 {
+        wake.clear();
+        std::thread::yield_now();
+    }
+    let _ = producer.join();
+    wake.clear();
+    assert!(!is_readable(fd));
+    wake.signal();
+    assert!(is_readable(fd));
+    wake.clear();
+    assert!(!is_readable(fd));
+    Ok(())
+}

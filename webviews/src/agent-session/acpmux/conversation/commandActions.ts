@@ -5,6 +5,7 @@
 // of a compound command is named, with an ellipsis for the rest. A tool's own description takes
 // precedence; the opened Shell block always shows the whole command.
 import type { StringKey, StringValues, Translate } from "../i18n";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { experimentArm } from "../../../experiments/experiment";
 import type { AcpmuxActivity } from "../model";
 import { commandLabelLook, type CommandLabelLook } from "./commandLabel.experiment";
@@ -192,14 +193,22 @@ type ParsedCommand = {
 };
 
 const PARSED_KEPT = 64;
+export const COMMAND_CACHE_MAX_CHARS = 16_384;
+const PARSED_MAX_CHARS = 256_000;
+const ACTIONS_MAX_CHARS = 512_000;
+const LINES_MAX_CHARS = 512_000;
 const parsedCommands = new Map<string, ParsedCommand>();
+let parsedCommandsChars = 0;
 
 function parsedCommand(command: string): ParsedCommand {
-  const cached = parsedCommands.get(command);
-  if (cached !== undefined) {
-    parsedCommands.delete(command);
-    parsedCommands.set(command, cached);
-    return cached;
+  const cacheable = command.length <= COMMAND_CACHE_MAX_CHARS;
+  if (cacheable) {
+    const cached = parsedCommands.get(command);
+    if (cached !== undefined) {
+      parsedCommands.delete(command);
+      parsedCommands.set(command, cached);
+      return cached;
+    }
   }
   const working = workingStep(command);
   let { step, more, bodies } = working;
@@ -255,8 +264,16 @@ function parsedCommand(command: string): ParsedCommand {
     bodies,
     loops,
   };
-  parsedCommands.set(command, entry);
-  if (parsedCommands.size > PARSED_KEPT) parsedCommands.delete(parsedCommands.keys().next().value as string);
+  if (cacheable) {
+    parsedCommands.set(command, entry);
+    parsedCommandsChars += command.length;
+    while (parsedCommands.size > PARSED_KEPT || (parsedCommands.size > 1 && parsedCommandsChars > PARSED_MAX_CHARS)) {
+      const oldest = parsedCommands.keys().next().value;
+      if (oldest === undefined) break;
+      parsedCommands.delete(oldest);
+      parsedCommandsChars = Math.max(0, parsedCommandsChars - oldest.length);
+    }
+  }
   return entry;
 }
 
@@ -1272,19 +1289,29 @@ function fromTo(key: StringKey, args: string[]): Act | undefined {
 /// streaming chat with one long command; chat_switch stream bench). Bounded, oldest out.
 const ACTIONS_KEPT = 256;
 const actionsRead = new Map<string, CommandAction | undefined>();
+let actionsReadChars = 0;
 
 /// What a command did, from the table; undefined if unlisted. The result is shared: read, never
 /// change it.
 export function commandAction(command: string): CommandAction | undefined {
-  if (actionsRead.has(command)) {
+  const cacheable = command.length <= COMMAND_CACHE_MAX_CHARS;
+  if (cacheable && actionsRead.has(command)) {
     const kept = actionsRead.get(command);
     actionsRead.delete(command);
     actionsRead.set(command, kept);
     return kept;
   }
   const action = readCommandAction(command);
-  actionsRead.set(command, action);
-  if (actionsRead.size > ACTIONS_KEPT) actionsRead.delete(actionsRead.keys().next().value as string);
+  if (cacheable) {
+    actionsRead.set(command, action);
+    actionsReadChars += command.length;
+    while (actionsRead.size > ACTIONS_KEPT || (actionsRead.size > 1 && actionsReadChars > ACTIONS_MAX_CHARS)) {
+      const oldest = actionsRead.keys().next().value;
+      if (oldest === undefined) break;
+      actionsRead.delete(oldest);
+      actionsReadChars = Math.max(0, actionsReadChars - oldest.length);
+    }
+  }
   return action;
 }
 
@@ -1667,21 +1694,45 @@ function pipelineSaid(t: Translate, command: string): string | undefined {
 /// Kept per look and finish: a row scrolled into view asks again for a line it drew before, and each
 /// ask is a full shell parse (170 ms of a 7M-event chat's scroll went here). Bounded, oldest out.
 export function commandLine(command: string, look: CommandLabelLook = commandLook(), finished = true): string {
-  const key = `${finished && look !== "command" ? "clean" : "short"}\u0000${command}`;
-  const kept = linesDrawn.get(key);
-  if (kept !== undefined) {
-    linesDrawn.delete(key);
-    linesDrawn.set(key, kept);
-    return kept;
+  const cacheable = command.length <= COMMAND_CACHE_MAX_CHARS;
+  const key = cacheable ? `${finished && look !== "command" ? "clean" : "short"}\u0000${command}` : "";
+  if (cacheable) {
+    const kept = linesDrawn.get(key);
+    if (kept !== undefined) {
+      linesDrawn.delete(key);
+      linesDrawn.set(key, kept);
+      return kept;
+    }
   }
   const line = drawnCommandLine(command, look, finished);
-  linesDrawn.set(key, line);
-  if (linesDrawn.size > LINES_KEPT) linesDrawn.delete(linesDrawn.keys().next().value as string);
+  if (cacheable) {
+    linesDrawn.set(key, line);
+    linesDrawnChars += key.length + line.length;
+    while (linesDrawn.size > LINES_KEPT || (linesDrawn.size > 1 && linesDrawnChars > LINES_MAX_CHARS)) {
+      const oldest = linesDrawn.entries().next().value;
+      if (oldest === undefined) break;
+      linesDrawn.delete(oldest[0]);
+      linesDrawnChars = Math.max(0, linesDrawnChars - (oldest[0].length + oldest[1].length));
+    }
+  }
   return line;
 }
 
 const LINES_KEPT = 1024;
 const linesDrawn = new Map<string, string>();
+let linesDrawnChars = 0;
+
+registerHiddenCacheTrimmer(() => {
+  const dropped = parsedCommands.size + actionsRead.size + linesDrawn.size;
+  if (dropped === 0) return 0;
+  parsedCommands.clear();
+  parsedCommandsChars = 0;
+  actionsRead.clear();
+  actionsReadChars = 0;
+  linesDrawn.clear();
+  linesDrawnChars = 0;
+  return dropped;
+});
 
 /// The cache size, for its test.
 export const commandLinesKept = () => linesDrawn.size;

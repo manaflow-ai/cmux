@@ -200,19 +200,32 @@ nonisolated public struct WebUpdateKeys: Sendable {
     }
 
     static func id(of raw: Data) -> String {
-        SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined().prefix(16).description
+        HexEncoding.lowercase(SHA256.hash(data: raw).prefix(8))
+    }
+
+    /// Reads `web-update-keys.json` raw or raw-deflated (`web-update-keys.json.deflate`, packed by
+    /// `scripts/cmux-next/pack-webviews-chunks.py`) from a resource bundle.
+    static func loadJSON(from bundle: Bundle) -> Data? {
+        if let url = bundle.url(forResource: "web-update-keys", withExtension: "json"),
+           let data = try? Data(contentsOf: url) {
+            return data
+        }
+        guard let url = bundle.url(forResource: "web-update-keys.json", withExtension: "deflate"),
+              let stored = try? Data(contentsOf: url) else {
+            return nil
+        }
+        return try? (stored as NSData).decompressed(using: .zlib) as Data
     }
 
     /// The keys this build trusts.
     public static let bundled: WebUpdateKeys = {
-        let url = Bundle.module.url(forResource: "web-update-keys", withExtension: "json")
         // Beside the web update store, in this build's own Application Support (BuildStatePaths): a dev
         // build's ratchet never touches nightly's. Only inside an app bundle: a test host keeps it in memory.
         let inApp = Bundle.main.bundleURL.pathExtension == "app"
         let ratchet = !inApp ? nil : BuildStatePaths.current.applicationSupport
             .appending(path: Bundle.main.bundleIdentifier ?? "cmux-next", directoryHint: .isDirectory)
             .appending(path: "web-updates/pq-ratchet.json", directoryHint: .notDirectory)
-        return WebUpdateKeys(json: url.flatMap { try? Data(contentsOf: $0) } ?? Data(), ratchet: ratchet)
+        return WebUpdateKeys(json: Self.loadJSON(from: Bundle.module) ?? Data(), ratchet: ratchet)
     }()
 }
 

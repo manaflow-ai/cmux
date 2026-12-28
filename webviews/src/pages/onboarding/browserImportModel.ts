@@ -1,3 +1,4 @@
+import { intl } from "../../ui/intl";
 // Shared browser-import types, helpers, and icon-probing hook used by both ImmersiveOnboarding
 // (Stage 5) and the Command Palette standalone "Import from browser" window (ImportStep).
 import { useEffect, useState } from "react";
@@ -91,14 +92,15 @@ export const IMPORT_KIND_LABELS: Record<string, string> = {
 
 export function formatImmersiveCounts(counts?: BrowserImportCounts | null): string {
   if (!counts) return "";
+  const fmt = intl.NumberFormat();
   const parts: string[] = [];
-  if (counts.bookmarks > 0) parts.push(`${counts.bookmarks.toLocaleString()} bookmarks`);
-  if (counts.history > 0) parts.push(`${counts.history.toLocaleString()} history`);
-  if (counts.openTabs > 0) parts.push(`${counts.openTabs.toLocaleString()} tabs`);
-  if ((counts.extensions ?? 0) > 0) parts.push(`${(counts.extensions ?? 0).toLocaleString()} extensions`);
-  if (counts.cookies > 0) parts.push(`${counts.cookies.toLocaleString()} sign-ins`);
-  if (counts.passwords > 0) parts.push(`${counts.passwords.toLocaleString()} passwords`);
-  if (counts.searchEngines > 0) parts.push(`${counts.searchEngines.toLocaleString()} search engines`);
+  if (counts.bookmarks > 0) parts.push(`${fmt.format(counts.bookmarks)} bookmarks`);
+  if (counts.history > 0) parts.push(`${fmt.format(counts.history)} history`);
+  if (counts.openTabs > 0) parts.push(`${fmt.format(counts.openTabs)} tabs`);
+  if ((counts.extensions ?? 0) > 0) parts.push(`${fmt.format(counts.extensions ?? 0)} extensions`);
+  if (counts.cookies > 0) parts.push(`${fmt.format(counts.cookies)} sign-ins`);
+  if (counts.passwords > 0) parts.push(`${fmt.format(counts.passwords)} passwords`);
+  if (counts.searchEngines > 0) parts.push(`${fmt.format(counts.searchEngines)} search engines`);
   return parts.join(" · ");
 }
 

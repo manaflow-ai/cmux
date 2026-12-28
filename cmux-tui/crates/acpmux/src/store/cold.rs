@@ -423,8 +423,23 @@ impl LocalStore {
             return Ok(None);
         }
         let Some(cloud) = self.cloud()? else { return Ok(None) };
-        let kept = self.write_search_copy(id, &archive)?;
+        let archive_len = match crate::home_fs::symlink_metadata(&archive) {
+            Ok(meta) => meta.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        // `cold.zst` is already zstd-9 compressed; sealing adds framing + AEAD overhead and will
+        // never shrink an archive already past the store's 64 MiB blob cap.
+        if archive_len > cmux_session_cloud::store::MAX_BLOB as u64 {
+            return Err(
+                cmux_session_cloud::offload::TooLarge::unsealed(archive, archive_len).into()
+            );
+        }
         let record = cmux_session_cloud::offload::upload(&archive, &cloud)?;
+        if !self.is_cold(id) || !crate::home_fs::try_exists_nofollow(&archive)? {
+            return Ok(None);
+        }
+        let kept = self.write_search_copy(id, &archive)?;
         let _cold = self.cold.lock(id);
         let _sealed = self.unsealed(id)?;
         if self.held_has_segment(id)? {
@@ -439,7 +454,7 @@ impl LocalStore {
     }
 
     /// Writes [`SEARCH_COPY`] from `archive`, checked against its hashes as any decode is: its
-    /// size. Atomic, and before any upload, so a stub never stands without it.
+    /// size. Atomic, and before committing the stub, so a stub never stands without it.
     pub(super) fn write_search_copy(&self, id: &str, archive: &Path) -> Result<u64> {
         let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), LEVEL)?;
         decode_files(archive, &mut |entry, part, hash| {

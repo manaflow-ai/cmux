@@ -255,6 +255,18 @@ impl LocalStore {
         self.lock_writers().stamps.remove(id);
     }
 
+    /// Drops chat `id`'s read-through log/segment caches when evicted or deleted.
+    pub(super) fn forget_log_caches(&self, id: &str) {
+        self.kind_heads.forget(id);
+        self.kind_index_checks.forget(id);
+        self.kind_lines.forget(id);
+        self.turn_index.forget(id);
+        self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
+        self.segment_table.forget(id);
+        write_if_changed::forget_session_dir(&self.dir(id));
+    }
+
     /// `Store::log_stamp`.
     pub(super) fn read_stamp(&self, id: &str) -> Result<u64> {
         let mut writers = self.lock_writers();
@@ -516,6 +528,8 @@ impl LocalStore {
         // The bytes after the last line passed, at `offset`, when the read stops with them in
         // the buffer: they wait with the end mark.
         let mut tail = 0..0;
+        let session_dir = self.dir(id);
+        let mut blob_cache = blob_offload::BlobReadCache::default();
         'read: loop {
             let waiting = out.len() - kept;
             // The chunk's room, or a chunk more while no line is kept (one line may be larger
@@ -541,8 +555,6 @@ impl LocalStore {
             let n = segment
                 .read_at(offset + waiting as u64, out.get_mut(start..).unwrap_or_default())?;
             out.truncate(start + n);
-            let session_dir = self.dir(id);
-            let mut blob_cache = blob_offload::BlobReadCache::default();
             let mut at = kept;
             while let Some(newline) = out.get(at..).and_then(|rest| memchr::memchr(b'\n', rest)) {
                 let end = at + newline + 1;

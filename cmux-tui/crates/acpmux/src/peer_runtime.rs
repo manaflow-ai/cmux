@@ -111,8 +111,7 @@ impl Peer {
             features: StdMutex::new(Vec::new()),
             mirror: dialer::MirrorLink::default(),
             session_resume_link: AtomicU64::new(0),
-            session_messages: AtomicBool::new(false),
-            agent_channels: AtomicBool::new(false),
+            caps: features::PeerCapabilities::default(),
             person_stop: AtomicBool::new(false),
             withheld: AtomicBool::new(false),
             presented: StdMutex::new(None),
@@ -877,6 +876,7 @@ impl Peer {
     pub(crate) fn link_ended(&self) {
         self.watch_active.store(false, Ordering::SeqCst);
         self.features.lock_or_recover().clear();
+        self.caps.reset();
         // The epoch moves first: the mirror that ends with its inbox sees the link gone, and
         // leaves the origin to the next link (`peer_dialer.rs`).
         self.link_epoch.fetch_add(1, Ordering::SeqCst);

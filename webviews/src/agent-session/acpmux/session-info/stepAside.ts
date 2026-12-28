@@ -11,8 +11,10 @@
 // refused brings it back at once (`cancel`). The person's own toggle, the palette or a reveal ends the
 // step aside too (SessionInfo.tsx `useSessionInfo`). Nothing polls: the header's state, the
 // document's `visibilitychange` and a ResizeObserver on the chat say when something moved.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 /// How much narrower the chat must get to count as a split beside it (a resize by hand is smaller).
 const NARROWED_PX = 40;
@@ -37,7 +39,9 @@ export function useStepAside(lit: readonly string[], shell: HTMLElement | null |
   const stood = useRef<Stood | undefined>(undefined);
   const litKey = lit.join(" ");
   const litNow = useRef(litKey);
-  litNow.current = litKey;
+  useLayoutEffect(() => {
+    litNow.current = litKey;
+  }, [litKey]);
   const step = useCallback(() => {
     stood.current = { lit: litNow.current, width: shell?.clientWidth ?? 0, opened: false };
     setAside(true);
@@ -51,7 +55,7 @@ export function useStepAside(lit: readonly string[], shell: HTMLElement | null |
     const check = () => {
       const at = stood.current;
       if (!at) return;
-      const hidden = document.visibilityState === "hidden";
+      const hidden = isPageHidden(document);
       const narrowed = !!shell && at.width > 0 && shell.clientWidth < at.width - NARROWED_PX;
       if (hidden || narrowed || litNow.current !== at.lit) at.opened = true;
       else if (at.opened) cancel();
@@ -61,11 +65,11 @@ export function useStepAside(lit: readonly string[], shell: HTMLElement | null |
     const settle = setTimeout(() => {
       if (stood.current && !stood.current.opened) cancel();
     }, STEP_ASIDE_SETTLE_MS);
-    document.addEventListener("visibilitychange", check);
+    const stopVisibility = subscribePageVisibilityWake(check);
     const stopResize = shell ? observeElementResize(shell, check) : undefined;
     return () => {
       clearTimeout(settle);
-      document.removeEventListener("visibilitychange", check);
+      stopVisibility();
       stopResize?.();
     };
     // `litKey`: the header's lit tools changing is one of the things that moved.

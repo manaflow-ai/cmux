@@ -954,16 +954,7 @@ export function mentionedRepository(text: string): string | undefined {
   if (text.length <= MAX_MENTIONED_REPO_CHARS && machineRepositories.size === 0) {
     const hit = mentionedRepoCurr.get(text);
     if (hit !== undefined || mentionedRepoCurr.has(text)) return hit;
-    const prevHit = mentionedRepoPrev.get(text);
-    if (prevHit !== undefined || mentionedRepoPrev.has(text)) {
-      if (mentionedRepoCurr.size >= MAX_MENTIONED_REPO_CACHE) {
-        mentionedRepoPrev = mentionedRepoCurr;
-        mentionedRepoCurr = new Map();
-      }
-      mentionedRepoCurr.set(text, prevHit);
-      return prevHit;
-    }
-    const result = scanMentionedRepository(text);
+    const result = mentionedRepoPrev.has(text) ? mentionedRepoPrev.get(text) : scanMentionedRepository(text);
     if (mentionedRepoCurr.size >= MAX_MENTIONED_REPO_CACHE) {
       mentionedRepoPrev = mentionedRepoCurr;
       mentionedRepoCurr = new Map();
@@ -972,6 +963,15 @@ export function mentionedRepository(text: string): string | undefined {
     return result;
   }
   return scanMentionedRepository(text);
+}
+
+/** Releases retained prose strings from `mentionedRepository` when a chat tab hides. */
+export function trimGithubReferencesForHidden(): number {
+  const dropped = mentionedRepoCurr.size + mentionedRepoPrev.size;
+  if (dropped === 0) return 0;
+  mentionedRepoCurr = new Map();
+  mentionedRepoPrev = new Map();
+  return dropped;
 }
 
 /** The repository the latest of `texts` that mentions one mentions (mentionedRepository). */

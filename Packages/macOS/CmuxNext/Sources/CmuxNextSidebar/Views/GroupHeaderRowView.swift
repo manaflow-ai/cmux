@@ -264,16 +264,11 @@ final class GroupHeaderRowView: SidebarRowView {
     var labelFrame: NSRect { pill.frame }
     /// The header's leading mark the members' rail lines up with: the bar, or the quiet styles' dot.
     var leadingMarkFrame: NSRect { pill.isHidden ? dot.frame : pill.frame }
+    var cachedNameTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    var cachedCountTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    var measureLabelTextWidth: @MainActor (String, NSFont) -> CGFloat = GroupHeaderRowView.defaultMeasureLabelTextWidth
     /// The width the name needs to draw whole (`GroupLabelBandTests`).
-    var titleIntrinsicWidth: CGFloat { Self.drawnWidth(name) }
-    /// The width a header label needs to draw its text whole: its text in the font it draws in,
-    /// plus the cell's text inset on both sides. The label's bare measured width is short of it
-    /// (a live capture cut "Frontend" to "Fronte…" and clipped the count's digit).
-    private static func drawnWidth(_ label: ChromeLabel) -> CGFloat {
-        let font = label.font ?? SidebarStyle.headerFont
-        let text = ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width)
-        return max(ceil(label.intrinsicContentSize.width), text + 2 * Metrics.space2)
-    }
+    var titleIntrinsicWidth: CGFloat { drawnNameWidth() }
     /// The group's name and icon: the editor opened by Return or Rename lines up under it (a
     /// plain click here only collapses or expands, as on the rest of the bar).
     var nameHitFrame: NSRect {
@@ -671,7 +666,7 @@ final class GroupHeaderRowView: SidebarRowView {
         }
         // The label's frame sits its text inset left of the column, as a workspace title's does.
         let nx = inner.text(hasLeadingMark: hasIcon || leadsWithMachineMark) - SidebarStyle.labelCellPadding
-        var countWidth = count.stringValue.isEmpty || renaming ? 0 : Self.drawnWidth(count)
+        var countWidth = count.stringValue.isEmpty || renaming ? 0 : drawnCountWidth()
         // A sidebar too narrow for the count drops it rather than drawing it over the trailing controls.
         if nx + countWidth + Metrics.space2 > trailing { countWidth = 0 }
         let nh = ceil(name.intrinsicContentSize.height)

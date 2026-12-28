@@ -26,6 +26,7 @@
 // The agent's cursor and the person's pointer arrive as telepointers: window fractions with a visible
 // flag and age, metadata beside the frame, never drawn into it. Ported from Petal's telepointers
 // (kiruna-labs/petal @ 7ac436a, web-harness/src/telepointer.ts and telepointerDisplay.ts, Apache-2.0).
+import { getMediaQuery } from "../../../ui/mediaQuery";
 import { useSyncExternalStore } from "react";
 import { usePaneView, viewStore } from "../paneViewStore";
 
@@ -573,13 +574,22 @@ export const computerUsePreviewTitle = (preview: ComputerUsePreview): string | u
   preview.app.trim() || undefined;
 
 const roomQuery = `(min-width: ${COMPUTER_USE_PREVIEW_MIN_PANE}px)`;
+
+function getRoomQuery(): MediaQueryList | null {
+  if (typeof window === "undefined") return null;
+  return getMediaQuery(roomQuery, window) ?? null;
+}
+
 const subscribeRoom = (listener: () => void) => {
-  if (typeof window === "undefined" || !window.matchMedia) return () => undefined;
-  const query = window.matchMedia(roomQuery);
+  const query = getRoomQuery();
+  if (!query) return () => undefined;
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
 };
-const hasRoom = () => typeof window === "undefined" || !window.matchMedia || window.matchMedia(roomQuery).matches;
+const hasRoom = () => {
+  const query = getRoomQuery();
+  return !query || query.matches;
+};
 
 /// Whether the pane is wide enough for the card beside the column.
 export function useComputerUsePreviewRoom(): boolean {

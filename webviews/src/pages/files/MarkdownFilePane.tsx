@@ -1,6 +1,7 @@
 // Lazily mounts the real cmux MarkdownEditor (Milkdown + ProseMirror) with the Linear Flush-Left +
 // H1 outline rail (270ms fitted spring trajectory from md-outline-rail-lab Variant 1) and Cmd+S save.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { MarkdownEditor, EditorLabel } from "../markdown/editor";
 import type { HeadingTarget } from "../markdown/links";
 import { outlineHeadingKeys } from "../markdown/outline";
@@ -9,6 +10,8 @@ import { Button } from "../../ui/Button";
 import type { ActiveFileState } from "./store";
 import { motionMode } from "../../ui/motion/motionMode";
 import { useScrollEdges } from "../../ui/scrollEdges";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 export interface ReadingPrefs {
   font: "sans" | "serif" | "mono";
@@ -84,21 +87,42 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(null);
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape"
+      )
+        return;
+      event.preventDefault();
+      setOpen(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  useEffect(() => {
-    const measure = () => {
-      const body = bodyRef.current;
-      const doc = hostRef.current;
-      if (!body) return;
-      const bRect = body.getBoundingClientRect();
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const doc = body.ownerDocument;
+    let pending = false;
+    const readGeometry = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return null;
+      }
+      const currentBody = bodyRef.current;
+      const host = hostRef.current;
+      if (!currentBody) return null;
+      const bRect = currentBody.getBoundingClientRect();
       const h = Math.round(bRect.height);
+      if (h <= 0) return null;
       const nextMax = Math.min(MAX_DASHES * RAIL_PITCH + RAIL_PAD_Y * 2, Math.max(120, h - 32));
-      const firstHeading = doc?.querySelector("h1, h2, h3, h4, h5, h6") as HTMLElement | null;
+      const firstHeading = host?.querySelector("h1, h2, h3, h4, h5, h6") as HTMLElement | null;
       let h1OpticalY = 42;
       if (firstHeading && scrollRef.current) {
         const hRect = firstHeading.getBoundingClientRect();
@@ -107,25 +131,41 @@ export const MarkdownOutlineRail = memo(function MarkdownOutlineRail({
       const rawRailH = Math.max(1, headings.length) * RAIL_PITCH - (RAIL_PITCH - 1) + RAIL_PAD_Y * 2;
       const railH = Math.min(rawRailH, nextMax);
       const railTop = Math.min(Math.max(16, h1OpticalY - RAIL_PAD_Y), Math.max(16, h - railH - 16));
+      return { railTop, maxRailH: nextMax, bodyH: h };
+    };
+    const applyGeometry = (next: { railTop: number; maxRailH: number; bodyH: number }) => {
       setGeometry((prev) =>
-        prev.railTop === railTop && prev.maxRailH === nextMax && prev.bodyH === h
-          ? prev
-          : { railTop, maxRailH: nextMax, bodyH: h },
+        prev.railTop === next.railTop && prev.maxRailH === next.maxRailH && prev.bodyH === next.bodyH ? prev : next,
       );
     };
-    let raf = 0;
-    const scheduleMeasure = () => {
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        measure();
-      });
+    const initial = readGeometry();
+    if (initial) applyGeometry(initial);
+    // Phase 1 reads layout; Phase 2 commits synchronously via flushSync before paint.
+    const onResize = (): (() => void) | undefined => {
+      const next = readGeometry();
+      if (!next) return;
+      return () => {
+        flushSync(() => applyGeometry(next));
+      };
     };
-    scheduleMeasure();
-    window.addEventListener("resize", scheduleMeasure, { passive: true });
+    const onWindowResize = () => {
+      const next = readGeometry();
+      if (next) flushSync(() => applyGeometry(next));
+    };
+    const stopResize = observeElementResize(body, onResize);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readGeometry();
+        if (next) flushSync(() => applyGeometry(next));
+      }
+    }, doc);
+    const fallbackResize = typeof ResizeObserver === "undefined";
+    if (fallbackResize) window.addEventListener("resize", onWindowResize, { passive: true });
     return () => {
-      if (raf) cancelAnimationFrame(raf);
-      window.removeEventListener("resize", scheduleMeasure);
+      stopVisibility();
+      stopResize();
+      if (fallbackResize) window.removeEventListener("resize", onWindowResize);
     };
   }, [headings.length, measureKey, bodyRef, scrollRef, hostRef]);
 
@@ -325,7 +365,16 @@ export function MarkdownFilePane({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.shiftKey ||
+        event.metaKey === event.ctrlKey
+      )
+        return;
+      if (event.key.toLowerCase() === "s") {
         event.preventDefault();
         callbacksRef.current.onSave();
       }

@@ -1,11 +1,22 @@
-public import CmuxNextAgentPane
 import CmuxNextSettings
 public import Foundation
+
+/// Refusal error carrying an acpmux reason code so `CmuxNextDiff` does not depend on `CmuxNextAgentPane`.
+public nonisolated struct DiffSummaryFailure: Error, Sendable, Equatable {
+    public let code: String
+
+    public init(code: String) {
+        self.code = code
+    }
+}
 
 /// Who writes a diff tab's hunk sentences (Plain English, webviews/src/diff-viewer/hunkSummaries.ts):
 /// this Mac's acpmux (`_acpmux/hunk_summary`), on the harness of the chat that opened the tab
 /// when it has one, else the default. acpmux keeps each sentence by the hunk's content hash.
 public struct DiffHunkSummarizer: Sendable {
+    /// Runs `_acpmux/hunk_summary` and returns either the JSON data or an acpmux refusal code.
+    public typealias Call = @Sendable (_ params: [String: any Sendable]) async throws -> (data: Data?, errorCode: String?)
+
     /// `(path, patch)` → `{text, key, cached}` as JSON.
     let summarize: @Sendable (String, String) async throws -> Data
     /// `{ready, harness}` as JSON, running nothing; throws why no harness could answer.
@@ -17,9 +28,9 @@ public struct DiffHunkSummarizer: Sendable {
         self.check = check
     }
 
-    /// Through `environment`'s acpmux, on chat `session`'s harness when given. Nil without acpmux.
-    public static func local(session: String?, environment: AcpmuxEnvironment?) -> DiffHunkSummarizer? {
-        guard let environment else { return nil }
+    /// Through `call` (this Mac's acpmux), on chat `session`'s harness when given. Nil without acpmux.
+    public static func local(session: String?, call: Call?) -> DiffHunkSummarizer? {
+        guard let call else { return nil }
         var chat: [String: any Sendable] = [:]
         if let session, !session.isEmpty { chat["sessionId"] = session }
         let base = chat
@@ -27,11 +38,17 @@ public struct DiffHunkSummarizer: Sendable {
             var params = base
             params["path"] = path
             params["patch"] = patch
-            return try await environment.harness(.hunkSummary, params: params)
+            let reply = try await call(params)
+            if let code = reply.errorCode { throw DiffSummaryFailure(code: code) }
+            guard let data = reply.data else { throw DiffSummaryFailure(code: "cmux.diff.summary_unavailable") }
+            return data
         }, check: {
             var params = base
             params["check"] = true
-            return try await environment.harness(.hunkSummary, params: params)
+            let reply = try await call(params)
+            if let code = reply.errorCode { throw DiffSummaryFailure(code: code) }
+            guard let data = reply.data else { throw DiffSummaryFailure(code: "cmux.diff.summary_unavailable") }
+            return data
         })
     }
 }
@@ -57,8 +74,8 @@ extension DiffPageProvider {
                 return try JSONValue.parse(try await summarizer.check())
             } catch is CancellationError {
                 throw CancellationError()
-            } catch let error as AcpmuxRPCError {
-                return ["ready": false, "reason": .string(error.name ?? "cmux.diff.summary_unavailable")]
+            } catch let error as DiffSummaryFailure {
+                return ["ready": false, "reason": .string(error.code)]
             } catch {
                 return ["ready": false, "reason": "cmux.diff.summary_unavailable"]
             }
@@ -72,16 +89,16 @@ extension DiffPageProvider {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            let reason = (error as? AcpmuxRPCError)?.name ?? "cmux.diff.summary_unavailable"
+            let reason = (error as? DiffSummaryFailure)?.code ?? "cmux.diff.summary_unavailable"
             throw PageError(code: reason, message: "The summary could not be written", retryable: true)
         }
     }
 
-    /// The tab's chat (Send to agent, the brief) and this Mac's acpmux, which writes the hunk
+    /// The tab's chat (Send to agent, the brief) and this Mac's acpmux call, which writes the hunk
     /// sentences on that chat's harness when it has one.
-    public func connect(chat: @escaping () -> DiffTabChat?, acpmux: @escaping () -> AcpmuxEnvironment?) {
+    public func connect(chat: @escaping () -> DiffTabChat?, summarize: @escaping () -> DiffHunkSummarizer.Call?) {
         self.chat = chat
-        summarizer = { DiffHunkSummarizer.local(session: chat()?.session, environment: acpmux()) }
+        summarizer = { DiffHunkSummarizer.local(session: chat()?.session, call: summarize()) }
     }
 
     /// `config` listing the summary ops when this tab has a summarizer: the page's Plain English

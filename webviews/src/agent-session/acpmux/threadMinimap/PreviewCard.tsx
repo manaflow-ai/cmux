@@ -249,7 +249,9 @@ export const PreviewCard = React.forwardRef<
   const self = useRef<HTMLDivElement | null>(null);
   /// Where the card goes, as of the last render: read by `place`, which a commit or a resize runs.
   const at = useRef({ x, center, viewportHeight, layer, side });
-  at.current = { x, center, viewportHeight, layer, side };
+  useLayoutEffect(() => {
+    at.current = { x, center, viewportHeight, layer, side };
+  });
   /// Where the card's row is: the rail's origin in the card's containing block (none without a
   /// layer). Reads only: the anchor and the layer, never the card's own size.
   ///
@@ -347,9 +349,9 @@ export const PreviewCard = React.forwardRef<
   const [open, setOpen] = useState(false);
   /// Whether the pointer is currently inside the preview card (`onPointerEnter`..`onPointerLeave`).
   const pointerInCard = useRef(false);
-  const openRow = useRef(row);
-  if (openRow.current !== row) {
-    openRow.current = row;
+  const [openRow, setOpenRow] = useState(row);
+  if (openRow !== row) {
+    setOpenRow(row);
     if (open) setOpen(false);
   }
   /// The content the card was last placed for: a card for another row centers again on its row.
@@ -511,7 +513,7 @@ export const PreviewCard = React.forwardRef<
       originAt.current = null;
     };
     doc.addEventListener("scroll", scrolled, { capture: true, passive: true });
-    doc.defaultView?.addEventListener("resize", resized);
+    doc.defaultView?.addEventListener("resize", resized, { passive: true });
     return () => {
       observer.disconnect();
       doc.removeEventListener("scroll", scrolled, { capture: true });

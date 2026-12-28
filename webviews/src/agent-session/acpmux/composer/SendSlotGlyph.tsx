@@ -20,6 +20,7 @@ import { Icon } from "../icons/Icon";
 import { Spinner } from "../conversation/icons";
 import { ArrowUpIcon, ReturnIcon, StopIcon } from "../ComposerPickers";
 import { RETURN_GLYPH_PATH } from "../composerPickerModel";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { reducedMotion } from "../threadMinimap/scrollMotion";
 import { sendStopMorph, type SendStopMorphArm } from "./sendStopMorph.experiment";
 import { stopPresence } from "./stopPresence.experiment";
@@ -38,10 +39,7 @@ import {
 } from "./sendSlotGlyphModel";
 import { SLOT_TRANSITIONS, type SlotMorphSet, type SlotState } from "./sendSlotTransitions";
 
-function motionAllowed(): boolean {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
-  return !reducedMotion();
-}
+const motionAllowed = (): boolean => !isPageHidden() && !reducedMotion();
 
 export function GlyphIcon({ glyph }: { glyph: SlotGlyph }) {
   // Resume's ▶ is the mic's kind of glyph, a line icon, never a solid one (cmux#51039): the Resume action's own
@@ -251,18 +249,17 @@ function morphPath(from: SlotGlyph, to: SlotGlyph, progress: number): string {
   const p = easeOut(Math.min(1, Math.max(0, progress)));
   const a = PATHS[from]!;
   const b = PATHS[to]!;
-  return [0, 1]
-    .map((stroke) => {
-      const start = samples(a[stroke]!);
-      const end = samples(b[stroke]!);
-      return start
-        .map(([x, y], index) => {
-          const [ex, ey] = end[index]!;
-          return `${index === 0 ? "M" : "L"}${(x + (ex - x) * p).toFixed(2)} ${(y + (ey - y) * p).toFixed(2)}`;
-        })
-        .join("");
-    })
-    .join("");
+  let out = "";
+  for (let stroke = 0; stroke < 2; stroke += 1) {
+    const start = samples(a[stroke]!);
+    const end = samples(b[stroke]!);
+    for (let i = 0; i < start.length; i += 1) {
+      const [x, y] = start[i]!;
+      const [ex, ey] = end[i]!;
+      out += `${i === 0 ? "M" : "L"}${(x + (ex - x) * p).toFixed(2)} ${(y + (ey - y) * p).toFixed(2)}`;
+    }
+  }
+  return out;
 }
 
 function PathMorph({
@@ -290,7 +287,7 @@ function PathMorph({
     const start = now();
     let frame = 0;
     const tick = () => {
-      const elapsed = now() - start;
+      const elapsed = isPageHidden(node.ownerDocument) ? MORPH_MS : now() - start;
       node.setAttribute("d", morphPath(from, to, elapsed / MORPH_MS));
       if (elapsed >= MORPH_MS) end.current?.();
       else frame = requestAnimationFrame(tick);

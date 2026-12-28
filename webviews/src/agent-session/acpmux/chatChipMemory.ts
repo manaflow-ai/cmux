@@ -48,7 +48,8 @@ function writeAll<T extends { at: number }>(key: string, next: Record<string, T>
   const raw = JSON.stringify(next);
   caches.set(key, { raw, all: next });
   try {
-    globalThis.localStorage?.setItem(key, raw);
+    const storage = globalThis.localStorage;
+    if (storage && storage.getItem(key) !== raw) storage.setItem(key, raw);
   } catch {
     // Storage unavailable: this page still keeps it until it reloads.
   }

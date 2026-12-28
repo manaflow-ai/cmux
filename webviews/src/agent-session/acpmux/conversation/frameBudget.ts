@@ -22,6 +22,7 @@
 // hidden page counts no gap.
 
 import { slackTimersFor } from "../../../pages/shared/slackTimers";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { frameTally } from "./frameTally";
 
 /// The mark on the chat, or on any element over it (gallery variants, test pages).
@@ -228,13 +229,14 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
     handle = undefined;
     if (disposed) return;
     const now = time.now();
-    const gap = doc.visibilityState === "hidden" || last === undefined ? undefined : at - last;
+    const pageHidden = isPageHidden(doc);
+    const gap = pageHidden || last === undefined ? undefined : at - last;
     if (gap !== undefined) {
       // The always-on frame tally (frameTally.ts), read by `cmux debug perf frames` and the frame goal.
       frameTally.note(gap);
       if (state.frame(gap, now)) apply();
     }
-    last = doc.visibilityState === "hidden" ? undefined : at;
+    last = pageHidden ? undefined : at;
     quiet = !poked && gap !== undefined && gap <= 2 * FRAME ? quiet + 1 : 0;
     poked = false;
     // Idle: stop reading. Still minimal: healthy after HEALTHY_FOR with no work. Only a loop that stopped on

@@ -12,7 +12,7 @@ import { pageError } from "../shared/pageClient";
 import { CloudPage } from "./CloudPage";
 import table from "./generated/strings.json";
 import { MockCloudProvider, sampleMachines } from "./mockProvider";
-import { CloudOps } from "./ops";
+import { ACTION_RUN, CloudOps } from "./ops";
 import { CLOUD_RESTART_MIN_MS, CloudStore } from "./store";
 import { teardownDom } from "../../../test/support/domTeardown";
 
@@ -302,3 +302,147 @@ test("a kept list leaves when the account read fails for good", async () => {
     await page.unmount();
   }
 });
+
+for (const recovery of ["backoff", "event", "snapshot error"] as const) {
+  test(`a machine selected during a drop shows its own forwards and snapshots after ${recovery}`, async () => {
+    jest.useFakeTimers();
+    const provider = new MockCloudProvider();
+    const [machine, other] = provider.machines;
+    for (const [index, owner] of [other, machine].entries()) {
+      provider.forwards.push({
+        machine: owner.id,
+        port: 3000,
+        host: "127.0.0.1",
+        localPort: 51000 + index,
+        scheme: "http",
+        url: `http://127.0.0.1:${51000 + index}/`,
+        generation: 1,
+        state: "up",
+      });
+    }
+    const store = new CloudStore(provider);
+    const page = await render(store);
+    try {
+      await act(settle);
+      const row = [...page.rootElement.querySelectorAll<HTMLElement>(".cloud-machine")].find(
+        (node) => node.querySelector(".cloud-machine-title")?.textContent === machine.name,
+      );
+      if (recovery === "snapshot error") {
+        // The snapshot owner answers with a real error while the port read loses the link.
+        const call = provider.call.bind(provider);
+        provider.call = async <R,>(op: string, params: unknown) => {
+          if (provider.offline && op === CloudOps.snapshotList)
+            throw pageError("cmux.cloud.upstream_error", "Snapshot list unavailable");
+          return call<R>(op, params);
+        };
+      }
+      provider.offline = true;
+      await act(async () => {
+        row!.click();
+        await settle();
+      });
+      expect(store.getSnapshot().connection).toBe("disconnected");
+      expect(store.getSnapshot().selection).toBe(machine.id);
+      expect(page.rootElement.querySelector(".cloud-forward")).toBeNull();
+      provider.offline = false;
+      await act(async () => {
+        if (recovery !== "backoff") provider.emitUpsert({ ...other, name: "changed" });
+        else jest.advanceTimersByTime(CLOUD_RESTART_MIN_MS);
+        await settle();
+      });
+      expect(store.getSnapshot().connection).toBe("connected");
+      expect(store.getSnapshot().selection).toBe(machine.id);
+      expect([...page.rootElement.querySelectorAll(".cloud-forward-local")].map((node) => node.textContent)).toEqual([
+        "127.0.0.1:51001",
+      ]);
+      if (recovery === "snapshot error") {
+        expect(store.getSnapshot().errorCode).toBe("cmux.cloud.upstream_error");
+        expect(page.rootElement.querySelector(".cloud-snapshot")).toBeNull();
+      } else expect(page.rootElement.querySelector(".cloud-snapshot")?.textContent).toContain("before upgrade");
+      // A second machine event and the old retry timer must not replay the recovery.
+      await act(async () => {
+        provider.emitUpsert({ ...machine, name: "renamed" });
+        jest.advanceTimersByTime(CLOUD_RESTART_MIN_MS);
+        await settle();
+      });
+      expect(provider.calls.filter(({ op }) => op === CloudOps.portList).map(({ params }) => params)).toEqual([
+        { machine: machine.id },
+        { machine: machine.id },
+      ]);
+      expect(provider.calls.some(({ op }) => op === CloudOps.portForward || op === CloudOps.browserOpen)).toBe(false);
+    } finally {
+      await page.unmount();
+      jest.useRealTimers();
+    }
+  });
+}
+
+for (const next of ["create", "switch machine", "create before a late error"] as const) {
+  test(`a delayed reconnect snapshot read cannot undo a newer choice: ${next}`, async () => {
+    jest.useFakeTimers();
+    const provider = new MockCloudProvider();
+    const [first, second] = provider.machines;
+    const store = new CloudStore(provider);
+    const page = await render(store);
+    const click = async (selector: string) => {
+      await act(async () => {
+        page.rootElement.querySelector<HTMLElement>(selector)!.click();
+        await settle();
+      });
+    };
+    const snapshots = () => [...page.rootElement.querySelectorAll(".cloud-snapshot")].map((node) => node.textContent);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    try {
+      await act(settle);
+      provider.offline = true;
+      await click(".cloud-machine");
+      expect(store.getSnapshot().selection).toBe(first.id);
+      expect(store.getSnapshot().connection).toBe("disconnected");
+
+      // Capture the owner's answer before a later click changes the selection or the list.
+      const call = provider.call.bind(provider);
+      let captured = false;
+      provider.call = async <R,>(op: string, params: unknown) => {
+        const answer = await call<R>(op, params);
+        if (!captured && op === CloudOps.snapshotList && (params as { machine?: string }).machine === first.id) {
+          captured = true;
+          await held;
+          if (next === "create before a late error") throw pageError("cmux.protocol.transport", "old link lost");
+        }
+        return answer;
+      };
+      provider.offline = false;
+      await act(async () => {
+        provider.emitUpsert({ ...first, name: "changed" });
+        await settle();
+      });
+      expect(captured).toBe(true);
+      expect(snapshots()).toHaveLength(0);
+      expect(store.getSnapshot().detail?.ports).toEqual([]);
+      if (next === "switch machine") {
+        await click(".cloud-machine:not(.selected)");
+        expect(store.getSnapshot().selection).toBe(second.id);
+        expect(snapshots()[0]).toContain("warm cache");
+      } else {
+        await click(".cloud-snapshot-create");
+        expect(snapshots()).toHaveLength(3);
+        expect(provider.snapshots.filter((snapshot) => snapshot.machine === first.id)).toHaveLength(3);
+      }
+      const shown = snapshots();
+      await act(async () => {
+        release();
+        await settle();
+      });
+      expect(snapshots()).toEqual(shown);
+      expect(store.getSnapshot().selection).toBe(next === "switch machine" ? second.id : first.id);
+      expect(store.getSnapshot().connection).toBe("connected");
+      expect(store.getSnapshot().error).toBeUndefined();
+      expect(provider.calls.filter(({ op }) => op === ACTION_RUN)).toHaveLength(next === "switch machine" ? 0 : 1);
+    } finally {
+      release();
+      await page.unmount();
+      jest.useRealTimers();
+    }
+  });
+}
