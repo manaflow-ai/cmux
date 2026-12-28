@@ -33,7 +33,6 @@ use quick_xml::XmlVersion;
 use quick_xml::escape::escape;
 use quick_xml::events::{BytesStart, Event};
 use sha2::{Digest, Sha256};
-use std::fmt::Write as _;
 
 /// Largest accepted SVG icon asset, before and after sanitizing.
 pub const MAX_SVG_ICON_BYTES: usize = 64 * 1024;
@@ -49,113 +48,8 @@ const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 /// Every kept `id` and `url(#id)` target starts with this prefix.
 const ID_PREFIX: &str = "cmux-icon-";
 
-/// Static shapes, grouping, gradients, clipping, masking and text. No
-/// scripting, links, `use`, images, filters, patterns, styles, animation,
-/// `foreignObject` or fonts: each of those can run code, load a resource or
-/// amplify rendering work.
-const ALLOWED_ELEMENTS: &[&str] = &[
-    "svg",
-    "g",
-    "defs",
-    "title",
-    "desc",
-    "path",
-    "rect",
-    "circle",
-    "ellipse",
-    "line",
-    "polyline",
-    "polygon",
-    "text",
-    "tspan",
-    "linearGradient",
-    "radialGradient",
-    "stop",
-    "clipPath",
-    "mask",
-];
-
 /// Elements whose character data is kept.
 const TEXT_ELEMENTS: &[&str] = &["title", "desc", "text", "tspan"];
-
-/// Geometry and presentation attributes. No `style`, `class`, `href`,
-/// `xlink:*`, `xml:*`, event handlers or animation targets.
-const ALLOWED_ATTRIBUTES: &[&str] = &[
-    "id",
-    "d",
-    "x",
-    "y",
-    "x1",
-    "y1",
-    "x2",
-    "y2",
-    "cx",
-    "cy",
-    "r",
-    "rx",
-    "ry",
-    "fx",
-    "fy",
-    "fr",
-    "dx",
-    "dy",
-    "width",
-    "height",
-    "viewBox",
-    "preserveAspectRatio",
-    "points",
-    "transform",
-    "offset",
-    "gradientUnits",
-    "gradientTransform",
-    "spreadMethod",
-    "clipPathUnits",
-    "maskUnits",
-    "maskContentUnits",
-    "fill",
-    "fill-opacity",
-    "fill-rule",
-    "stroke",
-    "stroke-width",
-    "stroke-linecap",
-    "stroke-linejoin",
-    "stroke-miterlimit",
-    "stroke-opacity",
-    "opacity",
-    "color",
-    "clip-path",
-    "clip-rule",
-    "mask",
-    "stop-color",
-    "stop-opacity",
-    "display",
-    "visibility",
-    "vector-effect",
-    "shape-rendering",
-    "paint-order",
-    "font-size",
-    "font-weight",
-    "font-style",
-    "text-anchor",
-    "dominant-baseline",
-    "letter-spacing",
-];
-
-/// CSS functions an attribute value may call. `url` is further limited to a
-/// same-document fragment.
-const ALLOWED_FUNCTIONS: &[&str] = &[
-    "url",
-    "matrix",
-    "translate",
-    "scale",
-    "rotate",
-    "skewx",
-    "skewy",
-    "rgb",
-    "rgba",
-    "hsl",
-    "hsla",
-];
 
 struct Frame {
     /// The canonical element name when it is written to the output.
@@ -180,6 +74,16 @@ fn push_markup(pieces: &mut Vec<Piece>, text: &str) {
     } else {
         pieces.push(Piece::Markup(text.to_owned()));
     }
+}
+
+fn with_markup(pieces: &mut Vec<Piece>, cap_hint: usize, f: impl FnOnce(&mut String)) {
+    if let Some(Piece::Markup(last)) = pieces.last_mut() {
+        f(last);
+        return;
+    }
+    let mut buf = String::with_capacity(cap_hint);
+    f(&mut buf);
+    pieces.push(Piece::Markup(buf));
 }
 
 /// Sanitize an SVG icon into its canonical stored form (see the module docs).
@@ -249,24 +153,38 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
                     );
                     root_seen = true;
                 }
-                let attributes = read_attributes(&start)?;
                 let parent_kept = stack.last().is_none_or(|frame| frame.kept.is_some());
                 let kept = parent_kept.then(|| allowed_element(start.name().as_ref())).flatten();
+                let attributes = if kept.is_some() {
+                    read_attributes(&start)?
+                } else {
+                    validate_attributes(&start)?;
+                    Vec::new()
+                };
                 let in_reference = stack.last().is_some_and(|frame| frame.in_reference)
                     || matches!(kept, Some("mask" | "clipPath"));
                 let mut reference_id = None;
                 if let Some(name) = kept {
                     for frame in &stack {
                         if let Some(id) = &frame.reference_id {
-                            *reference_sizes.entry(id.clone()).or_default() += 1;
+                            if let Some(count) = reference_sizes.get_mut(id) {
+                                *count = count.saturating_add(1);
+                            } else {
+                                reference_sizes.insert(id.clone(), 1);
+                            }
                         }
                     }
                     let root = stack.is_empty();
-                    let mut open = format!("<{name}");
-                    if root {
-                        let _ = write!(open, r#" xmlns="{SVG_NAMESPACE}""#);
-                    }
-                    push_markup(&mut pieces, &open);
+                    let cap_hint = if pieces.is_empty() { text.len() } else { 64 };
+                    with_markup(&mut pieces, cap_hint, |buf| {
+                        buf.push('<');
+                        buf.push_str(name);
+                        if root {
+                            buf.push_str(r#" xmlns=""#);
+                            buf.push_str(SVG_NAMESPACE);
+                            buf.push('"');
+                        }
+                    });
                     for attribute in attributes {
                         let key = attribute.key;
                         if (root && matches!(key, "width" | "height"))
@@ -276,7 +194,11 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
                         }
                         if matches!(key, "mask" | "clip-path")
                             && !(attribute.targets.len() == 1
-                                && attribute.value == format!("url(#{})", attribute.targets[0]))
+                                && attribute
+                                    .value
+                                    .strip_prefix("url(#")
+                                    .and_then(|s| s.strip_suffix(')'))
+                                    == attribute.targets.first().map(String::as_str))
                         {
                             continue;
                         }
@@ -292,7 +214,13 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
                             }
                         }
                         if attribute.targets.is_empty() {
-                            push_markup(&mut pieces, &format!(r#" {key}="{}""#, attribute.value));
+                            with_markup(&mut pieces, 64, |buf| {
+                                buf.push(' ');
+                                buf.push_str(key);
+                                buf.push_str("=\"");
+                                buf.push_str(&attribute.value);
+                                buf.push('"');
+                            });
                         } else {
                             pieces.push(Piece::Reference {
                                 key,
@@ -301,7 +229,7 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
                             });
                         }
                     }
-                    push_markup(&mut pieces, ">");
+                    with_markup(&mut pieces, 16, |buf| buf.push('>'));
                 }
                 stack.push(Frame {
                     kept,
@@ -314,7 +242,11 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
                 let frame =
                     stack.pop().context("bad request: svg icon has an unmatched end tag")?;
                 if let Some(name) = frame.kept {
-                    push_markup(&mut pieces, &format!("</{name}>"));
+                    with_markup(&mut pieces, 32, |buf| {
+                        buf.push_str("</");
+                        buf.push_str(name);
+                        buf.push('>');
+                    });
                 }
             }
             Event::Empty(_) => bail!("bad request: svg icon parser returned an unexpanded element"),
@@ -345,24 +277,38 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
         root_seen && stack.is_empty(),
         "bad request: svg icon has no complete <svg> root"
     );
-    let mut output = String::with_capacity(text.len());
     let mut reference_work = 0usize;
-    for piece in pieces {
-        match piece {
-            Piece::Markup(markup) => output.push_str(&markup),
-            Piece::Reference { key, value, targets } => {
-                if targets.iter().all(|target| ids.contains(target)) {
-                    if matches!(key, "mask" | "clip-path") {
-                        reference_work += targets
-                            .iter()
-                            .map(|target| reference_sizes.get(target).copied().unwrap_or(0))
-                            .sum::<usize>();
+    let output = if pieces.len() == 1 && matches!(pieces.first(), Some(Piece::Markup(_))) {
+        match pieces.into_iter().next() {
+            Some(Piece::Markup(markup)) => markup,
+            _ => String::new(),
+        }
+    } else {
+        let mut output = String::with_capacity(text.len());
+        for piece in pieces {
+            match piece {
+                Piece::Markup(markup) => output.push_str(&markup),
+                Piece::Reference { key, value, targets } => {
+                    if targets.iter().all(|target| ids.contains(target)) {
+                        if matches!(key, "mask" | "clip-path") {
+                            reference_work = reference_work.saturating_add(
+                                targets
+                                    .iter()
+                                    .map(|target| reference_sizes.get(target).copied().unwrap_or(0))
+                                    .sum::<usize>(),
+                            );
+                        }
+                        output.push(' ');
+                        output.push_str(key);
+                        output.push_str("=\"");
+                        output.push_str(&value);
+                        output.push('"');
                     }
-                    let _ = write!(output, r#" {key}="{value}""#);
                 }
             }
         }
-    }
+        output
+    };
     anyhow::ensure!(
         reference_work <= MAX_SVG_ICON_REFERENCE_WORK,
         "bad request: svg icon masks and clip paths draw more than {MAX_SVG_ICON_REFERENCE_WORK} elements"
@@ -377,17 +323,123 @@ pub fn sanitize_svg_icon(input: &[u8]) -> anyhow::Result<String> {
 
 /// The icon wire string (`svg:sha256-<64 hex>`) naming sanitized SVG text.
 pub fn svg_icon_wire(sanitized: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    const PREFIX: &[u8] = b"svg:sha256-";
     let digest = Sha256::digest(sanitized.as_bytes());
-    let mut wire = String::with_capacity(11 + 64);
-    wire.push_str("svg:sha256-");
-    for byte in digest {
-        let _ = write!(wire, "{byte:02x}");
+    let mut buf = vec![0u8; PREFIX.len().saturating_add(64)];
+    let (head, tail) = buf.split_at_mut(PREFIX.len());
+    head.copy_from_slice(PREFIX);
+    for (&byte, pair) in digest.iter().zip(tail.chunks_exact_mut(2)) {
+        if let [hi, lo] = pair {
+            *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+        }
     }
-    wire
+    String::from_utf8(buf).unwrap_or_default()
 }
 
 fn allowed_element(name: &[u8]) -> Option<&'static str> {
-    ALLOWED_ELEMENTS.iter().copied().find(|allowed| allowed.as_bytes() == name)
+    match name {
+        b"svg" => Some("svg"),
+        b"g" => Some("g"),
+        b"defs" => Some("defs"),
+        b"title" => Some("title"),
+        b"desc" => Some("desc"),
+        b"path" => Some("path"),
+        b"rect" => Some("rect"),
+        b"circle" => Some("circle"),
+        b"ellipse" => Some("ellipse"),
+        b"line" => Some("line"),
+        b"polyline" => Some("polyline"),
+        b"polygon" => Some("polygon"),
+        b"text" => Some("text"),
+        b"tspan" => Some("tspan"),
+        b"linearGradient" => Some("linearGradient"),
+        b"radialGradient" => Some("radialGradient"),
+        b"stop" => Some("stop"),
+        b"clipPath" => Some("clipPath"),
+        b"mask" => Some("mask"),
+        _ => None,
+    }
+}
+
+fn allowed_attribute(key: &[u8]) -> Option<&'static str> {
+    match key {
+        b"id" => Some("id"),
+        b"d" => Some("d"),
+        b"x" => Some("x"),
+        b"y" => Some("y"),
+        b"x1" => Some("x1"),
+        b"y1" => Some("y1"),
+        b"x2" => Some("x2"),
+        b"y2" => Some("y2"),
+        b"cx" => Some("cx"),
+        b"cy" => Some("cy"),
+        b"r" => Some("r"),
+        b"rx" => Some("rx"),
+        b"ry" => Some("ry"),
+        b"fx" => Some("fx"),
+        b"fy" => Some("fy"),
+        b"fr" => Some("fr"),
+        b"dx" => Some("dx"),
+        b"dy" => Some("dy"),
+        b"width" => Some("width"),
+        b"height" => Some("height"),
+        b"viewBox" => Some("viewBox"),
+        b"preserveAspectRatio" => Some("preserveAspectRatio"),
+        b"points" => Some("points"),
+        b"transform" => Some("transform"),
+        b"offset" => Some("offset"),
+        b"gradientUnits" => Some("gradientUnits"),
+        b"gradientTransform" => Some("gradientTransform"),
+        b"spreadMethod" => Some("spreadMethod"),
+        b"clipPathUnits" => Some("clipPathUnits"),
+        b"maskUnits" => Some("maskUnits"),
+        b"maskContentUnits" => Some("maskContentUnits"),
+        b"fill" => Some("fill"),
+        b"fill-opacity" => Some("fill-opacity"),
+        b"fill-rule" => Some("fill-rule"),
+        b"stroke" => Some("stroke"),
+        b"stroke-width" => Some("stroke-width"),
+        b"stroke-linecap" => Some("stroke-linecap"),
+        b"stroke-linejoin" => Some("stroke-linejoin"),
+        b"stroke-miterlimit" => Some("stroke-miterlimit"),
+        b"stroke-opacity" => Some("stroke-opacity"),
+        b"opacity" => Some("opacity"),
+        b"color" => Some("color"),
+        b"clip-path" => Some("clip-path"),
+        b"clip-rule" => Some("clip-rule"),
+        b"mask" => Some("mask"),
+        b"stop-color" => Some("stop-color"),
+        b"stop-opacity" => Some("stop-opacity"),
+        b"display" => Some("display"),
+        b"visibility" => Some("visibility"),
+        b"vector-effect" => Some("vector-effect"),
+        b"shape-rendering" => Some("shape-rendering"),
+        b"paint-order" => Some("paint-order"),
+        b"font-size" => Some("font-size"),
+        b"font-weight" => Some("font-weight"),
+        b"font-style" => Some("font-style"),
+        b"text-anchor" => Some("text-anchor"),
+        b"dominant-baseline" => Some("dominant-baseline"),
+        b"letter-spacing" => Some("letter-spacing"),
+        _ => None,
+    }
+}
+
+/// Validates all attributes on a dropped element without allocating kept values.
+fn validate_attributes(start: &BytesStart<'_>) -> anyhow::Result<()> {
+    for attribute in start.attributes() {
+        let attribute = attribute.map_err(|error| {
+            anyhow::anyhow!("bad request: svg icon attribute is malformed: {error}")
+        })?;
+        let _ = attribute.normalized_value(XmlVersion::Implicit1_0).map_err(|error| {
+            anyhow::anyhow!(
+                "bad request: svg icon attribute value (entity or character reference): {error}"
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// One kept attribute in canonical form: `value` needs no escaping (it is
@@ -413,10 +465,7 @@ fn read_attributes(start: &BytesStart<'_>) -> anyhow::Result<Vec<KeptAttribute>>
                 "bad request: svg icon attribute value (entity or character reference): {error}"
             )
         })?;
-        let key = attribute.key.as_ref();
-        let Some(name) =
-            ALLOWED_ATTRIBUTES.iter().copied().find(|allowed| allowed.as_bytes() == key)
-        else {
+        let Some(name) = allowed_attribute(attribute.key.as_ref()) else {
             continue;
         };
         if name == "id" {
@@ -447,50 +496,103 @@ fn prefixed_id(id: &str) -> String {
 /// only [`ALLOWED_FUNCTIONS`], with `url()` naming a same-document fragment.
 /// Returns the value with every `url(...)` rewritten to `url(#<prefixed id>)`
 /// and the prefixed ids it names, or `None` to drop the attribute.
+#[inline]
+fn is_allowed_function(name: &str) -> bool {
+    name.eq_ignore_ascii_case("url")
+        || name.eq_ignore_ascii_case("matrix")
+        || name.eq_ignore_ascii_case("translate")
+        || name.eq_ignore_ascii_case("scale")
+        || name.eq_ignore_ascii_case("rotate")
+        || name.eq_ignore_ascii_case("skewx")
+        || name.eq_ignore_ascii_case("skewy")
+        || name.eq_ignore_ascii_case("rgb")
+        || name.eq_ignore_ascii_case("rgba")
+        || name.eq_ignore_ascii_case("hsl")
+        || name.eq_ignore_ascii_case("hsla")
+}
+
 fn canonical_attribute_value(value: &str) -> Option<(String, Vec<String>)> {
-    if value.len() > MAX_SVG_ICON_BYTES
-        || !value.bytes().all(|byte| (0x20..0x7f).contains(&byte))
-        || value.bytes().any(|byte| b"\\<>\"'`;{}@!&".contains(&byte))
-    {
+    if value.len() > MAX_SVG_ICON_BYTES {
         return None;
     }
-    // Each `(` must consume one `)`, so a surplus `)` is unbalanced.
-    if value.matches(')').count() != value.matches('(').count() {
-        return None;
-    }
-    let mut output = String::with_capacity(value.len());
-    let mut targets = Vec::new();
-    let mut index = 0;
-    while let Some(offset) = value[index..].find('(') {
-        let open = index + offset;
-        let name_start = value[..open]
-            .rfind(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
-            .map_or(0, |at| at + 1);
-        let name = value[name_start..open].to_ascii_lowercase();
-        if !ALLOWED_FUNCTIONS.contains(&name.as_str()) {
+    let mut opens = 0usize;
+    let mut closes = 0usize;
+    for &byte in value.as_bytes() {
+        if !(0x20..0x7f).contains(&byte)
+            || matches!(
+                byte,
+                b'\\' | b'<' | b'>' | b'"' | b'\'' | b'`' | b';' | b'{' | b'}' | b'@' | b'!' | b'&'
+            )
+        {
             return None;
         }
-        let close = value[open..].find(')').map(|at| open + at)?;
-        let argument = &value[open + 1..close];
+        if byte == b'(' {
+            opens = opens.saturating_add(1);
+        } else if byte == b')' {
+            closes = closes.saturating_add(1);
+        }
+    }
+    // Each `(` must consume one `)`, so a surplus `)` is unbalanced.
+    if opens != closes {
+        return None;
+    }
+    if opens == 0 {
+        return Some((value.to_owned(), Vec::new()));
+    }
+    let mut output: Option<String> = None;
+    let mut targets = Vec::new();
+    let mut index = 0usize;
+    while let Some(offset) = value.get(index..).and_then(|s| s.find('(')) {
+        let open = index.saturating_add(offset);
+        let name_start = value
+            .get(..open)?
+            .rfind(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
+            .map_or(0, |at| at.saturating_add(1));
+        let name = value.get(name_start..open)?;
+        if !is_allowed_function(name) {
+            return None;
+        }
+        let close = value.get(open..)?.find(')').map(|at| open.saturating_add(at))?;
+        let argument = value.get(open.saturating_add(1)..close)?;
         if argument.contains('(') {
             return None;
         }
-        if name == "url" {
+        if name.eq_ignore_ascii_case("url") {
             let id = argument.trim_matches(' ').strip_prefix('#')?;
             if !is_icon_id(id) {
                 return None;
             }
             let target = prefixed_id(id);
-            output.push_str(&value[index..name_start]);
-            let _ = write!(output, "url(#{target})");
+            let out = output.get_or_insert_with(|| {
+                let mut s = String::with_capacity(value.len().saturating_add(ID_PREFIX.len()));
+                if let Some(head) = value.get(..index) {
+                    s.push_str(head);
+                }
+                s
+            });
+            if let Some(seg) = value.get(index..name_start) {
+                out.push_str(seg);
+            }
+            out.push_str("url(#");
+            out.push_str(&target);
+            out.push(')');
             targets.push(target);
-        } else {
-            output.push_str(&value[index..=close]);
+        } else if let Some(out) = output.as_mut()
+            && let Some(seg) = value.get(index..=close)
+        {
+            out.push_str(seg);
         }
-        index = close + 1;
+        index = close.saturating_add(1);
     }
-    output.push_str(&value[index..]);
-    Some((output, targets))
+    match output {
+        Some(mut out) => {
+            if let Some(rest) = value.get(index..) {
+                out.push_str(rest);
+            }
+            Some((out, targets))
+        }
+        None => Some((value.to_owned(), targets)),
+    }
 }
 
 /// The five XML entities and character references; anything else (an entity a
@@ -553,7 +655,12 @@ fn push_text(pieces: &mut Vec<Piece>, frame: Option<&Frame>, text: &str) -> anyh
             "bad request: svg icon has text outside the root element"
         ),
         Some(frame) if frame.keeps_text && frame.kept.is_some() => {
-            push_markup(pieces, &escape(text).replace('\r', "&#13;"));
+            let escaped = escape(text);
+            if escaped.contains('\r') {
+                push_markup(pieces, &escaped.replace('\r', "&#13;"));
+            } else {
+                push_markup(pieces, &escaped);
+            }
         }
         Some(_) => {}
     }
