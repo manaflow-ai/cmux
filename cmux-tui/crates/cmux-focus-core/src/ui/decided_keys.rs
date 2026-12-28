@@ -6,7 +6,6 @@
 //! timestamp (AppKit's synthesized key bindings) matches by identity only.
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 use super::page_first_key::DEVICE_INDEPENDENT;
 
@@ -36,7 +35,7 @@ impl KeySignature {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DecidedKeys {
-    recent: VecDeque<KeySignature>,
+    recent: Vec<KeySignature>,
 }
 
 impl DecidedKeys {
@@ -45,10 +44,10 @@ impl DecidedKeys {
         if key.timestamp == 0.0 {
             return;
         }
-        while self.recent.len() >= LIMIT {
-            self.recent.pop_front();
+        self.recent.push(key.masked());
+        if self.recent.len() > LIMIT {
+            self.recent.drain(..self.recent.len() - LIMIT);
         }
-        self.recent.push_back(key.masked());
     }
 
     /// Whether a key with this signature was decided (never for a zero

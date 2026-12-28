@@ -10,7 +10,6 @@
 //! which must not get them.
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 /// How long given-back keys wait by default (3 s).
 pub const DEFAULT_LIMIT_NS: i64 = 3_000_000_000;
@@ -31,7 +30,7 @@ struct Piece {
 pub struct GivenBackInput {
     held: Vec<Piece>,
     /// The creating terminals the person closed, oldest first.
-    closed: VecDeque<String>,
+    closed: Vec<String>,
     /// The window the held keys were typed in.
     window: Option<String>,
     since_ns: Option<i64>,
@@ -46,7 +45,7 @@ impl Default for GivenBackInput {
 
 impl GivenBackInput {
     pub fn new(limit_ns: i64) -> Self {
-        Self { held: Vec::new(), closed: VecDeque::new(), window: None, since_ns: None, limit_ns }
+        Self { held: Vec::new(), closed: Vec::new(), window: None, since_ns: None, limit_ns }
     }
 
     /// Whether no keys are held.
@@ -112,10 +111,11 @@ impl GivenBackInput {
             self.drop_held();
         }
         self.closed.retain(|closed| closed != terminal);
-        while self.closed.len() >= CLOSED_LIMIT {
-            self.closed.pop_front();
+        self.closed.push(terminal.to_owned());
+        if self.closed.len() > CLOSED_LIMIT {
+            let extra = self.closed.len() - CLOSED_LIMIT;
+            self.closed.drain(..extra);
         }
-        self.closed.push_back(terminal.to_owned());
     }
 
     fn drop_held(&mut self) {
