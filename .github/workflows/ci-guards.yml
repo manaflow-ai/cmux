@@ -974,6 +974,7 @@ jobs:
         run: |
           python3 tests/test_verification_receipt.py
           python3 tests/test_verify_local.py
+          python3 tests/test_prism_local_dev.py
 
       - name: Validate local hook trust boundary
         if: ${{ matrix.group == 'ci' }}

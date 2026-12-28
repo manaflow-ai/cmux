@@ -67,7 +67,9 @@ jobs:
   # App's hour first (scripts/ci/cron_dispatch_token_lint.py), the job token past the GITHUB_TOKEN floor otherwise.
   resume:
     name: cmux ios verify resume
-    if: ${{ github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
+    # Detached steps from an explicit workflow_dispatch still need resume even when CI_IOS_VERIFY_AUTO=0 pauses
+    # automatic PR/schedule runs (no automatic steps exist while AUTO=0, so this only wakes for steps that ran).
+    if: ${{ github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
     # It holds the cmux bot App key, so it runs on the one-job secret JIT label, which no variable moves (fork runner
     # routing), as cmux-next-pair-e2e-reconnect-nightly.yml.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}

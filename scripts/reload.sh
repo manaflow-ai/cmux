@@ -7,6 +7,11 @@ RELOAD_ORIGINAL_ARGS=("$@")
 source "$SCRIPT_DIR/lib/mobile-attach.sh"
 # shellcheck source=scripts/lib/dev-secrets.sh
 source "$SCRIPT_DIR/lib/dev-secrets.sh"
+# shellcheck source=scripts/lib/prism-local-env.sh
+if [[ -f "$SCRIPT_DIR/lib/prism-local-env.sh" ]]; then
+  source "$SCRIPT_DIR/lib/prism-local-env.sh"
+  cmux_prism_export_daemon_socket
+fi
 
 APP_NAME="cmux DEV"
 BUNDLE_ID="com.cmuxterm.app.debug"
