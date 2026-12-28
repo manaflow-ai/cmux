@@ -36,13 +36,16 @@ enum SettingsAccountUsage {
     /// Parses an `_acpmux/account/usage` reply into its `usageLimits` (`.null` when none was read)
     /// and whether the daemon reports a non-stale snapshot still within its fresh window (`fresh`).
     nonisolated static func usageReply(_ data: Data) -> (limits: JSONValue, fresh: Bool) {
-        guard let parsed = try? JSONValue.parse(data),
-              let limits = parsed["usageLimits"],
-              limits["windows"]?.arrayValue != nil else {
+        guard let parsed = try? JSONValue.parse(data) else {
             return (.null, false)
         }
         let stale = parsed["stale"]?.boolValue == true
-        return (limits, !stale && parsed["fresh"]?.boolValue == true)
+        let fresh = !stale && parsed["fresh"]?.boolValue == true
+        guard let limits = parsed["usageLimits"],
+              limits["windows"]?.arrayValue != nil else {
+            return (.null, fresh)
+        }
+        return (limits, fresh)
     }
 
     /// The `usageLimits` of an `_acpmux/account/usage` reply; null when it read none.
@@ -58,15 +61,18 @@ enum SettingsAccountUsage {
         id: String,
         limits: JSONValue,
         isFresh: Bool,
-        recheck: Bool,
         listed: Set<String>
     ) -> Bool {
-        guard limits != .null, listed.contains(id) else { return false }
-        if harnesses.accountUsage[id] == nil || (isFresh && harnesses.accountUsage[id] != limits) {
-            harnesses.accountUsage[id] = limits
+        guard listed.contains(id) else { return false }
+        if limits != .null {
+            if harnesses.accountUsage[id] == nil || (isFresh && harnesses.accountUsage[id] != limits) {
+                harnesses.accountUsage[id] = limits
+            }
+            if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
         }
-        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
-        if isFresh && !recheck {
+        if isFresh {
+            if limits == .null { harnesses.accountUsage.removeValue(forKey: id) }
+            if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
             harnesses.usageReading.remove(id)
             return true
         }
@@ -118,7 +124,7 @@ enum SettingsAccountUsage {
                     if needsKept,
                        let data = try? await harnesses.callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true]) {
                         let parsed = usageReply(data)
-                        if await applyKept(for: harnesses, id: id, limits: parsed.limits, isFresh: parsed.fresh, recheck: recheck, listed: listed) {
+                        if await applyKept(for: harnesses, id: id, limits: parsed.limits, isFresh: parsed.fresh, listed: listed) {
                             return
                         }
                     }

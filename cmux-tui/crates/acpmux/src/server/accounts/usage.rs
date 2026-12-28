@@ -49,6 +49,9 @@ static AGY_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
 /// The last answer per login folder: when it was read (for [`FRESH`]), when in unix ms (the
 /// answer's `updatedAt`), and the `usageLimits`.
 static LAST: LazyLock<Mutex<HashMap<PathBuf, Read>>> = LazyLock::new(Default::default);
+/// The last in-memory answer by account id (including fresh empty replies), so `keptOnly` can
+/// report `fresh: true` without repeating Keychain/live reads.
+static LAST_BY_ID: LazyLock<Mutex<HashMap<String, Read>>> = LazyLock::new(Default::default);
 /// Per-key singleflight table so overlapping callers for the same account (Settings, model picker,
 /// rapid refreshes) share one subprocess/network read instead of spawning duplicates.
 type InFlightResult = Result<Read, String>;
@@ -121,7 +124,12 @@ fn record_kept(map: &mut serde_json::Map<String, Value>, id: String, entry: Valu
     map.insert(id, entry);
 }
 
-fn record_last(map: &mut HashMap<PathBuf, Read>, key: PathBuf, read: Read, now: Instant) {
+fn record_last<K: Eq + std::hash::Hash + Clone>(
+    map: &mut HashMap<K, Read>,
+    key: K,
+    read: Read,
+    now: Instant,
+) {
     if !map.contains_key(&key) && map.len() >= MAX_CACHED_ACCOUNTS {
         map.retain(|_, r| now.saturating_duration_since(r.at) < FRESH);
         if map.len() >= MAX_CACHED_ACCOUNTS
@@ -154,6 +162,18 @@ fn is_fresh_ms(updated_at_ms: i64, now: i64) -> bool {
 /// Sets `fresh: true` when a non-null reading is still younger than [`FRESH`], so Settings can
 /// skip spawning keychain/live reads on warm opens.
 async fn kept_only(id: &str) -> Value {
+    if let Some(read) = LAST_BY_ID.lock().ok().and_then(|map| map.get(id).cloned())
+        && read.at.elapsed() < FRESH
+    {
+        return json!({
+            "id": id,
+            "usageLimits": read.limits,
+            "updatedAt": read.at_ms,
+            "kept": true,
+            "fresh": true,
+            "stale": false,
+        });
+    }
     let kept = kept_answers().await;
     let answer = kept.as_ref().and_then(|map| map.get(id));
     let limits = answer.and_then(|a| a.get("usageLimits")).cloned().unwrap_or(Value::Null);
@@ -286,6 +306,14 @@ where
                 if let Some(outcome) = outcome {
                     return match outcome {
                         Ok(read) => {
+                            if let Ok(mut by_id) = LAST_BY_ID.lock() {
+                                record_last(
+                                    &mut by_id,
+                                    id.to_owned(),
+                                    read.clone(),
+                                    Instant::now(),
+                                );
+                            }
                             if !read.limits.is_null() {
                                 keep(id, &read.limits, read.at_ms).await;
                             }
@@ -313,6 +341,9 @@ where
             let entry = Read { at: now, at_ms, limits: limits.clone() };
             if let Ok(mut last) = LAST.lock() {
                 record_last(&mut last, key.clone(), entry.clone(), now);
+            }
+            if let Ok(mut by_id) = LAST_BY_ID.lock() {
+                record_last(&mut by_id, id.to_owned(), entry.clone(), now);
             }
             if !limits.is_null() {
                 keep(id, &limits, at_ms).await;

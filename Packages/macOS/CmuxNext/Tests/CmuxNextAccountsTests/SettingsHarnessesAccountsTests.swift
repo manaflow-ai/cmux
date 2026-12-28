@@ -302,6 +302,45 @@ import Testing
         #expect(Self.usageAsks(calls) == Self.keptThenFresh)
     }
 
+    /// A fresh empty `keptOnly` reply (`usageLimits: null`, `fresh: true`) skips the Keychain and
+    /// live read and clears `usagePending` without leaving stale limits behind.
+    @Test func freshEmptyKeptReplySkipsLiveRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-empty-fresh-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let emptyFresh = Data(#"{"id":"codex-login","kept":true,"fresh":true,"stale":false,"usageLimits":null}"#.utf8)
+        let parsed = SettingsAccountUsage.usageReply(emptyFresh)
+        #expect(parsed.limits == .null)
+        #expect(parsed.fresh == true)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                let flat = params.compactMapValues { value -> String? in
+                    if let text = value as? String { return text }
+                    if let flag = value as? Bool { return flag ? "true" : "false" }
+                    return nil
+                }
+                calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage: return emptyFresh
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+        await harnesses.refresh()
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login", "keptOnly": "true"],
+            ["id": "codex-login", "keptOnly": "true"],
+        ])
+        #expect(harnesses.accountUsage["codex-login"] == nil)
+        #expect(harnesses.usagePending.isEmpty)
+        #expect(harnesses.usageReading.isEmpty)
+    }
+
     /// A `stale: true` fallback displays its limits without blocking future revalidation when the
     /// daemon reports `fresh: false` on the next visit.
     @Test func staleLiveFallbackRevalidatesOnNextVisit() async throws {

@@ -361,3 +361,34 @@ async fn fresh_kept_snapshot_warms_cache_and_lazy_fallback_only_runs_on_miss() {
     assert_eq!(stale["stale"], json!(true));
     assert_eq!(stale["usageLimits"]["windows"][0]["usedPercent"], json!(7.0));
 }
+
+#[tokio::test]
+async fn kept_only_reports_fresh_for_in_memory_empty_cached_reply() {
+    let id = format!("kept-empty-fresh-test-{}", std::process::id());
+    let key = PathBuf::from(format!("/tmp/kept-empty-fresh-test-{}", std::process::id()));
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+    if let Some(map) = kept_answers().await.as_mut() {
+        map.remove(&id);
+    }
+
+    let reply = cached(&id, key.clone(), async { Ok(Value::Null) }, no_fallback).await.unwrap();
+    assert_eq!(reply["usageLimits"], Value::Null);
+
+    let kept_reply = kept_only(&id).await;
+    assert_eq!(kept_reply["usageLimits"], Value::Null);
+    assert_eq!(kept_reply["kept"], json!(true));
+    assert_eq!(kept_reply["fresh"], json!(true));
+    assert_eq!(kept_reply["stale"], json!(false));
+
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+}
