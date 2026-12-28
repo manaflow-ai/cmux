@@ -465,7 +465,17 @@ def ensure_seed(repo: Path, seed_dir: Path, commit: str) -> Seed:
         # A seed folder deleted from the cache stays registered and locked: unlock it so prune drops it.
         git(repo, "worktree", "unlock", str(seed_dir), check=False)
         git(repo, "worktree", "prune")
-        git(repo, "worktree", "add", "--detach", str(seed_dir), commit)
+        cached = _prism_cached_tree(commit)
+        hydrated = False
+        if cached is not None:
+            git(repo, "worktree", "add", "--no-checkout", "--detach", str(seed_dir), commit)
+            if _try_prism_materialize(seed_dir, commit, *cached):
+                hydrated = True
+            else:
+                git(seed_dir, "checkout", "-q", "--detach", commit)
+                hydrated = True
+        if not hydrated:
+            git(repo, "worktree", "add", "--detach", str(seed_dir), commit)
         git(repo, "worktree", "lock", "--reason", SEED_LOCK_REASON, str(seed_dir), check=False)
     return seed
 
