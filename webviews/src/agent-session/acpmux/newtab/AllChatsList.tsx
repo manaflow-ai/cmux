@@ -613,10 +613,14 @@ export function AllChatsList({
   useEffect(() => {
     if (!onBring || selected.length === 0) return;
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = event.target instanceof Element ? event.target : null;
       // Focused controls keep their native keys: swallowing Enter on a button (open failure's Try again, a header tab) would open the selection instead.
-      const control = target?.closest("button, input, textarea, select, a, [role=menu]");
-      if (event.defaultPrevented || (control && !control.classList.contains("nt-all-row"))) return;
+      const control = target?.closest(
+        "button, input, textarea, select, a, [role=menu], [contenteditable]:not([contenteditable='false'])",
+      );
+      if (control && !control.classList.contains("nt-all-row")) return;
       if (event.key === "Enter") {
         event.preventDefault();
         openFeedback.bring(selected);

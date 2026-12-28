@@ -39,7 +39,8 @@ export function useWidgetEditing(initial = false) {
   useEffect(() => {
     if (!editing) return;
     const listener = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       // An open menu, list or sheet takes its own Escape first.
       if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], .ui-popup')) return;
       event.preventDefault();

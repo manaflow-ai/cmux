@@ -35,15 +35,19 @@ export function useEscapeClosesSubagent(enabled: boolean, onClose: () => void) {
   }, [onClose]);
   useEffect(() => {
     if (!enabled) return;
+    let active = true;
     const onKey = (event: KeyboardEvent) => {
       if (!escapeClosesSubagent(event, document)) return;
       queueMicrotask(() => {
-        if (event.defaultPrevented) return;
+        if (!active || event.defaultPrevented) return;
         event.preventDefault();
         latest.current();
       });
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      active = false;
+      document.removeEventListener("keydown", onKey);
+    };
   }, [enabled]);
 }

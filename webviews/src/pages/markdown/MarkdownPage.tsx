@@ -53,9 +53,17 @@ const ReadingSettings = lazy(() => import("./ReadingSettings").then((module) => 
  */
 function paneWidth(element: HTMLElement | null): (() => void) | void {
   if (!element) return;
-  const write = (width: number) => element.style.setProperty("--md-pane-width", `${width}px`);
-  write(element.clientWidth);
-  return observeElementResize(element, (entry) => entry && write(entry.contentRect.width));
+  let lastWidth = element.clientWidth;
+  if (lastWidth > 0) element.style.setProperty("--md-pane-width", `${lastWidth}px`);
+  return observeElementResize(element, (entry) => {
+    const raw = entry?.contentRect?.width;
+    const next = raw && raw > 0 ? raw : element.clientWidth;
+    if (next <= 0 || next === lastWidth) return;
+    lastWidth = next;
+    return () => {
+      element.style.setProperty("--md-pane-width", `${next}px`);
+    };
+  });
 }
 
 export interface MarkdownPageProps {
