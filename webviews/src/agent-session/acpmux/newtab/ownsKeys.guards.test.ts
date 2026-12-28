@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { ownsKeys } from "./NewTabScreen";
+import { ownsKeys } from "./ownsKeys";
 
 let dom: JSDOM;
 

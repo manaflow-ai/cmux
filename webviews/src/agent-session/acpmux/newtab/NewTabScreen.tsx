@@ -1,4 +1,5 @@
 import { SignInContext, isHarnessUnsigned, shortUnsignedBrand, useSignIn } from "../signIn";
+import { ownsKeys } from "./ownsKeys";
 import { openAccountsSwitcher, openAddAccount } from "../pickerOpeners";
 import { openModelSettings } from "../links";
 import { UnsignedTopStrip } from "../UnsignedTopStrip";
@@ -3733,19 +3734,6 @@ function movesCaretInPrompt(
   if (event.key === "ArrowDown")
     return field.value.slice(field.selectionEnd).includes("\n") || !editor.caretOnEdgeLine("down");
   return false;
-}
-
-/// A control that takes typed keys itself: a text field, or a menu or list with type-ahead.
-export function ownsKeys(element: Element): boolean {
-  if (
-    (element as HTMLElement).isContentEditable ||
-    element.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
-  )
-    return true;
-  return (
-    element.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="combobox"]') !==
-    null
-  );
 }
 
 /// The rows of closed suggestions: one list, so what reads `rows` sees no change.
