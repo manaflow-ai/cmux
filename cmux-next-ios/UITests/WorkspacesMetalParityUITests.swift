@@ -155,6 +155,7 @@ final class WorkspacesMetalParityUITests: XCTestCase {
             }
         }
         _ = landed
+    }
 
     @MainActor func testDragToTheBottomEdgeScrolls() throws {
         // Each list's row neighbour after the drop: the Metal list lands the row where the UIKit list does. For this
