@@ -511,6 +511,7 @@ function QueuedRowCells({
   onSendNow,
   onCancelEdit,
   onRemove,
+  readDraft,
   onDraftInput,
   onDoneEdit,
   onPointerPress,
@@ -540,6 +541,7 @@ function QueuedRowCells({
   onSendNow: () => void;
   onCancelEdit: () => void;
   onRemove: () => void;
+  readDraft: () => string | undefined;
   onDraftInput: (text: string) => void;
   onDoneEdit: (text: string | undefined) => void;
   onPointerPress: (pointerType: string) => void;
@@ -736,6 +738,7 @@ function QueuedRowCells({
           entry={entry}
           label={t("composer.queueEdit")}
           initial={editInitial?.id === entry.id ? editInitial.text : withoutSkillDollars(prompt, skills)}
+          readDraft={readDraft}
           onInput={onDraftInput}
           onDone={onDoneEdit}
         />
@@ -1540,9 +1543,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       ).catch(() => undefined);
     });
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
-  const hiddenQueue = transcriptTarget === null || (shown.length === 0 && !(note && queue.length > 0));
+  const emptyQueue = shown.length === 0 && !(note && queue.length > 0);
+  const hiddenQueue = transcriptTarget === null || emptyQueue;
   useLayoutEffect(() => {
-    if (hiddenQueue) {
+    if (emptyQueue) {
       queueActions.current = { stopAndSend: () => false, pullAllToComposer: () => false };
       return;
     }
@@ -1940,6 +1944,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             onSendNow={() => sendNow?.(entry)}
             onCancelEdit={() => void cancelEdit?.(entry)}
             onRemove={() => remove?.(entry)}
+            readDraft={() => (draft.current?.id === entry.id ? draft.current.text : undefined)}
             onDraftInput={(text) => {
               if (draft.current?.id === entry.id) draft.current.text = text;
             }}
@@ -2010,6 +2015,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               onSendNow={() => sendNow?.(entry)}
               onCancelEdit={() => void cancelEdit?.(entry)}
               onRemove={() => remove?.(entry)}
+              readDraft={() => (draft.current?.id === entry.id ? draft.current.text : undefined)}
               onDraftInput={(text) => {
                 if (draft.current?.id === entry.id) draft.current.text = text;
               }}
@@ -2139,6 +2145,7 @@ function QueuedEdit({
   entry,
   label,
   initial,
+  readDraft,
   onInput,
   onDone,
 }: {
@@ -2146,17 +2153,25 @@ function QueuedEdit({
   label: string;
   /// Text the editor opens with after a failed save; the row's own otherwise.
   initial?: string;
+  /// Latest in-progress draft when an open editor remounts (e.g. transcript row scrolled away and back).
+  readDraft?: () => string | undefined;
   onInput(text: string): void;
   /// The new text, or undefined when cancelled.
   onDone(text: string | undefined): void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const finished = useRef(false);
+  const readLatestDraft = useEffectEvent(() => readDraft?.());
   const finish = (text: string | undefined) => {
     if (finished.current) return;
     finished.current = true;
     onDone(text);
   };
+  // Restore any in-progress draft synchronously on mount/remount before paint and before select().
+  useLayoutEffect(() => {
+    const latest = readLatestDraft();
+    if (input.current && latest !== undefined) input.current.value = latest;
+  }, []);
   // Sized to its lines by CSS (`field-sizing: content`, composerStates.css): no per-key height write
   // or forced-layout scrollHeight read.
   useEffect(() => {
