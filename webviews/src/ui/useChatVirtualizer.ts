@@ -17,7 +17,10 @@ export type ChatVirtualizerOptions = {
   getScrollElement: () => HTMLDivElement | null;
   estimateSize: (index: number) => number;
   getItemKey: (index: number) => string | number;
-  measureElement: (element: Element, entry?: ResizeObserverEntry) => number;
+  /** Returns the row's laid-out body height in px, or `undefined` when undisplayed/unmeasured so `itemSizeCache` is never poisoned with a fallback estimate. */
+  measureElement: (element: Element, entry?: ResizeObserverEntry) => number | undefined;
+  /** Optional freshness predicate for `!entry` ref-attach cache hits; returning `false` forces a live DOM measurement even when `itemSizeCache` holds a prior entry. */
+  isCachedSizeFresh?: (index: number) => boolean;
   followOnAppend: boolean | ScrollBehavior;
   scrollEndThreshold: number;
   overscan: number;
@@ -395,29 +398,46 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const estimateSize = options.getItemGap
     ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
     : options.estimateSize;
+  const currentUnchangedSize = (index: number, instance: Virtualizer<HTMLDivElement, Element>): number => {
+    if (index >= 0 && index < instance.options.count) {
+      const key = instance.options.getItemKey(index);
+      const cached = instance.itemSizeCache.get(key);
+      if (cached !== undefined) return cached;
+      const item = index < instance.measurementsCache.length ? instance.measurementsCache[index] : undefined;
+      if (item && item.key === key) return item.size;
+      return estimateSize(index);
+    }
+    return 0;
+  };
   const measureElement = options.getItemGap
     ? (element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
         const index = instance.indexFromElement(element);
-        if (!entry && !inExplicitMeasureRef.current && index >= 0 && index < instance.options.count) {
+        const inRange = index >= 0 && index < instance.options.count;
+        if (!entry && !inExplicitMeasureRef.current && inRange) {
           const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
-          if (cached !== undefined) return cached;
+          if (cached !== undefined && (!options.isCachedSizeFresh || options.isCachedSizeFresh(index))) {
+            return cached;
+          }
         }
         const body = options.measureElement(element, entry);
-        const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
-        if (index >= 0 && index < instance.options.count) {
+        if (body === undefined) return currentUnchangedSize(index, instance);
+        const gap = inRange ? options.getItemGap!(index) : 0;
+        if (inRange) {
           gapHolder.noteMeasured(instance.options.getItemKey(index), gap);
         }
         return body + gap;
       }
     : (element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
-        if (!entry && !inExplicitMeasureRef.current) {
-          const index = instance.indexFromElement(element);
-          if (index >= 0 && index < instance.options.count) {
-            const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
-            if (cached !== undefined) return cached;
+        const index = instance.indexFromElement(element);
+        const inRange = index >= 0 && index < instance.options.count;
+        if (!entry && !inExplicitMeasureRef.current && inRange) {
+          const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
+          if (cached !== undefined && (!options.isCachedSizeFresh || options.isCachedSizeFresh(index))) {
+            return cached;
           }
         }
-        return options.measureElement(element, entry);
+        const body = options.measureElement(element, entry);
+        return body === undefined ? currentUnchangedSize(index, instance) : body;
       };
   const virtualizer = useVirtualizer({
     count: options.count,
@@ -459,12 +479,18 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const size = measureElement(element, entry, instance);
       if (entry && !visibleSizeChange.current && instance.range) {
         const index = instance.indexFromElement(element);
-        // Only visible size changes need a placement render. Ignore ref measurements, unchanged
-        // boxes and overscan. TanStack sends one change after the whole batch.
-        if (index >= instance.range.startIndex && index <= instance.range.endIndex) {
+        // Trigger a synchronous placement render for any visible item whose size changed, OR any
+        // overscan item above `range.startIndex` whose old or new bottom crosses into the visible
+        // viewport (e.g. a tall row estimated at 32px that actually spans 950px down into view).
+        if (index >= 0 && index <= instance.range.endIndex) {
           const item = instance.measurementsCache[index];
-          const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
-          if (item && Math.abs(size - cachedSize) > 0.01) visibleSizeChange.current = true;
+          if (item) {
+            const cachedSize = instance.itemSizeCache.get(item.key) ?? item.size;
+            const reachesView =
+              index >= instance.range.startIndex ||
+              item.start + Math.max(size, cachedSize) > (instance.scrollOffset ?? 0);
+            if (reachesView && Math.abs(size - cachedSize) > 0.01) visibleSizeChange.current = true;
+          }
         }
       }
       return size;
