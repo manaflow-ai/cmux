@@ -101,7 +101,7 @@ fn setup_line_keeps_turn_udp_and_carries_tcp_and_tls_relays_beside_it() {
                  "turn:t.example:80?transport=tcp"],
         "username": "u", "credential": "p"
     }]);
-    let line = setup_line(&Ticket::from_push(&p).unwrap(), &RdDocument::default(), false);
+    let line = setup_line(&Ticket::from_push(&p).unwrap(), &RdDocument::default(), false, false);
     assert_eq!(line["turn"], json!([{"addr": "t.example:3478", "username": "u", "password": "p"}]));
     assert_eq!(
         line["turn_stream"],
@@ -121,27 +121,27 @@ fn setup_line_is_the_macs_and_view_only_wins() {
         display: Some(1),
         ..RdDocument::default()
     };
-    let line = setup_line(&ticket, &offer, true);
+    let line = setup_line(&ticket, &offer, true, false);
     assert_eq!(line["scope"], "view");
     assert_eq!(line["max_fps"], 120);
     assert_eq!(line["display"], "1");
     assert_eq!(line["viewer"]["user"], "v1");
-    assert_eq!(setup_line(&ticket, &RdDocument::default(), false)["display"], "main");
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), false, false)["display"], "main");
     // A run's screen link names its display by CGDirectDisplayID, which wins over an index.
     let by_id = RdDocument { display: Some(1), display_id: Some(17), ..RdDocument::default() };
-    assert_eq!(setup_line(&ticket, &by_id, true)["display"], "id:17");
-    assert_eq!(setup_line(&ticket, &RdDocument::default(), false)["scope"], "control");
+    assert_eq!(setup_line(&ticket, &by_id, true, false)["display"], "id:17");
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), false, false)["scope"], "control");
     // The viewer's profile reaches serve as it was asked; no attribute leaves it unset.
     assert!(line["encode_profile"].is_null());
     let ultra = RdDocument { encode_profile: Some("ultra".into()), ..RdDocument::default() };
-    assert_eq!(setup_line(&ticket, &ultra, false)["encode_profile"], "ultra");
+    assert_eq!(setup_line(&ticket, &ultra, false, false)["encode_profile"], "ultra");
 }
 
 #[test]
 fn setup_line_asks_for_the_clipboard_only_for_a_session_that_holds_control() {
     let ticket = Ticket::from_push(&push("host", "s1", "KEY")).unwrap();
-    assert_eq!(setup_line(&ticket, &RdDocument::default(), false)["clipboard"], true);
-    assert_eq!(setup_line(&ticket, &RdDocument::default(), true)["clipboard"], false);
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), false, false)["clipboard"], true);
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), true, false)["clipboard"], false);
 }
 
 #[test]
@@ -153,12 +153,21 @@ fn setup_line_carries_the_customize_wishes() {
         cursor: Some(false),
         ..RdDocument::default()
     };
-    let line = setup_line(&ticket, &offer, false);
+    let line = setup_line(&ticket, &offer, false, false);
     assert_eq!(line["max_kbps"], 10_000);
     assert_eq!(line["cursor"], false);
     // No wish: null, which `cmux-rd serve` reads as its own defaults.
-    let plain = setup_line(&ticket, &RdDocument::default(), false);
+    let plain = setup_line(&ticket, &RdDocument::default(), false, false);
     assert!(plain["max_kbps"].is_null() && plain["cursor"].is_null());
+}
+
+#[test]
+fn setup_line_raises_refresh_only_when_the_setting_is_on() {
+    let p = push("host", "s1", "KEY");
+    let ticket = Ticket::from_push(&p).unwrap();
+    let off = setup_line(&ticket, &RdDocument::default(), false, false);
+    assert!(off.get("raise_refresh").is_none(), "off leaves the field out: {off}");
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), false, true)["raise_refresh"], true);
 }
 
 #[test]
@@ -173,6 +182,7 @@ fn the_helper_is_the_command_given_and_hears_the_setup_line() {
             disclaim,
             log_prefix: "share-host".into(),
             status_prefix: "share-host".into(),
+            raise_refresh: never_raise_refresh,
         };
         let mut serve = Serve::start(&command).unwrap();
         serve.send(&json!({ "session": "s1" }));
@@ -197,6 +207,7 @@ fn a_stopped_helpers_own_end_reason_is_kept() {
         disclaim: false,
         log_prefix: "share-host".into(),
         status_prefix: "share-host".into(),
+        raise_refresh: never_raise_refresh,
     };
     let serve = Serve::start(&command).unwrap();
     std::thread::sleep(Duration::from_millis(200));

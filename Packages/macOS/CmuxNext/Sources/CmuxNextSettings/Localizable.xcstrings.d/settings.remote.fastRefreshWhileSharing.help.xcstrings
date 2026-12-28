@@ -1,0 +1,65 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.remote.fastRefreshWhileSharing.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "While a device views this Mac, its display runs at its fastest refresh rate, so typing shows up sooner on the other device. The display goes back to its usual rate when the session ends."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "عندما يعرض جهاز ما هذا الـ Mac، تعمل شاشته بأعلى معدل تحديث، لتظهر الكتابة بسرعة أكبر على الجهاز الآخر. تعود الشاشة إلى معدلها المعتاد عند انتهاء الجلسة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wenn ein Gerät diesen Mac anzeigt, läuft das Display mit der höchsten Bildwiederholrate, sodass Eingaben auf dem anderen Gerät schneller erscheinen. Nach Ende der Sitzung kehrt das Display zur üblichen Rate zurück."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Mientras un dispositivo ve este Mac, su pantalla usa la máxima frecuencia de actualización para que lo que escribas aparezca antes en el otro dispositivo. Cuando termina la sesión, la pantalla vuelve a su frecuencia habitual."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lorsqu’un appareil affiche ce Mac, son écran utilise la fréquence de rafraîchissement maximale afin que la saisie apparaisse plus vite sur l’autre appareil. À la fin de la session, l’écran revient à sa fréquence habituelle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "デバイスがこのMacを表示している間は、もう一方のデバイスに入力内容がより早く表示されるよう、ディスプレイを最高リフレッシュレートで動作させます。セッションが終了すると、通常のレートに戻ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "다른 기기에서 이 Mac을 보고 있는 동안 디스플레이가 최고 주사율로 작동하여 입력 내용이 다른 기기에 더 빠르게 표시됩니다. 세션이 끝나면 디스플레이가 평소 주사율로 돌아갑니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "设备查看此 Mac 时，显示屏会以最高刷新率运行，让输入内容更快显示在另一台设备上。会话结束后，显示屏会恢复到通常的刷新率。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "裝置檢視此 Mac 時，顯示器會以最高更新頻率執行，讓輸入內容更快顯示在另一部裝置上。工作階段結束後，顯示器會恢復到平常的更新頻率。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

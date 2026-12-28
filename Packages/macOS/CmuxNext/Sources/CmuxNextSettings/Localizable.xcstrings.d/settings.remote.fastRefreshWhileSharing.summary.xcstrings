@@ -1,0 +1,65 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.remote.fastRefreshWhileSharing.summary" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac's display runs at its fastest refresh while shared"
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تعمل شاشة هذا الـ Mac بأعلى معدل تحديث أثناء المشاركة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Display dieses Mac läuft beim Teilen mit der höchsten Bildwiederholrate"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La pantalla de este Mac usa la máxima frecuencia de actualización al compartir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "L’écran de ce Mac utilise la fréquence de rafraîchissement maximale pendant le partage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "共有中はこのMacのディスプレイを最高リフレッシュレートで動作させます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "공유하는 동안 이 Mac의 디스플레이가 최고 주사율로 작동합니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "共享时，此 Mac 的显示屏使用最高刷新率"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "共享時，此 Mac 的顯示器使用最高更新頻率"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

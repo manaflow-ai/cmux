@@ -1070,6 +1070,7 @@ fn run(args: &Args) -> Res<()> {
         disclaim: false,
         log_prefix: "linux-host".into(),
         status_prefix: "cmux-rd linux-host".into(),
+        raise_refresh: cmux_hub_host::session::never_raise_refresh,
     };
     if account.anchored_until != 0 && account.anchored_until <= now_ms() {
         return Err(Fatal::needs("This desktop's 30-day sign-in ended", Fatal::SHARE_ON).into());
