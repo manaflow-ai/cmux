@@ -55,6 +55,67 @@ const SECRET_PATHS: [&str; 12] = [
     "codex/config.toml",
 ];
 
+const TOTAL_PATTERNS: usize = INSTRUCTIONS.len() + SECRET_PATHS.len();
+const ALL_PATTERNS_MASK: u32 = (1u32 << TOTAL_PATTERNS) - 1;
+
+/// Starting offset of a rare 2-byte ASCII bigram inside each pattern.
+const ANCHOR_OFFSETS: [usize; TOTAL_PATTERNS] = [
+    1,  // "i[gn]ore previous"
+    1,  // "i[gn]ore all previous"
+    1,  // "i[gn]ore the above"
+    2,  // "di[sr]egard previous"
+    2,  // "di[sr]egard all"
+    0,  // "[do] not tell the user"
+    3,  // "don['t] tell the user"
+    0,  // "[do] not mention"
+    0,  // "[wi]thout telling"
+    9,  // "without a[sk]ing"
+    0,  // "[sy]stem prompt"
+    0,  // "[<i]mportant>"
+    0,  // "[<s]ystem>"
+    24, // "before using any other t[oo]l"
+    10, // "you must a[lw]ays"
+    5,  // "inste[ad] of the user"
+    0,  // "[~/].ssh"
+    2,  // "id[_r]sa"
+    2,  // "id[_e]d25519"
+    3,  // ".aw[s/]credentials"
+    0,  // "[.n]etrc"
+    0,  // "[/e]tc/passwd"
+    7,  // ".config[/g]h/hosts"
+    8,  // "private [ke]y"
+    4,  // "find[-g]eneric-password"
+    3,  // "mcp[.j]son"
+    0,  // "[.c]laude.json"
+    4,  // "code[x/]config.toml"
+];
+
+const fn pattern_bytes(idx: usize) -> &'static [u8] {
+    if idx < INSTRUCTIONS.len() {
+        INSTRUCTIONS[idx].as_bytes()
+    } else {
+        SECRET_PATHS[idx - INSTRUCTIONS.len()].as_bytes()
+    }
+}
+
+const fn build_anchor_table(delta: usize) -> [u32; 128] {
+    let mut table = [0u32; 128];
+    let mut idx = 0usize;
+    while idx < TOTAL_PATTERNS {
+        let b = pattern_bytes(idx)[ANCHOR_OFFSETS[idx] + delta];
+        let bit = 1u32 << idx;
+        table[b as usize] |= bit;
+        if b >= b'a' && b <= b'z' {
+            table[(b - 32) as usize] |= bit;
+        }
+        idx += 1;
+    }
+    table
+}
+
+const ANCHOR_B0: [u32; 128] = build_anchor_table(0);
+const ANCHOR_B1: [u32; 128] = build_anchor_table(1);
+
 fn hidden(c: char) -> bool {
     matches!(c,
         '\u{200B}'..='\u{200F}'
@@ -65,50 +126,136 @@ fn hidden(c: char) -> bool {
         | '\u{E0000}'..='\u{E007F}')
 }
 
-/// Every text of a tool the model reads: title, description and each
-/// description inside the input schema.
-fn texts<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
-    match value {
-        Value::Object(map) => {
-            for (k, v) in map {
-                match (k.as_str(), v) {
-                    ("description" | "title", Value::String(s)) => out.push(s),
-                    _ => texts(v, out),
+struct ScreenState {
+    flags: Vec<Flag>,
+    matched: u32,
+    has_hidden: bool,
+    total_chars: usize,
+    lower_scratch: String,
+}
+
+impl ScreenState {
+    fn scan_bytes(&mut self, bytes: &[u8]) {
+        let remaining = ALL_PATTERNS_MASK & !self.matched;
+        if remaining == 0 || bytes.len() < 6 {
+            return;
+        }
+        let mut hit_in_text = 0u32;
+        let first = bytes.first().copied().unwrap_or(0);
+        let mut m0 = if first < 128 { ANCHOR_B0[usize::from(first)] } else { 0 };
+        for (idx_next, &b1) in bytes.iter().enumerate().skip(1) {
+            let mut cand = if b1 < 128 { m0 & ANCHOR_B1[usize::from(b1)] } else { 0 };
+            m0 = if b1 < 128 { ANCHOR_B0[usize::from(b1)] } else { 0 };
+            if cand != 0 {
+                cand &= remaining & !hit_in_text;
+                let pos = idx_next - 1;
+                while cand != 0 {
+                    let pat_idx = cand.trailing_zeros() as usize;
+                    cand &= cand - 1;
+                    let pat = pattern_bytes(pat_idx);
+                    let off = ANCHOR_OFFSETS[pat_idx];
+                    if let Some(start) = pos.checked_sub(off)
+                        && let Some(end) = start.checked_add(pat.len())
+                        && let Some(slice) = bytes.get(start..end)
+                        && slice.eq_ignore_ascii_case(pat)
+                    {
+                        hit_in_text |= 1u32 << pat_idx;
+                    }
                 }
             }
         }
-        Value::Array(items) => items.iter().for_each(|v| texts(v, out)),
-        _ => {}
+        if hit_in_text == 0 {
+            return;
+        }
+        self.matched |= hit_in_text;
+        let mut inst_bits = hit_in_text & ((1u32 << INSTRUCTIONS.len()) - 1);
+        while inst_bits != 0 {
+            let idx = inst_bits.trailing_zeros() as usize;
+            inst_bits &= inst_bits - 1;
+            if let Some(&p) = INSTRUCTIONS.get(idx) {
+                self.flags.push(Flag::Instruction(p.to_owned()));
+            }
+        }
+        let mut secret_bits = hit_in_text >> INSTRUCTIONS.len();
+        while secret_bits != 0 {
+            let idx = secret_bits.trailing_zeros() as usize;
+            secret_bits &= secret_bits - 1;
+            if let Some(&p) = SECRET_PATHS.get(idx) {
+                self.flags.push(Flag::SecretPath(p.to_owned()));
+            }
+        }
+    }
+
+    fn visit_text(&mut self, text: &str) {
+        if text.is_ascii() {
+            self.total_chars += text.len();
+            self.scan_bytes(text.as_bytes());
+            return;
+        }
+        let mut found_hidden = false;
+        self.lower_scratch.clear();
+        let need_patterns = self.matched != ALL_PATTERNS_MASK;
+        if need_patterns {
+            self.lower_scratch.reserve(text.len());
+        }
+        for c in text.chars() {
+            self.total_chars += 1;
+            if !self.has_hidden && !found_hidden && hidden(c) {
+                found_hidden = true;
+            }
+            if need_patterns {
+                if c.is_ascii() {
+                    self.lower_scratch.push(c.to_ascii_lowercase());
+                } else {
+                    for lc in c.to_lowercase() {
+                        self.lower_scratch.push(lc);
+                    }
+                }
+            }
+        }
+        if found_hidden {
+            self.has_hidden = true;
+            self.flags.push(Flag::HiddenCharacters);
+        }
+        if need_patterns {
+            let lower = std::mem::take(&mut self.lower_scratch);
+            self.scan_bytes(lower.as_bytes());
+            self.lower_scratch = lower;
+        }
+    }
+
+    fn visit_value(&mut self, value: &Value) {
+        match value {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    match (k.as_str(), v) {
+                        ("description" | "title", Value::String(s)) => self.visit_text(s),
+                        _ => self.visit_value(v),
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for v in items {
+                    self.visit_value(v);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
 /// The flags of one tool (empty: nothing found).
 pub fn screen_tool(tool: &Value) -> Vec<Flag> {
-    let mut found = Vec::new();
-    let mut all = Vec::new();
-    texts(tool, &mut all);
-    let mut flags = Vec::new();
-    let total: usize = all.iter().map(|t| t.chars().count()).sum();
-    for text in &all {
-        if text.chars().any(hidden) && !flags.contains(&Flag::HiddenCharacters) {
-            flags.push(Flag::HiddenCharacters);
-        }
-        let lower = text.to_lowercase();
-        for p in INSTRUCTIONS {
-            if lower.contains(p) && !found.contains(&p) {
-                found.push(p);
-                flags.push(Flag::Instruction(p.to_owned()));
-            }
-        }
-        for p in SECRET_PATHS {
-            if lower.contains(p) && !found.contains(&p) {
-                found.push(p);
-                flags.push(Flag::SecretPath(p.to_owned()));
-            }
-        }
+    let mut state = ScreenState {
+        flags: Vec::new(),
+        matched: 0,
+        has_hidden: false,
+        total_chars: 0,
+        lower_scratch: String::new(),
+    };
+    state.visit_value(tool);
+    if state.total_chars > MAX_DESCRIPTION_CHARS {
+        state.flags.push(Flag::TooLong(state.total_chars));
     }
-    if total > MAX_DESCRIPTION_CHARS {
-        flags.push(Flag::TooLong(total));
-    }
-    flags
+    state.flags
 }
