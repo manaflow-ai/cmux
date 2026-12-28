@@ -47,11 +47,8 @@ impl Hub {
                     None => Census::Clear,
                 })
             });
-            return match tokio::time::timeout(
-                crate::sidecar_census::under_load(CENSUS_BUDGET),
-                census,
-            )
-            .await
+            return match crate::timeout(crate::sidecar_census::under_load(CENSUS_BUDGET), census)
+                .await
             {
                 Ok(Ok(Some(census))) => census,
                 _ => Census::Unknown,
@@ -117,10 +114,7 @@ impl Hub {
             servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
             Servers { list: servers, path: Some(path) }
         });
-        tokio::time::timeout(crate::sidecar_census::under_load(CENSUS_BUDGET), read)
-            .await
-            .ok()?
-            .ok()
+        crate::timeout(crate::sidecar_census::under_load(CENSUS_BUDGET), read).await.ok()?.ok()
     }
 }
 

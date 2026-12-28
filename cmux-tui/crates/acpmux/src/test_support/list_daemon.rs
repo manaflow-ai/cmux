@@ -283,7 +283,7 @@ impl Counted {
             if self.open.count.load(Ordering::Acquire) == 0 {
                 return Ok(());
             }
-            if tokio::time::timeout_at(deadline, ended).await.is_err() {
+            if crate::timeout_at(deadline, ended).await.is_err() {
                 let open = self.open.count.load(Ordering::Acquire);
                 return Err(failed(format!(
                     "the daemon kept {open} connections open {SETTLE:?} after their clients left"

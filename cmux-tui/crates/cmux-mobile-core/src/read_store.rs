@@ -27,6 +27,7 @@ use std::time::SystemTime;
 /// The first bytes of every entry file (and its format version).
 const MAGIC: &[u8] = b"cmux-read/1\n";
 const ENTRY_EXTENSION: &str = "entry";
+const ENTRY_MARKER: &str = ".entry.";
 const TEMP_EXTENSION: &str = "tmp";
 
 /// Who and what one entry is: the account or team, the device the data came from and the
@@ -50,24 +51,43 @@ impl ReadKey {
         Self { scope: scope.into(), device: device.into(), kind: kind.into() }
     }
 
-    /// The header bytes: each field's length (u32 LE) and bytes.
-    fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+    fn encoded_len(&self) -> usize {
+        12 + self.scope.len() + self.device.len() + self.kind.len()
+    }
+
+    /// Appends the header bytes (each field's u32 LE length and bytes) into `out`.
+    fn encode_into(&self, out: &mut Vec<u8>) {
         for field in [&self.scope, &self.device, &self.kind] {
             let len = u32::try_from(field.len()).unwrap_or(u32::MAX);
             out.extend_from_slice(&len.to_le_bytes());
             out.extend_from_slice(field.as_bytes());
         }
-        out
+    }
+
+    /// Strips the encoded header for `self` from `bytes` without allocating.
+    fn strip_header<'a>(&self, mut bytes: &'a [u8]) -> Option<&'a [u8]> {
+        for field in [&self.scope, &self.device, &self.kind] {
+            let len = u32::try_from(field.len()).unwrap_or(u32::MAX);
+            bytes = bytes.strip_prefix(&len.to_le_bytes())?;
+            bytes = bytes.strip_prefix(field.as_bytes())?;
+        }
+        Some(bytes)
     }
 
     /// The entry's file name: a stable hash of the key (FNV-1a 64), so no account or Mac id
     /// shows in a file name.
     fn file_name(&self) -> String {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in self.encode() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        let mut feed = |slice: &[u8]| {
+            for &byte in slice {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        for field in [&self.scope, &self.device, &self.kind] {
+            let len = u32::try_from(field.len()).unwrap_or(u32::MAX);
+            feed(&len.to_le_bytes());
+            feed(field.as_bytes());
         }
         format!("{hash:016x}.{ENTRY_EXTENSION}")
     }
@@ -148,8 +168,7 @@ impl ReadStore {
     pub fn get(&self, key: &ReadKey) -> Option<Vec<u8>> {
         let bytes = fs::read(self.directory.join(key.file_name())).ok()?;
         let rest = bytes.strip_prefix(MAGIC)?;
-        let header = key.encode();
-        let value = rest.strip_prefix(header.as_slice())?;
+        let value = key.strip_header(rest)?;
         // A file larger than the limit was not written by this store's rules: nothing.
         (value.len() <= self.limits.max_value_bytes).then(|| value.to_vec())
     }
@@ -169,11 +188,13 @@ impl ReadStore {
         let name = key.file_name();
         let target = self.directory.join(&name);
         let temp = self.directory.join(temp_name(&name));
+        let mut buf = Vec::with_capacity(MAGIC.len() + key.encoded_len() + value.len());
+        buf.extend_from_slice(MAGIC);
+        key.encode_into(&mut buf);
+        buf.extend_from_slice(value);
         let written = (|| -> io::Result<()> {
             let mut file = fs::File::create(&temp)?;
-            file.write_all(MAGIC)?;
-            file.write_all(&key.encode())?;
-            file.write_all(value)?;
+            file.write_all(&buf)?;
             file.sync_all()?;
             fs::rename(&temp, &target)
         })();
@@ -238,11 +259,19 @@ impl ReadStore {
     /// written). The directory holds at most `max_entries + 1` entries, so this is constant cost.
     fn evict(&self, keep: &str) {
         let Ok(entries) = fs::read_dir(&self.directory) else { return };
-        let mut kept: Vec<(SystemTime, PathBuf)> = entries
+        let paths: Vec<PathBuf> = entries
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| has_extension(path, ENTRY_EXTENSION))
             .filter(|path| path.file_name().is_some_and(|name| name != keep))
+            .collect();
+        // `keep` counts as one; skip `stat` syscalls completely when under the entry limit.
+        let limit = self.limits.max_entries.saturating_sub(1);
+        if paths.len() <= limit {
+            return;
+        }
+        let mut kept: Vec<(SystemTime, PathBuf)> = paths
+            .into_iter()
             .map(|path| {
                 let modified = fs::metadata(&path)
                     .and_then(|m| m.modified())
@@ -250,11 +279,6 @@ impl ReadStore {
                 (modified, path)
             })
             .collect();
-        // `keep` counts as one.
-        let limit = self.limits.max_entries.saturating_sub(1);
-        if kept.len() <= limit {
-            return;
-        }
         kept.sort();
         let excess = kept.len() - limit;
         for (_, path) in kept.into_iter().take(excess) {
@@ -276,8 +300,5 @@ fn has_extension(path: &Path, extension: &str) -> bool {
 fn is_store_file(path: &Path) -> bool {
     has_extension(path, ENTRY_EXTENSION)
         || (has_extension(path, TEMP_EXTENSION)
-            && path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.contains(&format!(".{ENTRY_EXTENSION}."))))
+            && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(ENTRY_MARKER)))
 }

@@ -384,10 +384,9 @@ pub(super) fn turn_ended(scope: &cmux_scope::Scope, session: &Session, turn: &st
     let source = Source::of(session);
     scope.spawn_named("turn-shots-after", async move {
         // The before is bounded by the capture limit, so this wait is too.
-        let ready =
-            tokio::time::timeout(CAPTURE_LIMIT * 2, phase.wait_for(|p| *p != Phase::Before))
-                .await
-                .map(|seen| seen.map(|p| *p));
+        let ready = crate::timeout(CAPTURE_LIMIT * 2, phase.wait_for(|p| *p != Phase::Before))
+            .await
+            .map(|seen| seen.map(|p| *p));
         let shown = match ready {
             Ok(Ok(Phase::Ready)) => PENDING
                 .lock()
@@ -434,7 +433,7 @@ pub(crate) async fn turn_shots(session: &str, turn: &str) -> Value {
     // Only a settled turn's after is coming: a turn that failed before its result never gets one.
     let mut pending = false;
     if let Some(mut phase) = pending_phase(&(session.to_owned(), turn.to_owned())) {
-        let waited = tokio::time::timeout(READ_WAIT, phase.wait_for(|p| *p == Phase::Done)).await;
+        let waited = crate::timeout(READ_WAIT, phase.wait_for(|p| *p == Phase::Done)).await;
         pending = waited.is_err();
     }
     if pending {

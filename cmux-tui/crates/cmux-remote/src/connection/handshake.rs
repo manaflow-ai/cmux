@@ -181,7 +181,7 @@ async fn authenticate_one(
     let timed_out = || ConnectionError::Crypto(CryptoError::HandshakeTimeout { timeout });
     let invitation = matches!(auth, ClientAuthMode::Invitation { .. });
     let started = tokio::time::Instant::now();
-    let physical = tokio::time::timeout_at(
+    let physical = crate::timeout_at(
         started + timeout,
         group.open(LinkRequest { lane: primary, generation: context.generation }),
     )
@@ -217,13 +217,12 @@ async fn authenticate_one(
         (secure, tokio::time::Instant::now() + timeout)
     } else {
         let deadline = started + timeout;
-        (tokio::time::timeout_at(deadline, setup).await.map_err(|_| timed_out())??, deadline)
+        (crate::timeout_at(deadline, setup).await.map_err(|_| timed_out())??, deadline)
     };
     crate::phase_timing::mark(&format!("noise-done:{primary}"));
-    let answer =
-        tokio::time::timeout_at(deadline, receive_control::<LinkHandshakeResponse>(&secure))
-            .await
-            .map_err(|_| timed_out())?;
+    let answer = crate::timeout_at(deadline, receive_control::<LinkHandshakeResponse>(&secure))
+        .await
+        .map_err(|_| timed_out())?;
     let ready = match answer? {
         LinkHandshakeResponse::Ready(ready) => ready,
         LinkHandshakeResponse::Rejected(LinkRejected {

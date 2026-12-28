@@ -134,7 +134,7 @@ pub(super) async fn settle_pane(
         return Ok(());
     }
     let mut proven = conn.person.subscribe();
-    if tokio::time::timeout(PANE_PROOF_WAIT, proven.wait_for(|person| *person)).await.is_ok() {
+    if crate::timeout(PANE_PROOF_WAIT, proven.wait_for(|person| *person)).await.is_ok() {
         return Ok(());
     }
     Err(RpcError::invalid_params(
@@ -166,7 +166,7 @@ pub(super) async fn prompt_preparation<T>(
     preparation: impl std::future::Future<Output = T>,
 ) -> Result<T, RpcError> {
     let timeout = expires.saturating_duration_since(tokio::time::Instant::now());
-    tokio::time::timeout_at(expires, preparation)
+    crate::timeout_at(expires, preparation)
         .await
         .map_err(|_| RpcError::deadline_exceeded(wait, timeout))
 }

@@ -296,7 +296,7 @@ async fn ask_socket(socket: &Path, session_id: &str, transfer_id: &str) -> Optio
         let answer = client.request("_acpmux/transfer_forget", forget).await.ok()?;
         answer["landed"].as_bool()
     };
-    tokio::time::timeout(ASK_TIMEOUT, ask).await.ok().flatten()
+    crate::timeout(ASK_TIMEOUT, ask).await.ok().flatten()
 }
 
 impl Hub {

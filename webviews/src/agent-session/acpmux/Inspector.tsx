@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { EventRecord } from "./eventRecord";
 import { useT } from "./i18n";
+import { useSessionScopedState } from "./useSessionScopedState";
 import type { AcpmuxSnapshot } from "./model";
 import { acpWire, type AcpWireLog, type WireEntry } from "./wire";
 import { PerfPanel } from "./PerfPanel";
@@ -102,7 +103,7 @@ export function Inspector({
   const [view, setView] = useState<InspectorView>("wire");
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<string>();
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useSessionScopedState<string | undefined>(snapshot.sessionId, undefined);
   const [pointedOnly, setPointedOnly] = useState(false);
   const entries = useWireEntries(wire);
   const stats = wire.stats();
@@ -126,7 +127,6 @@ export function Inspector({
   }, []);
   useEffect(() => {
     exportGeneration.current += 1;
-    setNotice(undefined);
   }, [snapshot.sessionId]);
 
   useEffect(() => {

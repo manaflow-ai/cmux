@@ -13,7 +13,7 @@ async fn clear_at(home: &Path, socket: &Path) -> Result<()> {
     // timeout: after this grace the lock-protected path can safely decide.
     const SNAPSHOT_CONNECT_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
     if let Ok(Ok(client)) =
-        tokio::time::timeout(SNAPSHOT_CONNECT_BUDGET, Client::connect_without_caller(socket)).await
+        crate::timeout(SNAPSHOT_CONNECT_BUDGET, Client::connect_without_caller(socket)).await
     {
         let status = client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})).await?;
         let served = status
@@ -26,7 +26,7 @@ async fn clear_at(home: &Path, socket: &Path) -> Result<()> {
         // A live daemon may accept the clear and never answer.
         // timeout: sign-out's caller is not held forever; on expiry this fails, nothing cleared.
         const SNAPSHOT_CLEAR_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
-        tokio::time::timeout(
+        crate::timeout(
             SNAPSHOT_CLEAR_BUDGET,
             client.request("_acpmux/peer_snapshots_clear", serde_json::json!({})),
         )

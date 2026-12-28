@@ -81,7 +81,28 @@ export function isHeaderToggleKey(event: {
   key: string;
   target: EventTarget | null;
   currentTarget: EventTarget | null;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
 }) {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.isComposing ||
+    event.nativeEvent?.keyCode === 229 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return false;
+  }
   return (
     event.target === event.currentTarget && (event.key === "Enter" || event.key === " " || event.key === "Spacebar")
   );

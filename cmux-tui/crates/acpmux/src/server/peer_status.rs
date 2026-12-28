@@ -312,7 +312,7 @@ async fn peer_row(hub: &Hub, listed: &Value) -> Value {
         return row;
     };
     let started = Instant::now();
-    match tokio::time::timeout(PEER_BUDGET, peer.request("_acpmux/host_health", json!({}))).await {
+    match crate::timeout(PEER_BUDGET, peer.request("_acpmux/host_health", json!({}))).await {
         Ok(Ok(health)) => {
             row.set("reachable", json!(true));
             row.set("latencyMs", json!(started.elapsed().as_millis() as u64));

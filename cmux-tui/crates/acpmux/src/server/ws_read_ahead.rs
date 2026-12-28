@@ -41,7 +41,7 @@ where
 {
     Box::pin(futures_util::stream::unfold(source, move |mut source| async move {
         // timeout: ends a connection that sent nothing for `bound`; no request is cancelled.
-        match tokio::time::timeout(bound, source.next()).await {
+        match crate::timeout(bound, source.next()).await {
             Ok(Some(item)) => Some((item, source)),
             Ok(None) => None,
             Err(_) => {
