@@ -177,7 +177,7 @@ public nonisolated enum BrowserURLDisplay {
     /// `/Users/me2`) replaced by `~`.
     static func tildePath(_ path: String, home: String) -> String {
         let fast: String? = path.utf8.withContiguousStorageIfAvailable { pBuf -> String? in
-            home.utf8.withContiguousStorageIfAvailable { hBuf -> String? in
+            home.utf8.withContiguousStorageIfAvailable { hBuf -> String in
                 var hLen = hBuf.count
                 while hLen > 1 && hBuf[hLen - 1] == 0x2F { hLen -= 1 }
                 guard hLen > 1 else { return path }

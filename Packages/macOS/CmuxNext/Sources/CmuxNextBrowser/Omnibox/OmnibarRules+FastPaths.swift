@@ -26,7 +26,7 @@ nonisolated extension OmnibarRules {
     }
 
     private static func asciiCompletionSuffix(form: String, typed: String) -> String? {
-        if let fast: String?? = form.utf8.withContiguousStorageIfAvailable({ fBuf -> String?? in
+        let fast: String?? = form.utf8.withContiguousStorageIfAvailable({ fBuf -> String?? in
             guard BrowserUTF8FastPaths.isSafeASCII(fBuf) else { return nil }
             return typed.utf8.withContiguousStorageIfAvailable { tBuf -> String?? in
                 let tLen = tBuf.count
@@ -34,8 +34,9 @@ nonisolated extension OmnibarRules {
                       BrowserUTF8FastPaths.equalsCI(fBuf, 0, tLen, tBuf, 0, tLen) else { return .some(nil) }
                 return .some(String(decoding: UnsafeBufferPointer(rebasing: fBuf[tLen..<fBuf.count]), as: UTF8.self))
             } ?? nil
-        }) ?? nil {
-            return fast
+        }) ?? nil
+        if let resolved = fast {
+            return resolved
         }
         let lowered = typed.lowercased()
         guard form.lowercased().hasPrefix(lowered) && form.count > typed.count else { return nil }

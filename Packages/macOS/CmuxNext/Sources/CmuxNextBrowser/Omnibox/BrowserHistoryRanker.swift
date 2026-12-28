@@ -54,45 +54,57 @@ public nonisolated enum BrowserHistoryRanker {
                 return fastURL.display.utf8.withContiguousStorageIfAvailable { uBuf -> Double?? in
                     guard BrowserUTF8FastPaths.isSafeASCII(uBuf) else { return nil }
                     return fastURL.lowerHost.utf8.withContiguousStorageIfAvailable { hBuf -> Double?? in
-                        let qLen = qBuf.count
-                        var i = 0
-                        var tokenIndex = 0
-                        var match: Double = 0
-                        while i < qLen {
-                            while i < qLen && BrowserUTF8FastPaths.isWS(qBuf[i]) { i += 1 }
-                            guard i < qLen else { break }
-                            let ts = i
-                            while i < qLen && !BrowserUTF8FastPaths.isWS(qBuf[i]) { i += 1 }
-                            let te = i
-                            let tokLen = te - ts
-                            let tokenScore: Double
-                            if tokenIndex == 0 && hBuf.count >= tokLen
-                                && BrowserUTF8FastPaths.equalsCI(hBuf, 0, tokLen, qBuf, ts, te) {
-                                tokenScore = 600
-                            } else if tokenIndex == 0 && uBuf.count >= tokLen
-                                && BrowserUTF8FastPaths.equalsCI(uBuf, 0, tokLen, qBuf, ts, te) {
-                                tokenScore = 450
-                            } else if hasTitleWordPrefixCI(tBuf, qBuf, ts, te) {
-                                tokenScore = 300
-                            } else if containsCI(uBuf, qBuf, ts, te) || containsCI(tBuf, qBuf, ts, te) {
-                                tokenScore = 150
-                            } else {
-                                return .some(nil)
-                            }
-                            match += tokenScore
-                            tokenIndex += 1
-                        }
-                        guard tokenIndex > 0 else { return .some(nil) }
-                        match /= Double(tokenIndex)
-                        let frequency = log2(Double(max(entry.visitCount, 1))) * 40
-                        let ageDays = max(now.timeIntervalSince(entry.lastVisit), 0) / 86_400
-                        let recency = 120 * exp(-ageDays / 14)
-                        let brevity = max(0, 40 - Double(uBuf.count) / 4)
-                        return .some(match + frequency + recency + brevity)
+                        .some(scoreASCIIBuffers(qBuf: qBuf, tBuf: tBuf, uBuf: uBuf, hBuf: hBuf, entry: entry, now: now))
                     } ?? nil
                 } ?? nil
             } ?? nil
         } ?? nil
+    }
+
+    private static func scoreASCIIBuffers(
+        qBuf: UnsafeBufferPointer<UInt8>,
+        tBuf: UnsafeBufferPointer<UInt8>,
+        uBuf: UnsafeBufferPointer<UInt8>,
+        hBuf: UnsafeBufferPointer<UInt8>,
+        entry: BrowserHistoryEntry,
+        now: Date
+    ) -> Double? {
+        let qLen = qBuf.count
+        var i = 0
+        var tokenIndex = 0
+        var match: Double = 0
+        while i < qLen {
+            while i < qLen && BrowserUTF8FastPaths.isWS(qBuf[i]) { i += 1 }
+            guard i < qLen else { break }
+            let ts = i
+            while i < qLen && !BrowserUTF8FastPaths.isWS(qBuf[i]) { i += 1 }
+            let te = i
+            let tokLen = te - ts
+            let tokenScore: Double
+            if tokenIndex == 0 && hBuf.count >= tokLen
+                && BrowserUTF8FastPaths.equalsCI(hBuf, 0, tokLen, qBuf, ts, te) {
+                tokenScore = 600
+            } else if tokenIndex == 0 && uBuf.count >= tokLen
+                && BrowserUTF8FastPaths.equalsCI(uBuf, 0, tokLen, qBuf, ts, te) {
+                tokenScore = 450
+            } else if hasTitleWordPrefixCI(tBuf, qBuf, ts, te) {
+                tokenScore = 300
+            } else if containsCI(uBuf, qBuf, ts, te) || containsCI(tBuf, qBuf, ts, te) {
+                tokenScore = 150
+            } else {
+                return nil
+            }
+            match += tokenScore
+            tokenIndex += 1
+        }
+        guard tokenIndex > 0 else { return nil }
+        match /= Double(tokenIndex)
+        let frequency: Double = log2(Double(max(entry.visitCount, 1))) * 40.0
+        let ageDays: Double = max(now.timeIntervalSince(entry.lastVisit), 0.0) / 86_400.0
+        let recency: Double = 120.0 * exp(-ageDays / 14.0)
+        let urlLen: Double = Double(uBuf.count)
+        let brevity: Double = max(0.0, 40.0 - urlLen / 4.0)
+        return match + frequency + recency + brevity
     }
 
     @inline(__always)

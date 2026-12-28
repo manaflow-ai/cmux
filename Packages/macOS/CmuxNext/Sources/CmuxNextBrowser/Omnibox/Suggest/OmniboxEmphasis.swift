@@ -24,9 +24,10 @@ public nonisolated struct OmniboxEmphasis {
         case .history, .bookmark, .switchToTab:
             return matches(of: row.input, in: text, addressPrefixes: true)
         case .search:
-            let len: Int = text.utf8.withContiguousStorageIfAvailable { buf in
+            let asciiLen: Int? = text.utf8.withContiguousStorageIfAvailable { buf -> Int? in
                 BrowserUTF8FastPaths.isPureASCII(buf) ? buf.count : nil
-            } ?? (text as NSString).length
+            } ?? nil
+            let len = asciiLen ?? (text as NSString).length
             return complement(of: matches(of: row.input, in: text), length: len)
         case .navigate, .keyword, .answer:
             return []
