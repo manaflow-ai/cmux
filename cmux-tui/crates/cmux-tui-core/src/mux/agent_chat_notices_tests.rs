@@ -547,7 +547,10 @@ fn an_acpmux_that_cannot_follow_keeps_no_cursor() {
     serve.join().expect("the fake acpmux");
     assert_eq!(cursor, None);
     assert!(chats.contains_key("chat-1"));
-    assert_eq!(watch_request(2, None)["params"], json!({"enabled": true, "limit": PAGE_SESSIONS}));
+    assert_eq!(
+        watch_request(2, None)["params"],
+        json!({"enabled": true, "limit": PAGE_SESSIONS, "fields": NOTICE_SESSION_FIELDS})
+    );
 }
 
 #[test]
