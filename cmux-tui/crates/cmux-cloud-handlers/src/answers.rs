@@ -407,6 +407,10 @@ const FLAG_URL: u8 = 1 << 0;
 const FLAG_HOST: u8 = 1 << 1;
 const FLAG_IPV6: u8 = 1 << 2;
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table construction over 0..128 ASCII range"
+)]
 const fn build_url_char_table() -> [u8; 128] {
     let mut table = [0u8; 128];
     let mut b = 0u8;
@@ -494,7 +498,7 @@ pub fn share_link_ok(url: &str) -> bool {
     let mut authority_end = rest_bytes.len();
     let mut i = 0usize;
     while let Some(&b) = rest_bytes.get(i) {
-        if b >= 128 || (URL_CHAR_FLAGS[usize::from(b)] & FLAG_URL) == 0 {
+        if (URL_CHAR_FLAGS.get(usize::from(b)).copied().unwrap_or(0) & FLAG_URL) == 0 {
             return false;
         }
         if b == b'%' {
@@ -522,7 +526,7 @@ pub fn share_link_ok(url: &str) -> bool {
         let inside_bytes = inside.as_bytes();
         let mut has_colon = false;
         for &b in inside_bytes {
-            if b >= 128 || (URL_CHAR_FLAGS[usize::from(b)] & FLAG_IPV6) == 0 {
+            if (URL_CHAR_FLAGS.get(usize::from(b)).copied().unwrap_or(0) & FLAG_IPV6) == 0 {
                 return false;
             }
             if b == b':' {
@@ -548,7 +552,9 @@ pub fn share_link_ok(url: &str) -> bool {
     };
     let host_ok = !host.is_empty()
         && (is_ipv6_literal
-            || host.bytes().all(|b| b < 128 && (URL_CHAR_FLAGS[usize::from(b)] & FLAG_HOST) != 0));
+            || host.bytes().all(|b| {
+                (URL_CHAR_FLAGS.get(usize::from(b)).copied().unwrap_or(0) & FLAG_HOST) != 0
+            }));
     host_ok && port.is_none_or(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
