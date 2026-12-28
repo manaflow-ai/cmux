@@ -23,49 +23,106 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const viewport = useRef<HTMLDivElement>(null);
   const placeLatest = useRef(true);
+  const mountedRef = useRef(true);
+  const loadingOlderRef = useRef(false);
+  const loadOlderGenRef = useRef(0);
+  const jumpGenRef = useRef(0);
   const cancelScrollCheckFrame = useRef<(() => void) | null>(null);
+  const cancelLoadOlderFrame = useRef<(() => void) | null>(null);
+  const cancelJumpFrame = useRef<(() => void) | null>(null);
   const [selected, select] = useState<TranscriptHit>();
   const turns = fixture?.turns ?? snapshot.turns;
   const title = fixture?.title || snapshot.title || strings.t("terminalHistory.tab");
   const query = fixture?.query ?? snapshot.query;
   const hitKeys = useMemo(() => new Set(snapshot.hits.map((hit) => `${hit.pageEnd}:${hitTurn(hit)}`)), [snapshot.hits]);
 
+  const scheduleFrame = (el: HTMLElement | null, slot: { current: (() => void) | null }, run: () => void) => {
+    slot.current?.();
+    slot.current = null;
+    const win = el?.ownerDocument.defaultView;
+    const raf = win?.requestAnimationFrame ?? globalThis.requestAnimationFrame;
+    const caf = win?.cancelAnimationFrame ?? globalThis.cancelAnimationFrame;
+    if (raf) {
+      const id = raf(() => {
+        slot.current = null;
+        run();
+      });
+      slot.current = () => caf?.(id);
+    } else {
+      run();
+    }
+  };
+
   useLayoutEffect(() => {
     if (fixture || !placeLatest.current || snapshot.loading || !turns.length || !viewport.current) return;
     placeLatest.current = false;
     viewport.current.scrollTop = viewport.current.scrollHeight;
   }, [fixture, snapshot.loading, turns]);
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadingOlderRef.current = false;
+      loadOlderGenRef.current += 1;
+      jumpGenRef.current += 1;
       cancelScrollCheckFrame.current?.();
       cancelScrollCheckFrame.current = null;
-    },
-    [],
-  );
+      cancelLoadOlderFrame.current?.();
+      cancelLoadOlderFrame.current = null;
+      cancelJumpFrame.current?.();
+      cancelJumpFrame.current = null;
+    };
+  }, []);
 
   const loadOlder = async () => {
     const el = viewport.current;
     const prior = store.getSnapshot();
-    if (!el || prior.loading || prior.loadingOlder || prior.before === null) return;
+    if (!el || loadingOlderRef.current || prior.loading || prior.loadingOlder || prior.before === null) return;
+    loadingOlderRef.current = true;
+    const gen = ++loadOlderGenRef.current;
+    cancelLoadOlderFrame.current?.();
+    cancelLoadOlderFrame.current = null;
     const top = el.getBoundingClientRect().top;
     const anchor = Array.from(el.querySelectorAll<HTMLElement>("article")).find(
       (row) => row.getBoundingClientRect().bottom >= top,
     );
     const oldTop = anchor?.getBoundingClientRect().top;
-    await store.loadOlder();
+    try {
+      await store.loadOlder();
+    } catch {
+      return;
+    } finally {
+      if (loadOlderGenRef.current === gen) loadingOlderRef.current = false;
+    }
+    if (!mountedRef.current || loadOlderGenRef.current !== gen) return;
     if (!anchor || oldTop === undefined || store.getSnapshot().before === prior.before) return;
-    requestAnimationFrame(() => {
+    scheduleFrame(el, cancelLoadOlderFrame, () => {
+      if (!mountedRef.current || loadOlderGenRef.current !== gen) return;
       if (anchor.isConnected) el.scrollTop += anchor.getBoundingClientRect().top - oldTop;
     });
   };
   const jump = async (hit: TranscriptHit) => {
-    if (!(await store.jumpToHit(hit))) return;
+    const gen = ++jumpGenRef.current;
+    loadOlderGenRef.current += 1;
+    loadingOlderRef.current = false;
+    cancelLoadOlderFrame.current?.();
+    cancelLoadOlderFrame.current = null;
+    cancelJumpFrame.current?.();
+    cancelJumpFrame.current = null;
+    let ok = false;
+    try {
+      ok = Boolean(await store.jumpToHit(hit));
+    } catch {
+      return;
+    }
+    if (!ok || !mountedRef.current || jumpGenRef.current !== gen) return;
     select(hit);
-    requestAnimationFrame(() =>
+    scheduleFrame(viewport.current, cancelJumpFrame, () => {
+      if (!mountedRef.current || jumpGenRef.current !== gen) return;
       viewport.current
         ?.querySelector(`[data-turn-key="${hit.pageEnd}:${hitTurn(hit)}"]`)
-        ?.scrollIntoView({ block: "center" }),
-    );
+        ?.scrollIntoView({ block: "center" });
+    });
   };
   return (
     <main className="terminal-history-page">
@@ -79,6 +136,9 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
               aria-label={strings.t("find.placeholder")}
               placeholder={strings.t("find.placeholder")}
               onChange={(event) => {
+                jumpGenRef.current += 1;
+                cancelJumpFrame.current?.();
+                cancelJumpFrame.current = null;
                 select(undefined);
                 void store.find(event.target.value);
               }}
@@ -166,6 +226,13 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
             type="button"
             className="terminal-history-older"
             onClick={() => {
+              jumpGenRef.current += 1;
+              cancelJumpFrame.current?.();
+              cancelJumpFrame.current = null;
+              loadOlderGenRef.current += 1;
+              loadingOlderRef.current = false;
+              cancelLoadOlderFrame.current?.();
+              cancelLoadOlderFrame.current = null;
               placeLatest.current = true;
               void store.returnToLatest();
             }}
