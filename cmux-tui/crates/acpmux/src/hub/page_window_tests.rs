@@ -231,7 +231,7 @@ fn whole_pages(hub: &Hub, budget: usize, own_only: bool, indexed: bool) -> Vec<S
         } else {
             let list = hub.list_rows(false, own_only);
             let text = |row: &super::Unbuilt| list.text(hub, row, false);
-            super::super::list_guard::bounded(list.rows(), text, &params, budget).unwrap()
+            super::super::list_guard::bounded_in(list.rows(), text, &params, budget, own_only).unwrap()
         };
         let reply: Value = serde_json::from_str(&text).unwrap();
         cursor = reply.get("nextCursor").cloned().unwrap_or(Value::Null);

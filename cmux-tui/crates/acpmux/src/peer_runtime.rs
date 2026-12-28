@@ -441,14 +441,14 @@ impl Peer {
     pub(super) async fn open_tunnel(
         &self,
     ) -> Result<(crate::peer::carriers::BoxDuplex, u16, ssh_errors::Capture), String> {
-        let (_, remote_port) = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
+        let _ = self.ssh_parts().ok_or_else(|| "not an ssh peer".to_owned())?;
         // Under the tunnel lock, which `stop` takes to end the tunnel: a stop before this point
         // spawns nothing, and one while this holds the lock is seen below once the child is in.
         let mut tunnel = self.tunnel.lock().await;
         if self.stop.load(Ordering::SeqCst) {
             return Err("peer stopped".to_owned());
         }
-        let (carrier, stream, _, errors) = self.spawn_tunnel().await?;
+        let (carrier, stream, remote_port, errors) = self.spawn_tunnel().await?;
         // Replacing the previous channel ends it (and its ssh process, for `-W`).
         *tunnel = carrier;
         if self.stop.load(Ordering::SeqCst) {
@@ -534,6 +534,9 @@ impl Peer {
 
     /// The address the machine's daemon recorded at the last read, kept for the next tunnels.
     pub(super) fn note_remote_listener(&self, recorded: Option<std::net::SocketAddr>) {
+        if recorded.is_some() {
+            self.note_saw_remote_listener();
+        }
         let mut kept = self.remote_listen.lock_or_recover();
         if *kept != recorded {
             tracing::info!(peer = %self.name, ?recorded, "the machine's daemon listener, as recorded");
@@ -634,6 +637,9 @@ impl Peer {
             ));
         }
         let (config, peer) = split_remote_read(&out.stdout);
+        if peer.is_some() {
+            self.note_saw_remote_listener();
+        }
         self.note_remote_listener(remote_read_listener(&out.stdout));
         let peer = self.peer_token.clone().or(peer);
         if let Some(t) = &self.token {
@@ -646,31 +652,6 @@ impl Peer {
             RemoteConfigError::NoToken => format!("remote {host} config has no websocket token"),
         })?;
         Ok((remote.token, peer))
-    }
-
-    /// `remote_tokens`, read again (`TOKEN_REREADS`) while the remote has
-    /// no peer token: a daemon that is starting listens a few seconds before
-    /// it writes `run/peer.token`, and the one that stopped removed its own.
-    /// A connect inside that window would be served as Web, holding every
-    /// prompt to the Web's rules until the link next drops. A remote too old
-    /// to make a token has none after the rereads and is served as Web.
-    pub(super) async fn remote_tokens_settled(&self) -> Result<(String, Option<String>), String> {
-        const STOPPED: &str = "peer stopped";
-        if self.stop.load(Ordering::SeqCst) {
-            return Err(STOPPED.to_owned());
-        }
-        let mut tokens = self.remote_tokens().await?;
-        for wait in TOKEN_REREADS {
-            if tokens.1.is_some() {
-                break;
-            }
-            if !self.reread_wait(wait).await {
-                return Err(STOPPED.to_owned());
-            }
-            tokens = self.remote_tokens().await?;
-        }
-        self.read_tokens.keep(&tokens);
-        Ok(tokens)
     }
 
     /// The tokens for a connect: the last read's (`peer_tokens.rs`), else a read; true when

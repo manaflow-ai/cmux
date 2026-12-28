@@ -381,7 +381,17 @@ pub(crate) fn bounded<R: PageRow, T: AsRef<str>>(
     params: &Value,
     budget: usize,
 ) -> Result<String, RpcError> {
-    // A page's cursor (`h...`) is byte_page's; a session list cursor (`k...`) stays a filter, as
+    bounded_in(sorted, text, params, budget, false)
+}
+
+pub(crate) fn bounded_in<R: PageRow, T: AsRef<str>>(
+    sorted: &[R],
+    text: impl Fn(&R) -> T,
+    params: &Value,
+    budget: usize,
+    own_only: bool,
+) -> Result<String, RpcError> {
+    // A page's cursor (`h...` or `ho...`) is byte_page's; a session list cursor (`k...`) stays a filter, as
     // before: the rows after the session it names. A page of a list a `k` cursor started carries
     // it on (`h...~k...`), so every page keeps its cutoff.
     let mut filters = params.clone();
@@ -425,7 +435,8 @@ pub(crate) fn bounded<R: PageRow, T: AsRef<str>>(
         }
         made.borrow_mut().extend(page.into_iter().enumerate());
     }
-    let (page, next) = super::session_pages::byte_page(&rows, cursor, budget, row, String::len)?;
+    let (page, next) =
+        super::session_pages::byte_page_in(&rows, cursor, budget, row, String::len, own_only)?;
     let next = next.map(|next| after.map_or_else(|| next.clone(), |k| format!("{next}~{k}")));
     Ok(page_text(next.map(|next| Value::String(next).to_string()), &page))
 }
