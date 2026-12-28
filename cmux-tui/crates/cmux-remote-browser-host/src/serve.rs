@@ -40,7 +40,7 @@ use cmux_rd_proto::{
     MAX_DATAGRAM_DEFAULT, SERVICE_REMOTE_BROWSER, STREAM_DATAGRAM, encode_stream_frame,
 };
 use cmux_remote_browser::proto::{Control, InputEvent, PointerKind};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::ffi::{
     RbCallbacks, ShimPresentation, rb_shim_capture_refresh, rb_shim_close_tab,
