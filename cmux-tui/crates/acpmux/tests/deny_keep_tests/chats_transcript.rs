@@ -2,18 +2,8 @@
 //! person's prompts and the assistant's answers from the harness's own store, on the local
 //! socket only (`chats.rs` websocket_origins_never_get_chats). Synthetic temp homes only.
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
 // This process starts no agent.
 // Only the opt-in browser acceptance test uses these build outputs and executable paths.
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
-    "CMUX_HISTORY_BROWSER_BUN",
-    "CMUX_HISTORY_PACKED_PAGES",
-    "CMUX_HISTORY_WEBVIEWS", // The script passes webviews/ so no "../" literal makes it an input of acpmux's jobs.
-    "CMUX_CHROME_HEADLESS_SHELL",
-    "FAST_CHECKS_OUT", // Optional CI artifact directory for the two synthetic transcript screenshots.
-]);
-
 use acpmux::chats::ChatSources;
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
@@ -723,7 +713,7 @@ async fn terminal_agent_history_reads_and_finds_oversized_source_without_losing_
     }
 }
 
-#[path = "support/terminal_history_fixture.rs"]
+#[path = "../support/terminal_history_fixture.rs"]
 mod terminal_history_fixture;
 
 #[cfg(unix)]

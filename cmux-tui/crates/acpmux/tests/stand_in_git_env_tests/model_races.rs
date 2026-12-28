@@ -1,10 +1,6 @@
 //! Real daemon RPC, isolated git worktrees and fixture ACP processes. The same barrier
 //! harness measures sequential children (before) and racing children (after).
 #![cfg(unix)]
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().tools(&["git"]);
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::Message;
@@ -142,19 +138,17 @@ fn start(prompt: &str, reviewer: &str) -> Value {
 
 #[tokio::test]
 async fn races_overlap_review_and_cancel_without_touching_other_sessions() {
+    let _env = crate::env_guard::lock().await;
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
     let home = root.join("home");
     let repo = root.join("repo");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&repo).unwrap();
-    // SAFETY: this binary has one test, and sets the environment before any task starts.
-    unsafe {
-        std::env::set_var("HOME", &home);
-        std::env::set_var("ACPMUX_HOME", root.join("acpmux"));
-        std::env::set_var("CMUX_NEXT_CONFIG_FILE", root.join("settings.json"));
-        std::env::set_var("FLEET_REGISTRY", root.join("fleet.json"));
-    }
+    crate::env_guard::set("HOME", &home);
+    crate::env_guard::set("ACPMUX_HOME", root.join("acpmux"));
+    crate::env_guard::set("CMUX_NEXT_CONFIG_FILE", root.join("settings.json"));
+    crate::env_guard::set("FLEET_REGISTRY", root.join("fleet.json"));
     std::fs::write(root.join("settings.json"), "{}").unwrap();
     std::fs::write(root.join("fleet.json"), "{\"machines\":{}}").unwrap();
     git(&repo, &["init", "-q"]);

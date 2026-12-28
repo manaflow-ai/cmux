@@ -13,12 +13,8 @@
 //! daemon_handoff -- --ignored --nocapture`.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
+use crate::daemon_env;
 // The bench's sizes hold no credential.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::deny().keep(&["ACPMUX_HANDOFF_RUNS", "ACPMUX_HANDOFF_GOD_SCALE"]);
-
 use acpmux::god_fixture::{self, Shape};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -158,7 +154,6 @@ fn stop(mut child: Child) {
 
 #[test]
 fn three_restarts_in_a_row_are_each_an_exec_in_place() {
-    let _ = HERMETIC;
     let dir = cmux_unix_socket::short_test_dir("amx-hof");
     let home = dir.path();
     let socket = home.join("s.sock");
@@ -539,7 +534,6 @@ type Marks = std::collections::BTreeMap<String, Vec<f64>>;
 #[test]
 #[ignore = "a bench: run with --ignored on Linux CI"]
 fn a_restart_in_place_pauses_a_god_home_no_longer_than_a_small_one() {
-    let _ = HERMETIC;
     let runs = env_or("ACPMUX_HANDOFF_RUNS", 5u64).max(1);
     let scale = env_or("ACPMUX_HANDOFF_GOD_SCALE", 0.02f64).clamp(0.001, 1.0);
     let mut p95s = Vec::new();
@@ -595,7 +589,6 @@ fn a_restart_in_place_pauses_a_god_home_no_longer_than_a_small_one() {
 
 #[test]
 fn a_failed_check_leaves_the_daemon_serving_and_answers_the_request() {
-    let _ = HERMETIC;
     let dir = cmux_unix_socket::short_test_dir("amx-hofc");
     let home = dir.path();
     let socket = home.join("s.sock");
@@ -627,7 +620,6 @@ fn a_failed_check_leaves_the_daemon_serving_and_answers_the_request() {
 
 #[test]
 fn without_start_a_restart_request_exits_as_before() {
-    let _ = HERMETIC;
     let dir = cmux_unix_socket::short_test_dir("amx-hofv");
     let home = dir.path();
     let socket = home.join("s.sock");

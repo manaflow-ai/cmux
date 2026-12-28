@@ -14,18 +14,10 @@
 //! Each round stops the daemon, starts it, and sends one prompt to one of the three chats; its
 //! time is from the spawn to the acceptance. The god's p95 over the small's is the bar (1.2).
 //! Run by hand, as `update_cost_bench`:
-//! `cargo test -p acpmux --release --test startup_accept_bench -- --ignored --nocapture`.
+//! `cargo test -p acpmux --release --test stand_in_keep_tests startup_accept_bench:: -- --ignored --nocapture`.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
-    "ACPMUX_BENCH_GOD_MB",
-    "ACPMUX_BENCH_CHATS",
-    "ACPMUX_BENCH_ROUNDS",
-]);
-
+use crate::daemon_env;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -337,7 +329,7 @@ fn percentile(samples: &mut [f64], p: f64) -> f64 {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "a bench, run by hand: cargo test -p acpmux --release --test startup_accept_bench -- --ignored --nocapture"]
+#[ignore = "a bench, run by hand: cargo test -p acpmux --release --test stand_in_keep_tests startup_accept_bench:: -- --ignored --nocapture"]
 async fn a_prompt_is_accepted_as_soon_after_a_start_in_a_god_chat_as_in_a_small_one() {
     let god_mb = env_usize("ACPMUX_BENCH_GOD_MB", 1024);
     let chats = env_usize("ACPMUX_BENCH_CHATS", 525);
@@ -404,5 +396,4 @@ async fn a_prompt_is_accepted_as_soon_after_a_start_in_a_god_chat_as_in_a_small_
         "god p95 / small p95: {ratio:.2} (bar 1.2); {chats} chats p95 {:.0} ms (bar 2000)",
         p95[2]
     );
-    let _ = HERMETIC;
 }

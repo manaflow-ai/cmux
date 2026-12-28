@@ -6,11 +6,8 @@
 //! such a home, through its socket.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(BENCH_VARS);
-/// The benchmarks' bounds, sizes and optional executable path, never credentials.
-/// The hermetic re-start keeps only these, so `env_or` refuses any other name.
+use crate::daemon_env;
+
 const BENCH_VARS: &[&str] = &[
     "ACPMUX_MEMORY_BENCH_BINARY",
     "ACPMUX_MEMORY_BENCH_LEFTOVERS",
@@ -27,16 +24,10 @@ const BENCH_VARS: &[&str] = &[
     "ACPMUX_STEADY_WARMUP",
     "ACPMUX_STEADY_ROUNDS",
     "ACPMUX_STEADY_GROWTH_MB",
-    "ACPMUX_STEADY_CLIENTS",
-    "ACPMUX_OUTBOX_MAX_KEPT",
-    "ACPMUX_OUTBOX_RECEIPTS",
-    "ACPMUX_OUTBOX_PLAIN",
-    "ACPMUX_SETTLE_CHATS",
-    "ACPMUX_SETTLE_BUDGET_S",
-    "ACPMUX_IDLE_CPU_PERCENT",
-    "ACPMUX_LISTING_CPU_PERCENT",
 ];
 
+/// The benchmarks' bounds, sizes and optional executable path, never credentials.
+/// The hermetic re-start keeps only these, so `env_or` refuses any other name.
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -397,7 +388,7 @@ fn a_chief_home_of_purged_leftovers_and_chats_stays_within_the_memory_budget() {
 }
 
 /// Real-daemon retained-state measurement, run unchanged on base and head on the same host:
-/// `cargo test -p acpmux --test daemon_memory idle_session_resident_memory_benchmark --
+/// `cargo test -p acpmux --test deny_keep_tests daemon_memory::idle_session_resident_memory_benchmark --
 /// --ignored --exact --nocapture --test-threads=1`.
 /// `ACPMUX_MEMORY_BENCH_BINARY=/absolute/path/to/acpmux` selects another build while the
 /// harness and its fixture stay identical. The environment remains hermetic and denies agents.
@@ -1200,7 +1191,7 @@ fn a_hundred_thousand_settled_deliveries_do_not_stay_in_memory() {
 /// (`a_pass_parses_the_settings_file_once_not_once_per_chat`,
 /// `wakes_under_the_cap_walk_the_store_once`).
 ///
-/// `cargo nextest run -p acpmux --test daemon_memory --run-ignored only --no-capture -E
+/// `cargo nextest run -p acpmux --test deny_keep_tests daemon_memory:: --run-ignored only --no-capture -E
 /// 'test(=a_daemon_over_600_chats_settles_and_then_idles)'`
 #[test]
 #[ignore = "same-host CPU benchmark (about 100 s of windows); run explicitly on fleet"]

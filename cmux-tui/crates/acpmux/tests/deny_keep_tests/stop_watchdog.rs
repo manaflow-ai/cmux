@@ -21,12 +21,8 @@
 //! stop_watchdog -- --nocapture` (a debug build: only it has the seam).
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
+use crate::daemon_env;
 // No agent starts; the sizes hold no credential.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::deny().keep(&["ACPMUX_WATCHDOG_RUNS", "ACPMUX_WATCHDOG_GOD_SCALE"]);
-
 use acpmux::god_fixture::{self, Shape};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -221,7 +217,6 @@ fn print_row(home: &str, mode: &str, ms: &[f64], failed: usize) -> f64 {
 
 #[test]
 fn a_held_stop_exits_at_800_ms_with_start_and_is_not_cut_without_it() {
-    let _ = HERMETIC;
     if !cfg!(debug_assertions) {
         eprintln!("STOP-WATCHDOG-SKIP a release build has no stall seam");
         return;
