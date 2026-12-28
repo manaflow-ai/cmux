@@ -355,18 +355,14 @@ export const SubagentTray = memo(function SubagentTray({
   useLayoutEffect(() => {
     const node = trayNode.current;
     if (!node) return;
-    let lastNarrow: boolean | undefined;
-    let lastOneName: boolean | undefined;
     const applyWidth = (nextNarrow: boolean, nextOneName: boolean) => {
       setNarrow((current) => (current === nextNarrow ? current : nextNarrow));
       setOneName((current) => (current === nextOneName ? current : nextOneName));
     };
     const initialWidth = node.getBoundingClientRect().width;
-    if (initialWidth > 0) {
-      lastNarrow = initialWidth <= 400;
-      lastOneName = initialWidth <= 400;
-      applyWidth(lastNarrow, lastOneName);
-    }
+    let lastNarrow = initialWidth <= 400;
+    let lastOneName = initialWidth > 0 && initialWidth <= 400;
+    applyWidth(lastNarrow, lastOneName);
     return observeElementResize(node, (entry) => {
       const width = entry?.contentRect.width ?? node.getBoundingClientRect().width;
       if (width <= 0) return;
