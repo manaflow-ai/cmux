@@ -264,12 +264,13 @@ import Testing
         #expect(fake.writes.isEmpty && fake.confirms.isEmpty, "refused before the confirm, nothing sent")
         #expect(model.ask != nil && model.askError == JoinConsentStrings.personOnly)
         #expect(shown(JoinConsentStrings.personOnly), "the sheet draws the reason")
-        // An Accessibility press, outside any click, on a new ask.
+        // An Accessibility press and a program's click, outside any click of the person, on a new ask.
         _ = await model.answer(allow: false)
         fake.askShown = false
         model.refused(JoinConsentRefusal(requester: "lane-vm-3", surface: .control))
         #expect(model.askError == nil && !shown(JoinConsentStrings.personOnly))
-        _ = try allow().accessibilityPerformPress()
+        #expect(try !allow().accessibilityPerformPress(), "a person-only button takes no Accessibility press") // #77010
+        try allow().performClick(nil) // a program's click
         await settle()
         #expect(fake.writes.isEmpty && fake.confirms.isEmpty && model.askError == JoinConsentStrings.personOnly)
         #expect(shown(JoinConsentStrings.personOnly))
