@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52220815975",
+  "recorded_at": "2026-12-28T04:13:47Z",
+  "reason": "cmux-tui 82a36ce7bfe6 changes the image's cmux-tui (pinned 902ef125b998)",
+  "dry_run": false,
+  "cmux_tui": "82a36ce7bfe6c3e3a263cd74fe6f7b70ed1109b6",
+  "fixes": [
+    {
+      "sha": "737039ec78f8d697369866e4f1d8e0279a994873",
+      "mergedAt": "2026-12-28T03:36:40Z",
+      "subject": "perf(acpmux): cache verified Antigravity child transcript FDs and back off missing opens (#90360)"
+    },
+    {
+      "sha": "f2d2762bcfc351b72bf3339e68db8d3ca046ee50",
+      "mergedAt": "2026-12-28T03:33:14Z",
+      "subject": "perf(cmux-chat-index): zero-DOM JSONL parsing for gemini/kimi/copilot/qwen, zero-alloc Field keys, SIMD kimi role finders, precomputed MD5/LUT hex, and single-pass sqlite URI (Wave 43) (#90350)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T04:13:47Z",
+    "snapshot_id": "sh-1411abc8e3c740ee92ffed82d4cbc483",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52220815975): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b56d56ffcf750fd5139973fb0aaca98d901c9f71",
+    "image": "cloud-native-auto-82a36ce7-52220815975-1",
+    "revision": "ci-52220815975-1",
+    "at": "2026-12-28T04:13:47Z"
+  },
+  "rolled_back": false
+}
