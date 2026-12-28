@@ -588,3 +588,205 @@ fn git_fingerprint_open_runs_no_clean_command_of_a_repository() {
         );
     }
 }
+
+/// A commit can hold plain files that git takes for a repository, with settings of their own.
+/// A read in that folder must stop there, and not read under those settings.
+#[test]
+fn files_of_a_repository_are_not_a_repository() {
+    let scratch = Scratch::new("files");
+    let root = scratch.0.join("repo");
+    new_repository(&root);
+    let folder = root.join("sub");
+    for (name, text) in [
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("config", "[core]\n\tbare = false\n\tworktree = .\n"),
+        ("objects/k", ""),
+        ("refs/k", ""),
+    ] {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("create a folder");
+        std::fs::write(file, text).expect("write a file");
+    }
+    let bound = std::time::Duration::from_secs(30);
+    // Which repository git finds: some versions refuse a `status` there for another reason.
+    let found = |at: &Path| {
+        let ask = ["rev-parse", "--absolute-git-dir"];
+        cmux_git::run::run_git_within(at, &[], &ask, 1024 * 1024, bound)
+    };
+    let read = found(&folder);
+    assert!(read.is_err(), "git read a repository of plain files: {:?}", read.map(|o| o.stdout));
+    assert!(Repository::open(&folder).is_err());
+    assert!(found(&root).is_ok(), "the repository that holds them is found");
+}
+
+/// Gives `root` a settings hook `name` for `post-index-change`, in the settings file `file`.
+fn set_index_hook(scratch: &Scratch, root: &Path, file: &str, name: &str) {
+    for (key, value) in [("event", "post-index-change"), ("command", &scratch.touch_marker())] {
+        git(root, &["config", "--file", file, &format!("hook.{name}.{key}"), value]);
+    }
+}
+
+/// Whether this machine's git starts hooks that settings name (2.54 and later). An older git
+/// proves nothing about them, so the test says so; `CMUX_TEST_NEEDS_SETTINGS_HOOKS` makes that an
+/// error.
+fn starts_settings_hooks(scratch: &Scratch, root: &Path) -> bool {
+    git(root, &["diff", "HEAD"]);
+    let starts = scratch.marker().exists();
+    let _ = std::fs::remove_file(scratch.marker());
+    if !starts {
+        let version = git(root, &["--version"]);
+        assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{version}");
+        eprintln!("NOT PROVED: {version} starts no hook that settings name; only the settings");
+    }
+    starts
+}
+
+/// Newer git starts `hook.<name>.command` for `hook.<name>.event`, and `core.hooksPath` does not
+/// turn that off. Each name is turned off by itself: one with a `=`, one that an included file
+/// names, and one of a submodule.
+#[test]
+fn hostile_repository_settings_hooks_never_run() {
+    let scratch = Scratch::new("settings-hook");
+    let root = scratch.0.join("repository");
+    let nested = root.join("nested");
+    for at in [&root, &nested] {
+        new_repository(at);
+        std::fs::write(at.join("file.txt"), "one\n").expect("write file");
+        git(at, &["add", "."]);
+        git(at, &["commit", "--quiet", "-m", "one"]);
+    }
+    git(&root, &["-c", "advice.addEmbeddedRepo=false", "add", "nested"]);
+    git(&root, &["commit", "--quiet", "-m", "nested"]);
+    set_index_hook(&scratch, &root, ".git/config", "a=b");
+    set_index_hook(&scratch, &root, ".git/more", "in.cluded");
+    git(&root, &["config", "include.path", "more"]);
+    set_index_hook(&scratch, &nested, ".git/config", "nested");
+    for at in [&root, &nested] {
+        make_stat_dirty(&at.join("file.txt"));
+        starts_settings_hooks(&scratch, at);
+        make_stat_dirty(&at.join("file.txt"));
+    }
+
+    let opened = Repository::open(&root).expect("open");
+    let (diffed, _) = Repository::open_with_diff_settings(&root).expect("open for a fingerprint");
+    let deep = opened.with_submodule_filters().expect("blank submodule filters");
+    for (repository, names) in [
+        (&opened, &["a=b", "in.cluded"][..]),
+        (&diffed, &["a=b", "in.cluded"]),
+        (&deep, &["nested"]),
+    ] {
+        for name in names {
+            let off = (format!("hook.{name}.enabled"), "false".to_string());
+            assert!(repository.overrides.contains(&off), "{name}: {:?}", repository.overrides);
+        }
+    }
+    read_changes(&root, "uncommitted");
+    assert_no_marker(&scratch);
+    for at in [&root, &nested] {
+        make_stat_dirty(&at.join("file.txt"));
+    }
+    let bound = std::time::Duration::from_secs(30);
+    for arguments in [&["diff", "HEAD"][..], &["status", "--porcelain"]] {
+        cmux_git::unasked::read(&root, arguments, 1024 * 1024, bound).expect("read");
+        assert_no_marker(&scratch);
+    }
+}
+
+/// `git merge-tree` starts `merge.<driver>.driver` for a file with that attribute, and takes what
+/// the driver leaves as the merged file: a program of the repository could say that work is
+/// already merged. No driver runs, and such a file is a conflict.
+#[test]
+fn hostile_repository_merge_driver_never_runs() {
+    let scratch = Scratch::new("merge-driver");
+    let root = scratch.0.join("repository");
+    new_repository(&root);
+    std::fs::write(root.join(".gitattributes"), "* merge=planted\n").expect("write attributes");
+    let commit = |text: &str| {
+        std::fs::write(root.join("file.txt"), text).expect("write file");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "--quiet", "-m", text]);
+    };
+    commit("one\n");
+    git(&root, &["branch", "side"]);
+    commit("two\n");
+    git(&root, &["checkout", "--quiet", "side"]);
+    commit("three\n");
+    git(&root, &["config", "merge.planted.driver", &format!("{}; true", scratch.touch_marker())]);
+    git(&root, &["config", "merge.default", "planted"]);
+
+    let repository = Repository::open(&root).expect("open");
+    let merged = repository.run(&["merge-tree", "--write-tree", "main", "side"], 1024 * 1024);
+    assert_no_marker(&scratch);
+    assert!(merged.is_err(), "both sides changed the file");
+}
+
+/// A git that a signal ended said nothing. That is no "no setting has such a name", so the read
+/// that would follow does not run. Runs itself again with a `git` on `PATH` that ends so.
+#[test]
+fn a_list_of_names_that_git_did_not_end_stops_the_read() {
+    const AT: &str = "CMUX_TEST_ENDED_GIT_AT";
+    if let Some(root) = std::env::var_os(AT) {
+        let opened = Repository::open(Path::new(&root));
+        assert!(opened.is_err(), "the names are not known: {:?}", opened.map(|r| r.overrides));
+        return;
+    }
+    let scratch = Scratch::new("ended-git");
+    let root = scratch.0.join("repository");
+    new_repository(&root);
+    let bin = scratch.0.join("bin");
+    std::fs::create_dir_all(&bin).expect("create a folder");
+    let path = std::env::var("PATH").expect("a PATH");
+    for ends in ["kill -9 $$", "exit 128"] {
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in *--get-regexp*) {ends};; esac\nPATH='{path}' exec git \"$@\"\n"
+        );
+        std::fs::write(bin.join("git"), text).expect("write the program");
+        std::fs::set_permissions(
+            bin.join("git"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make it executable");
+        let out = Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", "a_list_of_names_that_git_did_not_end_stops_the_read"])
+            .env(AT, &root)
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .output()
+            .expect("run this test again");
+        assert!(out.status.success(), "{ends}: {}", String::from_utf8_lossy(&out.stdout));
+    }
+}
+
+/// `GIT_CONFIG_PARAMETERS` comes before every setting that a run makes, so a run takes none from
+/// the environment of its process. Runs itself again with one.
+#[test]
+fn settings_in_the_environment_start_no_program() {
+    const AT: &str = "CMUX_TEST_GIT_PARAMETERS_AT";
+    if let Some(root) = std::env::var_os(AT) {
+        let root = Path::new(&root);
+        read_changes(root, "unstaged");
+        let status = ["status", "--porcelain"];
+        let limit = std::time::Duration::from_secs(20);
+        assert!(cmux_git::unasked::read_all(root, &status, limit).is_some(), "a clean read");
+        return;
+    }
+    let scratch = Scratch::new("environment");
+    let root = scratch.0.join("repository");
+    new_repository(&root);
+    let set = format!("'core.fsmonitor={}; :'", scratch.touch_marker().replace('\'', ""));
+    let plain = Command::new("git")
+        .args(["status"])
+        .current_dir(&root)
+        .env("GIT_CONFIG_PARAMETERS", &set)
+        .output()
+        .expect("run git");
+    assert!(plain.status.success());
+    std::fs::remove_file(scratch.marker()).expect("the plain git starts it");
+    let out = Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", "settings_in_the_environment_start_no_program"])
+        .env(AT, &root)
+        .env("GIT_CONFIG_PARAMETERS", &set)
+        .output()
+        .expect("run this test again");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert_no_marker(&scratch);
+}

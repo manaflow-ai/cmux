@@ -13,8 +13,7 @@
 use super::replica::{NeedsMachine, ReplicaRead, ReplicaSource};
 use super::seed::SeededReplica;
 use super::{Op, WriteJournal};
-use cmux_process::{Command, Stdio};
-use std::io::{self, Read, Seek};
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
@@ -22,6 +21,8 @@ use std::time::Duration;
 const GIT_BOUND: Duration = Duration::from_secs(10);
 /// Largest `git diff HEAD` kept, and largest diff of journaled files one reply carries.
 pub const MAX_DIFF_BYTES: usize = 4 << 20;
+/// Most bytes of untracked names read.
+const MAX_NAMES_BYTES: usize = 64 << 20;
 /// Most untracked names kept.
 pub const MAX_UNTRACKED: usize = 5_000;
 
@@ -39,61 +40,35 @@ pub enum PauseDiff {
     Missing(&'static str),
 }
 
-enum Git {
-    Out(Vec<u8>),
-    Missing(&'static str),
-}
-
-fn git(root: &Path, args: &[&str]) -> Git {
-    let Ok(mut out) = tempfile::tempfile() else { return Git::Missing("failed") };
-    let Ok(stdout) = out.try_clone() else { return Git::Missing("failed") };
-    let child = Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=off"])
-        .args(args)
-        .current_dir(root)
-        // A read must not take or write the index lock of a tree the agent comes back to.
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else { return Git::Missing("failed") };
-    match child.wait_timeout(GIT_BOUND) {
-        Ok(Some(s)) if s.success() => {}
-        Ok(Some(_)) => return Git::Missing("failed"),
-        _ => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Git::Missing("timedOut");
-        }
+/// A read of a tree that nobody asked for: it starts no program that the repository names.
+fn git(root: &Path, args: &[&str], most: usize) -> Result<Vec<u8>, &'static str> {
+    use cmux_git::run::GitFailure;
+    match cmux_git::unasked::read(root, args, most, GIT_BOUND) {
+        Ok(out) if out.truncated => Err("tooLarge"),
+        Ok(out) => Ok(out.stdout),
+        Err(GitFailure::TimedOut) => Err("timedOut"),
+        Err(_) => Err("failed"),
     }
-    let mut bytes = Vec::new();
-    if out.rewind().is_err() || out.read_to_end(&mut bytes).is_err() {
-        return Git::Missing("failed");
-    }
-    Git::Out(bytes)
 }
 
 /// Reads the diff of the git work tree at `root` against `HEAD`. Blocking, at most
 /// 3 × [`GIT_BOUND`]; call it while the machine is paused.
 pub fn capture(root: &Path) -> PauseDiff {
-    match git(root, &["rev-parse", "--is-inside-work-tree"]) {
-        Git::Out(b) if b.trim_ascii() == b"true" => {}
-        Git::Out(_) | Git::Missing("failed") => return PauseDiff::Missing("notGit"),
-        Git::Missing(why) => return PauseDiff::Missing(why),
+    match git(root, &["rev-parse", "--is-inside-work-tree"], MAX_DIFF_BYTES) {
+        Ok(b) if b.trim_ascii() == b"true" => {}
+        Ok(_) | Err("failed") => return PauseDiff::Missing("notGit"),
+        Err(why) => return PauseDiff::Missing(why),
     }
-    let text = match git(
-        root,
-        &["diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "--relative", "--"],
-    ) {
-        Git::Out(b) if b.len() > MAX_DIFF_BYTES => return PauseDiff::Missing("tooLarge"),
+    let diff = ["diff", "HEAD", "--no-color", "--relative", "--"];
+    let text = match git(root, &diff, MAX_DIFF_BYTES) {
         // Lossy: a binary file's diff is git's one-line note, never raw bytes.
-        Git::Out(b) => String::from_utf8_lossy(&b).into_owned(),
-        Git::Missing(why) => return PauseDiff::Missing(why),
+        Ok(out) => String::from_utf8_lossy(&out).into_owned(),
+        Err(why) => return PauseDiff::Missing(why),
     };
-    let names = match git(root, &["ls-files", "--others", "--exclude-standard", "-z", "--", "."]) {
-        Git::Out(b) => b,
-        Git::Missing(why) => return PauseDiff::Missing(why),
+    let names = ["ls-files", "--others", "--exclude-standard", "-z", "--", "."];
+    let names = match git(root, &names, MAX_NAMES_BYTES) {
+        Ok(b) => b,
+        Err(why) => return PauseDiff::Missing(why),
     };
     let mut untracked: Vec<String> = names
         .split(|b| *b == 0)

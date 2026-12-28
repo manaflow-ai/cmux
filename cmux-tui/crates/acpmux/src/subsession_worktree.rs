@@ -83,9 +83,14 @@ impl<'a> From<&'a PathBuf> for Dir<'a> {
 
 /// Git that runs nothing from the repository at `dir`: no hooks, fsmonitor,
 /// submodule recursion, credential helper, system config, network transport
-/// or lazy fetch of a partial clone.
+/// or lazy fetch of a partial clone. A hook that its settings name is off only in [`changing`].
 fn hardened(dir: Dir<'_>) -> Command {
     let mut cmd = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"GIT_") {
+            cmd.env_remove(name);
+        }
+    }
     #[cfg(unix)]
     if let Some(held) = dir.held {
         use std::os::fd::AsRawFd;
@@ -118,6 +123,32 @@ fn hardened(dir: Dir<'_>) -> Command {
     cmd
 }
 
+/// [`hardened`] for a command that writes a ref, an index or a work tree, each of which can start a
+/// hook: also the ones that settings name (`hook.<name>.command`, git 2.54 and later), which
+/// `core.hooksPath` does not turn off, are off, each by its name.
+fn changing(dir: Dir<'_>, by: Option<Instant>) -> Result<Command, String> {
+    let mut asked = hardened(dir);
+    asked.args(["config", "--null", "--name-only", "--get-regexp", r"^hook\."]);
+    let out = output_by(asked, None, by)?;
+    // Exit 1 with no words: there is none.
+    if !out.status.success() && !(out.status.code() == Some(1) && out.stderr.is_empty()) {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("the names of the repository's hooks cannot be read: {}", err.trim()));
+    }
+    let keys = String::from_utf8(out.stdout).map_err(|_| "a hook's name is not UTF-8")?;
+    let names: std::collections::BTreeSet<&str> = keys
+        .split('\0')
+        .filter_map(|key| key.strip_prefix("hook.")?.rsplit_once('.').map(|(name, _)| name))
+        .collect();
+    let off: Vec<_> = names
+        .into_iter()
+        .map(|name| (format!("hook.{name}.enabled"), "false".to_owned()))
+        .collect();
+    let mut cmd = hardened(dir);
+    cmux_git::run::set_overrides(&mut cmd, &off);
+    Ok(cmd)
+}
+
 fn run(cmd: Command, args: &[&str]) -> Result<String, String> {
     run_by(cmd, args, None)
 }
@@ -147,10 +178,11 @@ fn git<'a>(dir: impl Into<Dir<'a>>, args: &[&str]) -> Result<String, String> {
 /// agent's `git push -u`, the person's own git) is tried again a few times with a short backoff.
 fn git_repo_write<'a>(dir: impl Into<Dir<'a>>, args: &[&str]) -> Result<String, String> {
     let dir = dir.into();
+    let write = || run(changing(dir, None)?, args);
     with_repo_lock(dir, || {
         let mut backoff = std::time::Duration::from_millis(20);
         for _ in 0..CONFIG_LOCK_RETRIES {
-            match git(dir, args) {
+            match write() {
                 Err(e) if e.contains("could not lock config file") => {
                     // A bounded wait for another process's config.lock, not a poll for a state.
                     std::thread::sleep(backoff);
@@ -159,7 +191,7 @@ fn git_repo_write<'a>(dir: impl Into<Dir<'a>>, args: &[&str]) -> Result<String, 
                 done => return done,
             }
         }
-        git(dir, args)
+        write()
     })
 }
 
@@ -213,9 +245,14 @@ pub(crate) fn git_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, S
     run_by(hardened(dir.into()), args, Some(by))
 }
 
-/// [`git_by`] for worktree-mutating commands (`add`/`move`/`remove`/`prune`) under [`repo_lock`].
+/// [`git_by`] for a command that can start a hook ([`changing`]).
+fn change_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
+    run_by(changing(dir.into(), Some(by))?, args, Some(by))
+}
+
+/// [`change_by`] for worktree-mutating commands (`add`/`move`/`remove`/`prune`) under [`repo_lock`].
 pub(crate) fn git_repo_write_by(dir: &Path, args: &[&str], by: Instant) -> Result<String, String> {
-    with_repo_lock_by(dir, by, || git_by(dir, args, by))
+    with_repo_lock_by(dir, by, || change_by(dir, args, by))
 }
 
 /// Runs `cmd` with optional `input` and deadline `by` (killing its process group on timeout).
@@ -327,7 +364,7 @@ pub(crate) fn add_without_config(
         .and_then(|()| {
             check_out_without_config(&objects, &format, staged.as_path().into(), commit, Some(by))
         })
-        .and_then(|()| git_by(&staged, &["read-tree", commit], by).map(drop))
+        .and_then(|()| change_by(&staged, &["read-tree", commit], by).map(drop))
         .and_then(|()| git_by(&staged, &["rev-parse", "HEAD"], by))
         .and_then(|actual| {
             (actual == commit).then_some(()).ok_or_else(|| "branch advanced during recovery".into())
@@ -349,7 +386,7 @@ pub(crate) fn add_without_config(
             let remove = ["worktree", "remove", "--force", &path.to_string_lossy()];
             // Its own time starts once the lock is held: a wait for the lock never skips it.
             let _ = with_repo_lock_by(common, Instant::now() + cleanup, || {
-                git_by(common, &remove, Instant::now() + cleanup)
+                change_by(common, &remove, Instant::now() + cleanup)
             });
         }
     }
@@ -864,7 +901,7 @@ fn fill(
         tracing::warn!(root = %root.display(), "not recorded as made by cmux: {e}");
     }
     let filled = check_out_without_config(&layout.objects, &layout.format, at, commit, None)
-        .and_then(|()| git(at, &["read-tree", commit]).map(drop))
+        .and_then(|()| run(changing(at, None)?, &["read-tree", commit]).map(drop))
         .and_then(|()| {
             let key = format!("branch.{}.cmuxBase", made.branch);
             git_repo_write(folder, &["config", &key, &made.base]).map(drop)
@@ -1785,6 +1822,33 @@ mod tests {
         assert!(result.is_err(), "destination appeared meanwhile: {result:?}");
         assert_eq!(std::fs::read_to_string(root.join("keep")).unwrap(), "user data");
         assert_eq!(std::fs::read_dir(root).unwrap().count(), 1, "no nested recovery tree");
+    }
+
+    /// git 2.54 and later start `hook.<name>.command` too, which `core.hooksPath` does not turn
+    /// off. An older git proves nothing, and the test says so; `CMUX_TEST_NEEDS_SETTINGS_HOOKS`
+    /// makes that an error.
+    #[test]
+    fn a_worktree_is_made_and_removed_without_the_hooks_that_settings_name() {
+        let (top, repo, home) = repo();
+        let marker = top.0.join("ran");
+        let program = format!("echo $GIT_DIR >>'{}'", marker.display());
+        for (name, event) in
+            [("a=b", "reference-transaction"), ("c", "post-index-change"), ("d", "post-checkout")]
+        {
+            sh(&repo, &["config", &format!("hook.{name}.event"), event]);
+            sh(&repo, &["config", &format!("hook.{name}.command"), &program]);
+        }
+        sh(&repo, &["update-ref", "refs/heads/shown", "HEAD"]);
+        let shown = std::fs::remove_file(&marker).is_ok();
+        let made = make_worktree_under(repo.as_path().into(), "hooked", &home).unwrap();
+        assert!(!marker.exists(), "making it ran a hook of the repository");
+        remove_worktree(repo.as_path().into(), &made);
+        assert!(!marker.exists(), "removing it ran a hook of the repository");
+        if !shown {
+            let old = "NOT PROVED: this git starts no hook that settings name";
+            assert!(std::env::var_os("CMUX_TEST_NEEDS_SETTINGS_HOOKS").is_none(), "{old}");
+            eprintln!("{old}");
+        }
     }
 
     #[test]

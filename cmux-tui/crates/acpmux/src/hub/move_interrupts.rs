@@ -227,8 +227,11 @@ fn tree_ports(roots: &[u32]) -> Option<Vec<Port>> {
 /// The checkout's unsynced state at `cwd`: changed files (`git status --porcelain`) and commits
 /// on HEAD that no remote-tracking ref holds (none counted without a remote).
 pub(crate) fn files_of(cwd: &std::path::Path) -> Files {
-    let git = |args: &[&str]| super::wip_ref::git(cwd, None, args);
-    if git(&["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
+    let git = |args: &[&str]| {
+        let out = cmux_git::unasked::read_all(cwd, args, cmux_git::run::DEADLINE)?;
+        Some(String::from_utf8_lossy(&out).into_owned())
+    };
+    if git(&["rev-parse", "--is-inside-work-tree"]).is_none_or(|said| said.trim() != "true") {
         return Files::default();
     }
     let changed = git(&["status", "--porcelain"]).map(|s| s.lines().count() as u64);

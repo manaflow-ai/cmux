@@ -211,15 +211,20 @@ async fn run(dir: &Path, argv: Vec<String>, stdin: String, bound: Duration) -> O
     tokio::task::spawn_blocking(move || run_blocking(&dir, &argv, &stdin, bound)).await.ok()?
 }
 
-fn git(args: &[&str]) -> Vec<String> {
-    std::iter::once("git").chain(args.iter().copied()).map(str::to_owned).collect()
-}
-
 /// The folder's `HEAD`, or `None` outside a repository.
 async fn head(dir: &Path) -> Option<String> {
-    let ran = run(dir, git(&["rev-parse", "--verify", "HEAD"]), String::new(), GIT_BOUND).await?;
-    let sha = ran.text.trim().to_owned();
-    (ran.ok && sha.len() >= 40 && sha.chars().all(|c| c.is_ascii_hexdigit())).then_some(sha)
+    let dir = dir.to_path_buf();
+    let read =
+        move || cmux_git::unasked::read_all(&dir, &["rev-parse", "--verify", "HEAD"], GIT_BOUND);
+    let out = tokio::task::spawn_blocking(read).await.ok()??;
+    let sha = String::from_utf8_lossy(&out).trim().to_owned();
+    (sha.len() >= 40 && sha.chars().all(|c| c.is_ascii_hexdigit())).then_some(sha)
+}
+
+/// The folder's changes since the commit `base`.
+pub(super) fn diff_since(dir: &Path, base: &str) -> Option<String> {
+    let diff = cmux_git::unasked::read_all(dir, &["diff", "--no-color", base], GIT_BOUND)?;
+    Some(String::from_utf8_lossy(&diff).into_owned())
 }
 
 impl Hub {
@@ -282,17 +287,9 @@ impl Hub {
 
     async fn fresh_review_run(self: &Arc<Self>, session: &Arc<Session>, turn_id: &str, task: Task) {
         let Some(base) = task.base.as_deref() else { return };
-        let diff = match run(
-            &task.cwd,
-            git(&["diff", "--no-color", base]),
-            String::new(),
-            GIT_BOUND,
-        )
-        .await
-        {
-            Some(r) if r.ok => r.text,
-            _ => return,
-        };
+        let (cwd, base) = (task.cwd.clone(), base.to_owned());
+        let diff = tokio::task::spawn_blocking(move || diff_since(&cwd, &base)).await;
+        let Ok(Some(diff)) = diff else { return };
         if diff.trim().is_empty() {
             // Nothing changed yet: the task stays open for its next turn.
             return;

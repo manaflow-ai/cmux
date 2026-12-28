@@ -97,19 +97,12 @@ pub(crate) fn continue_enabled() -> bool {
 pub(crate) fn worktree_fingerprint(cwd: &std::path::Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let head = crate::git_state::GitState::read(cwd).head?;
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["status", "--porcelain=v1", "-z", "--untracked-files=normal"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
+    let status = ["status", "--porcelain=v1", "-z", "--untracked-files=normal"];
+    let out = cmux_git::unasked::read_all(cwd, &status, cmux_git::run::DEADLINE)?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     head.hash(&mut h);
-    out.stdout.hash(&mut h);
-    for record in out.stdout.split(|b| *b == 0).filter(|r| r.len() > 3) {
+    out.hash(&mut h);
+    for record in out.split(|b| *b == 0).filter(|r| r.len() > 3) {
         let path = cwd.join(String::from_utf8_lossy(&record[3..]).as_ref());
         match std::fs::symlink_metadata(&path) {
             Ok(m) => {

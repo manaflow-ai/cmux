@@ -195,11 +195,18 @@ public nonisolated struct FileTreeLocalSupport {
         let active = OSAllocatedUnfairLock(initialState: ActiveProcess())
         let task = Task.detached(priority: .utility) { () -> [String: String] in
             if Task.isCancelled { return [:] }
-            guard let prefixData = runGit(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path, "rev-parse", "--show-prefix"], active: active) else { return [:] }
+            // The folder's repository may be anyone's: it runs no program of its own here (`UntrustedGitRead`).
+            guard let plain = UntrustedGitRead.environment(ProcessInfo.processInfo.environment),
+                  let prefixData = runGit(UntrustedGitRead.arguments(["rev-parse", "--show-prefix"], in: folder.path), plain, active: active) else { return [:] }
             if Task.isCancelled { return [:] }
             let rawPrefix = String(decoding: prefixData, as: UTF8.self).trimmingCharacters(in: .newlines)
             let prefix = rawPrefix.isEmpty ? "" : (rawPrefix.hasSuffix("/") ? rawPrefix : rawPrefix + "/")
-            guard let statusData = runGit(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder.path, "status", "--porcelain=v1", "-z", "--untracked-files=normal"], active: active) else { return [:] }
+            // `config` exits 1 when the settings name no filter; a listing cut at the bound could lack one.
+            guard let filters = runGit(UntrustedGitRead.filterListing(in: folder.path), plain, orStatus: 1, active: active),
+                  filters.count < maximumGitOutputBytes,
+                  let blanked = UntrustedGitRead.environment(plain, blanking: String(decoding: filters, as: UTF8.self)),
+                  let statusData = runGit(UntrustedGitRead.arguments(["status", "--porcelain=v1", "-z", "--untracked-files=normal"], in: folder.path),
+                                          blanked, active: active) else { return [:] }
             return parseGitStatusZ(statusData, strippingPrefix: prefix)
         }
         return await withTaskCancellationHandler {
@@ -216,10 +223,13 @@ public nonisolated struct FileTreeLocalSupport {
         }
     }
 
-    private static func runGit(_ arguments: [String], active: OSAllocatedUnfairLock<ActiveProcess>) -> Data? {
+    /// git's output when it exits with 0 or `other`.
+    private static func runGit(_ arguments: [String], _ environment: [String: String], orStatus other: Int32 = 0,
+                               active: OSAllocatedUnfairLock<ActiveProcess>) -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         process.arguments = arguments
+        process.environment = environment
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
@@ -256,7 +266,7 @@ public nonisolated struct FileTreeLocalSupport {
             process.terminate()
         }
         process.blockingWaitUntilExit()
-        if process.terminationStatus == 0 { return data }
+        if process.terminationStatus == 0 || process.terminationStatus == other { return data }
         if hitCap, let lastNul = data.lastIndex(of: 0) { return data[...lastNul] }
         return nil
     }

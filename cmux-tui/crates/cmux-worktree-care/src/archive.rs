@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use cmux_git::run::Override;
 use cmux_git::write_run::{Bound, WriteGit};
 
 use crate::git::{self, HASH, MAX_ARGUMENT_BYTES};
@@ -119,16 +120,13 @@ pub fn reclaim_guarded(
     }
     let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
     let hooks = empty_hooks(store)?;
-    let wt = WriteGit { root: &worktree.path, overrides: &repo.overrides, hooks: &hooks };
+    let own = git::own(&worktree.path)?;
+    let wt = WriteGit { root: &worktree.path, overrides: &own, hooks: &hooks };
     let id = new_id(now_ms(), &worktree.path);
-    let fingerprint = fingerprint(repo, worktree)?;
+    let fingerprint = fingerprint(&own, worktree)?;
     // The fingerprint starts at HEAD as it is now; the facts are of the
     // HEAD the scan saw. A commit in between is a change.
-    let head = git::try_line(
-        &worktree.path,
-        &repo.overrides,
-        &["rev-parse", "--verify", "--quiet", "HEAD"],
-    );
+    let head = git::try_line(&worktree.path, &own, &["rev-parse", "--verify", "--quiet", "HEAD"]);
     if head != worktree.head {
         return Err("its HEAD moved since the scan; it stays".to_string());
     }
@@ -160,7 +158,7 @@ pub fn reclaim_guarded(
         manifest.archive_ref = Some(reference.clone());
         manifest.archive_commit = Some(commit);
         if facts.has_remotes {
-            manifest.bundle = bundle(&wt, &worktree.path, &repo.overrides, store, &id, &reference);
+            manifest.bundle = bundle(&wt, &worktree.path, &own, store, &id, &reference);
         }
         files = Some(tree);
     }
@@ -226,7 +224,8 @@ fn unchanged(
     uses: &Uses,
     open: &Open,
 ) -> Result<(), String> {
-    if fingerprint != self::fingerprint(repo, worktree)?.as_slice() {
+    // Listed again: what is asked here is whether anything changed.
+    if fingerprint != self::fingerprint(&git::own(&worktree.path)?, worktree)?.as_slice() {
         return Err("its status changed while it was archived".to_string());
     }
     let now = crate::inventory::rescan(repo, &worktree.path)?;
@@ -267,7 +266,7 @@ fn unchanged(
 fn bundle(
     wt: &WriteGit<'_>,
     root: &Path,
-    overrides: &[cmux_git::run::Override],
+    overrides: &[Override],
     store: &Store,
     id: &str,
     reference: &str,
@@ -320,13 +319,13 @@ fn discard(wt: &WriteGit<'_>, store: &Store, manifest: &Manifest) {
 
 /// The worktree's HEAD and full status: equal before and after, nothing
 /// was written in it meanwhile.
-fn fingerprint(repo: &Repo, worktree: &Worktree) -> Result<Vec<u8>, String> {
+fn fingerprint(overrides: &[Override], worktree: &Worktree) -> Result<Vec<u8>, String> {
     let root = &worktree.path;
-    let mut bytes = git::read(root, &repo.overrides, &["rev-parse", "--verify", "--quiet", "HEAD"])
+    let mut bytes = git::read(root, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"])
         .unwrap_or_default();
     bytes.extend(git::read(
         root,
-        &repo.overrides,
+        overrides,
         &[
             "status",
             "--porcelain=v2",
@@ -459,7 +458,9 @@ pub fn expire(
             continue;
         }
         if anchor.exists() {
-            let wt = WriteGit { root: &anchor, overrides: &[], hooks: &hooks };
+            // Its names are not known: the archive stays, and the next pass asks again.
+            let Ok(named) = git::named(&anchor) else { continue };
+            let wt = WriteGit { root: &anchor, overrides: &named, hooks: &hooks };
             discard(&wt, store, &manifest);
         } else {
             let _ = std::fs::remove_file(store.bundle_path(&manifest.id));

@@ -15,6 +15,7 @@
 use serde_json::json;
 
 use crate::rpc::RpcError;
+use std::path::PathBuf;
 
 /// The env that turns this check on (`1`); unset or anything else leaves every call as it is.
 pub const ENABLE_ENV: &str = "ACPMUX_GH_PR_TARGET";
@@ -196,15 +197,17 @@ fn short(repo: &str) -> String {
     }
 }
 
-/// One git read in the call's checkout, bounded by [`GIT_TIMEOUT`]; None when it fails.
+/// One git read in the call's checkout, bounded by [`GIT_TIMEOUT`]; None when it fails. Nobody asked
+/// for it, so it starts no program that the checkout names, and fetches nothing.
 async fn git(cwd: Option<&str>, args: &[&str]) -> Option<String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.args(args).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output()).await.ok()?.ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    let dir = PathBuf::from(cwd.unwrap_or("."));
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let read = move || {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        cmux_git::unasked::read_all(&dir, &args, GIT_TIMEOUT)
+    };
+    let out = tokio::task::spawn_blocking(read).await.ok()??;
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// The paths HEAD changes against `origin/main`, in the call's checkout of cmux; None when they

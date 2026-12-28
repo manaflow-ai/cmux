@@ -60,9 +60,10 @@ impl GitWindow {
 
 #[derive(Debug)]
 pub enum GitFailure {
-    /// git ran and exited unsuccessfully; its stderr, trimmed.
+    /// git ran and exited unsuccessfully; its stderr, trimmed. Empty only for exit code 1, which is
+    /// git's "no".
     Exit(String),
-    /// git could not be started or waited for.
+    /// git could not be started or waited for, or ended with no answer (a signal).
     Unavailable(String),
     TimedOut,
 }
@@ -88,6 +89,15 @@ impl std::error::Error for GitFailure {}
 
 /// A config setting, as (key, value), that wins over every config file.
 pub type Override = (String, String);
+
+/// The override for a run in a git folder that the caller has from git's own
+/// files (a bare repository with worktrees, a checkout's `.git`). Without it,
+/// git opens no repository that is only a folder of files.
+pub fn in_git_dir() -> Override {
+    (BARE.to_string(), "all".to_string())
+}
+
+const BARE: &str = "safe.bareRepository";
 
 /// Runs `git <arguments>` in `directory` with `overrides` set.
 pub fn run_git(
@@ -396,10 +406,11 @@ fn run(
     let (stdout, truncated, window) = stdout.join().unwrap_or_default();
     let (stderr, _) = stderr.join().unwrap_or_default();
     if !status.success() {
-        if status.code() != Some(1) && memory_limit.is_some() {
-            return Err(GitFailure::Unavailable(format!("bounded git exited with {status}")));
+        let said = explained(String::from_utf8_lossy(&stderr).trim());
+        if status.code() != Some(1) && (memory_limit.is_some() || said.is_empty()) {
+            return Err(GitFailure::Unavailable(format!("git ended early ({status})")));
         }
-        return Err(GitFailure::Exit(explained(String::from_utf8_lossy(&stderr).trim())));
+        return Err(GitFailure::Exit(said));
     }
     Ok(GitOutput { stdout, truncated, window })
 }
@@ -473,7 +484,8 @@ fn snapshot_file() -> std::io::Result<File> {
 /// environment nor repository config makes it run a program or reach a
 /// remote: every inherited `GIT_*` variable is dropped, fsmonitor, hooks,
 /// signature checks and submodule inline diffs are off, the attributes and
-/// order files are never read, `overrides` (blanked filter drivers, from
+/// order files are never read, a bare repository is not opened (but see
+/// [`in_git_dir`]), `overrides` (blanked filter drivers, from
 /// [`crate::Repository`]) are set, and every transport is refused. A diff
 /// still needs `--no-ext-diff` and `--no-textconv`. Call it before adding
 /// arguments: the settings are `-c` options, which precede the subcommand.
@@ -483,6 +495,11 @@ pub fn confine_read(command: &mut Command, overrides: &[Override]) {
         if name.as_encoded_bytes().starts_with(b"GIT_") {
             command.env_remove(name);
         }
+    }
+    // A folder of plain files (`HEAD`, `config`, `objects`, `refs`), which any
+    // commit can hold, is no repository.
+    if !overrides.iter().any(|(key, _)| key == BARE) {
+        command.args(["-c", "safe.bareRepository=explicit"]);
     }
     // `log.showSignature` would print signature checks into parsed output
     // and run the signing program.
@@ -508,7 +525,7 @@ pub fn confine_read(command: &mut Command, overrides: &[Override]) {
 /// `a=b` could never be blanked that way. git passes them on to the git it
 /// runs inside a submodule. On the same key, a `-c` setting beats a pair
 /// here, so the runners' fixed `-c` settings always win.
-pub(crate) fn set_overrides(command: &mut Command, overrides: &[Override]) {
+pub fn set_overrides(command: &mut Command, overrides: &[Override]) {
     command.env("GIT_CONFIG_COUNT", overrides.len().to_string());
     for (index, (key, value)) in overrides.iter().enumerate() {
         command.env(format!("GIT_CONFIG_KEY_{index}"), key);

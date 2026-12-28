@@ -8,7 +8,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use cmux_git::run::{GitFailure, Override, run_git_scratch_objects_within_limited, run_git_within};
+use cmux_git::run::{
+    GitFailure, Override, in_git_dir, run_git_scratch_objects_within_limited, run_git_within,
+};
 use cmux_git::write_run::{Bound, WriteGit};
 
 /// The longest one read takes (`cmux-git`'s own ceiling).
@@ -20,15 +22,28 @@ pub(crate) const MAX_OUTPUT: usize = 64 << 20;
 /// Path bytes per `git add` run, well inside argument limits.
 pub(crate) const MAX_ARGUMENT_BYTES: usize = 96 * 1024;
 
-/// `git <args>` in `dir`, its whole output.
+/// `git <args>` in `dir`, its whole output. With no `overrides`, `dir` is the
+/// repository that a manifest names, which can be a bare one.
 pub(crate) fn read(dir: &Path, overrides: &[Override], args: &[&str]) -> Result<Vec<u8>, String> {
     // An automatic pass gives way to a host past its cores before each git it runs.
     crate::budget::give_way();
+    let given = [in_git_dir()];
+    let overrides = if overrides.is_empty() { &given[..] } else { overrides };
     let output = run_git_within(dir, overrides, args, MAX_OUTPUT, READ).map_err(reason)?;
     if output.truncated {
         return Err(format!("git {} printed more than {MAX_OUTPUT} bytes", args.join(" ")));
     }
     Ok(output.stdout)
+}
+
+/// The overrides for runs in the repository whose git folder or main checkout is `anchor`.
+pub(crate) fn named(anchor: &Path) -> Result<Vec<Override>, String> {
+    cmux_git::overrides_in_git_dir(anchor).map_err(reason)
+}
+
+/// The overrides for runs in the worktree at `root` that can read its files.
+pub(crate) fn own(root: &Path) -> Result<Vec<Override>, String> {
+    cmux_git::overrides_of_checkout(root).map_err(reason)
 }
 
 /// [`read`] whose new objects go to a scratch folder, removed after, and
@@ -108,9 +123,20 @@ pub(crate) fn write_str(
     write(git, index, &args, bound)
 }
 
-/// The user's git, for what must reach a remote: no prompt, nothing on
-/// stdin, stopped after `limit`.
+/// A longer run than [`read`] that needs no remote and no setting of the user: confined as one.
+pub(crate) fn local_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(cmux_git::run::PROGRAM);
+    cmux_git::run::confine_read(&mut command, &own(dir)?);
+    command.args(args).current_dir(dir).env("LC_ALL", "C");
+    answer(command, args, limit)
+}
+
+/// The user's git, for what must reach a remote or write files as the user's git does (their
+/// filters, such as Git LFS): no hook, no prompt, nothing on stdin, stopped after `limit`. For
+/// what the person asks for, never for a look at a repository.
 pub(crate) fn user_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    let mut hooks = named(dir)?;
+    hooks.retain(|(key, _)| key.starts_with("hook."));
     let mut command = Command::new(cmux_git::run::PROGRAM);
     for (name, _) in std::env::vars_os() {
         if name.as_encoded_bytes().starts_with(b"GIT_") {
@@ -121,12 +147,15 @@ pub(crate) fn user_git(dir: &Path, args: &[&str], limit: Duration) -> Result<Vec
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10")
         .env("LC_ALL", "C");
+    cmux_git::run::set_overrides(&mut command, &hooks);
+    answer(command, args, limit)
+}
+
+fn answer(mut command: Command, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let output =
         run_within(command, limit).map_err(|error| format!("git {}: {error}", args.join(" ")))?;
     if output.status.success() {

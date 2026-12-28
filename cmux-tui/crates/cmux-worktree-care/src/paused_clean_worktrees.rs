@@ -74,7 +74,15 @@ pub(crate) fn recheck(root: &Path, options: &Options, path: &Path) -> Result<(),
 
 /// `git worktree remove` without `--force`: git refuses one with changes or untracked files.
 pub(crate) fn remove(root: &Path, path: &Path) -> std::io::Result<()> {
-    let out = Command::new("git")
+    // git looks for changes first, with a `git status` in the worktree: the filters its repository
+    // names stay off.
+    let mut filters = cmux_git::filter_overrides(path)
+        .map_err(|failure| std::io::Error::other(failure.reason()))?;
+    // `root` can be the bare repository of the worktree.
+    filters.push(cmux_git::run::in_git_dir());
+    let mut command = Command::new("git");
+    cmux_git::run::confine_read(&mut command, &filters);
+    let out = command
         .arg("-C")
         .arg(root)
         .args(["worktree", "remove"])

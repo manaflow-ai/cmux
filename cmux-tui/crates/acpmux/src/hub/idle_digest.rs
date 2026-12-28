@@ -15,9 +15,7 @@
 //! digest and never holds up the sleep or the wake. The next pieces: the wake's first prompt
 //! names the file, and a cheap model adds a CI-failure digest.
 
-use cmux_process::{Command, Stdio};
 use serde_json::Value;
-use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -61,32 +59,12 @@ pub(crate) fn path_in(home: &Path, session: &str) -> PathBuf {
     home.join("digests").join(format!("{session}.md"))
 }
 
-/// One git call in `dir`, bounded by [`GIT_BOUND`]: its trimmed output, or `None` on failure,
-/// timeout or a folder that is not a repository.
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut out = tempfile::tempfile().ok()?;
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null())
-        .stdout(out.try_clone().ok()?)
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    match child.wait_timeout(GIT_BOUND) {
-        Ok(Some(s)) if s.success() => {}
-        _ => return None,
-    }
-    let mut text = String::new();
-    out.rewind().ok()?;
-    out.read_to_string(&mut text).ok()?;
-    Some(text.trim_end().to_owned())
+/// One git read in `dir`, bounded by [`GIT_BOUND`]: its output, or `None` on failure, timeout or
+/// a folder that is not a repository. It starts no program that the repository names
+/// ([`cmux_git::unasked`]).
+fn read(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = cmux_git::unasked::read_all(dir, args, GIT_BOUND)?;
+    Some(String::from_utf8_lossy(&out).trim_end().to_owned())
 }
 
 /// A folder's git state, as the digest reads it.
@@ -106,19 +84,19 @@ pub(crate) struct State {
 
 /// `dir`'s git state now, or `None` when it is not a repository or git did not answer.
 pub(crate) fn read_state(dir: &Path) -> Option<State> {
-    let head = git(dir, &["rev-parse", "HEAD"])?;
-    let branch = git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
-    let upstream = git(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
-    let upstream_head = upstream.as_ref().and_then(|_| git(dir, &["rev-parse", "@{u}"]));
+    let head = read(dir, &["rev-parse", "HEAD"])?;
+    let branch = read(dir, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let upstream = read(dir, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+    let upstream_head = upstream.as_ref().and_then(|_| read(dir, &["rev-parse", "@{u}"]));
     let (ahead, behind) = upstream
         .as_ref()
-        .and_then(|_| git(dir, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]))
+        .and_then(|_| read(dir, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]))
         .and_then(|s| parse_counts(&s))
         .unwrap_or((0, 0));
-    let dirty = git(dir, &["status", "--porcelain", "--untracked-files=normal"])
+    let dirty = read(dir, &["status", "--porcelain", "--untracked-files=normal"])
         .map(|s| s.lines().map(str::to_owned).collect())
         .unwrap_or_default();
-    let diff_stat = git(dir, &["diff", "--shortstat", "HEAD"]).unwrap_or_default();
+    let diff_stat = read(dir, &["diff", "--shortstat", "HEAD"]).unwrap_or_default();
     Some(State {
         branch,
         head,
@@ -152,12 +130,12 @@ pub(crate) fn read_moved(dir: &Path, slept: &State, now: &State) -> Moved {
     let commits = if slept.head == now.head {
         Vec::new()
     } else {
-        git(dir, &["log", "--oneline", "--no-decorate", &range])
+        read(dir, &["log", "--oneline", "--no-decorate", &range])
             .map(|s| s.lines().map(str::to_owned).collect())
             .unwrap_or_default()
     };
     let upstream_gained = match (&slept.upstream_head, &now.upstream_head) {
-        (Some(a), Some(b)) if a != b => git(dir, &["rev-list", "--count", &format!("{a}..{b}")])
+        (Some(a), Some(b)) if a != b => read(dir, &["rev-list", "--count", &format!("{a}..{b}")])
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0),
         _ => 0,

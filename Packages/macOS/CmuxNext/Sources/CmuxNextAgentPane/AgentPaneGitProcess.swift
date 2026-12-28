@@ -59,10 +59,10 @@ nonisolated enum AgentPaneGitProcess {
 
     /// `executable` (git unless named) with `arguments`, in `directory` when named. `network` runs
     /// reach a remote (push, `gh`): they also get the user's tool folders, for credential helpers,
-    /// and the SSH agent.
+    /// and the SSH agent. `environment` replaces either.
     @concurrent static func output(_ arguments: [String], executable: String = "/usr/bin/git", directory: String? = nil,
-                       input: Data? = nil, timeout: Duration, network: Bool = false) async -> Outcome {
-        let environment = network ? networkEnvironment() : environment()
+                       input: Data? = nil, environment given: [String: String]? = nil, timeout: Duration, network: Bool = false) async -> Outcome {
+        let environment = given ?? (network ? networkEnvironment() : environment())
         // Awaited without a thread (AsyncProcess): output and errors apart, both read as they come, SIGTERM at the deadline
         // (SIGKILL after the grace), and the run ends at git's exit even when a child git it started keeps
         // the output open. `.finish`: a page reload or close cancels its request, but a write (and each

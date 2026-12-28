@@ -49,19 +49,15 @@ pub struct Entry {
 /// A checkout's listing: every path but `.git` and what git ignores, by raw relative path.
 pub type Listing = BTreeMap<Vec<u8>, Entry>;
 
+/// The most bytes of ignored paths read.
+const MAX_IGNORED_BYTES: usize = 64 << 20;
+
 fn git_ignored(checkout: &Path) -> Result<HashSet<Vec<u8>>, String> {
-    let out = cmux_process::Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .stdin(cmux_process::Stdio::null())
-        .output()
+    let list = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"];
+    let out = cmux_git::unasked::read(checkout, &list, MAX_IGNORED_BYTES, cmux_git::run::DEADLINE)
         .map_err(|e| format!("git ls-files: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("git ls-files: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    if out.truncated {
+        return Err("git ls-files: it ignores too many paths".into());
     }
     Ok(out
         .stdout

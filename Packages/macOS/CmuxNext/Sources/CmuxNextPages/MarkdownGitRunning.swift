@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import Foundation
 
@@ -19,7 +20,8 @@ public nonisolated protocol MarkdownGitRunning: Sendable {
 }
 
 /// `/usr/bin/git` with no prompts and no optional locks (a status never takes the index lock an
-/// editor or agent may hold), stopped at a deadline so a hung filesystem never holds the bar.
+/// editor or agent may hold), stopped at a deadline so a hung filesystem never holds the bar. Nobody
+/// clicked for these reads, so the folder's repository runs no program of its own (`UntrustedGitRead`).
 public nonisolated struct ProcessMarkdownGitRunner: MarkdownGitRunning {
     public var timeout: Duration = .seconds(5)
 
@@ -29,11 +31,19 @@ public nonisolated struct ProcessMarkdownGitRunner: MarkdownGitRunning {
 
     @concurrent public func run(_ arguments: [String], in folder: String) async -> MarkdownGitOutput? {
         guard folder.hasPrefix("/"), !folder.contains("\0") else { return nil }
-        let environment = ProcessInfo.processInfo.environment.merging(
-            ["GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"]) { _, ours in ours }
+        guard let plain = UntrustedGitRead.environment(ProcessInfo.processInfo.environment) else { return nil }
+        guard UntrustedGitRead.readsFiles(arguments) else {
+            return await git(UntrustedGitRead.arguments(arguments, in: folder), plain)
+        }
+        // `config` exits 1 when the settings name no filter; any other failure leaves them unknown.
+        guard let filters = await git(UntrustedGitRead.filterListing(in: folder), plain), [0, 1].contains(filters.status),
+              let blanked = UntrustedGitRead.environment(plain, blanking: filters.output) else { return nil }
+        return await git(UntrustedGitRead.arguments(arguments, in: folder), blanked)
+    }
+
+    private func git(_ arguments: [String], _ environment: [String: String]) async -> MarkdownGitOutput? {
         // Awaited without a thread (AsyncProcess); the timeout ends a hung run.
-        let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/git"), ["-C", folder] + arguments,
-                                     environment: environment, timeout: timeout)
+        let request = ProcessRequest(URL(fileURLWithPath: "/usr/bin/git"), arguments, environment: environment, timeout: timeout)
         guard let outcome = try? await AsyncProcess().run(request), outcome.exited else { return nil }
         return MarkdownGitOutput(status: outcome.status, output: outcome.text)
     }

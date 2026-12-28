@@ -118,36 +118,16 @@ pub(crate) fn record_path(dir: &Path, cwd: &Path, command: &str) -> PathBuf {
     dir.join(format!("{}.json", crate::sha256::sha256_hex(key.as_bytes())))
 }
 
-fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut out = tempfile::tempfile().ok()?;
-    let mut child = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(out.try_clone().ok()?)
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    match child.wait_timeout(GIT_BOUND) {
-        Ok(Some(s)) if s.success() => {}
-        _ => return None,
-    }
-    use std::io::{Read, Seek};
-    let mut bytes = Vec::new();
-    out.rewind().ok()?;
-    out.read_to_end(&mut bytes).ok()?;
-    Some(bytes)
-}
-
 /// What the tree under `cwd` holds, as one hash: its git `HEAD`, its `git status` (staged,
 /// unstaged, untracked) and each changed path's size and modification time, so a second edit
 /// to an already-changed file moves it too. `None` outside a git work tree or past the bound:
 /// then nothing is kept or served.
 pub(crate) fn fingerprint(cwd: &Path) -> Option<String> {
-    let head = git(cwd, &["rev-parse", "HEAD"])?;
-    let top = git(cwd, &["rev-parse", "--show-toplevel"])?;
+    let read = |args: &[&str]| cmux_git::unasked::read_all(cwd, args, GIT_BOUND);
+    let head = read(&["rev-parse", "HEAD"])?;
+    let top = read(&["rev-parse", "--show-toplevel"])?;
     let top = PathBuf::from(String::from_utf8_lossy(&top).trim());
-    let status = git(cwd, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let status = read(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
     let mut text = String::from_utf8_lossy(&head).into_owned();
     text.push('\0');
     text.push_str(&String::from_utf8_lossy(&status));

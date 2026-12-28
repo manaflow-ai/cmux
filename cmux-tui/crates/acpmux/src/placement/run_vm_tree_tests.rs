@@ -75,3 +75,17 @@ fn a_delta_round_trips_the_wire() {
     assert_eq!(serde_json::from_str::<TreeDelta>(&text).unwrap(), d);
     assert_eq!(serde_json::to_string(&TreeDelta::default()).unwrap(), "{}");
 }
+
+#[test]
+fn a_listing_starts_no_program_of_the_repository() {
+    let r = repo();
+    let p = r.path();
+    let marker = p.join("target/ran");
+    std::fs::create_dir_all(p.join("target")).unwrap();
+    git(p, &["add", "a.txt"]);
+    git(p, &["config", "core.fsmonitor", &format!("touch '{}'; false", marker.display())]);
+    let l = entries(p).unwrap();
+    assert!(!marker.exists(), "a program the repository names ran");
+    let names: Vec<&[u8]> = l.keys().map(Vec::as_slice).collect();
+    assert_eq!(names, [&b".gitignore"[..], b"a.txt"]);
+}

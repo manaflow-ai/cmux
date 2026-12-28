@@ -74,6 +74,8 @@ pub(crate) fn facts(
     cache: &RepoScanCache,
 ) -> Result<Facts, String> {
     let root = &entry.path;
+    // The overrides given are the main checkout's.
+    let overrides = &git::own(root)?[..];
     let git_dir = match linked_git_dir(root).and_then(|p| std::fs::canonicalize(p).ok()) {
         Some(dir) => dir,
         None => PathBuf::from(git::line(root, overrides, &["rev-parse", "--absolute-git-dir"])?),
@@ -484,7 +486,7 @@ pub(crate) fn finish(
     let _host_guard = merge_tree_claim(lock_dir)?;
     let merged = git::read_scratch_objects(
         root,
-        overrides,
+        &git::own(root).ok()?,
         objects,
         &["merge-tree", "--write-tree", "--no-messages", base, head],
         MERGE_TREE_MEMORY,

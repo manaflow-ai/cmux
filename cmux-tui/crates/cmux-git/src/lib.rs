@@ -36,6 +36,7 @@ pub mod run;
 pub mod secrets;
 #[cfg(unix)]
 pub mod sync_barrier;
+pub mod unasked;
 pub mod worktree_made;
 pub mod worktree_root;
 pub mod write_run;
@@ -43,6 +44,7 @@ pub mod write_run;
 pub use own_work_tree::two_folders;
 pub use repository::{
     OpenError, Repository, filter_overrides, in_progress, main_checkout_of, main_root,
+    overrides_in_git_dir, overrides_of_checkout,
 };
 
 /// The output limit for a run whose result is a line or a few names.

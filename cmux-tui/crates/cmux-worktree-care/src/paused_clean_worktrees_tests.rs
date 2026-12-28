@@ -104,3 +104,17 @@ fn recheck_refuses_one_that_changed_after_the_plan() {
     assert!(super::remove(&root, &wt).is_err(), "git refuses too");
     assert!(wt.join("late.txt").exists());
 }
+
+/// `git worktree remove` looks for changes first, with a `git status` in the worktree: no filter
+/// the repository names may run for it, and git still refuses the changed worktree.
+#[test]
+fn removing_a_worktree_runs_no_filter_of_the_repository() {
+    let (tmp, root, wt) = repo();
+    let marker = tmp.path().join("ran");
+    fs::write(root.join(".git/info/attributes"), "* filter=planted\n").unwrap();
+    let program = format!("touch '{}'; cat", marker.display());
+    sh(&root, &["config", "filter.planted.clean", &program]);
+    fs::write(wt.join("a.txt"), "b").unwrap();
+    assert!(super::remove(&root, &wt).is_err(), "it holds a change");
+    assert!(!marker.exists(), "a program the repository names ran");
+}

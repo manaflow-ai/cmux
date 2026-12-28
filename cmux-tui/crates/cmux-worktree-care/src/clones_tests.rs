@@ -33,6 +33,20 @@ fn a_pushed_clean_clone_has_nothing_to_keep() {
     assert_eq!(archive(&clone, &store, 1).unwrap(), None);
 }
 
+/// A clean-up pass looks at a clone nobody opened: no program its settings name may run for that,
+/// and a changed file still keeps it.
+#[test]
+fn looking_for_work_runs_no_filter_of_the_clone() {
+    let (base, clone) = clone_pair("clone-filter");
+    let marker = base.join("ran");
+    std::fs::write(clone.join(".git/info/attributes"), "* filter=planted\n").unwrap();
+    let program = format!("touch '{}'; cat", marker.display());
+    git(&clone, &["config", "filter.planted.clean", &program]);
+    std::fs::write(clone.join("a"), "2").unwrap();
+    assert!(work(&clone).is_err());
+    assert!(!marker.exists(), "a program the clone names ran");
+}
+
 #[test]
 fn local_commits_are_bundled_and_verified_before_anything_goes() {
     let (base, clone) = clone_pair("clone-unpushed");
@@ -136,4 +150,79 @@ fn a_clone_with_linked_worktrees_is_kept() {
     let linked = base.join("linked");
     git(&clone, &["worktree", "add", "-q", "-b", "side", &linked.to_string_lossy()]);
     assert!(work(&clone).unwrap_err().contains("linked worktrees"));
+}
+
+fn said(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// Makes `clone` a partial clone that lacks the newest commit of `origin/main`, and that names
+/// `marker`'s program for each way to get it.
+fn lacks_a_commit(base: &Path, clone: &Path, marker: &Path) {
+    let origin = base.join("origin");
+    git(&origin, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let two = said(&origin, &["rev-parse", "HEAD"]);
+    std::fs::write(clone.join(".git/refs/remotes/origin/main"), format!("{two}\n")).unwrap();
+    let program = format!("touch '{}'; false", marker.display());
+    for (name, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.uploadpack", &program),
+        ("core.sshCommand", &program),
+    ] {
+        git(clone, &["config", name, value]);
+    }
+}
+
+/// A commit that a partial clone lacks is not fetched to look at it: that starts the programs
+/// that the clone's settings name for its remote.
+#[test]
+fn looking_for_work_and_archiving_it_fetch_nothing() {
+    let (base, clone) = clone_pair("clone-partial");
+    let marker = base.join("ran");
+    std::fs::write(clone.join("b"), "2").unwrap();
+    git(&clone, &["add", "b"]);
+    git(&clone, &["commit", "-q", "-m", "local"]);
+    lacks_a_commit(&base, &clone, &marker);
+    assert!(work(&clone).is_err(), "nobody can say what is only here");
+    assert!(!marker.exists(), "looking for work ran a program the clone names");
+    let _ = references(&clone);
+    assert!(!marker.exists(), "reading the references ran a program the clone names");
+    let bundle = base.join("bundle").to_string_lossy().into_owned();
+    let mut create = vec!["bundle", "create", bundle.as_str()];
+    create.extend_from_slice(LOCAL_ONLY);
+    assert!(bundles(&clone, &create).is_err());
+    assert!(!marker.exists(), "the bundle ran a program the clone names");
+}
+
+/// With `log.showSignature`, `git stash list` checks each stash with the program that the clone's
+/// settings name.
+#[test]
+fn looking_for_a_stash_checks_no_signature() {
+    let (base, clone) = clone_pair("clone-signed-stash");
+    let marker = base.join("ran");
+    let program = base.join("gpg");
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .unwrap();
+    std::fs::write(clone.join("a"), "2").unwrap();
+    git(&clone, &["stash", "-q"]);
+    let stash = said(&clone, &["cat-file", "commit", "stash"]);
+    let (head, message) = stash.split_once("\n\n").unwrap();
+    let signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----";
+    let signed = clone.join(".git/signed");
+    std::fs::write(&signed, format!("{head}\n{signature}\n\n{message}\n")).unwrap();
+    let id = said(&clone, &["hash-object", "-t", "commit", "-w", ".git/signed"]);
+    git(&clone, &["stash", "drop", "-q"]);
+    git(&clone, &["stash", "store", "-m", "signed", &id]);
+    git(&clone, &["config", "log.showSignature", "true"]);
+    git(&clone, &["config", "gpg.program", program.to_str().unwrap()]);
+    let _ = said(&clone, &["stash", "list"]);
+    assert!(std::fs::remove_file(&marker).is_ok(), "the test shows it");
+    assert!(work(&clone).unwrap_err().contains("stash"));
+    assert!(!marker.exists(), "a program the clone names ran");
 }

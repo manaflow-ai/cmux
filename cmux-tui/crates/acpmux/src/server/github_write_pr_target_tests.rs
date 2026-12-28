@@ -131,3 +131,35 @@ fn a_create_into_main_reads_the_checkouts_diff() {
     let t = run(&["pr", "create", "-B", "main"], cwd).unwrap();
     assert!(t.warning.is_none());
 }
+
+/// The changed paths need `origin/main`. A partial clone that lacks its commit would fetch it, with
+/// the programs that the checkout's settings name: nobody asked for that.
+#[test]
+fn a_partial_clone_fetches_nothing_for_the_changed_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let (marker, dir) = (temp.path().join("ran"), temp.path().join("repo"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out =
+            std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "a"]);
+    std::fs::create_dir_all(dir.join(".git/refs/remotes/origin")).unwrap();
+    std::fs::write(dir.join(".git/refs/remotes/origin/main"), format!("{}\n", "1".repeat(40)))
+        .unwrap();
+    let program = format!("touch '{}'; false", marker.display());
+    for (key, value) in [
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.url", "ssh://example.invalid/r"),
+        ("remote.origin.promisor", "true"),
+        ("core.sshCommand", &program),
+    ] {
+        git(&["config", key, value]);
+    }
+    let words = ["pr", "create", "-R", CMUX, "-B", "main"];
+    assert!(run(&words, dir.to_str()).is_err(), "nobody can say what it changes");
+    assert!(!marker.exists(), "a program the checkout names ran");
+}

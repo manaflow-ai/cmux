@@ -35,6 +35,13 @@ fn ref_name(session_id: &str) -> Option<String> {
 /// Runs git in `dir`; its trimmed stdout when it succeeds.
 pub(super) fn git(dir: &Path, index: Option<&Path>, args: &[&str]) -> Option<String> {
     let mut command = Command::new("git");
+    // Only the push needs what the environment says of a sign-in or a transport.
+    if args.first() != Some(&"push") {
+        let given = std::env::vars_os().map(|(name, _)| name);
+        given.filter(|name| name.as_encoded_bytes().starts_with(b"GIT_")).for_each(|name| {
+            command.env_remove(name);
+        });
+    }
     command
         .arg("-C")
         .arg(dir)
