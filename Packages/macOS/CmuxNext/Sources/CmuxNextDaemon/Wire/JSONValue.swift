@@ -132,6 +132,68 @@ public enum JSONValue: Sendable, Hashable, Codable {
         case .object(let members): members.mapValues(\.foundationObject)
         }
     }
+
+    private static let nullBytes: [UInt8] = Array("null".utf8)
+    private static let trueBytes: [UInt8] = Array("true".utf8)
+    private static let falseBytes: [UInt8] = Array("false".utf8)
+
+    /// Encodes this value directly into compact UTF-8 JSON bytes without `JSONEncoder`.
+    public func compactUTF8Data(sortedKeys: Bool = false) -> Data {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(128)
+        appendCompactUTF8(to: &bytes, sortedKeys: sortedKeys)
+        return Data(bytes)
+    }
+
+    /// Decodes `type` directly from this value's UTF-8 JSON bytes using the thread-local `JSONCoders` decoder.
+    public func decode<T: Decodable>(_ type: T.Type) throws -> T {
+        try JSONCoders.decode(type, from: compactUTF8Data(sortedKeys: false))
+    }
+
+    private func appendCompactUTF8(to bytes: inout [UInt8], sortedKeys: Bool) {
+        switch self {
+        case .null: bytes.append(contentsOf: Self.nullBytes)
+        case .bool(let value): bytes.append(contentsOf: value ? Self.trueBytes : Self.falseBytes)
+        case .number(let value):
+            if value.isFinite, value.rounded() == value, abs(value) < 1e15, let exact = Int64(exactly: value) {
+                JSONCoders.appendInt64(exact, to: &bytes)
+            } else {
+                bytes.append(contentsOf: String(value).utf8)
+            }
+        case .string(let value):
+            JSONCoders.appendJSONString(value, to: &bytes)
+        case .array(let items):
+            bytes.append(0x5B)
+            var first = true
+            for item in items {
+                if !first { bytes.append(0x2C) }
+                first = false
+                item.appendCompactUTF8(to: &bytes, sortedKeys: sortedKeys)
+            }
+            bytes.append(0x5D)
+        case .object(let members):
+            bytes.append(0x7B)
+            var first = true
+            if sortedKeys {
+                for (key, value) in members.sorted(by: { $0.key < $1.key }) {
+                    if !first { bytes.append(0x2C) }
+                    first = false
+                    JSONCoders.appendJSONString(key, to: &bytes)
+                    bytes.append(0x3A)
+                    value.appendCompactUTF8(to: &bytes, sortedKeys: true)
+                }
+            } else {
+                for (key, value) in members {
+                    if !first { bytes.append(0x2C) }
+                    first = false
+                    JSONCoders.appendJSONString(key, to: &bytes)
+                    bytes.append(0x3A)
+                    value.appendCompactUTF8(to: &bytes, sortedKeys: false)
+                }
+            }
+            bytes.append(0x7D)
+        }
+    }
 }
 
 extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral,

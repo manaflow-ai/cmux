@@ -1,4 +1,5 @@
 public import CmuxNextBrowserImport
+import CmuxNextCompat
 public import Foundation
 import os
 
@@ -210,7 +211,7 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
     /// The file's ledger; an empty one when it is missing, from a newer schema or unreadable.
     public static func load(from url: URL) -> ImportJobLedger {
         guard let data = try? Data(contentsOf: url),
-              let ledger = try? JSONDecoder.importJobs.decode(ImportJobLedger.self, from: data),
+              let ledger = try? JSONCoders.decodeMillisecondsSince1970(ImportJobLedger.self, from: data),
               ledger.schema == currentSchema else { return ImportJobLedger() }
         return ledger
     }
@@ -218,7 +219,7 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
     /// Writes the ledger atomically, readable only by this user.
     public func save(to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONEncoder.importJobs.encode(self)
+        let data = try JSONCoders.encodeMillisecondsSince1970Sorted(self)
         try data.write(to: url, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }

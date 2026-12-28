@@ -1,5 +1,6 @@
 public import CmuxNextBrowserImport
-public import Foundation
+public import CmuxNextCompat
+import Foundation
 
 /// A card the Chief (or another agent) raised because it noticed a gap: a
 /// browser pane hit a sign-in page for a site another browser is signed
@@ -125,11 +126,11 @@ public nonisolated struct ImportSuggestionState: Codable, Sendable, Equatable {
 
     public static func load(from defaults: UserDefaults) -> ImportSuggestionState {
         guard let data = defaults.data(forKey: defaultsKey),
-              let state = try? JSONDecoder.importJobs.decode(ImportSuggestionState.self, from: data) else { return ImportSuggestionState() }
+              let state = try? JSONCoders.decodeMillisecondsSince1970(ImportSuggestionState.self, from: data) else { return ImportSuggestionState() }
         return state
     }
 
     public func save(to defaults: UserDefaults) {
-        if let data = try? JSONEncoder.importJobs.encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
+        if let data = try? JSONCoders.encodeMillisecondsSince1970Sorted(self) { defaults.set(data, forKey: Self.defaultsKey) }
     }
 }
