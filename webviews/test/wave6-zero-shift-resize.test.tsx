@@ -283,6 +283,18 @@ describe("Wave 6 zero-shift resize & two-phase sharedResizeObserver guards", () 
 
     expect(md.hasAttribute("data-more")).toBe(true);
     expect(host.querySelector(".cv-subsession__toggle")).toBeTruthy();
+
+    // Update text to short while hidden (0x0), then reveal: stale overflow state must clear.
+    await act(async () => {
+      root!.render(<Cut text="Short reply" disclosureKey="k1" />);
+    });
+    clientH = 20;
+    scrollH = 20;
+    await act(async () => {
+      triggerResizeBatch([md]);
+    });
+    expect(md.hasAttribute("data-more")).toBe(false);
+    expect(host.querySelector(".cv-subsession__toggle")).toBeNull();
   });
 
   test("NextStepCard preserves clipped disclosure across 0-height hidden-tab delivery", async () => {
@@ -334,6 +346,26 @@ describe("Wave 6 zero-shift resize & two-phase sharedResizeObserver guards", () 
     });
 
     expect(host.querySelector(".acpmux-next-step__more")).toBeTruthy();
+
+    // Update ask to short while hidden (0x0), then reveal: stale clipped state must clear.
+    await act(async () => {
+      root!.render(
+        <NextStepCard
+          ask={{
+            tag: "ask",
+            question: "Proceed?",
+            options: [{ label: "Yes" }],
+            rest: "",
+          }}
+        />,
+      );
+    });
+    clientH = 20;
+    scrollH = 20;
+    await act(async () => {
+      triggerResizeBatch([textBox]);
+    });
+    expect(host.querySelector(".acpmux-next-step__more")).toBeNull();
   });
 
   test("MenuWindowRows preserves viewport height across 0-height hidden-tab delivery", async () => {

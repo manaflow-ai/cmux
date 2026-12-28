@@ -533,11 +533,12 @@ export const SubagentTray = memo(function SubagentTray({
   const [gutter, setGutter] = useState(0);
   const listRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return undefined;
-    let lastGutter = 0;
+    let lastGutter: number | undefined;
     const initialWidth = node.offsetWidth;
     if (initialWidth > 0) {
-      lastGutter = Math.max(0, initialWidth - node.clientWidth);
-      setGutter((current) => (current === lastGutter ? current : lastGutter));
+      const initialGutter = Math.max(0, initialWidth - node.clientWidth);
+      lastGutter = initialGutter;
+      setGutter((current) => (current === initialGutter ? current : initialGutter));
     }
     const stopResize = observeElementResize(node, () => {
       if (node.offsetWidth <= 0) return;

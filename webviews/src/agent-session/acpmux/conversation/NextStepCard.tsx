@@ -256,8 +256,11 @@ export const NextStepCard = memo(function NextStepCard({
       Array.from(element.children).some(
         (child) => child.clientHeight > 0 && child.scrollHeight > child.clientHeight + 1,
       );
-    let lastClipped = element.clientHeight > 0 ? readClipped() : false;
-    if (element.clientHeight > 0) setClipped(lastClipped);
+    let lastClipped: boolean | undefined;
+    if (element.clientHeight > 0) {
+      lastClipped = readClipped();
+      setClipped(lastClipped);
+    }
     return observeElementResize(element, () => {
       if (element.clientHeight <= 0) return;
       const next = readClipped();

@@ -255,8 +255,11 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
     const node = ref.current;
     if (!node || open) return;
     const readLong = () => node.scrollHeight - node.clientHeight > 1;
-    let lastLong = node.clientHeight > 0 ? readLong() : false;
-    if (node.clientHeight > 0) setLong(lastLong);
+    let lastLong: boolean | undefined;
+    if (node.clientHeight > 0) {
+      lastLong = readLong();
+      setLong(lastLong);
+    }
     return observeElementResize(node, () => {
       if (node.clientHeight <= 0) return;
       const next = readLong();
