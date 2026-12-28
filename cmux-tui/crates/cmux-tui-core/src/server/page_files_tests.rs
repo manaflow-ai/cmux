@@ -229,42 +229,56 @@ fn solid_v2_archive_serves_standalone_and_solid_entries() -> Result<(), Box<dyn 
         ("hot.js", true, u32::MAX, 0u32, hot.len() as u32, &hot[..]),
         ("solid-a.js", false, 0u32, 0u32, 25u32, &[][..]),
         ("solid-b.css", false, 0u32, 25u32, 19u32, &[][..]),
+        ("solo-xz.js", true, u32::MAX - 1, 0u32, solid_xz.len() as u32, solid_xz),
     ];
-    let blocks: [(&[u8], u32); 2] = [(solid_xz, 44), (&[0xfd, 0x37, 0x7a, 0x58, 0xff], 4)];
+    let blocks: [&[u8]; 2] = [solid_xz, &[0xfd, 0x37, 0x7a, 0x58, 0xff]];
     let mut archive = Vec::from(*b"CMUXPK02");
     archive.extend_from_slice(&(names.len() as u32).to_le_bytes());
     archive.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
-    let mut cursor = 16usize + names.len() * 20 + blocks.len() * 12;
+    let mut cursor = 16usize + names.len() * 20 + blocks.len() * 8;
     let mut name_offs = Vec::new();
     for &(name, ..) in &names {
         name_offs.push(cursor as u32);
         cursor += name.len();
     }
     let mut block_offs = Vec::new();
-    for &(comp, _) in &blocks {
+    for &comp in &blocks {
         block_offs.push(cursor as u32);
         cursor += comp.len();
     }
-    let hot_off = cursor as u32;
+    let mut standalone_offs = Vec::new();
+    for &(_, is_standalone, _, _, _, payload) in &names {
+        if is_standalone {
+            standalone_offs.push(cursor as u32);
+            cursor += payload.len();
+        } else {
+            standalone_offs.push(0);
+        }
+    }
     for (idx, &(name, is_standalone, bidx, off, len, _)) in names.iter().enumerate() {
         archive.extend_from_slice(&name_offs[idx].to_le_bytes());
         archive.extend_from_slice(&(name.len() as u32).to_le_bytes());
         archive.extend_from_slice(&bidx.to_le_bytes());
-        archive.extend_from_slice(&(if is_standalone { hot_off } else { off }).to_le_bytes());
+        archive.extend_from_slice(
+            &(if is_standalone { standalone_offs[idx] } else { off }).to_le_bytes(),
+        );
         archive.extend_from_slice(&len.to_le_bytes());
     }
-    for (idx, &(comp, raw_len)) in blocks.iter().enumerate() {
+    for (idx, &comp) in blocks.iter().enumerate() {
         archive.extend_from_slice(&block_offs[idx].to_le_bytes());
         archive.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-        archive.extend_from_slice(&raw_len.to_le_bytes());
     }
     for &(name, ..) in &names {
         archive.extend_from_slice(name.as_bytes());
     }
-    for &(comp, _) in &blocks {
+    for &comp in &blocks {
         archive.extend_from_slice(comp);
     }
-    archive.extend_from_slice(&hot);
+    for &(_, is_standalone, _, _, _, payload) in &names {
+        if is_standalone {
+            archive.extend_from_slice(payload);
+        }
+    }
     std::fs::write(root.join("__shared/chunks.pack"), archive)?;
 
     let (hot_file, hot_body) =
@@ -283,6 +297,11 @@ fn solid_v2_archive_serves_standalone_and_solid_entries() -> Result<(), Box<dyn 
             page_file(&root, "/pages/__shared/solid-b.css").ok_or("missing solid-b.css")?;
         assert_eq!(b_body, b".solid{color:blue}\n");
         assert_eq!(content_type(&b_file), "text/css; charset=utf-8");
+
+        let (xz_file, xz_body) =
+            page_file(&root, "/pages/__shared/solo-xz.js").ok_or("missing solo-xz.js")?;
+        assert_eq!(xz_body, b"export const solidA = 1;\n.solid{color:blue}\n");
+        assert_eq!(content_type(&xz_file), "text/javascript; charset=utf-8");
     }
 
     assert!(page_file(&root, "/pages/__shared/bad-range.js").is_none());

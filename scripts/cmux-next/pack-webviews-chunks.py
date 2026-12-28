@@ -365,6 +365,65 @@ def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[t
     return done
 
 
+def _archive_entry_names(blob: bytes) -> list[bytes] | None:
+    """Extract entry names from CMUXPK01 or CMUXPK02 without decompressing any payloads."""
+    if blob.startswith(ARCHIVE_V2_MAGIC):
+        if len(blob) < ARCHIVE_V2_HEADER.size:
+            return None
+        _, count, block_count = ARCHIVE_V2_HEADER.unpack_from(blob, 0)
+        if count == 0:
+            return None
+        entries_end = ARCHIVE_V2_HEADER.size + count * ARCHIVE_V2_ENTRY.size
+        tables_end = entries_end + block_count * ARCHIVE_V2_BLOCK.size
+        if tables_end > len(blob):
+            return None
+        names: list[bytes] = []
+        for idx in range(count):
+            name_off, name_len, _, _, _ = ARCHIVE_V2_ENTRY.unpack_from(
+                blob, ARCHIVE_V2_HEADER.size + idx * ARCHIVE_V2_ENTRY.size
+            )
+            if name_off < tables_end or name_off + name_len > len(blob):
+                return None
+            names.append(blob[name_off : name_off + name_len])
+        return names
+    if len(blob) < ARCHIVE_HEADER.size:
+        return None
+    magic, count = ARCHIVE_HEADER.unpack_from(blob, 0)
+    if magic != ARCHIVE_MAGIC or count == 0:
+        return None
+    table_end = ARCHIVE_HEADER.size + count * ARCHIVE_ENTRY.size
+    if table_end > len(blob):
+        return None
+    names = []
+    for idx in range(count):
+        name_off, name_len, _, _ = ARCHIVE_ENTRY.unpack_from(
+            blob, ARCHIVE_HEADER.size + idx * ARCHIVE_ENTRY.size
+        )
+        if name_off < table_end or name_off + name_len > len(blob):
+            return None
+        names.append(blob[name_off : name_off + name_len])
+    return names
+
+
+def _archive_needs_prune(blob: bytes, directory: Path, raw_names: set[str]) -> bool:
+    """Return True only when an existing archive has invalid names or entries shadowed on disk."""
+    names = _archive_entry_names(blob)
+    if names is None:
+        return False
+    is_v2 = blob.startswith(ARCHIVE_V2_MAGIC)
+    for name_bytes in names:
+        try:
+            name_str = name_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return True
+        logical_str = name_str if is_v2 else (
+            name_str[: -len(XZ_SUFFIX)] if name_str.endswith(XZ_SUFFIX) else name_str
+        )
+        if logical_str not in raw_names and (directory / logical_str).exists():
+            return True
+    return False
+
+
 def _parse_deflate_archive(blob: bytes) -> dict[bytes, bytes] | None:
     """Parse a CMUXPK01 chunks.pack blob back into {utf8_name: stored_bytes}, or None if invalid."""
     if len(blob) < ARCHIVE_HEADER.size:
@@ -748,6 +807,9 @@ def pack_deflate_archive(
     logical_entries: dict[str, tuple[bytes, bytes, bool]] = {}
     if archive_path.is_file() and not archive_path.is_symlink():
         existing_blob = archive_path.read_bytes()
+        if not deflate_files and not xz_files and not raw_files:
+            if not _archive_needs_prune(existing_blob, directory, raw_names):
+                return None
         if existing_blob.startswith(ARCHIVE_V2_MAGIC):
             parsed_v2 = _parse_solid_archive(existing_blob)
             if parsed_v2 is not None:

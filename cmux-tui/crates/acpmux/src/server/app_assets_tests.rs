@@ -345,29 +345,29 @@ fn app_assets_serve_from_solid_shipped_bundle_index() {
 
 fn make_chunks_pack_v2(
     entries: &[(&str, u32, u32, u32)],
-    blocks: &[(&[u8], u32)],
-    standalone: &[(&str, &[u8])],
+    blocks: &[&[u8]],
+    standalone: &[(&str, u32, &[u8])],
 ) -> Vec<u8> {
     let mut all_names: Vec<(&str, bool, u32, u32, u32, &[u8])> = Vec::new();
     for &(name, bidx, off, len) in entries {
         all_names.push((name, false, bidx, off, len, &[]));
     }
-    for &(name, payload) in standalone {
-        all_names.push((name, true, u32::MAX, 0, payload.len() as u32, payload));
+    for &(name, marker, payload) in standalone {
+        all_names.push((name, true, marker, 0, payload.len() as u32, payload));
     }
     all_names.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
 
     let mut out = Vec::from(*b"CMUXPK02");
     out.extend_from_slice(&(all_names.len() as u32).to_le_bytes());
     out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
-    let mut cursor = 16usize + all_names.len() * 20 + blocks.len() * 12;
+    let mut cursor = 16usize + all_names.len() * 20 + blocks.len() * 8;
     let mut name_offs = Vec::with_capacity(all_names.len());
     for &(name, ..) in &all_names {
         name_offs.push(cursor as u32);
         cursor += name.len();
     }
     let mut block_offs = Vec::with_capacity(blocks.len());
-    for &(comp, _) in blocks {
+    for &comp in blocks {
         block_offs.push(cursor as u32);
         cursor += comp.len();
     }
@@ -388,15 +388,14 @@ fn make_chunks_pack_v2(
         out.extend_from_slice(&val_off.to_le_bytes());
         out.extend_from_slice(&len.to_le_bytes());
     }
-    for (idx, &(comp, raw_len)) in blocks.iter().enumerate() {
+    for (idx, &comp) in blocks.iter().enumerate() {
         out.extend_from_slice(&block_offs[idx].to_le_bytes());
         out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
-        out.extend_from_slice(&raw_len.to_le_bytes());
     }
     for &(name, ..) in &all_names {
         out.extend_from_slice(name.as_bytes());
     }
-    for &(comp, _) in blocks {
+    for &comp in blocks {
         out.extend_from_slice(comp);
     }
     for &(_, is_standalone, _, _, _, payload) in &all_names {
@@ -428,8 +427,8 @@ async fn app_assets_serve_solid_v2_archive_entries() -> Result<(), Box<dyn std::
             ("bad-range.js", 0, 10, 999),
             ("corrupt-blk.js", 1, 0, 4),
         ],
-        &[(solid_xz, 44), (&[0xfd, 0x37, 0x7a, 0x58, 0xff], 4)],
-        &[("hot.js", &standalone_deflate)],
+        &[solid_xz, &[0xfd, 0x37, 0x7a, 0x58, 0xff]],
+        &[("hot.js", u32::MAX, &standalone_deflate), ("solo-xz.js", u32::MAX - 1, solid_xz)],
     );
     tokio::fs::write(dir.path().join("chunks/chunks.pack"), archive).await?;
 
@@ -449,6 +448,11 @@ async fn app_assets_serve_solid_v2_archive_entries() -> Result<(), Box<dyn std::
             read(dir.path(), "chunks/solid-b.css", "text/css; charset=utf-8").await;
         assert_eq!((status, kind), ("200 OK", "text/css; charset=utf-8"));
         assert_eq!(body, b".solid{color:blue}\n");
+
+        let (status, body, kind) =
+            read(dir.path(), "chunks/solo-xz.js", "text/javascript; charset=utf-8").await;
+        assert_eq!((status, kind), ("200 OK", "text/javascript; charset=utf-8"));
+        assert_eq!(body, b"export const solidA = 1;\n.solid{color:blue}\n");
     }
 
     assert_eq!(
