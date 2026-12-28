@@ -2,9 +2,6 @@
 //! `applyRecord`, `connect`), the start-chat plan's machine entries, and a new machine's default
 //! name.
 
-use std::collections::HashSet;
-use std::fmt::Write as _;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -105,14 +102,9 @@ pub fn resume_dial(record: &Machine, waiting: bool) -> ResumeDial {
 /// kept for a pin (the plan's `stored`), never picked. Never one the server failed or is
 /// removing, which may stay in the store after the list dropped it.
 pub fn kept_for_pin(machines: &[Machine], listed: &[String]) -> Vec<String> {
-    let listed_set: Option<HashSet<&str>> =
-        (listed.len() > 16).then(|| listed.iter().map(String::as_str).collect());
     machines
         .iter()
-        .filter(|machine| match &listed_set {
-            Some(set) => !set.contains(machine.id.as_str()),
-            None => !listed.contains(&machine.id),
-        })
+        .filter(|machine| !listed.contains(&machine.id))
         .filter(|machine| {
             !matches!(machine.shown_status(), Status::Failed | Status::Destroyed | Status::Deleting)
         })
@@ -156,16 +148,7 @@ pub fn start_chat_plan_entry(
 /// and case-insensitively, so a renamed "cloud machine" still counts. The app passes one
 /// numbered name more than there are titles, so one is always free.
 pub fn default_name(taken: &[String], candidates: &[String]) -> Option<String> {
-    if taken.len() <= 32
-        && taken.iter().all(|t| t.is_ascii())
-        && candidates.iter().all(|c| c.is_ascii())
-    {
-        return candidates
-            .iter()
-            .find(|candidate| !taken.iter().any(|t| t.trim().eq_ignore_ascii_case(candidate)))
-            .cloned();
-    }
-    let used: HashSet<String> = taken.iter().map(|title| title.trim().to_lowercase()).collect();
+    let used: Vec<String> = taken.iter().map(|title| title.trim().to_lowercase()).collect();
     candidates.iter().find(|candidate| !used.contains(&candidate.to_lowercase())).cloned()
 }
 
@@ -174,35 +157,12 @@ pub fn default_name(taken: &[String], candidates: &[String]) -> Option<String> {
 /// "`base` N" with the first free N from 2 ("cmux", "cmux 2"). Titles compare as in
 /// [`default_name`]. Only new machines are named; an existing machine keeps its name.
 pub fn folder_default_name(taken: &[String], base: &str) -> String {
+    let used: Vec<String> = taken.iter().map(|title| title.trim().to_lowercase()).collect();
     let base = base.trim();
-    if taken.len() <= 32 && base.is_ascii() && taken.iter().all(|t| t.is_ascii()) {
-        if !taken.iter().any(|t| t.trim().eq_ignore_ascii_case(base)) {
-            return base.to_owned();
-        }
-        let mut candidate = String::with_capacity(base.len() + 8);
-        for number in 2u64.. {
-            candidate.clear();
-            let _ = write!(candidate, "{base} {number}");
-            if !taken.iter().any(|t| t.trim().eq_ignore_ascii_case(&candidate)) {
-                return candidate;
-            }
-        }
-        return base.to_owned();
-    }
-    let used: HashSet<String> = taken.iter().map(|title| title.trim().to_lowercase()).collect();
-    let base_lower = base.to_lowercase();
-    if !used.contains(&base_lower) {
-        return base.to_owned();
-    }
-    let mut probe = String::with_capacity(base_lower.len() + 8);
-    for number in 2u64.. {
-        probe.clear();
-        let _ = write!(probe, "{base_lower} {number}");
-        if !used.contains(&probe) {
-            return format!("{base} {number}");
-        }
-    }
-    base.to_owned()
+    std::iter::once(base.to_owned())
+        .chain((2u64..).map(|number| format!("{base} {number}")))
+        .find(|candidate| !used.contains(&candidate.to_lowercase()))
+        .unwrap_or_else(|| base.to_owned())
 }
 
 /// A new machine's default name: [`folder_default_name`] after `folder`'s repo or folder name
