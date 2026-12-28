@@ -1,4 +1,3 @@
-import CmuxNextPageContract
 import Foundation
 
 /// A pane's Sandboxed send (hq#3367), kept here rather than only in the page: a page reload (a web
@@ -39,7 +38,7 @@ public final class AgentPaneSandboxRuns {
     /// the page reads it with `sandbox.state`, and the tab's one send is spent. A pane that holds a send keeps it.
     func restore(_ result: AgentPaneSeed.SandboxResult?) {
         guard let result, running == nil, last == nil else { return }
-        let card = result.card.flatMap { (try? JSONValue.parse($0))?.foundationObject as? [String: Any] } ?? [:]
+        let card = result.card.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
         last = (result.task, result.key, AgentPaneReply.sandbox(snapshot: card))
     }
 

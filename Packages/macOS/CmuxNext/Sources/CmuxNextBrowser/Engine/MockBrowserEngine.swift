@@ -268,8 +268,8 @@ public final class MockBrowserTab: BrowserTab {
     public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult {
         commands.append(.find(text, direction))
         guard !text.isEmpty else { return .none }
-        let haystack = caseSensitive ? pageText : pageText.lowercased()
-        let needle = caseSensitive ? text : text.lowercased()
+        let haystack = caseSensitive ? pageText : pageText.folding(options: .caseInsensitive, locale: nil)
+        let needle = caseSensitive ? text : text.folding(options: .caseInsensitive, locale: nil)
         let count = haystack.ranges(of: needle).count
         return BrowserFindResult(matchFound: count > 0, matchCount: count)
     }
