@@ -108,13 +108,18 @@ nonisolated enum WebThemeFormat {
             end &-= 1; buf[end] = UInt8(48 &+ f1)
             end &-= 1; buf[end] = UInt8(48 &+ f0)
             end &-= 1; buf[end] = 0x2E // '.'
-            var n = intPart
-            repeat {
-                let q = n / 10
+            if intPart == 0 {
                 end &-= 1
-                buf[end] = UInt8(48 &+ Int(n &- q &* 10))
-                n = q
-            } while n > 0
+                buf[end] = 48
+            } else {
+                var n = intPart
+                while n > 0 {
+                    let q = n / 10
+                    end &-= 1
+                    buf[end] = UInt8(48 &+ Int(n &- q &* 10))
+                    n = q
+                }
+            }
             if negative {
                 end &-= 1
                 buf[end] = 0x2D // '-'
