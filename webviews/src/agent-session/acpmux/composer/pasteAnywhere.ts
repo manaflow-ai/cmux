@@ -47,9 +47,9 @@ export function ownsPaste(target: EventTarget | null): boolean {
 
 /// Cmd-V, and its Shift and Option forms (Paste and Match Style, Paste as Plain Text).
 export function isPasteKey(
-  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "isComposing">,
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "isComposing"> & { keyCode?: number },
 ): boolean {
-  if (!event.metaKey || event.ctrlKey || event.isComposing) return false;
+  if (!event.metaKey || event.ctrlKey || event.isComposing || event.keyCode === 229) return false;
   return event.code === "KeyV" || event.key.toLowerCase() === "v";
 }
 

@@ -9,6 +9,7 @@
 // It replaces nothing: the permission cards, Needs you and the sidebar dots stay as they are.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../i18n";
 import type { NeedsYouAnswer, NeedsYouItem } from "../needsYou/model";
 import { askText } from "../needsYou/needsYouModel";
@@ -67,12 +68,24 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   useLayoutEffect(() => {
     const inner = content.current;
     if (!inner) return;
-    const measure = () => {
-      const next = { width: inner.offsetWidth, height: inner.offsetHeight };
-      setSize((last) => (last && last.width === next.width && last.height === next.height ? last : next));
-    };
-    measure();
-    return observeElementResize(inner, measure);
+    const readSize = () => ({ width: inner.offsetWidth, height: inner.offsetHeight });
+    let last: { width: number; height: number } | undefined;
+    const initial = readSize();
+    if (initial.width > 0 && initial.height > 0) {
+      last = initial;
+      setSize((prev) => (prev && prev.width === initial.width && prev.height === initial.height ? prev : initial));
+    }
+    return observeElementResize(inner, () => {
+      const next = readSize();
+      if (next.width <= 0 || next.height <= 0) return;
+      if (last && last.width === next.width && last.height === next.height) return;
+      last = next;
+      return () => {
+        flushSync(() =>
+          setSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next)),
+        );
+      };
+    });
     // The content remounts between the pill and the card (its `key`): observe the new one.
   }, [expanded]);
 
@@ -102,12 +115,21 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
     const box = island.current;
     const pane = box?.offsetParent;
     if (!box || !(pane instanceof HTMLElement)) return;
-    const measure = () => {
+    let last: number | undefined;
+    if (pane.clientHeight > 0) {
+      const initial = Math.max(0, pane.clientHeight - box.offsetTop);
+      last = initial;
+      setRoom((prev) => (prev === initial ? prev : initial));
+    }
+    return observeElementResize(pane, () => {
+      if (pane.clientHeight <= 0) return;
       const next = Math.max(0, pane.clientHeight - box.offsetTop);
-      setRoom((last) => (last === next ? last : next));
-    };
-    measure();
-    return observeElementResize(pane, measure);
+      if (last === next) return;
+      last = next;
+      return () => {
+        flushSync(() => setRoom((prev) => (prev === next ? prev : next)));
+      };
+    });
   }, []);
   const focusKey = state.focus;
   useEffect(() => {

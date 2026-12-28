@@ -7,6 +7,7 @@
 //! here: they go through `cmux settings` (`computerUse.*`), which agents may
 //! not change.
 
+use crate::block_on::BlockOnErased as _;
 use acpmux::computer_use::client::{
     Caller, Daemon, DaemonError, ENDPOINT_CMD, Outcome, new_call_id,
 };
@@ -411,7 +412,7 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            match runtime.block_on(acpmux::computer_use::mcp::run(primary)) {
+            match runtime.block_on_erased(acpmux::computer_use::mcp::run(primary)) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("cmux computer-use mcp: {e:#}");

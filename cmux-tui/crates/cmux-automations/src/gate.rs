@@ -98,24 +98,38 @@ pub fn verdict(gate: &Gate, history: &[Run], now: i64, alive: &dyn Fn(u32) -> bo
     if let Some(r) = live {
         return Verdict::Busy { run: r.id.clone() };
     }
-    let starts: Vec<i64> =
-        history.iter().filter(|r| fired(r)).filter_map(|r| r.started_at).collect();
-    if gate.cooldown_seconds > 0
-        && let Some(last) = starts.iter().copied().max()
-    {
+    let check_cooldown = gate.cooldown_seconds > 0;
+    let check_cap = gate.max_runs_per_day.is_some();
+    if !check_cooldown && !check_cap {
+        return Verdict::Go;
+    }
+    let mut latest_start: Option<i64> = None;
+    let mut recent_count: usize = 0;
+    let mut oldest_recent: Option<i64> = None;
+    for r in history {
+        if !fired(r) {
+            continue;
+        }
+        let Some(started_at) = r.started_at else { continue };
+        if check_cooldown {
+            latest_start = Some(latest_start.map_or(started_at, |cur| cur.max(started_at)));
+        }
+        if check_cap && now - started_at < DAY_SECONDS {
+            recent_count += 1;
+            oldest_recent = Some(oldest_recent.map_or(started_at, |cur| cur.min(started_at)));
+        }
+    }
+    if check_cooldown && let Some(last) = latest_start {
         let until = last.saturating_add(gate.cooldown_seconds as i64);
         if now < until {
             return Verdict::Cooldown { until };
         }
     }
-    if let Some(max) = gate.max_runs_per_day {
-        let mut recent: Vec<i64> =
-            starts.iter().copied().filter(|t| now - *t < DAY_SECONDS).collect();
-        if recent.len() >= max as usize {
-            recent.sort_unstable();
-            let oldest = recent.first().copied().unwrap_or(now);
-            return Verdict::Cap { max, until: oldest + DAY_SECONDS };
-        }
+    if let Some(max) = gate.max_runs_per_day
+        && recent_count >= max as usize
+    {
+        let oldest = oldest_recent.unwrap_or(now);
+        return Verdict::Cap { max, until: oldest + DAY_SECONDS };
     }
     Verdict::Go
 }

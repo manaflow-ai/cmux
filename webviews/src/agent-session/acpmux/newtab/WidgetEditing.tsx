@@ -3,7 +3,7 @@
 // size from a menu (or the corner, or size chips, per the edit look), takes a drag along the grid and
 // Option-Left or Option-Right, and closes with its minus or Delete. Every edit is the daemon's
 // (`apps.widgets.layout.edit`); this only reads the gesture.
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { WidgetSize } from "../../../apps/scene/widgetsClient";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
@@ -52,26 +52,48 @@ export function GridWidgetFrame({
   const sizeName = useSizeName();
   const [drop, setDrop] = useState<"before" | "after">();
   const [dragging, setDragging] = useState(false);
+  const focusFrameRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (focusFrameRef.current !== null) {
+        cancelAnimationFrame(focusFrameRef.current);
+        focusFrameRef.current = null;
+      }
+    },
+    [],
+  );
   const move = (instance: string, next: string[]) => {
-    if (next.join("\n") !== order.join("\n")) onMove(instance, next);
+    if (next.join("\n") === order.join("\n")) return false;
+    onMove(instance, next);
+    return true;
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Delete" || event.key === "Backspace") {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       onRemove();
-    } else if (event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    } else if (
+      event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    ) {
       event.preventDefault();
-      move(id, movedCell(order, id, event.key === "ArrowLeft" ? -1 : 1));
+      if (!move(id, movedCell(order, id, event.key === "ArrowLeft" ? -1 : 1))) return;
       // The move draws the tile in a new place: keep the keyboard on it.
       const page = event.currentTarget.ownerDocument;
-      requestAnimationFrame(() =>
+      if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = requestAnimationFrame(() => {
+        focusFrameRef.current = null;
         focusRoute(
           page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${cssEscape(id)}"]`),
           "person",
           "the widget the person moved with Option-arrow keeps the keyboard",
-        ),
-      );
+        );
+      });
     }
   };
   const next = sizes[(sizes.indexOf(size) + 1) % sizes.length] ?? size;

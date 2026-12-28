@@ -35,6 +35,10 @@ pub use cmux_embed_macros::packed_str;
 /// runtime inflation.
 pub use cmux_embed_macros::minified_json_str;
 
+/// `packed_struct!(Expr)`: compresses all string literals and `include_str!` calls
+/// inside a struct initializer into one zstd-19 pool, decoded lazily on first call.
+pub use cmux_embed_macros::packed_struct;
+
 /// A text compiled in zstd-compressed by [`packed_str!`].
 pub struct PackedStr {
     packed: &'static [u8],
@@ -81,5 +85,43 @@ impl PackedStr {
     /// The compressed length: what the text costs in the binary.
     pub const fn packed_len(&self) -> usize {
         self.packed.len()
+    }
+}
+
+/// Sequential reader over a zstd-packed UTF-8 string pool emitted by [`packed_struct!`].
+pub struct StrCursor {
+    text: &'static str,
+    lens: &'static [u8],
+    pos: usize,
+    len_idx: usize,
+}
+
+impl StrCursor {
+    /// What [`packed_struct!`] expands to; not for direct use.
+    #[doc(hidden)]
+    pub const fn __new(text: &'static str, lens: &'static [u8]) -> Self {
+        Self { text, lens, pos: 0, len_idx: 0 }
+    }
+
+    /// Reads the next packed string slice in field order.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn __next(&mut self) -> &'static str {
+        let mut len: usize = 0;
+        let mut shift: u32 = 0;
+        while let Some(&byte) = self.lens.get(self.len_idx) {
+            self.len_idx = self.len_idx.saturating_add(1);
+            if shift < usize::BITS {
+                len |= usize::from(byte & 0x7f) << shift;
+            }
+            if byte & 0x80 == 0 {
+                break;
+            }
+            shift = shift.saturating_add(7);
+        }
+        let start = self.pos;
+        let end = start.saturating_add(len);
+        self.pos = end;
+        self.text.get(start..end).unwrap_or("")
     }
 }

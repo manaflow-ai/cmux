@@ -13,6 +13,7 @@
 //! A chat and [`LOGIN`] start an Ollama that is not running; a background model probe
 //! ([`PROBE_ENV`]) and a sign-in check never do.
 
+use crate::block_on::BlockOnErased as _;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -447,7 +448,7 @@ pub(crate) async fn login() -> Result<()> {
 pub(crate) fn auth(env: &BTreeMap<String, String>) -> Option<(Auth, Option<String>)> {
     let ask = || {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        Some(runtime.block_on(survey(env, false)))
+        Some(runtime.block_on_erased(survey(env, false)))
     };
     let found = std::thread::scope(|scope| scope.spawn(ask).join().ok().flatten())?;
     Some(auth_of(&found))

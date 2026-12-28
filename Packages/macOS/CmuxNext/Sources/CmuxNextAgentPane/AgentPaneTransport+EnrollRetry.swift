@@ -1,3 +1,4 @@
+import CmuxNextPageContract
 import Foundation
 import os
 
@@ -49,14 +50,11 @@ extension AgentPaneTransport {
     private func resend(_ frame: String, pageID: String, socket: AcpmuxPaneSocket) -> Bool {
         let method = "_acpmux/permission_respond"
         guard let ids = requestIds,
-              var object = (try? JSONSerialization.jsonObject(with: Data(frame.utf8))) as? [String: Any],
-              object["method"] as? String == method,
+              case .object(var object) = try? JSONValue.parse(Data(frame.utf8)),
+              object["method"]?.stringValue == method,
               let relayID = ids.begin(pageID: pageID, method: method) else { return false }
-        object["id"] = relayID
-        guard let text = AcpmuxRequestIds.encode(object) else {
-            ids.cancel(relayID)
-            return false
-        }
+        object["id"] = .number(Double(relayID))
+        let text = JSONValue.object(object).compactText
         decisions.sent(pageID: pageID, proved: true, single: true)
         if socket.send(text) != nil {
             ids.cancel(relayID)

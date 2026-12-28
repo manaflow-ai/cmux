@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation; public import CmuxNextWakeups
 
 /// The chrome.bookmarks bridge (plans/cmux-next/bookmarks.md section 4; fork
@@ -57,26 +58,77 @@ public enum CEFBookmarkEvent: Equatable {
     case removed(id: String)
     case reordered(parent: String, children: [String])
 
+    private nonisolated struct WireNode: Decodable {
+        let id: String?
+        let parent: String?
+        let index: Int?
+        let kind: String?
+        let title: String?
+        let url: String?
+        let addedMs: Double?
+        enum CodingKeys: String, CodingKey {
+            case id, parent, index, kind, title, url
+            case addedMs = "added_ms"
+        }
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try? c.decodeIfPresent(String.self, forKey: .id)
+            parent = try? c.decodeIfPresent(String.self, forKey: .parent)
+            index = try? c.decodeIfPresent(Int.self, forKey: .index)
+            kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+            title = try? c.decodeIfPresent(String.self, forKey: .title)
+            url = try? c.decodeIfPresent(String.self, forKey: .url)
+            addedMs = try? c.decodeIfPresent(Double.self, forKey: .addedMs)
+        }
+    }
+
+    private nonisolated struct WireEvent: Decodable {
+        let op: String?
+        let id: String?
+        let title: String?
+        let url: String?
+        let parent: String?
+        let index: Int?
+        let children: [String]?
+        let nodes: [WireNode]?
+        enum CodingKeys: String, CodingKey { case op, id, title, url, parent, index, children, nodes }
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            op = try? c.decodeIfPresent(String.self, forKey: .op)
+            id = try? c.decodeIfPresent(String.self, forKey: .id)
+            title = try? c.decodeIfPresent(String.self, forKey: .title)
+            url = try? c.decodeIfPresent(String.self, forKey: .url)
+            parent = try? c.decodeIfPresent(String.self, forKey: .parent)
+            index = try? c.decodeIfPresent(Int.self, forKey: .index)
+            children = try? c.decodeIfPresent([String].self, forKey: .children)
+            nodes = try? c.decodeIfPresent([WireNode].self, forKey: .nodes)
+        }
+    }
+
     init?(json: String) {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-              let op = object["op"] as? String else { return nil }
-        let id = object["id"] as? String
+        guard let wire = try? JSONCoders.decode(WireEvent.self, from: Data(json.utf8)),
+              let op = wire.op else { return nil }
+        let id = wire.id
         switch op {
         case "loaded": self = .loaded
         case "reset": self = .reset
         case "added":
-            self = .added(((object["nodes"] as? [[String: Any]]) ?? []).compactMap(CEFBookmarkNode.init))
+            self = .added((wire.nodes ?? []).compactMap { w in
+                guard let id = w.id, let parent = w.parent, let index = w.index, let kind = w.kind else { return nil }
+                return CEFBookmarkNode(id: id, parent: parent, index: index, isFolder: kind == "folder",
+                                       title: w.title ?? "", url: w.url, addedMs: w.addedMs)
+            })
         case "changed":
             guard let id else { return nil }
-            self = .changed(id: id, title: object["title"] as? String ?? "", url: object["url"] as? String)
+            self = .changed(id: id, title: wire.title ?? "", url: wire.url)
         case "moved":
-            guard let id, let parent = object["parent"] as? String, let index = object["index"] as? Int else { return nil }
+            guard let id, let parent = wire.parent, let index = wire.index else { return nil }
             self = .moved(id: id, parent: parent, index: index)
         case "removed":
             guard let id else { return nil }
             self = .removed(id: id)
         case "reordered":
-            guard let parent = object["parent"] as? String, let children = object["children"] as? [String] else { return nil }
+            guard let parent = wire.parent, let children = wire.children else { return nil }
             self = .reordered(parent: parent, children: children)
         default: return nil
         }
@@ -92,6 +144,11 @@ public struct CEFBookmarkNode: Equatable {
     public var title: String
     public var url: String?
     public var addedMs: Double?
+
+    init(id: String, parent: String, index: Int, isFolder: Bool, title: String, url: String?, addedMs: Double?) {
+        self.id = id; self.parent = parent; self.index = index; self.isFolder = isFolder
+        self.title = title; self.url = url; self.addedMs = addedMs
+    }
 
     init?(_ object: [String: Any]) {
         guard let id = object["id"] as? String, let parent = object["parent"] as? String,

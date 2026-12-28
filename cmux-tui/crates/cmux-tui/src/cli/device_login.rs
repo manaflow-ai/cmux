@@ -12,6 +12,7 @@
 //!
 //! The Stack session itself is never saved: the token is the one credential that leaves.
 
+use crate::block_on::BlockOnErased as _;
 use std::time::{Duration, Instant};
 
 use cmux_cloud_config::cli_sign_in::{self, HttpCall, Polled, Project, Started, Tokens};
@@ -245,7 +246,7 @@ impl Http {
         for (key, value) in &call.headers {
             request = request.header(key, value);
         }
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             let response = request.send().await.map_err(|e| e.without_url().to_string())?;
             let status = response.status().as_u16();
             Ok((status, response.text().await.unwrap_or_default()))

@@ -291,11 +291,14 @@ async fn scoped_output_with_budget(
         all,
         wide,
         quiet,
+        sort,
+        reverse,
         leads,
         archived,
         closed,
         refresh_relay_cache: _,
     } = args;
+    let custom_sort = sort.as_deref().is_some_and(|s| s != "updated") || reverse;
     if quiet && json_out {
         return Err(errors::AppError::usage("--quiet cannot be combined with --json").into());
     }
@@ -379,6 +382,7 @@ async fn scoped_output_with_budget(
         || pending
         || leads
         || with_tools
+        || custom_sort
         || (!statuses.is_empty() && daemon_status.is_none());
     if let Some(fields) = fields.as_deref()
         && !reads_more
@@ -413,8 +417,8 @@ async fn scoped_output_with_budget(
     };
     // `--cursor` reads one page (of `--limit` rows); `--limit` alone, the newest rows up to it;
     // neither, every page.
-    let paged = cursor.is_some() || limit.is_some();
-    let want = if cursor.is_some() {
+    let paged = cursor.is_some() || (limit.is_some() && !custom_sort);
+    let want = if cursor.is_some() || custom_sort {
         None
     } else {
         limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX))
@@ -427,6 +431,7 @@ async fn scoped_output_with_budget(
         // wanted could then take a request per row.
         exact: !named
             && !archived
+            && !custom_sort
             && tag.is_none()
             && cwd.is_none()
             && !pending
@@ -612,21 +617,10 @@ async fn scoped_output_with_budget(
     if archived {
         sessions = super::ls_archived::rows(sessions);
     }
-    if (selected || merged > 0) && !leads && !archived {
-        sessions.sort_by(|a, b| {
-            b.get("updatedAt")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                .cmp(&a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))
-                .then_with(|| {
-                    a.get("sessionId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .cmp(b.get("sessionId").and_then(Value::as_str).unwrap_or(""))
-                })
-        });
+    if (selected || merged > 0 || custom_sort) && !leads && !archived {
+        super::ls_filter::sort_sessions(&mut sessions, sort.as_deref(), reverse);
     }
-    if merged > 0
+    if (merged > 0 || custom_sort)
         && let Some(limit) = limit
     {
         sessions.truncate(usize::try_from(limit).unwrap_or(usize::MAX));

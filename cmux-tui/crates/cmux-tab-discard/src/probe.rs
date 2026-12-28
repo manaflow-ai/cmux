@@ -149,13 +149,24 @@ impl ProbeHistory {
     pub fn record(&mut self, probe: PageProbe, key: &str, step: Step) -> bool {
         if probe.answered {
             self.unanswered.remove(key);
-            self.last_answer.insert(key.to_owned(), probe);
+            if let Some(slot) = self.last_answer.get_mut(key) {
+                *slot = probe;
+            } else {
+                self.last_answer.insert(key.to_owned(), probe);
+            }
             return false;
         }
-        if !self.said_busy(key, step) {
-            *self.unanswered.entry(key.to_owned()).or_default() += 1;
+        if self.said_busy(key, step) {
+            return true;
         }
-        self.doubted(key, step)
+        let misses = if let Some(slot) = self.unanswered.get_mut(key) {
+            *slot += 1;
+            *slot
+        } else {
+            self.unanswered.insert(key.to_owned(), 1);
+            1
+        };
+        misses < Self::UNANSWERED_LIMIT
     }
 
     /// True while page `key` still gets the benefit of the doubt for `step`, without counting a probe.
