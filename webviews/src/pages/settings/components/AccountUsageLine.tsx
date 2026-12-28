@@ -13,19 +13,27 @@ export function AccountUsageCells({
   usage,
   nowMs,
   pending = false,
+  reserveSlot = false,
 }: {
   usage: AcpmuxUsageLimits | null | undefined;
   nowMs: number;
   pending?: boolean;
+  reserveSlot?: boolean;
 }) {
   const now = Math.floor(nowMs / 1000);
   const cells = usageCells(usage?.windows as UsageWindow[] | undefined, now);
   if (!cells.length) {
-    if (!pending) return null;
-    // Reserve the exact two-column 148 px x 24 px bar geometry while the first usage read is in
-    // flight so rows paint at final width and height with zero layout shift when numbers arrive.
+    if (!pending && !reserveSlot) return null;
+    // Reserve the exact two-column 148 px x 24 px bar geometry both while the first usage read is
+    // in flight (`data-pending`) and after a read resolves with no windows (`data-empty`, hidden
+    // via CSS) so clearing `pending` never collapses the slot or shifts the row.
     return (
-      <div className="models-usage-cells" data-pending="" aria-hidden="true">
+      <div
+        className="models-usage-cells"
+        data-pending={pending ? "" : undefined}
+        data-empty={!pending ? "" : undefined}
+        aria-hidden="true"
+      >
         {(["session", "weekly"] as const).map((id) => (
           <span className="models-usage-cell" key={id}>
             <span className="models-usage-head">

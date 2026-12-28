@@ -4,9 +4,11 @@ import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
-/// Settings > Models / Harnesses: each account's 5-hour and weekly usage at rest (`_acpmux/account/usage`).
-/// Batches kept-snapshot hydration, skips redundant live/Keychain reads within the 60s fresh window,
-/// tracks `usagePending` for unshown accounts, and batches stale-while-revalidate background updates.
+/// Settings > Models / Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
+/// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
+/// at rest"). Reads every signed-in Codex, Claude, and Antigravity account via `_acpmux/account/usage`
+/// with batched kept-snapshot hydration, 60s freshness reuse (skipping redundant live/Keychain reads),
+/// `usagePending` tracking for unshown accounts, and batched stale-while-revalidate background updates.
 enum SettingsAccountUsage {
     /// How long a usage reading stays fresh before a non-recheck refresh asks the daemon again.
     nonisolated static let freshWindow: Duration = .seconds(60)

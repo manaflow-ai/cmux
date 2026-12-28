@@ -1285,8 +1285,15 @@ test("AccountUsageCells reserves fixed 2-slot skeleton while usagePending and sw
   expect(builtinRow.querySelector(".models-usage-cells[data-pending]")).toBeNull();
   expect(builtinRow.querySelectorAll(".models-usage-cells .models-usage-cell")).toHaveLength(2);
   expect(builtinRow.querySelector(".models-row-plan[data-out]")?.textContent).toBe("Out of usage");
-  // Settled account with no usage drops its placeholder cleanly.
-  expect(addedRow.querySelector(".models-usage-cells")).toBeNull();
+  // Settled usage-capable account with no usage keeps both reserved meter slots mounted
+  // (hidden via data-empty) so clearing pending never collapses or shifts the row.
+  expect(addedRow.querySelector(".models-usage-cells[data-pending]")).toBeNull();
+  const settledEmpty = addedRow.querySelector<HTMLElement>(".models-usage-cells[data-empty]");
+  expect(settledEmpty).not.toBeNull();
+  expect(settledEmpty!.querySelectorAll(".models-usage-cell")).toHaveLength(2);
+  expect(settledEmpty!.getAttribute("aria-hidden")).toBe("true");
+  // API key row still has no usage slot.
+  expect(keyRow.querySelector(".models-usage-cells")).toBeNull();
   // Usage-only push must not trigger redundant cmux.chief.backend.list refetches.
   expect(ops(page.provider, "cmux.chief.backend.list").length).toBe(callsBeforeUsagePush);
 });

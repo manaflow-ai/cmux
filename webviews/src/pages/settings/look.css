@@ -5294,9 +5294,14 @@
   background: var(--danger);
 }
 
-:root[data-settings-look="refined"] .settings .models-usage-cells[data-pending] .models-usage-head {
+:root[data-settings-look="refined"] .settings .models-usage-cells[data-pending] .models-usage-head,
+:root[data-settings-look="refined"] .settings .models-usage-cells[data-empty] .models-usage-head {
   align-items: center;
   block-size: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-cells[data-empty] {
+  visibility: hidden;
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-skeleton-text,

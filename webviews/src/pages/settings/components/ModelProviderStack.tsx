@@ -47,28 +47,35 @@ import { collectMemberIds, refreshModelsAndHarnesses } from "./modelStackActions
 
 const USAGE_FAMILIES = new Set(["codex", "claude", "antigravity"]);
 
-function isItemUsagePending(item: StackItem, harnesses: HarnessesState | null | undefined): boolean {
-  if (item.usage?.windows?.length) return false;
+function usageMemberIds(item: StackItem): string[] {
   const members = item.members ?? [item];
-  const usageMemberIds: string[] = [];
+  const ids: string[] = [];
   for (const member of members) {
     if (member.kind === "connection") {
       const c = member.connection;
       if (!c.signedIn || c.kind === "api-key" || c.kind === "endpoint") continue;
       const isUsageFamily = c.families.some((f) => USAGE_FAMILIES.has(f)) || c.id === "antigravity-login";
       if (!isUsageFamily) continue;
-      usageMemberIds.push(member.harnessAccount?.id ?? c.id);
+      ids.push(member.harnessAccount?.id ?? c.id);
     } else {
       const a = member.account;
       if (!a.signedIn || a.key || !USAGE_FAMILIES.has(a.family)) continue;
-      usageMemberIds.push(a.id);
+      ids.push(a.id);
     }
   }
-  if (!usageMemberIds.length) return false;
+  return ids;
+}
+
+function isItemUsagePending(
+  item: StackItem,
+  harnesses: HarnessesState | null | undefined,
+  memberIds: readonly string[],
+): boolean {
+  if (item.usage?.windows?.length || !memberIds.length) return false;
   if (!harnesses || (harnesses.loading && harnesses.accounts == null)) return true;
   const pending = harnesses.usagePending;
   if (!pending?.length) return false;
-  return usageMemberIds.some((id) => pending.includes(id));
+  return memberIds.some((id) => pending.includes(id));
 }
 
 export function ModelProviderStack({
@@ -365,6 +372,9 @@ export function ModelProviderStack({
 
       <div className="models-stack-children">
         {stack.items.map((item, idx) => {
+          const memberUsageIds = usageMemberIds(item);
+          const usagePending = isItemUsagePending(item, harnesses, memberUsageIds);
+          const usageSlotReserved = memberUsageIds.length > 0;
           if (item.kind === "connection") {
             const connection = item.connection;
             const matched = item.harnessAccount;
@@ -397,7 +407,8 @@ export function ModelProviderStack({
                 onToggleMerged={(on) => toggleMembers(item, on)}
                 onRenameMerged={(name) => renameMembers(item, name)}
                 usage={item.usage}
-                usagePending={isItemUsagePending(item, harnesses)}
+                usagePending={usagePending}
+                usageSlotReserved={usageSlotReserved}
                 accountNumber={idx + 1}
               />
             );
@@ -419,7 +430,8 @@ export function ModelProviderStack({
               onRename={(name) => renameMembers(item, name)}
               onAction={onAction}
               usage={item.usage}
-              usagePending={isItemUsagePending(item, harnesses)}
+              usagePending={usagePending}
+              usageSlotReserved={usageSlotReserved}
               now={now}
               accountNumber={idx + 1}
             />
@@ -466,6 +478,7 @@ function HarnessStackChildRow({
   onAction,
   usage,
   usagePending,
+  usageSlotReserved,
   now,
   accountNumber,
 }: {
@@ -484,6 +497,7 @@ function HarnessStackChildRow({
   onAction(action: RowAction, trigger: HTMLElement): void;
   usage?: AcpmuxUsageLimits | null;
   usagePending?: boolean;
+  usageSlotReserved?: boolean;
   accountNumber?: number;
   now: number;
 }) {
@@ -673,7 +687,9 @@ function HarnessStackChildRow({
               {loading ? <Spinner size={16} loading /> : statusWarning ? <Icon name="warning" /> : null}
             </span>
           </Tooltip>
-          {usageShown && <AccountUsageCells usage={usage} nowMs={now} pending={usagePending} />}
+          {usageShown && (
+            <AccountUsageCells usage={usage} nowMs={now} pending={usagePending} reserveSlot={usageSlotReserved} />
+          )}
           {!account.key && !effectiveSignedIn && (
             <Button type="button" variant="solid" size="sm" disabled={rowBusy} onClick={beginSignIn}>
               {t("settingsWindow.harnesses.signIn")}
