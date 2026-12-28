@@ -77,7 +77,7 @@ struct PaletteHighlightPrewarmTests {
 
         // Accepting with Return commits the page and still clears hover/prewarm cleanup on hide.
         palette.model.onDismiss = { [weak palette] in palette?.model.didHide() }
-        palette.model.handle(.confirm)
+        palette.model.handle(.submit)
         #expect(store.selectedWorkspaces == [moved.id])
         #expect((targets.last ?? nil) == nil)
     }
