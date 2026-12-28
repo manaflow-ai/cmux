@@ -2266,7 +2266,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const wasReleased = prevReleasedRef.current;
     prevReleasedRef.current = released;
     if (released) return;
-    if (wasReleased && positionedSessionRef.current === sessionKey && !settlePassRef.current) {
+    if (wasReleased && positionedSessionRef.current === sessionKey) {
       settlePassRef.current = { session: sessionKey, remaining: 2 };
     }
     if (rows.length === 0) return;
