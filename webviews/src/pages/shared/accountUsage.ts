@@ -29,7 +29,12 @@ function windowHeadroom(window: UsageWindow, nowSeconds: number): number {
 /** The least room left across `windows` (0-100); undefined with no window. */
 export function headroom(windows: readonly UsageWindow[] | undefined, nowSeconds: number): number | undefined {
   if (!windows?.length) return undefined;
-  return Math.min(...windows.map((window) => windowHeadroom(window, nowSeconds)));
+  let least = Infinity;
+  for (let i = 0; i < windows.length; i += 1) {
+    const room = windowHeadroom(windows[i]!, nowSeconds);
+    if (room < least) least = room;
+  }
+  return least;
 }
 
 /** Ready, running low (at or under {@link LOW_HEADROOM_PERCENT} left) or exhausted (none left); undefined with no window. */
@@ -43,9 +48,17 @@ export function usageTone(windows: readonly UsageWindow[] | undefined, nowSecond
 
 /** When an exhausted account is back: the latest reset among its full windows (unix seconds); undefined when one has no reset time. */
 export function backAt(windows: readonly UsageWindow[] | undefined, nowSeconds: number): number | undefined {
-  const full = (windows ?? []).filter((window) => windowHeadroom(window, nowSeconds) <= 0);
-  if (!full.length || full.some((window) => window.resetsAt === undefined)) return undefined;
-  return Math.max(...full.map((window) => window.resetsAt!));
+  if (!windows?.length) return undefined;
+  let latest = -Infinity;
+  let hasFull = false;
+  for (let i = 0; i < windows.length; i += 1) {
+    const window = windows[i]!;
+    if (windowHeadroom(window, nowSeconds) > 0) continue;
+    if (window.resetsAt === undefined) return undefined;
+    hasFull = true;
+    if (window.resetsAt > latest) latest = window.resetsAt;
+  }
+  return hasFull ? latest : undefined;
 }
 
 /** A bar's tone from its share used: amber from 80%, red from 90%. */

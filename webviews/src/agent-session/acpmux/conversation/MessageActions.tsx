@@ -93,6 +93,14 @@ export function MessageCopy({ text }: { text: string }) {
 /// dispatched and a ref closes the same-frame duplicate-click window.
 /// `unavailable`: why this message cannot be forked (its agent forks only from its latest reply):
 /// the control stays, dimmed, and says so, rather than vanishing from some messages only.
+function startForkCall(onFork: () => unknown): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: onFork() };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function ForkButton({
   onFork,
   throughSeq,
@@ -106,22 +114,35 @@ export function ForkButton({
   const { forkPending } = useContext(TurnActionsContext);
   const inFlight = useRef(false);
   const mounted = useRef(true);
-  const resetTimer = useRef<number | undefined>(undefined);
+  const generation = useRef(0);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [state, setState] = useState<"idle" | "pending" | "done" | "failed">("idle");
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (resetTimer.current !== undefined) window.clearTimeout(resetTimer.current);
+      generation.current += 1;
+      inFlight.current = false;
+      clearTimeout(resetTimer.current);
+      resetTimer.current = undefined;
     };
   }, []);
+  useEffect(() => {
+    generation.current += 1;
+    inFlight.current = false;
+    clearTimeout(resetTimer.current);
+    resetTimer.current = undefined;
+    setState("idle");
+  }, [throughSeq]);
   const markDone = () => {
     setState("done");
-    if (resetTimer.current !== undefined) window.clearTimeout(resetTimer.current);
-    resetTimer.current = window.setTimeout(() => {
+    clearTimeout(resetTimer.current);
+    const handle = setTimeout(() => {
+      if (resetTimer.current !== handle) return;
       resetTimer.current = undefined;
       if (mounted.current) setState((current) => (current === "done" ? "idle" : current));
     }, COPIED_MS);
+    resetTimer.current = handle;
   };
   const readOnly = useTranscriptReadOnly();
   const label =
@@ -134,31 +155,31 @@ export function ForkButton({
           : t("turn.fork");
   const fork = () => {
     if (inFlight.current) return;
-    if (resetTimer.current !== undefined) {
-      window.clearTimeout(resetTimer.current);
-      resetTimer.current = undefined;
-    }
+    clearTimeout(resetTimer.current);
+    resetTimer.current = undefined;
     inFlight.current = true;
+    const run = ++generation.current;
     setState("pending");
-    let result: unknown;
-    try {
-      result = onFork();
-    } catch {
+    const call = startForkCall(onFork);
+    if (!call.ok) {
       inFlight.current = false;
       setState("failed");
       return;
     }
+    const result = call.value;
     if (!result || typeof (result as PromiseLike<unknown>).then !== "function") {
       inFlight.current = false;
       markDone();
       return;
     }
-    Promise.resolve(result).then(
+    void Promise.resolve(result).then(
       () => {
+        if (generation.current !== run) return;
         inFlight.current = false;
         if (mounted.current) markDone();
       },
       () => {
+        if (generation.current !== run) return;
         inFlight.current = false;
         if (mounted.current) setState("failed");
       },

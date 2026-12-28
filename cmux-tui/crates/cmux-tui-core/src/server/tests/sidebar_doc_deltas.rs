@@ -27,7 +27,6 @@ use cmux_layout_reducer::sidebar_doc::mirror::Mirror;
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use std::collections::VecDeque;
-use std::io::Write as _;
 
 /// The mobile host's threshold and envelope (cmux-mobile-host `link_deflate.rs`): a daemon line
 /// of 16 KiB or more goes down deflated at `Compression::fast()` behind 9 bytes.

@@ -127,7 +127,7 @@ const _: () = assert!(
 const LOCAL_ROUTE: &str = "local daemon";
 
 #[derive(Clone)]
-struct ListBudget {
+pub(super) struct ListBudget {
     deadline: tokio::time::Instant,
     machine: String,
     route: &'static str,
@@ -146,7 +146,7 @@ impl ListBudget {
     }
 }
 
-async fn bounded_step<T>(
+pub(super) async fn bounded_step<T>(
     budget: &ListBudget,
     step: &str,
     future: impl Future<Output = T>,
@@ -196,7 +196,7 @@ fn timeout_error(budget: &ListBudget, step: &str, waited: Duration) -> anyhow::E
     .into()
 }
 
-async fn request_bounded(
+pub(super) async fn request_bounded(
     client: &Client,
     method: &str,
     params: Value,
@@ -516,9 +516,10 @@ async fn scoped_output_with_budget(
     {
         status_read = Some(read.await.ok().and_then(Result::ok));
     }
-    // Only the counts and peers (`listCounts`): the full status waits on its host, disk and
-    // agent reads, and this read runs before the list (#58414).
-    if walks_all && status_read.is_none() {
+    let is_daemon = via.is_daemon();
+    let v2_list_off = client.v2_surface_advertised("list") == Some(false);
+    let local_only = rows.local_only();
+    if walks_all && !local_only && !v2_list_off && status_read.is_none() {
         let mut counts = json!({});
         counts.set(crate::rpc::LIST_COUNTS, json!(true));
         status_read = Some(request_bounded(client, method::MUX_STATUS, counts, budget).await.ok());
@@ -527,24 +528,21 @@ async fn scoped_output_with_budget(
         .as_ref()
         .and_then(|status| status.as_ref()?.get("closedListed")?.as_u64())
         .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-    // `--cursor` is a v1 read kept; it moves before the v1 list is deleted. The compact view
-    // needs the closed count: a status without it means the v1 path. A walk of the whole view
-    // reads v1 while another machine's closed row is listed (decision 213).
     let known_peers =
         status_read.as_ref().and_then(|status| status.as_ref()?.get("peers")?.as_array().cloned());
-    let remote_closed =
-        walks_all && list_read::closed_remote_listed(status_read.as_ref().and_then(Option::as_ref));
-    let source = if !one_page && !remote_closed && (!compact || closed_listed.is_some()) {
-        match budget {
-            Some(budget) => {
-                bounded_step(budget, "request", via.open_knowing(client, known_peers.as_deref()))
-                    .await??
+    let remote_closed = walks_all
+        && !local_only
+        && list_read::closed_remote_listed(status_read.as_ref().and_then(Option::as_ref));
+    let source =
+        if !one_page && !v2_list_off && !remote_closed && (!compact || closed_listed.is_some()) {
+            let open = via.open_scoped(client, known_peers.as_deref(), local_only);
+            match budget {
+                Some(budget) => bounded_step(budget, "request", open).await??,
+                None => open.await?,
             }
-            None => via.open_knowing(client, known_peers.as_deref()).await?,
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     let (read, closed) = match source {
         Some(mut source) => {
             let may_keep = |s: &Summary| {
@@ -604,31 +602,19 @@ async fn scoped_output_with_budget(
         }
         None => {
             let list = if one_page { CURSOR_PAGE } else { V1_PAGES };
-            let fetch = |page: Value| {
-                let client = client.clone();
-                let budget = budget.cloned();
-                async move { request_bounded(&client, list, page, budget.as_ref()).await }
-            };
-            let read = match budget {
-                Some(budget) => {
-                    crate::cli::slow_notice::noted(
-                        "the session list",
-                        bounded_step(
-                            budget,
-                            "read",
-                            ls_pages::read(params, cursor, plan, step, fetch),
-                        ),
-                    )
-                    .await??
-                }
-                None => {
-                    crate::cli::slow_notice::noted(
-                        "the session list",
-                        ls_pages::read(params, cursor, plan, step, fetch),
-                    )
-                    .await?
-                }
-            };
+            let read = super::ls_follow_cache::read_v1(
+                client,
+                is_daemon,
+                budget,
+                usage,
+                !one_page && want.is_none() && !with_tools,
+                list,
+                params,
+                cursor,
+                plan,
+                step,
+            )
+            .await?;
             (read, 0)
         }
     };

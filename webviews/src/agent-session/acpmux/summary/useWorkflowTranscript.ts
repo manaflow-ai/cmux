@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useLayoutEffect } from "react";
 import { useAutoRetry } from "../autoRetry";
 import { useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
@@ -23,7 +23,9 @@ export function useWorkflowTranscript(
   const t = useT();
   const [revision, redraw] = useReducer((n: number) => n + 1, 0);
   const readRef = useRef(read);
-  readRef.current = read;
+  useLayoutEffect(() => {
+    readRef.current = read;
+  }, [read]);
   const request = useMemo(() => workflowPaneRequest(id), [id]);
   const [active, setActive] = useState<WorkflowTranscript>();
   useEffect(() => {

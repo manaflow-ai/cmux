@@ -367,8 +367,8 @@
 .acpmux-task-started[data-state="done"] .acpmux-task-dot {
   background: var(--agent-success, var(--acpmux-composer-dim));
 }
-.acpmux-task-row > :last-child,
-.acpmux-task-received-line > :last-child {
+.acpmux-task-row > :where(span, div, time, svg):last-child,
+.acpmux-task-received-line > :where(span, div, time, svg):last-child {
   flex: none;
   margin-left: auto;
   color: var(--acpmux-composer-dim);

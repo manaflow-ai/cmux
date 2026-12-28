@@ -1,6 +1,6 @@
 // l10n-allow-file: DEV gallery Run board design prototype, not shipped UI.
 import { startVisibleInterval } from "../../../ui/visibleInterval";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useLayoutEffect } from "react";
 import { useAutoRetry } from "../autoRetry";
 import { KeyHint } from "../../../ui/KeyHint";
 import { sessionSummary } from "../summary/sessionSummary";
@@ -155,7 +155,9 @@ export function RunBoard({
   const [actionPending, setActionPending] = useState<"attach" | "approve">();
   const [attachState, setAttachState] = useState<RunBoardAttachState>("idle");
   const stateRef = useRef<ReturnType<typeof initialBoard> | undefined>(undefined);
-  stateRef.current = state;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const apiSession = useRef<RunBoardApiSession | undefined>(undefined);
   const apiClient = useRef<RunApiClient | undefined>(undefined);
   // A disconnected board reconnects and replays on its own (autoRetry.ts), never behind a
@@ -171,14 +173,13 @@ export function RunBoard({
     const session = apiSession.current;
     if (!session) return;
     setReplaying(true);
-    try {
-      const next = await session.snapshotAndReplay();
-      dispatch({ type: "receive", snapshot: next });
-    } catch {
-      // Asked again on its own while the board stays disconnected.
-    } finally {
-      setReplaying(false);
-    }
+    await session
+      .snapshotAndReplay()
+      .then((next) => dispatch({ type: "receive", snapshot: next }))
+      .catch(() => {
+        // Asked again on its own while the board stays disconnected.
+      })
+      .finally(() => setReplaying(false));
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void reconnect(), {
     busy: replaying,
@@ -234,43 +235,45 @@ export function RunBoard({
       sessionId: attempt.sessionId,
       cursor: state.snapshot.cursor,
     };
-    try {
-      setApiError(undefined);
-      setAttachState("idle");
-      setActionPending("attach");
-      // An expired or used ticket is replaced once on this click (runBoardModel.ts `attachWithFreshTicket`).
-      const ticket = await attachWithFreshTicket(
-        async () =>
-          onAttach
-            ? await onAttach(intent)
-            : client?.requestAttachTicket
-              ? await client.requestAttachTicket(intent)
-              : undefined,
-        onAttachTicket ?? attachRunTerminal,
-      );
-      dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
-      setAttachState(ticket ? "attached" : "idle");
-    } catch (error) {
-      setAttachState(attachFailureState(error));
-      setApiError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setActionPending(undefined);
-    }
+    await runSettled(
+      async () => {
+        setApiError(undefined);
+        setAttachState("idle");
+        setActionPending("attach");
+        // An expired or used ticket is replaced once on this click (runBoardModel.ts `attachWithFreshTicket`).
+        const ticket = await attachWithFreshTicket(
+          async () =>
+            onAttach
+              ? await onAttach(intent)
+              : client?.requestAttachTicket
+                ? await client.requestAttachTicket(intent)
+                : undefined,
+          onAttachTicket ?? attachRunTerminal,
+        );
+        dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
+        setAttachState(ticket ? "attached" : "idle");
+      },
+      (error) => {
+        setAttachState(attachFailureState(error));
+        setApiError(error instanceof Error ? error.message : String(error));
+      },
+      () => setActionPending(undefined),
+    );
   };
   const approve = async () => {
     if (!canApprove(state) || actionPending) return;
     const candidate = reduceBoard(state, { type: "approve" }).approval;
     if (!candidate) return;
-    try {
-      setApiError(undefined);
-      setActionPending("approve");
-      await onApprove?.(candidate);
-      dispatch({ type: "approve" });
-    } catch (error) {
-      setApiError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setActionPending(undefined);
-    }
+    await runSettled(
+      async () => {
+        setApiError(undefined);
+        setActionPending("approve");
+        await onApprove?.(candidate);
+        dispatch({ type: "approve" });
+      },
+      (error) => setApiError(error instanceof Error ? error.message : String(error)),
+      () => setActionPending(undefined),
+    );
   };
   return (
     <main
@@ -451,4 +454,18 @@ export function RunBoard({
       </footer>
     </main>
   );
+}
+
+async function runSettled(
+  work: () => Promise<void>,
+  onError: (error: unknown) => void,
+  onFinally: () => void,
+): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    onError(error);
+  } finally {
+    onFinally();
+  }
 }

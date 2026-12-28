@@ -84,6 +84,7 @@ import signal
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -653,40 +654,122 @@ def _empty_except_git(path: Path) -> None:
             target.unlink()
 
 
+_PRISM_DISABLED = frozenset({"0", "off", "false", "no"})
+_PRISM_HEX64 = frozenset("0123456789abcdef")
+
+
+def _prism_store_dir() -> Path:
+    explicit = os.environ.get("PRISM_STORE", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    try:
+        import pwd
+        real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        real_home = Path.home()
+    noindex = real_home / ".local/state.noindex/prism-store"
+    if noindex.is_dir():
+        return noindex
+    return real_home / ".local/state/prism-store"
+
+
+def _prism_cached_tree(target_commit: str) -> Optional[Tuple[Path, str, str]]:
+    """Return (store_dir, tree_hash, prism_bench_path) if TARGET_COMMIT is cached locally."""
+    flag = os.environ.get("CMUX_PRISM_WORKTREE", "1").strip().lower()
+    if flag in _PRISM_DISABLED or os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1":
+        return None
+    bench = shutil.which("prism-bench")
+    if not bench:
+        return None
+    store = _prism_store_dir()
+    marker = store / "trees-by-commit" / target_commit
+    if not marker.is_file():
+        return None
+    tree_hash = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+    if len(tree_hash) != 64 or not all(ch in _PRISM_HEX64 for ch in tree_hash):
+        return None
+    return store, tree_hash, bench
+
+
+def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_hash: str, bench: str) -> bool:
+    """Hydrate PATH directly from local Prism CAS via APFS CoW `prism-bench materialize --clone`."""
+    try:
+        with tempfile.TemporaryDirectory(prefix=".cmux-prism-stage-", dir=str(path.parent)) as stage_parent:
+            stage_dir = Path(stage_parent) / "checkout"
+            proc = subprocess.run(
+                [bench, "materialize", str(store), tree_hash, str(stage_dir), "--clone"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if proc.returncode != 0 or not stage_dir.is_dir():
+                return False
+            for name in os.listdir(stage_dir):
+                if name == ".git":
+                    continue
+                os.replace(stage_dir / name, path / name)
+        git(path, "read-tree", "HEAD")
+        git(path, "update-index", "--refresh", "-q", check=False)
+        return True
+    except (OSError, subprocess.SubprocessError, GitError):
+        _empty_except_git(path)
+        return False
+
+
 def _fill_worktree(repo: Path, path: Path, seed_dir: Path, cargo_dirs: List[str], started: float) -> AddResult:
     target_commit = git(path, "rev-parse", "HEAD").strip()
     oid_size = oid_size_of(repo)
     result = AddResult(str(path), target_commit, "checkout", 0.0)
     clone_reason = None
-    try:
-        if os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1":
-            clone_reason = "disabled by CMUX_WORKTREE_NO_CLONE=1"
-            raise OSError(errno.ENOTSUP, clone_reason)
-        if not (Seed(seed_dir).exists() and can_clone_cheaply()):
-            supported, clone_reason = clone_probe(seed_dir.parent, path)
-            if not supported:
-                raise OSError(errno.ENOTSUP, clone_reason or "clone probe failed")
-        seed = ensure_seed(repo, seed_dir, target_commit)
-        seed_commit, _ = clone_from_seed(seed, path, oid_size)
-        result.method = "clone"
-        result.seed_commit = seed_commit
-    except (OSError, ValueError, GitError) as error:
-        result.clone_fallback = clone_reason or str(error)
-        result.note = f"cloning failed, checked out instead: {error}"
-        log(f"cmux-worktree: {result.note}")
-        seed_commit = None
-        result.method = "checkout"
-        # A clone that failed after its files were made (an index entry the seed lacks) leaves the
-        # seed's files behind: the checkout below starts from an empty tree, as git's does.
-        _empty_except_git(path)
-    if seed_commit is None:
-        git(path, "read-tree", "-u", "--reset", "HEAD")
-        result.files_written = None
-    elif seed_commit != target_commit:
-        result.files_written = changed_files(repo, seed_commit, target_commit)
-        git(path, "read-tree", "-m", "-u", seed_commit, target_commit)
-    else:
-        result.files_written = 0
+    prism_hydrated = False
+    if _sparse_rules(path) is None:
+        cached = _prism_cached_tree(target_commit)
+        if cached is not None:
+            flag = os.environ.get("CMUX_PRISM_WORKTREE", "1").strip().lower()
+            seed_obj = Seed(seed_dir)
+            prefer_prism = flag == "force" or not seed_obj.exists()
+            if not prefer_prism:
+                try:
+                    sc = seed_obj.commit()
+                    prefer_prism = sc != target_commit and changed_files(repo, sc, target_commit) > SEED_STALE_FILES
+                except (OSError, GitError):
+                    prefer_prism = True
+            if prefer_prism and _try_prism_materialize(path, target_commit, *cached):
+                result.method = "prism"
+                result.files_written = 0
+                prism_hydrated = True
+    seed_commit: Optional[str] = None
+    if not prism_hydrated:
+        try:
+            if os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1":
+                clone_reason = "disabled by CMUX_WORKTREE_NO_CLONE=1"
+                raise OSError(errno.ENOTSUP, clone_reason)
+            if not (Seed(seed_dir).exists() and can_clone_cheaply()):
+                supported, clone_reason = clone_probe(seed_dir.parent, path)
+                if not supported:
+                    raise OSError(errno.ENOTSUP, clone_reason or "clone probe failed")
+            seed = ensure_seed(repo, seed_dir, target_commit)
+            seed_commit, _ = clone_from_seed(seed, path, oid_size)
+            result.method = "clone"
+            result.seed_commit = seed_commit
+        except (OSError, ValueError, GitError) as error:
+            result.clone_fallback = clone_reason or str(error)
+            result.note = f"cloning failed, checked out instead: {error}"
+            log(f"cmux-worktree: {result.note}")
+            seed_commit = None
+            result.method = "checkout"
+            # A clone that failed after its files were made (an index entry the seed lacks) leaves the
+            # seed's files behind: the checkout below starts from an empty tree, as git's does.
+            _empty_except_git(path)
+        if seed_commit is None:
+            git(path, "read-tree", "-u", "--reset", "HEAD")
+            result.files_written = None
+        elif seed_commit != target_commit:
+            result.files_written = changed_files(repo, seed_commit, target_commit)
+            git(path, "read-tree", "-m", "-u", seed_commit, target_commit)
+        else:
+            result.files_written = 0
     for crate_dir in cargo_dirs:
         result.cargo.append(seed_cargo_target(repo, path, crate_dir))
     result.seconds = round(time.monotonic() - started, 2)

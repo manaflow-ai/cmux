@@ -5,6 +5,7 @@
 // `_acpmux/process/tail` reads the end of its output file. Live previews poll only while their row
 // is expanded; closing, unmounting, or the row leaving the live list stops and cleans up the timer.
 // The registry serves only this Mac's clients and keeps output for Claude Code's shells only.
+import { utf8Decoder } from "../../../ui/utf8";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
 import { stripAnsi } from "./toolOutputModel";
@@ -29,7 +30,6 @@ export type BackgroundTaskOutput = {
 /// The bounded view shown in an expanded tray row. Keeping this at the render edge means a
 /// completed process can retain its full tail in the reader without growing the row indefinitely.
 const CRLF_RE = /\r\n/g;
-const utf8Decoder = new TextDecoder();
 
 export function tailLines(output: string | undefined, maxLines = 10): string | undefined {
   if (!output || maxLines <= 0) return undefined;

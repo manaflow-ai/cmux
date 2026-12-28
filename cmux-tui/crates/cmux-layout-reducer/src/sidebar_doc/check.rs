@@ -390,14 +390,23 @@ pub fn repair(doc: &mut Doc) -> bool {
             item.parent = None;
         }
     }
-    let mut lists: HashMap<(String, Option<String>), Vec<usize>> = HashMap::new();
+    let mut lists: HashMap<(&str, Option<&str>), Vec<usize>> = HashMap::new();
     for (index, item) in items.iter().enumerate() {
-        lists.entry((item.section.clone(), item.parent.clone())).or_default().push(index);
+        lists.entry((item.section.as_str(), item.parent.as_deref())).or_default().push(index);
     }
-    for indexes in lists.values() {
-        if indexes.iter().any(|&index| !order_key::is_valid(&items[index].order)) {
-            for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
-                items[index].order = key;
+    let mut bad_lists: Vec<Vec<usize>> = Vec::new();
+    for indexes in lists.into_values() {
+        if indexes
+            .iter()
+            .any(|&index| items.get(index).is_some_and(|i| !order_key::is_valid(&i.order)))
+        {
+            bad_lists.push(indexes);
+        }
+    }
+    for indexes in bad_lists {
+        for (&index, key) in indexes.iter().zip(order_key::spread(indexes.len())) {
+            if let Some(item) = items.get_mut(index) {
+                item.order = key;
             }
         }
     }
@@ -415,15 +424,18 @@ fn lift_deep_or_cyclic_groups(items: &mut [Item]) {
             .filter(|item| item.body.is_group())
             .map(|item| (item.id.as_str(), item.parent.as_deref()))
             .collect();
-        let mut lift: Vec<String> = Vec::new();
-        let mut cycle: Option<String> = None;
-        for item in items.iter().filter(|item| item.body.is_group()) {
+        let mut lift: Vec<usize> = Vec::new();
+        let mut cycle: Option<usize> = None;
+        for (idx, item) in items.iter().enumerate() {
+            if !item.body.is_group() {
+                continue;
+            }
             let mut seen: HashSet<&str> = HashSet::from([item.id.as_str()]);
             let mut level = 1;
             let mut current = item.parent.as_deref();
             while let Some(parent) = current {
                 if !seen.insert(parent) {
-                    cycle.get_or_insert_with(|| item.id.clone());
+                    cycle.get_or_insert(idx);
                     break;
                 }
                 level += 1;
@@ -432,19 +444,21 @@ fn lift_deep_or_cyclic_groups(items: &mut [Item]) {
             // The first group past the limit; its subtree comes along and
             // is checked again on the next pass.
             if level == MAX_GROUP_DEPTH + 1 {
-                lift.push(item.id.clone());
+                lift.push(idx);
             }
         }
         // A cycle first, alone: lifting one member breaks it.
-        let lift = match cycle {
-            Some(id) => vec![id],
-            None => lift,
-        };
+        if let Some(idx) = cycle {
+            if let Some(item) = items.get_mut(idx) {
+                item.parent = None;
+            }
+            continue;
+        }
         if lift.is_empty() {
             return;
         }
-        for item in items.iter_mut() {
-            if lift.contains(&item.id) {
+        for idx in lift {
+            if let Some(item) = items.get_mut(idx) {
                 item.parent = None;
             }
         }

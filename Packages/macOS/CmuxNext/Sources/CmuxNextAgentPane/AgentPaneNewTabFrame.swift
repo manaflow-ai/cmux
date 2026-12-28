@@ -85,11 +85,17 @@ public final class AgentPaneNewTabFrame {
         }?.picture
     }
 
-    /// Whether a picture kept with `kept` is one of the screen `asked` draws. A side with no context (a picture a test
-    /// stored, a caller with no page) refuses nothing.
+    /// Whether a picture kept with `kept` can cover the screen `asked` draws (including a generic spare's
+    /// prefetched split-width cover standing in for a Cmd-D split's `startAs`). A side with no context refuses nothing.
     private static func sameScreen(_ kept: AgentPaneNewTab?, _ asked: AgentPaneNewTab?) -> Bool {
         guard let kept, let asked else { return true }
-        return kept.drawsSameScreen(as: asked)
+        return kept.keepsCoverScreen(for: asked)
+    }
+
+    /// Exact screen equality used when evicting an older stored picture at the same size and look.
+    private static func sameStoredScreen(_ kept: AgentPaneNewTab?, _ stored: AgentPaneNewTab?) -> Bool {
+        guard let kept, let stored else { return true }
+        return kept.drawsSameScreen(as: stored)
     }
 
     /// ``picture(size:appearance:)`` for a caller that draws at its pane's top-left corner, or that works only with
@@ -129,7 +135,7 @@ public final class AgentPaneNewTabFrame {
     func store(_ picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64, screen: AgentPaneNewTab? = nil, from source: AgentPaneModel? = nil) {
         counts.stores += 1
         let screen = screen?.screenKey
-        frames.removeAll { AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance && Self.sameScreen($0.screen, screen) }
+        frames.removeAll { AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance && Self.sameStoredScreen($0.screen, screen) }
         frames.append((picture, appearance, generation, screen, source.map { ObjectIdentifier($0) }))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
     }
@@ -195,7 +201,7 @@ public final class AgentPaneNewTabFrame {
             settle.schedule(after: .milliseconds(400)) { @MainActor in
                 withExtendedLifetime(settle) {}
                 defer { redraw?.givesNewTabFrame = false }
-                guard let self, let view, let host, let redraw, view.model.newTab != nil, !view.pageDrawsOverCovers, view.isDescendant(of: host),
+                guard let self, let view, let host, let redraw, let current = view.model.newTab, current.startAs == nil, !view.pageDrawsOverCovers, view.isDescendant(of: host),
                       view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model), screen = view.model.newTab

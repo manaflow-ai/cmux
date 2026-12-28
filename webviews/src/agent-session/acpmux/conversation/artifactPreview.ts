@@ -49,17 +49,23 @@ export function previewHtml(artifact: Artifact): string {
 
 /// The name a saved document is offered under: an HTML or SVG `<title>`, a Markdown document's first
 /// heading; empty when it has none (the host names it).
+const CODE_FENCE_RE = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm;
+const MD_HEADING_RE = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/m;
+const HTML_TITLE_RE = /<title[^>]*>([^<]*)<\/title>/i;
+const HTML_ENTITY_RE = /&(amp|lt|gt|quot|#39);/g;
+const WS_RUN_RE = /\s+/g;
+
 export function documentName(artifact: Artifact): string {
   if (artifact.kind === "markdown") {
     // A `#` line inside a code fence is code, not a heading.
-    const prose = artifact.code.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, "");
-    const heading = /^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/m.exec(prose);
-    return (heading?.[1] ?? "").replace(/\s+/g, " ").trim();
+    const prose = artifact.code.replace(CODE_FENCE_RE, "");
+    const heading = MD_HEADING_RE.exec(prose);
+    return (heading?.[1] ?? "").replace(WS_RUN_RE, " ").trim();
   }
-  const title = /<title[^>]*>([^<]*)<\/title>/i.exec(artifact.code)?.[1] ?? "";
+  const title = HTML_TITLE_RE.exec(artifact.code)?.[1] ?? "";
   return title
-    .replace(/&(amp|lt|gt|quot|#39);/g, (_, name: string) => ENTITIES[name])
-    .replace(/\s+/g, " ")
+    .replace(HTML_ENTITY_RE, (_, name: string) => ENTITIES[name])
+    .replace(WS_RUN_RE, " ")
     .trim();
 }
 

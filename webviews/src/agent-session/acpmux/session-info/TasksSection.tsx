@@ -15,7 +15,7 @@
 // it, and on the row's hover or focus Stop takes the time's place (sessionInfo.css). The panel's body
 // scrolls, not the section; nothing is cut to a few rows. A command that starts while the list is drawn
 // drops in at the top (ui/presence.ts `useArrivals`); the ones the list is drawn with are simply there.
-import { useContext, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useArrivals } from "../../../ui/presence";
 import { OpenBackgroundTasks } from "../backgroundTasks/openBackgroundTasks";
 import { formatDuration, spanDuration } from "../conversation/turns";
@@ -230,6 +230,14 @@ export function TasksSection({
 
 /// Stop: off once sent, until the registry's update ends the row; when acpmux or the harness
 /// refuses, it says so and can be tried again (as a subagent's Stop, SubagentGroup.tsx).
+function runStopTask(stop: (id: string) => Promise<unknown>, id: string): Promise<unknown> {
+  try {
+    return Promise.resolve(stop(id));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function StopButton({
   id,
   name,
@@ -247,6 +255,22 @@ export function StopButton({
 }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "stopping" | "failed">("idle");
+  const mounted = useRef(true);
+  const pending = useRef(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      pending.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    generation.current += 1;
+    pending.current = false;
+    setState("idle");
+  }, [id]);
   const label =
     state !== "failed" && idleLabel
       ? idleLabel
@@ -260,8 +284,15 @@ export function StopButton({
       aria-label={label}
       title={label}
       onClick={() => {
+        if (pending.current) return;
+        pending.current = true;
+        const run = ++generation.current;
         setState("stopping");
-        stop(id).catch(() => setState("failed"));
+        void runStopTask(stop, id).catch(() => {
+          if (generation.current !== run) return;
+          pending.current = false;
+          if (mounted.current) setState("failed");
+        });
       }}
     >
       <Icon name="action.stop" size={12} selected={solid} />

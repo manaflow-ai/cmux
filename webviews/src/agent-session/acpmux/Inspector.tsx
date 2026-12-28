@@ -64,6 +64,19 @@ function copyText(text: string): boolean {
 
 const DIR_GLYPH: Record<string, string> = { out: "→", in: "←", local: "•" };
 
+function runExport(
+  onExport: ((text: string, suggestedName: string) => Promise<ExportOutcome>) | undefined,
+  text: string,
+  suggestedName: string,
+): Promise<ExportOutcome> {
+  if (!onExport) return Promise.resolve("unavailable");
+  try {
+    return Promise.resolve(onExport(text, suggestedName)).catch((): ExportOutcome => "unavailable");
+  } catch {
+    return Promise.resolve("unavailable");
+  }
+}
+
 export function Inspector({
   snapshot,
   sessionEvents,
@@ -100,14 +113,35 @@ export function Inspector({
   const anyPointed = allRows.some((row) => row.pointed);
   const rows = visibleRows(allRows, filter, pointedOnly && anyPointed);
 
+  const mounted = useRef(true);
+  const exportGeneration = useRef(0);
   const firstControlRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    mounted.current = true;
     firstControlRef.current?.focus();
+    return () => {
+      mounted.current = false;
+      exportGeneration.current += 1;
+    };
   }, []);
+  useEffect(() => {
+    exportGeneration.current += 1;
+    setNotice(undefined);
+  }, [snapshot.sessionId]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key !== "Escape"
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -117,14 +151,14 @@ export function Inspector({
   }, [onClose]);
 
   const exportLog = async () => {
+    const run = ++exportGeneration.current;
     const text = wire.exportJsonl({
       sessionId: snapshot.sessionId,
       connection: snapshot.connection,
       sessionStatus: snapshot.summary?.status,
     });
-    const outcome = onExport
-      ? await onExport(text, exportFileName(snapshot.sessionId, new Date())).catch((): ExportOutcome => "unavailable")
-      : "unavailable";
+    const outcome = await runExport(onExport, text, exportFileName(snapshot.sessionId, new Date()));
+    if (!mounted.current || exportGeneration.current !== run) return;
     if (outcome === "saved") setNotice(t("inspector.saved"));
     else if (outcome === "cancelled") setNotice(undefined);
     else setNotice(copyText(text) ? t("inspector.copied") : t("inspector.copyFailed"));

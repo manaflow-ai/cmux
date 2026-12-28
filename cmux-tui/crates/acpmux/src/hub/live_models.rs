@@ -195,7 +195,13 @@ impl Hub {
                 .map(|(name, _)| name.clone())
                 .collect()
         };
-        let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
+        let names = names
+            .iter()
+            .filter(|name| {
+                self.probes(name)
+                    && !self.probe_is_active(name, super::probe_retry::ProbeKind::Live)
+            })
+            .map(String::as_str);
         let failed = self.probe_reprobe_ages();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.live_ages

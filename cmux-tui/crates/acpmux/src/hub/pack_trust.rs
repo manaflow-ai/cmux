@@ -140,7 +140,9 @@ impl Hub {
         // The path only (`session_path`): `session_dir` of a fork writes its whole history into
         // it first, and a pack file is no record of the chat's.
         if let Some(chat) = self.store.session_path(id) {
-            let _ = crate::home_fs::remove_file(chat.join(PACK_DIR).join(TRUST_FILE));
+            let pack_dir = chat.join(PACK_DIR);
+            super::pack_as_it_grows::forget_pack_swept(&pack_dir);
+            let _ = crate::home_fs::remove_file(pack_dir.join(TRUST_FILE));
         }
     }
 
@@ -170,8 +172,11 @@ pub(in crate::hub) fn sweep_pack_work_in(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("work-") {
+            continue;
+        }
         let changed = entry.metadata().and_then(|m| m.modified()).ok();
-        if name.starts_with("work-") && super::transfer_out::dead_scratch(&name, changed) {
+        if super::transfer_out::dead_scratch(&name, changed) {
             tracing::info!(
                 "removing {name} in {}: seal scratch of a daemon that is gone",
                 dir.display()

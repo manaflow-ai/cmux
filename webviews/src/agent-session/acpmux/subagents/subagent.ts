@@ -1,5 +1,6 @@
 // A subagent as the pane models it and the kind of its transcript row: a leaf apart from
 // subagentFold.ts (the fold, which reads direct.ts), so model.ts names a subagent without loading it.
+import { compareLocale } from "../../../ui/compareLocale";
 import type { AcpmuxBackgroundReaction } from "../model";
 import type { RetryState } from "./retryState";
 import type { WorkflowAgent, WorkflowPhase } from "./workflowAgents";
@@ -165,7 +166,7 @@ export function mergeSubagentReplies(
     }
   }
   if (!changed) return existing;
-  return [...byId.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+  return [...byId.values()].sort((a, b) => a.at - b.at || compareLocale(a.id, b.id));
 }
 
 export type SubagentStopReason = "user" | "sendNow";

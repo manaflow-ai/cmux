@@ -23,33 +23,47 @@ export const askKey = (row: AcpmuxRow) => `${row.at}\u0000${row.nextStep?.ask.qu
 /// The dismissals as this page last read or wrote them: a page without local storage (or one that
 /// refuses a write) keeps them here, so a second dismissal never brings the first back.
 let memory: Stored | undefined;
+const EMPTY_DISMISSED: ReadonlySet<string> = new Set();
+const dismissedSets = new Map<string, ReadonlySet<string>>();
 
-function read(): Stored {
-  if (memory) return { ...memory };
+function loadMemory(): Stored {
+  if (memory) return memory;
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
     memory = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Stored) : {};
   } catch {
     memory = {};
   }
-  return { ...memory };
+  return memory;
 }
 
 /// The cards the person dismissed in chat `sessionId`.
 export function dismissedAsks(sessionId: string | undefined): ReadonlySet<string> {
-  if (!sessionId) return new Set();
-  const keys = read()[sessionId];
-  return new Set(Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : []);
+  if (!sessionId) return EMPTY_DISMISSED;
+  const cached = dismissedSets.get(sessionId);
+  if (cached) return cached;
+  const keys = loadMemory()[sessionId];
+  if (!Array.isArray(keys) || keys.length === 0) return EMPTY_DISMISSED;
+  const valid = keys.filter((key) => typeof key === "string");
+  if (valid.length === 0) return EMPTY_DISMISSED;
+  const set: ReadonlySet<string> = new Set(valid);
+  dismissedSets.set(sessionId, set);
+  return set;
 }
 
 /// Records the dismissal of card `key` in chat `sessionId`; returns the chat's dismissed cards now.
 export function dismissAsk(sessionId: string | undefined, key: string): ReadonlySet<string> {
   if (!sessionId) return new Set([key]);
-  const stored = read();
+  const stored = { ...loadMemory() };
   const keys = [...(stored[sessionId] ?? []).filter((kept) => kept !== key), key].slice(-DISMISSED_CAP);
   delete stored[sessionId];
-  const chats = Object.entries(stored).slice(-(CHATS_CAP - 1));
+  const entries = Object.entries(stored);
+  const evicted = entries.length > CHATS_CAP - 1;
+  const chats = evicted ? entries.slice(-(CHATS_CAP - 1)) : entries;
   memory = Object.fromEntries([...chats, [sessionId, keys]]);
+  if (evicted) dismissedSets.clear();
+  const nextSet: ReadonlySet<string> = new Set(keys);
+  dismissedSets.set(sessionId, nextSet);
   try {
     const store = globalThis.localStorage;
     const raw = JSON.stringify(memory);
@@ -57,7 +71,7 @@ export function dismissAsk(sessionId: string | undefined, key: string): Readonly
   } catch {
     // A full or blocked store keeps the dismissal for this page only.
   }
-  return new Set(keys);
+  return nextSet;
 }
 
 /// `asks` without the ones the person dismissed; the same list when none was.
@@ -81,6 +95,13 @@ const CLAIMS_CAP = 100;
 export const CLAIM_SLACK_MS = 60_000;
 
 let claims: AnswerClaim[] | undefined;
+let claimsByKey: Map<string, AnswerClaim> | undefined;
+
+function rebuildClaimsIndex(list: readonly AnswerClaim[]): Map<string, AnswerClaim> {
+  const index = new Map<string, AnswerClaim>();
+  for (const claim of list) index.set(claim.key, claim);
+  return index;
+}
 
 function readClaims(): AnswerClaim[] {
   if (claims) return claims;
@@ -95,19 +116,20 @@ function readClaims(): AnswerClaim[] {
   } catch {
     claims = [];
   }
+  claimsByKey = rebuildClaimsIndex(claims);
   return claims;
 }
 
 /// The claim of card `key`, if an answer was sent from it.
 export function answerClaim(key: string): AnswerClaim | undefined {
-  const all = readClaims();
-  for (let index = all.length - 1; index >= 0; index -= 1) if (all[index]!.key === key) return all[index];
-  return undefined;
+  readClaims();
+  return claimsByKey!.get(key);
 }
 
 /// Records that `text` was sent as the answer to card `key`, now.
 export function claimAnswer(key: string, text: string, at = Date.now()): void {
   claims = [...readClaims().filter((c) => c.key !== key), { key, text, at }].slice(-CLAIMS_CAP);
+  claimsByKey = rebuildClaimsIndex(claims);
   try {
     const store = globalThis.localStorage;
     const raw = JSON.stringify(claims);
@@ -120,7 +142,9 @@ export function claimAnswer(key: string, text: string, at = Date.now()): void {
 /// Forgets the claims and dismissals read so far, and the answers given (tests, a storage swap).
 export function resetAnswerClaims(): void {
   claims = undefined;
+  claimsByKey = undefined;
   memory = undefined;
+  dismissedSets.clear();
   answerStates.clear();
   answered = new Set();
 }

@@ -7,6 +7,7 @@
 // --cmux-motion-settle), so the transcript over it moves with it in one glide instead of jumping a
 // line. Under Reduce Motion (or motion off) both are instant. Stop conditions: the close ends on
 // its animation's end, or at once when no animation runs; unmount ends it either way.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { memo, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -21,7 +22,7 @@ const motionOff = () => {
   try {
     const root = document.documentElement.dataset;
     if (root.cmuxMotion === "off" || root.cmuxMotion === "reduced" || root.agentMotion === "off") return true;
-    return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    return prefersReducedMotion();
   } catch {
     return true;
   }

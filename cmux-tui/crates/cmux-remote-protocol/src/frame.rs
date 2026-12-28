@@ -7,6 +7,7 @@ pub const REMOTE_PROTOCOL_VERSION: u8 = 5;
 pub const MAX_FRAME_PAYLOAD: usize = 48 * 1024;
 const MAGIC: [u8; 4] = *b"CMXR";
 const HEADER_BYTES: usize = 60;
+pub const WIRE_FRAME_HEADER_BYTES: usize = HEADER_BYTES;
 pub const MAX_WIRE_FRAME_BYTES: usize = HEADER_BYTES + MAX_FRAME_PAYLOAD;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -233,6 +234,55 @@ impl FrameFlags {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireFrameHeader {
+    pub session: SessionId,
+    pub generation: u64,
+    pub lane: Lane,
+    pub flags: FrameFlags,
+    pub sequence: u64,
+    pub acknowledgement: u64,
+    pub stream: u64,
+}
+
+impl WireFrameHeader {
+    /// Encodes this header with `payload` at `version` without copying `payload`
+    /// into an intermediate `WireFrame`.
+    pub fn encode_with_payload(
+        &self,
+        version: u8,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, FrameDecodeError> {
+        if !crate::ProtocolRange::ours().contains(version) {
+            return Err(FrameDecodeError::UnsupportedVersion(version));
+        }
+        if payload.len() > MAX_FRAME_PAYLOAD {
+            return Err(FrameDecodeError::PayloadTooLarge(payload.len()));
+        }
+        if self.flags.contains(FrameFlags::ACK_ONLY) && !payload.is_empty() {
+            return Err(FrameDecodeError::AckHasPayload);
+        }
+        validate_session_close(self.lane, self.flags, self.stream, payload.len())?;
+        validate_heartbeat(self.lane, self.flags, self.stream, payload.len())?;
+
+        let payload_len = u32::try_from(payload.len())
+            .map_err(|_| FrameDecodeError::PayloadTooLarge(payload.len()))?;
+        let mut encoded = Vec::with_capacity(HEADER_BYTES.saturating_add(payload.len()));
+        encoded.extend_from_slice(&MAGIC);
+        encoded.push(version);
+        encoded.push(self.lane as u8);
+        encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
+        encoded.extend_from_slice(&self.session.0);
+        encoded.extend_from_slice(&self.generation.to_be_bytes());
+        encoded.extend_from_slice(&self.sequence.to_be_bytes());
+        encoded.extend_from_slice(&self.acknowledgement.to_be_bytes());
+        encoded.extend_from_slice(&self.stream.to_be_bytes());
+        encoded.extend_from_slice(&payload_len.to_be_bytes());
+        encoded.extend_from_slice(payload);
+        Ok(encoded)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WireFrame {
     pub session: SessionId,
@@ -246,6 +296,19 @@ pub struct WireFrame {
 }
 
 impl WireFrame {
+    /// Header fields without cloning the payload.
+    pub const fn header(&self) -> WireFrameHeader {
+        WireFrameHeader {
+            session: self.session,
+            generation: self.generation,
+            lane: self.lane,
+            flags: self.flags,
+            sequence: self.sequence,
+            acknowledgement: self.acknowledgement,
+            stream: self.stream,
+        }
+    }
+
     /// Encodes at this build's newest version. A link that negotiated a version (hq RFD 0224)
     /// encodes with [`WireFrame::encode_at`] instead.
     pub fn encode(&self) -> Result<Vec<u8>, FrameDecodeError> {
@@ -254,34 +317,12 @@ impl WireFrame {
 
     /// Encodes at `version`, the one the link negotiated; any version this build speaks.
     pub fn encode_at(&self, version: u8) -> Result<Vec<u8>, FrameDecodeError> {
-        if !crate::ProtocolRange::ours().contains(version) {
-            return Err(FrameDecodeError::UnsupportedVersion(version));
-        }
-        if self.payload.len() > MAX_FRAME_PAYLOAD {
-            return Err(FrameDecodeError::PayloadTooLarge(self.payload.len()));
-        }
-        if self.flags.contains(FrameFlags::ACK_ONLY) && !self.payload.is_empty() {
-            return Err(FrameDecodeError::AckHasPayload);
-        }
-        validate_session_close(self.lane, self.flags, self.stream, self.payload.len())?;
-        validate_heartbeat(self.lane, self.flags, self.stream, self.payload.len())?;
-
-        let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
-        encoded.extend_from_slice(&MAGIC);
-        encoded.push(version);
-        encoded.push(self.lane as u8);
-        encoded.extend_from_slice(&self.flags.bits().to_be_bytes());
-        encoded.extend_from_slice(&self.session.0);
-        encoded.extend_from_slice(&self.generation.to_be_bytes());
-        encoded.extend_from_slice(&self.sequence.to_be_bytes());
-        encoded.extend_from_slice(&self.acknowledgement.to_be_bytes());
-        encoded.extend_from_slice(&self.stream.to_be_bytes());
-        encoded.extend_from_slice(&(self.payload.len() as u32).to_be_bytes());
-        encoded.extend_from_slice(&self.payload);
-        Ok(encoded)
+        self.header().encode_with_payload(version, &self.payload)
     }
 
-    pub fn decode(encoded: &[u8]) -> Result<Self, FrameDecodeError> {
+    /// Validates an encoded frame and returns its header plus a borrowed payload
+    /// slice without allocating or copying the payload.
+    pub fn decode_header(encoded: &[u8]) -> Result<(WireFrameHeader, &[u8]), FrameDecodeError> {
         let Some((header, payload)) = encoded.split_first_chunk::<HEADER_BYTES>() else {
             return Err(FrameDecodeError::Truncated {
                 expected: HEADER_BYTES,
@@ -321,14 +362,30 @@ impl WireFrame {
         validate_session_close(lane, flags, stream, payload_len)?;
         validate_heartbeat(lane, flags, stream, payload_len)?;
 
+        Ok((
+            WireFrameHeader {
+                session: SessionId(session),
+                generation,
+                lane,
+                flags,
+                sequence,
+                acknowledgement,
+                stream,
+            },
+            payload,
+        ))
+    }
+
+    pub fn decode(encoded: &[u8]) -> Result<Self, FrameDecodeError> {
+        let (header, payload) = Self::decode_header(encoded)?;
         Ok(Self {
-            session: SessionId(session),
-            generation,
-            lane,
-            flags,
-            sequence,
-            acknowledgement,
-            stream,
+            session: header.session,
+            generation: header.generation,
+            lane: header.lane,
+            flags: header.flags,
+            sequence: header.sequence,
+            acknowledgement: header.acknowledgement,
+            stream: header.stream,
             payload: payload.to_vec(),
         })
     }

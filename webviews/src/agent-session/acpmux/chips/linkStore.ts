@@ -8,6 +8,7 @@
 // its tab loaded kept the globe and no title, and the card said nothing (Leo, 2026-11-22: "if the
 // previews dont show up, what's the point? likewise, why do the favicons keep turning into globes
 // after stuff?"). The host never fetches anything for this.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { useMemo, useSyncExternalStore } from "react";
 import { callChipHost } from "./host";
 import { useTranscriptReadOnly } from "../conversation/readOnly";
@@ -42,9 +43,8 @@ const MAX_KEPT = 2000;
 /// has nothing for, and never sent: one oversized link would leave every other one unanswered.
 const MAX_URL_BYTES = 2048;
 const MAX_PATH_BYTES = 4096;
-const utf8 = new TextEncoder();
 const sendable = (value: string, limit: number) =>
-  value.length > 0 && !value.includes("\u0000") && utf8.encode(value).length <= limit;
+  value.length > 0 && !value.includes("\u0000") && !utf8ExceedsBytes(value, limit);
 
 const paths = new Map<string, PathInfo | null>();
 const sites = new Map<string, SiteInfo | null>();

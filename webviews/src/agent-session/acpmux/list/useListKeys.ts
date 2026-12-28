@@ -123,6 +123,7 @@ export function useListKeys(
     // Buttons and links own their keys. A focused row owns only navigation and copy keys, so selecting
     // prose never toggles a disclosure.
     if (event.target !== event.currentTarget) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     // End and Cmd-Down go to the latest message like Jump to latest; the last row takes the keys, and
     // the streaming reply is followed again.
     if (toLatestKey(event)) {
@@ -140,6 +141,7 @@ export function useListKeys(
     const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     const jump = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined;
     if (move || jump !== undefined) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       const next = Math.max(0, Math.min(rows.length - 1, jump ?? index + move));
       const nextId = rows[next]?.id;
@@ -149,13 +151,14 @@ export function useListKeys(
       return;
     }
     if (event.key === "Escape") {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (range) {
         event.preventDefault();
         setKept({ session, active });
       }
       return;
     }
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c") {
       // Selected text is the browser's own copy.
       const native = window.getSelection?.();
       if (native && !native.isCollapsed) return;

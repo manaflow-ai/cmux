@@ -62,6 +62,8 @@ function ReorderHandle({ id, title }: { id: SessionInfoSectionId; title: string 
       onPointerDown={(event) => reorder.start(id, event)}
       onKeyDown={(event) => {
         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
         event.preventDefault();
         reorder.step(id, event.key === "ArrowUp" ? -1 : 1);
       }}

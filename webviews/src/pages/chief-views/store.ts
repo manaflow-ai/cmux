@@ -77,7 +77,9 @@ function readLayout(views: ViewDefaults): Layout | undefined {
 
 function writeLayout(layout: Layout) {
   try {
-    globalThis.localStorage?.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(layout);
+    if (store && store.getItem(LAYOUT_KEY) !== raw) store.setItem(LAYOUT_KEY, raw);
   } catch {
     // No storage: the layout lasts as long as the page.
   }

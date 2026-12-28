@@ -46,6 +46,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     var liveOverride: @Sendable () -> WebDevOverride = { WebDevOverride.current }
     /// The projection windows (``WebProjection/shared``; tests replace it).
     var projection = WebProjection.shared
+    let chatFonts = ChatFontResourceResolver()
     /// Tasks started and not yet answered or stopped; a stopped task must not be answered.
     private var active: Set<ObjectIdentifier> = []
 
@@ -144,9 +145,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             if launchServer != nil { return nil }
         }
         let update = if let webView {
-            await WebBundleServedViews.shared.root(for: served.root, in: webView)
+            await chatFonts.servedViews.root(for: served.root, in: webView, overlay: chatFonts.overlay)
         } else {
-            await WebBundleOverlay.shared.root(for: served.root)
+            await chatFonts.overlay.root(for: served.root)
         }
         let root = live.overlayRoot(for: served.page, bundledRoot: served.root) ?? update
         switch Self.route(for: url, page: served.page, root: root) {
@@ -158,6 +159,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
             guard let data = await Self.read(file) else { return nil }
             return Self.reply(url: url, page: served.page, status: 200, mimeType: Self.mimeType(forExtension: file.pathExtension), body: data)
         case .dynamic(let request):
+            if let font = await chatFonts.response(for: request, page: served.page, live: live, webView: webView) {
+                return Self.reply(url: url, page: served.page, status: font.status, mimeType: font.mimeType, body: font.body)
+            }
             if let ranged = served.dynamicSource as? any PageRangedResourceSource {
                 return await Self.rangedReply(url: url, page: served.page, request: request, range: range, source: ranged)
             }
@@ -198,6 +202,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     /// its type (a malformed or missing type falls back to the name's extension), else a 404.
     static func dynamicResponse(to request: PageResourceRequest,
                                 source: (any PageDynamicResourceSource)?) async -> PageChromiumResponse {
+        if request.url.host?.lowercased() == PageDescriptor.settings.id,
+           let font = await ChatFontResourceResolver().response(for: request, page: .settings, live: WebDevOverride.current, webView: nil) { return font }
         guard let resource = await source?.resource(for: request) else { return .notFound }
         let fallback = mimeType(forExtension: request.path.last.map { ($0 as NSString).pathExtension } ?? "")
         let type = resource.mimeType.flatMap(validMIMEType) ?? fallback
@@ -336,6 +342,9 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private nonisolated static func fileURL(components: [String], root: URL) -> URL? {
+        guard let last = components.last,
+              last != PagePackedFile.archiveName,
+              !last.hasSuffix(PagePackedFile.suffix) else { return nil }
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(base.path + "/") else { return nil }
@@ -369,6 +378,7 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         case "webp": return "image/webp"
         case "gif": return "image/gif"
         case "ico": return "image/vnd.microsoft.icon"
+        case "woff2": return "font/woff2"
         case "ttf": return "font/ttf"
         case "otf": return "font/otf"
         case "txt": return "text/plain"

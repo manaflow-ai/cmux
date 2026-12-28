@@ -20,6 +20,9 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         self.root = git_fixture_env.init_repo(temp.name)
         self.env = dict(os.environ, CMUX_MAC_ROOT=temp.name, RUNNER_TEMP=temp.name,
                         PATH=temp.name + os.pathsep + os.environ["PATH"], TYPECHECK_TARGETS="")
+        for key in ("CMUX_CI_CPU_BUDGET", "CMUX_SWIFT_TEST_DEBUG_INFO", "CMUX_SWIFT_TEST_INDEX_STORE",
+                    "CMUX_SWIFT_SANITIZE"):
+            self.env.pop(key, None)
         swift = self.root / "swift"
         swift.write_text('#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "$*" >> calls\n[ "$5" != Broken ]\n')
         swift.chmod(0o755)
@@ -45,8 +48,8 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         result = self.check_targets("missing-base")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            "build --package-path . --target Zed",
-            "build --package-path . --target Alpha",
+            "build --package-path . --target Zed -debug-info-format none --disable-index-store",
+            "build --package-path . --target Alpha -debug-info-format none --disable-index-store",
         ])
 
     def test_newline_in_target_cannot_inject_another_package(self):
@@ -74,9 +77,9 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         result = self.check_targets("HEAD^")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            "build --package-path Packages/Shared/First --target Broken",
-            "build --package-path Packages/Shared/First --target Core",
-            "build --package-path Packages/Shared/Second --target Core",
+            "build --package-path Packages/Shared/First --target Broken -debug-info-format none --disable-index-store",
+            "build --package-path Packages/Shared/First --target Core -debug-info-format none --disable-index-store",
+            "build --package-path Packages/Shared/Second --target Core -debug-info-format none --disable-index-store",
         ])
 
     def test_transitive_dependencies_pruned_using_target_graph(self):
@@ -98,7 +101,7 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         result = self.check_targets("HEAD^")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            "build --package-path Packages/macOS/CmuxNext --target Top",
+            "build --package-path Packages/macOS/CmuxNext --target Top -debug-info-format none --disable-index-store",
         ])
 
     def test_wide_diff_collapses_to_smallest_covering_umbrella_target(self):
@@ -124,7 +127,7 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         result = self.check_targets("HEAD^")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            "build --package-path Packages/macOS/CmuxNext --target SmallUmbrella",
+            "build --package-path Packages/macOS/CmuxNext --target SmallUmbrella -debug-info-format none --disable-index-store",
         ])
 
     def test_wide_diff_without_single_umbrella_collapses_to_package_build(self):
@@ -147,7 +150,45 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         result = self.check_targets("HEAD^")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
-            "build --package-path Packages/macOS/CmuxNext",
+            "build --package-path Packages/macOS/CmuxNext -debug-info-format none --disable-index-store",
+        ])
+
+    def test_cpu_budget_and_debug_info_env_controls_are_forwarded(self):
+        (self.root / "Package.swift").touch()
+        self.env["TYPECHECK_TARGETS"] = ".:Alpha"
+        self.env["CMUX_CI_CPU_BUDGET"] = "6"
+        result = self.check_targets("missing-base")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(len(calls), 1)
+        tokens = calls[0].split()
+        self.assertEqual(tokens[:5], ["build", "--package-path", ".", "--target", "Alpha"])
+        rest = tokens[5:]
+        self.assertIn("-debug-info-format", rest)
+        self.assertEqual(rest[rest.index("-debug-info-format") + 1], "none")
+        self.assertEqual(rest.count("--disable-index-store"), 1)
+        self.assertIn("--jobs", rest)
+        self.assertEqual(rest[rest.index("--jobs") + 1], "6")
+
+        (self.root / "calls").unlink()
+        self.env["CMUX_SWIFT_TEST_DEBUG_INFO"] = "dwarf"
+        self.env["CMUX_SWIFT_TEST_INDEX_STORE"] = "auto"
+        result = self.check_targets("missing-base")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path . --target Alpha --jobs 6",
+        ])
+
+    def test_ci_stable_overlay_index_store_flag_is_not_duplicated(self):
+        (self.root / "Package.swift").touch()
+        helper = self.root / "scripts/ci/swift-test-debug-info.sh"
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_text("swift_test_debug_info_args=(-debug-info-format none --disable-index-store --jobs 8)\n")
+        self.env["TYPECHECK_TARGETS"] = ".:Alpha"
+        result = self.check_targets("missing-base")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path . --target Alpha -debug-info-format none --disable-index-store --jobs 8",
         ])
 
 

@@ -14,6 +14,7 @@ use cmux_tui_platform::platform;
 pub mod backoff;
 pub mod debug_spans;
 pub mod machine_name;
+pub mod panic_free;
 pub mod published;
 pub mod retry;
 pub mod short_id;

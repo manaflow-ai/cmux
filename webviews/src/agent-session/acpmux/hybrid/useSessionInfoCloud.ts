@@ -146,5 +146,5 @@ export function useSessionInfoCloud(
       setLit: (on: boolean) => actions.setPriority(on ? "high" : "normal"),
       ...shared,
     };
-  }, [toggle, lab, place, session, say]);
+  }, [toggle, lab, place, session, say, keepCount]);
 }
