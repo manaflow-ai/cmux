@@ -43,6 +43,7 @@ pub mod forum;
 pub mod gh_shim;
 pub mod group;
 pub mod handoff;
+pub mod history_read;
 pub mod harness;
 pub mod harness_folder;
 pub mod switch_account;
