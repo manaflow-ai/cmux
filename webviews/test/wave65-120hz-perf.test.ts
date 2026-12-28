@@ -61,7 +61,7 @@ describe("Wave 65 — Zero-filter PrefixFlatCache/PrefixFold streaming path and 
         schema: WHO_ELSE_SCHEMA,
         query: { files: ["src/a.ts"], fileCount: 1, topic: "perf" },
         more: 0,
-        unreached: [{ host: "cmux26" }, { host: "" }, null],
+        unreached: [{ host: "remote-box" }, { host: "" }, null],
         sessions: [
           {
             sessionId: "s-1",
@@ -112,7 +112,7 @@ describe("Wave 65 — Zero-filter PrefixFlatCache/PrefixFold streaming path and 
     expect(calls).toBe(0);
     expect(parsed?.answer?.sessions.length).toBe(1);
     expect(parsed?.answer?.sessions[0]!.pullRequests).toEqual(["https://github.com/manaflow-ai/cmux/pull/90498"]);
-    expect(parsed?.answer?.unreached).toEqual(["cmux26"]);
+    expect(parsed?.answer?.unreached).toEqual(["remote-box"]);
     expect(labelPr).toBe("#90498");
     expect(labelOther).toBe("item");
   });
