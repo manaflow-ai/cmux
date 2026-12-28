@@ -2,7 +2,7 @@
 // environment the chat starts in (its pick, else the selected folder/repo's environment, else Default).
 // Supports root environment variables (`env_vars` / `secrets`) and nested directory `.env` files (`files`),
 // pasting a `.env` into any Key input (or multi-line / blank Value input), and immediate auto-save.
-import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
@@ -163,11 +163,9 @@ export function EnvQuickSection({
   const environments = listing.state === "ready" ? listing.environments : [];
   const matchedFolder = matchingFolderEnvironment(environments, cwd, repo);
   const environment = quickEnvironment(environments, value.environment, cwd, repo);
-  useLayoutEffect(() => {
-    latestEnvRef.current = environment;
-    latestDirRef.current = directory;
-    latestRowsRef.current = rows;
-  });
+  latestEnvRef.current = environment;
+  latestDirRef.current = directory;
+  latestRowsRef.current = rows;
   const readOnly = disabled || !environment;
 
   const directories = useMemo(() => {
@@ -220,64 +218,80 @@ export function EnvQuickSection({
     setHeld({ secret: [], invalid: [] });
   }, [directory, disabled, environment, envSignature]);
 
-  const matchedFolderId = matchedFolder?.id;
   const commitRows = useCallback(
-    (candidateRows: QuickEnvRow[], options: { targetDir?: string; reportInvalid?: boolean } = {}) => {
-      const run = async (
-        nextCandidateRows: QuickEnvRow[],
-        nextOptions: { targetDir?: string; reportInvalid?: boolean } = {},
-      ) => {
-        const targetDir = nextOptions.targetDir ?? latestDirRef.current;
-        const reportInvalid = nextOptions.reportInvalid ?? false;
-        const env = latestEnvRef.current;
-        if (!env || disabled) return;
-        if (debounceRef.current) {
-          clearTimeout(debounceRef.current);
-          debounceRef.current = undefined;
-        }
-        if (inFlightRef.current) {
-          pendingSaveRef.current = { directory: targetDir, rows: nextCandidateRows };
-          return;
-        }
-        const built = buildQuickDirectoryPatch(env, targetDir, nextCandidateRows);
-        if (built.invalid.length > 0 && !built.hasChanges) {
-          if (reportInvalid) setHeld({ secret: built.heldSecrets, invalid: built.invalid });
-          return;
-        }
-        setHeld({ secret: built.heldSecrets, invalid: reportInvalid ? built.invalid : [] });
-        if (!built.hasChanges) return;
+    async (
+      candidateRows: QuickEnvRow[],
+      { targetDir = latestDirRef.current, reportInvalid = false }: { targetDir?: string; reportInvalid?: boolean } = {},
+    ) => {
+      const env = latestEnvRef.current;
+      if (!env || disabled) return;
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current);
+        debounceRef.current = undefined;
+      }
+      if (inFlightRef.current) {
+        pendingSaveRef.current = { directory: targetDir, rows: candidateRows };
+        return;
+      }
+      const built = buildQuickDirectoryPatch(env, targetDir, candidateRows);
+      if (built.invalid.length > 0 && !built.hasChanges) {
+        if (reportInvalid) setHeld({ secret: built.heldSecrets, invalid: built.invalid });
+        return;
+      }
+      setHeld({ secret: built.heldSecrets, invalid: reportInvalid ? built.invalid : [] });
+      if (!built.hasChanges) return;
 
-        inFlightRef.current = true;
-        setStatus({ kind: "saving" });
-        await saveQuickEnvPatch({
-          call,
-          env,
-          built,
-          targetDir,
-          useCache,
-          selectedEnvironment: value.environment,
-          matchedFolderId,
-          mountedRef,
-          latestEnvRef,
-          latestDirRef,
-          syncedKey,
-          slotCountRef,
-          setListing,
-          setRows,
-          onChange,
-          setStatus,
-        }).finally(() => {
-          inFlightRef.current = false;
-          const queued = pendingSaveRef.current;
-          pendingSaveRef.current = undefined;
-          if (queued && mountedRef.current) {
-            void run(queued.rows, { targetDir: queued.directory, reportInvalid: false });
-          }
+      inFlightRef.current = true;
+      setStatus({ kind: "saving" });
+      try {
+        const reply = (await call("cloud.environment.update", {
+          id: env.id,
+          patch: built.patch,
+        })) as CloudEnvironment | undefined;
+        if (!mountedRef.current) return;
+        const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(env, built.patch);
+        latestEnvRef.current = saved;
+        if (targetDir === latestDirRef.current) {
+          syncedKey.current = `${saved.id}:${targetDir}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}:${saved.files?.length ?? 0}`;
+        }
+        setListing((now) => {
+          if (now.state !== "ready") return now;
+          const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
+          if (useCache) cachedNativeEnvironments = updated;
+          return { state: "ready", environments: updated };
         });
-      };
-      return run(candidateRows, options);
+        // Convert newly saved secrets to write-only secret rows (cleared values) while preserving in-progress typing.
+        const savedSecretNames = new Set((built.patch.set_secrets ?? []).map((s) => s.name));
+        if (savedSecretNames.size > 0 && targetDir === latestDirRef.current) {
+          setRows((current) =>
+            ensureTrailingBlank(
+              current.map((row) =>
+                savedSecretNames.has(row.name.trim())
+                  ? { ...row, name: row.name.trim(), value: "", storedSecret: true }
+                  : row,
+              ),
+              slotCountRef.current,
+            ),
+          );
+        }
+        if ((!value.environment || value.environment === AUTO_ENVIRONMENT) && matchedFolder?.id === saved.id) {
+          onChange({ environment: saved.id });
+        }
+        setStatus({ kind: "saved" });
+      } catch (error) {
+        if (!mountedRef.current) return;
+        const code = (error as { code?: string } | undefined)?.code;
+        setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
+      } finally {
+        inFlightRef.current = false;
+        const queued = pendingSaveRef.current;
+        pendingSaveRef.current = undefined;
+        if (queued && mountedRef.current) {
+          void commitRows(queued.rows, { targetDir: queued.directory, reportInvalid: false });
+        }
+      }
     },
-    [call, disabled, matchedFolderId, onChange, useCache, value.environment],
+    [call, disabled, matchedFolder?.id, onChange, useCache, value.environment],
   );
 
   const scheduleAutoSave = useCallback(
@@ -718,12 +732,16 @@ export function EnvQuickSection({
                     size="md"
                     className="cloud-options-envq-input cloud-options-envq-input-key"
                     type="text"
-                    ref={(node) => {
-                      if (!node || focusRowIdRef.current !== row.id) return;
-                      focusRowIdRef.current = undefined;
-                      node.focus();
-                      node.scrollIntoView?.({ block: "nearest" });
-                    }}
+                    ref={
+                      focusRowIdRef.current === row.id
+                        ? (node) => {
+                            if (!node) return;
+                            focusRowIdRef.current = undefined;
+                            node.focus();
+                            node.scrollIntoView?.({ block: "nearest" });
+                          }
+                        : undefined
+                    }
                     autoComplete="off"
                     autoCapitalize="off"
                     autoCorrect="off"
@@ -857,83 +875,4 @@ function HeldLine({ held }: { held: { secret: string[]; invalid: string[] } }) {
       )}
     </output>
   );
-}
-
-async function saveQuickEnvPatch(params: {
-  call: Call;
-  env: CloudEnvironment;
-  built: ReturnType<typeof buildQuickDirectoryPatch>;
-  targetDir: string;
-  useCache: boolean;
-  selectedEnvironment: string | undefined;
-  matchedFolderId: string | undefined;
-  mountedRef: { readonly current: boolean };
-  latestEnvRef: { current: CloudEnvironment | undefined };
-  latestDirRef: { readonly current: string };
-  syncedKey: { current: string | undefined };
-  slotCountRef: { readonly current: number };
-  setListing: React.Dispatch<React.SetStateAction<Listing>>;
-  setRows: (update: (current: QuickEnvRow[]) => QuickEnvRow[]) => void;
-  onChange: (patch: { environment: string }) => void;
-  setStatus: (
-    status: { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "failed"; reason: "click" | "save" },
-  ) => void;
-}) {
-  const {
-    call,
-    env,
-    built,
-    targetDir,
-    useCache,
-    selectedEnvironment,
-    matchedFolderId,
-    mountedRef,
-    latestEnvRef,
-    latestDirRef,
-    syncedKey,
-    slotCountRef,
-    setListing,
-    setRows,
-    onChange,
-    setStatus,
-  } = params;
-  try {
-    const reply = (await call("cloud.environment.update", {
-      id: env.id,
-      patch: built.patch,
-    })) as CloudEnvironment | undefined;
-    if (!mountedRef.current) return;
-    const saved = reply && Array.isArray(reply.env_vars) ? reply : applyPatchFallback(env, built.patch);
-    latestEnvRef.current = saved;
-    if (targetDir === latestDirRef.current) {
-      syncedKey.current = `${saved.id}:${targetDir}:${saved.updated_at}:${saved.env_vars.length}:${saved.secrets.length}:${saved.files?.length ?? 0}`;
-    }
-    setListing((now) => {
-      if (now.state !== "ready") return now;
-      const updated = now.environments.map((row) => (row.id === saved.id ? saved : row));
-      if (useCache) cachedNativeEnvironments = updated;
-      return { state: "ready", environments: updated };
-    });
-    const savedSecretNames = new Set((built.patch.set_secrets ?? []).map((s) => s.name));
-    if (savedSecretNames.size > 0 && targetDir === latestDirRef.current) {
-      setRows((current) =>
-        ensureTrailingBlank(
-          current.map((row) =>
-            savedSecretNames.has(row.name.trim())
-              ? { ...row, name: row.name.trim(), value: "", storedSecret: true }
-              : row,
-          ),
-          slotCountRef.current,
-        ),
-      );
-    }
-    if ((!selectedEnvironment || selectedEnvironment === AUTO_ENVIRONMENT) && matchedFolderId === saved.id) {
-      onChange({ environment: saved.id });
-    }
-    setStatus({ kind: "saved" });
-  } catch (error) {
-    if (!mountedRef.current) return;
-    const code = (error as { code?: string } | undefined)?.code;
-    setStatus({ kind: "failed", reason: code === "transport.gesture_required" ? "click" : "save" });
-  }
 }
