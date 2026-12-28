@@ -606,7 +606,12 @@ function Columns({
       if (!body || typeof MutationObserver === "undefined") return;
       const lists = [...body.querySelectorAll<HTMLElement>(".acpmux-cols-list, .acpmux-cols-tune-scroll")];
       const all = () => markFadesAll(lists);
-      const stopResize = observeElementsResize(lists, all);
+      const stopResize = observeElementsResize(lists, () => {
+        const snaps = lists.map(readFades);
+        return () => {
+          for (const snap of snaps) writeFades(snap);
+        };
+      });
       const rows = new MutationObserver(all);
       for (const list of lists) {
         rows.observe(list, { childList: true });
@@ -637,8 +642,12 @@ function Columns({
       const box = frame.getBoundingClientRect();
       if (box.height > height) {
         height = box.height;
+        const nextMinHeight = `min(${height}px, var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)))`;
         // Never past the frame's own cap: min-height beats max-height.
-        frame.style.minHeight = `min(${height}px, var(--acpmux-cols-max-height), var(--available-height, var(--acpmux-cols-max-height)))`;
+        return () => {
+          if (frame.style.height || frame.dataset.panel !== "models") return;
+          frame.style.minHeight = nextMinHeight;
+        };
       }
     });
   }, []);
@@ -737,26 +746,26 @@ function Columns({
   const [natural, setNatural] = useState<{ key: string; width: number; effort?: number; height?: number }>();
   // A drag in progress owns the width: a render meanwhile (a streaming reply) never resets it.
   const dragging = useRef(false);
-  const widthOf = useCallback(
-    (popup: HTMLElement | null | undefined) => {
-      if (!popup || dragging.current) return;
+  const planWidthOf = useCallback(
+    (popup: HTMLElement | null | undefined): (() => void) | undefined => {
+      if (!popup || dragging.current) return undefined;
       const available = "var(--available-width, calc(100vw - 24px))";
       const column = popup.ownerDocument.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
+      if (column && column.width <= 0) return undefined;
       const room = column ? `min(${Math.max(0, column.width - 10)}px, ${available})` : available;
-      popup.style.minWidth = `min(${ownWidth ? `${MODEL_MENU_MIN_WIDTH}px` : "var(--acpmux-cols-min-width)"}, ${room})`;
-      if (ownWidth) {
-        // A dragged width is the person's, from the drag's floor up to the window.
-        popup.style.width = `min(${ownWidth}px, ${room})`;
-        popup.style.maxWidth = room;
-        return;
-      }
-      // Default: the longest name's width in em of the menu's type, so it scales with interface scale and
-      // chrome text size. The stylesheet's floor (28.5em) and cap (40em) hold; a longer name wraps.
-      popup.style.width = natural ? `min(${natural.width}em, ${room})` : "";
-      popup.style.maxWidth = `min(40em, ${room})`;
+      const nextMinWidth = `min(${ownWidth ? `${MODEL_MENU_MIN_WIDTH}px` : "var(--acpmux-cols-min-width)"}, ${room})`;
+      const nextWidth = ownWidth ? `min(${ownWidth}px, ${room})` : natural ? `min(${natural.width}em, ${room})` : "";
+      const nextMaxWidth = ownWidth ? room : `min(40em, ${room})`;
+      return () => {
+        if (dragging.current) return;
+        popup.style.minWidth = nextMinWidth;
+        popup.style.width = nextWidth;
+        popup.style.maxWidth = nextMaxWidth;
+      };
     },
     [ownWidth, natural],
   );
+  const widthOf = useCallback((popup: HTMLElement | null | undefined) => planWidthOf(popup)?.(), [planWidthOf]);
   // Menu height: the person's own (drag on the edge away from the chip), else its rows' height up to the
   // stylesheet's cap; never past the popup's room.
   const ownHeight = useModelMenuHeight();
@@ -881,8 +890,8 @@ function Columns({
     widthOf(popupNode);
     const column = popupNode?.ownerDocument.querySelector(CHAT_COLUMN);
     if (!column) return;
-    return observeElementResize(column, () => widthOf(popupNode));
-  }, [widthOf, popupNode]);
+    return observeElementResize(column, () => planWidthOf(popupNode));
+  }, [widthOf, planWidthOf, popupNode]);
   const shown =
     list.find((family) => family.id === tab) ??
     list.find((family) => family.id === families.current) ??
@@ -1234,8 +1243,8 @@ function Columns({
 
   const close = () => finish(false, true);
   /// A row's star takes no room: on hover it shows at the row's end if name and check leave room, else replaces the check (or draws over the name's end on a row without one) (Lucas 2026-11-11: "instead of reserving space for the star ... replace the checkmark with the star on hover"). A name the star would cover shows its tooltip at once ("instantly show the hidden name if the star hides it"). Rows are measured (reads, then writes) when rows or column width change, so marks are set before the pointer arrives.
-  const markStarRooms = useCallback((list: HTMLElement | null) => {
-    if (!list) return;
+  const planStarRooms = useCallback((list: HTMLElement | null): (() => void) | undefined => {
+    if (!list) return undefined;
     const marks = [...list.querySelectorAll<HTMLElement>(".acpmux-cols-row")].flatMap((row) => {
       const star = row.querySelector<HTMLElement>(":scope > .acpmux-cols-star");
       if (!star) return [];
@@ -1267,20 +1276,23 @@ function Columns({
       const cover = need <= end ? undefined : mark ? "check" : "name";
       return [{ row, name, cover }];
     });
-    for (const { row, name, cover } of marks) {
-      if (cover) row.dataset.starCover = cover;
-      else delete row.dataset.starCover;
-      if (name) name.toggleAttribute("data-tooltip-force", cover === "name");
-    }
+    return () => {
+      for (const { row, name, cover } of marks) {
+        if (cover) row.dataset.starCover = cover;
+        else delete row.dataset.starCover;
+        if (name) name.toggleAttribute("data-tooltip-force", cover === "name");
+      }
+    };
   }, []);
+  const markStarRooms = useCallback((list: HTMLElement | null) => planStarRooms(list)?.(), [planStarRooms]);
   // The drawn rows are marked as they draw (ModelRowWindow onShown) and as their checks move; here, as the
   // column's width changes.
   const marksKey = `${rows.map((model) => `${model.family}\u0000${model.id}`).join("\u0001")}\u0002${pending ? keyOf(pending.model) : ""}\u0002${current ?? ""}`;
   useLayoutEffect(() => {
     const list = modelsListElement;
     if (!open || !list) return;
-    return observeElementResize(list, () => markStarRooms(list));
-  }, [open, modelsListElement, markStarRooms]);
+    return observeElementResize(list, () => planStarRooms(list));
+  }, [open, modelsListElement, planStarRooms]);
   // Edge and corner drags share one frame update and pin the sides nearest the chip (ui/popupResizeDrag.ts, as in every composer dropdown).
   const startResize = (event: React.PointerEvent<HTMLDivElement>, axes: PopupResizeAxes) => {
     const popup = popupRef.current;
