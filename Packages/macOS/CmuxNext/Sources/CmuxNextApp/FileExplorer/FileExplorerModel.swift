@@ -106,7 +106,7 @@ final class FileExplorerModel {
         let indexed = Self.buildGitIndex(topPath: topPath, parsed: FileGitState.parse(output.output)); return (resolved, indexed.states, indexed.folders, topPath)
     }
 
-    nonisolated static func buildGitIndex(topPath: String, parsed: [(String, FileGitState)]) -> (states: [String: FileGitState], folders: Set<String>) {
+    nonisolated static func buildGitIndex(topPath: String, parsed: [String: FileGitState]) -> (states: [String: FileGitState], folders: Set<String>) {
         guard !parsed.isEmpty else { return ([:], []) }
         var states = [String: FileGitState](minimumCapacity: parsed.count), folders = Set<String>()
         let topPrefix = topPath == "/" ? "/" : (topPath.hasSuffix("/") ? topPath : (topPath + "/")), topCount = topPath.count

@@ -14,16 +14,12 @@ import CryptoKit
 import Foundation
 import Testing
 
-@Suite
+@MainActor @Suite
 struct AppRuntimeHotPathBenchTests {
     // MARK: - Release (-O) Microbenchmarks
 
-    @MainActor @Test func releaseHotPathMicrobenchmarks() throws {
-        #if DEBUG
-        let scale = 1
-        #else
-        let scale = 100
-        #endif
+    @Test func releaseHotPathMicrobenchmarks() throws {
+        let scale = 50
 
         let clock = ContinuousClock()
         func measure(_ label: String, iterations: Int, before: () -> Int, after: () -> Int) {
@@ -162,9 +158,9 @@ struct AppRuntimeHotPathBenchTests {
                 after: { AgentReplySites.resolveSites(for: replyURLs, tabs: tabSnaps) { _, _ in dummyPNG }.count })
 
         // 11. FileExplorerModel.buildGitIndex (300 dirty files)
-        let gitEntries: [(String, FileGitState)] = (0..<300).map { i in
-            ("Packages/Module\(i % 10)/Sources/Group\(i % 15)/File\(i).swift", .modified)
-        }
+        let gitEntries: [String: FileGitState] = Dictionary(uniqueKeysWithValues: (0..<300).map { i in
+            ("Packages/Module\(i % 10)/Sources/Group\(i % 15)/File\(i).swift", FileGitState.modified)
+        })
         measure("FileExplorerModel.buildGitIndex (300 files)", iterations: 20 * scale,
                 before: { AppRuntimeHotPathParityTests.refBuildGitIndex(topPath: "/Users/dev/workspace/cmux", parsed: gitEntries).folders.count },
                 after: { FileExplorerModel.buildGitIndex(topPath: "/Users/dev/workspace/cmux", parsed: gitEntries).folders.count })

@@ -14,7 +14,7 @@ import CryptoKit
 import Foundation
 import Testing
 
-@Suite
+@MainActor @Suite
 struct AppRuntimeHotPathParityTests {
     // MARK: - Reference (BEFORE) implementations for exhaustive parity & Release -O benchmarks
 
@@ -184,7 +184,7 @@ struct AppRuntimeHotPathParityTests {
 
     static func refBuildGitIndex(
         topPath: String,
-        parsed: [(String, FileGitState)]
+        parsed: [String: FileGitState]
     ) -> (states: [String: FileGitState], folders: Set<String>) {
         var states: [String: FileGitState] = [:]
         var folders: Set<String> = []
@@ -269,7 +269,7 @@ struct AppRuntimeHotPathParityTests {
         }
     }
 
-    @MainActor @Test func controlSessionsShortHostParity() {
+    @Test func controlSessionsShortHostParity() {
         let cases = [
             "", ".", "...", "localhost", "dev-backend",
             "dev-backend.us-central1-b.c.example.internal",
@@ -291,7 +291,7 @@ struct AppRuntimeHotPathParityTests {
         #expect(actual == expected)
     }
 
-    @MainActor @Test func bookmarkChromiumSyncCmuxIDParity() {
+    @Test func bookmarkChromiumSyncCmuxIDParity() {
         let cases = [
             "bar", "other", "", "01234567-89AB-CDEF-0123-456789ABCDEF",
             "a1b2c3d4-e5f6-7890-abcd-ef1234567890", "---", "UPPER-CASE-ID", "café-É-123",
@@ -502,7 +502,7 @@ struct AppRuntimeHotPathParityTests {
 
     @Test func fileExplorerGitIndexParity() {
         let top = "/Users/dev/project"
-        let parsed: [(String, FileGitState)] = [
+        let parsed: [String: FileGitState] = [
             ("README.md", .modified),
             ("Sources/App/Main.swift", .modified),
             ("Sources/App/Sub/Helper.swift", .added),

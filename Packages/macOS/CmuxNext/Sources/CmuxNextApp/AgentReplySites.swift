@@ -21,8 +21,8 @@ struct AgentReplySites {
         links.registerPullRequests = { urls in AgentReplyPullRequests.shared.register(urls) }
     }
 
-    struct TabSnapshot: Sendable { let url: URL; let icon: URL?; let title: String; let key: String }
-    private struct SiteKey: Hashable {
+    nonisolated struct TabSnapshot: Sendable { let url: URL; let icon: URL?; let title: String; let key: String }
+    private nonisolated struct SiteKey: Hashable {
         let scheme: String?, host: String?, port: Int?
         init(_ u: URL) { scheme = u.scheme.map(FirstPartyPageSchemes.asciiLower); host = u.host(percentEncoded: false).map(FirstPartyPageSchemes.asciiLower); port = u.port }
     }

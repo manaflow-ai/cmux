@@ -90,7 +90,7 @@ final class FeedInstallPrincipal {
             if (orByte & 0x80) != 0 { return (false, nil) }; guard parts == 3, len > 0, rem != 1 else { return (true, nil) }
             for j in p1s..<p1e where b[j] == 0x3D { return (false, nil) }
             let quads = len &>> 2, tbl = b64URLTable; var out = Data(count: quads * 3 + (rem == 2 ? 1 : (rem == 3 ? 2 : 0)))
-            let ok = out.withUnsafeMutableBytes { dst -> Bool in
+            let ok = out.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) -> Bool in
                 var s = p1s, d = 0
                 for _ in 0..<quads {
                     let c0 = tbl[Int(b[s])], c1 = tbl[Int(b[s &+ 1])], c2 = tbl[Int(b[s &+ 2])], c3 = tbl[Int(b[s &+ 3])]

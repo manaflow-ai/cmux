@@ -61,10 +61,10 @@ final class IconPickerPrefsStore {
 }
 
 extension IconPickerPrefsStore {
-    nonisolated static func wire(_ value: PageJSON) -> WireJSON? {
+    nonisolated static func wire(_ value: CmuxNextSettings.JSONValue) -> CmuxNextDaemon.JSONValue? {
         switch value { case .array, .object: convertToWire(value); default: nil }
     }
-    nonisolated static func page(_ value: WireJSON) -> PageJSON? { convertToPage(value) }
+    nonisolated static func page(_ value: CmuxNextDaemon.JSONValue) -> CmuxNextSettings.JSONValue? { convertToPage(value) }
     private nonisolated static func convertToWire(_ value: PageJSON) -> WireJSON? {
         switch value {
         case .null: return .null; case .bool(let b): return .bool(b)
