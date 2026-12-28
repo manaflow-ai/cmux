@@ -104,7 +104,7 @@ pub fn sections(package: &Package) -> Vec<Section> {
         .map(|(id, options)| {
             let contribution = format!("{}#{id}", package.id);
             let digest = Sha256::digest(contribution.as_bytes());
-            let id = format!("sec_app_{digest:x}");
+            let id = super::hex_lower_prefixed("sec_app_", &digest);
             let region = options
                 .get("defaultRegion")
                 .cloned()

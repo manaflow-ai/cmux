@@ -12,6 +12,7 @@
 # env:   TYPECHECK_TARGETS="PackageDir:Target ..."  skip the diff and build exactly these (a timing sample)
 #        TYPECHECK_PACKAGE_COLLAPSE_THRESHOLD=4     collapse >=N independent targets in one package into one swift build
 set -uo pipefail
+# cmux-ci-warm-contract: swiftpm-v1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$script_dir/../.." && pwd -P)"
 root="${CMUX_MAC_ROOT:-$PWD}"
@@ -183,6 +184,53 @@ if ! targets="$(printf '%s\n' "$raw_targets" | plan_builds)"; then
   exit 2
 fi
 
+warm_guard_ready=0
+if [ -f "$root/scripts/ci/swiftpm-binary-module-guard.sh" ]; then
+  # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+  source "$root/scripts/ci/swiftpm-binary-module-guard.sh" || exit $?
+  warm_guard_ready=1
+fi
+guarded_pkgs=" "
+guard_package() {
+  local pkg="$1"
+  [ "$warm_guard_ready" -eq 1 ] || return 0
+  case "$guarded_pkgs" in
+    *" $pkg "*) return 0 ;;
+  esac
+  swiftpm_binary_module_guard "$pkg" "$pkg/.build" || exit $?
+  guarded_pkgs="${guarded_pkgs}${pkg} "
+}
+record_built_ref() {
+  local pkg="$1"
+  [ -d "$pkg/.build" ] || return 0
+  git -C "$pkg" rev-parse HEAD > "$pkg/.build/.cmux-ci-built-ref" 2>/dev/null || true
+}
+run_swift_build() {
+  local pkg="$1" log="$2" status=0
+  shift 2
+  guard_package "$pkg"
+  swift build --package-path "$pkg" "$@" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1 || status=$?
+  if [ "$status" -ne 0 ] && [ "$warm_guard_ready" -eq 1 ]; then
+    if [ -d "$pkg/.build" ] && [ ! -s "$pkg/.build/.cmux-ci-built-ref" ]; then
+      echo "::warning title=Unfinished warm build::$pkg: build failed on an unverified .build; retrying from clean outputs"
+      swiftpm_purge_build_outputs "$pkg/.build"
+      swiftpm_binary_module_guard "$pkg" "$pkg/.build" || exit $?
+      status=0
+      swift build --package-path "$pkg" "$@" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1 || status=$?
+    elif swiftpm_stale_module_failure "$log"; then
+      echo "::warning title=Stale precompiled module::$pkg: build hit a stale explicit module; retrying from clean outputs"
+      swiftpm_purge_build_outputs "$pkg/.build"
+      swiftpm_binary_module_guard "$pkg" "$pkg/.build" || exit $?
+      status=0
+      swift build --package-path "$pkg" "$@" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1 || status=$?
+    fi
+  fi
+  if [ "$status" -eq 0 ]; then
+    record_built_ref "$pkg"
+  fi
+  return "$status"
+}
+
 fail=0
 count=0
 start=$SECONDS
@@ -195,7 +243,7 @@ while IFS= read -r pair; do
   if [ "$tgt" = "*" ]; then
     echo "::group::swift build ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-all-${count}.log"
-    if swift build --package-path "$pkg" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1; then
+    if run_swift_build "$pkg" "$log"; then
       echo "typecheck ok: $pkg (all targets) in $((SECONDS - t0)) s"
     else
       fail=1
@@ -205,7 +253,7 @@ while IFS= read -r pair; do
   else
     echo "::group::swift build --target $tgt ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
-    if swift build --package-path "$pkg" --target "$tgt" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1; then
+    if run_swift_build "$pkg" "$log" --target "$tgt"; then
       echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
     else
       fail=1

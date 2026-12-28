@@ -49,12 +49,17 @@ export function AddProjectPanel({
   const input = useRef<HTMLInputElement>(null);
   const request = useRef(0);
   const browseRequest = useRef(0);
-  useEffect(
-    () => () => {
+  const revealRequest = useRef(0);
+  const browsingRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       browseRequest.current += 1;
-    },
-    [],
-  );
+      revealRequest.current += 1;
+    };
+  }, []);
   useEffect(() => {
     input.current?.focus();
   }, [step, directory?.path]);
@@ -62,10 +67,13 @@ export function AddProjectPanel({
     if (step !== "directory") return;
     const id = ++request.current;
     let live = true;
-    setLoading(true);
     setError(undefined);
     setRevealError(undefined);
-    if (!host.list) return;
+    if (!host.list) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     void host
       .list(requested)
       .then((result) => {
@@ -93,6 +101,8 @@ export function AddProjectPanel({
 
   const back = () => {
     browseRequest.current += 1;
+    revealRequest.current += 1;
+    browsingRef.current = false;
     setBrowsing(false);
     setStep(step === "directory" ? "source" : "environment");
     setQuery("");
@@ -136,22 +146,26 @@ export function AddProjectPanel({
       setQuery("");
       return;
     }
-    if (browsing) return;
+    if (browsing || browsingRef.current) return;
+    browsingRef.current = true;
     const id = ++browseRequest.current;
     setBrowsing(true);
     setError(undefined);
     void Promise.resolve()
       .then(() => onBrowse?.({ deferPick: true }))
       .then((path) => {
-        if (browseRequest.current !== id || isBrowseBusy(path)) return;
+        if (!mountedRef.current || browseRequest.current !== id || isBrowseBusy(path)) return;
         if (typeof path === "string" && path) onPick(path);
         else if (path === undefined) onClose();
       })
       .catch((failure: unknown) => {
-        if (browseRequest.current === id) setError(browseFailureMessage(failure));
+        if (mountedRef.current && browseRequest.current === id) setError(browseFailureMessage(failure));
       })
       .finally(() => {
-        if (browseRequest.current === id) setBrowsing(false);
+        if (browseRequest.current === id) {
+          browsingRef.current = false;
+          if (mountedRef.current) setBrowsing(false);
+        }
       });
   };
   const select = (id: string) => {
@@ -168,11 +182,25 @@ export function AddProjectPanel({
     }
   };
   const command = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && step === "directory") {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key === "Enter" &&
+      step === "directory"
+    ) {
       event.preventDefault();
       event.stopPropagation();
       add();
-    } else if (event.altKey && event.key === "ArrowLeft" && step !== "environment") {
+    } else if (
+      event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.shiftKey &&
+      event.key === "ArrowLeft" &&
+      step !== "environment"
+    ) {
       event.preventDefault();
       event.stopPropagation();
       back();
@@ -276,9 +304,12 @@ export function AddProjectPanel({
                 disabled={!directory || loading || !!error || !host.reveal}
                 onClick={() => {
                   if (directory && host.reveal) {
+                    const revealId = ++revealRequest.current;
                     setRevealError(undefined);
                     void host.reveal(directory.path).catch((failure: unknown) => {
-                      setRevealError(failure instanceof Error ? failure.message : String(failure));
+                      if (mountedRef.current && revealRequest.current === revealId) {
+                        setRevealError(failure instanceof Error ? failure.message : String(failure));
+                      }
                     });
                   }
                 }}

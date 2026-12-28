@@ -79,7 +79,7 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     /// `name`, or the localized default for a group made without one (an
     /// onto-drop, "group selected"): the home daemon refuses an empty name.
     public static func named(_ name: String) -> String {
-        guard name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return name }
+        guard !SidebarUTF8Helpers.hasNonWhitespace(name) else { return name }
         return String(localized: "sidebar.group.newName", defaultValue: "New Group", bundle: .localizedModule)
     }
 
@@ -130,13 +130,24 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     /// "All we care about is the loading"): working or busy when any member is, else idle.
     public var loadingActivity: StatusIndicatorState {
         // A spinner: a command or page loading (busy) or an agent working; not paused, waiting or done.
-        let loading = workspaces.filter { member in
-            switch member.activity {
-            case .busy, .working: true
-            case .idle, .paused, .waiting, .error, .success: false
+        var best: StatusIndicatorState?
+        var bestHasProgress = false
+        var bestID = ""
+        for member in workspaces {
+            let state = member.activity
+            switch state {
+            case .busy, .working: break
+            case .idle, .paused, .waiting, .error, .success: continue
+            }
+            let hasProgress = state.progress != nil
+            let id = member.id.rawValue
+            if best == nil || (hasProgress && !bestHasProgress) || (hasProgress == bestHasProgress && id < bestID) {
+                best = state
+                bestHasProgress = hasProgress
+                bestID = id
             }
         }
-        return StatusStack.resolve(loading.map { StatusReport(id: $0.id.rawValue, source: .explicit, state: $0.activity, style: $0.activityStyle) }).state
+        return best ?? .idle
     }
 
     /// The one state the group's header shows by default, open or collapsed: its members' most
@@ -210,7 +221,36 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     /// Strongest activity among children, shown on a collapsed group header
     /// with `sidebar.detailedStatusIcons` on.
     public var aggregateActivity: StatusIndicatorState {
-        StatusStack.resolve(workspaces.map { StatusReport(id: $0.id.rawValue, source: .explicit, state: $0.activity, style: $0.activityStyle) }).state
+        var best: StatusIndicatorState?
+        var bestRank = 0
+        var bestHasProgress = false
+        var bestID = ""
+        for member in workspaces {
+            let state = member.activity
+            guard state.isVisible else { continue }
+            let rank = Self.activityRank(state)
+            let hasProgress = state.progress != nil
+            let id = member.id.rawValue
+            if best == nil || rank > bestRank
+                || (rank == bestRank && ((hasProgress && !bestHasProgress) || (hasProgress == bestHasProgress && id < bestID))) {
+                best = state
+                bestRank = rank
+                bestHasProgress = hasProgress
+                bestID = id
+            }
+        }
+        return best ?? .idle
+    }
+
+    private static func activityRank(_ state: StatusIndicatorState) -> Int {
+        switch state {
+        case .error: 6
+        case .waiting: 5
+        case .busy, .working: 4
+        case .paused: 3
+        case .success: 2
+        case .idle: 0
+        }
     }
 }
 

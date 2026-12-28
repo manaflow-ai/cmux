@@ -152,4 +152,39 @@ struct ChatFontChunkReaderTests {
         #expect(await reader.readFont(named: "Geist-latin-wght.woff2") == fontBytes)
         #expect(await reader.readFont(named: "Missing-latin-wght.woff2") == nil)
     }
+
+    @Test func readsXZChatFontChunksLooseAndFromChunksPackArchive() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("chat-font-xz-\(UUID().uuidString)", isDirectory: true)
+        let chunks = root.appendingPathComponent("chunks", isDirectory: true)
+        try FileManager.default.createDirectory(at: chunks, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let looseBytes = Data([0x77, 0x4F, 0x46, 0x32, 0x10, 0x20, 0x30, 0x40])
+        let looseChunk = Data("var L=\"data:font/woff2;base64,\(looseBytes.base64EncodedString())\";export{L as default};\n".utf8)
+        let looseXZ = try (looseChunk as NSData).compressed(using: .lzma) as Data
+        try looseXZ.write(to: chunks.appendingPathComponent("Inter-latin-wght-XZ112233.js" + PagePackedFile.xzSuffix))
+
+        let archivedBytes = Data([0x77, 0x4F, 0x46, 0x32, 0xAA, 0xBB, 0xCC, 0xDD])
+        let archivedChunk = Data("var A=\"data:font/woff2;base64,\(archivedBytes.base64EncodedString())\";export{A as default};\n".utf8)
+        let archivedXZ = try (archivedChunk as NSData).compressed(using: .lzma) as Data
+        let entryName = "Geist-latin-wght-XZ445566.js" + PagePackedFile.xzSuffix
+        let nameData = Data(entryName.utf8)
+        var archive = Data("CMUXPK01".utf8)
+        func appendLE32(_ v: Int) {
+            var le = UInt32(v).littleEndian
+            withUnsafeBytes(of: &le) { archive.append(contentsOf: $0) }
+        }
+        appendLE32(1)
+        appendLE32(28)
+        appendLE32(nameData.count)
+        appendLE32(28 + nameData.count)
+        appendLE32(archivedXZ.count)
+        archive.append(nameData)
+        archive.append(archivedXZ)
+        try archive.write(to: chunks.appendingPathComponent(PagePackedFile.archiveName))
+
+        let reader = ChatFontChunkReader(chunksDirectory: chunks)
+        #expect(await reader.readFont(named: "Inter-latin-wght.woff2") == looseBytes)
+        #expect(await reader.readFont(named: "Geist-latin-wght.woff2") == archivedBytes)
+    }
 }

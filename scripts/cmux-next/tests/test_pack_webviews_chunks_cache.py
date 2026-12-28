@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import lzma
 import os
 import tempfile
 import unittest
@@ -98,6 +99,35 @@ class PackWebviewsChunksCacheTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TARGET_TEMP_DIR": str(temp_dir2)}):
             self.assertEqual(self.pack.main([str(self.app), "--no-cache"]), 0)
         self.assertFalse((temp_dir2 / "packed-webviews-chunks").exists())
+
+
+    def test_xz_warm_cache_hit_and_corrupt_self_heal(self) -> None:
+        raw_css = b"".join(
+            f".cmux-rule-{i:04d} {{ color: rgb({i % 255}, {(i * 5) % 255}, {(i * 11) % 255}); }}\n".encode()
+            for i in range(1800)
+        )
+        (self.app / "pane.css").write_bytes(raw_css)
+        done1 = self.pack.pack_folder(self.app, cache=self.cache, xz_root_assets=("pane.css",))
+        self.assertEqual([d[0] for d in done1], ["pane.css"])
+        self.assertTrue((self.app / "pane.css.xz").is_file())
+        self.assertEqual(lzma.decompress((self.app / "pane.css.xz").read_bytes()), raw_css)
+
+        # Warm cache hit must skip both deflate_raw and xz_compress.
+        (self.app / "pane.css").write_bytes(raw_css)
+        with (
+            mock.patch.object(self.pack, "deflate_raw", side_effect=AssertionError("should hit deflate cache")),
+            mock.patch.object(self.pack, "xz_compress", side_effect=AssertionError("should hit xz cache")),
+        ):
+            self.pack.pack_folder(self.app, cache=self.cache, xz_root_assets=("pane.css",))
+        self.assertEqual(lzma.decompress((self.app / "pane.css.xz").read_bytes()), raw_css)
+
+        # Poison cached .xz entry: verification rejects it, re-compresses, and repairs cache.
+        cached_xz = self.cache / f"{hashlib.sha256(raw_css).hexdigest()}.xz"
+        cached_xz.write_bytes(b"corrupted-xz")
+        (self.app / "pane.css").write_bytes(raw_css)
+        self.pack.pack_folder(self.app, cache=self.cache, xz_root_assets=("pane.css",))
+        self.assertEqual(lzma.decompress((self.app / "pane.css.xz").read_bytes()), raw_css)
+        self.assertEqual(lzma.decompress(cached_xz.read_bytes()), raw_css)
 
 
 if __name__ == "__main__":
