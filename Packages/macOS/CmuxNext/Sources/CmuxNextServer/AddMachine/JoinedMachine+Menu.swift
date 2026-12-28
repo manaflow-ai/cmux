@@ -31,7 +31,7 @@ extension JoinedMachine {
 
     /// The words of ``askToOpen(among:)``.
     nonisolated func openQuestion(among machines: [JoinedMachine]) -> (title: String, line: String) {
-        (openTitle, AddMachineStrings.programAsks(shownName))
+        (AddMachineStrings.open(named(among: machines)), AddMachineStrings.programAsks(named(among: machines)))
     }
 
     /// Why a page of the Mac `name` is blank here, and its button.

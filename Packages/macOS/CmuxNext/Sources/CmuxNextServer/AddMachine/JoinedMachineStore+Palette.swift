@@ -43,9 +43,9 @@ extension JoinedMachineStore {
 
     private nonisolated static func shortHost(_ name: String) -> String { name.lowercased().split(separator: ".").first.map(String.init) ?? "" }
 
-    /// Each joined machine `action` can run on (a revoked one only for Check), by name.
+    /// Each joined machine `action` can run on (a revoked one only for Check), by its plain name and the end of its id.
     public func paletteOptions(for action: JoinedMachineAction) -> [PaletteTargetOption] {
         machines.filter { action.isAvailable(for: $0.state) }
-            .map { PaletteTargetOption(id: $0.id, title: $0.name, subtitle: $0.hostname, symbol: "server.rack") }
+            .map { PaletteTargetOption(id: $0.id, title: $0.shownName, subtitle: $0.which(among: machines, here: []), symbol: "server.rack") }
     }
 }

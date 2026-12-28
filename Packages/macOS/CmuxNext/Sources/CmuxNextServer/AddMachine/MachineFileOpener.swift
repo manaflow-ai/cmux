@@ -119,7 +119,7 @@ import Observation
         let bare = wanted.hasPrefix("joined:") ? String(wanted.dropFirst("joined:".count)) : wanted
         if let machine = joined.first(where: { $0.id == bare }) { return session(machine) }
         // As the rows show them: a name that only hides a character is the same name.
-        let plain = { (name: String) in (JoinConsentRefusal.plainName(name) ?? name).lowercased() }
+        let plain = { (name: String) in (JoinedMachine.plainName(name) ?? name).lowercased() }
         let folded = plain(wanted)
         // A Mac with an open session is in both lists: it counts once, by its joined id.
         var found = joined.filter { plain($0.name) == folded }.map { (id: $0.id, reach: session($0)) }
