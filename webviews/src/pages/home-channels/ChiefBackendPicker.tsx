@@ -260,18 +260,16 @@ export function ChiefBackendPicker({
               }
               onKeyDown={(event) => {
                 if (
-                  event.key === "Enter" &&
-                  !event.defaultPrevented &&
-                  !event.nativeEvent.isComposing &&
-                  event.keyCode !== 229 &&
-                  !event.metaKey &&
-                  !event.ctrlKey &&
-                  !event.altKey &&
-                  !event.shiftKey
+                  event.key !== "Enter" ||
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229
                 ) {
-                  event.preventDefault();
-                  onChange({ ...engine, harness: effectiveHarness, model: event.currentTarget.value.trim() }, true);
+                  return;
                 }
+                event.preventDefault();
+                if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                onChange({ ...engine, harness: effectiveHarness, model: event.currentTarget.value.trim() }, true);
               }}
             />
           </div>

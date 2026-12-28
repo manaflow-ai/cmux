@@ -62,8 +62,9 @@ afterAll(() => {
 });
 
 describe("ChiefBackendPicker model input Enter guards", () => {
-  test("ignores IME, defaultPrevented, and modified Enter; commits on plain Enter", async () => {
+  test("prevents form submit on modified Enter without committing, skips IME, and commits on plain Enter", async () => {
     const commits: Array<[HomeChiefEngine, boolean | undefined]> = [];
+    let formSubmits = 0;
     const service = {
       backends: async () => [{ id: "custom-harness", name: "Custom", models: [] }],
     } as unknown as Parameters<typeof ChiefBackendPicker>[0]["service"];
@@ -74,16 +75,24 @@ describe("ChiefBackendPicker model input Enter guards", () => {
     root = createRoot(container);
     await act(async () => {
       root?.render(
-        <ChiefBackendPicker
-          service={service}
-          strings={strings}
-          engine={{ harness: "custom-harness", model: "my-model", effort: "" }}
-          disabled={false}
-          check={{ state: "idle" }}
-          onChange={(next, commit) => commits.push([next, commit])}
-          onRecheck={() => {}}
-          onBrought={() => {}}
-        />,
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            formSubmits += 1;
+          }}
+        >
+          <ChiefBackendPicker
+            service={service}
+            strings={strings}
+            engine={{ harness: "custom-harness", model: "my-model", effort: "" }}
+            disabled={false}
+            check={{ state: "idle" }}
+            onChange={(next, commit) => commits.push([next, commit])}
+            onRecheck={() => {}}
+            onBrought={() => {}}
+          />
+          <button type="submit">Save</button>
+        </form>,
       );
     });
     await act(async () => {
@@ -93,23 +102,39 @@ describe("ChiefBackendPicker model input Enter guards", () => {
     const input = container.querySelector<HTMLInputElement>("input.ce-setting-input")!;
     expect(input).not.toBeNull();
 
+    // IME and already-prevented Enter are left untouched and do not commit
+    const composing = keyEvent("Enter", { isComposing: true });
+    const legacyIme = keyEvent("Enter", { keyCode: 229 });
+    const prePrevented = keyEvent("Enter");
+    prePrevented.preventDefault();
     await act(async () => {
-      const prevented = keyEvent("Enter");
-      prevented.preventDefault();
-      input.dispatchEvent(prevented);
-      input.dispatchEvent(keyEvent("Enter", { isComposing: true }));
-      input.dispatchEvent(keyEvent("Enter", { keyCode: 229 }));
-      input.dispatchEvent(keyEvent("Enter", { metaKey: true }));
-      input.dispatchEvent(keyEvent("Enter", { ctrlKey: true }));
-      input.dispatchEvent(keyEvent("Enter", { altKey: true }));
-      input.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+      input.dispatchEvent(prePrevented);
+      input.dispatchEvent(composing);
+      input.dispatchEvent(legacyIme);
     });
+    expect(composing.defaultPrevented).toBe(false);
+    expect(legacyIme.defaultPrevented).toBe(false);
     expect(commits).toEqual([]);
 
+    // Modified Enter still prevents native form submit while skipping commit
+    for (const init of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }, { shiftKey: true }]) {
+      const ev = keyEvent("Enter", init);
+      await act(async () => {
+        input.dispatchEvent(ev);
+      });
+      expect(ev.defaultPrevented).toBe(true);
+    }
+    expect(commits).toEqual([]);
+    expect(formSubmits).toBe(0);
+
+    // Plain Enter prevents native form submit and commits the model input
+    const plain = keyEvent("Enter");
     await act(async () => {
-      input.dispatchEvent(keyEvent("Enter"));
+      input.dispatchEvent(plain);
     });
+    expect(plain.defaultPrevented).toBe(true);
     expect(commits.length).toBe(1);
     expect(commits[0]?.[1]).toBe(true);
+    expect(formSubmits).toBe(0);
   });
 });

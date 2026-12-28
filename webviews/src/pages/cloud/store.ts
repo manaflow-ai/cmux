@@ -549,8 +549,8 @@ export class CloudStore {
   }
 
   /** Re-reads the plan after a failure (storefront asks on its own, useAutoRetry). */
-  retryPlan(): Promise<void> {
-    return this.account.readPlan(this.session);
+  async retryPlan(): Promise<void> {
+    await this.account.readPlan(this.session);
   }
 
   setView(view: CloudView): void {
@@ -846,8 +846,7 @@ export class CloudStore {
       if (session !== this.session) return false;
       this.set({ spendLimit: undefined });
       if (result?.confirmed === false) return false;
-      await this.account.readPlan(session);
-      return true;
+      return await this.account.readPlan(session);
     } catch (error) {
       if (session !== this.session) return false;
       const refusal = spendLimitRefusal(error);
@@ -1243,7 +1242,7 @@ export class CloudStore {
     }
     do {
       this.capPlanDirty = false;
-      this.capPlanRead = this.account.readPlan(this.session);
+      this.capPlanRead = this.account.readPlan(this.session).then(() => undefined);
       await this.capPlanRead;
       this.capPlanRead = undefined;
     } while (this.capPlanDirty);

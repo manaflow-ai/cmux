@@ -4,9 +4,11 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../../test/support/domTeardown";
 import type { Strings } from "../shared/i18n";
+import { MockCloudProvider } from "./mockProvider";
+import { CloudOps } from "./ops";
 import { PoolPanel } from "./PoolPanel";
-import type { PoolStanding } from "./pool";
-import type { CloudState, CloudStore } from "./store";
+import { poolOf, type PoolStanding } from "./pool";
+import { CloudStore, type CloudState } from "./store";
 
 const scope = globalThis as Record<string, unknown>;
 let dom: JSDOM;
@@ -146,5 +148,37 @@ describe("PoolPanel spend-limit save & keyboard guards", () => {
       await Promise.resolve();
     });
     expect(input.value).toBe("20");
+  });
+
+  test("CloudStore.setSpendLimit returns false when post-save plan refresh fails so PoolPanel keeps the draft", async () => {
+    let failPlanRead = false;
+    class SpendLimitProvider extends MockCloudProvider {
+      constructor() {
+        super({ signedIn: true, unsupported: [] });
+        this.pool = { ...pool };
+      }
+      override async call<R>(op: string, params: unknown): Promise<R> {
+        if (op === CloudOps.planGet && failPlanRead) {
+          throw new Error("plan refresh failed");
+        }
+        return super.call<R>(op, params);
+      }
+    }
+
+    const store = new CloudStore(new SpendLimitProvider());
+    await store.start();
+    expect(poolOf(store.getSnapshot().plan)?.spend_limit_usd).toBe(20);
+
+    try {
+      failPlanRead = true;
+      expect(await store.setSpendLimit(75)).toBe(false);
+      expect(poolOf(store.getSnapshot().plan)?.spend_limit_usd).toBe(20);
+
+      failPlanRead = false;
+      expect(await store.setSpendLimit(75)).toBe(true);
+      expect(poolOf(store.getSnapshot().plan)?.spend_limit_usd).toBe(75);
+    } finally {
+      store.stop();
+    }
   });
 });
