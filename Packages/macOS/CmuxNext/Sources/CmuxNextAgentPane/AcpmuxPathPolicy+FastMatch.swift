@@ -11,7 +11,7 @@ nonisolated extension AcpmuxPathPolicy {
                     return rCount == 0
                 }
                 var ri = 0, pi = 0
-                while true {
+                while ri < rCount {
                     while ri < rCount && rBase[ri] == 0x2F { ri += 1 }
                     if ri == rCount { return true }
                     while pi < pCount && pBase[pi] == 0x2F { pi += 1 }
@@ -27,6 +27,7 @@ nonisolated extension AcpmuxPathPolicy {
                         return pBase[pi] >= 0x80 ? nil : false
                     }
                 }
+                return true
             }
         }
         if let fast { return fast }
