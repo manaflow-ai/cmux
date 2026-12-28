@@ -205,3 +205,63 @@ fn the_trigger_round_trips_and_older_definitions_get_defaults() {
     assert_eq!(t.describe(), "webhook (--match action=opened)");
     assert!(!t.is_watched());
 }
+
+#[test]
+fn verify_accepts_uppercase_hex_and_rejects_short_or_long_digests() {
+    let sig = sign("s3cret", b"payload");
+    let upper = format!("sha256={}", sig.trim_start_matches("sha256=").to_ascii_uppercase());
+    assert!(verify("s3cret", b"payload", &headers(&[("X-Cmux-Signature-256", &upper)])));
+    assert!(!verify(
+        "s3cret",
+        b"payload",
+        &headers(&[("X-Cmux-Signature-256", "sha256=deadbeef")])
+    ));
+    let too_long = format!("{sig}00");
+    assert!(!verify("s3cret", b"payload", &headers(&[("X-Cmux-Signature-256", &too_long)])));
+}
+
+#[test]
+fn filter_bool_and_null_fast_paths_match_json_semantics() -> Result<(), String> {
+    let body = json!({"flag": true, "draft": false, "empty": null});
+    let h = headers(&[]);
+    assert!(WebhookFilter::parse_json("flag=true")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("flag= true ")?.holds(&h, Some(&body)));
+    assert!(!WebhookFilter::parse_json("flag=TRUE")?.holds(&h, Some(&body)));
+    assert!(!WebhookFilter::parse_json("flag=false")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("draft=false")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("empty=null")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("empty= null\t")?.holds(&h, Some(&body)));
+    assert!(!WebhookFilter::parse_json("empty=nil")?.holds(&h, Some(&body)));
+    Ok(())
+}
+
+#[test]
+fn dedupe_handles_out_of_order_timestamps_forget_and_raw_duplicates()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = temp_root("dedupe-edge");
+    let store = Store::open(&root)?;
+    let hook = Trigger::Webhook { filters: vec![], dedupe_seconds: 60 };
+    let a = store.create(spec("dedupe-hook", hook), 0)?;
+    // Seed a raw seen file containing a duplicate id with older and newer timestamps.
+    let raw = vec![
+        ("dup".to_string(), 1_000i64),
+        ("dup".to_string(), 5_000i64),
+        ("early".to_string(), 500i64),
+    ];
+    fs::write(store.dir_of(&a.id).join(SEEN_FILE), serde_json::to_vec(&raw)?)?;
+
+    let mut dedupe = Dedupe::default();
+    // At t=4_000 with window=3_000: `early` (age 3500) expires, `dup` (ts 5000) stays!
+    assert!(!dedupe.first_seen(&store, &a.id, "dup", 3_000, 4_000));
+    assert!(dedupe.first_seen(&store, &a.id, "early", 3_000, 4_000));
+    // Forget removes the id immediately so retry succeeds.
+    dedupe.forget(&store, &a.id, "early");
+    assert!(dedupe.first_seen(&store, &a.id, "early", 3_000, 4_500));
+    // Out-of-order older timestamp lowers min_at and expires properly later.
+    assert!(dedupe.first_seen(&store, &a.id, "backdated", 3_000, 2_000));
+    assert!(!dedupe.first_seen(&store, &a.id, "backdated", 3_000, 4_999));
+    assert!(dedupe.first_seen(&store, &a.id, "backdated", 3_000, 5_000));
+
+    let _ = fs::remove_dir_all(&root);
+    Ok(())
+}
