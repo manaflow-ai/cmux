@@ -1,20 +1,51 @@
+#[cfg(test)]
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
+use std::iter::Peekable;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock, mpsc::Sender};
-use std::time::Duration;
-#[cfg(unix)]
-use std::time::Instant;
 
+#[cfg(test)]
 use base64::Engine as _;
 use cmux_tui_core::{BrowserFrame, Rect, SurfaceId};
-use crossterm::event::HostReply;
 use ghostty_vt::{KittyImage, KittyImageFormat, KittyPlacement};
 
-const ESC: &str = "\x1b";
+#[path = "graphics_encode.rs"]
+mod encode;
+#[path = "graphics_probe.rs"]
+mod probe;
+
+#[cfg(test)]
+pub(crate) use encode::processing_fence;
+use encode::{
+    append_delete_image, append_delete_placement, append_place_image, append_transmit_image,
+};
+pub(crate) use encode::{processing_fence_id, processing_fence_stack};
+#[cfg(test)]
+pub use probe::StartupTerminalInput;
+pub(crate) use probe::finish_startup_input;
+#[cfg(test)]
+use probe::{
+    FALLBACK_CELL_PIXELS, cell_pixels_from_terminal_size, cell_pixels_from_window_size,
+    parse_incomplete_input_lossy, parse_pending_input, parse_terminal_probe, resolve_cell_pixels,
+    split_pending_input, terminal_probe_complete, write_terminal_probe_queries,
+};
+pub use probe::{detect_cell_pixels, probe_terminal};
+
+#[cfg(test)]
+fn transmit_image(image_id: u32, image: &GraphicImage) -> Vec<u8> {
+    let mut out = Vec::new();
+    append_transmit_image(&mut out, image_id, image);
+    out
+}
+
 const CHUNK: usize = 4096;
+/// Coalesce consecutive placement-only commands (repositioning already-transmitted
+/// images) up to the writer's locked-write segment budget so scrolling multiple
+/// Kitty images flushes in one `write()` syscall without eagerly encoding any
+/// untransmitted image.
+const MAX_COALESCED_PLACEMENT_BATCH_BYTES: usize = 64 * 1024;
 pub(crate) const PROCESSING_FENCE_ID_BASE: u32 = 2_000_000_001;
 const PROCESSING_FENCE_ID_COUNT: u64 = 2_000_000_000;
 
@@ -83,10 +114,10 @@ pub enum GraphicData {
     Bytes(Arc<[u8]>),
 }
 
+#[cfg(test)]
 impl GraphicData {
     fn base64(&self) -> Cow<'_, str> {
         match self {
-            #[cfg(test)]
             Self::Base64(encoded) => Cow::Borrowed(encoded),
             Self::BrowserFrame(frame) => Cow::Borrowed(&frame.data_b64),
             Self::Bytes(bytes) => {
@@ -499,10 +530,30 @@ pub struct GraphicsState {
 
 pub(crate) struct GraphicsFrameBatches<'state, 'placement> {
     state: &'state mut GraphicsState,
-    placements: std::vec::IntoIter<&'placement GraphicPlacement>,
+    placements: Peekable<std::vec::IntoIter<&'placement GraphicPlacement>>,
     prefix_batches: std::vec::IntoIter<Vec<u8>>,
     now_visible: Option<HashSet<GraphicPlacementKey>>,
     retransmitted_images: HashSet<GraphicImageKey>,
+}
+
+impl GraphicsFrameBatches<'_, '_> {
+    fn emit_placement_only(&mut self, placement: &GraphicPlacement, batch: &mut Vec<u8>) {
+        let fingerprint = PlacementFingerprint::from(placement);
+        let previous = self.state.placement_fingerprints.get(&placement.key).copied();
+        let Some(image_id) = self.state.image_id(placement.image.key) else {
+            return;
+        };
+        let placement_id = self.state.placement_id(placement.key);
+        let image_was_retransmitted = self.retransmitted_images.contains(&placement.image.key);
+        let geometry_changed = previous.is_some_and(|previous| previous != fingerprint);
+        if geometry_changed && !image_was_retransmitted {
+            append_delete_placement(batch, image_id, placement_id);
+        }
+        if previous.is_none() || geometry_changed || image_was_retransmitted {
+            append_place_image(batch, image_id, placement_id, placement);
+            self.state.placement_fingerprints.insert(placement.key, fingerprint);
+        }
+    }
 }
 
 impl Iterator for GraphicsFrameBatches<'_, '_> {
@@ -519,33 +570,48 @@ impl Iterator for GraphicsFrameBatches<'_, '_> {
                 }
                 return None;
             };
-            let fingerprint = PlacementFingerprint::from(placement);
-            let previous = self.state.placement_fingerprints.get(&placement.key).copied();
-            let image_id = self.state.image_id(placement.image.key);
-            let placement_id = self.state.placement_id(placement.key);
             let mut batch = Vec::new();
-            match self.state.transmitted.get(&placement.image.key).copied() {
-                Some(generation) if generation == placement.image.generation => {}
+            let transmitted_now = match self.state.transmitted.get(&placement.image.key).copied() {
+                Some(generation) if generation == placement.image.generation => false,
                 Some(_) => {
-                    batch.extend(delete_image(image_id));
-                    batch.extend(transmit_image(image_id, &placement.image));
+                    if let Some(image_id) = self.state.image_id(placement.image.key) {
+                        append_delete_image(&mut batch, image_id);
+                        append_transmit_image(&mut batch, image_id, &placement.image);
+                    }
                     self.state.transmitted.insert(placement.image.key, placement.image.generation);
                     self.retransmitted_images.insert(placement.image.key);
+                    true
                 }
                 None => {
-                    batch.extend(transmit_image(image_id, &placement.image));
+                    if let Some(image_id) = self.state.image_id(placement.image.key) {
+                        append_transmit_image(&mut batch, image_id, &placement.image);
+                    }
                     self.state.transmitted.insert(placement.image.key, placement.image.generation);
                     self.retransmitted_images.insert(placement.image.key);
+                    true
                 }
+            };
+            self.emit_placement_only(placement, &mut batch);
+            if transmitted_now {
+                if !batch.is_empty() {
+                    return Some(batch);
+                }
+                continue;
             }
-            let image_was_retransmitted = self.retransmitted_images.contains(&placement.image.key);
-            let geometry_changed = previous.is_some_and(|previous| previous != fingerprint);
-            if geometry_changed && !image_was_retransmitted {
-                batch.extend(delete_placement(image_id, placement_id));
-            }
-            if previous.is_none() || geometry_changed || image_was_retransmitted {
-                batch.extend(place_image(image_id, placement_id, placement));
-                self.state.placement_fingerprints.insert(placement.key, fingerprint);
+            // Coalesce consecutive placement-only updates (already-transmitted
+            // images) into one batch up to the locked-write segment budget,
+            // stopping before any untransmitted image to keep encoding lazy.
+            while batch.len() < MAX_COALESCED_PLACEMENT_BATCH_BYTES {
+                let next_is_placement_only = self.placements.peek().is_some_and(|next| {
+                    self.state.transmitted.get(&next.image.key).copied()
+                        == Some(next.image.generation)
+                });
+                if !next_is_placement_only {
+                    break;
+                }
+                if let Some(next_placement) = self.placements.next() {
+                    self.emit_placement_only(next_placement, &mut batch);
+                }
             }
             if !batch.is_empty() {
                 return Some(batch);
@@ -590,25 +656,36 @@ impl GraphicsState {
         &'state mut self,
         placements: &'placement [GraphicPlacement],
     ) -> GraphicsFrameBatches<'state, 'placement> {
+        if placements.is_empty() && self.visible.is_empty() && self.transmitted.is_empty() {
+            return GraphicsFrameBatches {
+                state: self,
+                placements: Vec::new().into_iter().peekable(),
+                prefix_batches: Vec::new().into_iter(),
+                now_visible: None,
+                retransmitted_images: HashSet::new(),
+            };
+        }
         let mut placements = placements
             .iter()
             .filter(|placement| placement.rect.width > 0 && placement.rect.height > 0)
             .collect::<Vec<_>>();
         // Ghostty resolves equal-z Kitty placements by image ID. Allocate the
         // outer IDs in that order so forwarding does not change compositing.
-        placements.sort_by_key(|placement| {
-            (
-                placement.z,
-                placement.key.image.image_id,
-                placement.key,
-                placement.rect.y,
-                placement.rect.x,
-            )
-        });
+        if placements.len() > 1 {
+            placements.sort_by_key(|placement| {
+                (
+                    placement.z,
+                    placement.key.image.image_id,
+                    placement.key,
+                    placement.rect.y,
+                    placement.rect.x,
+                )
+            });
+        }
         let now_visible = placements.iter().map(|placement| placement.key).collect::<HashSet<_>>();
         let now_images =
             placements.iter().map(|placement| placement.image.key).collect::<HashSet<_>>();
-        let mut batches = Vec::new();
+        let mut delete_batch = Vec::new();
 
         let mut stale_placements =
             self.visible.difference(&now_visible).copied().collect::<Vec<_>>();
@@ -617,7 +694,7 @@ impl GraphicsState {
             if let (Some(&image_id), Some(&placement_id)) =
                 (self.image_ids.get(&key.image), self.placement_ids.get(&key))
             {
-                batches.push(delete_placement(image_id, placement_id));
+                append_delete_placement(&mut delete_batch, image_id, placement_id);
             }
             if let Some(placement_id) = self.placement_ids.remove(&key) {
                 let removed = self.used_placement_ids.remove(&placement_id);
@@ -638,7 +715,7 @@ impl GraphicsState {
             if let Some(image_id) = self.image_ids.remove(&key) {
                 let removed = self.used_image_ids.remove(&image_id);
                 debug_assert!(removed, "image ID set must track every image mapping");
-                batches.push(delete_image(image_id));
+                append_delete_image(&mut delete_batch, image_id);
             }
             self.transmitted.remove(&key);
         }
@@ -663,11 +740,16 @@ impl GraphicsState {
 
         let mut ordered_images = now_images.iter().copied().collect::<Vec<_>>();
         ordered_images.sort_unstable_by_key(|key| (key.image_id, *key));
-        self.prepare_image_ids(&ordered_images, &mut batches);
+        self.prepare_image_ids(&ordered_images, &mut delete_batch);
+
+        let mut batches = Vec::new();
+        if !delete_batch.is_empty() {
+            batches.push(delete_batch);
+        }
 
         GraphicsFrameBatches {
             state: self,
-            placements: placements.into_iter(),
+            placements: placements.into_iter().peekable(),
             prefix_batches: batches.into_iter(),
             now_visible: Some(now_visible),
             retransmitted_images: HashSet::new(),
@@ -677,12 +759,14 @@ impl GraphicsState {
     fn prepare_image_ids(
         &mut self,
         ordered_images: &[GraphicImageKey],
-        batches: &mut Vec<Vec<u8>>,
+        delete_batch: &mut Vec<u8>,
     ) {
         if self.image_ids.is_empty() && !ordered_images.is_empty() {
-            let denominator = ordered_images.len() as u64 + 1;
+            let denominator = (ordered_images.len() as u64).saturating_add(1);
             for (index, key) in ordered_images.iter().enumerate() {
-                let image_id = (u64::from(u32::MAX) * (index as u64 + 1) / denominator) as u32;
+                let numerator =
+                    u64::from(u32::MAX).saturating_mul((index as u64).saturating_add(1));
+                let image_id = u32::try_from(numerator / denominator).unwrap_or(u32::MAX);
                 let inserted = self.used_image_ids.insert(image_id);
                 debug_assert!(inserted, "even image-ID allocation must be unique");
                 self.image_ids.insert(*key, image_id);
@@ -703,7 +787,7 @@ impl GraphicsState {
                 debug_assert!(inserted, "ordered image-ID allocation must be unique");
                 self.image_ids.insert(key, image_id);
             } else {
-                self.relabel_image_window(ordered_images, index, batches);
+                self.relabel_image_window(ordered_images, index, delete_batch);
             }
             #[cfg(test)]
             {
@@ -717,10 +801,17 @@ impl GraphicsState {
         ordered_images: &[GraphicImageKey],
         index: usize,
     ) -> Option<u32> {
-        let previous =
-            ordered_images[..index].iter().rev().find_map(|key| self.image_ids.get(key).copied());
-        let next =
-            ordered_images[index + 1..].iter().find_map(|key| self.image_ids.get(key).copied());
+        let previous = ordered_images
+            .get(..index)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find_map(|key| self.image_ids.get(key).copied());
+        let next = ordered_images
+            .get(index.saturating_add(1)..)
+            .unwrap_or_default()
+            .iter()
+            .find_map(|key| self.image_ids.get(key).copied());
         match (previous, next) {
             (None, None) => Some(u32::MAX / 2),
             (None, Some(next)) => next.checked_sub(1).filter(|id| *id != 0),
@@ -728,7 +819,7 @@ impl GraphicsState {
             (Some(previous), Some(next))
                 if previous.checked_add(1).is_some_and(|adjacent| adjacent < next) =>
             {
-                Some(previous + (next - previous) / 2)
+                Some(previous.saturating_add(next.saturating_sub(previous) / 2))
             }
             _ => None,
         }
@@ -738,38 +829,56 @@ impl GraphicsState {
         &mut self,
         ordered_images: &[GraphicImageKey],
         insertion_index: usize,
-        batches: &mut Vec<Vec<u8>>,
+        delete_batch: &mut Vec<u8>,
     ) {
-        let inserted_key = ordered_images[insertion_index];
+        let Some(&inserted_key) = ordered_images.get(insertion_index) else {
+            return;
+        };
         let assigned = ordered_images
             .iter()
             .copied()
             .filter(|key| *key == inserted_key || self.image_ids.contains_key(key))
             .collect::<Vec<_>>();
-        let insertion_index = assigned
-            .iter()
-            .position(|key| *key == inserted_key)
-            .expect("inserted image is in relabel set");
+        let Some(insertion_index) = assigned.iter().position(|key| *key == inserted_key) else {
+            return;
+        };
         let mut radius = 8_usize;
         let (window_start, window_end, lower, upper) = loop {
             let start = insertion_index.saturating_sub(radius);
-            let end = (insertion_index + radius + 1).min(assigned.len());
-            let lower = if start == 0 { 0 } else { self.image_ids[&assigned[start - 1]] };
-            let upper =
-                if end == assigned.len() { u32::MAX } else { self.image_ids[&assigned[end]] };
-            let count = end - start;
-            let available = u64::from(upper) - u64::from(lower) - 1;
-            if available >= (count as u64 + 1) * 4 || start == 0 && end == assigned.len() {
+            let end = insertion_index.saturating_add(radius).saturating_add(1).min(assigned.len());
+            let lower = if start == 0 {
+                0
+            } else {
+                assigned
+                    .get(start.saturating_sub(1))
+                    .and_then(|key| self.image_ids.get(key))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            let upper = if end == assigned.len() {
+                u32::MAX
+            } else {
+                assigned
+                    .get(end)
+                    .and_then(|key| self.image_ids.get(key))
+                    .copied()
+                    .unwrap_or(u32::MAX)
+            };
+            let count = end.saturating_sub(start);
+            let available = u64::from(upper).saturating_sub(u64::from(lower)).saturating_sub(1);
+            if available >= (count as u64).saturating_add(1).saturating_mul(4)
+                || (start == 0 && end == assigned.len())
+            {
                 break (start, end, lower, upper);
             }
             radius = radius.saturating_mul(2);
         };
 
-        let window = &assigned[window_start..window_end];
-        let available = u64::from(upper) - u64::from(lower) - 1;
-        let step = available / (window.len() as u64 + 1);
+        let window = assigned.get(window_start..window_end).unwrap_or_default();
+        let available = u64::from(upper).saturating_sub(u64::from(lower)).saturating_sub(1);
+        let step = available / (window.len() as u64).saturating_add(1);
         debug_assert!(step > 0, "u32 image-ID space must fit the bounded active image set");
-        let mut remapped = Vec::new();
+        let mut remapped = Vec::with_capacity(window.len());
         for key in window {
             if let Some(old_id) = self.image_ids.remove(key) {
                 let removed = self.used_image_ids.remove(&old_id);
@@ -786,19 +895,20 @@ impl GraphicsState {
             .collect::<Vec<_>>();
         deleted.sort_unstable();
         for old_id in deleted {
-            batches.push(delete_image(old_id));
+            append_delete_image(delete_batch, old_id);
         }
         for (offset, key) in window.iter().enumerate() {
-            let image_id = u32::try_from(u64::from(lower) + step * (offset as u64 + 1))
-                .expect("bounded image-ID relabel must fit u32");
+            let raw_id = u64::from(lower)
+                .saturating_add(step.saturating_mul((offset as u64).saturating_add(1)));
+            let image_id = u32::try_from(raw_id).unwrap_or(u32::MAX);
             let inserted = self.used_image_ids.insert(image_id);
             debug_assert!(inserted, "relabelled image IDs must be unique");
             self.image_ids.insert(*key, image_id);
         }
     }
 
-    fn image_id(&self, key: GraphicImageKey) -> u32 {
-        self.image_ids[&key]
+    fn image_id(&self, key: GraphicImageKey) -> Option<u32> {
+        self.image_ids.get(&key).copied()
     }
 
     fn placement_id(&mut self, key: GraphicPlacementKey) -> u32 {
@@ -822,509 +932,17 @@ impl GraphicsState {
 }
 
 fn allocate_id(next: &mut u32, used: &mut HashSet<u32>) -> (u32, usize) {
-    let mut checks = 0;
+    let mut checks = 0usize;
     loop {
         // Monotonic allocation preserves stable IDs while the maintained set
         // makes wraparound collision checks constant-time.
         let candidate = (*next).max(1);
         *next = candidate.wrapping_add(1).max(1);
-        checks += 1;
+        checks = checks.saturating_add(1);
         if used.insert(candidate) {
             return (candidate, checks);
         }
     }
-}
-
-fn transmit_image(image_id: u32, image: &GraphicImage) -> Vec<u8> {
-    let data = image.data.base64();
-    // Frame data from the daemon is written inside an APC string. Anything
-    // outside the base64 alphabet could end that string and inject terminal
-    // commands, so such an image is dropped.
-    if !data.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
-    {
-        return Vec::new();
-    }
-    record_image_transmission(image.key);
-    let mut out = Vec::new();
-    for (index, chunk) in data.as_bytes().chunks(CHUNK).enumerate() {
-        let more = usize::from((index + 1) * CHUNK < data.len());
-        let header = if index == 0 {
-            match image.format {
-                GraphicFormat::Png => format!(
-                    "{ESC}_Ga=t,t=d,f={},i={image_id},q=2,m={more};",
-                    image.format.kitty_value()
-                ),
-                GraphicFormat::Rgb | GraphicFormat::Rgba => format!(
-                    "{ESC}_Ga=t,t=d,f={},i={image_id},s={},v={},q=2,m={more};",
-                    image.format.kitty_value(),
-                    image.width,
-                    image.height
-                ),
-            }
-        } else {
-            format!("{ESC}_Gq=2,m={more};")
-        };
-        out.extend_from_slice(header.as_bytes());
-        out.extend_from_slice(chunk);
-        out.extend_from_slice(b"\x1b\\");
-    }
-    out
-}
-
-fn place_image(image_id: u32, placement_id: u32, placement: &GraphicPlacement) -> Vec<u8> {
-    let mut command = format!(
-        "{ESC}7{ESC}[{};{}H{ESC}_Ga=p,i={image_id},p={placement_id}",
-        placement.rect.y.saturating_add(1),
-        placement.rect.x.saturating_add(1)
-    );
-    if let Some(source) = placement.source {
-        command.push_str(&format!(
-            ",x={},y={},w={},h={}",
-            source.x, source.y, source.width, source.height
-        ));
-    }
-    command.push_str(&format!(",X={},Y={}", placement.x_offset, placement.y_offset));
-    if let Some(columns) = placement.columns {
-        command.push_str(&format!(",c={columns}"));
-    }
-    if let Some(rows) = placement.rows {
-        command.push_str(&format!(",r={rows}"));
-    }
-    command.push_str(&format!(",z={},C=1,q=2;{ESC}\\{ESC}8", placement.z));
-    command.into_bytes()
-}
-
-fn delete_placement(image_id: u32, placement_id: u32) -> Vec<u8> {
-    format!("{ESC}_Ga=d,d=i,i={image_id},p={placement_id},q=2;{ESC}\\").into_bytes()
-}
-
-fn delete_image(image_id: u32) -> Vec<u8> {
-    format!("{ESC}_Ga=d,d=I,i={image_id},q=2;{ESC}\\").into_bytes()
-}
-
-pub(crate) fn processing_fence_id(submission: u64) -> u32 {
-    PROCESSING_FENCE_ID_BASE + (submission.wrapping_sub(1) % PROCESSING_FENCE_ID_COUNT) as u32
-}
-
-/// Append a side-effect-free graphics query after one submitted frame. Its
-/// immediate reply confirms that the terminal parsed every preceding Kitty
-/// graphics command. It does not report compositor presentation.
-pub(crate) fn processing_fence(id: u32) -> Vec<u8> {
-    format!("{ESC}_Gi={id},s=1,v=1,a=q,t=d,f=24;AAAA{ESC}\\").into_bytes()
-}
-
-const FALLBACK_CELL_PIXELS: (u16, u16) = (8, 16);
-const TERMINAL_PROBE_TIMEOUT: Duration = Duration::from_millis(180);
-const STARTUP_INPUT_MAX_INCOMPLETE_BYTES: usize = 4 * 1024;
-#[cfg(unix)]
-const STARTUP_INPUT_CONTINUATION_TIMEOUT: Duration = Duration::from_millis(100);
-
-#[derive(Debug, Default)]
-pub struct StartupTerminalInput {
-    events: Vec<crossterm::event::Event>,
-    incomplete: Vec<u8>,
-}
-
-impl StartupTerminalInput {
-    fn append(&mut self, bytes: &[u8]) {
-        let mut remaining = bytes;
-        while !remaining.is_empty() {
-            let available =
-                STARTUP_INPUT_MAX_INCOMPLETE_BYTES.saturating_sub(self.incomplete.len());
-            let take = available.min(remaining.len());
-            self.incomplete.extend_from_slice(&remaining[..take]);
-            remaining = &remaining[take..];
-
-            let parsed = split_pending_input(&self.incomplete);
-            self.events.extend(parsed.events);
-            self.incomplete = parsed.incomplete;
-            if remaining.is_empty() {
-                break;
-            }
-            if self.incomplete.len() >= STARTUP_INPUT_MAX_INCOMPLETE_BYTES {
-                self.events.extend(parse_incomplete_input_lossy(&self.incomplete));
-                self.incomplete.clear();
-            }
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct StartupTerminalProbe {
-    pub cell_pixels: (u16, u16),
-    pub graphics_supported: bool,
-    pub pending_input: StartupTerminalInput,
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-struct ParsedTerminalProbe {
-    window_pixels: Option<(u32, u32)>,
-    kitty_supported: Option<bool>,
-    primary_device_attributes: bool,
-    pending_input: Vec<u8>,
-}
-
-#[cfg(unix)]
-fn write_terminal_probe_queries(stdout: &mut impl Write, query_window_pixels: bool) {
-    if query_window_pixels {
-        let _ = write!(stdout, "\x1b[14t");
-    }
-    let _ = write!(stdout, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
-    let _ = stdout.flush();
-}
-
-#[cfg(not(unix))]
-fn write_terminal_probe_queries(_stdout: &mut impl Write, _query_window_pixels: bool) {}
-
-/// Probe terminal capabilities in one exchange and return any user input read
-/// alongside the replies. The final DA1 request acts as an ordering marker:
-/// any preceding Kitty reply advertises support, while its absence does not
-/// make terminals that ignore the Kitty APC wait for the full timeout.
-pub fn probe_terminal(known_cell_pixels: Option<(u16, u16)>) -> StartupTerminalProbe {
-    let ioctl_pixels = ioctl_cell_pixels();
-    // Only ask when the reply can be read back. `read_stdin_until` is a
-    // non-unix no-op, so on Windows these queries would be answered by the
-    // host terminal and left in stdin, and the normal input loop would then
-    // deliver `CSI 4;h;w t` and the DA1 reply to the focused pane as typed
-    // input. Nothing is lost by staying quiet: `ioctl_cell_pixels` is already
-    // `None` here so the pixel query could not resolve anything, and graphics
-    // stay off because `GraphicsWriter::platform_supported()` is `cfg!(unix)`.
-    // `host_colors::probe_default_colors` gates its own probe the same way.
-    if !cfg!(unix) {
-        return StartupTerminalProbe {
-            cell_pixels: resolve_cell_pixels(known_cell_pixels, ioctl_pixels),
-            graphics_supported: false,
-            pending_input: StartupTerminalInput::default(),
-        };
-    }
-    let terminal_size = crossterm::terminal::size().ok();
-    let query_window_pixels =
-        ioctl_pixels.is_none() && terminal_size.is_some_and(|(cols, rows)| cols > 0 && rows > 0);
-
-    let mut stdout = std::io::stdout();
-    write_terminal_probe_queries(&mut stdout, query_window_pixels);
-
-    let bytes = read_stdin_until(TERMINAL_PROBE_TIMEOUT, terminal_probe_complete);
-    let parsed = parse_terminal_probe(&bytes);
-    let queried_pixels =
-        terminal_size.zip(parsed.window_pixels).and_then(|((cols, rows), (width, height))| {
-            cell_pixels_from_window_size(cols, rows, width, height)
-        });
-    StartupTerminalProbe {
-        cell_pixels: resolve_cell_pixels(known_cell_pixels, ioctl_pixels.or(queried_pixels)),
-        graphics_supported: parsed.kitty_supported.unwrap_or(false),
-        pending_input: split_pending_input(&parsed.pending_input),
-    }
-}
-
-/// Resolve host cell metrics without treating an absent resize-time ioctl
-/// value as a new measurement. Some outer terminals zero `ws_xpixel` and
-/// `ws_ypixel` after `TIOCSWINSZ`; in that case the last real measurement is
-/// more accurate than the synthetic startup fallback.
-pub fn detect_cell_pixels(known: Option<(u16, u16)>) -> (u16, u16) {
-    resolve_cell_pixels(known, ioctl_cell_pixels())
-}
-
-fn resolve_cell_pixels(known: Option<(u16, u16)>, detected: Option<(u16, u16)>) -> (u16, u16) {
-    detected.or(known).unwrap_or(FALLBACK_CELL_PIXELS)
-}
-
-fn cell_pixels_from_terminal_size(
-    cols: u16,
-    rows: u16,
-    width_px: u16,
-    height_px: u16,
-) -> Option<(u16, u16)> {
-    if cols == 0 || rows == 0 || width_px == 0 || height_px == 0 {
-        return None;
-    }
-    Some(((width_px / cols).max(1), (height_px / rows).max(1)))
-}
-
-fn cell_pixels_from_window_size(
-    cols: u16,
-    rows: u16,
-    width_px: u32,
-    height_px: u32,
-) -> Option<(u16, u16)> {
-    if cols == 0 || rows == 0 || width_px == 0 || height_px == 0 {
-        return None;
-    }
-    let width = (width_px / u32::from(cols)).clamp(1, u32::from(u16::MAX));
-    let height = (height_px / u32::from(rows)).clamp(1, u32::from(u16::MAX));
-    Some((width as u16, height as u16))
-}
-
-#[cfg(unix)]
-fn ioctl_cell_pixels() -> Option<(u16, u16)> {
-    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0;
-    ok.then(|| cell_pixels_from_terminal_size(ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel))
-        .flatten()
-}
-
-#[cfg(not(unix))]
-fn ioctl_cell_pixels() -> Option<(u16, u16)> {
-    None
-}
-
-#[cfg(unix)]
-fn read_stdin_until(timeout: Duration, complete: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let start = Instant::now();
-    let mut out = Vec::new();
-    while start.elapsed() < timeout {
-        let available = STARTUP_INPUT_MAX_INCOMPLETE_BYTES.saturating_sub(out.len());
-        if available == 0 {
-            break;
-        }
-        let remaining = timeout.saturating_sub(start.elapsed());
-        let poll_ms = remaining.min(Duration::from_millis(20)).as_millis() as i32;
-        let mut fd = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
-        let ready = unsafe { libc::poll(&mut fd, 1, poll_ms) };
-        if ready <= 0 {
-            continue;
-        }
-        let mut buf = [0u8; 1024];
-        let n = unsafe {
-            libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len().min(available))
-        };
-        if n <= 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n as usize]);
-        if complete(&out) {
-            // Drain bytes that are already queued with the replies so an
-            // input sequence split at this read boundary remains intact.
-            let mut pending =
-                libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
-            if unsafe { libc::poll(&mut pending, 1, 0) } <= 0 {
-                break;
-            }
-        }
-    }
-    out
-}
-
-#[cfg(not(unix))]
-fn read_stdin_until(_timeout: Duration, _complete: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    Vec::new()
-}
-
-fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
-}
-
-fn terminal_probe_complete(bytes: &[u8]) -> bool {
-    parse_terminal_probe(bytes).primary_device_attributes
-}
-
-fn parse_terminal_probe(bytes: &[u8]) -> ParsedTerminalProbe {
-    let mut parsed = ParsedTerminalProbe::default();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        if bytes[offset..].starts_with(b"\x1b[")
-            && let Some(relative_end) =
-                bytes[offset + 2..].iter().position(|byte| (0x40..=0x7e).contains(byte))
-        {
-            let end = offset + 2 + relative_end + 1;
-            let sequence = &bytes[offset..end];
-            let parameters = &sequence[2..sequence.len() - 1];
-            let final_byte = sequence[sequence.len() - 1];
-            if final_byte == b'c' && parameters.starts_with(b"?") {
-                parsed.primary_device_attributes = true;
-                offset = end;
-                continue;
-            }
-            if final_byte == b't'
-                && let Some(pixels) = parse_window_pixel_response(parameters)
-            {
-                parsed.window_pixels = Some(pixels);
-                offset = end;
-                continue;
-            }
-        }
-        if bytes[offset..].starts_with(b"\x1b_")
-            && let Some(relative_end) = find_bytes(&bytes[offset + 2..], b"\x1b\\")
-        {
-            let end = offset + 2 + relative_end + 2;
-            let sequence = &bytes[offset..end];
-            if let Some(supported) = parse_kitty_probe_response(sequence) {
-                parsed.kitty_supported = Some(supported);
-                offset = end;
-                continue;
-            }
-        }
-        parsed.pending_input.push(bytes[offset]);
-        offset += 1;
-    }
-    parsed
-}
-
-fn parse_window_pixel_response(parameters: &[u8]) -> Option<(u32, u32)> {
-    let response = std::str::from_utf8(parameters).ok()?;
-    let mut parts = response.split(';');
-    if parts.next()? != "4" {
-        return None;
-    }
-    let height = parts.next()?.parse().ok()?;
-    let width = parts.next()?.parse().ok()?;
-    (parts.next().is_none() && width > 0 && height > 0).then_some((width, height))
-}
-
-fn parse_kitty_probe_response(sequence: &[u8]) -> Option<bool> {
-    let marker = b"Gi=31;";
-    let status_start = find_bytes(sequence, marker)? + marker.len();
-    let status_end = find_bytes(&sequence[status_start..], b"\x1b\\")? + status_start;
-    Some(sequence[status_start..status_end].starts_with(b"OK"))
-}
-
-fn split_pending_input(bytes: &[u8]) -> StartupTerminalInput {
-    let mut events = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        // A host's late OSC reply (a color query `host_colors.rs` stopped
-        // waiting for) is no input: drop it, or wait for its end.
-        let rest = bytes.get(offset..).unwrap_or_default();
-        match host_reply(rest) {
-            HostReply::Complete(length) => {
-                offset += length;
-                continue;
-            }
-            HostReply::Partial if rest.len() > 2 => break,
-            HostReply::Partial | HostReply::NotAReply => {}
-        }
-        if let Some((event, consumed)) = parse_one_input_event(&bytes[offset..]) {
-            events.push(event);
-            offset += consumed;
-            continue;
-        }
-        break;
-    }
-    StartupTerminalInput { events, incomplete: bytes[offset..].to_vec() }
-}
-
-#[cfg(test)]
-fn parse_pending_input(bytes: &[u8]) -> Vec<crossterm::event::Event> {
-    split_pending_input(bytes).events
-}
-
-fn parse_incomplete_input_lossy(bytes: &[u8]) -> Vec<crossterm::event::Event> {
-    let mut events = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        // The start of a host color reply whose end never came is still no
-        // input; an `ESC ]` that is only the start of one (`ESC ]`, `ESC ] 1`,
-        // `ESC ] 11`) is Alt+], and the bytes after it are keys.
-        let rest = bytes.get(offset..).unwrap_or_default();
-        if host_reply(rest) == HostReply::Partial {
-            if rest.len() >= REPLY_TEXT_START {
-                break;
-            }
-            events.push(crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Char(']'),
-                crossterm::event::KeyModifiers::ALT,
-            )));
-            offset += 2;
-            continue;
-        }
-        if let Some((event, consumed)) = parse_one_input_event(&bytes[offset..]) {
-            events.push(event);
-            offset += consumed;
-            continue;
-        }
-        let code = if bytes[offset] == b'\x1b' {
-            crossterm::event::KeyCode::Esc
-        } else {
-            crossterm::event::KeyCode::Char(char::REPLACEMENT_CHARACTER)
-        };
-        events.push(crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
-            code,
-            crossterm::event::KeyModifiers::NONE,
-        )));
-        offset += 1;
-    }
-    events
-}
-
-/// Finish an input sequence whose prefix was consumed while probing the host
-/// terminal, then return to crossterm for normal live input. Waiting is
-/// bounded so a literal Escape key cannot stall startup indefinitely.
-pub(crate) fn finish_startup_input(
-    mut pending: StartupTerminalInput,
-) -> Vec<crossterm::event::Event> {
-    #[cfg(unix)]
-    {
-        let deadline = Instant::now() + STARTUP_INPUT_CONTINUATION_TIMEOUT;
-        while !pending.incomplete.is_empty() {
-            let mut read_more = false;
-            while Instant::now() < deadline {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let poll_ms = remaining.min(Duration::from_millis(20)).as_millis().max(1) as i32;
-                let mut fd =
-                    libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
-                let ready = unsafe { libc::poll(&mut fd, 1, poll_ms) };
-                if ready < 0 {
-                    if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-                        continue;
-                    }
-                    break;
-                }
-                if ready == 0 {
-                    continue;
-                }
-                let mut bytes = [0_u8; 1024];
-                let count = unsafe {
-                    libc::read(libc::STDIN_FILENO, bytes.as_mut_ptr().cast(), bytes.len())
-                };
-                if count <= 0 {
-                    break;
-                }
-                pending.append(&bytes[..count as usize]);
-                read_more = true;
-                break;
-            }
-            if !read_more {
-                break;
-            }
-        }
-    }
-
-    if !pending.incomplete.is_empty() {
-        pending.events.extend(parse_incomplete_input_lossy(&pending.incomplete));
-    }
-    pending.events
-}
-
-/// Where a host color reply's text starts: after `ESC ] 1 0 ;` or
-/// `ESC ] 1 1 ;`.
-const REPLY_TEXT_START: usize = 5;
-
-/// A host OSC reply at the start of `bytes` (vendored Crossterm's scanner;
-/// `vendor/crossterm/CMUX_PATCH.md`).
-fn host_reply(bytes: &[u8]) -> HostReply {
-    crossterm::event::scan_host_reply(bytes)
-}
-
-fn parse_one_input_event(bytes: &[u8]) -> Option<(crossterm::event::Event, usize)> {
-    let minimum = usize::from(bytes.first() == Some(&b'\x1b') && bytes.len() > 1) + 1;
-    for end in minimum..=bytes.len() {
-        let Some((event, used)) = parse_startup_input_event(&bytes[..end]) else { continue };
-        return Some((event, used.min(end)));
-    }
-    None
-}
-
-/// The event at the start of `bytes` and how many bytes it used (Alt+]
-/// from an `ESC ]` that is no host reply uses 2; the rest are keys).
-#[cfg(unix)]
-fn parse_startup_input_event(bytes: &[u8]) -> Option<(crossterm::event::Event, usize)> {
-    crossterm::event::parse_event_len_from_bytes(bytes, true).ok().flatten()
-}
-
-#[cfg(not(unix))]
-fn parse_startup_input_event(bytes: &[u8]) -> Option<(crossterm::event::Event, usize)> {
-    let event = terminput::Event::parse_from(bytes).ok().flatten()?;
-    terminput_crossterm::to_crossterm(event).ok().map(|event| (event, bytes.len()))
 }
 
 #[cfg(test)]

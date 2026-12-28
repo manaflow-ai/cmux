@@ -1,24 +1,49 @@
-use std::collections::VecDeque;
+#[cfg(test)]
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use std::io;
 #[cfg(test)]
 use std::io::Write;
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::{JoinHandle, ThreadId};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
 use cmux_tui_core::{Rect, SurfaceId};
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use parking_lot::{ReentrantMutex, ReentrantMutexGuard};
 
+#[path = "graphics_fence.rs"]
+mod fence;
+#[path = "graphics_output.rs"]
+mod output;
+
+#[cfg(test)]
+use fence::ClosureProcessingFence;
+#[cfg(test)]
+use fence::INCOMPLETE_GRAPHICS_RESPONSE_GRACE;
+use fence::ProcessingFence;
+pub use fence::{GraphicsFenceWaiter, GraphicsResponseFilter, graphics_fence_channel};
+#[cfg(unix)]
+use output::InterruptibleStdout;
+#[cfg(test)]
+use output::MAX_LOCKED_GRAPHICS_WRITE_BYTES;
+#[cfg(test)]
+use output::TestOutput;
+use output::{
+    CONTROL_STRING_CANCEL, DELETE_ALL_GRAPHICS, GraphicsOutput, TERMINATE_MULTIPART_GRAPHICS,
+    multipart_state_after_complete_commands, next_graphics_write_end,
+};
+
+#[cfg(test)]
+use super::graphics::processing_fence;
 use super::graphics::{
-    GraphicPlacement, GraphicsState, PROCESSING_FENCE_ID_BASE, processing_fence,
-    processing_fence_id,
+    GraphicPlacement, GraphicsState, processing_fence_id, processing_fence_stack,
 };
 
 pub struct StdoutLock {
@@ -44,12 +69,6 @@ impl StdoutLock {
     }
 }
 
-const PROCESSING_FENCE_TIMEOUT: Duration = Duration::from_secs(1);
-const PROCESSING_FENCE_SHUTDOWN_POLL: Duration = Duration::from_millis(25);
-const LATE_FENCE_RESPONSE_GRACE: Duration = Duration::from_secs(4);
-const INCOMPLETE_GRAPHICS_RESPONSE_GRACE: Duration = Duration::from_millis(200);
-const MAX_RETIRED_FENCES: usize = 4;
-const MAX_GRAPHICS_RESPONSE_EVENTS: usize = 128;
 const MAX_CONSECUTIVE_GRAPHICS_FENCE_TIMEOUTS: u8 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,639 +91,6 @@ pub enum GraphicsCompletion {
     Processed(GraphicsProcessing),
     TimedOut { id: u64, session_generation: u64 },
     Failed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct GraphicsFenceResponse {
-    id: u32,
-    ok: bool,
-}
-
-pub struct GraphicsFenceWaiter {
-    responses: Receiver<GraphicsFenceResponse>,
-    state: Arc<Mutex<GraphicsFenceState>>,
-}
-
-#[derive(Clone)]
-pub struct GraphicsFenceNotifier {
-    responses: SyncSender<GraphicsFenceResponse>,
-    state: Arc<Mutex<GraphicsFenceState>>,
-}
-
-#[derive(Default)]
-struct GraphicsFenceState {
-    expected: u32,
-    retired: VecDeque<RetiredGraphicsFence>,
-}
-
-struct RetiredGraphicsFence {
-    id: u32,
-    expires_at: Instant,
-}
-
-impl GraphicsFenceState {
-    fn prune(&mut self, now: Instant) {
-        self.retired.retain(|fence| fence.expires_at > now);
-    }
-
-    fn retire(&mut self, id: u32, now: Instant) {
-        if id == 0 {
-            return;
-        }
-        self.prune(now);
-        self.retired.retain(|fence| fence.id != id);
-        self.retired
-            .push_back(RetiredGraphicsFence { id, expires_at: now + LATE_FENCE_RESPONSE_GRACE });
-        while self.retired.len() > MAX_RETIRED_FENCES {
-            self.retired.pop_front();
-        }
-    }
-
-    fn candidates(&mut self, now: Instant) -> Vec<u32> {
-        self.prune(now);
-        let mut candidates =
-            Vec::with_capacity(self.retired.len() + usize::from(self.expected != 0));
-        if self.expected != 0 {
-            candidates.push(self.expected);
-        }
-        for fence in &self.retired {
-            if !candidates.contains(&fence.id) {
-                candidates.push(fence.id);
-            }
-        }
-        candidates
-    }
-}
-
-pub fn graphics_fence_channel() -> (GraphicsFenceWaiter, GraphicsFenceNotifier) {
-    let (responses, pending) = sync_channel(4);
-    let state = Arc::new(Mutex::new(GraphicsFenceState::default()));
-    (
-        GraphicsFenceWaiter { responses: pending, state: state.clone() },
-        GraphicsFenceNotifier { responses, state },
-    )
-}
-
-impl GraphicsFenceWaiter {
-    fn prepare(&self, expected: u32) {
-        while self.responses.try_recv().is_ok() {}
-        let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
-        if state.expected != 0 && state.expected != expected {
-            let previous = state.expected;
-            state.retire(previous, now);
-        }
-        state.expected = expected;
-    }
-
-    fn cancel(&self, expected: u32) {
-        let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
-        if state.expected == expected {
-            state.expected = 0;
-            state.retire(expected, now);
-        }
-    }
-
-    #[cfg(test)]
-    fn wait_for(&self, expected: u32) -> io::Result<()> {
-        self.wait_for_shutdown(expected, &AtomicBool::new(false))
-    }
-
-    fn wait_for_shutdown(&self, expected: u32, shutdown: &AtomicBool) -> io::Result<()> {
-        let deadline = Instant::now() + PROCESSING_FENCE_TIMEOUT;
-        let response = loop {
-            if shutdown.load(Ordering::Acquire) {
-                self.cancel(expected);
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "graphics processing fence wait interrupted by shutdown",
-                ));
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                self.cancel(expected);
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "graphics processing fence timed out",
-                ));
-            }
-            match self.responses.recv_timeout(remaining.min(PROCESSING_FENCE_SHUTDOWN_POLL)) {
-                Ok(response) => break response,
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    self.cancel(expected);
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "graphics processing fence channel disconnected",
-                    ));
-                }
-            }
-        };
-        self.cancel(expected);
-        if response.id != expected {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "graphics processing fence replied out of order: expected {expected}, got {}",
-                    response.id
-                ),
-            ));
-        }
-        if !response.ok {
-            return Err(io::Error::other(format!(
-                "host rejected graphics processing fence {expected}"
-            )));
-        }
-        Ok(())
-    }
-}
-
-impl GraphicsFenceNotifier {
-    fn candidate_ids(&self) -> Vec<u32> {
-        self.state.lock().unwrap().candidates(Instant::now())
-    }
-
-    fn has_active_candidate(&self, candidates: &[u32]) -> bool {
-        let state = self.state.lock().unwrap();
-        state.expected != 0 && candidates.contains(&state.expected)
-    }
-
-    fn notify(&self, response: GraphicsFenceResponse) {
-        let now = Instant::now();
-        let mut state = self.state.lock().unwrap();
-        state.prune(now);
-        let active = state.expected == response.id;
-        if active {
-            state.expected = 0;
-            state.retire(response.id, now);
-        }
-        drop(state);
-        if active {
-            let _ = self.responses.try_send(response);
-        }
-    }
-}
-
-struct BufferedGraphicsResponse {
-    candidates: Vec<u32>,
-    events: Vec<Event>,
-    payload: String,
-    inactive_since: Option<Instant>,
-}
-
-/// Crossterm exposes an APC reply as Alt+_ followed by ordinary key events and
-/// Alt+\. Reassemble only complete Kitty graphics responses and leave every
-/// other host input unchanged.
-pub struct GraphicsResponseFilter {
-    notifier: GraphicsFenceNotifier,
-    buffered: Option<BufferedGraphicsResponse>,
-}
-
-impl GraphicsResponseFilter {
-    pub fn new(notifier: GraphicsFenceNotifier) -> Self {
-        Self { notifier, buffered: None }
-    }
-
-    fn refresh_inactive_since(&mut self, now: Instant) {
-        let active = self
-            .buffered
-            .as_ref()
-            .is_some_and(|buffered| self.notifier.has_active_candidate(&buffered.candidates));
-        if let Some(buffered) = self.buffered.as_mut() {
-            if active {
-                buffered.inactive_since = None;
-            } else {
-                buffered.inactive_since.get_or_insert(now);
-            }
-        }
-    }
-
-    pub fn time_until_expiry(&mut self) -> Option<Duration> {
-        let now = Instant::now();
-        self.refresh_inactive_since(now);
-        self.buffered.as_ref().and_then(|buffered| {
-            buffered.inactive_since.map(|inactive_since| {
-                (inactive_since + INCOMPLETE_GRAPHICS_RESPONSE_GRACE).saturating_duration_since(now)
-            })
-        })
-    }
-
-    pub fn take_expired(&mut self) -> Vec<Event> {
-        let now = Instant::now();
-        self.refresh_inactive_since(now);
-        let expired = self.buffered.as_ref().is_some_and(|buffered| {
-            buffered.inactive_since.is_some_and(|inactive_since| {
-                now.saturating_duration_since(inactive_since) >= INCOMPLETE_GRAPHICS_RESPONSE_GRACE
-            })
-        });
-        if expired {
-            return self.buffered.take().unwrap().events;
-        }
-        Vec::new()
-    }
-
-    pub fn filter(&mut self, event: Event) -> Vec<Event> {
-        let now = Instant::now();
-        self.refresh_inactive_since(now);
-        if self.buffered.as_ref().is_some_and(|buffered| {
-            buffered.inactive_since.is_some_and(|inactive_since| {
-                now.saturating_duration_since(inactive_since) >= INCOMPLETE_GRAPHICS_RESPONSE_GRACE
-            })
-        }) {
-            let mut replay = self.buffered.take().unwrap().events;
-            replay.extend(self.filter(event));
-            return replay;
-        }
-        if self.buffered.is_none() {
-            let candidates = self.notifier.candidate_ids();
-            if !candidates.is_empty() && is_apc_boundary(&event, '_') {
-                self.buffered = Some(BufferedGraphicsResponse {
-                    candidates,
-                    events: vec![event],
-                    payload: String::new(),
-                    inactive_since: None,
-                });
-                return Vec::new();
-            }
-            return vec![event];
-        }
-
-        if is_apc_boundary(&event, '_') {
-            let mut replay = self.buffered.take().unwrap().events;
-            let candidates = self.notifier.candidate_ids();
-            if candidates.is_empty() {
-                replay.push(event);
-            } else {
-                self.buffered = Some(BufferedGraphicsResponse {
-                    candidates,
-                    events: vec![event],
-                    payload: String::new(),
-                    inactive_since: None,
-                });
-            }
-            return replay;
-        }
-
-        if is_apc_boundary(&event, '\\') {
-            let mut buffered = self.buffered.take().unwrap();
-            buffered.events.push(event);
-            if let Some(response) = parse_graphics_response(&buffered.payload)
-                && response.id >= PROCESSING_FENCE_ID_BASE
-                && buffered.candidates.contains(&response.id)
-            {
-                self.notifier.notify(response);
-                return Vec::new();
-            }
-            return buffered.events;
-        }
-
-        let Some(ch) = graphics_response_char(&event) else {
-            let mut replay = self.buffered.take().unwrap().events;
-            replay.push(event);
-            return replay;
-        };
-        let buffered = self.buffered.as_mut().unwrap();
-        buffered.events.push(event);
-        if buffered.events.len() > MAX_GRAPHICS_RESPONSE_EVENTS {
-            return self.buffered.take().unwrap().events;
-        }
-        buffered.payload.push(ch);
-        if !buffered.payload.starts_with('G') {
-            return self.buffered.take().unwrap().events;
-        }
-        Vec::new()
-    }
-}
-
-fn is_apc_boundary(event: &Event, boundary: char) -> bool {
-    matches!(
-        event,
-        Event::Key(KeyEvent {
-            code: KeyCode::Char(ch),
-            modifiers,
-            kind: KeyEventKind::Press,
-            ..
-        }) if *ch == boundary && *modifiers == KeyModifiers::ALT
-    )
-}
-
-fn graphics_response_char(event: &Event) -> Option<char> {
-    let Event::Key(KeyEvent {
-        code: KeyCode::Char(ch), modifiers, kind: KeyEventKind::Press, ..
-    }) = event
-    else {
-        return None;
-    };
-    (*ch)
-        .is_ascii()
-        .then_some(*ch)
-        .filter(|_| modifiers.is_empty() || *modifiers == KeyModifiers::SHIFT)
-}
-
-fn parse_graphics_response(payload: &str) -> Option<GraphicsFenceResponse> {
-    let (control, message) = payload.strip_prefix('G')?.split_once(';')?;
-    let id = control.split(',').find_map(|field| field.strip_prefix("i="))?.parse::<u32>().ok()?;
-    Some(GraphicsFenceResponse { id, ok: message == "OK" })
-}
-
-trait ProcessingFence: Send + 'static {
-    fn prepare(&mut self, _id: u32) {}
-    fn cancel(&mut self, _id: u32) {}
-    fn wait(&mut self, id: u32, shutdown: &AtomicBool) -> io::Result<()>;
-}
-
-impl ProcessingFence for GraphicsFenceWaiter {
-    fn prepare(&mut self, id: u32) {
-        GraphicsFenceWaiter::prepare(self, id);
-    }
-
-    fn cancel(&mut self, id: u32) {
-        GraphicsFenceWaiter::cancel(self, id);
-    }
-
-    fn wait(&mut self, id: u32, shutdown: &AtomicBool) -> io::Result<()> {
-        self.wait_for_shutdown(id, shutdown)
-    }
-}
-
-#[cfg(test)]
-struct ClosureProcessingFence<F>(F);
-
-#[cfg(test)]
-impl<F> ProcessingFence for ClosureProcessingFence<F>
-where
-    F: FnMut() -> io::Result<()> + Send + 'static,
-{
-    fn wait(&mut self, _id: u32, shutdown: &AtomicBool) -> io::Result<()> {
-        if shutdown.load(Ordering::Acquire) {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "graphics processing fence wait interrupted by shutdown",
-            ));
-        }
-        (self.0)()
-    }
-}
-
-/// Bound one stdout-lock hold while preserving complete Kitty APC commands.
-/// This lets ordinary terminal draws make progress during multi-megabyte
-/// image uploads without ever interleaving bytes inside one protocol command.
-const MAX_LOCKED_GRAPHICS_WRITE_BYTES: usize = 64 * 1024;
-const CONTROL_STRING_CANCEL: u8 = 0x18;
-const DELETE_ALL_GRAPHICS: &[u8] = b"\x1b_Ga=d,d=A,q=2;\x1b\\";
-const TERMINATE_MULTIPART_GRAPHICS: &[u8] = b"\x1b_Gq=2,m=0;\x1b\\\x1b_Ga=d,d=A,q=2;\x1b\\";
-#[cfg(unix)]
-const OUTPUT_POLL_INTERVAL_MS: i32 = 20;
-#[cfg(unix)]
-const CONTROL_STRING_ABORT_TIMEOUT: Duration = Duration::from_millis(200);
-#[cfg(unix)]
-const GRAPHICS_SEGMENT_WRITE_TIMEOUT: Duration = Duration::from_millis(200);
-
-trait GraphicsOutput: Send + 'static {
-    /// Write one complete group of Kitty APC commands. `Ok(false)` means
-    /// cancellation or snapshot supersession won before the complete group
-    /// was emitted. `emitted` reports accepted bytes even when the write
-    /// stops early, so completed multipart chunks can still be recovered.
-    fn write_segment(
-        &mut self,
-        bytes: &[u8],
-        permit: &WritePermit<'_>,
-        emitted: &mut usize,
-    ) -> io::Result<bool>;
-
-    /// Write protocol recovery bytes without honoring the permit that caused
-    /// the interruption. Production implementations must keep this bounded.
-    fn write_recovery(&mut self, bytes: &[u8]) -> io::Result<()>;
-}
-
-#[cfg(unix)]
-struct InterruptibleStdout {
-    fd: OwnedFd,
-}
-
-#[cfg(unix)]
-impl InterruptibleStdout {
-    fn open() -> io::Result<Self> {
-        // `dup` would share file-status flags with stdout, so setting
-        // O_NONBLOCK on the duplicate would also make ratatui's stdout
-        // writes nonblocking. Opening the controlling terminal creates an
-        // independent open-file description for the same terminal.
-        let raw = unsafe {
-            libc::open(c"/dev/tty".as_ptr(), libc::O_WRONLY | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
-        Ok(Self { fd })
-    }
-
-    fn abort_partial_control_string(&mut self) -> io::Result<()> {
-        let deadline = Instant::now() + CONTROL_STRING_ABORT_TIMEOUT;
-        loop {
-            if Instant::now() >= deadline {
-                // The terminal output queue is shared with Ratatui and other
-                // descriptors. A graphics timeout may abandon this operation,
-                // but it must never flush their bytes.
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "terminal stayed blocked while canceling a partial control string",
-                ));
-            }
-            let written = unsafe {
-                libc::write(self.fd.as_raw_fd(), (&CONTROL_STRING_CANCEL as *const u8).cast(), 1)
-            };
-            if written == 1 {
-                return Ok(());
-            }
-            if written == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "terminal accepted zero cancellation bytes",
-                ));
-            }
-            let error = io::Error::last_os_error();
-            match error.raw_os_error() {
-                Some(libc::EINTR) => continue,
-                Some(libc::EAGAIN) => {
-                    let mut poll_fd =
-                        libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    let poll_ms = remaining
-                        .min(Duration::from_millis(OUTPUT_POLL_INTERVAL_MS as u64))
-                        .as_millis() as i32;
-                    let ready = unsafe { libc::poll(&mut poll_fd, 1, poll_ms) };
-                    if ready < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                _ => return Err(error),
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-impl GraphicsOutput for InterruptibleStdout {
-    fn write_segment(
-        &mut self,
-        bytes: &[u8],
-        permit: &WritePermit<'_>,
-        emitted: &mut usize,
-    ) -> io::Result<bool> {
-        let mut offset = 0;
-        *emitted = 0;
-        let deadline = Instant::now() + GRAPHICS_SEGMENT_WRITE_TIMEOUT;
-        while offset < bytes.len() {
-            if permit.should_abort() {
-                if offset != 0 {
-                    self.abort_partial_control_string()?;
-                }
-                return Ok(false);
-            }
-            if Instant::now() >= deadline {
-                if offset != 0 {
-                    self.abort_partial_control_string()?;
-                }
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "terminal stayed blocked while writing a graphics segment",
-                ));
-            }
-            let written = unsafe {
-                libc::write(
-                    self.fd.as_raw_fd(),
-                    bytes[offset..].as_ptr().cast(),
-                    bytes.len() - offset,
-                )
-            };
-            if written > 0 {
-                offset += written as usize;
-                *emitted = offset;
-                continue;
-            }
-            if written == 0 {
-                if offset != 0 {
-                    let _ = self.abort_partial_control_string();
-                }
-                return Err(io::Error::new(io::ErrorKind::WriteZero, "stdout accepted zero bytes"));
-            }
-            let error = io::Error::last_os_error();
-            match error.raw_os_error() {
-                Some(libc::EINTR) => continue,
-                Some(libc::EAGAIN) => {
-                    #[cfg(test)]
-                    permit.control.report_write_attempt();
-                    let mut poll_fd =
-                        libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-                    let ready = unsafe { libc::poll(&mut poll_fd, 1, OUTPUT_POLL_INTERVAL_MS) };
-                    if ready < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                _ => {
-                    if offset != 0 {
-                        let _ = self.abort_partial_control_string();
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        Ok(true)
-    }
-
-    fn write_recovery(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let mut offset = 0;
-        let deadline = Instant::now() + CONTROL_STRING_ABORT_TIMEOUT;
-        while offset < bytes.len() {
-            if Instant::now() >= deadline {
-                if offset != 0 {
-                    let _ = self.abort_partial_control_string();
-                }
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "terminal stayed blocked while recovering a graphics command",
-                ));
-            }
-            let written = unsafe {
-                libc::write(
-                    self.fd.as_raw_fd(),
-                    bytes[offset..].as_ptr().cast(),
-                    bytes.len() - offset,
-                )
-            };
-            if written > 0 {
-                offset += written as usize;
-                continue;
-            }
-            if written == 0 {
-                if offset != 0 {
-                    let _ = self.abort_partial_control_string();
-                }
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "terminal accepted zero recovery bytes",
-                ));
-            }
-            let error = io::Error::last_os_error();
-            match error.raw_os_error() {
-                Some(libc::EINTR) => continue,
-                Some(libc::EAGAIN) => {
-                    let mut poll_fd =
-                        libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    let poll_ms = remaining
-                        .min(Duration::from_millis(OUTPUT_POLL_INTERVAL_MS as u64))
-                        .as_millis() as i32;
-                    let ready = unsafe { libc::poll(&mut poll_fd, 1, poll_ms) };
-                    if ready < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-                        if offset != 0 {
-                            let _ = self.abort_partial_control_string();
-                        }
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                _ => {
-                    if offset != 0 {
-                        let _ = self.abort_partial_control_string();
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-struct TestOutput<W>(W);
-
-#[cfg(test)]
-impl<W> GraphicsOutput for TestOutput<W>
-where
-    W: Write + Send + 'static,
-{
-    fn write_segment(
-        &mut self,
-        bytes: &[u8],
-        permit: &WritePermit<'_>,
-        emitted: &mut usize,
-    ) -> io::Result<bool> {
-        *emitted = 0;
-        if permit.should_abort() {
-            return Ok(false);
-        }
-        self.0.write_all(bytes)?;
-        self.0.flush()?;
-        *emitted = bytes.len();
-        Ok(true)
-    }
-
-    fn write_recovery(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.write_all(bytes)?;
-        self.0.flush()
-    }
 }
 
 pub(crate) type GraphicsScene = Vec<Arc<[GraphicPlacement]>>;
@@ -780,21 +166,23 @@ impl WriterControl {
         notify_writer(notify);
     }
 
-    fn request_cancel(&self, notify: &SyncSender<()>) {
+    fn request_cancel(&self, notify: Option<&SyncSender<()>>) {
         self.cancelled.store(true, Ordering::Release);
         // Pass through `state` before the notify: a waiter that read
         // `cancelled == false` under `state` is then already parked in the
         // condvar, so it cannot miss this wakeup.
-        drop(self.state.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(lock_recover(&self.state));
         self.changed.notify_all();
-        notify_writer(notify);
+        if let Some(notify) = notify {
+            notify_writer(notify);
+        }
     }
 
     /// Like `request_cancel`, but never blocks: the panicking thread may own
     /// `state`. When `state` is busy, the store is still visible to every
     /// `is_cancelled` reader; only a condvar waiter can miss the wakeup, and
     /// production waiters wait on `done`, which is set under `state`.
-    fn request_cancel_nonblocking(&self, notify: &SyncSender<()>) {
+    fn request_cancel_nonblocking(&self, notify: Option<&SyncSender<()>>) {
         self.cancelled.store(true, Ordering::Release);
         match self.state.try_lock() {
             Ok(state) => drop(state),
@@ -802,7 +190,9 @@ impl WriterControl {
             Err(TryLockError::WouldBlock) => {}
         }
         self.changed.notify_all();
-        notify_writer(notify);
+        if let Some(notify) = notify {
+            notify_writer(notify);
+        }
     }
 
     fn is_stopping(&self) -> bool {
@@ -816,12 +206,12 @@ impl WriterControl {
     }
 
     fn mark_done(&self) {
-        self.state.lock().unwrap().done = true;
+        lock_recover(&self.state).done = true;
         self.changed.notify_all();
     }
 
     fn record_failure(&self, parser_reset_required: bool) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_recover(&self.state);
         state.failure = Some(GraphicsWriterFailure {
             parser_reset_required: state
                 .failure
@@ -832,21 +222,26 @@ impl WriterControl {
     }
 
     fn failure(&self) -> Option<GraphicsWriterFailure> {
-        self.state.lock().unwrap().failure
+        lock_recover(&self.state).failure
     }
 
     fn wait_done(&self) {
-        let state = self.state.lock().unwrap();
-        drop(self.changed.wait_while(state, |state| !state.done).unwrap());
+        let state = lock_recover(&self.state);
+        let _guard = self
+            .changed
+            .wait_while(state, |state| !state.done)
+            .unwrap_or_else(PoisonError::into_inner);
     }
 
     fn wait_done_timeout(&self, timeout: Duration) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = lock_recover(&self.state);
         if state.done {
             return true;
         }
-        let (state, _) =
-            self.changed.wait_timeout_while(state, timeout, |state| !state.done).unwrap();
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, timeout, |state| !state.done)
+            .unwrap_or_else(PoisonError::into_inner);
         state.done
     }
 
@@ -855,20 +250,24 @@ impl WriterControl {
         // `request_cancel` passes through `state` before it notifies, so a
         // plain wait cannot lose that wakeup. The bounded re-check also
         // covers `request_cancel_nonblocking` when `state` was busy.
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_recover(&self.state);
         while !self.is_cancelled() {
-            state = self.changed.wait_timeout(state, Duration::from_millis(50)).unwrap().0;
+            state = self
+                .changed
+                .wait_timeout(state, Duration::from_millis(50))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
     }
 
     #[cfg(test)]
     fn observe_write_attempts(&self, observer: SyncSender<()>) {
-        *self.write_attempt_observer.lock().unwrap() = Some(observer);
+        *lock_recover(&self.write_attempt_observer) = Some(observer);
     }
 
     #[cfg(test)]
     fn report_write_attempt(&self) {
-        if let Some(observer) = self.write_attempt_observer.lock().unwrap().as_ref() {
+        if let Some(observer) = lock_recover(&self.write_attempt_observer).as_ref() {
             let _ = observer.try_send(());
         }
     }
@@ -877,14 +276,14 @@ impl WriterControl {
 #[derive(Clone)]
 pub(crate) struct GraphicsWriterShutdown {
     control: Arc<WriterControl>,
-    notify: SyncSender<()>,
+    notify: Option<SyncSender<()>>,
 }
 
 impl GraphicsWriterShutdown {
     /// Stop the writer and wait until no future host-terminal writes are
     /// possible. Callers must not own the stdout lock while waiting.
     pub(crate) fn cancel_and_wait(&self) {
-        self.control.request_cancel(&self.notify);
+        self.control.request_cancel(self.notify.as_ref());
         if self
             .control
             .worker_thread
@@ -900,7 +299,7 @@ impl GraphicsWriterShutdown {
         // signal here; the writer observes cancellation before writing after
         // that lock is released, and normal unwind cleanup performs the join.
         // The panicking thread may also own `state`, so do not block on it.
-        self.control.request_cancel_nonblocking(&self.notify);
+        self.control.request_cancel_nonblocking(self.notify.as_ref());
     }
 
     #[cfg(test)]
@@ -1020,10 +419,7 @@ impl GraphicsWriter {
     }
 
     pub(crate) fn shutdown_control(&self) -> GraphicsWriterShutdown {
-        GraphicsWriterShutdown {
-            control: self.control.clone(),
-            notify: self.notify.as_ref().expect("active graphics writer").clone(),
-        }
+        GraphicsWriterShutdown { control: self.control.clone(), notify: self.notify.clone() }
     }
 
     pub(crate) fn failure(&self) -> Option<GraphicsWriterFailure> {
@@ -1060,7 +456,7 @@ impl GraphicsWriter {
     }
 
     pub fn take_completion(&self) -> Option<GraphicsCompletion> {
-        self.completion.lock().unwrap().take()
+        lock_recover(&self.completion).take()
     }
 
     /// Mark the host terminal's Kitty scene as cleared.
@@ -1090,7 +486,7 @@ impl GraphicsWriter {
         };
         self.control.request_stop(notify);
         if !self.control.wait_done_timeout(timeout) {
-            self.control.request_cancel(notify);
+            self.control.request_cancel(Some(notify));
             // The production stdout descriptor is nonblocking and polls
             // cancellation at most every OUTPUT_POLL_INTERVAL_MS.
             self.control.wait_done();
@@ -1157,6 +553,7 @@ fn writer_loop<O, P, F>(
     let mut applied_host_scene_epoch = 0;
     let mut host_reset_required = false;
     let mut consecutive_fence_timeouts = 0_u8;
+    let mut placements = Vec::new();
     'writer: loop {
         if control.is_cancelled() {
             break;
@@ -1187,11 +584,10 @@ fn writer_loop<O, P, F>(
                     BatchWriteOutcome::Stopped => break 'writer,
                 }
             }
-            let placements = submission
-                .scene
-                .iter()
-                .flat_map(|placements| placements.iter().cloned())
-                .collect::<Vec<_>>();
+            placements.clear();
+            for group in &submission.scene {
+                placements.extend(group.iter().cloned());
+            }
             let processed_graphics = placements
                 .iter()
                 .filter(|placement| placement.is_browser_frame())
@@ -1241,6 +637,8 @@ fn writer_loop<O, P, F>(
             }
 
             let fence_id = processing_fence_id(submission.id);
+            let (fence_buf, fence_len) = processing_fence_stack(fence_id);
+            let fence_bytes = fence_buf.get(..fence_len).unwrap_or_default();
             processing_fence_waiter.prepare(fence_id);
             match write_batch(
                 &mut output,
@@ -1248,7 +646,7 @@ fn writer_loop<O, P, F>(
                 &slot,
                 &control,
                 update.revision,
-                &processing_fence(fence_id),
+                fence_bytes,
             ) {
                 BatchWriteOutcome::Complete => {}
                 BatchWriteOutcome::Superseded => {
@@ -1271,7 +669,7 @@ fn writer_loop<O, P, F>(
                     &slot,
                     &control,
                     update.revision,
-                    &processing_fence(fence_id),
+                    fence_bytes,
                 ) {
                     BatchWriteOutcome::Complete => {
                         processed = processing_fence_waiter.wait(fence_id, &control.cancelled);
@@ -1371,7 +769,7 @@ fn write_batch<O: GraphicsOutput>(
     batch: &[u8],
 ) -> BatchWriteOutcome {
     let permit = WritePermit { slot, control, revision };
-    let mut offset = 0;
+    let mut offset = 0usize;
     let mut multipart_active = false;
     while offset < batch.len() {
         if control.is_cancelled() {
@@ -1433,17 +831,15 @@ fn write_batch<O: GraphicsOutput>(
                     BatchWriteOutcome::Superseded,
                 );
             }
-            let mut emitted = 0;
-            let result = output.write_segment(&batch[offset..end], &permit, &mut emitted);
-            let emitted_end = offset.saturating_add(emitted).min(end);
-            multipart_active = multipart_state_after_complete_commands(
-                &batch[offset..emitted_end],
-                multipart_active,
-            );
-            let parser_reset_required =
-                emitted != 0 && !batch[offset..emitted_end].ends_with(b"\x1b\\");
+            let segment = batch.get(offset..end).unwrap_or_default();
+            let mut emitted = 0usize;
+            let result = output.write_segment(segment, &permit, &mut emitted);
+            let emitted_slice = segment.get(..emitted.min(segment.len())).unwrap_or_default();
+            multipart_active =
+                multipart_state_after_complete_commands(emitted_slice, multipart_active);
+            let parser_reset_required = emitted != 0 && !emitted_slice.ends_with(b"\x1b\\");
             match result {
-                Ok(true) if emitted == end - offset => {}
+                Ok(true) if emitted == segment.len() => {}
                 Ok(true) => {
                     return finish_interrupted_batch(
                         output,
@@ -1568,61 +964,8 @@ fn assert_writer_failed(control: &WriterControl, expected_parser_reset_required:
     );
 }
 
-fn multipart_state_after_complete_commands(bytes: &[u8], mut active: bool) -> bool {
-    let mut offset = 0;
-    while let Some(start) =
-        bytes[offset..].windows(3).position(|window| window == b"\x1b_G").map(|at| offset + at)
-    {
-        let header_start = start + 3;
-        let Some(end) = bytes[header_start..]
-            .windows(2)
-            .position(|window| window == b"\x1b\\")
-            .map(|at| header_start + at)
-        else {
-            break;
-        };
-        if let Some(header_end) = bytes[header_start..end].iter().position(|byte| *byte == b';') {
-            for parameter in
-                bytes[header_start..header_start + header_end].split(|byte| *byte == b',')
-            {
-                match parameter {
-                    b"m=1" => active = true,
-                    b"m=0" => active = false,
-                    _ => {}
-                }
-            }
-        }
-        offset = end + 2;
-    }
-    active
-}
-
-fn next_graphics_write_end(batch: &[u8], start: usize) -> Option<usize> {
-    let mut end = start;
-    while end < batch.len() {
-        let Some(terminator) = batch[end..]
-            .windows(2)
-            .position(|bytes| bytes == b"\x1b\\")
-            .map(|offset| end + offset + 2)
-        else {
-            if end > start && !batch[end..].windows(3).any(|bytes| bytes == b"\x1b_G") {
-                return Some(batch.len());
-            }
-            return (end > start).then_some(end);
-        };
-        if end > start && terminator - start > MAX_LOCKED_GRAPHICS_WRITE_BYTES {
-            break;
-        }
-        end = terminator;
-        if end - start >= MAX_LOCKED_GRAPHICS_WRITE_BYTES {
-            break;
-        }
-    }
-    (end > start).then_some(end)
-}
-
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 struct DoneOnDrop(Arc<WriterControl>);
