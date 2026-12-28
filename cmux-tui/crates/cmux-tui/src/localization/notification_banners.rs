@@ -18,14 +18,20 @@ impl NotificationBannersMessages {
     }
 }
 
-pub(super) const ENGLISH: NotificationBannersMessages = NotificationBannersMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> NotificationBannersMessages {
+    cmux_embed::packed_struct!(NotificationBannersMessages {
     banners_takes_nothing: "notification banners takes no words or flags, not {word}; run `cmux notification --help`",
     open_needs_id: "notification open needs a banner id: run `cmux notification banners` for the ids",
     open_one_id: "notification open takes one banner id and no flags: `cmux notification open <banner-id>`",
-};
+})
+}
 
-pub(super) const JAPANESE: NotificationBannersMessages = NotificationBannersMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> NotificationBannersMessages {
+    cmux_embed::packed_struct!(NotificationBannersMessages {
     banners_takes_nothing: "notification banners は語もフラグも取りません（{word} は不要です）。`cmux notification --help` を実行してください",
     open_needs_id: "notification open にはバナー ID が必要です。`cmux notification banners` で ID を確認してください",
     open_one_id: "notification open はバナー ID を 1 つだけ取り、フラグは取りません: `cmux notification open <banner-id>`",
-};
+})
+}

@@ -17,110 +17,71 @@ use cmux_customize::SURFACE_KEYS;
 use cmux_customize::schema::Schema;
 use serde_json::{Value, json};
 
-macro_rules! packed_doc {
-    ($packed:expr) => {{
-        static PACKED: cmux_embed::PackedStr = $packed;
-        &PACKED
-    }};
-}
+const RECIPE_COUNT: usize = 9;
 
-/// The extension recipe pages, by surface name (the page's file stem).
-static RECIPES: &[(&str, &cmux_embed::PackedStr)] = &[
-    (
-        "section",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/section.md"
-        ))),
-    ),
+static DOCS_PACK: cmux_embed::PackedFiles = cmux_embed::packed_files!([
+    ("section", include_str!("../../../../../../skills/cmux-extension-author/recipes/section.md")),
     (
         "live-section",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/live-section.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/recipes/live-section.md")
     ),
-    (
-        "pane",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/pane.md"
-        ))),
-    ),
-    (
-        "newtab",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/newtab.md"
-        ))),
-    ),
-    (
-        "widget",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/widget.md"
-        ))),
-    ),
-    (
-        "command",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/command.md"
-        ))),
-    ),
+    ("pane", include_str!("../../../../../../skills/cmux-extension-author/recipes/pane.md")),
+    ("newtab", include_str!("../../../../../../skills/cmux-extension-author/recipes/newtab.md")),
+    ("widget", include_str!("../../../../../../skills/cmux-extension-author/recipes/widget.md")),
+    ("command", include_str!("../../../../../../skills/cmux-extension-author/recipes/command.md")),
     (
         "composer-command",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/composer-command.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/recipes/composer-command.md")
     ),
     (
         "composer-mention",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/composer-mention.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/recipes/composer-mention.md")
     ),
     (
         "session-info",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/recipes/session-info.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/recipes/session-info.md")
     ),
-];
-
-/// The copy-paste prompts, by name (the page's file stem).
-static PROMPTS: &[(&str, &cmux_embed::PackedStr)] = &[
     (
         "sidebar-show",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/prompts/sidebar-show.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/sidebar-show.md")
     ),
     (
         "clone-app-flow",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/prompts/clone-app-flow.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/clone-app-flow.md")
     ),
     (
         "add-animation",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/prompts/add-animation.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/add-animation.md")
     ),
     (
         "new-tab-page",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/prompts/new-tab-page.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/new-tab-page.md")
     ),
     (
         "palette-command",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
-            "../../../../../../skills/cmux-extension-author/prompts/palette-command.md"
-        ))),
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/palette-command.md")
     ),
     (
         "composer-slash-command",
-        packed_doc!(cmux_embed::packed_str!(include_str!(
+        include_str!(
             "../../../../../../skills/cmux-extension-author/prompts/composer-slash-command.md"
-        ))),
+        )
     ),
-];
+]);
+
+/// The extension recipe pages, by surface name (the page's file stem).
+fn recipe_names() -> impl Iterator<Item = &'static str> {
+    DOCS_PACK.keys().take(RECIPE_COUNT)
+}
+
+fn recipe_entries() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DOCS_PACK.iter().take(RECIPE_COUNT)
+}
+
+/// Copy-paste prompts for common goals, by prompt name (the page's file stem).
+fn prompt_entries() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DOCS_PACK.iter().skip(RECIPE_COUNT)
+}
 
 /// cmux's motion scale: the default length of every chrome animation (hover, fold, fade, ...),
 /// the file `gen-motion-scale.py` writes the pages' `--cmux-motion-*` tokens from.
@@ -178,13 +139,13 @@ pub(super) fn surface_names() -> Vec<&'static str> {
     SURFACE_KEYS
         .iter()
         .map(|(what, _)| settings_name(what))
-        .chain(RECIPES.iter().map(|(name, _)| *name))
+        .chain(recipe_names())
         .chain(REFERENCES.iter().map(|(name, _)| *name))
         .collect()
 }
 
 pub(super) fn prompt_names() -> Vec<&'static str> {
-    PROMPTS.iter().map(|(name, _)| *name).collect()
+    DOCS_PACK.keys().skip(RECIPE_COUNT).collect()
 }
 
 /// The page's title line, without its `# Recipe: ` or `# Prompt: ` head.
@@ -529,7 +490,7 @@ pub(super) fn surfaces(schema: &Schema) -> Vec<Surface> {
     SURFACE_KEYS
         .iter()
         .map(|(what, keys)| settings_surface(schema, what, keys))
-        .chain(RECIPES.iter().map(|(name, page)| extension_surface(schema, name, page.get())))
+        .chain(recipe_entries().map(|(name, page)| extension_surface(schema, name, page)))
         .chain([actions_surface(), keybindings_surface(), motion_surface(schema)])
         .collect()
 }
@@ -558,7 +519,7 @@ fn prompt_of(name: &'static str, page: &'static str) -> Prompt {
 }
 
 pub(super) fn prompts() -> Vec<Prompt> {
-    PROMPTS.iter().map(|(name, page)| prompt_of(name, page.get())).collect()
+    prompt_entries().map(|(name, page)| prompt_of(name, page)).collect()
 }
 
 /// `docs` with no surface: one line per surface.
