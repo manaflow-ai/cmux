@@ -163,15 +163,28 @@ pub const MAX_ITEMS: usize = 10;
 /// for a subject with no PR number or one about internal work. It drops the
 /// area prefix (`App Store:`, `Cloud page:`, `fix(cloud):`) and trailing
 /// tracker tags (`(F11)`, `(cx-9ce.2.28)`), and keeps the sentence.
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.as_bytes().windows(needle.len()).any(|window| window.eq_ignore_ascii_case(needle))
+}
+
 pub fn person_line(subject: &str) -> Option<WhatsNewItem> {
     let subject = subject.trim();
-    let lower = subject.to_lowercase();
-    if INTERNAL_TERMS.iter().any(|term| lower.contains(term)) {
-        return None;
-    }
     let inside = subject.strip_suffix(')')?;
     let open = inside.rfind(" (#")?;
     let pr = inside.get(open + 3..)?.parse::<u64>().ok()?;
+    let has_internal_term = if subject.is_ascii() {
+        INTERNAL_TERMS.iter().any(|term| contains_ignore_ascii_case(subject, term))
+    } else {
+        let lower = subject.to_lowercase();
+        INTERNAL_TERMS.iter().any(|term| lower.contains(term))
+    };
+    if has_internal_term {
+        return None;
+    }
     let mut title = inside.get(..open)?.trim_end();
     while let Some(rest) = strip_tracker_tag(title) {
         title = rest;
@@ -186,7 +199,10 @@ pub fn person_line(subject: &str) -> Option<WhatsNewItem> {
     let title = title.trim();
     let mut chars = title.chars();
     let first = chars.next()?;
-    Some(WhatsNewItem { title: first.to_uppercase().chain(chars).collect(), pr })
+    let mut out = String::with_capacity(title.len());
+    out.extend(first.to_uppercase());
+    out.push_str(chars.as_str());
+    Some(WhatsNewItem { title: out, pr })
 }
 
 /// `title` without a trailing `(TAG)` whose every word carries a digit
@@ -226,13 +242,20 @@ fn strip_prefix(title: &str) -> Prefix<'_> {
     if scope && matches!(kind, "feat" | "fix" | "perf") {
         return Prefix::Area(rest);
     }
-    let words: Vec<&str> = head.split_whitespace().collect();
     let plain = !head.contains([',', ';', '(', ')', '.', '`']);
-    let Some(first) = words.first().filter(|_| words.len() <= 4 && plain) else {
+    if !plain {
+        return Prefix::None;
+    }
+    let mut words = head.split_whitespace();
+    let Some(first) = words.next() else {
         return Prefix::None;
     };
-    let first = first.to_ascii_lowercase();
-    if INTERNAL_AREAS.contains(&first.as_str()) || INTERNAL_TYPES.contains(&first.as_str()) {
+    if words.nth(3).is_some() {
+        return Prefix::None;
+    }
+    if INTERNAL_AREAS.iter().any(|a| first.eq_ignore_ascii_case(a))
+        || INTERNAL_TYPES.iter().any(|t| first.eq_ignore_ascii_case(t))
+    {
         return Prefix::Internal;
     }
     Prefix::Area(rest)
