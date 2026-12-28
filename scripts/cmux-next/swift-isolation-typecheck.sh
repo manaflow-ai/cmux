@@ -57,7 +57,13 @@ resolve_base() {
   # and HEAD^2 = PR head. Use HEAD^1 directly so a stale origin/feat-cmux-next ref in a reused
   # warm checkout slot never inflates a small PR diff into days of unrelated merged commits.
   p_line="$(git rev-list --parents -n 1 HEAD 2>/dev/null || true)"
-  read -r _ p1 p2 extra <<< "$p_line"
+  set -f
+  # shellcheck disable=SC2086
+  set -- $p_line
+  set +f
+  p1="${2:-}"
+  p2="${3:-}"
+  extra="${4:-}"
   if [ -n "$p1" ] && [ -n "$p2" ] && [ -z "$extra" ]; then
     subj="$(git log -1 --format=%s HEAD 2>/dev/null || true)"
     if [[ "$subj" =~ $gh_merge_re ]] && [ "${BASH_REMATCH[1]}" = "$p2" ] && [ "${BASH_REMATCH[2]}" = "$p1" ]; then
