@@ -67,24 +67,40 @@ public nonisolated struct AcpmuxHarnessRow: Sendable, Equatable {
 }
 
 extension AcpmuxStatusClient {
-    /// `_acpmux/harnesses`: every harness the daemon offers.
-    @concurrent static func harnesses(socketPath: String, deadline: Duration = .seconds(5)) async throws -> ResultBox {
-        ResultBox(try await call(socketPath: socketPath, method: "_acpmux/harnesses", deadline: deadline))
+    /// `_acpmux/harnesses`: every harness the daemon offers. Reuses `session` when provided.
+    @concurrent static func harnesses(socketPath: String, session: AcpmuxStatusSession? = nil,
+                                      deadline: Duration = .seconds(5)) async throws -> ResultBox {
+        if let session {
+            return ResultBox(try await session.call(method: "_acpmux/harnesses", deadline: deadline))
+        }
+        return ResultBox(try await call(socketPath: socketPath, method: "_acpmux/harnesses", deadline: deadline))
     }
 }
 
 extension AcpmuxEnvironment {
     /// The daemon's harnesses (Settings > Agents). Throws when the daemon does not answer.
-    @concurrent public nonisolated func harnessRows() async throws -> [AcpmuxHarnessRow] {
-        AcpmuxHarnessRow.rows(from: try await AcpmuxStatusClient.harnesses(socketPath: socketPath).value)
+    @concurrent public nonisolated func harnessRows(session: AcpmuxStatusSession? = nil) async throws -> [AcpmuxHarnessRow] {
+        AcpmuxHarnessRow.rows(from: try await AcpmuxStatusClient.harnesses(socketPath: socketPath, session: session).value)
     }
 
     /// The daemon's `_acpmux/harnesses` answer as JSON (cmux-cloud-start-core `hybrid_gui` reads
     /// it); nil when the daemon does not answer within `deadline`.
     // timeout: a start-path probe; past it the chat starts the plain way (catalog nil), it never fails.
-    @concurrent public nonisolated func harnessCatalog(deadline: Duration = .seconds(1)) async -> Data? {
-        guard let answer = try? await AcpmuxStatusClient.harnesses(socketPath: socketPath, deadline: deadline) else { return nil }
+    @concurrent public nonisolated func harnessCatalog(session: AcpmuxStatusSession? = nil,
+                                                       deadline: Duration = .seconds(1)) async -> Data? {
+        guard let answer = try? await AcpmuxStatusClient.harnesses(socketPath: socketPath, session: session,
+                                                                   deadline: deadline) else { return nil }
         return try? JSONSerialization.data(withJSONObject: answer.value)
+    }
+
+    /// True when a `_acpmux/harnesses_changed` notification may have changed harness profiles or models.
+    /// Skips `newChatTrio`-only and `startMode`-only notes so catalog watchers do not re-fetch
+    /// `_acpmux/harnesses` when neither profiles nor icons changed.
+    nonisolated static func isHarnessCatalogChange(_ line: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let params = object["params"] as? [String: Any], !params.isEmpty else { return true }
+        if params["harnesses"] != nil { return true }
+        return !params.keys.allSatisfy { $0 == "newChatTrio" || $0 == "startMode" }
     }
 
     /// The shell line that runs this app's acpmux with `arguments` against this daemon's home
@@ -102,5 +118,49 @@ extension AcpmuxEnvironment {
         let quote = { (word: String) in "'" + word + "'" }
         let env = childEnvironment.sorted { $0.key < $1.key }.map { "\($0.key)=\(quote($0.value))" }
         return (env + [quote(executable.path)] + arguments.map(quote)).joined(separator: " ")
+    }
+}
+
+/// Holds one reusable ``AcpmuxStatusSession`` per `socketPath` for callers that refresh repeatedly.
+@MainActor
+public final class AcpmuxStatusSessionSlot {
+    private var current: (path: String, session: AcpmuxStatusSession)?
+    public init() {}
+
+    public func session(for socketPath: String) -> AcpmuxStatusSession {
+        if let current, current.path == socketPath { return current.session }
+        if let previous = current {
+            // task-owner: one-shot teardown of replaced status session; ends immediately
+            Task { await previous.session.invalidate() }
+        }
+        let created = AcpmuxStatusSession(socketPath: socketPath)
+        current = (socketPath, created)
+        return created
+    }
+
+    public func invalidate() {
+        guard let previous = current else { return }
+        current = nil
+        // task-owner: one-shot teardown of owned status session; ends immediately
+        Task { await previous.session.invalidate() }
+    }
+}
+
+/// Coalesces overlapping `@MainActor` async refreshes into at most one active pass plus one trailing pass.
+@MainActor
+public final class AcpmuxRefreshCoalescer {
+    private var running = false
+    private var pending = false
+    public init() {}
+
+    public func run(_ work: @MainActor () async -> Void) async {
+        if running { pending = true; return }
+        running = true
+        defer { running = false }
+        // wakeup-allow: bounded by pending, cleared before each pass and only re-set by an overlapping call
+        repeat {
+            pending = false
+            await work()
+        } while pending && !Task.isCancelled
     }
 }

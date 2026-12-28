@@ -160,6 +160,38 @@ struct AcpmuxStatusReuseTests {
         #expect(counter.withLock { $0 } == 1, "a timed-out call must not open a reconnect socket")
     }
 
+    @Test func harnessesReadsReuseOneSocketAndInitializeOnce() async throws {
+        let transports = OSAllocatedUnfairLock(initialState: [MockStatusTransport]())
+        let session = AcpmuxStatusSession(socketPath: "/tmp/harnesses-reuse.sock", idleTimeout: .seconds(60)) { _ in
+            let transport = MockStatusTransport(closeAfterCalls: nil)
+            transports.withLock { $0.append(transport) }
+            return AcpmuxStatusPool.ManagedTransport(transport: transport, close: {
+                Task { await transport.markClosed() }
+            })
+        }
+        let env = AcpmuxEnvironment(executable: URL(fileURLWithPath: "/usr/bin/true"),
+                                    home: URL(fileURLWithPath: "/tmp/harnesses-home"),
+                                    socketPath: "/tmp/harnesses-reuse.sock",
+                                    childEnvironment: [:])
+
+        let data1 = try await env.harness(.list, session: session)
+        let rows1 = try await env.harnessRows(session: session)
+        let catalog1 = await env.harnessCatalog(session: session)
+        let data2 = try await env.harness(.list, session: session)
+
+        #expect(!data1.isEmpty)
+        #expect(!data2.isEmpty)
+        #expect(catalog1 != nil)
+        #expect(rows1.map(\.id) == ["claude"])
+        let created = transports.withLock { $0 }
+        #expect(created.count == 1, "repeated _acpmux/harnesses reads must reuse one socket")
+        let requests = await created[0].sentRequests
+        #expect(requests.filter { $0.method == "initialize" }.count == 1)
+        #expect(requests.filter { $0.method == "_acpmux/harnesses" }.count == 4)
+
+        await session.invalidate()
+    }
+
     private actor MockStatusTransport: AcpmuxRPCTransport {
         let closeAfterCalls: Int?
         let hangMethod: String?
@@ -226,6 +258,8 @@ struct AcpmuxStatusReuseTests {
                     result = ["matches": [["sessionId": "sess-1", "cwd": "/tmp/project"]]]
                 } else if method == "_acpmux/info" {
                     result = ["pending": []]
+                } else if method == "_acpmux/harnesses" {
+                    result = ["harnesses": ["claude": ["kind": "claude-stdio", "displayName": "Claude"]]]
                 } else if method == "_acpmux/mail/wait" {
                     result = ["messages": [], "nextCursor": 5]
                 } else if hostPressure == true {
