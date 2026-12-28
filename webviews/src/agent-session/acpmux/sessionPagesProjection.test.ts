@@ -97,7 +97,11 @@ describe("SessionPager field projection", () => {
         { id: "plan", name: "Plan", description: "Plan mode ".repeat(10) },
         { id: "code", name: "Code", description: "Code mode ".repeat(10) },
       ],
-      configOptions: Array.from({ length: 8 }, (_, i) => ({ id: `opt-${i}`, value: "default", options: ["a", "b", "c"] })),
+      configOptions: Array.from({ length: 8 }, (_, i) => ({
+        id: `opt-${i}`,
+        value: "default",
+        options: ["a", "b", "c"],
+      })),
       timeBreakdown: { modelMs: 120000, toolsMs: 45000, samples: Array.from({ length: 120 }, () => 123) },
       contextBreakdown: { system: 40000, tools: 30000, messages: 50000, detail: "c".repeat(600) },
       usageLimits: { windows: [{ id: "5h", usedPercent: 42, resetsAt: 1760010000000 }] },
