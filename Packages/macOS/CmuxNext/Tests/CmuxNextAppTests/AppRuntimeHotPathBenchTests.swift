@@ -9,7 +9,7 @@ import CmuxNextFilesUI
 import CmuxNextPages
 import CmuxNextPalette
 import CmuxNextSettings
-import CmuxNextTerminal
+@testable import CmuxNextTerminal
 import CryptoKit
 import Foundation
 import Testing
@@ -19,31 +19,55 @@ struct AppRuntimeHotPathBenchTests {
     // MARK: - Release (-O) Microbenchmarks
 
     @Test func releaseHotPathMicrobenchmarks() throws {
-        let scale = 50
+        let env = ProcessInfo.processInfo.environment
+        let scale = max(1, Int(env["CMUX_BENCH_SCALE"] ?? "") ?? 10)
+        let rounds = max(1, Int(env["CMUX_BENCH_ROUNDS"] ?? "") ?? 5)
 
         let clock = ContinuousClock()
+        func toNs(_ d: Duration) -> Double {
+            Double(d.components.seconds) * 1e9 + Double(d.components.attoseconds) / 1e9
+        }
+        func median(_ xs: [Double]) -> Double {
+            let s = xs.sorted()
+            return s[s.count / 2]
+        }
         func measure(_ label: String, iterations: Int, before: () -> Int, after: () -> Int) {
             var warm = 0
             for _ in 0..<max(1, iterations / 10) {
                 warm &+= before()
                 warm &+= after()
             }
-            var sinkBefore = warm
-            let t0 = clock.now
-            for _ in 0..<iterations { sinkBefore &+= before() }
-            let dBefore = t0.duration(to: clock.now)
-
-            var sinkAfter = warm
-            let t1 = clock.now
-            for _ in 0..<iterations { sinkAfter &+= after() }
-            let dAfter = t1.duration(to: clock.now)
-
-            let nsBefore = Double(dBefore.components.seconds) * 1e9 + Double(dBefore.components.attoseconds) / 1e9
-            let nsAfter = Double(dAfter.components.seconds) * 1e9 + Double(dAfter.components.attoseconds) / 1e9
-            let perBefore = nsBefore / Double(iterations)
-            let perAfter = nsAfter / Double(iterations)
+            var beforePerOp: [Double] = []
+            var afterPerOp: [Double] = []
+            beforePerOp.reserveCapacity(rounds)
+            afterPerOp.reserveCapacity(rounds)
+            for round in 0..<rounds {
+                var sinkBefore = warm
+                var sinkAfter = warm
+                let dBefore: Duration
+                let dAfter: Duration
+                if round % 2 == 0 {
+                    let t0 = clock.now
+                    for _ in 0..<iterations { sinkBefore &+= before() }
+                    dBefore = t0.duration(to: clock.now)
+                    let t1 = clock.now
+                    for _ in 0..<iterations { sinkAfter &+= after() }
+                    dAfter = t1.duration(to: clock.now)
+                } else {
+                    let t1 = clock.now
+                    for _ in 0..<iterations { sinkAfter &+= after() }
+                    dAfter = t1.duration(to: clock.now)
+                    let t0 = clock.now
+                    for _ in 0..<iterations { sinkBefore &+= before() }
+                    dBefore = t0.duration(to: clock.now)
+                }
+                #expect(sinkBefore == sinkAfter, "Benchmark parity mismatch for \(label)")
+                beforePerOp.append(toNs(dBefore) / Double(iterations))
+                afterPerOp.append(toNs(dAfter) / Double(iterations))
+            }
+            let perBefore = median(beforePerOp)
+            let perAfter = median(afterPerOp)
             let speedup = perAfter > 0 ? perBefore / perAfter : 0
-            precondition(sinkBefore == sinkAfter)
             print(String(format: "BENCH | %-44s | %10.1f ns | %10.1f ns | %6.1fx", (label as NSString).utf8String ?? "", perBefore, perAfter, speedup))
         }
 
@@ -126,7 +150,11 @@ struct AppRuntimeHotPathBenchTests {
             background: .init(r: 0x1e, g: 0x1e, b: 0x2e),
             foreground: .init(r: 0xcd, g: 0xd6, b: 0xf4),
             palette: [],
-            cursor: .init(r: 0xf5, g: 0xe0, b: 0xdc)
+            selectionBackground: nil,
+            selectionForeground: nil,
+            cursor: .init(r: 0xf5, g: 0xe0, b: 0xdc),
+            backgroundOpacity: 1,
+            backgroundBlur: 0
         )
         measure("TerminalDefaultColors.init (3 hex colors)", iterations: 500 * scale,
                 before: { AppRuntimeHotPathParityTests.refTerminalDefaultColors(ghosttyColors).foreground.utf8.count },

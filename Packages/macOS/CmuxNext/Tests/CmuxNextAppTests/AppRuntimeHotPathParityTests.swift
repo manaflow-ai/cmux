@@ -9,7 +9,7 @@ import CmuxNextFilesUI
 import CmuxNextPages
 import CmuxNextPalette
 import CmuxNextSettings
-import CmuxNextTerminal
+@testable import CmuxNextTerminal
 import CryptoKit
 import Foundation
 import Testing
@@ -235,10 +235,12 @@ struct AppRuntimeHotPathParityTests {
         let sampleRecents: [CmuxNextSettings.JSONValue] = (0..<60).map { i in
             .object(["key": .string("emoji:\(i)"), "count": .number(Double(i % 7)), "last": .number(Double(1_700_000_000 + (i * 13) % 41))])
         }
+        var theirsRecents = sampleRecents
+        theirsRecents.append(.object(["key": .string("neg"), "count": .number(-5), "last": .number(-10)]))
         let theirs: CmuxNextSettings.JSONValue = .object([
             "tone": .number(2),
             "symbolMode": .string("hierarchical"),
-            "recents": .array(sampleRecents + [.object(["key": .string("neg"), "count": .number(-5), "last": .number(-10)])]),
+            "recents": .array(theirsRecents),
             "nested": .array([.null, .bool(true), .bool(false), .number(3.25), .string("hi café")]),
         ])
         let ours: CmuxNextSettings.JSONValue = .object([
@@ -411,8 +413,8 @@ struct AppRuntimeHotPathParityTests {
 
     @Test func terminalColorSyncParity() {
         let colors: [GhosttyThemeColors] = [
-            GhosttyThemeColors(background: .init(r: 0, g: 0, b: 0), foreground: .init(r: 255, g: 255, b: 255), palette: [], cursor: .init(r: 0x0a, g: 0xbc, b: 0xde)),
-            GhosttyThemeColors(background: .init(r: 0x1e, g: 0x1e, b: 0x2e), foreground: .init(r: 0xcd, g: 0xd6, b: 0xf4), palette: [], cursor: nil),
+            GhosttyThemeColors(background: .init(r: 0, g: 0, b: 0), foreground: .init(r: 255, g: 255, b: 255), palette: [], selectionBackground: nil, selectionForeground: nil, cursor: .init(r: 0x0a, g: 0xbc, b: 0xde), backgroundOpacity: 1, backgroundBlur: 0),
+            GhosttyThemeColors(background: .init(r: 0x1e, g: 0x1e, b: 0x2e), foreground: .init(r: 0xcd, g: 0xd6, b: 0xf4), palette: [], selectionBackground: nil, selectionForeground: nil, cursor: nil, backgroundOpacity: 1, backgroundBlur: 0),
         ]
         for theme in colors {
             #expect(TerminalDefaultColors(theme) == Self.refTerminalDefaultColors(theme))
@@ -503,13 +505,13 @@ struct AppRuntimeHotPathParityTests {
     @Test func fileExplorerGitIndexParity() {
         let top = "/Users/dev/project"
         let parsed: [String: FileGitState] = [
-            ("README.md", .modified),
-            ("Sources/App/Main.swift", .modified),
-            ("Sources/App/Sub/Helper.swift", .added),
-            ("Sources/Core/Engine.swift", .untracked),
-            ("Tests/Unit/Spec.swift", .deleted),
-            ("trailing/slash/", .modified),
-            ("double//slash/file.swift", .renamed),
+            "README.md": .modified,
+            "Sources/App/Main.swift": .modified,
+            "Sources/App/Sub/Helper.swift": .added,
+            "Sources/Core/Engine.swift": .untracked,
+            "Tests/Unit/Spec.swift": .deleted,
+            "trailing/slash/": .modified,
+            "double//slash/file.swift": .renamed,
         ]
         let actual = FileExplorerModel.buildGitIndex(topPath: top, parsed: parsed)
         let expected = Self.refBuildGitIndex(topPath: top, parsed: parsed)
