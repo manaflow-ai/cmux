@@ -232,6 +232,7 @@ where
         Handed::Sent => {}
         Handed::Partly(why) => {
             tracing::warn!("pipe host: a dialed pipe's hand-off broke after its descriptor: {why}");
+            end_client(&cli);
             return Ok(());
         }
     }
@@ -239,6 +240,7 @@ where
         Ok(host) => host,
         Err(e) => {
             tracing::warn!("pipe host: a dialed pipe's first transport: {e}");
+            end_client(&cli);
             return Ok(());
         }
     };
@@ -251,9 +253,7 @@ where
     let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
     let Ok(taken) = tokio::time::timeout(wait, host.read_exact(&mut hello)).await else {
         tracing::warn!("pipe host: it did not take a dialed pipe within {wait:?}; closing it");
-        // A copy still waits in the hung host's socket, so a close alone would not reach the
-        // client.
-        let _ = cli.shutdown(std::net::Shutdown::Both);
+        end_client(&cli);
         return Ok(());
     };
     drop(cli);
@@ -269,6 +269,12 @@ where
     }
     bridge(first, host).await;
     Ok(())
+}
+
+/// End a client whose descriptor went to a host that did not take it. A copy may still wait in that
+/// host's socket, so closing this one alone would not reach the client.
+fn end_client(cli: &std::os::unix::net::UnixStream) {
+    let _ = cli.shutdown(std::net::Shutdown::Both);
 }
 
 async fn reach(socket: &Path) -> Result<UnixStream, String> {
