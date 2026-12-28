@@ -47,9 +47,7 @@ final class NotificationsPanelController {
 
     var isShown: Bool { (panel?.isVisible ?? false) && !motion.isClosing }
 
-    func toggle() {
-        if isShown { close() } else { show() }
-    }
+    func toggle() { if isShown { close() } else { show() } }
 
     /// The row an invocation names; nil when it names none. A row the
     /// panel no longer lists is refused rather than read as "latest unread".
@@ -188,11 +186,8 @@ final class NotificationsPanelController {
     }
 
     private func syncPrewarm() {
-        let selectedRow = selection.index(in: rows).map { rows[$0] }
-        let located = prewarm.targetRow(selected: selectedRow)?.surface.flatMap { context.services.notifications.locate(surface: $0, in: context.daemon.store) }
-        prewarm.sync(receiver: context.services.windows.active?.sidebar, workspace: located?.workspace.id, tab: located?.tab.id) {
-            $0.noteHoverWorkspace($1.map(WorkspaceID.init)); $0.noteHoverTab($2)
-        }
+        let located = prewarm.targetRow(selected: selection.index(in: rows).map { rows[$0] })?.surface.flatMap { context.services.notifications.locate(surface: $0, in: context.daemon.store) }
+        prewarm.sync(receiver: context.services.windows.active?.sidebar, workspace: located?.workspace.id, tab: located?.tab.id) { $0.noteHoverWorkspace($1.map(WorkspaceID.init)); $0.noteHoverTab($2) }
     }
 
     // MARK: Actions
