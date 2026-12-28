@@ -152,7 +152,7 @@ impl Admission {
         }
         let lock = session.prompt_admission.clone().lock_owned();
         let due = self.answer_due().min(Instant::now() + ADMISSION_BOUND);
-        let Ok(guard) = tokio::time::timeout_at(due, lock).await else {
+        let Ok(guard) = crate::timeout_at(due, lock).await else {
             tracing::warn!(session = %session.id, "prompt admission wait lapsed: the prompt goes on unordered");
             return;
         };

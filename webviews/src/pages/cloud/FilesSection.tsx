@@ -5,6 +5,7 @@
 // is running until its `file.transfer.changed` event; a busy refusal shows a message with Retry
 // (retry-prompt-ok: it runs the push or pull again, which opens the host's file panel again). A
 // machine whose daemon has no file ops yet (`fs-v1`) shows "Not available yet" for that machine.
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
@@ -212,20 +213,25 @@ function FileRows({
   // between the list and the body resizes (a machine's sections loading above it), never on a scroll.
   const [scrollMargin, setScrollMargin] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const measureMargin = useCallback(() => {
+  const lastMetricsRef = useRef({ margin: 0, height: 0 });
+  const readMetrics = useCallback(() => {
     const scroller = findViewport();
     const start = list.current;
-    if (!scroller || !start || scroller === start) return;
-    const next =
+    if (!scroller || !start || scroller === start || scroller.clientHeight <= 0) return undefined;
+    const margin =
       start.getBoundingClientRect().top -
       scroller.getBoundingClientRect().top +
       scroller.scrollTop -
       scroller.clientTop;
-    setScrollMargin((previous) => (previous === next ? previous : next));
-    setViewportHeight(scroller.clientHeight);
+    return { margin, height: scroller.clientHeight };
   }, [findViewport]);
   useLayoutEffect(() => {
-    measureMargin();
+    const initial = readMetrics();
+    if (initial) {
+      lastMetricsRef.current = initial;
+      setScrollMargin((previous) => (previous === initial.margin ? previous : initial.margin));
+      setViewportHeight((previous) => (previous === initial.height ? previous : initial.height));
+    }
     const scroller = findViewport();
     if (!scroller) return;
     const targets: Element[] = [];
@@ -236,8 +242,21 @@ function FileRows({
         targets.push(sibling);
       if (node === scroller) break;
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [findViewport, measureMargin]);
+    let observing = false;
+    const stop = observeElementsResize(targets, () => {
+      const next = readMetrics();
+      if (!next) return;
+      if (next.margin === lastMetricsRef.current.margin && next.height === lastMetricsRef.current.height) return;
+      const commit = () => {
+        lastMetricsRef.current = next;
+        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
+  }, [findViewport, readMetrics]);
 
   const pathOf = useCallback((entry: FsEntry) => entry.path ?? joinPath(folder, entry.name ?? ""), [folder]);
   // An entry's place by its path, built once per listing: focus finds its row without a scan.

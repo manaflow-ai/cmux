@@ -180,7 +180,7 @@ async fn turn(mut cmd: tokio::process::Command, limit: Duration) -> Result<Outco
         }
         child.wait_with_output().await
     };
-    match tokio::time::timeout(limit, run).await {
+    match crate::timeout(limit, run).await {
         Ok(Ok(out)) => Ok(Outcome {
             success: out.status.success(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),

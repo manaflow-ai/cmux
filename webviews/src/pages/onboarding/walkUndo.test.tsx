@@ -113,6 +113,40 @@ describe("intro walk: Undo / Redo", () => {
     expect(redo().disabled).toBe(true);
     await done();
   });
+
+  test("Cmd+Z ignores defaultPrevented, IME composition, and editable input fields", async () => {
+    const { calls, root, land, done } = await mount();
+    await act(async () => root.querySelector<HTMLInputElement>('input[name="look"][value="studio"]')!.click());
+    await land(asValues(writesOf(calls[0])));
+    calls.length = 0;
+
+    const search = document.createElement("input");
+    search.type = "search";
+    const untyped = document.createElement("input");
+    root.append(search, untyped);
+
+    await act(async () => {
+      const prevented = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true });
+      prevented.preventDefault();
+      window.dispatchEvent(prevented);
+
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", metaKey: true, isComposing: true, bubbles: true, cancelable: true }),
+      );
+
+      const ime229 = new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true });
+      Object.defineProperty(ime229, "keyCode", { value: 229 });
+      window.dispatchEvent(ime229);
+
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }));
+      untyped.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(calls).toEqual([]);
+
+    await act(async () => cmdZ());
+    expect(calls.length).toBe(1);
+    await done();
+  });
 });
 
 describe("restoreWrites", () => {

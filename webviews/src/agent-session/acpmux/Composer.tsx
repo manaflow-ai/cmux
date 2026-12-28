@@ -56,6 +56,7 @@ import type { Project } from "./ProjectChooser";
 import { ComposerContext, ComposerBranch } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, useStripSlot } from "./locationRow";
+import { useSessionScopedState } from "./useSessionScopedState";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import type { QueueReturns } from "./composerRestore";
 import type { ComposerQueueHandle } from "./ComposerQueue";
@@ -1034,15 +1035,14 @@ function ComposerFrame({
       stopVisibility();
     };
   }, [promptText]);
-  const [doneWhen, setDoneWhen] = useState("");
+  const [doneWhen, setDoneWhen] = useSessionScopedState(sessionId, "");
   const outcomeFieldId = useId();
   const doneWhenRef = useRef(doneWhen);
   // A relay's message goes as typed: no done-when.
   const outcomeAskEnabled = experimentArm(outcomeAsk) === "on" && !relayed;
-  useEffect(() => {
-    doneWhenRef.current = "";
-    setDoneWhen("");
-  }, [sessionId]);
+  useLayoutEffect(() => {
+    doneWhenRef.current = doneWhen;
+  }, [doneWhen]);
   /// Shell mode: plain monospace field, Enter runs a command. The markdown prompt stays mounted beneath, keeping its draft.
   const [shell, setShell] = useState(false);
   const [shellText, setShellText] = useState("");

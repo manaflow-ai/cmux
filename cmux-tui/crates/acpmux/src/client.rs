@@ -268,7 +268,7 @@ impl Client {
         // and past the client bound the call ends with that error (`client_deadline.rs`): one that
         // accepts and never answers held 515 `ls` clients on cmux16.
         let bound = crate::client_deadline::bound();
-        let init = match tokio::time::timeout(
+        let init = match crate::timeout(
             bound,
             crate::slow_notice::noted(
                 "the connection's hello",
@@ -559,7 +559,7 @@ impl Client {
         let reply = match crate::client_deadline::armed() {
             Some(crate::client_deadline::Kind::Read) => {
                 let bound = crate::client_deadline::bound();
-                match tokio::time::timeout(bound, rx).await {
+                match crate::timeout(bound, rx).await {
                     Ok(reply) => reply,
                     Err(_) => {
                         return Err(crate::client_deadline::not_answering(

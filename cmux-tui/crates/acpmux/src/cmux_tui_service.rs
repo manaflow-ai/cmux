@@ -526,7 +526,7 @@ async fn read_early<R: AsyncRead + Unpin>(
         .min(crate::hub_carrier::HubCarrier::EARLY_BYTES);
     let mut early = vec![0u8; take];
     if take > 0 {
-        tokio::time::timeout(EARLY_READ_BOUND, reader.read_exact(&mut early))
+        crate::timeout(EARLY_READ_BOUND, reader.read_exact(&mut early))
             .await
             .map_err(|_| "the early bytes did not arrive in time".to_owned())
             .and_then(|read| read.map_err(|e| format!("the early bytes: {e}")))

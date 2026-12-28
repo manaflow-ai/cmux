@@ -1672,7 +1672,7 @@ async fn wait_for_process_completions(
     completions: &[Arc<ProcessCompletion>],
     timeout: std::time::Duration,
 ) -> bool {
-    tokio::time::timeout(
+    crate::timeout(
         timeout,
         futures_util::future::join_all(completions.iter().map(|completion| completion.wait())),
     )
@@ -2104,7 +2104,7 @@ async fn wait_and_reap_pty_child(
 async fn wait_for_child_exit_hint(
     child_events: &mut tokio::signal::unix::Signal,
 ) -> std::io::Result<()> {
-    match tokio::time::timeout(CHILD_REAP_POLL_INTERVAL, child_events.recv()).await {
+    match crate::timeout(CHILD_REAP_POLL_INTERVAL, child_events.recv()).await {
         Ok(Some(())) | Err(_) => Ok(()),
         Ok(None) => Err(std::io::Error::other("SIGCHLD listener closed before the child exited")),
     }

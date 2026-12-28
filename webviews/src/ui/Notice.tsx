@@ -152,7 +152,18 @@ export function Notice({
   }));
   const role = noticeRole(kind);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || !onDismiss || event.defaultPrevented) return;
+    if (
+      event.key !== "Escape" ||
+      !onDismiss ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     onDismiss();
