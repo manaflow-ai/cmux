@@ -3,6 +3,7 @@
 //! admits this verb. No client-selected socket, machine or control params.
 
 use crate::server::native_owner::MuxNativeOwnerExt;
+use cmux_scope::ThreadBuilderExt as _;
 #[path = "agent_inventory_watch.rs"]
 pub(super) mod watch;
 
@@ -153,7 +154,7 @@ pub(super) fn try_handle(
     let spawned = std::thread::Builder::new()
         .name("mux-agent-inventory".into())
         .stack_size(256 * 1024)
-        .spawn(move || {
+        .spawn_erased(move || {
             let result = read(&socket, mode).map(|mut value| {
                 if let Some(machine) = owner_echo {
                     value.insert("machine", json!(machine));

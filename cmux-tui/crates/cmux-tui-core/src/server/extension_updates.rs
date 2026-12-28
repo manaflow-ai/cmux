@@ -7,6 +7,7 @@
 //! it. The check only offers; `cmux apps update` or the Extensions page
 //! installs.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -22,8 +23,9 @@ const WAKE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Starts the check's thread; it ends with the daemon.
 pub(crate) fn start(mux: &Arc<Mux>) {
     let weak = Arc::downgrade(mux);
-    let _ =
-        std::thread::Builder::new().name("cmux-extension-updates".into()).spawn(move || run(&weak));
+    let _ = std::thread::Builder::new()
+        .name("cmux-extension-updates".into())
+        .spawn_erased(move || run(&weak));
 }
 
 fn run(weak: &Weak<Mux>) {

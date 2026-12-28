@@ -7,6 +7,7 @@
 use super::MessageWriter;
 use super::OutboundStream;
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 
 use super::INITIAL_BROWSER_RESIZE_TIMEOUT;
 use super::SHARED_SIZING_CAPABILITY;
@@ -92,7 +93,7 @@ fn spawn_notification_stream(
     }
     std::thread::Builder::new()
         .name("mux-attach-notifications".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             let interrupt = StreamInterrupt::new();
             writer.register_interrupt(&interrupt);
             outbound_stream.register_interrupt(&interrupt);

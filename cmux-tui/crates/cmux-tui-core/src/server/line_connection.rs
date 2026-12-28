@@ -3,6 +3,7 @@
 //! admission before anything parses or dispatches it.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 pub(super) fn handle_connection_with_permit(
     mux: Arc<Mux>,
@@ -81,7 +82,7 @@ pub(super) fn serve_line_connection(
     let writer_outbound = outbound;
     let writer_close = writer.clone();
     let Ok(writer_thread) =
-        std::thread::Builder::new().name("mux-line-out".into()).spawn(move || {
+        std::thread::Builder::new().name("mux-line-out".into()).spawn_erased(move || {
             while let Some(item) = writer_outbound.recv() {
                 writer_close.input_lane.raise_this_thread_if_marked();
                 input_qos::note_thread_qos("mux-line-out");

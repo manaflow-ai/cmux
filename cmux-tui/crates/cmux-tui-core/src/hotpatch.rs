@@ -23,6 +23,7 @@
 //! over the workspace's own tungstenite and serde_json, so the feature adds
 //! `subsecond` alone instead of dioxus-core and its tree.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io;
 
 use serde::Deserialize;
@@ -57,11 +58,12 @@ pub fn connect() {
         subsecond::aslr_reference(),
         std::process::id()
     );
-    let spawned = std::thread::Builder::new().name("cmux-hotpatch".into()).spawn(move || {
-        if let Err(error) = receive(&uri) {
-            eprintln!("cmux-tui: hotpatch: devserver link ended: {error}");
-        }
-    });
+    let spawned =
+        std::thread::Builder::new().name("cmux-hotpatch".into()).spawn_erased(move || {
+            if let Err(error) = receive(&uri) {
+                eprintln!("cmux-tui: hotpatch: devserver link ended: {error}");
+            }
+        });
     if let Err(error) = spawned {
         eprintln!("cmux-tui: hotpatch: could not start the devserver link: {error}");
     }

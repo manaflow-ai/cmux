@@ -11,6 +11,7 @@
 //! here logs them. Transcripts are read by the adapters only for metadata.
 
 use cmux_json::JsonSet as _;
+use cmux_scope::ThreadBuilderExt as _;
 
 pub(crate) mod activity;
 pub(crate) mod brand;
@@ -149,7 +150,7 @@ impl ChatService {
         let mut changes = self.subscribe();
         // task-owner: the chat service; ends when it is dropped (the change channel closes).
         let started =
-            std::thread::Builder::new().name("acpmux-chat-text".into()).spawn(move || {
+            std::thread::Builder::new().name("acpmux-chat-text".into()).spawn_erased(move || {
                 if let Some(service) = service.upgrade() {
                     service.text.load();
                 }

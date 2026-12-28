@@ -5,12 +5,13 @@
 //! `update-check: …`) to the client log. A failed fetch keeps the cache.
 
 use crate::{feature_flags, update_notice};
+use cmux_scope::ThreadBuilderExt as _;
 
 const LOG_AREA: &str = "background-checks";
 
 /// Starts the checks on a thread of their own.
 pub(super) fn spawn() {
-    let _ = std::thread::Builder::new().name("background-checks".into()).spawn(|| {
+    let _ = std::thread::Builder::new().name("background-checks".into()).spawn_erased(|| {
         let line = flags();
         crate::client_log::info(LOG_AREA, &format!("feature-flags: {line}"));
         let line = update_check();

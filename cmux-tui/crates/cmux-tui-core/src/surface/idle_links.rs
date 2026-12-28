@@ -15,6 +15,7 @@
 //! no extra thread. Its cost per wake is the sockets that woke, not the ones
 //! parked.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{BTreeSet, HashMap};
 use std::os::fd::AsRawFd;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -98,7 +99,7 @@ pub(super) fn park<T: Send + 'static>(
         // is released; a failed start leaves it there.
         let started = std::thread::Builder::new()
             .name("terminal-idle-links".into())
-            .spawn(move || wait_for_links(links));
+            .spawn_erased(move || wait_for_links(links));
         if started.is_err() {
             let _ = links.registry.deregister(&mut SourceFd(&fd));
             return Err(work);

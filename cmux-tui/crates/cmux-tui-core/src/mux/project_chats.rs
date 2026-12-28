@@ -35,6 +35,7 @@
 //! lists since, so its kept list is forgotten and a new connection reads the
 //! index again.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -110,7 +111,7 @@ impl Mux {
         let spawned = std::thread::Builder::new()
             .name("mux-project-chats".into())
             .stack_size(256 * 1024)
-            .spawn(move || run(&mux, &socket, &woken));
+            .spawn_erased(move || run(&mux, &socket, &woken));
         if spawned.is_err() {
             self.report_internal_diagnostic("chat project import not started");
             return;

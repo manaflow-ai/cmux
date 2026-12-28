@@ -3,6 +3,7 @@
 //! No acpmux starter, legacy health, reconnect or fallback path is used.
 
 use crate::server::native_owner::MuxNativeOwnerExt;
+use cmux_scope::ThreadBuilderExt as _;
 #[path = "agent_inventory_watch/state.rs"]
 mod state;
 pub(in crate::server) use state::Watches;
@@ -89,7 +90,7 @@ pub(in crate::server) fn try_handle(
         let spawned = std::thread::Builder::new()
             .name("mux-inventory-watch".into())
             .stack_size(256 * 1024)
-            .spawn(move || {
+            .spawn_erased(move || {
                 let result = start(&watch, worker_id.clone());
                 drop(slot);
                 match result {

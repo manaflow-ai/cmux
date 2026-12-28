@@ -412,5 +412,37 @@ fn strict_failure(message: &str) -> ! {
     panic!("{message}")
 }
 
+/// Monomorphic type-erased OS thread spawn entry point.
+///
+/// Every direct `std::thread::Builder::spawn(f)` monomorphizes `Builder::spawn`,
+/// `std::thread::lifecycle::spawn_unchecked`, `std::sys::backtrace::__rust_begin_short_backtrace`,
+/// and unwind tables per closure type (~1.6–2.0 KiB per call site). Boxing unit-returning
+/// closures once before entering `Builder::spawn` collapses all call sites across the workspace
+/// onto a single monomorphization while adding one tiny heap allocation to an OS thread creation
+/// that already allocates a multi-megabyte stack and kernel thread.
+#[inline(never)]
+pub fn spawn_builder_boxed(
+    builder: std::thread::Builder,
+    f: Box<dyn FnOnce() + Send + 'static>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    builder.spawn(f)
+}
+
+/// Extension trait for spawning a unit-returning closure via [`spawn_builder_boxed`].
+pub trait ThreadBuilderExt {
+    fn spawn_erased<F>(self, f: F) -> std::io::Result<std::thread::JoinHandle<()>>
+    where
+        F: FnOnce() + Send + 'static;
+}
+
+impl ThreadBuilderExt for std::thread::Builder {
+    fn spawn_erased<F>(self, f: F) -> std::io::Result<std::thread::JoinHandle<()>>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        spawn_builder_boxed(self, Box::new(f))
+    }
+}
+
 #[cfg(test)]
 mod tests;

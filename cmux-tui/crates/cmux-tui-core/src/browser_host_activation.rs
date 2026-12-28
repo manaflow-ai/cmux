@@ -5,6 +5,7 @@
 //! a host, which accepts the waiting connection. The daemon's end (the
 //! supervisor's drop) writes the cancel pipe, and the thread ends.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::fs::File;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -132,7 +133,7 @@ pub(super) fn arm(inner: &Arc<Inner>) {
     let weak = Arc::downgrade(inner);
     match std::thread::Builder::new()
         .name("browser-host-activate".into())
-        .spawn(move || run(&weak, agent, cancel))
+        .spawn_erased(move || run(&weak, agent, cancel))
     {
         Ok(handle) => *thread = Some(handle),
         Err(error) => eprintln!("cmux-tui: cannot start browser host activation: {error}"),

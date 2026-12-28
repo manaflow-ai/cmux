@@ -22,6 +22,7 @@
 //! the feed and a list take turns page by page instead of both reading the
 //! same pages, and a list stops folding after its budget.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
@@ -177,7 +178,7 @@ pub(super) fn start(mux: &Arc<Mux>) {
     let kernel = mux.shared_journal_handle();
     let spawned = std::thread::Builder::new()
         .name("mux-history-feed".into())
-        .spawn(move || run(&weak, &kernel));
+        .spawn_erased(move || run(&weak, &kernel));
     if let Err(error) = spawned {
         eprintln!("cmux-tui: history feed did not start: {error}");
         mux.history.release_feed();

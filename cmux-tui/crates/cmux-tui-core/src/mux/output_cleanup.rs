@@ -14,6 +14,7 @@ use super::*;
 use crate::workspace_registry::output_cleanup::{
     self, CleanupMode, StageControl, StageOutcome, failed_path, journal_compact, stage_registry_in,
 };
+use cmux_scope::ThreadBuilderExt as _;
 
 /// How long after start the cleanup waits, so it never competes with
 /// session restore.
@@ -155,8 +156,8 @@ impl Mux {
         let pending = self.output_cleanup.pending.clone();
         let weak_mux = Arc::downgrade(self);
         let (exited_sender, exited) = std::sync::mpsc::channel::<()>();
-        let thread =
-            std::thread::Builder::new().name("cmux-output-cleanup".into()).spawn(move || {
+        let thread = std::thread::Builder::new().name("cmux-output-cleanup".into()).spawn_erased(
+            move || {
                 let _exited = exited_sender;
                 lower_thread_priority();
                 let delay =
@@ -180,7 +181,8 @@ impl Mux {
                         );
                     }
                 }
-            })?;
+            },
+        )?;
         *self.output_cleanup.worker.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(OutputCleanupWorker { control, thread: Some(thread), exited });
         Ok(())

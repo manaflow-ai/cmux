@@ -2,6 +2,7 @@
 //! remain unsupported: an actor JSON field is never execution authority.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -138,14 +139,15 @@ pub(super) fn try_handle(
     let socket = mux.control_clients().agent_sessions.socket();
     let output = writer.clone();
     let request_id = id.clone();
-    let spawned = std::thread::Builder::new().name("mux-agent-cli-job".into()).spawn(move || {
-        let cli = params.cli;
-        let result = owner.create_agent_cli_update_job(&cli, &mutation, || {
-            prepare(socket.as_deref().ok_or(Failure::Unavailable)?, &cli)
+    let spawned =
+        std::thread::Builder::new().name("mux-agent-cli-job".into()).spawn_erased(move || {
+            let cli = params.cli;
+            let result = owner.create_agent_cli_update_job(&cli, &mutation, || {
+                prepare(socket.as_deref().ok_or(Failure::Unavailable)?, &cli)
+            });
+            drop(slot);
+            reply(&output, request_id, result);
         });
-        drop(slot);
-        reply(&output, request_id, result);
-    });
     if spawned.is_err() {
         return Some(reply(writer, id, Err(Failure::Busy.into())));
     }

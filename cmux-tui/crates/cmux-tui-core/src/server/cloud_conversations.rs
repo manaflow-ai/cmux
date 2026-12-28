@@ -6,6 +6,7 @@
 //! requests; their replies are matched by `id`.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -743,12 +744,13 @@ pub(super) fn start(
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
     let worker_id = id.clone();
-    let spawned = std::thread::Builder::new().name("mux-cloud-request".into()).spawn(move || {
-        let _permit = permit;
-        let result =
-            handle_command_with_cancellation(&worker_mux, client, cmd, &worker_writer, None);
-        send(&worker_writer, worker_id, result);
-    });
+    let spawned =
+        std::thread::Builder::new().name("mux-cloud-request".into()).spawn_erased(move || {
+            let _permit = permit;
+            let result =
+                handle_command_with_cancellation(&worker_mux, client, cmd, &worker_writer, None);
+            send(&worker_writer, worker_id, result);
+        });
     match spawned {
         Ok(_) => true,
         Err(error) => send(

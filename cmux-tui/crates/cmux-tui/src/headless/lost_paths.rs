@@ -49,6 +49,7 @@
 //! owner's loopback WebSocket token is minted into a file beside the socket,
 //! so that listener is found through the folder too. macOS and Linux only.
 
+use cmux_scope::ThreadBuilderExt as _;
 use cmux_tui_core::server::orphan_shutdown::MuxOrphanShutdownExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -181,7 +182,7 @@ pub(crate) fn start(mux: &Arc<cmux_tui_core::Mux>, reachable: Reachable) -> Opti
     let waiter = shared.clone();
     let thread = match std::thread::Builder::new()
         .name("owner-lost-paths".into())
-        .spawn(move || run(&waiter, events, &reachable, &watched, &session))
+        .spawn_erased(move || run(&waiter, events, &reachable, &watched, &session))
     {
         Ok(thread) => thread,
         Err(error) => {

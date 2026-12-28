@@ -4,6 +4,7 @@
 //! channel the folder watch and Ctrl-C wake, so one thread waits on all of
 //! them with no timer and no poll.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -75,7 +76,7 @@ impl Daemon {
         wakes: Receiver<Wake>,
     ) -> std::io::Result<Self> {
         let reader = stream.try_clone_box()?;
-        std::thread::Builder::new().name("cmux-ext-daemon".into()).spawn(move || {
+        std::thread::Builder::new().name("cmux-ext-daemon".into()).spawn_erased(move || {
             let mut lines = BufReader::new(reader);
             loop {
                 let mut line = String::new();

@@ -1,6 +1,7 @@
 //! Routes a script's ops into this daemon's dispatcher and turns committed
 //! resource changes into script event streams.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Weak};
 
 use cmux_app_host::script::ScriptRouter;
@@ -98,24 +99,26 @@ impl ScriptRouter for DaemonRouter {
         mux.wake_journal_waiters_on(&interrupt);
         // Without a thread the session gets no events: `cmux.wait` then ends
         // at its own timeout.
-        let _ = std::thread::Builder::new().name("cmux-script-events".into()).spawn(move || {
-            // A terminal's live facts (its progress, its last output) move
-            // no journal epoch: a script that waits on one wakes on the
-            // live sequence (`mux/terminal_live.rs`).
-            let mut seen = (mux.journal_event_epoch(), mux.terminal_live_sequence());
-            loop {
-                let next = mux.wait_for_session_event_until_interrupted(seen.0, seen.1, &interrupt);
-                if interrupt.is_fired() {
-                    return;
-                }
-                if next != seen {
-                    seen = next;
-                    for stream in STREAMS {
-                        publish(stream);
+        let _ =
+            std::thread::Builder::new().name("cmux-script-events".into()).spawn_erased(move || {
+                // A terminal's live facts (its progress, its last output) move
+                // no journal epoch: a script that waits on one wakes on the
+                // live sequence (`mux/terminal_live.rs`).
+                let mut seen = (mux.journal_event_epoch(), mux.terminal_live_sequence());
+                loop {
+                    let next =
+                        mux.wait_for_session_event_until_interrupted(seen.0, seen.1, &interrupt);
+                    if interrupt.is_fired() {
+                        return;
+                    }
+                    if next != seen {
+                        seen = next;
+                        for stream in STREAMS {
+                            publish(stream);
+                        }
                     }
                 }
-            }
-        });
+            });
         guard
     }
 }

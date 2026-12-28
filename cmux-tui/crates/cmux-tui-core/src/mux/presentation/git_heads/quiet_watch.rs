@@ -15,6 +15,7 @@
 //! thread blocks in `poll` on the inotify descriptor and a pipe; dropping the watch writes to
 //! the pipe and the thread ends. No timers.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
@@ -73,7 +74,7 @@ impl QuietWatch {
         let thread_state = state.clone();
         // task-owner: the QuietWatch; ends when it is dropped (its stop pipe) or `tx`'s receiver
         // is gone.
-        std::thread::Builder::new().name(name.into()).spawn(move || {
+        std::thread::Builder::new().name(name.into()).spawn_erased(move || {
             let mut buffer = vec![0u8; 4096];
             loop {
                 let mut fds = [

@@ -18,6 +18,7 @@
 //!   a newer direct one.
 //! - Flushed at shutdown ([`flush`], `hub/shutdown.rs`), within a bound.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -75,7 +76,7 @@ fn writer() -> &'static Writer {
             done: Condvar::new(),
         }));
         let spawned =
-            std::thread::Builder::new().name("acpmux-disk-writer".into()).spawn(move || {
+            std::thread::Builder::new().name("acpmux-disk-writer".into()).spawn_erased(move || {
                 ON_WRITER.with(|on| on.set(true));
                 writer.run();
             });

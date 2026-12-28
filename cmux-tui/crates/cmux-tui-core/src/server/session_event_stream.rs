@@ -22,6 +22,7 @@ use crate::resource::WireDecimal;
 use crate::state::placement_shift::CAPABILITY as PLACEMENT_SHIFT_CAPABILITY;
 use crate::state::placement_shift::PlacementShift;
 use crate::stream_interrupt::StreamInterrupt;
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::collections::HashMap;
@@ -335,7 +336,7 @@ pub(super) fn start_session_event_stream(
     let spawn = std::thread::Builder::new()
         .name("mux-resource-session-events".into())
         .stack_size(super::RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || run_session_event_stream(&worker_mux, client, &worker_writer, start));
+        .spawn_erased(move || run_session_event_stream(&worker_mux, client, &worker_writer, start));
     if spawn.is_err() {
         let _ = mux.control_clients().take_resource_stream(client, &stream_id);
         let end = resource_stream_end(

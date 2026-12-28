@@ -21,6 +21,7 @@
 use super::transfer_history::{PackTurn, lower_this_thread, pack_error};
 use super::transfer_out::scratch_dir;
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 use cmux_session_pack as pack;
 use cmux_session_pack::digest;
 
@@ -125,8 +126,9 @@ impl Hub {
         summary_seq: u64,
     ) {
         let (hub, session) = (self.clone(), session.clone());
-        let spawned =
-            std::thread::Builder::new().name("acpmux-compaction-outline".into()).spawn(move || {
+        let spawned = std::thread::Builder::new()
+            .name("acpmux-compaction-outline".into())
+            .spawn_erased(move || {
                 lower_this_thread();
                 match hub.compaction_outline_record(&session, summary_seq) {
                     Ok(record) => {

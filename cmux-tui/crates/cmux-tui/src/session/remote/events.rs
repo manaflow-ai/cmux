@@ -1,6 +1,7 @@
 //! Server events: subscriptions, surface event scopes, and the line handler.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// Why the connection closed after a stream event this client could not apply.
 const UNREADABLE_STREAM_EVENT: &str = "the daemon sent a terminal event this client cannot apply";
@@ -685,7 +686,7 @@ impl RemoteSession {
         self.emit(MuxEvent::Status("event subscription overflowed; resubscribing".to_string()));
         let session = self.clone();
         let spawn =
-            std::thread::Builder::new().name("remote-resubscribe".into()).spawn(move || {
+            std::thread::Builder::new().name("remote-resubscribe".into()).spawn_erased(move || {
                 loop {
                     let recovery_generation =
                         session.subscription_recovery.lock().unwrap().generation;

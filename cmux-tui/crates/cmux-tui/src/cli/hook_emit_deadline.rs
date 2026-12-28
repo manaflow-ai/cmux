@@ -11,6 +11,7 @@
 //! command answers 0 with no output, which is the fallback's safe answer: the
 //! shell already discards emit's output and prints `{}`.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use std::time::Duration;
 /// not answered by then; the caller's exit then ends the blocked request.
 pub(super) fn within(deadline: Duration, command: impl FnOnce() -> i32 + Send + 'static) -> i32 {
     let (answered, answer) = std::sync::mpsc::channel();
-    let worker = std::thread::Builder::new().name("hook-emit".into()).spawn(move || {
+    let worker = std::thread::Builder::new().name("hook-emit".into()).spawn_erased(move || {
         let _ = answered.send(command());
     });
     if worker.is_err() {

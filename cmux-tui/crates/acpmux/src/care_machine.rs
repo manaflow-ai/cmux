@@ -4,6 +4,7 @@
 //! timer that runs the tick every five minutes where no daemon does (a lane
 //! VM): a systemd --user timer on Linux, a LaunchAgent on macOS.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,7 +41,7 @@ fn run_within<T: Send + 'static>(
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("care-tick".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             let _ = done.send(work());
         })
         .map_err(|error| format!("could not start the care tick: {error}"))?;

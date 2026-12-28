@@ -14,6 +14,7 @@
 //! authenticated WebSocket connections, as for the person's conversations.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -84,8 +85,9 @@ pub(super) fn try_handle(
         // answers from its own thread; the connection reads on.
         Answer::Later(work) => {
             let writer = writer.clone();
-            let spawned =
-                std::thread::Builder::new().name("cmux-routed-reply".to_owned()).spawn(move || {
+            let spawned = std::thread::Builder::new()
+                .name("cmux-routed-reply".to_owned())
+                .spawn_erased(move || {
                     respond(id, work(), &writer);
                 });
             if let Err(error) = spawned {

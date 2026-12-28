@@ -33,6 +33,7 @@
 //! the other is this user and signed as cmux (`cmux_link::caller::verify`);
 //! the new owner also checks the sender is the pid it fenced.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write};
 use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
@@ -554,7 +555,7 @@ pub(super) fn spawn_side_loop(
     let state = received.clone();
     let _ = side.set_read_timeout(None);
     let _ = side.set_write_timeout(Some(SIDE_WITHIN));
-    std::thread::Builder::new().name("mux-takeover".into()).spawn(move || {
+    std::thread::Builder::new().name("mux-takeover".into()).spawn_erased(move || {
         loop {
             match descriptor::receive(&side, TAG_LEN) {
                 Ok((tag, Some(fd))) if tag == CONNECTION_TAG => {

@@ -10,6 +10,7 @@
 //! `selector.not_found` (the person closed the tab) ends that watch. At most
 //! [`MAX_WATCHES`] files are watched; a newer one drops the oldest.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -81,7 +82,7 @@ impl Watches {
         let shared = entries.clone();
         std::thread::Builder::new()
             .name("cmux-mcp-live-file".into())
-            .spawn(move || reload_loop(&received, &shared, &send))
+            .spawn_erased(move || reload_loop(&received, &shared, &send))
             .map_err(|error| format!("cannot start the file watch: {error}"))?;
         Ok(Self { entries, watcher, folders: HashMap::new() })
     }

@@ -2,6 +2,7 @@
 //! into `MachineUpdate`s for `ProviderMachineRuntime::subscribe_ui_updates`.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 #[derive(Debug)]
 enum ProviderRefreshSignal {
@@ -41,7 +42,7 @@ impl ProviderMachineRuntime {
         let refresh_output = sender.clone();
         let refresh_worker = std::thread::Builder::new()
             .name("machine-provider-refresh".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 // Latest-value cells for connection progress, one per machine
                 // (see MachineUpdate::ConnectionProgress).
                 let mut progress_cells: HashMap<String, Arc<Mutex<Option<String>>>> =
@@ -365,8 +366,9 @@ impl ProviderMachineRuntime {
             })?;
         refresh_sender.send(ProviderRefreshSignal::Refresh(None))?;
         let closer = events.closer();
-        let worker = std::thread::Builder::new().name("machine-provider-events".into()).spawn(
-            move || {
+        let worker = std::thread::Builder::new()
+            .name("machine-provider-events".into())
+            .spawn_erased(move || {
                 while !thread_stop.load(Ordering::Acquire) {
                     match events.recv() {
                         Some(received) => {
@@ -442,8 +444,7 @@ impl ProviderMachineRuntime {
                 }
                 drop(refresh_sender);
                 let _ = refresh_worker.join();
-            },
-        )?;
+            })?;
         Ok(MachineUpdateStream::new(receiver, stop, worker).with_on_stop(closer))
     }
 }

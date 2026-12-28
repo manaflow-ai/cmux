@@ -6,6 +6,7 @@
 
 use super::MessageWriter;
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 
 use super::CONNECTION_SURFACE_QUEUE_BYTE_CAPACITY;
 use super::CONNECTION_SURFACE_QUEUE_CAPACITY;
@@ -217,9 +218,9 @@ impl ConnectionSurfaceScheduler {
         writer: MessageWriter,
     ) -> std::io::Result<()> {
         let scheduler = self.clone();
-        let handle = std::thread::Builder::new()
-            .name("mux-control-dispatch".into())
-            .spawn(move || run_connection_surface_dispatcher(scheduler, mux, client, writer))?;
+        let handle = std::thread::Builder::new().name("mux-control-dispatch".into()).spawn_erased(
+            move || run_connection_surface_dispatcher(scheduler, mux, client, writer),
+        )?;
         *self.dispatcher.lock().recover_poison() = Some(handle);
         Ok(())
     }
@@ -447,8 +448,9 @@ fn run_connection_surface_dispatcher(
             let worker_scheduler = scheduler.clone();
             let worker_mux = mux.clone();
             let worker_writer = writer.clone();
-            let spawn =
-                std::thread::Builder::new().name("mux-surface-control".into()).spawn(move || {
+            let spawn = std::thread::Builder::new()
+                .name("mux-surface-control".into())
+                .spawn_erased(move || {
                     let _active = ActiveClearGuard { scheduler: worker_scheduler.clone(), surface };
                     // Drop the mux-wide permit before `_active` wakes the next
                     // request queued behind this surface barrier.

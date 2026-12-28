@@ -3,6 +3,7 @@
 //! the grid it left (docs/shared-terminal-sizing.md, "Phone viewers").
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 impl Mux {
     /// The grid to apply for an engine decision `decided`. When a phone or
@@ -94,7 +95,7 @@ impl Mux {
         let mux = Arc::downgrade(&mux);
         std::thread::Builder::new()
             .name("terminal-grid-hold".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 std::thread::sleep(grace);
                 if let Some(mux) = mux.upgrade() {
                     mux.end_expired_terminal_grid_hold(runtime);

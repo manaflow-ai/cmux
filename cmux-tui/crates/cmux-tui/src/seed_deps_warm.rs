@@ -1,5 +1,6 @@
 //! Restoring a seeded folder's dependencies from the cache (moved from `main.rs`).
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::{Path, PathBuf};
 
 /// After a seed checks out a folder on this machine: restore its dependencies
@@ -52,7 +53,7 @@ pub(crate) fn warm_seeded_deps(folder: &Path) {
         .stderr(err.map_or_else(cmux_process::Stdio::null, Into::into));
     // Reaped by a thread so it never lingers as a zombie of the daemon.
     if let Ok(mut child) = command.spawn() {
-        let _ = std::thread::Builder::new().name("cmux-deps-warm".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("cmux-deps-warm".into()).spawn_erased(move || {
             let _ = child.wait();
         });
     }

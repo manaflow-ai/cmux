@@ -15,6 +15,7 @@
 //!   an error and tries again at the next start.
 
 use crate::block_on::BlockOnErased as _;
+use cmux_scope::ThreadBuilderExt as _;
 use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -317,32 +318,33 @@ pub fn spawn_at_daemon_start(home: PathBuf) {
     if !cfg!(target_os = "linux") {
         return;
     }
-    let spawned = std::thread::Builder::new().name("cmux-rd-install".into()).spawn(move || {
-        let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime,
-            Err(e) => {
-                tracing::warn!("cmux-rd install: no runtime: {e}");
-                return;
-            }
-        };
-        loop {
-            let place = here(&home);
-            match runtime.block_on_erased(ensure(&place, &PIN, &Live)) {
-                Ok(Outcome::NotJoined) => std::thread::sleep(JOIN_RECHECK),
-                Ok(outcome) => {
-                    tracing::info!(?outcome, version = PIN.version, "cmux-rd linux host");
-                    return;
-                }
+    let spawned =
+        std::thread::Builder::new().name("cmux-rd-install".into()).spawn_erased(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(runtime) => runtime,
                 Err(e) => {
-                    tracing::warn!(
-                        version = PIN.version,
-                        "cmux-rd linux host not set up (tried again at the next start): {e:#}"
-                    );
+                    tracing::warn!("cmux-rd install: no runtime: {e}");
                     return;
                 }
+            };
+            loop {
+                let place = here(&home);
+                match runtime.block_on_erased(ensure(&place, &PIN, &Live)) {
+                    Ok(Outcome::NotJoined) => std::thread::sleep(JOIN_RECHECK),
+                    Ok(outcome) => {
+                        tracing::info!(?outcome, version = PIN.version, "cmux-rd linux host");
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            version = PIN.version,
+                            "cmux-rd linux host not set up (tried again at the next start): {e:#}"
+                        );
+                        return;
+                    }
+                }
             }
-        }
-    });
+        });
     if let Err(e) = spawned {
         tracing::warn!("cmux-rd install: thread did not start: {e}");
     }

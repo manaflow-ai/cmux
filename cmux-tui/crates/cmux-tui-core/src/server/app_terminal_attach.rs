@@ -5,6 +5,7 @@
 //! never counts as a view of it. Its pace is the app's (`apps/streams.rs`): while the app has no
 //! room the worker waits, and the render tap keeps only the newest frame with every row it dirtied.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -61,7 +62,7 @@ pub(crate) fn open_app_terminal_attach(
     std::thread::Builder::new()
         .name("cmux-app-terminal-attach".into())
         .stack_size(RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || run(&sink, &terminal_id, attach))
+        .spawn_erased(move || run(&sink, &terminal_id, attach))
         .map_err(|error| {
             refused(ResourceError::operation_failed(OP, error.to_string(), json!({})))
         })?;

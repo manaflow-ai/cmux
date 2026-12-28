@@ -26,6 +26,7 @@
 //! scan. Once the plugin is demanded the watch ends; the plugin then runs for
 //! the daemon's life.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
@@ -264,15 +265,15 @@ impl Mux {
     pub(super) fn watch_journal_plugin_demand(self: &Arc<Self>) {
         let waiter = self.journal_plugin.hold_waiter();
         let mux = Arc::downgrade(self);
-        let spawned = std::thread::Builder::new().name("cmux-journal-plugin-demand".into()).spawn(
-            move || {
+        let spawned = std::thread::Builder::new()
+            .name("cmux-journal-plugin-demand".into())
+            .spawn_erased(move || {
                 while waiter.wait_until_held() {
                     if !watch_held(&mux) {
                         return;
                     }
                 }
-            },
-        );
+            });
         if let Err(error) = spawned {
             // Without the watch the detector would never start: start it now.
             eprintln!("cmux-tui: journal plugin demand watch did not start: {error}");

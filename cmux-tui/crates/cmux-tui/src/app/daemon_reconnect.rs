@@ -13,6 +13,7 @@
 //! `cmux daemon stop` (the notice says `restart: false`) the client exits
 //! with a message instead.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -174,8 +175,8 @@ impl DaemonReconnect {
         };
         let cancellation = EventCancellation::new();
         let worker_cancellation = cancellation.clone();
-        let thread =
-            std::thread::Builder::new().name("daemon-reconnect".into()).spawn(move || {
+        let thread = std::thread::Builder::new().name("daemon-reconnect".into()).spawn_erased(
+            move || {
                 let outcome = reconnect_until(window, &worker_cancellation, Instant::now, || {
                     let session = reconnector()?;
                     prepare_reconnected_session(session, label.clone(), &preparation, &app_events)
@@ -188,7 +189,8 @@ impl DaemonReconnect {
                         &worker_cancellation,
                     );
                 }
-            })?;
+            },
+        )?;
         self.attempt = Some(ReconnectAttempt { cancellation, window, _thread: thread });
         Ok(())
     }

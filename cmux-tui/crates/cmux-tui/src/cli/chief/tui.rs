@@ -3,6 +3,7 @@
 //! again under them on every change. No alternate screen, so the chat stays
 //! in the scrollback after the chat ends.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{self, Write};
 
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste, Event};
@@ -35,7 +36,7 @@ pub(super) fn run(mut session: Session) -> i32 {
     chat.width = screen.width;
     let lines: Vec<Line> = Vec::new();
     let tx = session.tx.clone();
-    let _ = std::thread::Builder::new().name("chief-keys".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("chief-keys".into()).spawn_erased(move || {
         while let Ok(event) = crossterm::event::read() {
             if tx.send(Input::Term(event)).is_err() {
                 return;

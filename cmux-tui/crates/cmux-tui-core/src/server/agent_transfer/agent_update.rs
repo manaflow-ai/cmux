@@ -45,6 +45,7 @@
 //! against its own rows. Client-supplied commands are never executed.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -258,7 +259,7 @@ pub(in crate::server) fn try_handle(
     let spawned = std::thread::Builder::new()
         .name("mux-agent-update".into())
         .stack_size(THREAD_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let result = match verb {
                 Verb::Plan => plan(&socket),
                 Verb::Apply(params) => apply(&worker_mux, client, &socket, params),

@@ -5,6 +5,7 @@
 //! `history-search` reads on its own connection (WAL), so a query never
 //! waits for indexing.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -51,7 +52,7 @@ impl HistorySearch {
         let worker_stop = stop.clone();
         let worker = std::thread::Builder::new()
             .name("history-search".into())
-            .spawn(move || index_loop(writer, feeds, pace, &worker_stop))?;
+            .spawn_erased(move || index_loop(writer, feeds, pace, &worker_stop))?;
         Ok(Self { reader: Mutex::new(reader), stop, worker: Mutex::new(Some(worker)) })
     }
 

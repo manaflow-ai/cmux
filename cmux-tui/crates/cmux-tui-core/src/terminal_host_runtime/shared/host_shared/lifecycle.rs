@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// How often a publisher thread that could not start is tried again within
 /// one request, and the pause between tries (50 ms in all).
@@ -96,7 +97,7 @@ impl HostShared {
         let worker = self.clone();
         if thread::Builder::new()
             .name("terminal-host-terminate".into())
-            .spawn(move || worker.terminate_and_wait())
+            .spawn_erased(move || worker.terminate_and_wait())
             .is_err()
         {
             // Bounded fallback: even thread exhaustion cannot turn an
@@ -170,7 +171,7 @@ impl HostShared {
         for attempt in 0..EXIT_PUBLISHER_START_ATTEMPTS {
             let thread_slot = slot.clone();
             let spawned =
-                thread::Builder::new().name("terminal-host-exit".into()).spawn(move || {
+                thread::Builder::new().name("terminal-host-exit".into()).spawn_erased(move || {
                     let taken = thread_slot.lock().recover_poison().take();
                     if let Some((host, requests)) = taken {
                         Self::run_exit_publisher(host, requests);

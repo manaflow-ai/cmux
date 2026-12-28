@@ -2,6 +2,7 @@
 //! `TerminalInput` the event loop consumes, and the host input ingress, reader
 //! thread, runtime and shutdown handshake that feed it.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -354,7 +355,7 @@ impl HostInputRuntime {
         body: impl FnOnce() + Send + 'static,
     ) -> std::io::Result<()> {
         let control = self.reader.clone();
-        let reader = std::thread::Builder::new().name(name.into()).spawn(move || {
+        let reader = std::thread::Builder::new().name(name.into()).spawn_erased(move || {
             let _exit = HostInputReaderExit(control);
             body();
         })?;

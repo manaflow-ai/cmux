@@ -7,6 +7,7 @@
 
 use crate::hub::Hub;
 use anyhow::{Context, Result};
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,7 +51,7 @@ pub async fn serve_unix(hub: Arc<Hub>, listener: UnixListener) -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<cmux::local_socket::Stream>(16);
     std::thread::Builder::new()
         .name("acpmux-accept".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             loop {
                 match listener.0.accept_with_peer() {
                     Ok((stream, _peer)) => {

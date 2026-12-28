@@ -19,6 +19,7 @@
 //! One log line on entering and one on leaving. A daemon opened with less than twice the reserve
 //! free and no reserve starts in the full state.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -87,7 +88,7 @@ impl Space {
         let space = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name("acpmux-disk-full".into())
-            .spawn(move || space.wait_for_room());
+            .spawn_erased(move || space.wait_for_room());
         if let Err(error) = started {
             // No thread: the state ends at the next open; the store still refuses at once.
             tracing::error!("start the full disk's retry thread: {error}");

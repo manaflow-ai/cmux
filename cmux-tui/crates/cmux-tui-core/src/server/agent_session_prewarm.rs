@@ -26,6 +26,7 @@
 //! start takes it (`pool.idleMinutes`).
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 pub const AGENT_SESSION_PREWARM_CAPABILITY: &str = "agent-session-prewarm-v1";
 
@@ -291,7 +292,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     let spawned = std::thread::Builder::new()
         .name("mux-agent-prewarm".into())
         .stack_size(THREAD_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             // Never starts acpmux: one started here would run without the person's key, which
             // the start then refuses (`keyed_gate`); with nothing listening, nothing is warmed.
             let answer = match AcpmuxLink::connect(&socket, |_| {}) {

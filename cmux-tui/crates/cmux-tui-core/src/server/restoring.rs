@@ -16,6 +16,7 @@
 //! a client can also tell a long restore that advances from one that hangs
 //! (a 26-minute restore answered nothing, and was taken for hung).
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -112,16 +113,18 @@ impl SessionSlot {
         let held = Arc::new(Mutex::new(Some(stream)));
         let slot = self.clone();
         let handed = held.clone();
-        let started = std::thread::Builder::new().name("mux-restoring".into()).spawn(move || {
-            let Some(stream) = handed.lock().unwrap_or_else(PoisonError::into_inner).take() else {
-                return;
-            };
-            let stream = slot.answer_while_restoring(stream);
-            slot.answering.fetch_sub(1, Ordering::AcqRel);
-            if let Some((session, stream)) = stream.and_then(|stream| slot.park(stream)) {
-                session.serve(stream);
-            }
-        });
+        let started =
+            std::thread::Builder::new().name("mux-restoring".into()).spawn_erased(move || {
+                let Some(stream) = handed.lock().unwrap_or_else(PoisonError::into_inner).take()
+                else {
+                    return;
+                };
+                let stream = slot.answer_while_restoring(stream);
+                slot.answering.fetch_sub(1, Ordering::AcqRel);
+                if let Some((session, stream)) = stream.and_then(|stream| slot.park(stream)) {
+                    session.serve(stream);
+                }
+            });
         if started.is_err() {
             self.answering.fetch_sub(1, Ordering::AcqRel);
             if let Some(stream) = held.lock().unwrap_or_else(PoisonError::into_inner).take() {
@@ -552,7 +555,7 @@ mod tests {
         let mut writer = client.try_clone().unwrap();
         let writing = std::thread::Builder::new()
             .name("parked-after-writer".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 writer.write_all(&sent).unwrap();
                 writer.shutdown(std::net::Shutdown::Write).unwrap();
             })

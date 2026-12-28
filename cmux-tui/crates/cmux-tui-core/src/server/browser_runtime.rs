@@ -26,6 +26,7 @@
 //!   installed}` once the host listens, or an error with `error_code`.
 //! - `browser-runtime-stop {id, runtime}` answers `{stopped: true}`.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
@@ -327,7 +328,7 @@ fn start(
     let spawned = std::thread::Builder::new()
         .name("mux-browser-runtime-start".into())
         .stack_size(THREAD_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let runtimes = &worker_mux.control_clients().browser_runtimes;
             let launched = launch(runtimes, client, &executable, url.as_deref());
             runtimes.lock().release(client);
@@ -407,7 +408,7 @@ fn launch(
         std::thread::Builder::new()
             .name("mux-browser-runtime-out".into())
             .stack_size(THREAD_STACK_BYTES)
-            .spawn(move || {
+            .spawn_erased(move || {
                 let mut reader = BufReader::new(stdout);
                 let mut line = String::new();
                 let read = reader.read_line(&mut line).map(|_| line);

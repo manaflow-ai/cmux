@@ -19,6 +19,7 @@
 //! the session.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -112,7 +113,7 @@ impl Hub {
         *self.git_watch.task.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
         let thread = std::thread::Builder::new()
             .name("acpmux-git-watch".into())
-            .spawn(move || run(&rx, &signal));
+            .spawn_erased(move || run(&rx, &signal));
         if let Err(e) = thread {
             tracing::warn!("git watch thread cannot start: {e}");
         }

@@ -18,6 +18,7 @@ pub mod store;
 #[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests;
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 #[cfg(unix)]
 use std::os::fd::{AsRawFd as _, OwnedFd};
@@ -194,7 +195,7 @@ impl Service {
         let task_entry = entry.clone();
         let thread = std::thread::Builder::new()
             .name("claude setup-token".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 let mut url_tx = Some(url_tx);
                 let read = read_token(&task_entry, url_timeout, &mut url_tx);
                 pty::stop(&mut child);

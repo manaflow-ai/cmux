@@ -21,6 +21,7 @@
 //! A spec with `http` names a loopback streamable HTTP endpoint instead (acpmux's daemon serving
 //! those servers, `upstream_http.rs`): no process, the same `_meta` routing.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -753,7 +754,7 @@ pub(super) fn stop_idle(
     servers: Vec<Weak<Mutex<Upstream>>>,
     idle: Duration,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new().name("cmux-mcp-upstream-idle".into()).spawn(move || {
+    std::thread::Builder::new().name("cmux-mcp-upstream-idle".into()).spawn_erased(move || {
         loop {
             let mut next = idle;
             let mut any = false;

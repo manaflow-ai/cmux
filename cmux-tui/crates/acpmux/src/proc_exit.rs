@@ -12,6 +12,7 @@
 //! event is armed (the armed event then holds that process): a different process under the pid
 //! counts as the watched one's exit, and its own exit never fires the watched one's callbacks.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Mutex, OnceLock};
@@ -47,7 +48,7 @@ fn watcher() -> io::Result<&'static Watcher> {
                 .get_or_init(|| {
                     std::thread::Builder::new()
                         .name("acpmux-proc-exit".into())
-                        .spawn(move || run(watcher))
+                        .spawn_erased(move || run(watcher))
                         .map(drop)
                         .map_err(|e| e.to_string())
                 })

@@ -5,6 +5,7 @@
 //! provider-issued machine ticket. Protocol framing remains in
 //! `machine_provider_client`; this module only owns endpoints and lifetimes.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read, Write};
@@ -125,14 +126,14 @@ impl ProviderIoGuard {
         let (cancel, cancelled) = mpsc::sync_channel(1);
         let timed_out = Arc::new(AtomicBool::new(false));
         let thread_timed_out = Arc::clone(&timed_out);
-        let worker = thread::Builder::new().name("machine-provider-deadline".to_string()).spawn(
-            move || {
+        let worker = thread::Builder::new()
+            .name("machine-provider-deadline".to_string())
+            .spawn_erased(move || {
                 if cancelled.recv_timeout(timeout).is_err() {
                     thread_timed_out.store(true, Ordering::Release);
                     cleanup.close();
                 }
-            },
-        )?;
+            })?;
         Ok(ProviderIoDeadline { cancel: Some(cancel), timed_out, worker: Some(worker) })
     }
 }

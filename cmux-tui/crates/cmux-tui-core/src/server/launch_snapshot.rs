@@ -28,6 +28,7 @@
 //! else keeps the timing above.
 
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::thread::JoinHandle;
@@ -158,7 +159,7 @@ pub fn start_launch_snapshot_writer_with(
     let flush = Arc::new(LaunchSnapshotFlush::new(events.clone()));
     let thread_flush = flush.clone();
     let thread =
-        std::thread::Builder::new().name("mux-launch-snapshot".into()).spawn(move || {
+        std::thread::Builder::new().name("mux-launch-snapshot".into()).spawn_erased(move || {
             // Write once at start, so a relaunch finds the current layout even
             // if nothing changes while this daemon runs.
             let mut dirty_since = Some(Instant::now());

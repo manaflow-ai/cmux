@@ -20,6 +20,7 @@
 //! message, keyed by the cloud key, so a resend from HostDO's mailbox never
 //! makes a second message.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Weak};
 
 use serde::Deserialize;
@@ -350,8 +351,8 @@ pub fn install_host_replica(mux: &Arc<Mux>, replica: HostReplica) -> bool {
     }
     let weak = Arc::downgrade(mux);
     let mut events = mux.subscribe_launch_snapshot();
-    let spawned =
-        std::thread::Builder::new().name("mux-host-replica-changes".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("mux-host-replica-changes".into()).spawn_erased(
+        move || {
             loop {
                 match events.recv() {
                     Ok(_) => while events.try_recv().is_ok() {},
@@ -366,14 +367,15 @@ pub fn install_host_replica(mux: &Arc<Mux>, replica: HostReplica) -> bool {
                     replica.mark_changed();
                 }
             }
-        });
+        },
+    );
     if let Err(error) = spawned {
         eprintln!("cmux-tui: host replica change watcher unavailable: {error}");
     }
     let weak = Arc::downgrade(mux);
     let mut chats = mux.subscribe_conversations();
     let spawned =
-        std::thread::Builder::new().name("mux-host-replica-chief".into()).spawn(move || {
+        std::thread::Builder::new().name("mux-host-replica-chief".into()).spawn_erased(move || {
             loop {
                 match chats.recv() {
                     Ok(_) => while chats.try_recv().is_ok() {},

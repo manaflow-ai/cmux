@@ -31,6 +31,7 @@
 //! reports every change to the broker handler as a [`ClipboardReadSignal`]:
 //! a request, or a cancel when the host withdrew it or the connection ended.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread;
@@ -541,7 +542,7 @@ impl ClipboardReads {
         // holds until the read is open, so it sees the read's deadline.
         let spawned = thread::Builder::new()
             .name("terminal-host-clipboard".into())
-            .spawn(move || shared.run_timer(&host));
+            .spawn_erased(move || shared.run_timer(&host));
         match spawned {
             Ok(_) => {
                 state.timer_running = true;

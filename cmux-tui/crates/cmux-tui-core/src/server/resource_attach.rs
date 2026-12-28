@@ -50,6 +50,7 @@ use crate::sidebar_resource::sidebar_attach_snapshot;
 use crate::sidebar_resource::sidebar_snapshot;
 use crate::stream_interrupt::StreamInterrupt;
 use crate::surface::AttachLifecycle;
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -432,7 +433,7 @@ fn start_resource_surface_attach(
     let spawn = std::thread::Builder::new()
         .name(thread_name.into())
         .stack_size(RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             if committed.recv().is_ok() {
                 run(&worker_mux, &worker_writer, &common);
             }
@@ -778,7 +779,7 @@ pub(super) fn start_sidebar_resource_attach(
     let spawn = std::thread::Builder::new()
         .name("mux-resource-sidebar-attach".into())
         .stack_size(RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let mut sequence = 0u64;
             // A rendered sidebar cannot leave a row out: a remote device's ends, before any frame,
             // once a workspace is incognito (`incognito_remote.rs`).

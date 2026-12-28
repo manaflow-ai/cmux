@@ -9,6 +9,7 @@
 //! the PTY reader, the reader on the parser. The shell lived on behind a
 //! terminal the daemon could never adopt again.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
@@ -116,7 +117,7 @@ impl PtyReplies {
         let spawned = thread::Builder::new()
             .name("terminal-host-replies".into())
             .stack_size(REPLY_WRITER_STACK_BYTES)
-            .spawn(move || run_writer(write, receiver, &slot, &queued, idle));
+            .spawn_erased(move || run_writer(write, receiver, &slot, &queued, idle));
         match spawned {
             Ok(_) => *writer = Writer::Running(sender),
             Err(error) => {

@@ -3,6 +3,7 @@
 //! (plans/cmux-next/identity.md section 4), then token or pairing auth.
 
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 use std::net::{SocketAddr, TcpListener};
 
 use tungstenite::protocol::CloseFrame;
@@ -141,67 +142,68 @@ pub fn serve_websocket_with_keepalive(
     let thread_shutdown = shutdown.clone();
     let thread_connections = connections.clone();
     let render_service = Arc::new(RenderService::new());
-    let thread = std::thread::Builder::new().name("mux-ws-server".into()).spawn(move || {
-        let mut backoff = crate::backoff::Backoff::new(ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX);
-        while !thread_shutdown.load(Ordering::Acquire) {
-            let (stream, peer) = match listener.accept() {
-                Ok(connection) => {
-                    backoff.reset();
-                    connection
-                }
-                Err(error) => {
-                    if thread_shutdown.load(Ordering::Acquire) {
-                        break;
+    let thread =
+        std::thread::Builder::new().name("mux-ws-server".into()).spawn_erased(move || {
+            let mut backoff = crate::backoff::Backoff::new(ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX);
+            while !thread_shutdown.load(Ordering::Acquire) {
+                let (stream, peer) = match listener.accept() {
+                    Ok(connection) => {
+                        backoff.reset();
+                        connection
                     }
-                    // Accept errors can persist (for example, after resource exhaustion).
-                    if crate::backoff::accept_error_needs_backoff(&error) {
-                        backoff.sleep();
+                    Err(error) => {
+                        if thread_shutdown.load(Ordering::Acquire) {
+                            break;
+                        }
+                        // Accept errors can persist (for example, after resource exhaustion).
+                        if crate::backoff::accept_error_needs_backoff(&error) {
+                            backoff.sleep();
+                        }
+                        continue;
                     }
+                };
+                if stream.set_nodelay(true).is_err() {
                     continue;
                 }
-            };
-            if stream.set_nodelay(true).is_err() {
-                continue;
+                enable_tcp_keepalive(&stream);
+                if thread_shutdown.load(Ordering::Acquire) {
+                    break;
+                }
+                let Some(permit) = claim_connection(&active_connections) else {
+                    let commands = active_connections.commands();
+                    commands.connection_refused(crate::diagnostics::ClientKind::WebSocket);
+                    continue;
+                };
+                let id = next_connection.fetch_add(1, Ordering::Relaxed);
+                if let Ok(tracked) = stream.try_clone() {
+                    thread_connections.lock().recover_poison().insert(id, tracked);
+                }
+                let mux = mux.clone();
+                let token = token.clone();
+                let rules = rules.clone();
+                let render_service = render_service.clone();
+                let connections = thread_connections.clone();
+                let cleanup_connections = thread_connections.clone();
+                if std::thread::Builder::new()
+                    .name("mux-ws-conn".into())
+                    .spawn_erased(move || {
+                        handle_websocket_connection_with_permit(
+                            mux,
+                            stream,
+                            peer,
+                            token.as_deref(),
+                            &rules,
+                            render_service,
+                            Some(permit),
+                        );
+                        connections.lock().recover_poison().remove(&id);
+                    })
+                    .is_err()
+                {
+                    cleanup_connections.lock().recover_poison().remove(&id);
+                }
             }
-            enable_tcp_keepalive(&stream);
-            if thread_shutdown.load(Ordering::Acquire) {
-                break;
-            }
-            let Some(permit) = claim_connection(&active_connections) else {
-                let commands = active_connections.commands();
-                commands.connection_refused(crate::diagnostics::ClientKind::WebSocket);
-                continue;
-            };
-            let id = next_connection.fetch_add(1, Ordering::Relaxed);
-            if let Ok(tracked) = stream.try_clone() {
-                thread_connections.lock().recover_poison().insert(id, tracked);
-            }
-            let mux = mux.clone();
-            let token = token.clone();
-            let rules = rules.clone();
-            let render_service = render_service.clone();
-            let connections = thread_connections.clone();
-            let cleanup_connections = thread_connections.clone();
-            if std::thread::Builder::new()
-                .name("mux-ws-conn".into())
-                .spawn(move || {
-                    handle_websocket_connection_with_permit(
-                        mux,
-                        stream,
-                        peer,
-                        token.as_deref(),
-                        &rules,
-                        render_service,
-                        Some(permit),
-                    );
-                    connections.lock().recover_poison().remove(&id);
-                })
-                .is_err()
-            {
-                cleanup_connections.lock().recover_poison().remove(&id);
-            }
-        }
-    })?;
+        })?;
     Ok(WebSocketServer { local_addr, shutdown, connections, thread: Some(thread) })
 }
 

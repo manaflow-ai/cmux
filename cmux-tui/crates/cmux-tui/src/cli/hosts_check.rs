@@ -12,6 +12,7 @@
 //! path. A host takes the first endpoint, in its own order, that is
 //! reachable; else down, else unchecked, else unreachable.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::Read as _;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::sync::Arc;
@@ -219,9 +220,10 @@ pub(super) fn check_all(hosts: &[HostDecl], timeout: Duration, probe: &Probe) ->
         .take(MAX_PROBES);
     for (h, e, endpoint) in jobs {
         let (tx, probe, dial) = (tx.clone(), Arc::clone(probe), endpoint.clone());
-        let spawned = std::thread::Builder::new().name("hosts-check".into()).spawn(move || {
-            let _ = tx.send((h, e, probe(&dial, start, deadline)));
-        });
+        let spawned =
+            std::thread::Builder::new().name("hosts-check".into()).spawn_erased(move || {
+                let _ = tx.send((h, e, probe(&dial, start, deadline)));
+            });
         if spawned.is_ok() {
             if let Some(slot) = slot_at(&mut slots, h, e) {
                 *slot = result(endpoint, Status::Unreachable, "no answer by the timeout", None);

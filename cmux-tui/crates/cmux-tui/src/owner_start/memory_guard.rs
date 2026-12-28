@@ -8,6 +8,7 @@
 //! crash reports are allowed (`crash_forward`), sends it to Sentry at once.
 //! Doubling keeps a runaway process to a handful of events.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -93,7 +94,7 @@ pub(super) fn record(
 pub(super) fn spawn(panic_log: Option<PathBuf>, forwarder: Option<Forwarder>) {
     let Some(log) = panic_log.map(|path| memory_log_path(&path)) else { return };
     let (threshold, interval) = limits();
-    let _ = std::thread::Builder::new().name("memory-guard".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("memory-guard".into()).spawn_erased(move || {
         let started = Instant::now();
         let mut guard = MemoryGuard::new(threshold);
         let pid = std::process::id();

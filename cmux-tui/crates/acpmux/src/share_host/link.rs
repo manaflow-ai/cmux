@@ -15,6 +15,7 @@ use cmux_hub_host::identity::Device;
 use cmux_hub_host::net::Message;
 use cmux_hub_host::session::Ticket;
 use cmux_hub_host::{Res, printable};
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -326,14 +327,15 @@ fn refresh_devices_later(shared: &Arc<Shared>) {
         return;
     }
     let reader = shared.clone();
-    let spawned = std::thread::Builder::new().name("share-host-devices".into()).spawn(move || {
-        loop {
-            refresh_devices(&reader, BACKGROUND);
-            if !reader.with_device_reads(hub_read::DeviceReads::finished) {
-                return;
+    let spawned =
+        std::thread::Builder::new().name("share-host-devices".into()).spawn_erased(move || {
+            loop {
+                refresh_devices(&reader, BACKGROUND);
+                if !reader.with_device_reads(hub_read::DeviceReads::finished) {
+                    return;
+                }
             }
-        }
-    });
+        });
     if let Err(e) = spawned {
         // No thread: read here, as before, and leave the reads' state free for the next ask.
         tracing::info!("{LOG}: device reader not started ({e}); reading here");
@@ -393,31 +395,32 @@ pub(crate) fn handle_push(shared: &Arc<Shared>, text: &str, consent: impl FnOnce
 fn receive_control_approval(shared: &Arc<Shared>, push: Value) {
     use super::approval;
     let shared = shared.clone();
-    let spawned = std::thread::Builder::new().name("share-host-control".into()).spawn(move || {
-        let hub = shared.hub();
-        let dir = super::dir(&shared.home);
-        let decision = shared.with_seen_approvals(|seen| {
-            approval::receive_control(
-                &*hub,
-                &push,
-                approval::now_secs(),
-                seen,
-                approval::control_allowed(),
-                |entry| approval::append_audit(&dir, entry),
-                crate::cloud_join::grant_signed_in_machines_for,
-            )
-        });
-        match decision {
-            Ok(()) => {
-                tracing::info!("{LOG}: the owner's device allowed control from their machines")
+    let spawned =
+        std::thread::Builder::new().name("share-host-control".into()).spawn_erased(move || {
+            let hub = shared.hub();
+            let dir = super::dir(&shared.home);
+            let decision = shared.with_seen_approvals(|seen| {
+                approval::receive_control(
+                    &*hub,
+                    &push,
+                    approval::now_secs(),
+                    seen,
+                    approval::control_allowed(),
+                    |entry| approval::append_audit(&dir, entry),
+                    crate::cloud_join::grant_signed_in_machines_for,
+                )
+            });
+            match decision {
+                Ok(()) => {
+                    tracing::info!("{LOG}: the owner's device allowed control from their machines")
+                }
+                Err(refused) => tracing::info!(
+                    "{LOG}: control approval refused: {} {}",
+                    refused.code,
+                    refused.message
+                ),
             }
-            Err(refused) => tracing::info!(
-                "{LOG}: control approval refused: {} {}",
-                refused.code,
-                refused.message
-            ),
-        }
-    });
+        });
     if let Err(e) = spawned {
         tracing::warn!("{LOG}: the control approval was not read: {e}");
     }
@@ -429,28 +432,29 @@ fn receive_control_approval(shared: &Arc<Shared>, push: Value) {
 fn receive_approval(shared: &Arc<Shared>, push: Value) {
     use super::approval;
     let shared = shared.clone();
-    let spawned = std::thread::Builder::new().name("share-host-approval".into()).spawn(move || {
-        let hub = shared.hub();
-        let dir = super::dir(&shared.home);
-        let decision = shared.with_seen_approvals(|seen| {
-            approval::receive(&*hub, &push, approval::now_secs(), seen, |entry| {
-                approval::append_audit(&dir, entry);
-            })
+    let spawned =
+        std::thread::Builder::new().name("share-host-approval".into()).spawn_erased(move || {
+            let hub = shared.hub();
+            let dir = super::dir(&shared.home);
+            let decision = shared.with_seen_approvals(|seen| {
+                approval::receive(&*hub, &push, approval::now_secs(), seen, |entry| {
+                    approval::append_audit(&dir, entry);
+                })
+            });
+            match decision {
+                Ok(()) => {
+                    shared.update_link(|link| link.sharing = Some(true));
+                    tracing::info!("{LOG}: the owner's device turned sharing on");
+                }
+                Err(refused) => {
+                    tracing::info!(
+                        "{LOG}: share approval refused: {} {}",
+                        refused.code,
+                        refused.message
+                    );
+                }
+            }
         });
-        match decision {
-            Ok(()) => {
-                shared.update_link(|link| link.sharing = Some(true));
-                tracing::info!("{LOG}: the owner's device turned sharing on");
-            }
-            Err(refused) => {
-                tracing::info!(
-                    "{LOG}: share approval refused: {} {}",
-                    refused.code,
-                    refused.message
-                );
-            }
-        }
-    });
     if let Err(e) = spawned {
         tracing::warn!("{LOG}: the share approval was not read: {e}");
     }
@@ -545,7 +549,7 @@ fn spawn_session(envelope: &Value) -> std::io::Result<u32> {
         stdin.write_all(line.as_bytes())?;
     }
     // Reaps it whenever it exits while this daemon lives; launchd reaps it after.
-    let _ = std::thread::Builder::new().name("share-host-reap".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("share-host-reap".into()).spawn_erased(move || {
         let _ = child.wait();
     });
     Ok(pid)
@@ -579,7 +583,7 @@ fn check_adopted(shared: &Arc<Shared>) {
         return;
     }
     let hub = shared.hub();
-    let _ = std::thread::Builder::new().name("share-host-adopt".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("share-host-adopt".into()).spawn_erased(move || {
         for record in live {
             let path = format!("/v1/sessions/{}/ice", record.session_id);
             match hub_read::retry("adoption check", BACKGROUND, || {
@@ -604,7 +608,7 @@ pub(crate) fn not_active(e: &(dyn std::error::Error + Send + Sync + 'static)) ->
 /// `/end` off the socket thread.
 fn end_later(hub: Arc<Hub>, id: &str, reason: &'static str) {
     let id = id.to_owned();
-    let _ = std::thread::Builder::new().name("share-host-end".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("share-host-end".into()).spawn_erased(move || {
         if let Err(e) = hub_read::retry("end", BACKGROUND, || hub.end(&id, reason)) {
             tracing::info!("{LOG}: end not sent: {e}");
         }

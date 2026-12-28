@@ -38,6 +38,7 @@
 //! on `exec`, and `cmux_pty` resets these dispositions and the signal mask
 //! before it execs the shell.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -393,7 +394,7 @@ pub(crate) fn install() -> anyhow::Result<()> {
     std::thread::Builder::new()
         .name("terminal-host-signals".into())
         .stack_size(crate::terminal_host_runtime::shared::LIGHT_HOST_THREAD_STACK_BYTES)
-        .spawn(move || run_signal_thread(reader))?;
+        .spawn_erased(move || run_signal_thread(reader))?;
     // SAFETY: a zeroed sigaction with a valid SA_SIGINFO handler and an
     // empty mask; the signals are platform constants.
     unsafe {

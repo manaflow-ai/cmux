@@ -247,3 +247,30 @@ fn an_inner_name_wins_while_it_is_polled() {
     }));
     assert!(polling::polling_now().iter().all(|p| &*p.name != "outer"));
 }
+
+#[test]
+fn thread_builder_spawn_erased_runs_named_thread_and_propagates_panic() {
+    use crate::ThreadBuilderExt as _;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let ran = Arc::new(AtomicBool::new(false));
+    let ran_clone = Arc::clone(&ran);
+    let handle = std::thread::Builder::new()
+        .name("cmux-scope-erased-test".into())
+        .spawn_erased(move || {
+            assert_eq!(std::thread::current().name(), Some("cmux-scope-erased-test"));
+            ran_clone.store(true, Ordering::SeqCst);
+        })
+        .expect("spawn_erased");
+    handle.join().expect("thread finished cleanly");
+    assert!(ran.load(Ordering::SeqCst));
+
+    let panicking = std::thread::Builder::new()
+        .name("cmux-scope-erased-panic".into())
+        .spawn_erased(|| panic!("expected erased panic"))
+        .expect("spawn_erased panic");
+    assert!(panicking.join().is_err());
+}

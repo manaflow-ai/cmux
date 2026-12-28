@@ -7,6 +7,7 @@
 //! [`BUDGET`] whatever is still pending, so its wall time does not grow with the host count.
 
 use cmux_process::{Command, Stdio};
+use cmux_scope::ThreadBuilderExt as _;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -122,7 +123,7 @@ pub(crate) fn probe_all(hosts: &[String], budget: Duration, probe: &Probe) -> Ve
     for (i, host) in hosts.iter().enumerate().take(MAX_HOSTS) {
         let (tx, probe, host) = (tx.clone(), Arc::clone(probe), host.clone());
         let spawned =
-            std::thread::Builder::new().name("device-ssh-probe".into()).spawn(move || {
+            std::thread::Builder::new().name("device-ssh-probe".into()).spawn_erased(move || {
                 let _ = tx.send((i, probe(&host, deadline)));
             });
         if spawned.is_ok() {

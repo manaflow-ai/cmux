@@ -30,6 +30,7 @@
 //! design.
 
 use crate::starter::Starter;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// `<pid>:<start ms>` (or a bare `<pid>`) of the test process that every
 /// process it started ends with.
@@ -71,14 +72,16 @@ pub fn owner() -> Option<Starter> {
 /// happens without a test process ([`owner`]) or when the watch cannot start.
 pub fn follow(on_exit: impl FnOnce() + Send + 'static) {
     let Some(starter) = owner() else { return };
-    let spawned = std::thread::Builder::new().name("test-owner-exit".into()).spawn(move || {
-        let pid = starter.pid;
-        match crate::state::status_owners::wait_for_process_exit_if(pid, || starter.still_running())
-        {
-            Ok(()) => on_exit(),
-            Err(error) => eprintln!("cmux-tui: cannot watch test process {pid}: {error}"),
-        }
-    });
+    let spawned =
+        std::thread::Builder::new().name("test-owner-exit".into()).spawn_erased(move || {
+            let pid = starter.pid;
+            match crate::state::status_owners::wait_for_process_exit_if(pid, || {
+                starter.still_running()
+            }) {
+                Ok(()) => on_exit(),
+                Err(error) => eprintln!("cmux-tui: cannot watch test process {pid}: {error}"),
+            }
+        });
     if let Err(error) = spawned {
         eprintln!("cmux-tui: cannot start the test process watch: {error}");
     }

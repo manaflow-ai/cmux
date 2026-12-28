@@ -11,6 +11,7 @@
 //! re-classifies an unsettled receipt at startup against the recorded
 //! shutdown window, with the same result.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
@@ -162,7 +163,7 @@ impl Mux {
         let worker = Arc::clone(timer);
         if let Err(error) = std::thread::Builder::new()
             .name("terminal-exit-settle".to_string())
-            .spawn(move || worker.run_worker(mux))
+            .spawn_erased(move || worker.run_worker(mux))
         {
             timer.state.lock().unwrap().worker_running = false;
             eprintln!("cmux-tui: could not start the terminal exit settle worker: {error:#}");

@@ -15,6 +15,7 @@
 //! (every stop's budget is at most [`crate::daemon::shutdown_budget`]`(true)`, 8 s) never meets
 //! it: the process is gone, and the thread with it.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -71,7 +72,7 @@ pub(super) fn arm() {
     }
     let [read_fd, write_fd] = fds;
     let spawned =
-        std::thread::Builder::new().name("acpmux-term-backstop".into()).spawn(move || {
+        std::thread::Builder::new().name("acpmux-term-backstop".into()).spawn_erased(move || {
             let mut packet = [0u8; 8];
             loop {
                 let mut offset = 0usize;
