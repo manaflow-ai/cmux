@@ -171,5 +171,46 @@ nonisolated struct JSONCodersTests {
         let encoded = JSONCoders.jsonObjectString(entries, escapeLineSeparators: true)
         #expect(!encoded.contains("\u{2028}"))
         #expect(try JSONCoders.decode([String: String].self, from: Data(encoded.utf8)) == entries)
+        let sorted = JSONCoders.jsonObjectString(["b": "2", "a": "1"], sortedKeys: true)
+        #expect(sorted == #"{"a":"1","b":"2"}"#)
+    }
+
+    @Test func jsonFoundationMatchesJSONSerializationAndRejectsInvalidGraphs() throws {
+        let nilString: String? = nil
+        let someString: String? = "present"
+        let graph: [String: Any] = [
+            "boolTrue": true,
+            "boolFalse": false,
+            "nsBool": NSNumber(value: true),
+            "nsIntOne": NSNumber(value: 1),
+            "nsIntZero": NSNumber(value: 0),
+            "int": -42,
+            "u64": UInt64(9_007_199_254_740_993),
+            "double": 12.75,
+            "nilOpt": nilString as Any,
+            "someOpt": someString as Any,
+            "null": NSNull(),
+            "strings": ["a\"b", "x\u{2028}y"],
+            "nested": [["k": "v", "n": 0] as [String: Any]],
+        ]
+        let fastText = try #require(JSONCoders.jsonString(foundation: graph, sortedKeys: true, escapeLineSeparators: true, fragmentsAllowed: false))
+        #expect(!fastText.contains("\u{2028}"))
+        let fastObj = try #require(try JSONSerialization.jsonObject(with: Data(fastText.utf8)) as? NSDictionary)
+        let refData = try JSONSerialization.data(withJSONObject: graph, options: [.sortedKeys])
+        let refObj = try #require(try JSONSerialization.jsonObject(with: refData) as? NSDictionary)
+        #expect(fastObj == refObj)
+
+        #expect(JSONCoders.jsonData(foundation: ["bad": Double.nan], fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: ["bad": Double.infinity], fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: ["bad": Date()], fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: "bare", fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonString(foundation: "bare", fragmentsAllowed: true) == #""bare""#)
+        #expect(JSONCoders.jsonString(foundation: nilString as Any, fragmentsAllowed: true) == "null")
+        #expect(JSONCoders.jsonData(foundation: nilString as Any, fragmentsAllowed: false) == nil)
+        #expect(JSONCoders.jsonData(foundation: NSDictionary(object: "v", forKey: NSNumber(value: 1)), fragmentsAllowed: false) == nil)
+
+        var deep: Any = ["leaf": 1]
+        for _ in 0..<70 { deep = ["n": deep] }
+        #expect(JSONCoders.jsonData(foundation: deep, fragmentsAllowed: false) == nil)
     }
 }

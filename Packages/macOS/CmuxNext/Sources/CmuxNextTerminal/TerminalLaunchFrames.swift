@@ -195,7 +195,7 @@ public final class TerminalLaunchFrames {
             last.append(store.lastLaunchPaneShown)
         }
         let max: Any = last.isEmpty || last.contains(where: { $0 == nil }) ? NSNull() : round(last.compactMap { $0 }.max() ?? Date())
-        return try? JSONSerialization.data(withJSONObject: ["panes": rows, "max_ms": max])
+        return JSONCoders.jsonData(foundation: ["panes": rows, "max_ms": max], fragmentsAllowed: false)
     }
 
     private func noteAsked(_ key: String) {

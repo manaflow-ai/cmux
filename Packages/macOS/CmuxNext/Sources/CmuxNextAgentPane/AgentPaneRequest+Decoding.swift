@@ -1,4 +1,5 @@
 import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDictation
 import CmuxNextSettings
 import Foundation
@@ -117,9 +118,7 @@ extension AgentPaneRequest {
              "dictation.openSettings", "action.run":
             self = Self.policyDecoded(method: method, params: params) ?? .unsupported(method)
         case "uiPointer.report":
-            guard let params, JSONSerialization.isValidJSONObject(params),
-                  let data = try? JSONSerialization.data(withJSONObject: params),
-                  let text = String(data: data, encoding: .utf8) else { self = .unsupported(method); return }
+            guard let params, let text = JSONCoders.jsonString(foundation: params, fragmentsAllowed: false) else { self = .unsupported(method); return }
             self = .uiPointerReport(text)
         case "newTab.toolbarMenu":
             let number: (String) -> Double? = { key in
