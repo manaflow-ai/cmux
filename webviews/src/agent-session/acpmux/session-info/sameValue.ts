@@ -5,7 +5,7 @@
 // things; `useSameValue` hands back the last one while it is equal, so the memoized sections skip the
 // update. The comparison stops at the first difference and costs nothing for values that are the same
 // object, which the rows acpmux did not change are.
-import { useRef } from "react";
+import { useState } from "react";
 
 /// Whether `a` and `b` hold the same data: the same primitive or function, or arrays, Sets, Maps and
 /// plain objects whose members are the same data. A class instance other than those is compared by
@@ -39,9 +39,18 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return true;
 }
 
+function createSameValueCache<T>(initial: T) {
+  let last = initial;
+  return {
+    read(value: T): T {
+      if (!sameValue(last, value)) last = value;
+      return last;
+    },
+  };
+}
+
 /// `value`, or the last value this hook returned while that one is the same data (sameValue).
 export function useSameValue<T>(value: T): T {
-  const last = useRef(value);
-  if (!sameValue(last.current, value)) last.current = value;
-  return last.current;
+  const [cache] = useState(() => createSameValueCache(value));
+  return cache.read(value);
 }
