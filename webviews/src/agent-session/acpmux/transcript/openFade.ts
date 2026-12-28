@@ -1,4 +1,5 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
+import { useCallback, useLayoutEffect, useState } from "react";
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { motionToken } from "../../../ui/motion/motionTokens";
@@ -93,4 +94,68 @@ export function nextOpenedState(
     return { ...current, forkSwitching };
   }
   return current;
+}
+
+class OpenedStateHolder {
+  value: OpenedState;
+
+  constructor(initial: OpenedState) {
+    this.value = initial;
+  }
+
+  commit(next: OpenedState): void {
+    this.value = next;
+  }
+
+  clearCold(open: number): void {
+    if (this.value.open === open && this.value.cold) {
+      this.value = { ...this.value, cold: false };
+    }
+  }
+}
+
+/// Commit-only hook wrapper around `nextOpenedState` so switching chats computes the next cold-open
+/// fade state on the first render pass with zero render-phase `setState` retries.
+export function useOpenedState(input: {
+  shownSessionId: string | undefined;
+  drewKeptTail: boolean;
+  chatRead: boolean;
+  freshView: boolean;
+  rows: readonly AcpmuxRow[];
+  forkSwitching: boolean;
+}): { opened: OpenedState; coldOpenShown: (open: number) => void } {
+  const { shownSessionId, drewKeptTail, chatRead, freshView, rows, forkSwitching } = input;
+  const [holder] = useState(
+    () =>
+      new OpenedStateHolder({
+        shown: shownSessionId,
+        open: 0,
+        cold: false,
+        forkSwitching,
+      }),
+  );
+  const [coldClearedOpen, setColdClearedOpen] = useState<number | undefined>(undefined);
+  const base =
+    coldClearedOpen !== undefined && holder.value.open === coldClearedOpen && holder.value.cold
+      ? { ...holder.value, cold: false }
+      : holder.value;
+  const opened = nextOpenedState(base, {
+    shownSessionId,
+    drewKeptTail,
+    chatRead,
+    freshView,
+    rows,
+    forkSwitching,
+  });
+  useLayoutEffect(() => {
+    holder.commit(opened);
+  }, [holder, opened]);
+  const coldOpenShown = useCallback(
+    (open: number) => {
+      holder.clearCold(open);
+      setColdClearedOpen((current) => (current === open ? current : open));
+    },
+    [holder],
+  );
+  return { opened, coldOpenShown };
 }
