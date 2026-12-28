@@ -58,7 +58,7 @@ export function useBackgroundKey(active: boolean, onBackground: () => void): voi
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !isBackgroundKey(event)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !isBackgroundKey(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) latest.current();
