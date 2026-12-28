@@ -16,5 +16,4 @@ mod github_app_token;
 mod harness_admin_origin;
 mod harness_admin_rpc;
 mod harness_watch_follow_paths;
-mod settings_watch_follow_paths;
 mod start_mode_settings_watch;

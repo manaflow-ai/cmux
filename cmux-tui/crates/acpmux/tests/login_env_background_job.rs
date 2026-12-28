@@ -6,7 +6,11 @@
 //! One test: the login environment is process-wide (ACPMUX_HOME, HOME, SHELL).
 #![cfg(unix)]
 
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
 // The login shell is a stand-in (`loginsh`), as in `login_env_child_plan.rs`.
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+
 use acpmux::login_env::{self, Outcome};
 use std::path::{Path, PathBuf};
 
@@ -31,10 +35,13 @@ fn scratch(tag: &str) -> PathBuf {
         "#!/bin/sh\nfor a; do last=$a; done\n. \"$HOME/.zshrc\"\neval \"$last\"\n",
     );
     std::fs::write(root.join("home/.zshrc"), URL).unwrap();
-    crate::env_guard::set("ACPMUX_HOME", root.join("acpmux"));
-    crate::env_guard::set("HOME", root.join("home"));
-    crate::env_guard::set("SHELL", root.join("loginsh"));
-    crate::env_guard::remove("OPENAI_BASE_URL");
+    // SAFETY: the only test in this binary; nothing else reads the env now.
+    unsafe {
+        std::env::set_var("ACPMUX_HOME", root.join("acpmux"));
+        std::env::set_var("HOME", root.join("home"));
+        std::env::set_var("SHELL", root.join("loginsh"));
+        std::env::remove_var("OPENAI_BASE_URL");
+    }
     root
 }
 
@@ -44,8 +51,8 @@ fn cache(root: &Path) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_background_job_of_the_startup_file_neither_fails_the_read_nor_dies() {
-    let _env = crate::env_guard::lock().await;
     let root = scratch("env-bg");
+    let _ = HERMETIC;
     let job = root.join("home/job");
     std::fs::write(root.join("home/.zshrc"), format!("(sleep 8 & echo $! > \"$HOME/job\")\n{URL}"))
         .unwrap();

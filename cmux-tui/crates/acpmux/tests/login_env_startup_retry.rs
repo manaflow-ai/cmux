@@ -8,7 +8,11 @@
 //! One test: the login environment is process-wide (ACPMUX_HOME, HOME, SHELL).
 #![cfg(unix)]
 
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
 // The login shell is a stand-in (`loginsh`), as in `login_env_child_plan.rs`.
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+
 use acpmux::login_env::{self, Outcome};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -42,12 +46,16 @@ fn scratch() -> PathBuf {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_login_read_that_failed_at_start_is_read_again_at_a_later_check() {
-    let _env = crate::env_guard::lock().await;
     let root = scratch();
-    crate::env_guard::set("ACPMUX_HOME", root.join("acpmux"));
-    crate::env_guard::set("HOME", root.join("home"));
-    crate::env_guard::set("SHELL", root.join("loginsh"));
-    crate::env_guard::remove("OPENAI_BASE_URL"); // The daemon starts while the shell is slower than the read's limit.
+    // SAFETY: the only test in this binary; nothing else reads the env now.
+    unsafe {
+        std::env::set_var("ACPMUX_HOME", root.join("acpmux"));
+        std::env::set_var("HOME", root.join("home"));
+        std::env::set_var("SHELL", root.join("loginsh"));
+        std::env::remove_var("OPENAI_BASE_URL");
+    }
+    let _ = HERMETIC;
+    // The daemon starts while the shell is slower than the read's limit.
     std::fs::write(root.join("home/slow"), "30").unwrap();
     login_env::begin();
     login_env::import().await;

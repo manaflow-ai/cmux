@@ -7,7 +7,11 @@
 //! One test: the login environment is process-wide (ACPMUX_HOME, HOME, SHELL).
 #![cfg(unix)]
 
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in();
+
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::login_env::{self, Outcome};
@@ -141,12 +145,16 @@ impl Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_a_login_value_the_childs_plan_takes_holds_or_refuses_its_start() {
-    let _env = crate::env_guard::lock().await;
     let root = scratch();
-    crate::env_guard::set("ACPMUX_HOME", root.join("acpmux"));
-    crate::env_guard::set("HOME", root.join("home"));
-    crate::env_guard::set("SHELL", root.join("loginsh"));
-    crate::env_guard::remove("OPENAI_BASE_URL"); // The first start reads the shell and caches it: the keyed URL by name only.
+    // SAFETY: the only test in this binary; nothing else reads the env now.
+    unsafe {
+        std::env::set_var("ACPMUX_HOME", root.join("acpmux"));
+        std::env::set_var("HOME", root.join("home"));
+        std::env::set_var("SHELL", root.join("loginsh"));
+        std::env::remove_var("OPENAI_BASE_URL");
+    }
+    let _ = HERMETIC;
+    // The first start reads the shell and caches it: the keyed URL by name only.
     login_env::begin();
     login_env::import().await;
     assert_eq!(login_env::outcome(), Outcome::Shell);
