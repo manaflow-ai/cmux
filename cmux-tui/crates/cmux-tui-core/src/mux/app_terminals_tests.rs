@@ -41,7 +41,13 @@ fn fixture(name: &str) -> Fixture {
         send: Arc::new(move |line| sink.lock().unwrap().push(line)),
     };
     let created = mux.spawn_backend_terminal(side).unwrap();
-    Fixture { mux, channels, lines, surface: created.surface, terminal_id: created.terminal_id }
+    Fixture {
+        mux,
+        channels,
+        lines,
+        surface: created.surface,
+        terminal_id: crate::resource::TerminalPublicId::parse(created.terminal_id).unwrap(),
+    }
 }
 
 impl Drop for Fixture {
