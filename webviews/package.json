@@ -77,6 +77,7 @@
     "protocol:demo": "bun run protocol:codegen && vp dev --config vite.config.pane-protocol-demo.ts",
     "preview:dev": "bun run protocol:codegen && vp dev --config vite.config.acpmux-preview.mjs",
     "preview:build": "bun run protocol:codegen && vp build --config vite.config.acpmux-preview.mjs",
+    "slim-ui": "bun scripts/agent-pane/slim-ui.ts",
     "test": "bash ../scripts/ci/run-webviews-tests.sh",
     "test:impacted": "bun scripts/webviews-tia.ts --run",
     "tia": "bun scripts/webviews-tia.ts",
