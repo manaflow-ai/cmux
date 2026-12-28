@@ -19,7 +19,7 @@ import type {
 } from "@cloud-ts/protocol";
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { TYPED_MS, newId, speaksProtocol } from "@cloud-ts/protocol";
-import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
+import { DATA, binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
 import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner, ProviderState, ResumeHooks } from "./drivers/types.ts";
@@ -432,10 +432,14 @@ export class Control {
       sendBinToMachine: (id, ns, payload) => {
         const l = self.links.get(id);
         if (!l?.sendBin) return false;
+        if (ns === "term") {
+          // A sleeping socket may accept keys and type them on an unrelated later open. Have the
+          // viewer's relay wait for the wake instead. A render ACK must never probe or wake it.
+          const state = self.machines.get(id)?.state;
+          if (payload[0] === DATA && (state === "paused" || state === "resuming" || state === "pausing" || self.linkQuiet(id, l))) return false;
+        }
         l.sendBin(binFrame(ns, payload));
-        // Stream bytes (a terminal's keys, a transfer) to a machine that has said nothing lately: it is asked, and
-        // woken when its provider paused it. What went on the paused link is the stream's own to send again.
-        if (self.linkQuiet(id, l)) self.rt.waitUntil(self.probed(id, l).catch(() => {}));
+        if (ns !== "term" && self.linkQuiet(id, l)) self.rt.waitUntil(self.probed(id, l).catch(() => {}));
         return true;
       },
       requestMachine: <T>(id: string, ns: string, type: string, body?: unknown, timeoutMs = 120_000) => {

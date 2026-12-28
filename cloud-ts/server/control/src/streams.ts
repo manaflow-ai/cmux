@@ -3,12 +3,13 @@
 // relays binary frames both ways and only rewrites the channel number) or in the control
 // plane itself (an HTTP route reads or writes it through a StreamEnd).
 
-import type { Ext, MachineInfo, Principal } from "@cloud-ts/protocol";
-import { StreamEnd, getChan, randomChan, setChan, streamParse } from "@cloud-ts/protocol/ext/index";
+import { TYPED_MS, type Ext, type MachineInfo, type Principal } from "@cloud-ts/protocol";
+import { ACK, DATA, STREAM_WINDOW, TERM_NS, type TermAttached, StreamEnd, getChan, randomChan, setChan, streamParse } from "@cloud-ts/protocol/ext/index";
 import { visibleTo } from "./control.ts";
 import type { FeatureCtx, LiveClient } from "./features/types.ts";
 
-type ClientPeer = { kind: "client"; machineId: string; mchan: number; client: LiveClient; cchan: number };
+type WaitingKeys = { since: number; frames: Uint8Array[]; bytes: number };
+type ClientPeer = { keys?: WaitingKeys; nextInput?: number; kind: "client"; machineId: string; mchan: number; client: LiveClient; cchan: number };
 type LocalPeer = { kind: "local"; machineId: string; mchan: number; end: StreamEnd; done: (body: Record<string, unknown>) => void };
 type Peer = ClientPeer | LocalPeer;
 
@@ -114,6 +115,10 @@ export class StreamHub {
   }
 
   private drop(p: Peer) {
+    if (p.kind === "client" && p.keys) {
+      p.keys.frames.length = 0;
+      p.keys = undefined;
+    }
     if (p.kind === "client" && p.client.id && this.stored) this.ctx.sql.run("DELETE FROM stream_peers WHERE ns = ? AND machine_id = ? AND mchan = ?", this.ns, p.machineId, p.mchan);
     const m = this.byMachine.get(p.machineId);
     m?.delete(p.mchan);
@@ -143,7 +148,7 @@ export class StreamHub {
    */
   async openForClient<T>(client: LiveClient, machineId: string, cchan: number, type: string, body: object): Promise<T> {
     let peer = this.clientPeer(client, cchan);
-    if (peer && peer.machineId !== machineId) {
+    if (peer && (peer.machineId !== machineId || peer.keys)) {
       this.closeClient(client, cchan);
       peer = undefined;
     }
@@ -153,7 +158,9 @@ export class StreamHub {
       this.add(peer); // before the request: the machine's first frames may follow its answer at once
     }
     try {
-      return await this.ctx.requestMachine<T>(machineId, this.ns, type, { ...body, chan: peer.mchan });
+      const result = await this.ctx.requestMachine<T>(machineId, this.ns, type, { ...body, chan: peer.mchan });
+      if (this.ns === TERM_NS) peer.nextInput = (result as TermAttached).typed?.at ?? undefined;
+      return result;
     } catch (e) {
       if (fresh) this.drop(peer);
       throw e;
@@ -198,8 +205,55 @@ export class StreamHub {
     const peer = this.clientPeer(client, getChan(payload));
     if (!peer) return;
     setChan(payload, peer.mchan);
-    this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
+    if (this.ns === TERM_NS) {
+      // Render acknowledgements are passive, even if they arrive long after the last output.
+      if (payload[0] === ACK) {
+        this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
+        return;
+      }
+      const frame = streamParse(payload);
+      if (frame?.kind !== DATA || !frame.data.length) return;
+      if (peer.nextInput !== undefined) {
+        // Numbered retries can repair a gap on a running machine, but are not new activity.
+        const end = frame.offset + frame.data.length;
+        if (end <= peer.nextInput) {
+          if (!peer.keys) this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
+          return;
+        }
+        peer.nextInput = end;
+      }
+      if (peer.keys) return this.waitForTyping(peer, payload);
+    }
+    const sent = this.ctx.sendBinToMachine(peer.machineId, this.ns, payload);
+    if (!sent && this.ns === TERM_NS) return this.waitForTyping(peer, payload);
     touch(this.ctx, peer.machineId);
+  }
+
+  /** A paused link can buffer keys until an unrelated later open. Keep them here instead, in order,
+   * only while the original viewer is attached. The machine confirms the numbered bytes it took. */
+  private waitForTyping(peer: ClientPeer, payload: Uint8Array) {
+    const { machineId, client, cchan } = peer;
+    const waiting = !!peer.keys;
+    const keys = (peer.keys ??= { since: Date.now(), frames: [], bytes: 0 });
+    const fail = (error: string) => {
+      if (peer.keys !== keys) return;
+      this.closeClient(client, cchan);
+      client.send({ op: "ext", ns: this.ns, type: "close", body: { chan: cchan, error } });
+    };
+    keys.bytes += payload.length;
+    if (keys.bytes > STREAM_WINDOW) return fail("Too much input while waiting for the terminal.");
+    keys.frames.push(new Uint8Array(payload));
+    if (waiting) return;
+    const machine = this.ctx.control.getMachine(machineId);
+    if (!machine || machine.state === "deleted" || !visibleTo(client.principal, machine.teamId)) return fail("no such machine");
+    void this.ctx.control.wakeForTyping(machineId).then(() => {
+      if (peer.keys !== keys) return;
+      if (Date.now() - keys.since > TYPED_MS) return fail("Terminal input expired while waking.");
+      for (const frame of keys.frames) {
+        if (!this.ctx.sendBinToMachine(machineId, this.ns, frame)) return fail("The terminal disconnected while waking.");
+      }
+      peer.keys = undefined;
+    }).catch((e) => fail(e instanceof Error ? e.message : "The terminal did not wake."));
   }
 
   /** Handles the machine's `close` for a channel. True when the message was one. */

@@ -2,6 +2,7 @@
 // the web app, the tunnel CLI, tests and benches use the same code. It opens its own socket,
 // so a page's JSON-only live socket is left alone.
 
+import { Typing, TYPING_NOTES, stillTyped, type Early } from "./typing.ts";
 import type { Ext } from "@cloud-ts/protocol";
 import {
   ACK,
@@ -217,8 +218,16 @@ export class TermSession {
   private rendered = 0;
   private ackSent = 0;
   private ackTimer: ReturnType<typeof setTimeout> | null = null;
-  private inputOffset = 0;
-  private early: Uint8Array[] = [];
+  // Only retry for a machine that negotiated numbered input on this very shell.
+  private numbered = false;
+  private legacyOffset = 0;
+  private retry: ReturnType<typeof setInterval> | undefined;
+  private readonly typing = new Typing({
+    send: (bytes, { at }) => !this.ended && !this.attaching && this.client.sendBin(TERM_NS, streamFrame(DATA, this.chan, at, bytes)),
+    reopen: () => this.attach(),
+    note: (detail) => this.fail(detail),
+  });
+  private early: Early[] = [];
   private epoch = 0; // bumps on every (re)attach; render callbacks from an older one are ignored
   private offOpen: () => void;
 
@@ -230,15 +239,15 @@ export class TermSession {
     client.channel(TERM_NS, this.chan, {
       frame: (f) => this.onFrame(f),
       close: (b) => {
+        if (!b.exited || this.typing.unconfirmed) return this.fail(String(b.error ?? "closed"));
         this.ended = true;
         this.offOpen();
-        if (b.exited) {
-          this.h.exit?.((b.code as number | null) ?? null);
-          this.h.state?.("exited");
-        } else this.h.state?.("error", String(b.error ?? "closed"));
+        this.h.exit?.((b.code as number | null) ?? null);
+        this.h.state?.("exited");
       },
       disconnect: () => {
         this.attaching = false;
+        if (this.typing.unconfirmed && (client.closed || client.o.reconnect === false)) return this.fail("Disconnected.");
         this.h.state?.("disconnected");
       },
     });
@@ -247,32 +256,50 @@ export class TermSession {
     if (client.connected) this.attach();
   }
 
+  private fail(detail: string) {
+    if (this.ended) return;
+    const uncertain = this.typing.unconfirmed > 0;
+    this.detach();
+    this.h.state?.("error", uncertain ? `${detail} ${TYPING_NOTES.lost}` : detail);
+  }
+
   private attach() {
     if (this.attaching || this.ended) return;
     this.attaching = true;
     const { machineId, termId, cols, rows, create } = this.o;
-    const body = { machineId, termId, chan: this.chan, since: this.next >= 0 ? this.next : undefined, cols, rows, create };
+    const body = { machineId, termId, chan: this.chan, since: this.next >= 0 ? this.next : undefined, cols, rows, create: this.info ? false : create, typed: this.typing.from };
     this.client.request(TERM_NS, "attach", body, (b, err) => {
       this.attaching = false;
       if (this.ended) return;
       if (err) {
-        if (err.message !== "disconnected") {
-          this.ended = true;
-          this.h.state?.("error", err.message);
-        }
+        if (err.message !== "disconnected") this.fail(err.message);
         return;
       }
       const r = b as TermAttached;
+      if (this.info && (this.info.createdAt !== r.info.createdAt || (this.numbered && !r.typed))) return this.fail("The terminal changed.");
       this.info = r.info;
       if (r.reset) this.h.reset?.();
       this.epoch++;
       this.next = this.rendered = this.ackSent = r.start;
-      this.h.state?.("attached");
-      for (const d of this.early.splice(0)) this.write(d);
+      this.numbered = !!r.typed;
+      if (r.typed) {
+        this.typing.opened(r.typed.at);
+        if (this.ended || this.attaching) return;
+        this.checkInput();
+      }
+      if (this.early.length && !stillTyped(this.early).length) return this.fail(TYPING_NOTES.late);
+      for (const { data, typed } of this.early.splice(0)) this.input(data, typed);
+      if (!this.ended) this.h.state?.("attached");
     });
   }
 
   private onFrame(f: StreamFrame) {
+    if (f.kind === ACK && this.numbered) {
+      // A delayed cumulative ACK from before a retry must never roll the cursor back.
+      if (f.offset > this.typing.from.from) this.typing.typed(f.offset);
+      this.checkInput();
+      return;
+    }
     // Frames from before the (re)attach answer belong to the old cursor: the machine sends again from `start`.
     if (f.kind !== DATA || this.attaching || this.next < 0) return;
     if (f.offset > this.next) return this.attach(); // a gap: ask again from what we have
@@ -301,14 +328,29 @@ export class TermSession {
     } else if (!this.ackTimer) this.ackTimer = setTimeout(send, 30);
   }
 
-  /**
-   * Keystrokes and pastes: one small binary frame each, no JSON. Input typed before the first
-   * attach is kept and sent then; input typed while the socket is down is dropped.
-   */
+  /** Keep the retry clock stopped while the viewer is idle. */
+  private checkInput() {
+    if (this.ended || !this.typing.unconfirmed) {
+      clearInterval(this.retry);
+      this.retry = undefined;
+    } else this.retry ??= setInterval(() => this.typing.tick(), 500);
+  }
+
+  /** Do not replay anything on older machines that cannot confirm how far they typed. */
   write(data: string | Uint8Array) {
+    if (this.ended || !data.length) return;
     const bytes = typeof data === "string" ? enc.encode(data) : data;
-    if (this.next < 0) return void this.early.push(new Uint8Array(bytes));
-    if (this.client.sendBin(TERM_NS, streamFrame(DATA, this.chan, this.inputOffset, bytes))) this.inputOffset += bytes.length;
+    if (this.next < 0) return void this.early.push({ data: new Uint8Array(bytes), typed: Date.now() });
+    this.input(bytes, Date.now());
+  }
+
+  private input(bytes: Uint8Array, typed: number) {
+    if (this.ended) return;
+    if (this.numbered) {
+      this.typing.type(new Uint8Array(bytes), typed);
+      this.checkInput();
+    } else if (this.attaching || !this.client.sendBin(TERM_NS, streamFrame(DATA, this.chan, this.legacyOffset, bytes))) this.fail(TYPING_NOTES.lost);
+    else this.legacyOffset += bytes.length;
   }
 
   /** Layout changes are passive. Control keeps the latest size for a sleeping machine until it links again. */
@@ -316,17 +358,22 @@ export class TermSession {
     if (this.o.cols === cols && this.o.rows === rows) return;
     this.o.cols = cols;
     this.o.rows = rows;
-    if (this.ended || this.next < 0) return; // the attach carries the size
-    await this.client.ext(TERM_NS, "resize", { machineId: this.o.machineId, termId: this.o.termId, cols, rows, wake: false }).catch(() => {});
+    if (this.ended || !this.client.connected || this.next < 0) return; // the attach carries the size
+    // Issue it synchronously, before input in this same turn can overtake it.
+    const body = { machineId: this.o.machineId, termId: this.o.termId, cols, rows, wake: false };
+    return new Promise<void>((done) => this.client.request(TERM_NS, "resize", body, () => done()));
   }
 
   /** Stop viewing. The terminal keeps running; attach again later with the same termId. */
   detach() {
+    clearInterval(this.retry);
     if (this.ackTimer) clearTimeout(this.ackTimer);
     this.offOpen();
     this.client.release(TERM_NS, this.chan);
     if (!this.ended && this.client.connected) void this.client.ext(TERM_NS, "detach", { chan: this.chan }).catch(() => {});
     this.ended = true;
+    this.early = [];
+    if (this.typing.unconfirmed) this.typing.restart();
   }
 
   /** End the terminal's process. */

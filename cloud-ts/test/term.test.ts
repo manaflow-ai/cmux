@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { CloudClient } from "../packages/client/src/index.ts";
 import { StreamClient, TermSession, type TermSessionOpts } from "../packages/client/src/streams.ts";
-import { STREAM_CHUNK, STREAM_WINDOW, type TermInfo } from "@cloud-ts/protocol/ext/index";
+import { ACK, DATA, binParse, streamParse, STREAM_CHUNK, STREAM_WINDOW, type TermInfo } from "@cloud-ts/protocol/ext/index";
 import { start } from "../server/control/src/main.ts";
 import { keystrokeLatency } from "../bench/term-latency.ts";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -36,6 +36,7 @@ function viewer(client: StreamClient, o: Partial<TermSessionOpts> & { termId: st
   const v = {
     bytes: [] as number[],
     text: "",
+    errors: [] as string[],
     resets: 0,
     exit: undefined as number | null | undefined,
     received: 0,
@@ -63,6 +64,9 @@ function viewer(client: StreamClient, o: Partial<TermSessionOpts> & { termId: st
         v.text = "";
         v.bytes = [];
       },
+      state(state, detail) {
+        if (state === "error") v.errors.push(detail!);
+      },
       exit: (code) => (v.exit = code),
     },
   );
@@ -79,8 +83,14 @@ test("a terminal opens in a cwd, echoes over binary frames, resizes and reports 
   await until(() => v.text.includes("sum-42"));
   expect(v.text).toContain("/proj/sub");
   expect(v.resets).toBe(1); // the first attach starts from a clean screen
-  await v.s.resize(100, 40);
+  // A resize and input can arrive in the same turn. The resize must already be on the wire.
+  const request = spyOn(c, "request");
+  const sized = v.s.resize(100, 40);
+  const issued = request.mock.calls.some(([, type]) => type === "resize");
+  request.mockRestore();
   v.s.write("stty size\n");
+  await sized;
+  expect(issued).toBe(true);
   await until(() => v.text.includes("40 100"));
   v.s.write("exit 3\n");
   expect(await until(() => v.exit !== undefined && { code: v.exit })).toEqual({ code: 3 });
@@ -233,6 +243,192 @@ test("a parked viewer can resize without waking its machine, then another client
     create.mockRestore();
   }
 }, 30_000);
+
+for (const { drop, resize } of [
+  { drop: false, resize: true },
+  { drop: true, resize: true },
+  { drop: false, resize: false },
+  { drop: true, resize: false },
+]) {
+  test(`typing wakes a paused shell once ${resize ? "after passive resizes" : "without a resize"} with its link ${drop ? "dropped" : "retained"}`, async () => {
+    const c = client();
+    const other = client();
+    const termId = `t-input-${drop}-${resize}`;
+    const incoming = spyOn(app.control, "onClientBin");
+    const resume = spyOn(app.driver, "resume");
+    try {
+      const a = viewer(c, { termId }, true);
+      a.s.write("echo ready-$((3+3))\n");
+      await until(() => a.text.includes("ready-6"));
+      const link = await app.control.waitLink(machineId);
+      await app.control.pauseMachine(machineId);
+      if (drop) {
+        link.close!();
+        await until(() => !app.control.isLinked(machineId));
+      }
+      const activity = app.control.getMachine(machineId)?.lastActiveAt;
+      a.release(); // a late output ACK is not input
+      await until(() => incoming.mock.calls.some(([, raw]) => binParse(raw)?.payload[0] === ACK));
+      if (resize) {
+        await a.s.resize(110, 39);
+        await a.s.resize(127, 49);
+      }
+      expect(app.control.getMachine(machineId)?.lastActiveAt).toBe(activity);
+      expect(resume).not.toHaveBeenCalled();
+      expect(app.control.getMachine(machineId)?.state).toBe("paused");
+      a.s.write("answer=rec");
+      a.s.write("eived; n=$((n+1)); echo typed-$n; stty size\n");
+      await until(() => a.text.includes(resize ? "49 127" : "24 80") && a.text.includes("typed-1"));
+      expect(resume).toHaveBeenCalledTimes(1);
+      a.s.detach();
+      c.close();
+      const b = viewer(other, { termId, create: false });
+      b.s.write("echo kept-$answer-$n\n");
+      await until(() => b.text.includes("kept-received-1"));
+      expect(b.s.info!.createdAt).toBe(a.s.info!.createdAt);
+      expect(b.text.match(/typed-1/g)).toHaveLength(1);
+      expect(resume).toHaveBeenCalledTimes(1);
+      b.s.write("exit\n");
+      await until(() => b.exit === 0);
+    } finally {
+      c.close();
+      other.close();
+      incoming.mockRestore();
+      resume.mockRestore();
+      await app.control.resumeMachine(machineId);
+    }
+  }, 30_000);
+}
+
+test("a lost key frame, a retry and a late input ACK type the command once in order", async () => {
+  const c = client();
+  const v = viewer(c, { termId: "t-retry" });
+  await until(() => v.s.info);
+  const relay = app.control.ctx.sendBinToMachine;
+  const receive = app.control.onMachineBin.bind(app.control);
+  let sent = 0;
+  let delayed: Uint8Array | undefined;
+  const send = spyOn(app.control.ctx, "sendBinToMachine").mockImplementation((id, ns, payload) => {
+    if (ns === "term" && streamParse(payload)?.kind === DATA && ++sent === 1) return true; // died after send
+    return relay(id, ns, payload);
+  });
+  const ack = spyOn(app.control, "onMachineBin").mockImplementation((id, raw) => {
+    const msg = binParse(raw);
+    const frame = msg?.ns === "term" && streamParse(msg.payload);
+    if (frame && frame.kind === ACK && frame.offset > 0 && !delayed) {
+      delayed = new Uint8Array(raw);
+      return;
+    }
+    receive(id, raw);
+  });
+  try {
+    v.s.write("n=$((n+1)); ");
+    v.s.write("echo value-$n\n");
+    await until(() => delayed && v.text.includes("value-1"));
+    expect(sent).toBeGreaterThanOrEqual(4);
+    // A request on this socket after the output fences the newer ACK.
+    await c.ext("term", "list", { machineId });
+    receive(machineId, delayed!);
+    v.s.write("echo result-$n\n");
+    await until(() => v.text.includes("result-1"));
+    expect(v.text.match(/value-1/g)).toHaveLength(1);
+    expect(v.errors).toEqual([]);
+    v.s.write("exit\n");
+    await until(() => v.exit === 0);
+  } finally {
+    ack.mockRestore();
+    send.mockRestore();
+    c.close();
+  }
+}, 15_000);
+
+test("a lost input ACK retries without waking a subsequently paused machine or repeating the line", async () => {
+  const c = client();
+  const v = viewer(c, { termId: "t-ack" });
+  await until(() => v.s.info);
+  const receive = app.control.onMachineBin.bind(app.control);
+  let lost = false;
+  const ack = spyOn(app.control, "onMachineBin").mockImplementation((id, raw) => {
+    const msg = binParse(raw);
+    if (!lost && msg?.ns === "term" && streamParse(msg.payload)?.kind === ACK) lost = true;
+    else receive(id, raw);
+  });
+  const resume = spyOn(app.driver, "resume");
+  const relay = app.control.ctx.sendBinToMachine;
+  let sends = 0;
+  const send = spyOn(app.control.ctx, "sendBinToMachine").mockImplementation((id, ns, payload) => {
+    if (ns === "term" && streamParse(payload)?.kind === DATA) sends++;
+    return relay(id, ns, payload);
+  });
+  try {
+    v.s.write("n=$((n+1)); echo done-$n\n");
+    await until(() => v.text.includes("done-1"));
+    await app.control.pauseMachine(machineId);
+    await until(() => sends > 1);
+    await c.ext("term", "resize", { machineId, termId: v.s.o.termId, cols: 80, rows: 24, wake: false });
+    expect(resume).not.toHaveBeenCalled();
+    expect(app.control.getMachine(machineId)?.state).toBe("paused");
+    v.s.write("echo count-$n\n");
+    await until(() => v.text.includes("count-1"));
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(v.text.match(/done-1/g)).toHaveLength(1);
+    v.s.write("exit\n");
+    await until(() => v.exit === 0);
+  } finally {
+    resume.mockRestore();
+    ack.mockRestore();
+    send.mockRestore();
+    c.close();
+    await app.control.resumeMachine(machineId);
+  }
+}, 15_000);
+
+for (const detach of [false, true]) {
+  test(`keys waiting on a wake do not run after ${detach ? "detach" : "refusal"}`, async () => {
+    const c = client();
+    const other = client();
+    const termId = detach ? "t-cancel" : "t-refuse";
+    const v = viewer(c, { termId });
+    await until(() => v.s.info);
+    await app.control.pauseMachine(machineId);
+    const gate = Promise.withResolvers<void>();
+    const resume = app.driver.resume.bind(app.driver);
+    const wake = spyOn(app.driver, "resume").mockImplementationOnce(async (...args) => {
+      await gate.promise;
+      if (!detach) throw new Error("wake refused");
+      return resume(...args);
+    });
+    try {
+      v.s.write("ran=yes\n");
+      await until(() => wake.mock.calls.length);
+      if (detach) {
+        v.s.detach();
+        // A passive resize on this socket is answered after Control has handled detach.
+        await c.ext("term", "resize", { machineId, termId, rows: 25, cols: 81, wake: false });
+      }
+      gate.resolve();
+      if (!detach) {
+        await until(() => v.errors.length);
+        expect(v.errors[0]).toContain("wake refused");
+        expect(v.errors[0]).toContain("may not have arrived");
+      } else await until(() => app.control.getMachine(machineId)?.state === "ready");
+      expect(wake).toHaveBeenCalledTimes(1);
+      wake.mockRestore();
+      const b = viewer(other, { termId, create: false });
+      b.s.write("echo check-${ran:-no}\n");
+      await until(() => b.text.includes("check-no"));
+      expect(b.text).not.toContain("ran=yes");
+      b.s.write("exit\n");
+      await until(() => b.exit === 0);
+    } finally {
+      gate.resolve();
+      wake.mockRestore();
+      c.close();
+      other.close();
+      await app.control.resumeMachine(machineId);
+    }
+  }, 30_000);
+}
 
 test("attaching to a paused machine's terminal resumes the machine", async () => {
   const c = client();
