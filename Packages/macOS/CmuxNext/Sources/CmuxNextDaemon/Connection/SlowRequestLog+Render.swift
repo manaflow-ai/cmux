@@ -82,13 +82,7 @@ extension SlowRequestLog {
 
     /// A public id: `<prefix>_<32 hex>`, the prefix 1 to 24 lowercase letters or underscores.
     static func isPublicID(_ text: String) -> Bool {
-        let bytes = Array(text.utf8)
-        guard bytes.count >= 34, bytes.count <= 57 else { return false }
-        let hex = bytes.suffix(32)
-        let prefix = bytes.dropLast(33)
-        return bytes.dropLast(32).last == 0x5F
-            && prefix.allSatisfy { (0x61...0x7A).contains($0) || $0 == 0x5F }
-            && hex.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+        DaemonUTF8Formatters.isPublicID(text)
     }
 
     /// One allow-listed id of a request: its key and its value as JSON text.
@@ -100,7 +94,9 @@ extension SlowRequestLog {
     /// The allow-listed ids of a request line, in ``idKeys`` order: the top-level fields of a legacy
     /// line, the `params` of a `cmux.protocol/2` request.
     static func ids(in line: Data?) -> [LoggedID] {
-        guard let line, let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return [] }
+        guard let line else { return [] }
+        if case .exact(let fast) = DaemonRequestLineScanner.scanSlowRequestIDs(in: line) { return fast }
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return [] }
         let source: [String: Any] = object["protocol"] == nil ? object : (object["params"] as? [String: Any] ?? [:])
         var found: [LoggedID] = []
         for key in idKeys {
@@ -117,12 +113,7 @@ extension SlowRequestLog {
 
     /// `2026-11-10T15:40:01.123Z` for milliseconds since 1970.
     static func timestamp(milliseconds: UInt64) -> String {
-        var seconds = time_t(clamping: milliseconds / 1000)
-        var parts = tm()
-        gmtime_r(&seconds, &parts)
-        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", parts.tm_year + 1900, parts.tm_mon + 1,
-                      parts.tm_mday, parts.tm_hour, parts.tm_min, parts.tm_sec,
-                      Int32(truncatingIfNeeded: milliseconds % 1000))
+        DaemonUTF8Formatters.timestamp(milliseconds: milliseconds)
     }
 
     /// Milliseconds with one decimal.

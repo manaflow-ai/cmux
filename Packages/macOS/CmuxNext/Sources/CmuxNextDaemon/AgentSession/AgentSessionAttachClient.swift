@@ -468,7 +468,7 @@ public actor AgentSessionAttachClient {
         if served.boundCredentials { params["session"] = sessionID }
         if let launchEndpoint { params["endpoint"] = launchEndpoint.wire }
         let data = try await call("agent-session-credentials", params, on: transport)
-        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["restart"] as? String
+        return AgentSessionWireScanner.stringField("restart", in: data)
     }
 
     /// Withdraws all copies of the scoped bindings on the owner's guest, even without a tab.
@@ -1114,15 +1114,12 @@ public actor AgentSessionAttachClient {
     }
 
     private static func surface(of line: Data) -> UInt64? {
-        ((try? JSONSerialization.jsonObject(with: line)) as? [String: Any])?["surface"].flatMap { ($0 as? NSNumber)?.uint64Value }
+        AgentSessionWireScanner.surface(of: line)
     }
 
     /// The `data` member of an `ok:true` response line, as JSON.
     static func data(of line: Data) -> Data {
-        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              let data = object["data"], JSONSerialization.isValidJSONObject(data),
-              let encoded = try? JSONSerialization.data(withJSONObject: data) else { return Data("{}".utf8) }
-        return encoded
+        AgentSessionWireScanner.data(of: line)
     }
 }
 

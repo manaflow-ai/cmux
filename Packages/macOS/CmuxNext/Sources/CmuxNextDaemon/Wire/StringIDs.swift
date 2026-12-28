@@ -70,7 +70,7 @@ public typealias TabGroupID = DaemonStringID<StringIDKind.TabGroup>
 public typealias SavedTabGroupID = DaemonStringID<StringIDKind.SavedTabGroup>
 
 extension DaemonStringID where Kind == StringIDKind.ClientTransaction {
-    public static func generate() -> Self { Self(rawValue: UUID().uuidString.lowercased()) }
+    public static func generate() -> Self { Self(rawValue: DaemonUTF8Formatters.uuidLowercase(UUID())) }
 }
 
 /// Profile id (`profiles-v1`, plans/cmux-next/data-model.md): `default` for
@@ -84,7 +84,7 @@ extension DaemonStringID where Kind == StringIDKind.Profile {
 
     /// A fresh id in the form the daemon mints.
     public static func generate() -> Self {
-        Self(rawValue: "prof_" + UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: ""))
+        Self(rawValue: DaemonUTF8Formatters.uuidCompactHex(UUID(), prefix: "prof_"))
     }
 }
 
@@ -94,7 +94,7 @@ public typealias BrowserProfileKey = DaemonStringID<StringIDKind.BrowserProfile>
 
 extension DaemonStringID where Kind == StringIDKind.BrowserProfile {
     public static let defaultProfile: Self = "default"
-    public static func generate() -> Self { Self(rawValue: UUID().uuidString.lowercased()) }
+    public static func generate() -> Self { Self(rawValue: DaemonUTF8Formatters.uuidLowercase(UUID())) }
 }
 
 /// Screen group id (`screen-groups-v1`), `sgrp_<32 hex>`.

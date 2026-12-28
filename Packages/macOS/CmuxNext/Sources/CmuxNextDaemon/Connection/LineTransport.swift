@@ -43,7 +43,7 @@ final class LineTransport: Sendable {
         }
     }
 
-    private struct State {
+    struct State {
         var nextID: UInt64 = 1
         var pending: [UInt64: Waiter] = [:]
         /// Request ids in send order, for id-less error responses.
@@ -122,7 +122,7 @@ final class LineTransport: Sendable {
         var fd: Int32
     }
 
-    private let state = Mutex(State())
+    let state = Mutex(State())
     /// ``onFirstPending(_:)``'s handler.
     private let firstPending = Mutex<(@Sendable () -> Void)?>(nil)
     private let socket: Mutex<Socket>
@@ -517,7 +517,7 @@ final class LineTransport: Sendable {
             }
             onEvent(name, line, index)
         }
-        // Push events and v2 stream lines route from one top-level byte scan without `JSONDecoder`.
+        // Push events, v2 stream lines, and `ok: true` replies route from one top-level byte scan without `JSONDecoder`.
         if let routed = LineTransportRouteScanner.scan(line) {
             switch routed {
             case .stream(let streamID):
@@ -526,6 +526,7 @@ final class LineTransport: Sendable {
             case .event(let name): return deliver(name)
             }
         }
+        if let okReply = LineTransportReplyScanner.scan(line) { return resolveOkReply(okReply, line: line) }
         guard let envelope = try? decoder.decode(Envelope.self, from: line) else { return }
         // A v2 stream line goes to the stream handler of a dedicated
         // connection (`SessionJournalRead`); on the control connection it
@@ -547,14 +548,7 @@ final class LineTransport: Sendable {
             return
         }
         guard envelope.ok != nil || envelope.id != nil else { return }
-        let waiter: (UInt64, Waiter)? = state.withLock { state in
-            let id = envelope.id ?? state.order.first
-            guard let id, let waiter = state.pending.removeValue(forKey: id) else { return nil }
-            state.order.removeAll { $0 == id }
-            let sentAt = state.eventCountAtSend.removeValue(forKey: id)
-            return (state.barrier(linesWrittenBeforeRead: envelope.linesWrittenBeforeRead, sentAt: sentAt), waiter)
-        }
-        guard let (barrier, waiter) = waiter else { return }
+        guard let (barrier, waiter) = takeWaiter(id: envelope.id, linesWrittenBeforeRead: envelope.linesWrittenBeforeRead) else { return }
         if envelope.ok == true {
             if case .reply(_, let slot) = waiter { slot.resolve(.success(Response(line: line, eventBarrier: barrier))) }
             return

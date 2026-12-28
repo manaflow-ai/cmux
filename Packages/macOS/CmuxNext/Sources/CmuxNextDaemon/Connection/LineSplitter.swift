@@ -29,39 +29,66 @@ nonisolated struct LineSplitter {
     /// is a binary frame (header and payload, which may hold any byte,
     /// newlines too): it goes whole to `frame`, in the same order.
     mutating func append(_ bytes: some Collection<UInt8>, line: (Data) -> Void, frame: (Data) -> Void = { _ in }) {
+        if pending.isEmpty {
+            let handled: Bool? = bytes.withContiguousStorageIfAvailable { buf -> Bool in
+                guard let base = buf.baseAddress else { return true }
+                let (start, searchFrom, searched) = Self.drain(base: UnsafeRawPointer(base), count: buf.count,
+                                                               searchedPrefix: 0, line: line, frame: frame)
+                scannedBytes += searched
+                if start < buf.count {
+                    pending.append(base.advanced(by: start), count: buf.count - start)
+                    searchedPrefix = max(0, searchFrom - start)
+                } else {
+                    searchedPrefix = 0
+                }
+                return true
+            }
+            if handled == true { return }
+        }
         pending.append(contentsOf: bytes)
         let count = pending.count
+        let (start, searchFrom, searched) = pending.withUnsafeBytes { raw -> (Int, Int, Int) in
+            guard let base = raw.baseAddress else { return (0, searchedPrefix, 0) }
+            return Self.drain(base: base, count: count, searchedPrefix: searchedPrefix, line: line, frame: frame)
+        }
+        scannedBytes += searched
+        if start == count {
+            pending.removeAll(keepingCapacity: true)
+            searchedPrefix = 0
+        } else {
+            if start > 0 { pending.removeSubrange(pending.startIndex..<(pending.startIndex + start)) }
+            searchedPrefix = max(0, searchFrom - start)
+        }
+    }
+
+    private static func drain(base: UnsafeRawPointer, count: Int, searchedPrefix: Int,
+                              line: (Data) -> Void, frame: (Data) -> Void) -> (start: Int, searchFrom: Int, searched: Int) {
         var start = 0
         var searchFrom = searchedPrefix
         var searched = 0
-        pending.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            while start < count {
-                if base.load(fromByteOffset: start, as: UInt8.self) == Self.frameMagic {
-                    guard count - start >= Self.frameHeaderBytes else { break }
-                    let len = Int(truncatingIfNeeded: UInt32(littleEndian: base.loadUnaligned(fromByteOffset: start + 4, as: UInt32.self)))
-                    let end = start + Self.frameHeaderBytes + len
-                    guard end <= count else { break }
-                    frame(Data(bytes: base + start, count: end - start))
-                    start = end
-                    searchFrom = start
-                    continue
-                }
-                let from = max(searchFrom, start)
-                guard let hit = memchr(base + from, 0x0A, count - from) else {
-                    searched += count - from
-                    searchFrom = count
-                    break
-                }
-                let found = base.distance(to: UnsafeRawPointer(hit))
-                searched += found + 1 - from
-                if found > start { line(Data(bytes: base + start, count: found - start)) }
-                start = found + 1
+        while start < count {
+            if base.load(fromByteOffset: start, as: UInt8.self) == Self.frameMagic {
+                guard count - start >= Self.frameHeaderBytes else { break }
+                let len = Int(truncatingIfNeeded: UInt32(littleEndian: base.loadUnaligned(fromByteOffset: start + 4, as: UInt32.self)))
+                let end = start + Self.frameHeaderBytes + len
+                guard end <= count else { break }
+                frame(Data(bytes: base + start, count: end - start))
+                start = end
                 searchFrom = start
+                continue
             }
+            let from = max(searchFrom, start)
+            guard let hit = memchr(base + from, 0x0A, count - from) else {
+                searched += count - from
+                searchFrom = count
+                break
+            }
+            let found = base.distance(to: UnsafeRawPointer(hit))
+            searched += found + 1 - from
+            if found > start { line(Data(bytes: base + start, count: found - start)) }
+            start = found + 1
+            searchFrom = start
         }
-        scannedBytes += searched
-        if start > 0 { pending.removeSubrange(pending.startIndex..<(pending.startIndex + start)) }
-        searchedPrefix = max(0, searchFrom - start)
+        return (start, searchFrom, searched)
     }
 }

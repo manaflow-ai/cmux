@@ -24,30 +24,17 @@ struct DaemonRequestExecutor: Sendable {
     /// lives there: a split's or New Terminal Tab's pane and surface from 2^62, Cmd-N's workspace pane from 2^62 + 2^61;
     /// no daemon id does). One byte pass with no allocation; a JSON parse (``standInReference(inLine:)``) only on a hit.
     static func mayNameStandIn(_ line: Data) -> Bool {
-        let floor = Self.standInFloor
-        var length = 0
-        // While the run has 19 digits or fewer: how it compares with the floor's prefix of the same length.
-        var order = 0 // -1 below, 0 equal so far, 1 above
-        for byte in line {
-            guard byte >= 0x30, byte <= 0x39 else {
-                if length > 19 || (length == 19 && order >= 0) { return true }
-                length = 0
-                order = 0
-                continue
-            }
-            if length < floor.count, order == 0 { order = byte < floor[length] ? -1 : byte > floor[length] ? 1 : 0 }
-            length += 1
-        }
-        return length > 19 || (length == 19 && order >= 0)
+        DaemonRequestLineScanner.mayNameStandIn(line)
     }
-
-    /// 2^62 in decimal, the lowest stand-in id.
-    private static let standInFloor = Array("4611686018427387904".utf8)
 
     /// ``standInReference(in:)`` for an encoded request line.
     static func standInReference(inLine line: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: line) else { return nil }
-        return standInReference(in: object, key: nil)
+        switch DaemonRequestLineScanner.scanStandInReference(inLine: line) {
+        case .exact(let hit): return hit
+        case .fallback:
+            guard let object = try? JSONSerialization.jsonObject(with: line) else { return nil }
+            return standInReference(in: object, key: nil)
+        }
     }
 
     /// The first pane or surface reference of `request` that is a stand-in's id (a pending create's pane handle or
