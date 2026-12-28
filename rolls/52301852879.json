@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52301852879",
+  "recorded_at": "2026-12-28T13:24:26Z",
+  "reason": "cmux-tui cd2ee506a619 changes the image's cmux-tui (pinned b45cd061ce53)",
+  "dry_run": false,
+  "cmux_tui": "cd2ee506a6193c88122b415afc6de631402191b4",
+  "fixes": [
+    {
+      "sha": "8fdb8e1e18dca1cedffb732280b3a4db0b00d7b4",
+      "mergedAt": "2026-12-28T12:28:59Z",
+      "subject": "perf(cmux-supervise-core): cache boot_id, dedup steady-state health fsyncs, and avoid liveness clones (#90594)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T13:24:26Z",
+    "snapshot_id": "sh-bf63ddedfe7c41758557b69d3933cf7e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52301852879): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b61f9798106b01298e75ecad146038952ae6950b",
+    "image": "cloud-native-auto-cd2ee506-52301852879-1",
+    "revision": "ci-52301852879-1",
+    "at": "2026-12-28T13:24:26Z"
+  },
+  "rolled_back": false
+}
