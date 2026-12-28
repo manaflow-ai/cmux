@@ -9,9 +9,8 @@ extension AgentCatalog {
     ///
     /// As the Mac's New Agent Chat: terminal harnesses (they run in a terminal tab) are not chat agents;
     /// a launcher that can't run (`unavailable`) is Unavailable with its reason, a failed probe alone is
-    /// not. Every other agent, Codex and opencode included, and every option it reports are offered
-    /// as on the Mac: the phone hides none (T45, Aziz: "Everything should be allowed by
-    /// default"). The Mac decides each start and shows its refusal as it comes.
+    /// not. Only the Mac knows whether a profile requires a separate billing and retention choice.
+    /// Keep custom endpoints and other profiles available even if their names match a hosted model.
     public init(harnesses reply: JSONValue, models: JSONValue? = nil) {
         guard case .object(let entries)? = reply["harnesses"] else {
             self.init(harnesses: [])
@@ -40,6 +39,7 @@ extension AgentCatalog {
             if entry["kind"]?.stringValue == "terminal" { continue }
             // acpmux `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
             if case .bool(true)? = entry["pickerHidden"] { continue }
+            if entry["requiresInferenceMode"] == .bool(true) { continue }
             let family = entry["family"]?.stringValue ?? id
             let reason = Self.launcherReason(entry["unavailable"])
             let start = entry["start"]?["model"]?.stringValue ?? entry["model"]?.stringValue
@@ -69,8 +69,9 @@ extension AgentCatalog {
             if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
+        let needsMode = defaultID.flatMap { entries[$0]?["requiresInferenceMode"] } == .bool(true)
         self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]),
-                  newChatTrio: Self.newChatTrio(reply["newChatTrio"]))
+                  newChatTrio: Self.newChatTrio(reply["newChatTrio"]), defaultRequiresInferenceMode: needsMode)
     }
 
     /// acpmux `newChatTrio` (`[String]`, 0-3 harness ids, most used first): nil when the Mac did not

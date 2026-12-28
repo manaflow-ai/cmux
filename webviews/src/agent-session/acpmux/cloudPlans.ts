@@ -49,12 +49,12 @@ export const CLOUD_PLANS: Record<
   CloudPlanId,
   { name: string; shortName: string; price: string; cpu: number; memory: number; disk: number; maxActive: number }
 > = {
-  // l10n-allow: a product name, never translated.
-  next_plus: { name: "cmux NEXT Plus", shortName: "Plus", price: "$10", cpu: 4, memory: 16, disk: 64, maxActive: 1 },
-  // l10n-allow: a product name, never translated.
-  next_pro: { name: "cmux NEXT Pro", shortName: "Pro", price: "$50", cpu: 8, memory: 32, disk: 128, maxActive: 5 },
-  // l10n-allow: a product name, never translated.
-  next_max: { name: "cmux NEXT Max", shortName: "Max", price: "$200", cpu: 32, memory: 64, disk: 256, maxActive: 5 },
+  // l10n-allow: product names.
+  next_plus: { name: "cmux NEXT Plus", shortName: "Plus", price: "$20", cpu: 4, memory: 16, disk: 64, maxActive: 8 },
+  // l10n-allow: product names.
+  next_pro: { name: "cmux NEXT Pro", shortName: "Pro", price: "$50", cpu: 8, memory: 32, disk: 128, maxActive: 32 },
+  // l10n-allow: product names.
+  next_max: { name: "cmux NEXT Max", shortName: "Max", price: "$200", cpu: 32, memory: 64, disk: 256, maxActive: 64 },
   // l10n-allow: a product name, never translated.
   pro: { name: "Pro", shortName: "Pro", price: "$50", cpu: 8, memory: 16, disk: 128, maxActive: 5 },
   // l10n-allow: a product name, never translated.

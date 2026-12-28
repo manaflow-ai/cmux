@@ -371,7 +371,7 @@ export async function runBuiltinScenario(
       () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
     );
 
-    const violations = [];
+    const violations: ScenarioResult["violations"] = [];
     const metrics: Record<string, number | string | boolean> = {};
 
     if (name === "floating-toolbar-non-occlusion") {
@@ -468,7 +468,7 @@ export async function runUrlInvariants(
     await page.evaluate(
       () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
     );
-    const violations = [];
+    const violations: ScenarioResult["violations"] = [];
     const metrics: Record<string, number | string | boolean> = {};
 
     if (options.floatingSelector) {

@@ -41,6 +41,122 @@ struct New {
 }
 
 #[test]
+fn inference_mode_reaches_session_new_and_preserves_the_model_id() -> Result<(), String> {
+    for mode in ["free", "free_zdr", "zdr"] {
+        for (harness, model) in [
+            ("cmux", "particle-ai/particle-1"),
+            ("cmux-models", "moonshotai/kimi-k3.1-pro"),
+            ("cloud-v2", "claude/particle-ai/particle-1"),
+        ] {
+            let spec = format!("{harness}/{model}");
+            let args = New::try_parse_from(["new", "-m", &spec, "--inference-mode", mode])
+                .map_err(|error| error.to_string())?
+                .args;
+            let meta = args.target_meta().map_err(|error| error.message())?;
+            assert_eq!(meta, json!({"harness": harness, "model": model, "inferenceMode": mode}));
+            let mut env = Default::default();
+            crate::session_env::inference::record(&mut env, Some(harness), Some(&meta))
+                .map_err(|error| error.message)?;
+            assert_eq!(crate::session_env::inference::stored(&env), Some(mode));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inference_mode_prevents_reusing_a_different_or_unknown_route() -> Result<(), String> {
+    let args = New::try_parse_from([
+        "new",
+        "-m",
+        "cmux/particle-ai/particle-1",
+        "--inference-mode",
+        "free_zdr",
+        "--name",
+        "chat",
+        "--reuse",
+    ])
+    .map_err(|error| error.to_string())?
+    .args;
+    args.check_inference_reuse(&json!({"harness": "cmux", "inferenceMode": "free_zdr"}))
+        .map_err(|error| error.message())?;
+    for info in [
+        json!({"harness": "cmux", "inferenceMode": "free"}),
+        json!({"harness": "cmux", "inferenceMode": "zdr"}),
+        json!({"harness": "cmux"}),
+        json!({"harness": "codex", "inferenceMode": "free_zdr"}),
+    ] {
+        assert!(args.check_inference_reuse(&info).is_err());
+    }
+    for (locale, unsupported, reused) in [
+        (
+            "C",
+            super::InferenceValidationError::UNSUPPORTED_HARNESS_EN,
+            super::InferenceValidationError::REUSED_ROUTE_MISMATCH_EN,
+        ),
+        (
+            "ja_JP.UTF-8",
+            super::InferenceValidationError::UNSUPPORTED_HARNESS_JA,
+            super::InferenceValidationError::REUSED_ROUTE_MISMATCH_JA,
+        ),
+    ] {
+        let env = [("LC_ALL".to_owned(), locale.to_owned())].into_iter().collect();
+        crate::tool_env::sync_scope(env, || {
+            let unsupported_args =
+                New::try_parse_from(["new", "-m", "codex", "--inference-mode", "free_zdr"])
+                    .expect("unsupported harness arguments should parse")
+                    .args;
+            let unsupported_error = unsupported_args.target_meta().unwrap_err();
+            assert_eq!(unsupported_error.message(), unsupported);
+            let reused_error = args
+                .check_inference_reuse(&json!({"harness": "cmux", "inferenceMode": "zdr"}))
+                .unwrap_err();
+            assert_eq!(reused_error.message(), reused);
+        });
+    }
+    Ok(())
+}
+
+#[test]
+fn inference_mode_never_defaults_or_goes_to_an_unrelated_harness() -> Result<(), String> {
+    for spec in ["cmux", "claude", "cloud-v2"] {
+        let args = New::try_parse_from(["new", "-m", spec]).map_err(|e| e.to_string())?.args;
+        assert_eq!(args.target_meta().map_err(|error| error.message())?, json!({"harness": spec}));
+    }
+    let args = New::try_parse_from(["new", "-m", "codex", "--inference-mode", "free"])
+        .map_err(|e| e.to_string())?
+        .args;
+    assert_eq!(
+        args.target_meta().unwrap_err(),
+        super::InferenceValidationError::UnsupportedHarness
+    );
+    for flags in [
+        &["new", "-m", "cmux", "--inference-mode", "paid"][..],
+        &["new", "-m", "cmux", "--inference-mode", "free-zdr"],
+        &["new", "-m", "cmux", "--inference-mode", "free", "--inference-mode", "zdr"],
+        &["new", "-m", "cmux", "--inference-mode", "zdr", "--parent", "lead"],
+        &["new", "--inference-mode", "free"],
+    ] {
+        assert!(New::try_parse_from(flags).is_err(), "{flags:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_explicit_inference_mode_requires_a_daemon_that_advertises_it() {
+    let failure = super::require_inference_feature(true, false).unwrap_err();
+    for (locale, recovery) in [
+        ("C", "Restart cmux and run this command again."),
+        ("ja_JP.UTF-8", "cmux を再起動して、このコマンドをもう一度実行してください。"),
+    ] {
+        let env = [("LC_ALL".to_owned(), locale.to_owned())].into_iter().collect();
+        let message = crate::tool_env::sync_scope(env, || failure.message());
+        assert!(message.contains("--inference-mode") && message.contains(recovery), "{message}");
+    }
+    assert!(super::require_inference_feature(true, true).is_ok());
+    assert!(super::require_inference_feature(false, false).is_ok());
+}
+
+#[test]
 fn compatibility_spellings_keep_the_name_and_wait_on_local() {
     let mut args = New::try_parse_from([
         "new",

@@ -22,18 +22,30 @@ struct AcpmuxSettingsFileLaunchTests {
                                         home: URL(fileURLWithPath: "/Users/someone")).path
         let expected = "/Users/someone/.config/cmux/cmux-next-cu-fresh.json"
         #expect(file == expected)
+        let inherited = ["CMUX_NEXT_CONFIG_FILE": "/elsewhere.json",
+                         "CMUX_PLATFORM_ORIGIN": "https://untrusted.example",
+                         "CMUX_PLATFORM_URL": "https://legacy.example"]
         let environment = try #require(AcpmuxEnvironment.resolve(
             build: nil, bundledBinDirectory: bin,
             environment: ["ACPMUX_HOME": home.path, "ACPMUX_SOCKET": home.appendingPathComponent("s.sock").path],
             launchEnvironment: [SettingsFileOverride.key: expected],
             executableOverride: nil
         ))
-        // A signed daemon (no person key at spawn) inherits nothing of the app's own environment.
-        var signed = environment
-        signed.passesPersonKeyAtSpawn = false
-        for launched in [environment, signed] {
-            let variables = AcpmuxDaemonLauncher.spawnEnvironment(launched, inherited: ["CMUX_NEXT_CONFIG_FILE": "/elsewhere.json"])
+        let selected = try #require(URL(string: "https://cmux-platform-production.debussy.workers.dev"))
+        for signed in [true, false] {
+            var launched = environment
+            launched.passesPersonKeyAtSpawn = !signed
+            launched.selectPlatform(selected)
+            let variables = AcpmuxDaemonLauncher.spawnEnvironment(launched, inherited: inherited)
             #expect(variables[SettingsFileOverride.key] == expected)
+            #expect(variables["CMUX_PLATFORM_ORIGIN"] == selected.absoluteString)
+            #expect(variables["CMUX_PLATFORM_URL"] == nil)
+
+            // Bootstrap failure leaves local agents available without an inferred Cloud endpoint.
+            launched.selectPlatform(nil)
+            let unavailable = AcpmuxDaemonLauncher.spawnEnvironment(launched, inherited: inherited)
+            #expect(unavailable["CMUX_PLATFORM_ORIGIN"] == nil)
+            #expect(unavailable["CMUX_PLATFORM_URL"] == nil)
         }
     }
 }

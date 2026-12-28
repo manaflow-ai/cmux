@@ -3,12 +3,13 @@ import type { ChipFace } from "./chipFace";
 import type { AcpmuxSnapshot } from "./model";
 import type { Choice, Combo } from "./composerPickerModel";
 import type { QuickMenuExtras } from "./QuickModelMenu";
-import type { QuickSetup, UsedLook } from "./quickModelMenuModel";
+import type { QuickFamily, QuickSetup, UsedLook } from "./quickModelMenuModel";
 import type { SetupPick } from "./harnessSetup";
 import type { PickerProfile } from "./pickerProfiles";
 import type { SessionAuth } from "./sessionAuth";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
 import type { SearchWords } from "./modelQuery";
+import type { InferenceDraftTarget } from "./cloudV2Inference";
 
 /// From ComposerPickers. Picks go through `onLand` (model, then effort once the agent reports it) and `onEffort`.
 export type ModelPickerProps = {
@@ -23,6 +24,8 @@ export type ModelPickerProps = {
     /// What the entry's models run on when that is no login of the harness's ("Included with your plan").
     accountName?: string;
   })[];
+  /// A status and an action for the cmux tab when there is no runnable entry.
+  cmuxAccess?: QuickFamily;
   harness?: string;
   model?: string;
   /** The model the chip names before the session reports one (harness default or last pick); the menu checks it and its level as running. */
@@ -50,7 +53,13 @@ export type ModelPickerProps = {
   /// The delivered catalog's search words (modelQuery.ts `SearchWords`): other spellings of efforts and
   /// modes, and models' other names, added to the built-in ones.
   searchWords?: SearchWords;
-  onLand(model: string, effort?: string): void;
+  /** Both the compact menu and the full picker may open from a shortcut. */
+  onPickerOpen?(): void;
+  onLand(model: string, effort?: string, inferenceMode?: "free" | "free_zdr" | "zdr", useCredits?: true): void;
+  /** Exact unsent inference route for this picker. Paid ZDR is selected only for this route. */
+  inferenceTarget?: InferenceDraftTarget;
+  /** Picker entry that owns the target route, used to avoid model-id collisions across families. */
+  inferenceEntry?: string;
   onEffort(value: string): void;
   fastMode?: {
     name: string;
@@ -115,7 +124,14 @@ export type ModelPickerProps = {
   measureRoom?(menu: HTMLElement): number;
 };
 
-export type ModelCombo = { harness: string; model: string; effort?: string; fast?: boolean };
+export type ModelCombo = {
+  harness: string;
+  model: string;
+  effort?: string;
+  fast?: boolean;
+  inferenceMode?: "free" | "free_zdr" | "zdr";
+  useCredits?: true;
+};
 
 export type CatalogRefreshState = {
   status?: "idle" | "fetching" | "updated" | "error";

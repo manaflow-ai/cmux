@@ -12,13 +12,13 @@
 
 const nsBytes = new Map<string, Uint8Array>();
 
-export function binFrame(ns: string, payload: Uint8Array): Uint8Array {
+export function binFrame(ns: string, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   let h = nsBytes.get(ns);
   if (!h) {
     h = Uint8Array.from(ns, (c) => c.charCodeAt(0));
     nsBytes.set(ns, h);
   }
-  const out = new Uint8Array(1 + h.length + payload.length);
+  const out: Uint8Array<ArrayBuffer> = new Uint8Array(1 + h.length + payload.length);
   out[0] = h.length;
   out.set(h, 1);
   out.set(payload, 1 + h.length);

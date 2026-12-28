@@ -423,7 +423,7 @@ export class AcpHost implements AgentHost {
         if (opts.load) {
           await session.revive("the chat moved here", { acp: w?.acp, acpSessionId: opts.load.agentSessionId, cwd, replay: { skipUserTurns: opts.load.skipUserTurns ?? 0, watch: opts.load.watch } });
           emit({ t: "status", status: "ready" });
-        } else await session.revive("the machine restarted", { acp: w?.acp, acpSessionId: opts.resume!.acpSessionId, cwd });
+        } else await session.revive("the machine restarted", { acp: w?.acp, resume: opts.resume, cwd });
         return { session, warmHit: !!w };
       }
       let live: Live;

@@ -1,4 +1,4 @@
-//! `cmux cloud install-post`: one JSON POST to the cmux API for the Mac app's install-auth and owner
+//! `cmux cloud install-post`: one JSON POST (or the Mac inference eligibility GET) for the app's install-auth and owner
 //! calls (its `InstallHTTPTransport`: the install key exchange, `v1/read` and `v1/ops` as the person,
 //! the credential relay, the Cloud pre-approval, a hub approval answer). The app has no Cloud HTTP of
 //! its own; it runs this with the request on stdin (the bearer never goes in argv) and reads one line:
@@ -79,6 +79,9 @@ pub(super) enum Replay {
 /// The replay a POST to `path` with `body` allows.
 pub(super) fn replay(path: &str, body: &str) -> Replay {
     let path = path.trim_end_matches('/');
+    if matches!(path.trim_start_matches('/'), RETENTION | CHALLENGE | ATTEST) {
+        return Replay::Never;
+    }
     if path.ends_with("v1/read") || path.ends_with("v1/auth/challenge") {
         return Replay::Hedge;
     }
@@ -105,6 +108,12 @@ pub(super) fn target(base: &str, path: &str) -> Result<String, String> {
     Ok(format!("{}/{}", base.trim().trim_end_matches('/'), path.trim_start_matches('/')))
 }
 
+// The Mac can ask the platform whether verification is needed. No arbitrary GET and no
+// credential or DeviceCheck token to a custom API host, including a control-plane override.
+const RETENTION: &str = "v1/inference/retention";
+const CHALLENGE: &str = "v1/inference/device/challenge";
+const ATTEST: &str = "v1/inference/device/attest";
+
 struct Request {
     url: String,
     path: String,
@@ -127,6 +136,15 @@ fn request(input: &[u8]) -> Result<Request, String> {
         .and_then(Value::as_str)
         .filter(|bearer| !bearer.is_empty())
         .map(str::to_owned);
+    let path = path.trim_start_matches('/');
+    if path.starts_with("v1/inference/")
+        && (!matches!(path, RETENTION | CHALLENGE | ATTEST)
+            || cmux_cloud_client::backend::Backend::of_platform(api).is_none()
+            || bearer.is_none()
+            || (path == RETENTION && !body.is_empty()))
+    {
+        return Err("invalid Mac inference request".into());
+    }
     let mut headers = BTreeMap::new();
     if let Some(given) = envelope.get("headers").and_then(Value::as_object) {
         for (name, value) in given {
@@ -166,10 +184,13 @@ async fn attempt(request: &Request) -> Result<(u16, String), Failed> {
         request.timeout,
     )
     .map_err(|error| Failed { kind: "invalid", message: error.to_string() })?;
-    let mut builder = http
-        .post(&request.url)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(request.body.clone());
+    let mut builder = if request.path == RETENTION {
+        http.get(&request.url)
+    } else {
+        http.post(&request.url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(request.body.clone())
+    };
     for (name, value) in &request.headers {
         let name = reqwest::header::HeaderName::try_from(name.as_str());
         let value = reqwest::header::HeaderValue::try_from(value.as_str());

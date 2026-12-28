@@ -8,25 +8,27 @@ What is free, what costs money, and how cmux credits work.
 
 - The app, the CLI, terminals, browser tabs, remote machines, and Home are free.
 - Agents that use your own Claude Code or Codex sign-in, or your own API key, are free. cmux does not meter them or see their bill.
+- Signed-in users can use Particle models free within fair-use limits after agreeing to share data. A limited zero data retention trial may also be available. Cloud machine time is billed separately.
 
-## cmux credits
+## Model credits and Cloud machine time
 
-cmux credits pay for what cmux runs for you: models through cmux inference, and cloud machine time. One credit is one US dollar. Buy credits in the app; they work with or without a plan.
+Free shared-data chats and free zero data retention (ZDR) trials use no model credits. Paid Particle chats with ZDR use an eligible plan allowance or prepaid model credits. Cloud machine minutes are separate.
 
-When an agent's model needs a key you do not have, the chat shows a card with three choices: add your own API key, use cmux credits, or add credits.
+If your account offers prepaid packs, check the price and how many model credits or machine minutes the pack adds before you buy.
 
 ## Plans
 
-A paid plan adds included credits each month, more cloud machines at once, and larger machines. Team plans pool the included credits of all seats. Use above the included amount is charged at cost or taken from prepaid credits.
+Your plan determines how much model usage and machine time you get, how many Cloud machines you can run at once and which sizes you can choose.
 
 ## See your usage
 
-Open the command palette and run Chief Usage, or Upgrade to cmux Pro to see the plans. Your accounts and sign-ins are in Accounts:
+Open Settings > Accounts > Billing to check model usage and Cloud machine time. Each row shows any extra credits or minutes you have left. To see your accounts and sign-ins, run the following command.
 
 ```bash
 cmux accounts show
 ```
 
+- [Agents and subagents](agents.md)
 - [Cloud machines](cloud.md)
 - [Run agents on your own API keys](own-keys.md)
 - [Audit agent spend](agent-spend.md)

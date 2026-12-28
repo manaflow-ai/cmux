@@ -101,7 +101,7 @@ impl Hub {
         }
         let dir = dest.join(&meta.id);
         crate::home_fs::create_dirs(dir.join("events"))?;
-        crate::home_fs::write(dir.join("session.json"), serde_json::to_string_pretty(&meta)?)?;
+        crate::home_fs::write(dir.join("session.json"), transfer_in::frozen_session(&meta)?)?;
         use std::io::Write;
         // Stream the log into the bundle; a long session never sits in memory whole.
         let file = crate::home_fs::create_file(dir.join("events").join("000001.ndjson"))?;

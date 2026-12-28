@@ -171,6 +171,11 @@ fn the_allowlist_is_what_the_page_sends() {
         "the page now sends _acpmux/move_targets: drop this line"
     );
     sent.insert("_acpmux/move_targets".to_owned());
+    // The relay ships before the page. Only pages without the host capability can
+    // omit the reserved method. A page that declares the capability must send it.
+    if !read(&dir, "direct/hostConfig.ts").contains("inferenceModeRelay") {
+        assert!(sent.insert("chat.inference.new".to_owned()), "unnegotiated inference start");
+    }
     // The action trace's status read and span upload (actionTrace.ts), a turn's frames
     // (liveFrames/turnFrames.ts `TURN_FRAMES_METHOD`, sent through direct.ts) and the request
     // checks direct.ts writes itself (`const method = "..."`, then its own frame).
@@ -377,6 +382,30 @@ fn the_page_sends_only_allowed_acpmux_meta() {
         new.extend(literal_keys(&dir, &host, braced(body, at + "acpmux: ".len())));
     }
     assert_eq!(new, policy().known_params["session/new"].acpmux, "session/new _meta.acpmux keys");
+
+    // The dedicated start spreads the ordinary start after excluding non-local
+    // destinations. Its one additional key must be on that request, never on
+    // the shared builder or another request in the same function.
+    let launch = direct
+        .split_once("private async newSession(")
+        .expect("newSession in direct.ts")
+        .1
+        .split_once("this.request(\"session/new\"")
+        .expect("session/new send in newSession")
+        .0;
+    let can_pin = host.contains("inferenceModeRelay");
+    assert_eq!(launch.contains("this.request(\"chat.inference.new\""), can_pin);
+    if !can_pin {
+        assert!(!launch.contains("inferenceMode"), "unnegotiated inference mode");
+        return;
+    }
+    let added = sent_acpmux_keys(&dir, launch, "chat.inference.new");
+    assert_eq!(added, BTreeSet::from(["inferenceMode".to_owned()]));
+    for key in ["peer", "cloudRegistryId", "adopt"] {
+        assert!(new.remove(key));
+    }
+    new.extend(added);
+    assert_eq!(new, policy().known_params["chat.inference.new"].acpmux);
 }
 
 /// The top-level params of every `this.request("method", { ... })` and

@@ -6,6 +6,8 @@
 /// folder handed to it (below), and that tab's first Send is the same Cloud start. `--on here` (or
 /// no `--on`) keeps a command where it ran before: where the chat runs.
 
+import type { IncludedOffer } from "./cloudV2Inference";
+
 export type CommandPlace = "here" | "cloud";
 
 /// The place a command's arguments name, and the arguments without it. `--on` goes first:
@@ -31,7 +33,8 @@ export function commandPlace(args: string | undefined): PlacedArgs {
 /// `cloudStartHandoff`). Only the tab with the token reads it, once, within its time.
 /// `agent`: a started Cloud chat's pick of another agent in the model picker (ComposerPickers.tsx,
 /// cmux#51731): the new Cloud chat starts on it, whatever this Mac last picked in its folder.
-export type HandedCloudStart = { prompt?: string; cwd?: string; agent?: { harness: string; model?: string } };
+export type HandedCloudAgent = { harness: string; model?: string; inferenceMode?: IncludedOffer["inferenceMode"] };
+export type HandedCloudStart = { prompt?: string; cwd?: string; agent?: HandedCloudAgent };
 
 export type HandoffStore = {
   getItem(name: string): string | null;
@@ -52,7 +55,7 @@ export function handCloudStart(
   token: string = crypto.randomUUID(),
 ): string | undefined {
   try {
-    if (!store) return undefined;
+    if (!store || (start.agent && !handedAgent(start.agent))) return undefined;
     store.setItem(HANDED_CLOUD_START + token, JSON.stringify({ ...start, at: now }));
     return token;
   } catch {
@@ -79,26 +82,40 @@ export function takeHandedCloudStart(
 ): HandedCloudStart | undefined {
   let kept: { prompt?: unknown; cwd?: unknown; agent?: unknown; at?: unknown } | undefined;
   try {
-    const text = store?.getItem(HANDED_CLOUD_START + token);
-    kept = text ? JSON.parse(text) : undefined;
+    if (!store) return undefined;
+    const key = HANDED_CLOUD_START + token;
+    const text = store.getItem(key);
+    if (!text) return undefined;
+    // Consume before honoring a choice that may spend credits. An unreadable or read-only
+    // store must never leave behind a replayable confirmation.
+    store.removeItem(key);
+    kept = JSON.parse(text);
   } catch {
-    kept = undefined;
+    return undefined;
   }
-  dropHandedCloudStart(store, token);
   if (!kept || typeof kept !== "object") return undefined;
   const at = typeof kept.at === "number" ? kept.at : Number.NaN;
   if (!(now - at >= 0 && now - at <= HANDED_CLOUD_START_TTL_MS)) return undefined;
   const prompt = typeof kept.prompt === "string" && kept.prompt.trim() ? kept.prompt : undefined;
   const cwd = typeof kept.cwd === "string" && kept.cwd.startsWith("/") ? kept.cwd : undefined;
   const agent = handedAgent(kept.agent);
+  if (kept.agent !== undefined && !agent) return undefined;
   return { ...(prompt ? { prompt } : {}), ...(cwd ? { cwd } : {}), ...(agent ? { agent } : {}) };
 }
 
 /// A handed agent pick, as rememberPick (lastPick.ts) takes one: a harness id and an optional model.
-function handedAgent(value: unknown): { harness: string; model?: string } | undefined {
+function handedAgent(value: unknown): HandedCloudAgent | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { harness, model } = value as { harness?: unknown; model?: unknown };
+  const { harness, model, inferenceMode } = value as { harness?: unknown; model?: unknown; inferenceMode?: unknown };
   if (typeof harness !== "string" || !harness || harness.length > 128) return undefined;
+  if (inferenceMode !== undefined) {
+    // Only the included Claude harness takes a vendor/model id. Reject the entire pick if its
+    // route cannot be carried, so an invalid paid choice never turns into a shared-data pick.
+    if (inferenceMode !== "free" && inferenceMode !== "free_zdr" && inferenceMode !== "zdr") return undefined;
+    if (harness !== "claude" || typeof model !== "string" || model.length > 256 || !/^[^\s/]+\/[^\s/]+$/.test(model))
+      return undefined;
+    return { harness, model, inferenceMode };
+  }
   return { harness, ...(typeof model === "string" && model && model.length <= 256 ? { model } : {}) };
 }
 
@@ -113,7 +130,7 @@ export function receiveHandedCloudStart<
   reconnect: boolean,
   store: HandoffStore | undefined,
   now: number,
-): { host: T; folder?: string; agent?: { harness: string; model?: string } } {
+): { host: T; folder?: string; agent?: HandedCloudAgent } {
   const token = host.cloudStartHandoff;
   if (reconnect || host.sessionId || typeof token !== "string" || !token) return { host };
   const handed = takeHandedCloudStart(store, token, now);

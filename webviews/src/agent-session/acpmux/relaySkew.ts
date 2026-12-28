@@ -15,11 +15,27 @@ const UNKNOWN_PARAM = /^unknown param "([^"]{1,64})"$/;
 /// reaches the caller, which falls to v1 (`holdAttachRefused`).
 const MEANING_KEYS: ReadonlySet<string> = new Set(["sessionId", "hold"]);
 
+/** Older hosts can silently strip unknown metadata. A route needs explicit support from both
+ * the host and the daemon. A socket connected directly to acpmux has only the daemon to check. */
+export function canRelayInference(
+  host: Pick<import("./direct/hostConfig").AcpmuxHostConfig, "transport" | "inferenceModeRelay">,
+  features: ReadonlySet<string>,
+): boolean {
+  return features.has("inferenceMode") && (host.transport === "acpmux-websocket" || host.inferenceModeRelay === true);
+}
+
+export function hasInferenceMode(params: Record<string, unknown>): boolean {
+  const meta = params._meta as { acpmux?: object } | undefined;
+  return !!meta?.acpmux && Object.hasOwn(meta.acpmux, "inferenceMode");
+}
+
 /// The top-level key of `params` an older relay refused as unknown in `error`, or undefined.
 export function unknownParamRefused(error: unknown, params: Record<string, unknown>): string | undefined {
   const failure = error as { code?: unknown; detail?: unknown } | undefined;
   if (failure?.code !== "transport.intent_invalid" || typeof failure.detail !== "string") return undefined;
   const key = UNKNOWN_PARAM.exec(failure.detail.trim())?.[1];
+  // Retrying a hosted model or fork with fewer options can change its privacy or billing route.
+  if (hasInferenceMode(params)) return undefined;
   return key !== undefined && !MEANING_KEYS.has(key) && Object.hasOwn(params, key) ? key : undefined;
 }
 

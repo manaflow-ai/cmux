@@ -157,8 +157,9 @@ test("a reply reaches cmux in pieces as it is written", async () => {
 
 test("a chat starts with its first prompt, streams the reply, takes a follow-up and a cancel, and reloads its history", async () => {
   const b = bridge();
-  const init = await b.peer.request<{ agentCapabilities: { loadSession: boolean } }>("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const init = await b.peer.request<{ agentCapabilities: { loadSession: boolean }; _meta: Json }>("initialize", { protocolVersion: 1, clientCapabilities: {} });
   expect(init.agentCapabilities.loadSession).toBe(true);
+  expect(init._meta).toMatchObject({ acpmux: { features: ["inferenceMode"] } });
 
   // A new chat is no thread yet: nothing is placed until the first prompt.
   const before = app.control.listThreads().length;

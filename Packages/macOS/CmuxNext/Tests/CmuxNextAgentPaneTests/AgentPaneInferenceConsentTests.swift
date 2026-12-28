@@ -27,6 +27,34 @@ struct AgentPaneInferenceConsentTests {
         return try #require(NSEvent(cgEvent: cgEvent))
     }
 
+    @Test func statusAndVerificationTakeNoInputAndNeverGrantConsent() async {
+        let model = AgentPaneModel(host: NoHost())
+        var calls: [AgentPaneInferenceAction] = []
+        model.onCloudInference = { action in
+            calls.append(action)
+            return AgentPaneReply.success(["verified": action == .verify])
+        }
+        model.onInferenceConsent = { _ in
+            Issue.record("Status and device verification may not ask for consent")
+            return AgentPaneInferenceConsent.reply(agreed: nil)
+        }
+        for action in [AgentPaneInferenceAction.status, .verify] {
+            #expect(AgentPageOps.methods[action.rawValue] == action.rawValue)
+            let request = AgentPaneRequest(body: ["method": action.rawValue, "params": [:] as [String: Any]])
+            let reply = await model.respond(to: request)
+            #expect(reply["ok"] as? Bool == true)
+            #expect((reply["value"] as? [String: Bool])?["verified"] == (action == .verify))
+            #expect(!model.transport.gestures.isAvailable)
+            #expect(AgentPaneRequest(body: ["method": action.rawValue]) == .cloudInference(action))
+            let invalid: [Any] = [["consent": true], ["challenge": "from-page"], ["team": "other"], "not an object", NSNull(), [Any]()]
+            for input in invalid {
+                let bad = AgentPaneRequest(body: ["method": action.rawValue, "params": input])
+                if case .unsupported = bad {} else { Issue.record("Accepted input on a parameterless method") }
+            }
+        }
+        #expect(calls == [.status, .verify])
+    }
+
     @Test func theRequestTakesOnlyItsWordsAndAnAgreementValue() {
         #expect(AgentPaneInferenceConsent(params: Self.params) != nil)
         #expect(AgentPaneInferenceConsent(params: Self.params.merging(["value": "agree:team"]) { $1 })?.value == "agree:team")

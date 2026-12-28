@@ -418,11 +418,11 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user or root
-/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe: another account cannot rename this user's entry.
+/// The daemon and its integration tests require trusted owners above the state directory
+/// ([`state_ancestor`]) and prevent other accounts from replacing a child. A sticky temporary
+/// directory owned by root or this user protects this user's entry.
 #[cfg(unix)]
-pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
+pub fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
 
     #[cfg(test)]
@@ -1906,9 +1906,9 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, CMUX_MODELS_DEFAULT_MODEL, CMUX_MODELS_PROFILE,
-    UNIICHAT_PROFILE, add_chief, add_cmux_models, bundled_cloud_v2, discover_harnesses,
-    discover_harnesses_from, discoverable,
+    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, CMUX_MODELS_DEFAULT_MODEL, CMUX_MODELS_MODELS,
+    CMUX_MODELS_PROFILE, UNIICHAT_PROFILE, add_chief, add_cmux_models, bundled_cloud_v2,
+    discover_harnesses, discover_harnesses_from, discoverable,
 };
 mod peer;
 pub use peer::PeerConfig;

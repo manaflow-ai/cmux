@@ -14,6 +14,18 @@ use crate::daemon_env;
 use daemon_env::Scratch;
 use std::path::{Path, PathBuf};
 
+#[test]
+fn the_scratch_parent_must_itself_be_safe_for_daemon_state() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = tempfile::tempdir().unwrap();
+    let candidate = parent.path().join("target-tmp");
+    std::fs::create_dir(&candidate).unwrap();
+    assert!(daemon_env::below_own_folders(&candidate));
+    std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(!daemon_env::below_own_folders(&candidate));
+}
+
 fn fill(dir: &Path) {
     std::fs::create_dir_all(dir.join("home/logs")).unwrap();
     std::fs::write(dir.join("home/logs/daemon.log"), vec![b'x'; 1 << 20]).unwrap();

@@ -11,6 +11,19 @@ class AgentDirectoryTest {
     private fun summary(id: String) = JSONObject().put("sessionId", id).put("harness", "codex")
 
     @Test
+    fun inferenceModeDestinationsAreSkippedButCustomEndpointsRemainAvailable() {
+        val reply = JSONObject("""
+            {"defaultHarness":"cmux","harnesses":{
+              "cmux":{"requiresInferenceMode":true,"particle":true},
+              "cmux-models":{"requiresInferenceMode":true},
+              "custom":{"endpoint":true,"particle":true},
+              "codex":{"family":"codex"}}}
+        """)
+
+        assertEquals(listOf("codex", "custom"), agentMenus(reply, null).map { it.choice.id }.sorted())
+    }
+
+    @Test
     fun savedDirectoryKeepsOnlyDisplayFieldsForTheSameTeamAndMac() {
         val row = AgentListing("a", "  Sharpen the icons  ", "codex", "/Work", "running",
             archived = true, updatedAt = 123L, lastPrompt = "Private history", unread = true)

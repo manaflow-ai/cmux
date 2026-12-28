@@ -12,6 +12,7 @@ const HOOKS = [
   "routes",
   "authenticate",
   "admitMachine",
+  "validateInferenceMode",
   "machineEnv",
   "placeThread",
   "beforeSessionStart",

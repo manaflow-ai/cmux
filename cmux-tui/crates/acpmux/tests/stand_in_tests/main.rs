@@ -77,6 +77,7 @@ mod harness_update_prefix;
 mod host_lifetime;
 mod host_start_wave;
 mod inbox_delivery_settles;
+mod inference_routes;
 mod inherit_start;
 mod lane_reports;
 mod launch_roots;

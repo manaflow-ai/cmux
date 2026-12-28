@@ -1,5 +1,6 @@
 import type { AgentKind } from "@cloud-ts/protocol";
-import { MODEL_CREDENTIAL_NAMES, type ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
+import { MODEL_CREDENTIAL_NAMES, type InferenceStatus, type ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
+import { PRICES } from "@cloud-ts/protocol/ext/pricing";
 
 // The person's own model login, sent with a Cloud start.
 //
@@ -28,6 +29,22 @@ export type ModelLogin = ModelCredentials & {
 
 /** `key` names the chat that asks (the daemon answers a request on a chat of its own). */
 export type ModelLoginSource = (agent: AgentKind, model?: string, key?: string) => Promise<ModelLogin | undefined>;
+
+type Catalog = Exclude<InferenceStatus, { state: "unavailable" }>;
+
+/** These included models must never fall through to a personal login on a failed or old catalog read. */
+export function isParticleModel(agent: string, model?: string) {
+  return agent === "claude" && !!model && (model.startsWith("particle-ai/") || PRICES.some((m) => m.provider === "Particle" && m.model === model));
+}
+
+/** Only an opted-in Free account can start sharing without making a model selection. */
+export function sharedDefault(status: Catalog | undefined, offer: Catalog["offer"][number]) {
+  return status?.state === "included" && status.included?.plan === "free" && status.retention?.active === true &&
+    offer.preselect === "no_login" && offer.inference_mode === "free" && !offer.credits_required;
+}
+
+/** Restored conversations must retain their own route, even on a fresh session/new or CLI start. */
+export const carriesHistory = (text: string) => text.includes("<restored_transcript") || text.includes("<forked_conversation>");
 
 /** The daemon's connection family for an agent: the two the control plane routes a model for. */
 const FAMILY: Partial<Record<AgentKind, string>> = { claude: "claude", codex: "codex" };

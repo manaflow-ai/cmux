@@ -24,6 +24,9 @@ export type HarnessChoice = {
     defaultEffort?: string;
     fast?: boolean;
     inlineFast?: boolean;
+    inferenceMode?: "free" | "free_zdr" | "zdr";
+    creditsRequired?: boolean;
+    prepaidZdr?: boolean;
     release?: string;
     /** The Cloud plan's included model: its note, and its row leads (cloudV2Inference.ts). */
     included?: string;

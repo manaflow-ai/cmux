@@ -37,8 +37,9 @@ export function normalizeFolderProfiles(value: any): AcpmuxSnapshot["catalog"] {
   });
 }
 
-/// One `_acpmux/models` entry: id and name, plus the metadata a declared profile model carries.
+/// A profile in `_acpmux/harnesses` can declare a bare model id. Probes send objects.
 export function catalogModel(model: any): AcpmuxSnapshot["catalog"][number]["models"][number] {
+  if (typeof model === "string") return { id: model, declared: true };
   const entry: AcpmuxSnapshot["catalog"][number]["models"][number] = {
     id: String(model?.id ?? model?.modelId),
     name: typeof model?.name === "string" ? model.name : undefined,
@@ -133,12 +134,26 @@ export function normalizeCatalog(value: any): AcpmuxSnapshot["catalog"] {
   return catalog;
 }
 
+/** A folder profile shadows its global namesake. Only an actual endpoint on an older
+ * daemon can use the legacy id fallback. A failed read or an absent profile cannot. */
+export function localInferenceEndpoint(names: unknown, id: string): boolean {
+  if (id !== "cmux" && id !== "cmux-models") return false;
+  if (normalizeFolderProfiles(names).some((entry) => entry.id === id)) return false;
+  const entry = normalizeCatalog(names).find((row) => row.id === id);
+  return entry?.endpoint === true && entry.requiresInferenceMode !== false;
+}
+
 function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
   const iconSpec = parseHarnessIconSpec(harness.iconSpec);
+  const id = String(harness.id ?? harness.name);
+  const requiresInferenceMode =
+    (id === "cmux" || id === "cmux-models") && typeof harness.requiresInferenceMode === "boolean"
+      ? harness.requiresInferenceMode
+      : undefined;
   return {
-    id: String(harness.id ?? harness.name),
+    id,
     name: agentName(
-      String(harness.id ?? harness.name),
+      id,
       typeof harness.displayName === "string" && harness.displayName
         ? harness.displayName
         : harness.name == null
@@ -146,6 +161,8 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
           : String(harness.name),
     ),
     models: (harness.models ?? []).map((model: any) => catalogModel(model)),
+    ...(harness.endpoint === true ? { endpoint: true as const } : {}),
+    ...(requiresInferenceMode !== undefined ? { requiresInferenceMode } : {}),
     ...(typeof harness.kind === "string" ? { kind: harness.kind } : {}),
     ...(typeof harness.family === "string" && harness.family ? { family: harness.family } : {}),
     ...(typeof harness.icon === "string" && harness.icon ? { icon: harness.icon } : {}),

@@ -244,16 +244,15 @@ pub(crate) fn account_model(profile: &crate::config::HarnessProfile) -> bool {
         && profile.env.contains_key(byo::OWN_ENDPOINT_KEY)
         && profile.env.get("ANTHROPIC_BASE_URL").is_some_and(|base| byo::is_cmux_models_url(base))
         && model_settings(&profile.argv, &profile.argv).is_ok_and(|(_, _, settings)| {
-            settings
-                .get("apiKeyHelper")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|cmd| cmd.starts_with('\'') && cmd.ends_with("' auth token"))
+            settings.get("apiKeyHelper").and_then(serde_json::Value::as_str).is_some_and(|cmd| {
+                let cmd = cmd.strip_suffix(" --inference").unwrap_or(cmd);
+                cmd.starts_with('\'') && cmd.ends_with("' auth token")
+            })
         })
 }
 
-/// Internal launch marker, set only after the owner's issuer has
-/// replaced the generated helper. A custom endpoint may use the same
-/// Claude adapter and timeout without authorizing app credentials.
+/// Internal marker for a validated app credential helper, set by the Chief
+/// owner binding or the local inference route. Never sent to the child.
 pub(crate) const OWNER_MODEL: &str = "ACPMUX_CHIEF_OWNER_MODEL";
 
 fn competing_credential(key: &str) -> bool {

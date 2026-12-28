@@ -1,5 +1,5 @@
 import type { Choice, ConfigOption, SessionOptions } from "@cloud-ts/protocol";
-import { CANONICAL_MODES } from "@cloud-ts/protocol";
+import { CANONICAL_MODES, isModelSetting, MODEL_FIELD_REQUIRED } from "@cloud-ts/protocol";
 import type { Json } from "./map.ts";
 import type { Harness, ModeTargetAlias } from "./registry.ts";
 
@@ -180,6 +180,13 @@ const names = (c: Choice[]) => c.map((x) => x.id).join(", ");
  * message per setting that could not be applied; it never applies a different value instead.
  */
 export async function applyWant(set: Setter, st: AcpState, harness: Harness, want: Want): Promise<string[]> {
+  // The controller may not know this adapter's option ids yet. Check the entire patch
+  // before changing even the first setting, then recheck if the adapter changes its list.
+  const extras = Object.entries(want.config ?? {});
+  if (extras.length) {
+    const options = configOptions(st);
+    if (extras.some(([id]) => isModelSetting(id, options))) return [MODEL_FIELD_REQUIRED];
+  }
   const errors: string[] = [];
   const setConfig = async (configId: string, value: string) => {
     const opt = (st.configOptions ?? []).find((o) => o.id === configId);
@@ -270,9 +277,11 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
     });
   }
 
-  for (const [id, value] of Object.entries(want.config ?? {})) {
+  for (const [id, value] of extras) {
     await attempt(`${id} to ${value}`, async () => {
-      const c = configOptions(st).find((x) => x.id === id);
+      const options = configOptions(st);
+      if (isModelSetting(id, options)) throw new Error(MODEL_FIELD_REQUIRED);
+      const c = options.find((x) => x.id === id);
       if (!c) throw new Error("this harness has no such setting");
       const hit = pick(c.choices, value);
       if (!hit) throw new Error(`not one of ${names(c.choices)}`);

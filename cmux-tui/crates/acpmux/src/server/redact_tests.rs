@@ -110,6 +110,7 @@ fn remote_harnesses_hide_profile_and_inline_defaults_env() {
         "harnesses": {
             "fake": {
                 "env": {"PROFILE_KEY": "canary"},
+                "requiresInferenceMode": true,
                 "defaults": {"env": {"DEFAULT_KEY": "canary"}},
             },
         },
@@ -121,6 +122,7 @@ fn remote_harnesses_hide_profile_and_inline_defaults_env() {
     redact_for_remote("_acpmux/harnesses", &mut reply);
 
     assert_eq!(reply["harnesses"]["fake"]["hasEnv"], true);
+    assert_eq!(reply["harnesses"]["fake"]["requiresInferenceMode"], true);
     assert_eq!(reply["harnesses"]["fake"]["defaults"]["hasEnv"], true);
     assert_eq!(reply["defaults"]["fake"]["hasEnv"], true);
     assert!(!reply.to_string().contains("canary"));

@@ -1,13 +1,13 @@
 import type { MachineSize } from "../index.ts";
 
 // cmux NEXT pricing in one file: what each plan includes, what model usage costs, what a credit pack buys, and the
-// shape of every limit refusal. A PROPOSAL for development (2026-12-05): production plan config, Stripe products and
-// prices are not changed by this file. Nothing here is unlimited: every plan has a number for every quota, and a
+// shape of every limit refusal. Account usage reports the monthly web list price. Checkout and the platform
+// determine actual charges and limits. Nothing here is unlimited: every plan has a number for every quota, and a
 // missing number means "not offered", never "no limit".
 //
 // Units. Model usage is counted in USD at the provider's list price (PRICES). Machine time is counted in
 // vCPU-minutes, the unit the real plans already use: a minute of a machine counts its vCPUs. One credit is one US
-// cent of either kind's price, so a pack is the same thing whichever kind it tops up.
+// cent of value in a single balance. A grant or spend belongs to either model usage or machine time.
 //
 // Scope: the cmux NEXT plans only (Plus, Pro, Max, and the per-seat Team proposal below). Zero-data-retention model
 // usage is derived from a plan's monthly price (USD at list per plan dollar, per person a month); shared-data mode is
@@ -17,13 +17,12 @@ import type { MachineSize } from "../index.ts";
 // `matched` unless set),
 // and a page reads the numbers a backend answers, never these constants.
 //
-// PRO AND MAX MACHINE TIME IS A THIRD OF WHAT THE LIVE PLANS GIVE TODAY (9,000 / 225,000 / 900,000 vCPU-minutes):
-// shipping it needs a decision on existing subscribers and new plan descriptions. Machines at once, kept machines and
-// sizes are the live plans' (8 / 32 / 64 at once).
+// The default profile tracks the NEXT web offers. Standalone control planes apply these machine allowances only
+// with CLOUD_TS_PLAN_PRICING=proposed. Hosted accounts read the platform's own meters.
 
-export const PRICING_VERSION = "2026-12-08.1";
+export const PRICING_VERSION = "2026-12-16.1";
 
-/** The plans people buy. Others (free, legacy) include no Cloud machines and no model usage. */
+/** The plans people buy. Other plans get the same free shared-data quota. */
 export type PricedPlanId = "next_plus" | "next_pro" | "next_max";
 export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "next_max"];
 
@@ -31,7 +30,7 @@ export const PRICED_PLANS: readonly PricedPlanId[] = ["next_plus", "next_pro", "
  * The offers a backend can be set to (the platform's INFERENCE_PRICING_PROFILE; unset is the default). Machine
  * time is vCPU-minutes a UTC month, a number per plan (and per plan dollar for a seat of NEXT Team). Zero-data-
  * retention model usage is USD at list per person a month for each dollar of the plan's monthly price; shared-data
- * mode is `retained_multiplier` times it. `zdr_service_tier` is how a zero-data-retention call is asked of Particle (`flex` is slower to
+ * mode has the same allowance for every signed-in person. `zdr_service_tier` is how a zero-data-retention call is asked of Particle (`flex` is slower to
  * start and half the price to cmux; the person's quota counts list either way).
  */
 export type PricingProfile = "matched" | "safe3x" | "factor7" | "generous";
@@ -43,7 +42,7 @@ export type PricingProfileNumbers = {
   zdr_service_tier: "standard" | "flex";
 };
 export const PRICING_PROFILES: Readonly<Record<PricingProfile, PricingProfileNumbers>> = {
-  matched: { machine_minutes: { next_plus: 9_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
+  matched: { machine_minutes: { next_plus: 30_000, next_pro: 75_000, next_max: 300_000 }, team_machine_minutes_per_dollar: 1_500, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
   safe3x: { machine_minutes: { next_plus: 7_500, next_pro: 48_000, next_max: 200_000 }, team_machine_minutes_per_dollar: 900, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
   factor7: { machine_minutes: { next_plus: 15_000, next_pro: 90_000, next_max: 500_000 }, team_machine_minutes_per_dollar: 1_800, zdr_usage_per_dollar: 0.4, retained_multiplier: 1.5, zdr_service_tier: "flex" },
   generous: { machine_minutes: { next_plus: 22_500, next_pro: 112_500, next_max: 450_000 }, team_machine_minutes_per_dollar: 2_250, zdr_usage_per_dollar: 0.5, retained_multiplier: 1.5, zdr_service_tier: "standard" },
@@ -63,14 +62,12 @@ export type InferenceQuotaUsd = { five_hour_usd: number; week_usd: number; month
  * matter what if you pay or not"; "the same free non-ZDR limit for everyone"). The platform's
  * DEFAULT_SIGNED_IN_FREE_LIMITS (cmux-platform SignedInFree.ts), which a backend answers: a page reads that answer.
  */
-export const SIGNED_IN_FREE_QUOTA: InferenceQuotaUsd = { five_hour_usd: 0.4, week_usd: 1, monthly_usd: 3 };
-/** A zero quota: zero data retention for a person with no plan runs only on credits they bought. */
+export const SIGNED_IN_FREE_QUOTA: InferenceQuotaUsd = { five_hour_usd: 1, week_usd: 3, monthly_usd: 10 };
+/** No included ZDR on a free plan. A deployment may separately offer a trial. */
 const NO_QUOTA: InferenceQuotaUsd = { five_hour_usd: 0, week_usd: 0, monthly_usd: 0 };
 
 /**
- * How many times the zero-data-retention quota a person gets in shared-data mode (the retained tier): the one number
- * the shared-data amount is derived from. People are told it ("1.5x more included usage"), read from the backend's
- * answer (`retained_multiplier`), never from a page.
+ * A legacy profile factor for deployments without free shared-data mode. Current offers read the platform quota.
  */
 export const RETAINED_MULTIPLIER = PRICING_PROFILES[DEFAULT_PRICING_PROFILE].retained_multiplier;
 /**
@@ -82,7 +79,7 @@ export const PROMPT_COST_USD = 0.1;
 const quotaAt = (monthly: number): InferenceQuotaUsd => ({ five_hour_usd: monthly / 8, week_usd: (monthly * 3) / 8, monthly_usd: monthly });
 /** What a plan of `price_usd` a month includes: machine time, and each tier's model usage per person. */
 const of = (profile: PricingProfile) => PRICING_PROFILES[profile];
-export const retainedQuotaFor = (price_usd: number, profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => quotaAt(price_usd * of(profile).zdr_usage_per_dollar * of(profile).retained_multiplier);
+export const retainedQuotaFor = (_price_usd: number, _profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => SIGNED_IN_FREE_QUOTA;
 export const zdrQuotaFor = (price_usd: number, profile: PricingProfile = DEFAULT_PRICING_PROFILE): InferenceQuotaUsd => quotaAt(price_usd * of(profile).zdr_usage_per_dollar);
 /** The "Nx more included usage" of a profile. */
 export const retainedMultiplierFor = (profile: PricingProfile): number => of(profile).retained_multiplier;
@@ -114,17 +111,16 @@ export type PlanPricing = {
 
 /**
  * The proposal (the default profile). One Particle-1 call of a coding agent is about $0.009 at list with no cache
- * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD), so Plus's $4 of zero data
- * retention is about 40 prompts. Shared data is free for everyone signed in, $3 a month for every plan and none
- * (SIGNED_IN_FREE_QUOTA). Plus is $10 a month (Austin, 2026-12-06); what a subscriber is charged is the checkout's
- * price, which this file does not set.
+ * discount (30k input, 1.5k output), and an agent prompt about $0.10 (PROMPT_COST_USD). The matched profile's
+ * $8 of zero data retention on Plus is about 80 prompts. Shared data is free for everyone signed in, $10 at
+ * list a month with any plan or none (SIGNED_IN_FREE_QUOTA). The actual quota comes from the account's meters.
  *
  * | Plan        | Machine time (vCPU-min) | Zero data retention | Shared data (free) |
  * | ----------- | ----------------------- | ------------------- | ------------------ |
- * | Signed in   | 0                       | credits only        | $3                 |
- * | Plus  $10   | 9,000                   | $4                  | $3                 |
- * | Pro   $50   | 75,000                  | $20                 | $3                 |
- * | Max   $200  | 300,000                 | $80                 | $3                 |
+ * | Signed in   | 0                       | credits only        | $10                |
+ * | Plus  $20   | 30,000                  | $8                  | $10                |
+ * | Pro   $50   | 75,000                  | $20                 | $10                |
+ * | Max   $200  | 300,000                 | $80                 | $10                |
  */
 const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_usd: number, upgrade_to: PricedPlanId | null, machines: Omit<PlanPricing["machines"], "minutes_included">, auto_top_up: PlanPricing["inference"]["auto_top_up"]): PlanPricing => ({
   id,
@@ -136,7 +132,7 @@ const plan = (profile: PricingProfile, id: PricedPlanId, label: string, price_us
 });
 /** The table of one profile. */
 export const planPricingFor = (profile: PricingProfile): Readonly<Record<PricedPlanId, PlanPricing>> => ({
-  next_plus: plan(profile, "next_plus", "Plus", 10, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
+  next_plus: plan(profile, "next_plus", "Plus", 20, "next_pro", { max_active: 8, max_saved: 20, sizes: ["sm", "md"] }, { default_cap_usd: 10, max_cap_usd: 100 }),
   next_pro: plan(profile, "next_pro", "Pro", 50, "next_max", { max_active: 32, max_saved: 20, sizes: ["sm", "md", "lg"] }, { default_cap_usd: 25, max_cap_usd: 250 }),
   next_max: plan(profile, "next_max", "Max", 200, null, { max_active: 64, max_saved: 50, sizes: ["sm", "md", "lg", "xl", "2xl"] }, { default_cap_usd: 100, max_cap_usd: 1_000 }),
 });
@@ -189,16 +185,19 @@ export const OTHER_PLAN_UPGRADE_TO: PricedPlanId = "next_plus";
  * Model list prices, USD per million tokens (docs.particle.ai/usage-billing, read 2026-12-05: peak default tier;
  * off-peak 20:30 to 04:00 New York and `service_tier: "flex"` are each half). Quotas count at these whatever cmux paid.
  */
-export type ModelPrice = { model: string; name: string; provider: string; input: number; cached_input: number; output: number };
+export type ModelPrice = { model: string; name: string; provider: string; input: number; cached_input: number | null; output: number };
 export const PRICES: readonly ModelPrice[] = [
   { model: "particle-ai/particle-1", name: "Particle-1", provider: "Particle", input: 0.25, cached_input: 0.03, output: 1.0 },
+  // No separate cache rate is quoted here for the other models.
+  { model: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash", provider: "Particle", input: 0.25, cached_input: null, output: 1.0 },
+  { model: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro", provider: "Particle", input: 1.8, cached_input: null, output: 9.0 },
+  { model: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash (Particle)", provider: "Particle", input: 0.12, cached_input: null, output: 0.4 },
 ];
 
 // ---------- credits ----------
 
 /**
- * What a spend of credits was for: only a label on the spend's row. There is ONE balance per payer (1 credit = 1 US
- * cent), spent on either model usage or machine time after the plan's own amounts.
+ * Each payer has two balances. A pack funds one balance and only that balance can pay for the corresponding usage.
  */
 export type CreditKind = "inference" | "machine_minutes";
 export const CREDIT_KINDS: readonly CreditKind[] = ["inference", "machine_minutes"];
@@ -220,7 +219,7 @@ export const CREDIT_VALUE = {
 } as const;
 
 /**
- * The packs sold (one product, three prices): `credits` is the cents paid, and what a pack grants is `packCredits`
+ * Each type of pack has three prices. `credits` is the cents paid, and what a pack grants is `packCredits`
  * (`grants` says it where a backend answers packs; `inference_credits` is the same number under its first name).
  * Credits bought are used after the plan's own amount, and end 12 months on.
  */
@@ -241,11 +240,16 @@ export const CREDIT_PACKS: readonly CreditPack[] = [
 ];
 /** The credits a pack grants: the cents paid and the bonus on top. */
 export const packCredits = (pack: CreditPack): number => Math.round(pack.credits * (1 + CREDIT_VALUE.pack_bonus));
+/** Keep the original model pack ids stable. A machine pack carries its own id even on older clients. */
+export const MACHINE_MINUTE_PACKS: readonly CreditPack[] = CREDIT_PACKS.map((pack) => {
+  const grants = packCredits(pack);
+  return { ...pack, id: pack.id.replace(/^pack_/, "pack_minutes_"), kind: "machine_minutes", grants, minutes: grants * CREDIT_VALUE.machine_minutes };
+});
 export const CREDIT_LIFE_DAYS = 365;
 
 /** One grant: `key` makes it happen once (a Stripe event id, a development grant's own key). */
 export type CreditGrant = {
-  /** Ignored: a grant is not for one use. */
+  /** An older grant with no kind belongs to model usage. */
   kind?: CreditKind;
   credits: number;
   /** At most 200 characters; the same key again changes nothing and answers the first grant. */
@@ -263,7 +267,7 @@ export type CreditBalance = { balance: number; granted: number; spent: number; e
 export type CreditsLedger = {
   grant(team: string, grant: CreditGrant, at: number): Promise<{ granted: boolean; balance: CreditBalance }>;
   spend(team: string, kind: CreditKind, credits: number, key: string, at: number): Promise<{ spent: number; balance: CreditBalance }>;
-  balance(team: string, at: number): Promise<CreditBalance>;
+  balance(team: string, at: number, kind?: CreditKind): Promise<CreditBalance>;
 };
 
 // ---------- limits ----------
@@ -290,8 +294,8 @@ export type LimitDetails = {
   /** ms since the epoch; absent when not known (a rolling window frees as its oldest usage ages out). */
   resets_at?: number;
   upgrade_to?: PricedPlanId | "next_team";
-  /** The payer's one balance of credits, and whether more can be bought here. */
-  credits?: { balance: number; can_buy: boolean };
+  /** The balance for this limit. Older responses omit the kind, which follows the limit's resource. */
+  credits?: { kind?: CreditKind; balance: number; can_buy: boolean };
   /**
    * The other data tier is open: from `inference_retained`, zero data retention (its own quota, then credits); from
    * `inference_zdr`, shared-data mode, with how many times more it gives (a page says "5x more, free" from this).
@@ -323,7 +327,7 @@ export type AccountUsage = {
   credits: { balance: number; can_buy: boolean; expires_at: number | null };
   /** Machine minutes bought apart from model usage: what is left of them, in vCPU-minutes. */
   machine_credits?: { minutes: number; can_buy: boolean; expires_at: number | null };
-  retained: { available: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
+  retained: { available: boolean; free?: boolean; providers: string[]; agreed_at: number | null; team_required: boolean; team_enabled: boolean; can_manage_team: boolean; active: boolean };
   /** "5x more included usage" in shared-data mode: the number, or null when it is not offered. */
   retained_multiplier: number | null;
   /** "About N agent prompts a month" for each tier on this plan; null where the tier has no quota of the person's. */

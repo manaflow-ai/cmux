@@ -221,11 +221,16 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
     /// used first, padded and deduplicated by the daemon. Empty: the Mac says show none (the
     /// buttons keep their glyph). Nil: an older Mac that does not say (``newChatAgents`` fills it).
     public var newChatTrio: [String]?
+    /// An unnamed start would go to an endpoint that requires a retention and billing choice.
+    /// Required on disk so the phone refreshes catalogs cached before this distinction existed.
+    public var defaultRequiresInferenceMode: Bool
 
-    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil, newChatTrio: [String]? = nil) {
+    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil, newChatTrio: [String]? = nil,
+                defaultRequiresInferenceMode: Bool = false) {
         self.harnesses = harnesses
         self.lastPicks = lastPicks
         self.newChatTrio = newChatTrio
+        self.defaultRequiresInferenceMode = defaultRequiresInferenceMode
     }
 
     public static let empty = AgentCatalog(harnesses: [])
@@ -264,6 +269,8 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
     /// anywhere, else the agent it picked last, else ``defaultChoice``, as the Mac's New Agent
     /// Chat (its `newTab.lastPicks`); a last pick the phone can't start is skipped.
     public func resolve(_ start: AgentChatStart, folder: String? = nil) -> (harness: AgentHarnessChoice, model: String?)? {
+        // Never send a model saved for the hidden default to an unrelated fallback agent.
+        if defaultRequiresInferenceMode, start.harness == nil, start.model != nil { return nil }
         if start.harness == nil, start.model == nil {
             for picked in lastPicks?.picks(in: folder) ?? [] {
                 guard let harness = harness(picked.harness), harness.canStart else { continue }

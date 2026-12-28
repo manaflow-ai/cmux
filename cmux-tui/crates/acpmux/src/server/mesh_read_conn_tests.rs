@@ -2,9 +2,13 @@ use super::*;
 use crate::hub::Hub;
 use crate::mesh::Target;
 use crate::rpc::method;
-use crate::server::mesh_relay::read::{body, run_read};
+use crate::server::mesh_relay::read::{body_checked, run_read};
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+fn body(m: &str, params: &Value) -> String {
+    body_checked(m, params).unwrap()
+}
 
 fn test_hub() -> Arc<Hub> {
     let mut config: crate::config::Config = serde_json::from_value(json!({

@@ -46,6 +46,23 @@ use crate::hub::transfer_out::{MAX_FILES, bundle_files, inside, transfers_dir};
 
 /// The schema of a prepare's answer (the stage's manifest).
 pub const PREFIX_SCHEMA: &str = "acpmux.transfer.prefix.v1";
+const INFERENCE_PREFIX_SCHEMA: &str = "acpmux.transfer.prefix.v2";
+
+/// The prefix can go ahead of the move's own admission. An old target must refuse it too.
+pub(in crate::hub) fn prefix_schema(session: &Session) -> &'static str {
+    if session.read_meta(|m| crate::session_env::inference::stored(&m.session_env).is_some()) {
+        INFERENCE_PREFIX_SCHEMA
+    } else {
+        PREFIX_SCHEMA
+    }
+}
+
+pub(in crate::hub) fn is_prefix(manifest: &Value) -> bool {
+    matches!(
+        manifest.get("schema").and_then(Value::as_str),
+        Some(PREFIX_SCHEMA | INFERENCE_PREFIX_SCHEMA)
+    )
+}
 
 /// A prefix staged on the target, taken into a receive: the file the store adopts, and the last
 /// seq it holds.
@@ -223,7 +240,7 @@ impl Hub {
         super::transfer_live::drop_other_prepares(&session.id, &prepare_id);
         let files: Vec<Value> =
             files.into_iter().map(|(path, size)| json!({"path": path, "size": size})).collect();
-        let mut answer = json!({"schema": PREFIX_SCHEMA, "prepareId": prepare_id,
+        let mut answer = json!({"schema": prefix_schema(session), "prepareId": prepare_id,
                   "sessionId": session.id, "afterSeq": after_seq, "token": token, "files": files});
         if history_later {
             answer.set("historyLater", json!(true));
@@ -498,8 +515,8 @@ impl Hub {
     /// `transfer_write`.
     pub(in crate::hub) fn transfer_stage(&self, params: &Value) -> Result<Value, RpcError> {
         let manifest = params.get("manifest").cloned().unwrap_or(Value::Null);
-        if *field(&manifest, "schema") != PREFIX_SCHEMA {
-            return Err(transfer_error("schema", format!("a stage takes {PREFIX_SCHEMA}")));
+        if !is_prefix(&manifest) {
+            return Err(transfer_error("schema", "unsupported move prefix schema"));
         }
         let id = field(&manifest, "sessionId").as_str().unwrap_or("");
         if !super::super::transfer::is_plain_id(id)
@@ -574,9 +591,8 @@ impl Hub {
         let mut steps = super::transfer_live::MoveSteps::new("stage_finish");
         let stage_id = params.get("stageId").and_then(Value::as_str).unwrap_or("");
         let dir = inside(&transfers_dir(), &format!("in-{stage_id}"))?;
-        let manifest = read_json(&dir.join("manifest.json"))
-            .filter(|m| m["schema"] == PREFIX_SCHEMA)
-            .ok_or_else(|| {
+        let manifest =
+            read_json(&dir.join("manifest.json")).filter(is_prefix).ok_or_else(|| {
                 RpcError::not_found(format!("transfer.unknown: no stage {stage_id:?}"))
             })?;
         let after_seq = field(&manifest, "afterSeq").as_u64().unwrap_or(0);
@@ -631,6 +647,9 @@ impl Hub {
         let mut staged = json!({"sessionId": field(&manifest, "sessionId"), "afterSeq": after_seq,
                                 "token": field(&manifest, "token"), "native": native,
                                 "historyLater": history_later});
+        if field(&manifest, "schema") == INFERENCE_PREFIX_SCHEMA {
+            staged.set("requiresInferenceMode", json!(true));
+        }
         if let Some(control) = control {
             staged.set("control", json!(control.as_str()));
         }
@@ -655,6 +674,9 @@ impl Hub {
         let prefix = &manifest["prefix"];
         let matches = staged.as_ref().is_some_and(|s| {
             s["sessionId"] == manifest["sessionId"]
+                && (s.get("requiresInferenceMode").and_then(Value::as_bool) == Some(true))
+                    == (manifest.get("schema").and_then(Value::as_str)
+                        == Some(crate::transfer_preflight::INFERENCE_TRANSFER_SCHEMA))
                 && s["afterSeq"] == prefix["afterSeq"]
                 && s["token"].is_string()
                 && s["token"] == prefix["token"]
@@ -683,7 +705,7 @@ impl Hub {
         dir: &Path,
         manifest: &Value,
     ) -> Result<Option<StagedPrefix>, RpcError> {
-        if manifest["schema"] == PREFIX_SCHEMA {
+        if is_prefix(manifest) {
             return Err(transfer_error("schema", "a stage is finished with transfer_stage_finish"));
         }
         if !names_prefix(manifest) {

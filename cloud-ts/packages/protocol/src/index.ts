@@ -107,7 +107,8 @@ export type ChatEvent =
   | { t: "question"; id: string; message: string; fields: QuestionField[]; toolCallId?: string; url?: string; raw?: unknown } // ask-user
   | { t: "resolved"; id: string; kind: "permission" | "question"; outcome: string; content?: unknown } // a card was answered or cancelled
   | { t: "commands"; commands: SlashCommand[] } // the slash commands list, replacing the last
-  | { t: "config"; options: SessionOptions } // model, effort and mode now, with their choices
+  // Only the terminal answer to a setting change carries its request id. Resume and picker notifications do not.
+  | { t: "config"; options: SessionOptions; configMid?: string }
   | { t: "usage"; usage: Usage; raw?: unknown }
   | { t: "info"; title?: string; raw?: unknown } // session info, e.g. the harness's title
   | { t: "queue"; items: QueuedPrompt[] } // prompts waiting behind the running turn, replacing the last
@@ -118,7 +119,7 @@ export type ChatEvent =
   | { t: "turn_start"; id?: string } // the prompt with this id (a `user` event's) reached the agent
   | { t: "turn_end"; id?: string; stop: string } // the same prompt ID, even if replay lost its start. Older machines omit it.
   // `code` and `details`: a refusal a client acts on (ext/plan.ts `Refusal`), e.g. a plan gate; absent on a plain failure.
-  | { t: "error"; message: string; code?: string; details?: Record<string, unknown> };
+  | { t: "error"; message: string; code?: string; details?: Record<string, unknown>; configMid?: string };
 
 export type StoredEvent = { seq: number; ts: number; ev: ChatEvent };
 
@@ -230,7 +231,7 @@ export type FromMachine =
   // `takesOnce`: this agent takes a named message once and says that it has it (`Named`). `typesOnce`: it types what a
   // viewer numbered once, and confirms it (`TypedFrom`).
   // `epoch`: this process's LinkSeq epoch. Its named-message memory ends with the process.
-  | { op: "hello"; machineId: string; epoch?: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
+  | { op: "hello"; machineId: string; epoch?: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; confirmsConfig?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
   | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
@@ -256,7 +257,7 @@ export type ToControl =
   | { op: "prompt"; threadId: string; text: string; content?: PromptPart[]; steer?: boolean }
   | { op: "cancel"; threadId: string }
   | { op: "permission"; threadId: string; requestId: string; optionId: string }
-  | { op: "config"; threadId: string; model?: string; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
+  | { op: "config"; threadId: string; model?: string; inferenceMode?: InferenceMode; effort?: Effort; mode?: PermissionMode; config?: Record<string, string> }
   | { op: "answer"; threadId: string; requestId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
   | { op: "unqueue"; threadId: string; promptId: string }
   // `threadId`: the chat whose terminal this is; it opens in the chat's folder on the machine, not at home.
@@ -307,6 +308,14 @@ export type MachineInfo = {
 /** Where a thread's start is: getting a machine, cloning its repo, bringing the person's folder, or starting the harness. */
 export type StartStage = "machine" | "clone" | "folder" | "harness";
 
+/** A chat's inference restriction, including the context it carries into a fork. */
+export type InferenceMode = "free" | "free_zdr" | "zdr";
+export const isInferenceMode = (mode: unknown): mode is InferenceMode => mode === "free" || mode === "free_zdr" || mode === "zdr";
+// A missing field on an older client keeps the prior choice. History with no recorded
+// choice can contain ZDR turns, so only a fresh chat may opt into sharing it.
+export const changesInferenceMode = (prior?: InferenceMode, selected?: InferenceMode) =>
+  selected !== undefined && prior !== selected && (prior !== undefined || selected === "free");
+export const NEW_INFERENCE_CHAT = "Start a new chat to change the inference mode.";
 export type ThreadInfo = {
   id: string;
   title: string;
@@ -314,6 +323,10 @@ export type ThreadInfo = {
   sessionId: string;
   agent: AgentKind;
   model: string | null;
+  /** Bound to the model selection, kept on resume and never passed to the machine. */
+  inferenceMode?: InferenceMode;
+  /** The previous choice stays on resume. Model calls wait for the machine to answer this exact request. */
+  pendingInference?: { mid: string; at: number; model: string; inferenceMode: InferenceMode };
   createdAt: number;
   lastSeq: number;
   status: "starting" | "ready" | "working" | "idle" | "error";
@@ -332,7 +345,7 @@ export type ThreadInfo = {
   cwdOwn?: boolean | null;
   /** The creating client's own name for this thread (see CreateThreadRequest.clientRef). */
   clientRef?: string | null;
-  /** The pickers as the harness last reported them. `model`, `effort` and `mode` above are what was asked for. */
+  /** The pickers as the harness last reported them. For pinned chats, `model` above is the last confirmed selection. */
   options?: SessionOptions | null;
   usage?: Usage | null;
   acpSessionId?: string | null; // the harness's own session id, for session/load
@@ -344,6 +357,9 @@ export type CreateThreadRequest = {
   prompt?: string;
   agent?: AgentKind;
   model?: string;
+  inferenceMode?: InferenceMode;
+  /** When a fork carries previous messages, enforce its source thread's retention restriction again at creation. */
+  forkSourceThreadId?: string;
   machineId?: string; // reuse a machine (warm path)
   size?: MachineSize;
   usePool?: boolean; // default true

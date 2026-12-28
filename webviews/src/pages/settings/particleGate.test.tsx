@@ -99,7 +99,10 @@ const modelsText = async (connections: ModelConnection[]) => {
     setup: (provider) => {
       provider.models = structuredClone({
         ...mockModels.macOnly,
-        personal: { ...mockModels.macOnly.personal, connections: [...mockModels.macOnly.personal.connections, ...connections] },
+        personal: {
+          ...mockModels.macOnly.personal,
+          connections: [...mockModels.macOnly.personal.connections, ...connections],
+        },
       });
     },
   });
@@ -128,7 +131,10 @@ const harnessIds = async () => {
   const page = await renderCard(<HarnessesCard />, {
     setup: (provider) => {
       const base = provider.harnesses.harnesses[0]!;
-      provider.harnesses = { ...provider.harnesses, harnesses: [...provider.harnesses.harnesses, particleHarnessRow(base)] };
+      provider.harnesses = {
+        ...provider.harnesses,
+        harnesses: [...provider.harnesses.harnesses, particleHarnessRow(base)],
+      };
     },
   });
   await settle();
@@ -172,7 +178,9 @@ const agentIds = async () => {
     },
   );
   await settle();
-  const ids = [...page.container.querySelectorAll<HTMLElement>("[data-agent-harness]")].map((row) => row.dataset.agentHarness);
+  const ids = [...page.container.querySelectorAll<HTMLElement>("[data-agent-harness]")].map(
+    (row) => row.dataset.agentHarness,
+  );
   page.unmount();
   return ids;
 };
@@ -199,9 +207,15 @@ const SURFACES: Record<string, string> = {
   "pages/settings/components/AgentHarnesses.tsx": "Settings > Agents > Your agents: useReleaseFlag + isParticle",
   "pages/onboarding/AgentsStep.tsx": "onboarding's agents: useReleaseFlag + isParticle",
   "agent-session/acpmux/cloudV2Inference.ts": "included offers, consent and the local cmux entry: releaseFlagOn",
+  "agent-session/acpmux/cmuxPickerAccess.ts": "the cmux sign-in and refresh tab reads particleInferenceRelease",
   "agent-session/acpmux/inferenceConsent.ts": "consent copy, shown only from cloudV2Inference's gated store",
   "agent-session/acpmux/ComposerPickers.tsx": "the included entry, from cloudV2Inference's gated offers",
   "agent-session/acpmux/chipFace.ts": "a mark for a chip already gated upstream",
+  "agent-session/acpmux/App.tsx":
+    "the cloud inference bridge and included usage surfaces read particleInferenceRelease",
+  "agent-session/acpmux/model.ts": "catalog metadata for official Particle inference routes",
+  "agent-session/acpmux/inferenceBridge.ts":
+    "native inference status and verification are gated by particleInferenceRelease",
   "agent-session/acpmux/newtab/screenModel.ts": "a comment on the included entry",
   "agent-session/acpmux/newtab/NewTabScreen.tsx": "a comment on the included entry",
   "agent-session/acpmux/conversation/agentSignatureModel.ts": "a past chat's signature, not an offer",

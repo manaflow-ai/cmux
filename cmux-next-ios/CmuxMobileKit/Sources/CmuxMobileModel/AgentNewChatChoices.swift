@@ -24,6 +24,8 @@ public struct AgentNewChatChoices: Hashable, Sendable {
     /// the Mac's composer opens on them.
     public var lastPicks: AgentLastPicks?
     public var folder: String?
+    /// The Mac's default needs a choice this phone cannot send. Start the agent shown instead.
+    private var nameShownHarness = false
 
     public init(harness: AgentHarnessChoice, harnesses: [AgentHarnessChoice] = [], lastPicks: AgentLastPicks? = nil,
                 folder: String? = nil) {
@@ -48,6 +50,7 @@ public struct AgentNewChatChoices: Hashable, Sendable {
         guard let mac = catalog.resolve(.macDefault, folder: folder)?.harness
             ?? catalog.harnesses.first(where: \.isDefault) ?? catalog.defaultChoice else { return nil }
         self.harness = mac
+        nameShownHarness = catalog.defaultRequiresInferenceMode
     }
 
     /// The choices with `id` as the chat's agent, over the same list: what the first message starts
@@ -146,7 +149,7 @@ public struct AgentNewChatChoices: Hashable, Sendable {
         let picked = picks.model != nil || picks.effort != nil || picks.mode != nil || !picks.options.isEmpty
         // Nothing picked here: no picks of the phone's, so a New Tab's own picks stand; the start fills
         // what nobody picked from the Mac's last picks, as shown here (``AgentChatStart/fillingMacsLastPicks``).
-        guard picked else { return picks }
+        guard picked || nameShownHarness else { return picks }
         var start = picks
         start.harness = picks.harness ?? harness.id
         // What the picker shows for what was not picked: an effort picked alone runs on the model shown.

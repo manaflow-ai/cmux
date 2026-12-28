@@ -159,7 +159,7 @@ test("Model usage is one bar: the window closest to its limit, with its data tie
   expect(text(row, "[data-usage-tag]")).toBe("ZDR · last 5 hours");
   expect(text(row, "[data-usage-figure]")).toBe("100% used");
   expect(text(row, "[data-usage-note]")).toBe("Frees up as older usage ages out");
-  // Credits bought on top (an older backend's two wallets are summed): a short value, nothing to press.
+  // Model credits bought on top: a short value, nothing to press.
   expect(text(row, "[data-credits-balance]")).toBe("640 extra credits");
   // A share, never dollars, and none of the words a person does not use.
   expect(row.textContent).not.toContain("$");
@@ -201,6 +201,19 @@ test("a backend with no account usage draws no Model usage row, and no balance i
   expect(element.querySelector("[data-inference-bar]")).not.toBeNull();
   expect(element.querySelector("[data-credits-balance]")).toBeNull();
   expect(element.querySelector("[data-machine-credits-balance]")).toBeNull();
+  page.unmount();
+});
+
+test("legacy machine wallets never inflate Settings model credits or override reported minutes", async () => {
+  const fixture = structuredClone(mockBilling.twoBalances);
+  fixture.account_usage!.credits = [
+    { kind: "inference", balance: 640 },
+    { kind: "machine_minutes", balance: 400 },
+  ];
+  const page = await renderCard(<BillingCard />, { setup: (provider) => void (provider.billing = fixture) });
+  const element = card(page.container)!;
+  expect(text(element, "[data-credits-balance]")).toBe("640 extra credits");
+  expect(text(element, "[data-machine-credits-balance]")).toBe("4,800 extra min");
   page.unmount();
 });
 

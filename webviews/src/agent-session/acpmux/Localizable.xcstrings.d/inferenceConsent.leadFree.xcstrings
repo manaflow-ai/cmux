@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "قد يحتفظ cmux و{provider} بسجل هذه المحادثة، بما في ذلك الطلبات والردود والملفات ونتائج الأدوات، ويستخدمانه لتدريب النماذج وتحسينها. الاستخدام مجاني عند تسجيل الدخول ضمن حدود الاستخدام العادل."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux i {provider} mogu sačuvati i koristiti historiju ovog razgovora, uključujući upite, odgovore, datoteke i rezultate alata, za obuku i poboljšanje modela. Korištenje je besplatno dok ste prijavljeni, u granicama pravila razumne upotrebe."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux og {provider} kan gemme og bruge historikken for denne chat, herunder forespørgsler, svar, filer og resultater fra værktøjer, til at træne og forbedre modeller. Det er gratis, når du er logget ind, inden for grænserne for rimelig brug."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux und {provider} können den Verlauf dieses Chats mit Eingaben, Antworten, Dateien und Toolergebnissen speichern und zum Trainieren und Verbessern von Modellen verwenden. Angemeldete Personen nutzen sie im Rahmen der Fair-Use-Grenzen kostenlos."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "value" : "cmux and {provider} may keep and use this chat’s history, including prompts, responses, files and tool results, to train and improve models. Free while signed in, within fair-use limits."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux y {provider} pueden guardar y usar el historial de este chat, incluidas las solicitudes, las respuestas, los archivos y los resultados de herramientas, para entrenar y mejorar modelos. El uso es gratis al iniciar sesión, dentro de los límites de uso razonable."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux et {provider} peuvent conserver et utiliser l’historique de cette discussion, y compris les requêtes, les réponses, les fichiers et les résultats des outils, pour entraîner et améliorer les modèles. L’utilisation est gratuite une fois connecté, dans les limites d’un usage raisonnable."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux e {provider} possono conservare e usare la cronologia di questa chat, inclusi i prompt, le risposte, i file e i risultati degli strumenti, per addestrare e migliorare i modelli. L’uso è gratuito quando hai effettuato l’accesso, entro i limiti di utilizzo equo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{provider} と cmux はプロンプトと出力を保存し、モデルの改善とトレーニングに使うことがあります。サインイン中は、フェアユースの範囲内で無料です。"
+            "value" : "cmux と {provider} は、モデルのトレーニングと改善のため、プロンプト、応答、ファイル、ツールの結果を含むこのチャットの履歴を保存し、利用することがあります。 サインイン中は、適正利用の範囲内で無料です。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux និង {provider} អាចរក្សាទុក និងប្រើប្រវត្តិនៃការជជែកនេះ រួមទាំងសំណើ ចម្លើយ ឯកសារ និងលទ្ធផលពីឧបករណ៍ ដើម្បីបណ្ដុះបណ្ដាល និងកែលម្អម៉ូដែល។ អ្នកអាចប្រើដោយឥតគិតថ្លៃនៅពេលបានចូលគណនី ក្នុងដែនកំណត់នៃការប្រើប្រាស់សមរម្យ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux와 {provider}에서 모델 학습 및 개선을 위해 프롬프트, 응답, 파일, 도구 결과를 포함한 이 채팅의 기록을 보관하고 사용할 수 있습니다. 로그인하면 공정 사용 한도 내에서 무료로 이용할 수 있습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux og {provider} kan lagre og bruke historikken fra denne samtalen, inkludert forespørsler, svar, filer og resultater fra verktøy, til å trene og forbedre modeller. Det er gratis når du er logget inn, innenfor grensene for rimelig bruk."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux i {provider} mogą przechowywać historię tego czatu, w tym zapytania, odpowiedzi, pliki i wyniki działania narzędzi, oraz wykorzystywać ją do trenowania i ulepszania modeli. Po zalogowaniu możesz korzystać z usługi bezpłatnie w granicach rozsądnego użytkowania."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "O cmux e o provedor {provider} podem armazenar e usar o histórico desta conversa, incluindo solicitações, respostas, arquivos e resultados das ferramentas, para treinar e aprimorar modelos. O uso é gratuito enquanto você estiver conectado, dentro dos limites de uso justo."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux и {provider} могут сохранять историю этого чата, включая запросы, ответы, файлы и результаты работы инструментов, и использовать её для обучения и улучшения моделей. После входа в аккаунт сервисом можно пользоваться бесплатно в пределах разумного использования."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux และ {provider} อาจเก็บและใช้ประวัติแชทนี้ รวมถึงคำขอ คำตอบ ไฟล์ และผลลัพธ์จากเครื่องมือ เพื่อฝึกและปรับปรุงโมเดล ใช้งานได้ฟรีเมื่อเข้าสู่ระบบภายใต้ขีดจำกัดการใช้งานที่เหมาะสม"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux ve {provider}, modelleri eğitmek ve geliştirmek için istemler, yanıtlar, dosyalar ve araç sonuçları dahil olmak üzere bu sohbetin geçmişini saklayabilir ve kullanabilir. Oturumunuz açıkken adil kullanım sınırları içinde ücretsizdir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux і {provider} можуть зберігати історію цього чату, зокрема запити, відповіді, файли та результати роботи інструментів, і використовувати її для навчання та вдосконалення моделей. Після входу в обліковий запис ви можете користуватися сервісом безкоштовно в межах розумного використання."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux và {provider} có thể lưu giữ và sử dụng lịch sử cuộc trò chuyện này, bao gồm yêu cầu, câu trả lời, tệp và kết quả từ các công cụ, để huấn luyện và cải thiện các mô hình. Bạn có thể sử dụng miễn phí khi đã đăng nhập, trong giới hạn sử dụng hợp lý."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux 和 {provider} 可能会保留并使用此聊天的历史记录（包括提示词、回复、文件和工具结果）来训练和改进模型。 登录后可在合理使用限额内免费使用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+            "state" : "translated",
+            "value" : "cmux 和 {provider} 可能會保留並使用此對話的歷史記錄（包括提示詞、回覆、檔案和工具結果），用來訓練及改進模型。 登入後可在合理使用限制內免費使用。"
           }
         }
       }

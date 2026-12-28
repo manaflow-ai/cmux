@@ -1,4 +1,4 @@
-import type { TermSeq, ToControl, TypedAt, TypedFrom } from "@cloud-ts/protocol";
+import type { ToControl, TypedAt, TypedFrom, TermSeq } from "@cloud-ts/protocol";
 import { type Control, type Subscriber, visibleTo } from "./control.ts";
 
 /** A viewer's numbering of what it types, as far as it is one: nothing else of a client's goes along to the machine. */
@@ -44,7 +44,7 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
       return control.permission(m.threadId, m.requestId, m.optionId);
     case "config":
       if (!mine(m.threadId)) return;
-      return void control.configure(m.threadId, m).catch((e) => sub.send({ op: "error", message: e.message }));
+      return void control.configure(m.threadId, m, sub.principal).catch((e) => sub.send({ op: "error", message: e.message }));
     case "answer":
       if (!mine(m.threadId)) return;
       return control.answer(m.threadId, m.requestId, m.action, m.content);

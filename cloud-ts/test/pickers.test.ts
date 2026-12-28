@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, FromControl, HarnessInfo, ThreadInfo } from "@cloud-ts/protocol";
 import { CloudClient } from "@cloud-ts/client";
@@ -171,17 +172,23 @@ test("a prompt with an image and a file reaches the agent, and stays on the user
   expect(said(events(t.id))).toEndWith("images=1 resources=0 links=0");
 });
 
-test("a thread survives its machine restarting from disk: the next prompt loads the session, settings included", async () => {
-  const t = await client.createThread({ agent: "claude", prompt: "remember", effort: "high" });
-  await idle(t.id, 1);
-  const th = app.control.getThread(t.id)!;
+async function stopWithoutMemory(th: ThreadInfo) {
   // Kill the machine process (its agents die with their pipes), as a stop without memory does.
   const procs = (app.driver as unknown as { procs: Map<string, { kill(sig?: string): void; exited: Promise<number> }> }).procs;
-  const proc = procs.get(app.control.providerId(th.machineId!)!)!;
+  const providerId = app.control.providerId(th.machineId!)!;
+  const proc = procs.get(providerId)!;
   proc.kill("SIGKILL");
   await proc.exited;
   await until(() => !app.control.isLinked(th.machineId!));
   await app.control.pauseMachine(th.machineId!);
+  return join(dir, "machines", providerId, "chats", ".sessions.json");
+}
+
+test("a thread survives its machine restarting from disk: the next prompt loads the session, settings included", async () => {
+  const t = await client.createThread({ agent: "claude", prompt: "remember", effort: "high" });
+  await idle(t.id, 1);
+  const th = app.control.getThread(t.id)!;
+  await stopWithoutMemory(th);
   // A prompt resumes the machine (a cold boot here); the new machine process loads the session.
   await client.prompt(t.id, "!history");
   await idle(t.id, 2);
@@ -193,6 +200,62 @@ test("a thread survives its machine restarting from disk: the next prompt loads 
   await idle(t.id, 3);
   expect(said(evs.length ? events(t.id) : [])).toEndWith("model=alpha effort=high mode=default fast=off");
   expect(app.control.getThread(t.id)!.acpSessionId).toBe(th.acpSessionId!);
+});
+
+for (const source of ["disk", "controller", "pinned"] as const) {
+  test(`a legacy model choice survives a cold restart (${source})`, async () => {
+    const { id } = await client.createThread({ agent: "claude", prompt: "!config", model: source === "controller" ? undefined : "alpha", config: { fast: "on" } });
+    await idle(id, 1);
+    const th = app.control.getThread(id)!;
+    const file = await stopWithoutMemory(th);
+    // Old adapters applied the generic setting last. One called its model option "engine".
+    const index = JSON.parse(readFileSync(file, "utf8"));
+    const config = { model: "beta", fast: "on" };
+    if (source === "controller") {
+      delete index[th.sessionId];
+      const options = th.options!.config!.map((o) => o.category === "model" ? { ...o, id: "engine", current: "beta" } : o);
+      app.control.updateThread(id, { options: { ...th.options, model: "beta", config: options }, config: { engine: "beta", fast: "on" } });
+    } else {
+      index[th.sessionId].config = config;
+      if (source === "pinned") {
+        index[th.sessionId].model = "haiku"; // both the old dedicated and generic settings are stale
+        app.control.updateThread(id, { inferenceMode: "zdr", config });
+      }
+    }
+    writeFileSync(file, JSON.stringify(index));
+    await client.prompt(id, "!config");
+    await idle(id, 2);
+    const expected = source === "pinned" ? "alpha" : "beta";
+    expect(said(events(id))).toEndWith(`model=${expected} effort=medium mode=default fast=on`);
+    const saved = JSON.parse(readFileSync(file, "utf8"))[th.sessionId];
+    expect(saved.model).toBe(expected);
+    expect(saved.config).toEqual({ fast: "on" });
+    if (source !== "disk") {
+      const current = await client.thread(id);
+      expect(current.model).toBe(expected);
+      expect(current.config).toEqual({ fast: "on" });
+      expect(current.inferenceMode).toBe(source === "pinned" ? "zdr" : undefined);
+    }
+    await client.configure(id, { model: "haiku" });
+    await until(() => app.control.getThread(id)?.options?.model === "haiku");
+    expect((await client.thread(id)).model).toBe("haiku");
+  });
+}
+
+test("editing an older chat migrates its saved model once and respects a later explicit choice", async () => {
+  const { id } = await client.createThread({ agent: "claude", prompt: "!config", model: "beta" });
+  await idle(id, 1);
+  // An old controller stored the initial model in the dedicated field even after a successful settings change.
+  app.control.updateThread(id, { model: "alpha", config: { model: "beta" } });
+  await client.configure(id, { config: { fast: "on" } });
+  await until(() => app.control.getThread(id)?.options?.config?.some((c) => c.id === "fast" && c.current === "on"));
+  expect((await client.thread(id)).model).toBe("beta");
+  expect((await client.thread(id)).config).toEqual({ fast: "on" });
+  await client.configure(id, { model: "haiku" });
+  await until(() => app.control.getThread(id)?.options?.model === "haiku");
+  await client.prompt(id, "!config");
+  await idle(id, 2);
+  expect(said(events(id))).toEndWith("model=haiku effort=medium mode=default fast=on");
 });
 
 test("a harness that is not warm on any machine can be probed for its pickers", async () => {

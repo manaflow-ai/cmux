@@ -241,20 +241,11 @@ fn scratch_base() -> PathBuf {
     base
 }
 
-/// Whether every folder above `dir` is this user's or root's, and no one else's to write in
-/// unless it is sticky (`config.rs` `validate_private_state_ancestors`).
+/// Check the actual scratch parent too. In a sandbox that only maps this user's uid, immutable
+/// host-root ancestors may appear as the overflow uid. The daemon knows how to verify those.
 #[cfg(unix)]
-fn below_own_folders(dir: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let own = unsafe { libc::getuid() };
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
-    dir.ancestors().skip(1).all(|above| {
-        std::fs::metadata(above).is_ok_and(|meta| {
-            let shared = meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0;
-            (meta.uid() == own || meta.uid() == 0) && !shared
-        })
-    })
+pub(crate) fn below_own_folders(dir: &Path) -> bool {
+    acpmux::config::validate_private_state_ancestors(&dir.join("amx-proc")).is_ok()
 }
 
 /// `amx-<uid>` in a boot-volume folder outside the temp directory, the tests' Web root:
@@ -274,7 +265,11 @@ fn moved_scratch_base() -> PathBuf {
 #[cfg(unix)]
 fn own_private_dir(dir: &Path) {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(dir);
+    if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(dir)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        panic!("create private test folder {}: {error}", dir.display());
+    }
     let meta = std::fs::symlink_metadata(dir).expect("the moved scratch folder");
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };

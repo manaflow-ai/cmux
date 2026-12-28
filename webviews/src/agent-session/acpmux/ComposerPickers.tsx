@@ -1,5 +1,6 @@
 import { loginTerminal } from "./loginTerminal";
 import { composerPickerEntries } from "./composerPickerEntries";
+import { useCmuxPickerAccess } from "./cmuxPickerAccess";
 import { useLiveSummary, useLiveSummaryValue } from "./liveSummary";
 import { acpmuxPerf } from "./perf";
 import { KeyHint } from "../../ui/KeyHint";
@@ -20,7 +21,6 @@ import { canShowQuickAccount } from "./peerAccountSwitch";
 import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
-import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
@@ -76,20 +76,29 @@ import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { callNative } from "./callNative";
 import { loginFor as terminalLoginFor } from "./localAccountSignIn";
 import { postNative } from "./native";
+import { requestModelConsent } from "./inferenceBridge";
+import { postNativePaneToast } from "./paneToasts";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
 import {
   cloudInference,
   includedEntryOf,
   includedNeedsConsent,
+  needsNewInferenceChat,
   includedNoteKey,
   includedOfferFor,
   includedOffers,
   includedPick,
+  resolveInferencePick,
   includedRowName,
   isLocalCmuxId,
+  localInferenceOffer,
   useCloudInference,
+  useCloudInferenceKnown,
+  INCLUDED_MARK,
+  INCLUDED_NAME,
   withCloudSwitchEntries,
+  withoutUnroutedCloudModels,
   withLocalCmuxEntry,
   withIncludedEntries,
   type IncludedOffer,
@@ -97,6 +106,8 @@ import {
 
 /// No included models: a picker that is not a new Cloud chat's.
 const NO_INCLUDED: readonly IncludedOffer[] = [];
+const CLOUD_INCLUDED_AGENTS = new Set(["claude"]);
+import { zdrTrialOf } from "./inferenceConsent";
 import { cloudPickerEntries, cloudServedEntries, openCloudSettings, pickerOnCloud } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
@@ -306,7 +317,8 @@ export function ComposerPickers({
     : undefined;
   // The plan's included models, as the backend last said them (cloudV2Inference.ts): a chat on one names it as the
   // backend does ("Particle-1"), never by its id.
-  const includedTiers = useCloudInference();
+  const accountStatus = useCloudInference();
+  const includedTiers = useCloudInferenceKnown() ? accountStatus : undefined;
   const includedAll = useMemo(() => includedOffers(includedTiers), [includedTiers]);
   // A Cloud v2 chat's models (`claude/claude-opus-5-5`) are named and levelled as its agent's (cloudV2.ts).
   const pickerCatalog = useMemo(
@@ -384,8 +396,9 @@ export function ComposerPickers({
   const cloudSetup = useContext(CloudServedContext);
   const cloudOn = useReleaseFlag("cloudRelease");
   const cloudServed = cloudSetup?.served;
-  // cmux Cloud off by release flag: a pick never opens a new Cloud chat.
-  const cloudSwitch = cloudOn && (onCloud || v2Chat) && locked && !forks;
+  // An attached bridge session already belongs to one machine agent, even before its first turn
+  // or with Debug harness switching enabled. Another entry needs a fresh Cloud chat in both cases.
+  const cloudSwitch = cloudOn && (onCloud || v2Chat) && (locked || (v2Chat && !!sessionId)) && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
   const v2 = cloudV2On(snapshot.catalog);
@@ -398,17 +411,42 @@ export function ComposerPickers({
       )
     : allEntries;
   const legacyCloud = onCloud && !cloudServed && !v2;
-  // A Cloud picker lists only the Cloud machine's agents; this Mac's launch profiles (claude-sr2) stay out, served or not (cmux#66503).
-  // The plan's included models (cloudV2Inference.ts) lead a new Cloud chat's picker under their provider's own
-  // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
-  // local entry would go lower in the rail, never first).
+  // A chat this Mac's acpmux runs, not a peer's, remote host's or cloud's. A peer's chat arrives over
+  // this Mac's connection; its summary or listed row names the peer (server/peer_forward.rs adds
+  // `peer` to the reply, not the session, so the attach detail has none).
+  const listedEntry = summary?.sessionId
+    ? snapshot.sessions.find((session) => session.sessionId === summary.sessionId)
+    : undefined;
+  const onThisMac =
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer" &&
+    !summary?.peer &&
+    !listedEntry?.peer &&
+    !summary?.host &&
+    summary?.hostKind !== "cloud";
   const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
-  // The account row: shared-data mode free for everyone signed in (the backend's `free`, cmux issue
-  // https://github.com/manaflow-ai/cmux/issues/74496) is no plan's; elsewhere the plan includes the models.
-  const includedAccount = t(includedTiers?.retention?.free ? "cloudIncluded.accountFree" : "cloudIncluded.account");
-  // Short beside the name ("Included · ZDR"), whole in its tooltip.
-  const includedNote = (tier: "zdr" | "retained", more?: number) =>
-    more
+  const trial = zdrTrialOf(includedTiers);
+  const includedAccount = t(
+    includedTiers?.included?.plan === "free" ? "cloudIncluded.accountFree" : "cloudIncluded.account",
+  );
+  const includedNote = (tier: "zdr" | "retained", more?: number, creditsRequired?: boolean) => {
+    // A prepaid-only row is an explicit paid choice. Reuse the localized ZDR and credits labels so the
+    // picker never presents a credit-backed route as included or free.
+    if (creditsRequired) {
+      const zdr = t("cloudIncluded.settings.tierZdr");
+      const credits = t("cloudIncluded.settings.billingCredits");
+      return { text: `${zdr} · ${credits}`, title: `${zdr} · ${credits}` };
+    }
+    if (tier === "zdr" && trial && trial.remaining > 0) {
+      return {
+        text: t("cloudIncluded.noteZdrTrial", { remaining: trial.remaining, limit: trial.limit }),
+        title: t("cloudIncluded.zdrTrial", { remaining: trial.remaining, limit: trial.limit }),
+      };
+    }
+    if (tier === "retained" && !more && !includedTiers?.retention?.free && includedTiers?.included?.plan !== "free") {
+      return { text: t("cloudIncluded.settings.tierShared"), title: includedAccount };
+    }
+    return more
       ? {
           text: t("cloudIncluded.noteSharedMore", { times: more }),
           title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
@@ -417,6 +455,7 @@ export function ComposerPickers({
           text: t(includedNoteKey(tier)),
           title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
         };
+  };
   // What a new Cloud chat's picker lists: the plan's included models first, then the machine's agents.
   const cloudNewEntries = (offers: readonly IncludedOffer[]) =>
     withIncludedEntries(
@@ -424,13 +463,35 @@ export function ComposerPickers({
       offers,
       includedNote,
       includedAccount,
+      CLOUD_INCLUDED_AGENTS,
     );
-  // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
-  // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
-  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
-  const localCmuxEntries = (entries: typeof allEntries) =>
-    withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
-  const pickerEntries = v2
+  // The built-in endpoint is discovered with Claude Code. A clean Mac can install that launcher through
+  // the picker's existing, click-only setup flow. Never replace a profile or override a hidden launcher.
+  const installCmux =
+    onThisMac &&
+    !onCloud &&
+    !v2Chat &&
+    includedAll.some((offer) => offer.inferenceMode) &&
+    !snapshot.catalog.some((entry) => isLocalCmuxId(entry.id) || entry.id === "claude") &&
+    !allEntries.some((entry) => isLocalCmuxId(entry.id) || (entry.id === "claude" && !entry.notInstalled));
+  const localCmuxEntries = (entries: typeof allEntries) => {
+    const local: typeof allEntries = installCmux
+      ? [
+          ...entries,
+          {
+            id: "cmux",
+            name: INCLUDED_NAME,
+            endpoint: true,
+            requiresInferenceMode: true,
+            notInstalled: true,
+            pickable: true,
+            models: [],
+          },
+        ]
+      : entries;
+    return withLocalCmuxEntry(local, includedAccount, onThisMac ? includedAll : NO_INCLUDED, includedNote);
+  };
+  const listedEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
       : v2Chat && cloudSwitch
@@ -448,6 +509,14 @@ export function ComposerPickers({
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
         : localCmuxEntries(allEntries);
+  const pickerEntries =
+    v2 && (onCloud || v2Chat) ? withoutUnroutedCloudModels(listedEntries, includedTiers) : listedEntries;
+  const cmuxAccess = useCmuxPickerAccess(
+    onCloud || v2Chat ? (v2 && cloudOn ? "cloud" : undefined) : onThisMac ? "local" : undefined,
+    allEntries,
+    pickerEntries,
+    catalogRefresh,
+  );
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -459,13 +528,22 @@ export function ComposerPickers({
         if (picked === summary?.harness) return;
         // An included entry (Particle) is a view: its pick is the agent that runs it with the picked model.
         const to = includedPick(includedAll, picked, pickedModel);
-        // New Cloud Chat, handed the pick under a one-time token (commandPlace.ts): that tab starts on it, Cloud picked, on the person's machine. This Mac's last pick is untouched.
+        const offer = to.offer ?? includedOfferFor(includedAll, to.harness, to.model);
+        const inferenceMode = cloudInference.takeCloudHandoffMode(to.harness, to.model);
+        // A confirmed route and its model travel together. Opening an unseeded tab after a storage
+        // failure would silently substitute the new page's default.
         const store = handoffStore();
-        const handoff = handCloudStart(
-          store,
-          { agent: { harness: to.harness, ...(to.model ? { model: to.model } : {}) } },
-          Date.now(),
-        );
+        const requiresMode = inferenceMode || offer?.inferenceMode || offer?.creditsRequired || offer?.prepaidZdr;
+        const agent = {
+          harness: to.harness,
+          ...(to.model ? { model: to.model } : {}),
+          ...(inferenceMode ? { inferenceMode } : {}),
+        };
+        const handoff = requiresMode && !inferenceMode ? undefined : handCloudStart(store, { agent }, Date.now());
+        if (requiresMode && !handoff) {
+          void postNativePaneToast({ message: t("cloudIncluded.newChat"), tone: "neutral", group: "inference" });
+          return;
+        }
         void postNative("action.run", { id: "palette.newCloudChat", ...(handoff ? { handoff } : {}) }).catch(() =>
           dropHandedCloudStart(store, handoff),
         );
@@ -891,7 +969,8 @@ export function ComposerPickers({
   const setupCwd = folder ?? summary?.cwd;
   const setUpPick = (pick: SetupRequest) => {
     const { notInstalled, login, ...picked } = pick;
-    const install = notInstalled ? INSTALL_COMMANDS[pick.harness] : undefined;
+    const launcher = installCmux && pick.harness === "cmux" ? "claude" : pick.harness;
+    const install = notInstalled ? INSTALL_COMMANDS[launcher] : undefined;
     // No command installs it here: the Harnesses page offers its setup.
     if (notInstalled && !install) {
       onAddAgent?.();
@@ -947,9 +1026,11 @@ export function ComposerPickers({
       // An Install with no model picked (the picker's Install row), or a pick the person has since
       // replaced with another model: the harness is ready and its models list; nothing starts.
       if (!pick.model || !ownPick) continue;
-      combo({
+      pickIncludedCombo({
         harness: target,
         model: pick.model,
+        ...(pick.inferenceMode ? { inferenceMode: pick.inferenceMode } : {}),
+        ...(pick.useCredits ? { useCredits: pick.useCredits } : {}),
         ...(pick.effort ? { effort: pick.effort } : {}),
         ...(pick.fast ? { fast: true } : {}),
       });
@@ -1134,8 +1215,8 @@ export function ComposerPickers({
     ? undefined
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
-      : isLocalCmuxId(harness)
-        ? includedAll.find((offer) => offer.model === shown)
+      : isLocalCmuxId(harness) && pickerEntries.some((row) => row.id === harness && row.requiresInferenceMode !== false)
+        ? localInferenceOffer(includedAll, shown)
         : includedOfferFor(included, harness, shown);
   const reportedName = shown
     ? includedShown
@@ -1344,6 +1425,10 @@ export function ComposerPickers({
   // the Cloud send carries): this Mac's start and last-shown levels never go to the machine
   // (model-picker-local-cloud-state).
   const cloudStartChip = (snapshot.startsOnCloud === true || snapshot.cloudPicker === true) && !summary?.sessionId;
+  // The installed cmux endpoint can have an empty model catalog. The live offer supplies its
+  // start level until an explicit choice or a session value takes precedence.
+  const localOfferStart =
+    onThisMac && !summary?.sessionId && isLocalCmuxId(chipHarness) && includedShown?.defaultEffort;
   const heldValue =
     (heldPick && heldPick.harness === chipHarness ? heldPick.value : undefined) ??
     (startLevel && startLevel.harness === chipHarness ? startLevel.value : undefined) ??
@@ -1352,7 +1437,7 @@ export function ComposerPickers({
       : (startEffort ??
         heldLevels.find((choice) => choice.name === lastChips?.effort)?.id ??
         (opensListed ? undefined : heldOption?.currentValue) ??
-        (snapshot.catalog.length === 0 && !opensListed
+        (!opensListed && (snapshot.catalog.length === 0 || localOfferStart)
           ? heldLevels.find((choice) => choice.id === heldModel?.defaultEffort)?.id
           : undefined)));
   // The held chip steps down like the reported one: "Med" in a narrow row (composerRowFit.ts).
@@ -1438,19 +1523,6 @@ export function ComposerPickers({
   };
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
   const startAnswer = startsCloud || cloudAttached ? undefined : levelAnswer;
-  // A chat this Mac's acpmux runs, not a peer's, remote host's or cloud's. A peer's chat arrives over
-  // this Mac's connection; its summary or listed row names the peer (server/peer_forward.rs adds
-  // `peer` to the reply, not the session, so the attach detail has none).
-  const listedEntry = summary?.sessionId
-    ? snapshot.sessions.find((session) => session.sessionId === summary.sessionId)
-    : undefined;
-  const onThisMac =
-    snapshot.origin !== "remote" &&
-    snapshot.origin !== "peer" &&
-    !summary?.peer &&
-    !listedEntry?.peer &&
-    !summary?.host &&
-    summary?.hostKind !== "cloud";
   // A local chat whose menu has a full-access row probes whether full access is managed off, and
   // re-probes on `_acpmux/start_mode_changed` (#23322). Options-chip choices count too: a harness
   // may offer full access only as a config option (review 48).
@@ -1889,10 +1961,12 @@ export function ComposerPickers({
     : undefined;
   // The chip's logo, name and effort, made once (chipFace.ts): a held other-harness model with its
   // level; else the model this chat runs or starts on, with this chat's level.
-  // A Cloud v2 chat's mark is its agent's, never the bridge profile's monogram.
-  const chipMark = isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
-    ? (v2Chip?.mark ?? cloudV2Agent(shown))
-    : chipHarness;
+  // An included chat uses the same cmux mark as its picker tab, even when Claude Code runs it.
+  const chipMark = includedShown
+    ? INCLUDED_MARK
+    : isCloudV2Chat(chipHarness ? { harness: chipHarness } : {})
+      ? (v2Chip?.mark ?? cloudV2Agent(shown))
+      : chipHarness;
   const chipFace = held
     ? faceFor(held.model, heldName ?? held.harness, held.harness, heldDetail ? { detail: heldDetail } : {})
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
@@ -1902,32 +1976,114 @@ export function ComposerPickers({
       });
   // A New Tab on a Mac whose acpmux names no default (only built-in Chief and UniiChat) starts on no
   // agent (newTabStart): its chip is Add harness, as with none installed.
-  const unpickedNewTab = onNewTab && !harness && listedNoDefault(snapshot.catalog);
+  const hasIncluded = includedAll.length > 0 && pickerEntries.some((entry) => entry.accountName === includedAccount);
+  const unpickedNewTab = onNewTab && !harness && !hasIncluded && listedNoDefault(snapshot.catalog);
   const picksModel =
     !!cloudServed ||
+    // Even a clean Mac can sign in to cmux here and install the launcher once the account lists a model.
+    (onNewTab && harnessesListed && (hasIncluded || !!cmuxAccess)) ||
     (!unpickedNewTab &&
       (snapshot.catalog.length > 0 ||
         Boolean(harness) ||
         Boolean(pickerCatalog?.harnesses.length && !harnessesListed)));
-  // The included entry (Particle) is a view of the agent that runs its models (cloudV2Inference.ts): the picker
-  // shows a chat on one of them as that entry's, and a pick there is the agent's with the picked model. A row that
-  // runs only in shared-data mode asks the person to agree at the pick (the first offer's ask is the page's own,
-  // App.tsx: it is also what the backend preselects).
+  // A Cloud provider tab is a view of a machine agent. The local tab keeps its endpoint ID. Every path,
+  // including the first row, a same-harness change and a held fork, asks before changing the current pick.
   const pickerHarness = includedEntryOf(included, harness, shown ?? predictedModel) ?? harness;
+  const inferenceTarget = (() => {
+    const targetModel = shown ?? predictedModel;
+    if (!targetModel) return undefined;
+    const local =
+      onThisMac &&
+      !onCloud &&
+      !v2Chat &&
+      isLocalCmuxId(harness) &&
+      pickerEntries.some((row) => row.id === harness && row.requiresInferenceMode !== false);
+    const offer = isCloudV2Chat(summary)
+      ? includedOfferFor(includedAll, cloudV2Agent(targetModel), cloudV2ModelId(targetModel))
+      : local
+        ? localInferenceOffer(includedAll, targetModel)
+        : (includedPick(includedAll, pickerHarness ?? harness ?? "", targetModel).offer ??
+          includedOfferFor(includedAll, harness, targetModel));
+    return offer
+      ? { place: local ? ("local" as const) : ("cloud" as const), agent: offer.agent, model: offer.model }
+      : undefined;
+  })();
+  const applyPick = (
+    entry: string | undefined,
+    model: string | undefined,
+    apply: () => void,
+    switchTarget: string | undefined,
+    inferenceMode?: IncludedOffer["inferenceMode"],
+    useCredits?: true,
+  ) => {
+    // Setup can finish after a refresh has removed the last usable hosted row from the picker.
+    // Check the underlying endpoint, too, so that stale picks cannot become ordinary harness picks.
+    const local =
+      onThisMac &&
+      !onCloud &&
+      !v2Chat &&
+      isLocalCmuxId(entry) &&
+      ((installCmux && entry === "cmux") ||
+        allEntries.some((row) => row.id === entry && row.endpoint && row.requiresInferenceMode !== false));
+    const offer = local
+      ? localInferenceOffer(includedAll, model)
+      : v2Chat && entry === summary?.harness && model
+        ? includedOfferFor(includedAll, cloudV2Agent(model), cloudV2ModelId(model))
+        : entry && (onCloud || v2Chat)
+          ? (includedPick(includedAll, entry, model).offer ?? includedOfferFor(includedAll, entry, model))
+          : undefined;
+    const selectedOffer = resolveInferencePick(offer, inferenceMode, useCredits);
+    // A missing or changed inference offer must not fall through to an unqualified harness pick.
+    if (!selectedOffer && (offer || local || inferenceMode || useCredits)) return;
+    const pick = () => {
+      supersedeSetupPick();
+      if (selectedOffer) cloudInference.pin(selectedOffer, local ? "local" : "cloud");
+      apply();
+    };
+    if (!selectedOffer) return pick();
+    // Only a switch to another entry through palette.newCloudChat leaves this conversation behind.
+    // A model landing, a held fork and an in-place harness switch must keep its privacy boundary.
+    const separateTab = cloudSwitch && switchTarget !== undefined && switchTarget !== harness;
+    if (!separateTab && summary?.sessionId && needsNewInferenceChat(summary.inferenceMode, selectedOffer)) {
+      void postNativePaneToast({ message: t("cloudIncluded.newChat"), tone: "neutral", group: "inference" });
+      return;
+    }
+    if (selectedOffer.tier === "retained" && !includedTiers?.retention?.active) {
+      if (includedNeedsConsent(includedTiers, selectedOffer)) {
+        requestModelConsent({
+          localWithoutBridge: local && !v2,
+          onAgreed: (fresh) => {
+            const next = includedOfferFor(includedOffers(fresh), selectedOffer.agent, selectedOffer.model);
+            if (
+              fresh?.retention?.active &&
+              fresh === cloudInference.get() &&
+              next?.tier === "retained" &&
+              next.inferenceMode === selectedOffer.inferenceMode
+            )
+              pick();
+          },
+        });
+      }
+      return;
+    }
+    pick();
+  };
   const pickIncludedCombo = (picked: ModelCombo) => {
-    // A model that runs here replaces any pick still waiting on a setup (that setup goes on).
-    supersedeSetupPick();
     const to = includedPick(included, picked.harness, picked.model);
-    if (to.offer && to.offer !== included[0] && includedNeedsConsent(cloudInference.get(), to.offer))
-      void cloudInference.askConsent();
-    combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked);
+    applyPick(
+      picked.harness,
+      picked.model,
+      () => combo(to.offer ? { ...picked, harness: to.harness, model: to.offer.model } : picked),
+      to.harness,
+      picked.inferenceMode,
+      picked.useCredits,
+    );
   };
   const pickIncludedHarness =
     pickHarness &&
     ((picked: string, pickedModel?: string, options?: Readonly<Record<string, string>>) => {
-      supersedeSetupPick();
       const to = includedPick(included, picked, pickedModel);
-      pickHarness(to.harness, to.model, options);
+      applyPick(picked, pickedModel, () => pickHarness(to.harness, to.model, options), to.harness);
     });
   const hintIncludedHarness =
     onHarnessHint &&
@@ -1938,6 +2094,8 @@ export function ComposerPickers({
       {picksModel ? (
         <LazyModelPicker
           catalog={pickerEntries}
+          {...(cmuxAccess ? { cmuxAccess } : {})}
+          {...(inferenceTarget ? { inferenceTarget, inferenceEntry: pickerHarness } : {})}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
           model={shown}
@@ -1959,10 +2117,16 @@ export function ComposerPickers({
           efforts={efforts}
           effort={currentEffort}
           recents={recents}
-          onLand={(pickedModel) => {
-            supersedeSetupPick();
-            land(pickedModel);
+          onPickerOpen={() => {
+            if ((onThisMac && !onCloud) || (v2 && (onCloud || v2Chat))) {
+              // Settings may have just recorded consent in a separate storage partition.
+              const awaitingSettings = !v2 && includedTiers?.retention?.active === false;
+              void cloudInference.refreshIfOlder(awaitingSettings ? 0 : 15_000);
+            }
           }}
+          onLand={(pickedModel, _effort, inferenceMode, useCredits) =>
+            applyPick(pickerHarness, pickedModel, () => land(pickedModel), undefined, inferenceMode, useCredits)
+          }
           onEffort={(value) => {
             pending.current = undefined;
             if (effort) onEffort(effort.id, value);

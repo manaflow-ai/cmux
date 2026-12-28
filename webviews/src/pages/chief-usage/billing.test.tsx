@@ -203,6 +203,15 @@ test("top-up credits are credits, not dollars", async () => {
   expect(html).toContain("usage.unit.credits(");
 });
 
+test("Usage & Billing excludes legacy machine wallets from model credits", async () => {
+  const fixture = structuredClone(mockBilling.inferenceCredits);
+  const machine = { kind: "machine_minutes" as const, balance: 400 };
+  fixture.account_usage!.credits = [machine, { kind: "inference", balance: 640 }];
+  expect(await page("inferenceCredits", fixture)).toContain("usage.unit.credits(640)");
+  fixture.account_usage!.credits = [machine];
+  expect(await page("inferenceCredits", fixture)).not.toContain("data-usage-credits");
+});
+
 test("a test-mode plan says so, and meters without a limit have no line under them", async () => {
   const html = await page("midUsage", { ...mockBilling.midUsage, test_mode: true });
   expect(html).toContain("data-usage-test-mode");

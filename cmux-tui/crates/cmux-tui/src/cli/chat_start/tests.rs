@@ -14,6 +14,8 @@ use super::{
     setting_stream, start_words, verb_not_prompt,
 };
 
+mod model_options;
+
 fn words(list: &[&str]) -> Vec<String> {
     list.iter().map(|word| (*word).to_owned()).collect()
 }
@@ -1903,30 +1905,6 @@ fn no_folder_is_refused_with_a_folder_and_bad_settings_are_refused() {
     }
     assert!(parse(&words(&["--effort", "a b", "go"]), None).is_err());
     assert!(parse(&words(&["--mode", "-x", "go"]), None).is_err());
-}
-
-/// The effort and mode of a chat here go to `agents chat new` (they used to be refused).
-#[test]
-fn a_chat_here_takes_effort_and_mode_too() {
-    let here = start(&["--effort", "low", "--mode", "plan", "hi"]);
-    assert_eq!(
-        here_words(&[], &here).unwrap(),
-        words(&["agents", "chat", "new", "--effort", "low", "--mode", "plan", "--", "hi"])
-    );
-    here_preflight(&here).unwrap();
-}
-
-/// A joined machine's start takes no effort or mode: refused, never dropped.
-#[test]
-fn a_joined_machine_refuses_effort_and_mode() {
-    let machine = JoinedMachine {
-        id: None,
-        name: "studio".into(),
-        host: "studio".into(),
-        carrier: Carrier::Hub,
-    };
-    let error = joined::start_words(&start(&["--effort", "low", "go"]), &machine, "n").unwrap_err();
-    assert!(error.0.contains("--effort and --mode"), "{}", error.0);
 }
 
 /// What `lane start` passes `cloud start-chat` (product_cloud_lanes.py), by `cmux chat`'s names:

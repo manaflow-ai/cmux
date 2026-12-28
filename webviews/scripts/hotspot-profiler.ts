@@ -313,7 +313,7 @@ export async function runLiveProfiler(
       throw error;
     }
 
-    const scenarioReports = [];
+    const scenarioReports: HotspotProfilerReport["scenarios"] = [];
     try {
       while (prepared.length > 0) {
         const next = prepared.shift()!;

@@ -239,6 +239,74 @@ test("Bring Back is idempotent when begin and commit are retried", async () => {
   expect((await getChat(client, threadId)).chat.place).toBe("local");
 });
 
+for (const inferenceMode of ["free", "free_zdr", "zdr"] as const) {
+  test(`a ${inferenceMode} chat cannot be interrupted, exported again or released to a client with an older copy`, async () => {
+    const cwd = makeRepo(`pinned-${inferenceMode}`);
+    const local = await localSession(cwd);
+    await local.say("one");
+    local.stop();
+    const { chat } = await moveToCloud(client, { cwd, agent: "claude", agentSessionId: local.id, home: localHome });
+    const path = `/v1/move/chats/${chat.id}/back`;
+    const copy = await client.call<{ transferId: string }>("POST", `${path}/begin`, {});
+    await setPolicy(client, chat.id, "here");
+    const id = chat.threadId!;
+    app.control.updateThread(id, { inferenceMode, status: "working" });
+    await expect(client.call("POST", `${path}/begin`, { interrupt: true })).rejects.toThrow("Start a new chat");
+    expect(app.control.getThread(id)!.status).toBe("working");
+    app.control.updateThread(id, { status: "idle" });
+    await expect(client.call("POST", `${path}/begin`, {})).rejects.toThrow("Start a new chat");
+    await expect(client.call("POST", `${path}/commit`, { transferId: copy.transferId })).rejects.toThrow("Start a new chat");
+    await expect(setPolicy(client, chat.id, "auto")).rejects.toThrow("Start a new chat");
+    expect(await getChat(client, id)).toMatchObject({ chat: { place: "cloud", policy: "here", epoch: chat.epoch }, action: { action: "none" } });
+    const p = await presence(client, { hostId: cwd, state: "awake", chats: [{ id: chat.id, working: true }] });
+    expect(p.actions.filter((a) => a.chatId === chat.id)).toEqual([]);
+  }, 30_000);
+}
+
+test("a mode selected during export prevents the copy from being stored or returned", async () => {
+  const cwd = makeRepo("pinned-during-export");
+  const local = await localSession(cwd);
+  await local.say("one");
+  local.stop();
+  const { chat } = await moveToCloud(client, { cwd, agent: "claude", agentSessionId: local.id, home: localHome });
+  const control = app.control as unknown as { requestMachine: (id: string, ns: string, type: string, ...rest: unknown[]) => Promise<unknown> };
+  const asked = control.requestMachine;
+  control.requestMachine = async (id, ns, type, ...rest) => {
+    const answer = await asked.call(app.control, id, ns, type, ...rest);
+    if (type === "export") app.control.updateThread(chat.threadId!, { inferenceMode: "free_zdr" });
+    return answer;
+  };
+  try {
+    await expect(client.call("POST", `/v1/move/chats/${chat.id}/back/begin`, {})).rejects.toThrow("Start a new chat");
+    expect(app.control.ctx.sql.all("SELECT id FROM move_transfers WHERE chat_id = ? AND direction = 'down'", chat.id)).toEqual([]);
+  } finally {
+    control.requestMachine = asked;
+  }
+}, 30_000);
+
+test("AutoCloud and a returning client cannot restore a checkpoint after the thread gets a route restriction", async () => {
+  const cwd = makeRepo("pinned-checkpoint");
+  const local = await localSession(cwd);
+  await local.say("one");
+  local.stop();
+  const s = { cwd, agent: "claude" as const, agentSessionId: local.id, home: localHome, hostId: "pinned-host" };
+  const { chat } = await moveToCloud(client, s);
+  await bringBack(client, chat.id, { home: localHome });
+  await setPolicy(client, chat.id, "auto");
+  const copy = await checkpoint(client, s);
+  await presence(client, { hostId: s.hostId, state: "awake", chats: [{ id: chat.id, working: true }] });
+  app.control.updateThread(chat.threadId!, { inferenceMode: "zdr" });
+  await feature.sweep(Date.now() + 60_000);
+  await expect(readyForMove(client, chat.id)).rejects.toThrow("Start a new chat");
+  const row = app.control.ctx.sql.get<{ manifest: string }>("SELECT manifest FROM move_transfers WHERE chat_id = ? AND direction = 'up'", chat.id)!;
+  for (const activate of [true, false]) {
+    await expect(client.call("POST", `/v1/move/chats/${chat.id}/to-cloud`, { manifest: JSON.parse(row.manifest), activate })).rejects.toThrow("Start a new chat");
+  }
+  const p = await presence(client, { hostId: s.hostId, state: "sleeping", chats: [{ id: chat.id, working: true }] });
+  expect(p.actions.filter((a) => a.chatId === chat.id)).toEqual([]);
+  expect((await getChat(client, chat.id)).chat).toMatchObject({ place: "local", epoch: copy.chat.epoch, hasCheckpoint: true });
+}, 30_000);
+
 test("a Bring Back that another mover of the chat finished first ends with the chat here, not a refusal", async () => {
   // Chat move readback runs 49103734711 and 49142754637 (2026-12-13): the chat's policy was auto on
   // an awake computer, so AutoCloud's handoff brought it back while the person's move did too. The

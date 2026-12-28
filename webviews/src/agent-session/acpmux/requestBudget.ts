@@ -106,7 +106,8 @@ const READS = new Set([
 ]);
 
 export function countsAgainstBudget(method: string): boolean {
-  return !UNCOUNTED.has(method);
+  // The pane relay forwards this alias to the daemon as an ordinary ACP start.
+  return !UNCOUNTED.has(method === "chat.inference.new" ? "session/new" : method);
 }
 
 /// `_acpmux/presets` reads presets, and with `set`, `clear` or `approveMode` changes one (a preset

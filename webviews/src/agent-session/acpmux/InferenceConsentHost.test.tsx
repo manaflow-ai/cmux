@@ -223,3 +223,23 @@ test("an agreement the bridge refuses opens the page's sheet saying it failed", 
   expect(page.sheet("inference-consent-agree")).not.toBeNull();
   expect(dom!.window.document.querySelector('[role="alert"]')).not.toBeNull();
 });
+
+test("an exhausted free trial discloses the chat history and training use in the native prompt", async () => {
+  const app = fakeApp({ answer: "decline" });
+  const page = await draw(
+    {
+      ...tiers({ free: true }),
+      included: { plan: "free" },
+      zdr_trial: { limit: 9, used: 9, remaining: 0 },
+    },
+    app.native,
+  );
+  await page.open();
+  expect(app.asks[0]?.title).toContain("free ZDR trial has ended");
+  const disclosure = app.asks[0]?.lines.join(" ");
+  expect(disclosure).toContain("cmux and Particle may keep and use this chat’s history");
+  expect(disclosure).toContain("prompts, responses, files and tool results");
+  expect(disclosure).toContain("train and improve models");
+  expect(page.sets()).toEqual([]);
+  expect(page.outcome).toEqual({ agreed: 0, closed: 1 });
+});

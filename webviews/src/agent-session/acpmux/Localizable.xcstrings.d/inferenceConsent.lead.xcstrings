@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "قد يحتفظ cmux و{provider} بسجل هذه المحادثة، بما في ذلك الطلبات والردود والملفات ونتائج الأدوات، ويستخدمانه لتدريب النماذج وتحسينها."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux i {provider} mogu sačuvati i koristiti historiju ovog razgovora, uključujući upite, odgovore, datoteke i rezultate alata, za obuku i poboljšanje modela."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux og {provider} kan gemme og bruge historikken for denne chat, herunder forespørgsler, svar, filer og resultater fra værktøjer, til at træne og forbedre modeller."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux und {provider} können den Verlauf dieses Chats mit Eingaben, Antworten, Dateien und Toolergebnissen speichern und zum Trainieren und Verbessern von Modellen verwenden."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "value" : "cmux and {provider} may keep and use this chat’s history, including prompts, responses, files and tool results, to train and improve models."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux y {provider} pueden guardar y usar el historial de este chat, incluidas las solicitudes, las respuestas, los archivos y los resultados de herramientas, para entrenar y mejorar modelos."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux et {provider} peuvent conserver et utiliser l’historique de cette discussion, y compris les requêtes, les réponses, les fichiers et les résultats des outils, pour entraîner et améliorer les modèles."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux e {provider} possono conservare e usare la cronologia di questa chat, inclusi i prompt, le risposte, i file e i risultati degli strumenti, per addestrare e migliorare i modelli."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{provider} はあなたのプロンプトと出力を保存し、利用することがあります。"
+            "value" : "cmux と {provider} は、モデルのトレーニングと改善のため、プロンプト、応答、ファイル、ツールの結果を含むこのチャットの履歴を保存し、利用することがあります。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux និង {provider} អាចរក្សាទុក និងប្រើប្រវត្តិនៃការជជែកនេះ រួមទាំងសំណើ ចម្លើយ ឯកសារ និងលទ្ធផលពីឧបករណ៍ ដើម្បីបណ្ដុះបណ្ដាល និងកែលម្អម៉ូដែល។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux와 {provider}에서 모델 학습 및 개선을 위해 프롬프트, 응답, 파일, 도구 결과를 포함한 이 채팅의 기록을 보관하고 사용할 수 있습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux og {provider} kan lagre og bruke historikken fra denne samtalen, inkludert forespørsler, svar, filer og resultater fra verktøy, til å trene og forbedre modeller."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux i {provider} mogą przechowywać historię tego czatu, w tym zapytania, odpowiedzi, pliki i wyniki działania narzędzi, oraz wykorzystywać ją do trenowania i ulepszania modeli."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "O cmux e o provedor {provider} podem armazenar e usar o histórico desta conversa, incluindo solicitações, respostas, arquivos e resultados das ferramentas, para treinar e aprimorar modelos."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux и {provider} могут сохранять историю этого чата, включая запросы, ответы, файлы и результаты работы инструментов, и использовать её для обучения и улучшения моделей."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux และ {provider} อาจเก็บและใช้ประวัติแชทนี้ รวมถึงคำขอ คำตอบ ไฟล์ และผลลัพธ์จากเครื่องมือ เพื่อฝึกและปรับปรุงโมเดล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux ve {provider}, modelleri eğitmek ve geliştirmek için istemler, yanıtlar, dosyalar ve araç sonuçları dahil olmak üzere bu sohbetin geçmişini saklayabilir ve kullanabilir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux і {provider} можуть зберігати історію цього чату, зокрема запити, відповіді, файли та результати роботи інструментів, і використовувати її для навчання та вдосконалення моделей."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux và {provider} có thể lưu giữ và sử dụng lịch sử cuộc trò chuyện này, bao gồm yêu cầu, câu trả lời, tệp và kết quả từ các công cụ, để huấn luyện và cải thiện các mô hình."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux 和 {provider} 可能会保留并使用此聊天的历史记录（包括提示词、回复、文件和工具结果）来训练和改进模型。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "{provider} may retain and use your prompts and outputs."
+            "state" : "translated",
+            "value" : "cmux 和 {provider} 可能會保留並使用此對話的歷史記錄（包括提示詞、回覆、檔案和工具結果），用來訓練及改進模型。"
           }
         }
       }

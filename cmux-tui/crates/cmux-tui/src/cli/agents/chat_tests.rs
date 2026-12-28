@@ -1,8 +1,18 @@
+#[cfg(unix)]
+use super::route::require_inference_feature;
 use super::{
     MAX_EVENT_PAGES, Transcript, load, sender_name_of, shown_in_workspace, turn_failure,
     waiting_in_chat,
 };
 use serde_json::{Value, json};
+
+#[cfg(unix)]
+#[test]
+fn chat_new_refuses_an_explicit_inference_mode_on_an_old_daemon() {
+    assert!(require_inference_feature(&json!({"inferenceMode": "free"}), false).is_err());
+    assert!(require_inference_feature(&json!({"inferenceMode": "free"}), true).is_ok());
+    assert!(require_inference_feature(&json!({}), false).is_ok());
+}
 
 fn update(seq: u64, update: Value) -> Value {
     json!({"seq": seq, "dir": "in", "kind": "session/update",

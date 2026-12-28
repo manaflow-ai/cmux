@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
 import type { ChatEvent, PromptPart, QueuedPrompt, SessionOptions, SessionResume, SlashCommand } from "@cloud-ts/protocol";
-import { newId } from "@cloud-ts/protocol";
+import { migrateLegacyModel, newId } from "@cloud-ts/protocol";
 import type { AcpHost, AcpProcess, Live } from "./acp.ts";
 import { type Json, UpdateMapper, questionFields, slashCommands, toAcpPrompt, toolContent, toolLocations, turnUsage } from "./map.ts";
-import { type AcpState, type Want, applyUpdate, applyWant, stateFrom, toOptions } from "./options.ts";
+import { type AcpState, type Want, applyUpdate, applyWant, configOptions, stateFrom, toOptions } from "./options.ts";
 import type { AgentSession, ConfigPatch, Emit, PromptOpts } from "./types.ts";
 import type { LoadWatch } from "../ext/move-load.ts";
 
@@ -92,12 +92,12 @@ export class AcpSession implements AgentSession {
     return { agent: this.host.kind, acpSessionId: this.acpSessionId, cwd: this.cwd, model, effort, mode, config };
   }
 
-  private emitConfig(force = false) {
+  private emitConfig(force = false, configMid?: string) {
     const options = this.options();
     const s = JSON.stringify(options);
     if (!force && s === this.lastConfig) return;
     this.lastConfig = s;
-    this.emit({ t: "config", options });
+    this.emit({ t: "config", options, ...(configMid ? { configMid } : {}) });
     this.host.note({ options });
   }
 
@@ -227,9 +227,9 @@ export class AcpSession implements AgentSession {
    * to a new session; the error is thrown), by session/load so the harness replays its history,
    * and the replay past the first `skipUserTurns` user turns is emitted as chat events.
    */
-  async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; cwd?: string; replay?: { skipUserTurns: number; watch?: LoadWatch } } = {}): Promise<void> {
+  async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; resume?: SessionResume; cwd?: string; replay?: { skipUserTurns: number; watch?: LoadWatch } } = {}): Promise<void> {
     const cwd = o.cwd ?? this.cwd;
-    const wanted = o.acpSessionId ?? this.acpSessionId;
+    const wanted = o.resume?.acpSessionId ?? o.acpSessionId ?? this.acpSessionId;
     mkdirSync(cwd, { recursive: true });
     const watch = o.replay?.watch;
     const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch));
@@ -282,6 +282,11 @@ export class AcpSession implements AgentSession {
     const st = stateFrom(result);
     // A load/resume answer may leave settings out; keep what we knew then.
     this.state = { ...this.state, ...st };
+    // Only a saved session can contain a legacy model choice. A new start or move cannot supply one this way.
+    if (o.resume && this.want.config) {
+      const saved = migrateLegacyModel(this.want, configOptions(this.state), !!o.resume.modelPinned);
+      if (saved) Object.assign(this.want, saved);
+    }
     // A moved chat arriving is the thread's start (or its return), not a restart to report.
     if (!o.replay) this.emit({ t: "resumed", how, reason });
     for (const message of await applyWant(this.setter(), this.state, this.host.harness, this.want)) this.emit({ t: "error", message });
@@ -398,17 +403,17 @@ export class AcpSession implements AgentSession {
   // ---------- pickers ----------
 
   /** Changes settings mid-thread, also while a turn runs. What can't be applied is reported and left as it was. */
-  configure(patch: ConfigPatch): Promise<void> {
+  configure(patch: ConfigPatch, configMid?: string): Promise<void> {
     const run = this.chain.then(async () => {
       await this.ensure("the agent process exited");
       const before = this.want;
       this.want = { ...before, ...definedOnly(patch), config: { ...before.config, ...patch.config } };
       const errors = await applyWant(this.setter(), this.state, this.host.harness, patch);
       if (errors.length) this.want = before;
-      for (const message of errors) this.emit({ t: "error", message });
-      this.emitConfig(true);
+      for (const message of errors) this.emit({ t: "error", message, configMid });
+      this.emitConfig(true, errors.length ? undefined : configMid);
     });
-    this.chain = run.catch((e) => this.emit({ t: "error", message: (e as Error).message }));
+    this.chain = run.catch((e) => this.emit({ t: "error", message: (e as Error).message, configMid }));
     return this.chain as Promise<void>;
   }
 

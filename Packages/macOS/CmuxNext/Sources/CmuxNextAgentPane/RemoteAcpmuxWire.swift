@@ -225,6 +225,9 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         completion(true)
         let id = frame["id"].flatMap(Self.idText)
         let params = frame["params"] as? [String: Any] ?? [:]
+        let meta = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
+        // The remote daemon verbs cannot carry a privacy and billing choice. Never drop it on a start, model change or fork.
+        if meta?["inferenceMode"] != nil, ["session/new", "session/set_model", Self.forkMethod].contains(method) { return refuse(id, method) }
         switch method {
         case "initialize":
             // `acp.trust.set` listed: the person answers the folder question here (acpmux never
@@ -246,8 +249,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             }
         case "_acpmux/status":
             reply(id, ["peers": [Any]()])
-        case "session/new":
-            startChat(id, params)
+        case "session/new": startChat(id, params, meta)
         case "acp.trust.get", "acp.trust.set":
             let level = params["level"] as? String
             guard let trust, params["sessionId"] == nil || names(params["sessionId"]),
@@ -311,7 +313,6 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             guard names(params["sessionId"]), let blocks = params["prompt"] as? [[String: Any]], !blocks.isEmpty,
                   let content = try? JSONSerialization.data(withJSONObject: blocks) else { return refuse(id, method) }
             let text = Self.text(blocks)
-            let meta = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
             let prompt = meta?["promptId"] as? String ?? UUID().uuidString.lowercased()
             // The page's steer into the running turn: the owner's or a Cloud team member's (the
             // machine's daemon holds a link guest's for the owner whatever this says).
@@ -464,8 +465,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
             guard names(params["sessionId"]), let permission = params["permissionId"] as? String,
                   let option = params["optionId"] as? String else { return refuse(id, method) }
             // The decision proof the host added (never the page): acpmux on that machine decides.
-            let decision = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-            let nonce = decision?["decisionNonce"] as? String, proof = decision?["personDecision"] as? String
+            let nonce = meta?["decisionNonce"] as? String, proof = meta?["personDecision"] as? String
             // A question's answers and annotations go along unchanged: that machine's acpmux checks
             // them and the proof over them (dropped, the answer was refused there, or counted
             // without the preview the person chose).
@@ -660,8 +660,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// answers its session. Refused on a wire that already has a session, while a start runs, and
     /// for an adopt (an outside chat of this Mac never moves there). A refused start leaves no
     /// session, so the next send (a person's action) may start again; nothing retries by itself.
-    private func startChat(_ id: String?, _ params: [String: Any]) {
-        let acpmux = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
+    private func startChat(_ id: String?, _ params: [String: Any], _ acpmux: [String: Any]?) {
         guard let start, acpmux?["adopt"] == nil, state.withLock({ state -> Bool in
             guard !state.closed, state.client == nil, !state.starting else { return false }
             state.starting = true

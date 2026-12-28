@@ -28,7 +28,6 @@ import {
   applySnapshot,
   downloadFile,
   findTranscript,
-  type LocalTranscriptFile,
   haves,
   makeBundle,
   markSynced,
@@ -38,6 +37,7 @@ import {
   snapshot,
   uploadFile,
   uploadTranscript,
+  type LocalTranscriptFile,
 } from "./move-git.ts";
 
 // The local half of Move to Cloud / Bring Back / AutoCloud, for the person's computer. It runs
@@ -166,7 +166,11 @@ export async function readyForMove(client: CloudClient, target: LocalSession | s
   return client.call<ReadyResponse>("POST", `/v1/move/chats/${chat.id}/ready`, body);
 }
 
-async function resolveLocal(client: CloudClient, target: LocalSession | string, o: { home?: string; hostId?: string }): Promise<{ chat: MoveChat; s: LocalSession }> {
+async function resolveLocal(
+  client: CloudClient,
+  target: LocalSession | string,
+  o: { home?: string; hostId?: string; size?: MachineSize; machineId?: string },
+): Promise<{ chat: MoveChat; s: LocalSession }> {
   if (typeof target !== "string") return { chat: (await registerChat(client, { ...target, hostId: target.hostId ?? o.hostId })).chat, s: target };
   const { chat } = await getChat(client, target);
   if (!chat.localCwd) throw new MoveError("not_a_repo", "Cloud does not know this chat's folder on this computer; pass the local session");

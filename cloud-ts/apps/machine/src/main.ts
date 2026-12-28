@@ -505,6 +505,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           bootMs: Math.round(Date.now() - bootT0),
           takesOnce: true,
           typesOnce: true,
+          confirmsConfig: true,
           build: BUILD,
           makesRoom,
           ...(roomDir ? { nextWaitsMs: nextWaits(roomDir), refused: refusedBuild(roomDir) } : {}),
@@ -759,7 +760,11 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   }
   // The environment comes from the control plane's hint only (it is never in the index on disk).
   const { env, ...kept } = resume;
-  const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: modelDirect.env(hint?.env ?? env), resume: kept };
+  if (hint?.modelPinned) {
+    kept.modelPinned = true;
+    kept.model = hint.model;
+  }
+  const opts: StartOpts = { sessionId, model: kept.model, effort: kept.effort, mode: kept.mode, config: kept.config, cwd: kept.cwd, env: modelDirect.env(hint?.env ?? env), resume: kept };
   return openSession(sessionId, `resume ${JSON.stringify(kept)}`, async () => {
     for (const e of MACHINE_EXTS) await e.ready?.(opts);
     return { host, opts };
@@ -854,9 +859,9 @@ async function act(m: ToMachine) {
       return sessions.get(m.sessionId)?.answerPermission(m.requestId, m.optionId);
     case "session.config": {
       const session = await sessionFor(m.sessionId, m.resume);
-      if (!session) return;
-      if (!session.configure) return sessionEvent(m.sessionId, { t: "error", message: "this harness has no settings to change" });
-      await session.configure({ model: m.model, effort: m.effort, mode: m.mode, config: m.config });
+      if (!session) return sessionEvent(m.sessionId, { t: "error", message: "The chat could not be loaded to change settings.", configMid: m.mid });
+      if (!session.configure) return sessionEvent(m.sessionId, { t: "error", message: "this harness has no settings to change", configMid: m.mid });
+      await session.configure({ model: m.model, effort: m.effort, mode: m.mode, config: m.config }, m.mid);
       return remember(m.sessionId);
     }
     case "session.answer":

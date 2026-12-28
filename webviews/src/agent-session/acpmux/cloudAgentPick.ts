@@ -22,6 +22,7 @@ import { useSyncExternalStore } from "react";
 import { CLOUD_DEFAULT_AGENT, cloudStartAgent } from "./harnessModes";
 import { isDefaultChoice } from "./defaultChoice";
 import { clearCloudLastPick, cloudLastPick, rememberCloudPick, useCloudLastPick } from "./cloudLastPick";
+import { cloudInference, type IncludedOffer } from "./cloudV2Inference";
 
 /// `effort`: the level picked for it (cmux#59716), which the Cloud send carries; it stays with the
 /// agent across a model pick, and a pick of another agent drops it.
@@ -53,8 +54,18 @@ function remember(pick: CloudAgentPick): void {
  * pick of the same agent with no level keeps the level already held (or remembered) for it. `remember`
  * false (a split's start from the chat it left, chatStartPick.ts) holds it for this page only: Cloud's
  * remembered pick, the next New Tab's, stays. */
-export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: boolean }): void {
+export function holdCloudAgentPick(
+  pick: CloudAgentPick,
+  options?: { remember?: boolean; handedMode?: IncludedOffer["inferenceMode"] },
+): void {
   if (!pick.harness) return;
+  // Keep the handed route only in this page's draft. The regular remembered pick never grants a
+  // new chat permission to spend credits, even when it names exactly the same model.
+  if (pick.handed && pick.model && options?.handedMode) {
+    // A reused page can still hold the previous tab's chip until this tab renders.
+    shown = undefined;
+    cloudInference.pinHandedCloudMode(pick.harness, pick.model, options.handedMode);
+  } else cloudInference.clearHandedCloudMode();
   const before = held ?? shown ?? rememberedCloudAgentPick();
   const effort = pick.effort ?? (before?.harness === pick.harness ? before.effort : undefined);
   held = {
@@ -63,7 +74,7 @@ export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: 
     ...(effort ? { effort } : {}),
     ...(pick.handed ? { handed: true as const } : {}),
   };
-  if (options?.remember !== false) remember(held);
+  if (!options?.handedMode && options?.remember !== false) remember(held);
   emit();
 }
 
@@ -75,6 +86,7 @@ export function holdCloudAgentPick(pick: CloudAgentPick, options?: { remember?: 
  * Cloud picked shows it, as the chips say. */
 export function dropCloudAgentPickForAdoption(): void {
   if (held?.handed) {
+    cloudInference.clearDraftModes(true);
     const { handed: _handed, ...rest } = held;
     held = rest;
     emit();
@@ -106,6 +118,7 @@ export function cloudAgentPick(): CloudAgentPick | undefined {
 
 /** Drops this page's held pick (a page another tab adopts); Cloud's remembered pick stays. */
 export function clearCloudAgentPick(): void {
+  cloudInference.clearDraftModes();
   held = undefined;
   shown = undefined;
   emit();
@@ -113,6 +126,7 @@ export function clearCloudAgentPick(): void {
 
 /** Tests only: a new launch, with nothing held, shown or remembered. */
 export function forgetCloudAgentPicksForTests(): void {
+  cloudInference.clearDraftModes();
   held = undefined;
   shown = undefined;
   clearCloudLastPick();

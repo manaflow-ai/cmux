@@ -55,9 +55,10 @@ export function cloudLimitAppHandlers(
         return { changed: true };
       }
       if (action === "buy-credits") {
-        // The pack's payment page where the backend sells credits here; else the billing page, which has the
-        // packs and the plan (never a button that does nothing).
-        const url = limit.credits?.canBuy ? await store.checkout(limit.credits.kind).catch(() => undefined) : undefined;
+        // The limit tells us which pack can lift it. A balance may omit its kind or name a different wallet.
+        const kind =
+          limit.kind === "inference_zdr" ? "inference" : limit.kind === "machine_minutes" ? limit.kind : undefined;
+        const url = kind && limit.credits?.canBuy ? await store.checkout(kind).catch(() => undefined) : undefined;
         if (!url) {
           settings(action);
           return {};

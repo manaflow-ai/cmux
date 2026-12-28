@@ -12,6 +12,7 @@ import React, {
   useState,
 } from "react";
 import { AgentMark } from "../shared/AgentMark";
+import { agentDisplayName } from "./agents";
 import {
   builtinConnectionIdForFamily,
   defaultAccountLabel,
@@ -26,6 +27,7 @@ import {
   type MergedPickerAccountGroup,
 } from "./chatAccounts";
 import { openModelSettings } from "./links";
+import { awaitsModelConsent } from "./inferenceBridge";
 import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from "./pickerOpeners";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { isModelRouterKind } from "./routerKinds";
@@ -81,6 +83,7 @@ const FILTER_ROWS = 9;
 const EFFORT_SLIDER_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]);
 
 const rowValue = (model: Pick<QuickModel, "family" | "id">) => `${model.family}\u0000${model.id}`;
+const creditsValue = (value: string) => `${value}\u0000credits`;
 
 /// What the composer passes the picker for its compact menu; the picker adds the models.
 export type QuickMenuExtras = Pick<
@@ -363,6 +366,11 @@ export function QuickModelMenu({
     ? (families ? shown?.models : models)?.find((model) => runsOffers(model, current))
     : undefined;
   const runningProvider = runningRow?.offers?.find((offer) => offer.id === current)?.provider;
+  const draftPaidCurrent =
+    menu.draftMode === "zdr" &&
+    menu.draftModel === current &&
+    (!families || menu.draftFamily === families.current) &&
+    !!(currentModel?.prepaidZdr || currentModel?.creditsRequired);
   const valueOf = (model: Pick<QuickModel, "family" | "id">) => (families ? rowValue(model) : model.id);
   const providerRow = (offer: QuickModel & { provider: string }, className = "acpmux-quick-item") => (
     <MenuRadioItem
@@ -380,8 +388,8 @@ export function QuickModelMenu({
   const used = families?.used;
   const ranHere = (model: Pick<QuickModel, "family" | "id">) =>
     used !== undefined && model.family === families?.current && model.id === current;
-  const pickRow = (picked: QuickModel) => {
-    if (picked.disabled) return;
+  const pickRow = (picked: QuickModel, useCredits?: true) => {
+    if (picked.disabled || (picked.creditsRequired && !useCredits)) return;
     onOpenChange(false);
     // Another tab's model lands with the Fast mode its tab's row holds.
     const withFast =
@@ -396,17 +404,34 @@ export function QuickModelMenu({
       !picked.fast
         ? { ...picked, fast: true }
         : picked;
-    const running = (!families || withFast.family === families.current) && withFast.id === current;
+    const running = !draftPaidCurrent && (!families || withFast.family === families.current) && withFast.id === current;
     // Switching to another model carries the chat's thinking level (clamped to the nearest level
     // the new model offers, or its default), matching the columns and list pickers.
     const carried = !running && !withFast.effort ? carriedEffortForModel(effort?.current, withFast) : undefined;
     const row = carried ? { ...withFast, effort: carried } : withFast;
     // With another harness's model held, the running row is a pick again: it drops the hold.
-    if (running && !row.effort && !row.fast && !families?.held) return;
-    if (query && search) search.pick(row);
+    if (
+      running &&
+      !row.effort &&
+      !row.fast &&
+      !families?.held &&
+      !useCredits &&
+      !row.prepaidZdr &&
+      !awaitsModelConsent(row)
+    )
+      return;
+    if (query && search) search.pick(row, useCredits);
+    else if (!families && (row.inferenceMode || row.creditsRequired || row.prepaidZdr))
+      menu.onInferencePick?.(row, useCredits);
     else if (!families && row.effort && menu.onModelEffort) menu.onModelEffort(row.id, row.effort);
     else if (!families) menu.onModel(row.id);
-    else families.onPick(row);
+    else families.onPick(row, useCredits);
+  };
+  const pickValue = (choices: readonly QuickModel[], value: string) => {
+    const ordinary = choices.find((row) => valueOf(row) === value);
+    if (ordinary) return pickRow(ordinary);
+    const paid = choices.find((row) => (row.prepaidZdr || row.creditsRequired) && creditsValue(valueOf(row)) === value);
+    if (paid) pickRow(paid, true);
   };
   const effortChoices = (model: QuickModel) => {
     const running = (!families || model.family === families.current) && model.id === current;
@@ -435,7 +460,7 @@ export function QuickModelMenu({
     }
     return advertised;
   };
-  const withEffort = (model: QuickModel, name: React.ReactNode) => {
+  const withEffortControls = (model: QuickModel, name: React.ReactNode) => {
     const choices = effortChoices(model);
     const stars = families?.stars;
     // A row's star beside its effort column: a plain button, not a menu item, so Up/Down skip it and a click never picks the model. No key: ⌘D is Split Right, and the open menu takes no app shortcut it does not show on a row.
@@ -544,6 +569,24 @@ export function QuickModelMenu({
         </Submenu>
         {star}
       </div>
+    );
+  };
+  const withEffort = (model: QuickModel, name: React.ReactNode) => {
+    const row = withEffortControls(model, name);
+    if (!model.prepaidZdr && !model.creditsRequired) return row;
+    return (
+      <Fragment key={valueOf(model)}>
+        {row}
+        <MenuRadioItem
+          value={creditsValue(valueOf(model))}
+          closeOnClick
+          className="acpmux-quick-item acpmux-quick-credits"
+          disabled={model.disabled}
+        >
+          {t("cloudLimit.useCredits")} · {t("cloudIncluded.settings.billingTagZdr")}
+          <span className="sr-only">{model.name}</span>
+        </MenuRadioItem>
+      </Fragment>
     );
   };
   /// Editing keys stay in the field: Base UI typeahead and the menu's keys never see them. Digits on an empty field still pick a row; Left/Right move along the rail.
@@ -779,11 +822,12 @@ export function QuickModelMenu({
     }
   };
   // The checked row is what the next message runs: a held other-harness pick, else the chat's model.
-  const currentValue = families
+  const selectedValue = families
     ? families.held
       ? rowValue({ family: families.held.family, id: families.held.id ?? "" })
       : rowValue({ family: families.current ?? "", id: current ?? "" })
     : (current ?? "");
+  const currentValue = draftPaidCurrent && !families?.held ? creditsValue(selectedValue) : selectedValue;
   // Keep the normal state a compact list. A typed query stays labelled; the static "Model · this session" caption is omitted as redundant with the trigger.
   const modelRows = (
     <>
@@ -792,7 +836,9 @@ export function QuickModelMenu({
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
             : shown?.setUp
-              ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
+              ? t("harnesses.notInstalledNamed", {
+                  agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+                })
               : (shown?.note ?? (ownModel ? t("picker.chiefOwnModel") : t("picker.noModels")))}
         </MenuItem>
       ) : (
@@ -801,7 +847,9 @@ export function QuickModelMenu({
         shown?.note &&
         shown.setUp && (
           <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
-            {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
+            {t("harnesses.notInstalledNamed", {
+              agent: shown.id === "cmux" ? agentDisplayName("claude") : (shownTab?.name ?? shown.name),
+            })}
           </MenuItem>
         )
       )}
@@ -831,12 +879,12 @@ export function QuickModelMenu({
       )}
       <MenuRadioGroup
         value={currentValue}
-        onValueChange={(value) => {
-          const row = rows
-            .flatMap((choice) => [choice, ...(choice.offers ?? [])])
-            .find((choice) => valueOf(choice) === value);
-          if (row) pickRow(row);
-        }}
+        onValueChange={(value) =>
+          pickValue(
+            rows.flatMap((choice) => [choice, ...(choice.offers ?? [])]),
+            value,
+          )
+        }
       >
         {(groups ?? [{ id: "", name: "", rows }]).map((group, groupIndex) => {
           const before = groups ? groups.slice(0, groupIndex).reduce((sum, prior) => sum + prior.rows.length, 0) : 0;
@@ -983,13 +1031,7 @@ export function QuickModelMenu({
               aria-label={t("picker.moreModels")}
               data-single={shown.more.length === 1 ? "" : undefined}
             >
-              <MenuRadioGroup
-                value={currentValue}
-                onValueChange={(value) => {
-                  const row = shown.more.find((choice) => rowValue(choice) === value);
-                  if (row) pickRow(row);
-                }}
-              >
+              <MenuRadioGroup value={currentValue} onValueChange={(value) => pickValue(shown.more, value)}>
                 {shown.more.map((choice) =>
                   withEffort(
                     choice,
@@ -1084,13 +1126,7 @@ export function QuickModelMenu({
         >
           {shown && shown.more.length > 0 && (
             <>
-              <MenuRadioGroup
-                value={currentValue}
-                onValueChange={(value) => {
-                  const row = shown.more.find((choice) => rowValue(choice) === value);
-                  if (row) pickRow(row);
-                }}
-              >
+              <MenuRadioGroup value={currentValue} onValueChange={(value) => pickValue(shown.more, value)}>
                 {shown.more.map((choice) =>
                   withEffort(
                     choice,

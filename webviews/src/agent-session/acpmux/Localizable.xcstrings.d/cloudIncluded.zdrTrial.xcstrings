@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.zdrTrial" : {
+      "comment" : "Included models in the chat picker and Settings",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتبقى لك {remaining} من أصل {limit} طلبات مجانية بدون الاحتفاظ بالبيانات."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Od ukupno {limit} besplatnih upita bez zadržavanja podataka preostalo vam je {remaining}."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har {remaining} af {limit} gratis forespørgsler tilbage uden datalagring."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast noch {remaining} von {limit} kostenlosen Anfragen ohne Datenspeicherung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have {remaining} of {limit} free prompts left with zero data retention."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te quedan {remaining} de {limit} solicitudes gratuitas sin retención de datos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il vous reste {remaining} requêtes gratuites sur {limit} sans conservation des données."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ti restano {remaining} richieste gratuite su {limit} senza conservazione dei dati."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データを保持しない無料のプロンプトは全 {limit} 回のうち残り {remaining} 回です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អ្នកនៅសល់សំណើឥតគិតថ្លៃចំនួន {remaining} ក្នុងចំណោម {limit} ដោយគ្មានការរក្សាទុកទិន្នន័យ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "데이터를 보관하지 않는 무료 프롬프트 {limit}개 중 {remaining}개가 남았습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har {remaining} av {limit} gratis forespørsler igjen uten datalagring."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozostało {remaining} z {limit} bezpłatnych zapytań bez przechowywania danych."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você ainda tem {remaining} de {limit} solicitações gratuitas sem retenção de dados."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вам доступно ещё {remaining} из {limit} бесплатных запросов без сохранения данных."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คุณเหลือคำขอฟรีแบบไม่เก็บข้อมูลอีก {remaining} จาก {limit} ครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verilerinizin saklanmadığı {limit} ücretsiz isteğinizden {remaining} tanesi kaldı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вам доступно ще {remaining} із {limit} безкоштовних запитів без збереження даних."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn còn {remaining} trong tổng số {limit} yêu cầu miễn phí không lưu giữ dữ liệu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "零数据保留模式的免费提示词次数共 {limit} 次，剩余 {remaining} 次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "零資料保留模式的免費提示詞次數共 {limit} 次，剩餘 {remaining} 次。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

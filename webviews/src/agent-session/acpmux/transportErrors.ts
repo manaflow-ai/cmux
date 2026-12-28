@@ -83,6 +83,7 @@ const INTENT_INVALID_TEXT: Record<string, StringKey> = {
   // page) are no chat the person opened, and keep the generic line.
   "_acpmux/attach": "transport.intentInvalidOpen",
   "session/new": "transport.intentInvalidStart",
+  "chat.inference.new": "transport.intentInvalidStart",
   "session/load": "transport.intentInvalidStart",
   "session/resume": "transport.intentInvalidStart",
   "session/prompt": "transport.intentInvalidSend",

@@ -102,15 +102,7 @@ const catalog = [
 /// The column rail names the Gemini tab Antigravity (#63013, Lawrence 2026-11-27: "let's call it
 /// antigravity"); the full picker keeps each family's own name.
 const allFamilies = (full: boolean) =>
-  catalog.map((entry) =>
-    full
-      ? entry.name
-      : entry.id === "grok-build"
-        ? "Grok Build (build)"
-        : entry.id === "gemini"
-          ? "Antigravity"
-          : entry.name,
-  );
+  catalog.map((entry) => (full ? entry.name : entry.id === "gemini" ? "Antigravity" : entry.name));
 
 async function mount({
   brands = [],
@@ -122,6 +114,7 @@ async function mount({
   onSetUpPick,
   addAccount,
   fastMode,
+  inference,
 }: {
   brands?: readonly string[];
   cloud?: { served?: CloudServed; openSettings?(family: string): void };
@@ -132,6 +125,7 @@ async function mount({
   onSetUpPick?: ModelPickerProps["onSetUpPick"];
   addAccount?: import("../src/agent-session/acpmux/chatAccounts").ChatAccounts["add"];
   fastMode?: ModelPickerProps["fastMode"];
+  inference?: Pick<ModelPickerProps, "inferenceEntry" | "inferenceTarget" | "onLand" | "harnessFixed">;
 } = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
@@ -175,7 +169,10 @@ async function mount({
               fastMode={fastMode}
               recents={[]}
               quick={full ? undefined : {}}
-              onLand={(model) => void landed.push(model)}
+              onLand={inference?.onLand ?? ((model) => void landed.push(model))}
+              inferenceEntry={inference?.inferenceEntry}
+              inferenceTarget={inference?.inferenceTarget}
+              harnessFixed={inference?.harnessFixed}
               onCombo={({ model }) => void landed.push(model)}
               onEffort={() => undefined}
               onHarness={() => undefined}
@@ -226,6 +223,77 @@ async function search(value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
     input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+}
+
+for (const full of [true, false]) {
+  test(`a started Cloud chat's ${full ? "full" : "compact"} picker checks only the chosen billing route`, async () => {
+    const { cloudInference } = await import("../src/agent-session/acpmux/cloudV2Inference");
+    const target = { place: "cloud", agent: "claude", model: "particle-ai/particle-1" } as const;
+    const row = {
+      id: `${target.agent}/${target.model}`,
+      name: "Particle-1",
+      inferenceMode: "free",
+      prepaidZdr: true,
+    } as const;
+    const selected = { id: "cloud-v2", name: "cmux", models: [row] };
+    const picks: unknown[] = [];
+    const picker = await mount({
+      full,
+      entries: [selected],
+      selected,
+      inference: {
+        harnessFixed: true,
+        inferenceEntry: selected.id,
+        inferenceTarget: target,
+        onLand(id, _effort, inferenceMode, useCredits) {
+          picks.push([id, inferenceMode, useCredits]);
+          cloudInference.pin(
+            {
+              ...target,
+              id: row.id,
+              name: row.name,
+              provider: "Particle",
+              tier: useCredits ? "zdr" : "retained",
+              preselect: false,
+              inferenceMode,
+            },
+            target.place,
+          );
+        },
+      },
+    });
+    const ordinary = () =>
+      doc().querySelector<HTMLElement>(
+        full ? `[data-key="model:${row.id}"]` : '.acpmux-quick-item[role="menuitemradio"]:not(.acpmux-quick-credits)',
+      )!;
+    const credits = () =>
+      doc().querySelector<HTMLElement>(full ? '.acpmux-mp [aria-label="Use credits · ZDR"]' : ".acpmux-quick-credits")!;
+    const expectPaid = (paid: boolean) => {
+      expect(ordinary().getAttribute("aria-checked")).toBe(String(!paid));
+      if (!full) expect(credits().getAttribute("role")).toBe("menuitemradio");
+      expect(credits().getAttribute(full ? "aria-pressed" : "aria-checked")).toBe(String(paid));
+    };
+    try {
+      await picker.open();
+      expectPaid(false);
+      const sizing = () => [...credits().classList].filter((name) => /^(font-|mr-)/.test(name));
+      const initial = sizing();
+      await act(async () => credits().click());
+      expect(picks).toEqual([[row.id, "zdr", true]]);
+      await picker.open();
+      expectPaid(true);
+      expect(sizing()).toEqual(initial);
+      await act(async () => ordinary().click());
+      expect(picks).toEqual([
+        [row.id, "zdr", true],
+        [row.id, "free", undefined],
+      ]);
+      await picker.open();
+      expectPaid(false);
+    } finally {
+      act(() => cloudInference.clearDraftModes());
+    }
   });
 }
 

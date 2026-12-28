@@ -11,6 +11,13 @@ use super::*;
 /// model, so `new_session` does not need a redundant `session/set_model` / `"model"` config RPC.
 /// Uses the harness's reported state (`configOptions` / `models`), never `model_request`.
 pub(super) fn already_on_start_model(meta: &SessionMeta, model_id: &str) -> bool {
+    // The Cloud bridge can report a cached machine default before this chat has a thread.
+    // A pinned start needs the model RPC to bind the model to this chat's inference route.
+    if meta.harness == crate::config::CLOUD_V2_PROFILE
+        && meta.session_env.contains_key(crate::session_env::inference::KEY)
+    {
+        return false;
+    }
     let reported_legacy =
         meta.models.as_ref().and_then(|m| m.get("currentModelId")).and_then(Value::as_str);
     if let Some(option) =

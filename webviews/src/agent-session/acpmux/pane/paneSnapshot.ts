@@ -32,7 +32,7 @@ import { setNowPlaying } from "../newtab/nowPlaying";
 import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
-import { dismissNewTabBoot, markDocumentBecameChat } from "../newtab/bootHandoff";
+import { markDocumentBecameChat, dismissNewTabBoot } from "../newtab/bootHandoff";
 import { removeChatSnapshot } from "../chatSnapshot/live";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
@@ -123,8 +123,8 @@ import { setReadAloudState } from "../conversation/readAloud";
 import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
 import {
   interruptedResumeRunner,
-  shouldNoticeResumeFailure,
   type InterruptedResumeState,
+  shouldNoticeResumeFailure,
 } from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
 import { CONTINUE_PROMPT } from "../conversation/turnActions";
@@ -1341,7 +1341,10 @@ export function paneSnapshotEffect({
       hostSessionId = host.sessionId;
       if (received.folder) setHandedFolder(received.folder);
       // A started Cloud chat's agent pick: this chat's Cloud send starts on it (cloudAgentPick.ts); this Mac's own remembered pick is unchanged (cmux#51731).
-      if (received.agent) holdCloudAgentPick({ ...received.agent, handed: true });
+      if (received.agent) {
+        const { inferenceMode, ...agent } = received.agent;
+        holdCloudAgentPick({ ...agent, handed: true }, { handedMode: inferenceMode });
+      }
       // Before first draw: Session Info is this tab's, not another tab's of the chat.
       if (typeof host.tab === "string" && host.tab) {
         setSessionInfoTab(host.tab);

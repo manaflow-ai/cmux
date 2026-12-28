@@ -38,6 +38,25 @@ struct AgentPaneCloudSignInTests {
         #expect(browserCalls == 0)
     }
 
+    @Test func setupReadsAndMutationsKeepTheirPlacementRules() {
+        func request(_ method: String, _ params: [String: Any]) -> AgentPaneRequest {
+            AgentPaneRequest(body: ["method": method, "params": params])
+        }
+        for method in ["cloud.setup.state", "cloud.connect", "cloud.setUp"] {
+            #expect(request(method, ["family": "claude", "action": "setUpClaude", "environment": "bad/id"]) == .unsupported(method))
+        }
+        let invalidMachine: [String: Any] = ["machine": NSNull(), "family": "claude", "action": "setUpClaude"]
+        #expect(request("cloud.setup.state", invalidMachine) == .cloudSetupState(machine: nil, environment: nil))
+        for method in ["cloud.connect", "cloud.setUp"] {
+            #expect(request(method, invalidMachine) == .unsupported(method))
+        }
+        let profile = ["family": "providers/example", "action": "setUpClaude", "machine": "mac", "environment": "dev"]
+        #expect(request("cloud.connect", profile) == .unsupported("cloud.connect"))
+        #expect(request("cloud.setUp", profile) == .cloudSetUp(key: nil, action: "setUpClaude", family: "providers/example",
+                                                              machine: "mac", environment: "dev"))
+        #expect(request("cloud.setUp", profile.merging(["key": "invalid"]) { $1 }) == .unsupported("cloud.setUp"))
+    }
+
     @Test func setUpWaitsForConnectionAndConnectOpensSettings() async {
         let model = AgentPaneModel(host: NoHost(), sessionId: nil)
         var ran: [(CloudSetup.Action, String)] = []

@@ -1088,6 +1088,7 @@ export interface MenuItemProps {
   "aria-posinset"?: number;
   "aria-setsize"?: number;
   "aria-describedby"?: string;
+  "aria-pressed"?: boolean;
   children: ReactNode;
 }
 
@@ -1124,6 +1125,7 @@ export function MenuItem({
   "aria-posinset": posinset,
   "aria-setsize": setsize,
   "aria-describedby": ariaDescribedBy,
+  "aria-pressed": ariaPressed,
   destructive,
   async: isAsync,
   children,
@@ -1186,6 +1188,7 @@ export function MenuItem({
       {...(controls ? { "aria-controls": controls } : {})}
       {...(posinset === undefined ? {} : { "aria-posinset": posinset, "aria-setsize": setsize })}
       {...(ariaDescribedBy ? { "aria-describedby": ariaDescribedBy } : {})}
+      {...(ariaPressed === undefined ? {} : { "aria-pressed": ariaPressed })}
       {...(keepsOpen === false ? { "data-keeps-open": "" } : {})}
       {...(pending ? { "aria-busy": true, "data-pending": "" } : {})}
       onPointerMove={(event) => {

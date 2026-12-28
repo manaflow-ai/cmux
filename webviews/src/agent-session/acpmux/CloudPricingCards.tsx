@@ -126,7 +126,9 @@ export function CloudPricingCards({
                 </bdi>
               </div>
 
-              <p className="acpmux-pricing-card__tagline">{t(planTaglineKey(plan))}</p>
+              <p className="acpmux-pricing-card__tagline">
+                {t(planTaglineKey(plan), { count: String(offer.maxActive) })}
+              </p>
 
               <ul className="acpmux-pricing-card__specs">
                 <li>

@@ -32,11 +32,13 @@ export function nativeConsentAsk(view: Extract<ConsentView, { show: true }>, t: 
   if (view.models.length > 0) lines.push(t("inferenceConsent.appliesTo", { models: view.models.join(", ") }));
   if (view.team === "admin_enables") lines.push(t("inferenceConsent.teamAdmin"));
   return {
-    title: view.free
-      ? t("inferenceConsent.titleFree", { provider: view.provider })
-      : view.multiplier !== null
-        ? t("inferenceConsent.titleMore", { times: view.multiplier })
-        : t("inferenceConsent.title", { provider: view.provider }),
+    title: view.trialEnded
+      ? t("inferenceConsent.trialEndedTitle")
+      : view.free
+        ? t("inferenceConsent.titleFree", { provider: view.provider })
+        : view.multiplier !== null
+          ? t("inferenceConsent.titleMore", { times: view.multiplier })
+          : t("inferenceConsent.title", { provider: view.provider }),
     lines,
     agree: t("inferenceConsent.agree"),
     decline: t("inferenceConsent.notNow"),

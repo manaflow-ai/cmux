@@ -1,12 +1,17 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AgentKind, Effort, MachineSize, PermissionMode, RepoRef } from "@cloud-ts/protocol";
+import type { AgentKind, Effort, InferenceMode, MachineSize, PermissionMode, RepoRef } from "@cloud-ts/protocol";
 
 /** What the bridge keeps about one cmux chat: which Cloud v2 thread it is, and its picks. */
 export type SessionRecord = {
   threadId?: string;
   agent: AgentKind;
   model?: string;
+  /** Persist the route the person chose, even if the provider's offer changes before the next prompt. */
+  inferenceMode?: InferenceMode;
+  /** True for a shared source, false for unmarked history, absent on an undecided draft.
+   * A model pick can change the draft's route but never the source's history. */
+  sharedHistory?: boolean;
   effort?: Effort;
   mode: PermissionMode;
   size: MachineSize;
@@ -35,7 +40,7 @@ export type SessionRecord = {
   movedChat?: string;
   /** cmux's own id for the chat (the agent daemon's ACPMUX_SESSION_ID), which outlives this id: see bridge.ts `rejoin`. */
   chat?: string;
-  /** True when `chat` came from an explicit `_meta.acpmux.chatId` (not inherited shell env), so `rejoin` can run even without `<restored_transcript>`. */
+  /** An explicit chatId or a restored prompt matched this chat. An inherited shell id alone never binds a draft. */
   chatBound?: boolean;
   createdAt: number;
 };

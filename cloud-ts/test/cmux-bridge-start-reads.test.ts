@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { GithubLogin } from "../apps/cmux-bridge/src/github.ts";
 import { HARNESSES_KEPT_MS, keepHarnesses, keptHarnesses } from "../apps/cmux-bridge/src/harness-cache.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { SessionStore } from "../apps/cmux-bridge/src/state.ts";
 import { timing } from "../apps/cmux-bridge/src/timing.ts";
 import type { CloudClient } from "@cloud-ts/client";
 import { removeDir, tempDir } from "./tmp.ts";
@@ -28,8 +29,12 @@ let liveEvents: (Json | ((thread: string) => Json))[] = [];
 let admitAnswer: () => Response = () => Response.json({ ok: true });
 let harnessDelay = SLOW;
 let harnessesAnswered = 0;
+let inferenceOffers: Json[] = [];
+let optedIn = false;
 /** What the plan's answer waits for, when a test sets it. */
 let admitGate: (() => Promise<void>) | undefined;
+/** What a deferred thread creation waits for, when a test holds the HTTP response. */
+let createGate: Promise<Response | undefined> | undefined;
 /** How many times the bridges ran gh. */
 const ghRuns = () => (existsSync(join(dir, "gh-runs")) ? readFileSync(join(dir, "gh-runs"), "utf8").split("\n").filter(Boolean).length : 0);
 
@@ -52,6 +57,9 @@ beforeAll(() => {
       }
       const body = req.method === "GET" ? undefined : ((await req.json().catch(() => ({}))) as Json);
       calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body });
+      if (url.pathname === "/v1/threads/th_deleted") return Response.json({ error: "not found" }, { status: 404 });
+      if (url.pathname === "/v1/model-route/inference")
+        return Response.json({ state: "included", included: { plan: "free" }, retention: { active: optedIn }, offer: inferenceOffers });
       if (url.pathname === "/v1/harnesses") {
         await sleep(harnessDelay);
         harnessesAnswered++;
@@ -61,9 +69,11 @@ beforeAll(() => {
         await (admitGate?.() ?? sleep(SLOW));
         return admitAnswer();
       }
-      if (url.pathname === "/v1/threads" && req.method === "POST") {
+      if ((url.pathname === "/v1/threads" || url.pathname === "/v1/pinned/threads") && req.method === "POST") {
         const now = Date.now();
-        return Response.json({ thread: { id: `th_${calls.length}`, title: "t", machineId: null, sessionId: "s_1", agent: "claude", model: "m1", createdAt: now, lastSeq: 0, status: "starting", marks: {} } });
+        const refusal = await createGate;
+        if (refusal) return refusal;
+        return Response.json({ thread: { id: `th_${calls.length}`, title: "t", machineId: null, sessionId: "s_1", agent: "claude", model: "m1", inferenceMode: body?.inferenceMode, createdAt: now, lastSeq: 0, status: "starting", marks: {} } });
       }
       return Response.json({});
     },
@@ -82,7 +92,7 @@ afterAll(() => {
   removeDir(dir);
 });
 
-function bridge(name: string, o: { loginMs?: number; env?: Record<string, string> } = {}) {
+function bridge(name: string, o: { loginMs?: number; env?: Record<string, string>; keyless?: boolean; cancelGraceMs?: number } = {}) {
   let cmux!: RpcPeer;
   const peer = new RpcPeer((line) => queueMicrotask(() => cmux.feed(line)));
   cmux = new RpcPeer((line) => queueMicrotask(() => peer.feed(line)));
@@ -96,8 +106,10 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
     agent: "claude",
     size: "sm",
     statePath,
+    cancelGraceMs: o.cancelGraceMs,
     modelLogin: async () => {
       logins.push(performance.now());
+      if (o.keyless) return undefined;
       await sleep(o.loginMs ?? SLOW);
       return { env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-secret-login" } };
     },
@@ -118,7 +130,7 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
   return { b, cmux, open, prompt, updates, statePath, logins };
 }
 
-const created = () => calls.find((c) => c.path === "POST /v1/threads");
+const created = () => calls.find((c) => c.path === "POST /v1/threads" || c.path === "POST /v1/pinned/threads");
 const until = async (what: () => unknown, ms = 5000) => {
   const end = Date.now() + ms;
   while (!what()) {
@@ -199,6 +211,378 @@ test("the picks cmux sends after session/new do not hold the start back, and are
   expect(created()!.body).toMatchObject({ model: "m1", effort: "medium", mode: "plan", prompt: "hello" });
   x.b.close();
 });
+
+const expectPendingStart = (request: Promise<unknown>) =>
+  expect(request).rejects.toMatchObject({ message: expect.stringContaining("still starting"), data: { retryable: true } });
+
+test("a model pick pending a catalog refresh before Send determines the first Cloud request", async () => {
+  calls = [];
+  const x = bridge("pending-catalog");
+  try {
+    const sessionId = await x.open();
+    inferenceOffers = [{ agent: "claude", model: "particle/trial", inference_mode: "free_zdr" }];
+    // The catalog is older than a minute. The page pipelines the prompt behind the pick.
+    setSystemTime(Date.now() + 61_000);
+    const pick = x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/trial" });
+    void x.prompt(sessionId);
+    await pick;
+    setSystemTime();
+    await until(created);
+    expect(created()!.body).toMatchObject({ model: "particle/trial", inferenceMode: "free_zdr" });
+    expect(created()!.body).not.toHaveProperty("credentials");
+    expect(x.logins).toHaveLength(0);
+  } finally {
+    setSystemTime();
+    x.b.close();
+    inferenceOffers = [];
+  }
+});
+
+test("a rejected pending pick stops the prompt before login and preserves its one-shot history marker", async () => {
+  calls = [];
+  const x = bridge("pending-reject");
+  try {
+    const sessionId = await x.open();
+    const pick = x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle-ai/particle-1" });
+    const prompt = [{ type: "text", text: "<forked_conversation>private</forked_conversation>" }];
+    const send = x.cmux.request("session/prompt", { sessionId, prompt });
+    for (const outcome of await Promise.allSettled([pick, send])) {
+      expect(outcome).toMatchObject({ status: "rejected", reason: { message: expect.stringContaining("model is unavailable") } });
+    }
+    expect(new SessionStore(x.statePath).get(sessionId)?.sharedHistory).toBe(false);
+    expect(created()).toBeUndefined();
+    expect(x.logins).toHaveLength(0);
+  } finally {
+    x.b.close();
+  }
+});
+
+test("a later pending model pick wins over an earlier slow catalog lookup", async () => {
+  calls = [];
+  const x = bridge("pending-last");
+  try {
+    const sessionId = await x.open();
+    inferenceOffers = [{ agent: "claude", model: "particle/trial", inference_mode: "free_zdr" }];
+    setSystemTime(Date.now() + 61_000);
+    const first = x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/trial" });
+    const last = x.cmux.request("session/set_config_option", { sessionId, configId: "model", value: "claude/m1" });
+    void x.prompt(sessionId);
+    await Promise.all([first, last]);
+    setSystemTime();
+    await until(created);
+    expect(created()!.body).toMatchObject({ model: "m1" });
+    expect(created()!.body).not.toHaveProperty("inferenceMode");
+    expect(x.logins).toHaveLength(1);
+  } finally {
+    setSystemTime();
+    x.b.close();
+    inferenceOffers = [];
+  }
+});
+
+test("a pending create refuses a model alias pick and keeps its route after the thread is released", async () => {
+  calls = [];
+  inferenceOffers = [
+    { agent: "claude", model: "particle/shared", inference_mode: "free" },
+    { agent: "claude", model: "particle/dual", inference_mode: "free" },
+  ];
+  const gate = Promise.withResolvers<Response | undefined>();
+  createGate = gate.promise;
+  const x = bridge("pending-create-success");
+  try {
+    const sessionId = await x.open();
+    await x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/shared" });
+    void x.prompt(sessionId);
+    await until(() => calls.some((c) => c.path === "POST /v1/pinned/threads"));
+    await expectPendingStart(x.cmux.request("session/set_model", { sessionId, modelId: "claude/particle/dual" }));
+    await expectPendingStart(x.cmux.request("session/set_config_option", { sessionId, configId: "model", value: "claude/particle/dual" }));
+    await expectPendingStart(x.cmux.request("session/unstable_set_model", { sessionId, modelId: "codex/default" }));
+    await expectPendingStart(x.cmux.request("session/set_config_option", { sessionId, configId: "effort", value: "high" }));
+    await expectPendingStart(x.cmux.request("session/set_config_option", { sessionId, configId: "cloud_repo", value: "owner/repo" }));
+    await x.cmux.request("session/set_config_option", { sessionId, configId: "cloud_inference", value: "status" });
+    expect(new SessionStore(x.statePath).get(sessionId)).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+    gate.resolve(undefined);
+    await until(() => new SessionStore(x.statePath).get(sessionId)?.threadId);
+    const stored = new SessionStore(x.statePath).get(sessionId);
+    expect(stored).toMatchObject({ threadId: expect.any(String), model: "particle/shared", inferenceMode: "free" });
+    expect(created()!.body).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+  } finally {
+    gate.resolve(undefined);
+    x.b.close();
+    createGate = undefined;
+    inferenceOffers = [];
+  }
+}, 30_000);
+
+test("a cancelled prompt cannot unlock a pending create or start a second thread", async () => {
+  calls = [];
+  const gate = Promise.withResolvers<Response | undefined>();
+  createGate = gate.promise;
+  const x = bridge("pending-create-cancel", { cancelGraceMs: 1 });
+  try {
+    const sessionId = await x.open();
+    const first = x.prompt(sessionId);
+    await until(created);
+    x.cmux.notify("session/cancel", { sessionId });
+    // The cancel timer releases the turn, but the RPC still awaits the HTTP response.
+    const { sessions } = x.b as unknown as { sessions: Map<string, { turn?: unknown }> };
+    await until(() => sessions.has(sessionId) && !sessions.get(sessionId)?.turn);
+    await expectPendingStart(x.cmux.request("session/set_model", { sessionId, modelId: "claude/m2" }));
+    await expectPendingStart(x.prompt(sessionId));
+    gate.resolve(undefined);
+    expect(await first).toMatchObject({ stopReason: "cancelled" });
+    expect(calls.filter((c) => c.path === "POST /v1/threads")).toHaveLength(1);
+  } finally {
+    gate.resolve(undefined);
+    x.b.close();
+    createGate = undefined;
+  }
+});
+
+test("a pending create refuses a changing resume route, then permits a new model after creation fails", async () => {
+  calls = [];
+  inferenceOffers = [{ agent: "claude", model: "particle/shared", inference_mode: "free" }];
+  const gate = Promise.withResolvers<Response | undefined>();
+  createGate = gate.promise;
+  const x = bridge("pending-create-failure");
+  try {
+    const sessionId = await x.open();
+    await x.cmux.request("session/set_model", { sessionId, modelId: "claude/m1" });
+    const start = x.prompt(sessionId);
+    await until(() => calls.some((c) => c.path === "POST /v1/threads"));
+    await expectPendingStart(
+      x.cmux.request("session/resume", { sessionId, _meta: { acpmux: { inferenceMode: "free_zdr" } } }),
+    );
+    expect(new SessionStore(x.statePath).get(sessionId)).toMatchObject({ model: "m1" });
+    expect(new SessionStore(x.statePath).get(sessionId)).not.toHaveProperty("inferenceMode");
+    gate.resolve(Response.json({ error: "thread create failed" }, { status: 500 }));
+    await expect(start).rejects.toThrow("thread create failed");
+    await x.cmux.request("session/set_model", {
+      sessionId,
+      modelId: "claude/particle/shared",
+      _meta: { acpmux: { inferenceMode: "free" } },
+    });
+    expect(new SessionStore(x.statePath).get(sessionId)).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+  } finally {
+    gate.resolve(undefined);
+    x.b.close();
+    createGate = undefined;
+    inferenceOffers = [];
+  }
+}, 30_000);
+
+for (const [name, model, confirmAt, expected] of [
+  ["ordinary selection", "dual", undefined, "free"],
+  ["confirmed dual route", "dual", "set_model", "zdr"],
+  ["confirmed prepaid model", "prepaid", "set_model", "zdr"],
+  ["prepaid confirmed before the model arrives", "prepaid", "new", "zdr"],
+] as const) {
+  test(`Particle Cloud start: ${name}`, async () => {
+    calls = [];
+    inferenceOffers = [
+      { agent: "claude", model: "particle/dual", inference_mode: "free", prepaid_zdr: true },
+      { agent: "claude", model: "particle/prepaid", inference_mode: "zdr", credits_required: true },
+      { agent: "claude", model: "particle/shared", inference_mode: "free" },
+      { agent: "claude", model: "particle/trial", inference_mode: "free_zdr" },
+    ];
+    const x = bridge(`particle-${model}-${confirmAt}`);
+    const meta = (inferenceMode: string) => ({ _meta: { acpmux: { inferenceMode } } });
+    try {
+      const { sessionId, models } = await x.cmux.request<{ sessionId: string; models: { currentModelId: string } }>("session/new", { mcpServers: [], ...(confirmAt === "new" ? meta("zdr") : {}) });
+      expect(models.currentModelId).not.toBe("claude/particle/prepaid");
+      const select = (id: string, mode?: string) => x.cmux.request("session/set_model", { sessionId, modelId: `claude/particle/${id}`, ...(mode ? meta(mode) : {}) });
+      if (!confirmAt) {
+        for (const mode of [undefined, "free", "free_zdr"]) await expect(select("prepaid", mode)).rejects.toThrow("confirmed prepaid credit");
+        for (const id of ["shared", "trial"]) await expect(select(id, "zdr")).rejects.toThrow("unavailable");
+      }
+      const selected = await select(model, confirmAt === "set_model" ? "zdr" : undefined);
+      expect(selected.models).toMatchObject({ currentModelId: `claude/particle/${model}` });
+      // The app may replay this selection without its metadata before sending the prompt.
+      await select(model);
+      void x.prompt(sessionId);
+      await until(created);
+      expect(created()!.path).toBe("POST /v1/pinned/threads");
+      expect(created()!.body).toMatchObject({ model: `particle/${model}`, inferenceMode: expected });
+      expect(created()!.body).not.toHaveProperty("credentials");
+      expect(x.logins).toHaveLength(0);
+    } finally {
+      x.b.close();
+      inferenceOffers = [];
+    }
+  });
+}
+
+test("a missing or old Cloud catalog cannot send a Particle selection through a personal login", async () => {
+  calls = [];
+  inferenceOffers = [{ agent: "claude", model: "particle-ai/particle-1" }];
+  const x = bridge("particle-catalog-missing");
+  try {
+    const sessionId = await x.open();
+    for (const id of ["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017", "moonshotai/kimi-k3.1-pro", "particle-ai/glm-5.3-flash"]) {
+      await expect(x.cmux.request("session/set_model", { sessionId, modelId: `claude/${id}` })).rejects.toThrow("model is unavailable");
+    }
+    expect(created()).toBeUndefined();
+    expect(x.logins).toHaveLength(0);
+  } finally {
+    x.b.close();
+    inferenceOffers = [];
+  }
+});
+
+test("a Cloud model pick cannot opt restored history into sharing, even after a draft reload", async () => {
+  const model = "particle-ai/particle-1";
+  const modelId = `claude/${model}`;
+  const prompt = [{ type: "text", text: '<restored_transcript note="fork">earlier turns</restored_transcript>' }, { type: "text", text: "continue" }];
+  optedIn = true;
+  inferenceOffers = [{ agent: "claude", model, inference_mode: "free", preselect: "no_login", prepaid_zdr: true }];
+  try {
+    for (const mode of [undefined, "free", "free_zdr", "zdr"] as const) {
+      calls = [];
+      const name = `particle-restored-${mode}`;
+      let x = bridge(name, { keyless: true });
+      try {
+        const meta = mode ? { _meta: { acpmux: { inferenceMode: mode } } } : {};
+        const { sessionId } = await x.cmux.request<{ sessionId: string }>("session/new", { mcpServers: [], ...meta });
+        await x.cmux.request("session/set_model", { sessionId, modelId });
+        x.b.close();
+        x = bridge(name, { keyless: true });
+        await x.cmux.request("session/resume", { sessionId, mcpServers: [] });
+        if (!mode) {
+          for (const pick of [{}, { _meta: { acpmux: { inferenceMode: "free" } } }]) {
+            await x.cmux.request("session/set_config_option", { sessionId, configId: "model", value: modelId, ...pick });
+            let refusal: Error | undefined;
+            void x.cmux.request("session/prompt", { sessionId, prompt }).catch((error: Error) => { refusal = error; });
+            await until(() => refusal ?? created());
+            expect(created()).toBeUndefined();
+            expect(refusal?.message).toContain("Start a new chat");
+            expect(x.logins).toHaveLength(0);
+          }
+          x.b.close();
+          x = bridge(name, { keyless: true });
+          await x.cmux.request("session/resume", { sessionId, mcpServers: [] });
+          await expect(x.prompt(sessionId)).rejects.toThrow("Start a new chat");
+          expect(created()).toBeUndefined();
+        } else {
+          void x.cmux.request("session/prompt", { sessionId, prompt });
+          await until(created);
+          expect(created()!.body).toMatchObject({ model, inferenceMode: mode });
+          expect(created()!.body?.prompt).toContain("earlier turns");
+        }
+      } finally {
+        x.b.close();
+      }
+    }
+  } finally {
+    inferenceOffers = [];
+    optedIn = false;
+  }
+}, 30_000);
+
+test("an unmarked restore cannot switch to a shared offer while its first prompt is being admitted", async () => {
+  calls = [];
+  optedIn = true;
+  const model = "particle-ai/particle-1";
+  inferenceOffers = [{ agent: "claude", model, inference_mode: "free", preselect: "no_login" }];
+  const x = bridge("restored-race", { keyless: true, env: { CMUX_CLOUD_V2_WARM_START: "off" } });
+  const gate = Promise.withResolvers<void>();
+  admitGate = () => gate.promise;
+  try {
+    const sessionId = await x.open();
+    const prompt = [{ type: "text", text: "<forked_conversation>private</forked_conversation>" }];
+    void x.cmux.request("session/prompt", { sessionId, prompt });
+    await until(() => calls.some((c) => c.path === "POST /v1/plan/admit"));
+    await expect(x.cmux.request("session/set_model", { sessionId, modelId: `claude/${model}` })).rejects.toThrow("Start a new chat");
+    await expect(x.cmux.request("session/resume", { sessionId, _meta: { acpmux: { inferenceMode: "free" } } })).rejects.toThrow("Start a new chat");
+    gate.resolve();
+    await until(created);
+    expect(created()!.body).not.toHaveProperty("inferenceMode");
+    expect(created()!.body).not.toHaveProperty("model");
+  } finally {
+    gate.resolve();
+    x.b.close();
+    admitGate = undefined;
+    inferenceOffers = [];
+    optedIn = false;
+  }
+});
+
+for (const prior of [undefined, "free", "free_zdr", "zdr"] as const) {
+  test(`a deleted thread retains its ${prior ?? "unmarked"} privacy choice without a transcript`, async () => {
+    calls = [];
+    optedIn = true;
+    const model = "particle-ai/particle-1";
+    inferenceOffers = [{ agent: "claude", model, inference_mode: "free", preselect: "no_login", prepaid_zdr: true }];
+    const chatId = `deleted-${prior}`;
+    const x = bridge(chatId, { keyless: true });
+    try {
+      const { sessionId } = await x.cmux.request<{ sessionId: string }>("session/new", { _meta: { acpmux: { chatId } } });
+      const store = new SessionStore(x.statePath);
+      store.put("old", { ...store.get(sessionId)!, threadId: "th_deleted", ...(prior ? { inferenceMode: prior, model } : {}) });
+      void x.prompt(sessionId);
+      await until(created);
+      expect(calls.some((c) => c.path === "GET /v1/threads/th_deleted")).toBe(true);
+      if (prior) expect(created()!.body).toMatchObject({ model, inferenceMode: prior });
+      else {
+        expect(created()!.body).not.toHaveProperty("inferenceMode");
+        expect(created()!.body).not.toHaveProperty("model");
+      }
+    } finally {
+      x.b.close();
+      inferenceOffers = [];
+      optedIn = false;
+    }
+  });
+}
+
+test("a refused rejoin with an inherited chat id stays refused on a plain retry after restart", async () => {
+  calls = [];
+  const name = "refused-rejoin";
+  const options = { keyless: true, env: { ACPMUX_SESSION_ID: name } };
+  let x = bridge(name, options);
+  try {
+    const { sessionId } = await x.cmux.request<{ sessionId: string }>("session/new", { _meta: { acpmux: { inferenceMode: "free" } } });
+    new SessionStore(x.statePath).put("old", { agent: "claude", chat: name, threadId: "th_deleted", size: "sm", mode: "default", createdAt: 1 });
+    const prompt = [{ type: "text", text: '<restored_transcript note="restore">prior</restored_transcript>' }];
+    await expect(x.cmux.request("session/prompt", { sessionId, prompt })).rejects.toThrow("Start a new chat");
+    x.b.close();
+    x = bridge(name, options);
+    await x.cmux.request("session/resume", { sessionId });
+    let refusal: Error | undefined;
+    void x.prompt(sessionId).catch((error: Error) => { refusal = error; });
+    await until(() => refusal ?? created());
+    expect(created()).toBeUndefined();
+    expect(refusal?.message).toContain("Start a new chat");
+  } finally {
+    x.b.close();
+  }
+});
+
+test("only a fresh keyless chat can inherit the opted-in Free default", async () => {
+  for (const scenario of ["fresh", "inherited-shell", "restored", "no-consent", "own-login", "credit-only"] as const) {
+    calls = [];
+    optedIn = scenario !== "no-consent";
+    inferenceOffers = [{ agent: "claude", model: "particle/shared", inference_mode: "free", preselect: "no_login", credits_required: scenario === "credit-only" }];
+    const inherited = scenario === "inherited-shell";
+    const x = bridge(`particle-default-${scenario}`, { keyless: scenario !== "own-login", env: inherited ? { ACPMUX_SESSION_ID: "unrelated" } : {} });
+    try {
+      const sessionId = await x.open();
+      if (inherited) {
+        new SessionStore(x.statePath).put("other", { agent: "claude", chat: "unrelated", threadId: "th_deleted", size: "sm", mode: "default", createdAt: 1 });
+      }
+      const text = scenario === "restored" ? '<restored_transcript note="restored">private history</restored_transcript>' : "hello";
+      void x.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+      await until(created);
+      if (inherited) expect(calls.some((c) => c.path === "GET /v1/threads/th_deleted")).toBe(false);
+      if (scenario === "fresh" || inherited) expect(created()!.body).toMatchObject({ model: "particle/shared", inferenceMode: "free" });
+      else expect(created()!.body).not.toHaveProperty("inferenceMode");
+      if (scenario === "own-login") expect(created()!.body).toHaveProperty("credentials");
+    } finally {
+      x.b.close();
+      inferenceOffers = [];
+      optedIn = false;
+    }
+  }
+}, 30_000);
 
 test("a start the plan refuses makes no thread, and its folder and login are dropped", async () => {
   calls = [];

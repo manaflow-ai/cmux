@@ -1,4 +1,4 @@
-import type { CreateThreadRequest, MachineSize, Principal, PromptPart } from "@cloud-ts/protocol";
+import { isInferenceMode, NEW_INFERENCE_CHAT, type CreateThreadRequest, type MachineSize, type Principal, type PromptPart } from "@cloud-ts/protocol";
 import type { Control } from "./control.ts";
 import { visibleTo } from "./control.ts";
 import { snapshotMachine } from "./features/snapshot-hooks.ts";
@@ -36,6 +36,33 @@ export function coreRoutes(control: Control): Routes {
   const machineFor = (id: string, p: Principal | null) => {
     const m = control.getMachine(id);
     return m && visibleTo(p, m.teamId) ? m : null;
+  };
+  // A pinned request uses a path an old control plane cannot dispatch. Both versions keep the
+  // same authentication, thread visibility, admission and idempotency checks.
+  const create = (pinned: boolean): RouteHandler => async (req, rc) => {
+    const b = (await req.json().catch(() => ({}))) as CreateThreadRequest;
+    if (pinned && !isInferenceMode(b?.inferenceMode)) return json({ error: "Unknown inference mode" }, 400);
+    try {
+      return json({ thread: control.createThread(b, rc.principal) });
+    } catch (e) {
+      return failed(e, 400);
+    }
+  };
+  const prompt = (pinned: boolean): RouteHandler => async (req, rc) => {
+    const t = control.getThread(req.params.id!);
+    if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
+    const b = (await req.json()) as { text?: string; content?: PromptPart[]; steer?: boolean; inferenceMode?: unknown; submissionId?: string };
+    if (pinned && (!isInferenceMode(b?.inferenceMode) || t.inferenceMode !== b.inferenceMode)) return json({ error: NEW_INFERENCE_CHAT }, 400);
+    try {
+      let replayFrom: number | undefined;
+      const promptId = await control.prompt(t.id, b.text ?? "", {
+        content: b.content, steer: b.steer, submissionId: b.submissionId,
+        onReplay: (seq) => { replayFrom = seq; },
+      });
+      return json({ ok: true, promptId, replayFrom });
+    } catch (e) {
+      return failed(e, 400);
+    }
   };
   return {
     "GET /v1/health": { public: true, handler: () => json({ ok: true }) },
@@ -84,10 +111,8 @@ export function coreRoutes(control: Control): Routes {
       const all = control.listThreads(rc.principal);
       return json({ threads: ref === null ? all : all.filter((t) => t.clientRef === ref) });
     },
-    "POST /v1/threads": async (req, rc) => {
-      const b = (await req.json().catch(() => ({}))) as CreateThreadRequest;
-      return json({ thread: control.createThread(b, rc.principal) });
-    },
+    "POST /v1/threads": create(false),
+    "POST /v1/pinned/threads": create(true),
     "GET /v1/threads/:id": (req, rc) => {
       const t = control.getThread(req.params.id!);
       return t && visibleTo(rc.principal, t.teamId) ? json({ thread: t }) : json({ error: "not found" }, 404);
@@ -98,21 +123,8 @@ export function coreRoutes(control: Control): Routes {
       const since = Number(new URL(req.url).searchParams.get("since") ?? 0);
       return json({ events: control.events(t.id, since) });
     },
-    "POST /v1/threads/:id/prompt": async (req, rc) => {
-      const t = control.getThread(req.params.id!);
-      if (!t || !visibleTo(rc.principal, t.teamId)) return json({ error: "not found" }, 404);
-      const b = (await req.json()) as { text?: string; content?: PromptPart[]; steer?: boolean; submissionId?: string };
-      try {
-        let replayFrom: number | undefined;
-        const promptId = await control.prompt(t.id, b.text ?? "", {
-          content: b.content, steer: b.steer, submissionId: b.submissionId,
-          onReplay: (seq) => { replayFrom = seq; },
-        });
-        return json({ ok: true, promptId, replayFrom });
-      } catch (e) {
-        return failed(e, 400);
-      }
-    },
+    "POST /v1/threads/:id/prompt": prompt(false),
+    "POST /v1/pinned/threads/:id/prompt": prompt(true),
     // The person is writing this chat's next prompt: a sleeping machine is woken now. Answered at once.
     "POST /v1/threads/:id/wake": (req, rc) => {
       const t = control.getThread(req.params.id!);

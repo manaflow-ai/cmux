@@ -120,6 +120,50 @@ const opened = (token: string | undefined, extra: Handshake = {}): Handshake => 
   ...(token ? { cloudStartHandoff: token } : {}),
 });
 
+test("the new Cloud tab gets the selected model and route together once, never on reconnect", () => {
+  for (const inferenceMode of ["free", "free_zdr", "zdr"] as const) {
+    const store = memoryStore();
+    const agent = { harness: "claude", model: "particle-ai/particle-1", inferenceMode };
+    const token = handCloudStart(store, { agent }, 1_000, "route");
+    expect(token).toBe("route");
+    expect(receiveHandedCloudStart(opened(token), true, store, 1_010).agent).toBeUndefined();
+    expect(
+      receiveHandedCloudStart(opened(token, { sessionId: "existing" }), false, store, 1_020).agent,
+    ).toBeUndefined();
+    expect(receiveHandedCloudStart(opened(token), false, store, 1_030).agent).toEqual(agent);
+    expect(receiveHandedCloudStart(opened(token), false, store, 1_040).agent).toBeUndefined();
+    expect(store.size()).toBe(0);
+  }
+});
+
+test("an invalid or unconsumable route never falls back to its model alone", () => {
+  const store = memoryStore();
+  const valid = { harness: "claude", model: "particle-ai/particle-1", inferenceMode: "zdr" as const };
+  for (const changed of [
+    { inferenceMode: "credits" },
+    { inferenceMode: null },
+    { inferenceMode: true },
+    { model: undefined },
+    { model: "default" },
+    { model: "particle-ai/" },
+    { harness: "codex" },
+  ]) {
+    store.setItem("cmux.cloudCommand.handoff.invalid", JSON.stringify({ agent: { ...valid, ...changed }, at: 100 }));
+    expect(takeHandedCloudStart(store, "invalid", 150)).toBeUndefined();
+    expect(store.size()).toBe(0);
+  }
+  expect(handCloudStart(store, { agent: { ...valid, model: "default" } }, 100, "invalid")).toBeUndefined();
+  const token = handCloudStart(store, { agent: valid }, 100, "locked")!;
+  const locked = {
+    ...store,
+    removeItem: () => {
+      throw new Error("read only");
+    },
+  };
+  expect(takeHandedCloudStart(locked, token, 150)).toBeUndefined();
+  expect(takeHandedCloudStart(store, token, 100 + HANDED_CLOUD_START_TTL_MS + 1)).toBeUndefined();
+});
+
 test("a /side --on cloud prompt reaches the tab opened with its token, once", () => {
   const store = memoryStore();
   const token = handCloudStart(store, { prompt: "fix the tests" }, 1_000, "token-side-0000000001");

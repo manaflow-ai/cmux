@@ -55,6 +55,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudSignInCancel: "cloudSignInCancel"
         case .cloudPlanSubscribe: "cloudPlanSubscribe"
         case .cloudInferenceConsent: "cloudInferenceConsent"
+        case .cloudInference(let action): action.rawValue
         case .cloudLimitAsk: "cloudLimitAsk"
         case .sandboxState: "sandboxState"
         case .chooseFolder: "chooseFolder"

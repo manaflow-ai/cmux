@@ -1,4 +1,4 @@
-//! `cmux auth token [--team T] [--json]`: a short-lived cmux access token from
+//! `cmux auth token [--team T | --machine-routes | --inference] [--json]`: a short-lived cmux access token from
 //! the cmux app's signed-in session, for the platform API and the hosted MCP
 //! outside the app (cmux-platform#111, docs/cmux-next/auth-token.md).
 //!
@@ -35,9 +35,11 @@ pub(super) enum Invocation {
     },
     /// `--machine-routes`: a token for the team the app's Cloud machines are in (acpmux's Auto mode).
     MachineRoutesToken,
-    /// The bundled bridge already fixed its backend at startup. Do not
-    /// print a refreshed token for a different deployment.
+    /// Ask the app to check this Mac for the active account before a cmux models request.
+    InferenceToken,
+    /// Do not print a refreshed token when the bridge's backend has changed.
     ForIssuer(String),
+    InferenceForIssuer(String),
 }
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
@@ -270,47 +272,82 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         }
     };
     let mut team = None;
-    if let [arg] = tail
-        && let Some(issuer) = arg.strip_prefix("--expect-api-origin=")
-        && !issuer.is_empty()
-    {
-        return Ok(Invocation::ForIssuer(issuer.to_owned()));
-    }
-    let mut machine_routes = false;
+    let mut purpose = None;
+    let mut issuer = None;
     let mut args = tail.iter();
     while let Some(arg) = args.next() {
-        if arg == "--machine-routes" {
-            machine_routes = true;
+        if let Some(origin) = arg.strip_prefix("--expect-api-origin=") {
+            if origin.is_empty() || issuer.is_some() {
+                return Err(UsageError::new(app.unexpected_argument.replace("{value}", arg)));
+            }
+            issuer = Some(origin.to_owned());
+            continue;
+        }
+        let selected = match arg.as_str() {
+            "--machine-routes" => Some(Invocation::MachineRoutesToken),
+            "--inference" => Some(Invocation::InferenceToken),
+            _ => None,
+        };
+        if let Some(selected) = selected {
+            if purpose.as_ref().is_some_and(|prior| prior != &selected) {
+                return Err(UsageError::new(app.unexpected_argument.replace("{value}", arg)));
+            }
+            purpose = Some(selected);
             continue;
         }
         let value = if let Some(value) = arg.strip_prefix("--team=") {
             value.to_owned()
         } else if arg == "--team" {
             args.next()
+                .filter(|value| !value.starts_with("--"))
                 .ok_or_else(|| UsageError::new(app.missing_value.replace("{flag}", arg)))?
                 .clone()
         } else {
             return Err(UsageError::new(app.unexpected_argument.replace("{value}", arg)));
         };
-        team = Some(value.trim().to_owned()).filter(|team| !team.is_empty());
+        team = Some(value.trim().to_owned());
     }
-    match (machine_routes, team) {
-        (true, Some(_)) => {
-            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")))
+    if team.is_some() && (purpose.is_some() || issuer.is_some()) {
+        return Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")));
+    }
+    match (purpose, issuer) {
+        (Some(Invocation::InferenceToken), Some(origin)) => {
+            Ok(Invocation::InferenceForIssuer(origin))
         }
-        (true, None) => Ok(Invocation::MachineRoutesToken),
-        (false, team) => Ok(Invocation::Token { team }),
+        (Some(_), Some(_)) => {
+            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--machine-routes")))
+        }
+        (None, Some(origin)) => Ok(Invocation::ForIssuer(origin)),
+        (Some(purpose), None) => Ok(purpose),
+        (None, None) => Ok(Invocation::Token { team: team.filter(|t| !t.is_empty()) }),
     }
 }
 
-/// The app method's params for `--machine-routes`: a token for the team the app makes and lists
-/// this Mac's Cloud machines in, not the active one (`CloudAccessToken.machineRoutesTeam`). Auto
-/// mode's store finds the person's Cloud machine in the token's team (chat-move readback, run
-/// 46827880157: the active team had none, the personal team 18). An app before this ignores it.
-pub(super) fn machine_routes_request() -> Map<String, Value> {
-    let mut params = Map::new();
-    params.insert("purpose".into(), json!("machine-routes"));
-    params
+impl Invocation {
+    /// The app chooses the team for a purpose. Machine routes use its Cloud machines team,
+    /// while inference must follow the active account's device verification and consent.
+    fn params(&self) -> Option<Value> {
+        match self {
+            Self::Help => None,
+            Self::Token { team } => Some(Value::Object(request(team.as_deref()))),
+            Self::MachineRoutesToken => Some(json!({ "purpose": "machine-routes" })),
+            Self::ForIssuer(_) => Some(Value::Object(request(None))),
+            Self::InferenceToken | Self::InferenceForIssuer(_) => {
+                Some(json!({ "purpose": "inference" }))
+            }
+        }
+    }
+
+    fn accepts_issuer(&self, value: &Value) -> bool {
+        match self {
+            Self::ForIssuer(origin) | Self::InferenceForIssuer(origin) => {
+                matches_issuer(value, origin)
+            }
+            Self::Help | Self::Token { .. } | Self::MachineRoutesToken | Self::InferenceToken => {
+                true
+            }
+        }
+    }
 }
 
 /// The app method's params.
@@ -348,24 +385,18 @@ fn matches_issuer(value: &Value, expected: &str) -> bool {
 
 pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     let messages = &crate::localization::catalog().auth_token;
-    let params = match &invocation {
-        Invocation::Help => {
-            let mut stdout = std::io::stdout().lock();
-            let _ = stdout.write_all(messages.usage.as_bytes());
-            let _ = stdout.flush();
-            return 0;
-        }
-        Invocation::Token { team } => request(team.as_deref()),
-        Invocation::MachineRoutesToken => machine_routes_request(),
-        Invocation::ForIssuer(_) => request(None),
+    let Some(params) = invocation.params() else {
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(messages.usage.as_bytes());
+        let _ = stdout.flush();
+        return 0;
     };
     let mut stream = match super::app::connect_command(global) {
         Ok(stream) => stream,
         Err(error) => return super::wire::print_local_error(&error, global.output, 3),
     };
-    let params = Value::Object(params);
     match super::app::request(&mut stream, "auth.token", params, AUTH_TOKEN_TIMEOUT) {
-        Ok(Ok(value)) if matches!(&invocation,Invocation::ForIssuer(issuer) if !matches_issuer(&value,issuer)) => {
+        Ok(Ok(value)) if !invocation.accepts_issuer(&value) => {
             super::app::failure("app.issuer_changed", messages.no_token, global.output, 1)
         }
         Ok(Ok(value)) => match global.output {

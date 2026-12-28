@@ -155,18 +155,26 @@ test("the ask is short: how much more in its title, who may keep the data, where
   const { port, sent } = fakePort();
   const { doc, button } = await render(consentView(tiers()), port, on);
   const text = doc.body.textContent ?? "";
-  expect(text).toContain("Particle may retain and use your prompts and outputs.");
+  expect(text).toContain("cmux and Particle may keep and use this chat’s history");
+  expect(text).toContain("prompts, responses, files and tool results");
+  expect(text).toContain("train and improve models");
   // The ask is short: the gain in its title, who may keep the data, and where it is turned off. No list.
   expect(text).toContain("Get 5× more included usage?");
   expect(text).toContain("You can turn this off in Settings");
+  expect(text).toContain("Start a new chat to change how your data is handled.");
+  expect(text).not.toContain("from your next message");
   expect(doc.querySelector('[data-testid="inference-consent-points"]')).toBeNull();
   // It names the models shared-data mode covers.
   expect(doc.querySelector('[data-testid="inference-consent-models"]')?.textContent).toContain("Particle-1");
   expect(doc.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(doc.querySelector('[data-testid="inference-consent-team"]')).toBeNull();
-  // The default is "Not now": pressing it changes nothing.
-  expect(doc.activeElement).toBe(button("inference-consent-not-now"));
-  await act(async () => button("inference-consent-not-now").click());
+  // Base UI focuses the default action on the next frame, after React settles.
+  await act(async () => {
+    await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+  });
+  const notNow = button("inference-consent-not-now");
+  expect(doc.activeElement?.getAttribute("data-testid")).toBe("inference-consent-not-now");
+  await act(async () => notNow.click());
   expect(on).toEqual({ closed: 1, agreed: [] });
   expect(sent).toEqual([]);
 });
@@ -181,7 +189,9 @@ test("free for everyone signed in: the title says free, and the lead says cmux k
   const { doc } = await render(view, port, on);
   const text = doc.body.textContent ?? "";
   expect(text).toContain("Use Particle free with shared data?");
-  expect(text).toContain("Particle and cmux may keep and use your prompts and outputs to improve and train models.");
+  expect(text).toContain("cmux and Particle may keep and use this chat’s history");
+  expect(text).toContain("prompts, responses, files and tool results");
+  expect(text).toContain("train and improve models");
   expect(text).toContain("Free while signed in, within fair-use limits.");
   expect(text).not.toContain("more included usage");
   expect(consentView(tiers())).toMatchObject({ free: false });

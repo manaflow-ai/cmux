@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "ينطبق هذا على المحادثات التي تستخدم {models}."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Ovo se odnosi na razgovore u kojima se koriste modeli {models}."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Gælder for chats, der bruger {models}."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Gilt für Chats mit {models}."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "value" : "Applies to chats using {models}."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Se aplica a los chats que usan {models}."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "S’applique aux discussions utilisant {models}."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Si applica alle chat che usano {models}."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{models} のチャットに適用されます。他のモデルは共有されません。"
+            "value" : "{models} を使うチャットに適用されます。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "អនុវត្តចំពោះការជជែកដែលប្រើ {models}។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "{models} 모델을 사용하는 채팅에 적용됩니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Gjelder samtaler som bruker {models}."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Dotyczy czatów korzystających z modeli {models}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Aplica-se às conversas que usam {models}."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Это относится к чатам, в которых используются модели {models}."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "ใช้กับแชทที่ใช้ {models}"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "{models} kullanılan sohbetler için geçerlidir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Це стосується чатів, у яких використовуються моделі {models}."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "Áp dụng cho các cuộc trò chuyện sử dụng {models}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "适用于使用 {models} 的聊天。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Applies to chats on {models}. Other models are not shared."
+            "state" : "translated",
+            "value" : "適用於使用 {models} 的對話。"
           }
         }
       }

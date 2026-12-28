@@ -1,7 +1,108 @@
 //! The `acpmux new` (and `run`, `exec`) argument grammar, split from `command.rs`.
 
 use clap::Args;
+use cmux_json::JsonSet as _;
+use serde_json::{Value, json};
 use std::path::PathBuf;
+
+/// The privacy and billing choice carried by a new cmux model chat. The account service still
+/// checks consent, eligibility and limits. The CLI never supplies a choice of its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub enum InferenceMode {
+    /// Shared data, within the account's free limit. Requires prior consent.
+    Free,
+    /// Use only the free zero data retention trial.
+    FreeZdr,
+    /// Use the account's paid zero data retention allowance.
+    Zdr,
+}
+
+/// The initialize feature id and ACP metadata field for explicit inference routes.
+pub const INFERENCE_FEATURE: &str = "inferenceMode";
+
+impl InferenceMode {
+    /// The same spelling for the hand-written cmux grammar and the acpmux parser.
+    pub fn parse(value: &str) -> Option<Self> {
+        <Self as clap::ValueEnum>::from_str(value, false).ok()
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::FreeZdr => "free_zdr",
+            Self::Zdr => "zdr",
+        }
+    }
+
+    /// The daemon checks the resolved endpoint as well. Only it can distinguish a user's
+    /// profile also named cmux, so leave an omitted mode absent until that check.
+    pub fn supports(harness: Option<&str>) -> bool {
+        use crate::config::{CLOUD_V2_PROFILE, CMUX_MODELS_PROFILE};
+        matches!(harness, Some(CMUX_MODELS_PROFILE | "cmux-models" | CLOUD_V2_PROFILE))
+    }
+}
+
+/// Both CLIs use the same recovery instructions. cmux selects its catalog from
+/// the person's settings, while standalone acpmux follows the caller's locale.
+#[derive(Clone, Copy, Debug)]
+pub struct MissingInferenceFeature;
+
+impl MissingInferenceFeature {
+    pub const ENGLISH: &str = "The running daemon does not support --inference-mode. Restart cmux and run this command again.";
+    pub const JAPANESE: &str = "実行中のデーモンは --inference-mode に対応していません。cmux を再起動して、このコマンドをもう一度実行してください。";
+
+    pub(crate) fn message(self) -> &'static str {
+        if crate::sender_env::japanese(crate::tool_env::var) {
+            Self::JAPANESE
+        } else {
+            Self::ENGLISH
+        }
+    }
+}
+
+/// Validation failures for an explicit inference route. These are user-facing
+/// before a daemon connection exists, so standalone `acpmux` localizes them
+/// from the caller's locale just like the cmux CLI does from its catalog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InferenceValidationError {
+    UnsupportedHarness,
+    ReusedRouteMismatch,
+}
+
+impl InferenceValidationError {
+    pub const UNSUPPORTED_HARNESS_EN: &str =
+        "--inference-mode requires a cmux, cmux-models or cloud-v2 harness";
+    pub const UNSUPPORTED_HARNESS_JA: &str =
+        "--inference-mode には cmux、cmux-models、cloud-v2 のいずれかのハーネスが必要です。";
+    pub const REUSED_ROUTE_MISMATCH_EN: &str =
+        "The existing chat does not match this inference route. Choose a new --name.";
+    pub const REUSED_ROUTE_MISMATCH_JA: &str =
+        "既存のチャットはこの推論ルートに一致しません。新しい --name を選択してください。";
+
+    pub(crate) fn message(self) -> &'static str {
+        let japanese = crate::sender_env::japanese(crate::tool_env::var);
+        match (self, japanese) {
+            (Self::UnsupportedHarness, false) => Self::UNSUPPORTED_HARNESS_EN,
+            (Self::UnsupportedHarness, true) => Self::UNSUPPORTED_HARNESS_JA,
+            (Self::ReusedRouteMismatch, false) => Self::REUSED_ROUTE_MISMATCH_EN,
+            (Self::ReusedRouteMismatch, true) => Self::REUSED_ROUTE_MISMATCH_JA,
+        }
+    }
+}
+
+/// Refuse an explicit inference route when the connected daemon predates the
+/// `inferenceMode` field. Older daemons ignore unknown metadata, so sending the
+/// request would silently fall back to their default route.
+pub fn require_inference_feature(
+    requested: bool,
+    daemon_supports: bool,
+) -> Result<(), MissingInferenceFeature> {
+    if requested && !daemon_supports {
+        return Err(MissingInferenceFeature);
+    }
+    Ok(())
+}
 
 #[derive(Args)]
 pub struct NewArgs {
@@ -47,6 +148,9 @@ pub struct NewArgs {
     /// (`claude/opus`, `codex/gpt-5.5`, `opencode/zai/glm-5.1`). Omitted: the default harness and its defaults.
     #[arg(long, short, visible_alias = "harness")]
     pub model: Option<String>,
+    /// Pick the data and billing route for a cmux model. A child inherits its parent's route.
+    #[arg(long, value_enum, requires = "model", conflicts_with = "parent")]
+    pub inference_mode: Option<InferenceMode>,
     /// Thinking effort: default, low, medium, high, xhigh, max (Codex adds ultra).
     #[arg(long, short)]
     pub effort: Option<String>,
@@ -144,6 +248,46 @@ pub struct NewArgs {
 }
 
 impl NewArgs {
+    /// Start metadata shared by new, run and exec. Validate before contacting a daemon or
+    /// reserving a machine, and send the mode as typed ACP metadata, never as an env variable.
+    pub(crate) fn target_meta(&self) -> Result<Value, InferenceValidationError> {
+        let mut meta = json!({});
+        if let Some(spec) = &self.model {
+            let (harness, model) = super::orchestrate::split_target(spec);
+            meta.set("harness", json!(harness));
+            if let Some(model) = model {
+                meta.set("model", json!(model));
+            }
+        }
+        if let Some(mode) = self.inference_mode {
+            if !InferenceMode::supports(meta.get("harness").and_then(Value::as_str)) {
+                return Err(InferenceValidationError::UnsupportedHarness);
+            }
+            meta.set(crate::session_env::inference::FIELD, json!(mode.as_str()));
+        }
+        Ok(meta)
+    }
+
+    /// A named launch may resume an empty session and send its first prompt without creating
+    /// a session. In that case the daemon never sees our new-session metadata.
+    pub(crate) fn check_inference_reuse(
+        &self,
+        info: &Value,
+    ) -> Result<(), InferenceValidationError> {
+        let Some(mode) = self.inference_mode else {
+            return Ok(());
+        };
+        let requested =
+            self.model.as_deref().map(|spec| super::orchestrate::split_target_raw(spec).0);
+        if requested.as_deref() != info.get("harness").and_then(Value::as_str)
+            || info.get(crate::session_env::inference::FIELD).and_then(Value::as_str)
+                != Some(mode.as_str())
+        {
+            return Err(InferenceValidationError::ReusedRouteMismatch);
+        }
+        Ok(())
+    }
+
     /// Normalize legacy spellings before launch preparation, so every later path sees the same
     /// name, target, and wait behavior.
     pub fn apply_compat(&mut self) -> Vec<&'static str> {
