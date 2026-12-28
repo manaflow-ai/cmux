@@ -33,6 +33,39 @@ public nonisolated enum GhosttyConfigWorkingDirectory: Equatable, Sendable {
     /// `value` after the `working-directory` lines of one config file's `text`. An empty value
     /// resets the key to Ghostty's default (unset), as an empty value does for any Ghostty key.
     static func value(configText text: String, after value: Self? = nil) -> Self? {
+        var copy = text
+        let fast: Self?? = copy.withUTF8 { buf in
+            if GhosttyConfigLineScanner.hasNonASCIINewline(buf) { return nil }
+            let count = buf.count
+            var result = value
+            var i = 0
+            while i < count {
+                while i < count, GhosttyConfigLineScanner.isASCIINewline(buf[i]) { i += 1 }
+                if i >= count { break }
+                let lineStart = i
+                while i < count, !GhosttyConfigLineScanner.isASCIINewline(buf[i]) { i += 1 }
+                let lineEnd = i
+                guard let (lo, hi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lineStart, hi: lineEnd) else { return nil }
+                guard hi - lo >= 18, buf[lo] == 0x77 else { continue } // 'w' ("working-directory=")
+                guard let eq = GhosttyConfigLineScanner.findByte(buf, lo: lo, hi: hi, byte: 0x3D) else { continue }
+                guard let (kLo, kHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lo, hi: eq) else { return nil }
+                guard GhosttyConfigLineScanner.equals(buf, lo: kLo, hi: kHi, "working-directory") else { continue }
+                guard let (rawVLo, rawVHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: eq + 1, hi: hi) else { return nil }
+                var vLo = rawVLo, vHi = rawVHi
+                if vHi - vLo >= 2, buf[vLo] == 0x22, buf[vHi - 1] == 0x22 { vLo += 1; vHi -= 1 }
+                if vLo == vHi {
+                    result = nil
+                } else if GhosttyConfigLineScanner.equals(buf, lo: vLo, hi: vHi, "home") {
+                    result = .home
+                } else if GhosttyConfigLineScanner.equals(buf, lo: vLo, hi: vHi, "inherit") {
+                    result = .inherit
+                } else {
+                    result = .path(GhosttyConfigLineScanner.decode(buf, lo: vLo, hi: vHi))
+                }
+            }
+            return .some(result)
+        }
+        if let fast { return fast }
         var result = value
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
