@@ -259,10 +259,17 @@ export function ChiefBackendPicker({
                 onChange({ ...engine, harness: effectiveHarness, model: event.target.value.trim() }, false)
               }
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  onChange({ ...engine, harness: effectiveHarness, model: event.currentTarget.value.trim() }, true);
+                if (
+                  event.key !== "Enter" ||
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229
+                ) {
+                  return;
                 }
+                event.preventDefault();
+                if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                onChange({ ...engine, harness: effectiveHarness, model: event.currentTarget.value.trim() }, true);
               }}
             />
           </div>
