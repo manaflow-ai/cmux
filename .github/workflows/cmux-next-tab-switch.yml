@@ -144,7 +144,8 @@ env:
   # measure_hosts reports online non-display hosts while no display Mac is free (exit 75 -> verdict "not measured").
   QUEUE_WAIT_S: "180"
   # The check run a detached window step's display Mac posts on the measured commit (the frames job's WINDOW_H).
-  REPORT_CHECK: cmux-next tab switch (measured, report-only)
+  # Must match cmux-ci --report-check charset (letters, digits, spaces or ._()/:+-; no commas).
+  REPORT_CHECK: cmux-next tab switch (measured / report-only)
 
 jobs:
   scope:
@@ -254,8 +255,11 @@ jobs:
           import json, sys
           try:
               with open(sys.argv[1]) as f:
-                  hosts = [h for h in json.load(f).get("measure_hosts") or [] if h.get("online")]
-          except (OSError, ValueError, AttributeError) as e:
+                  all_hosts = json.load(f).get("measure_hosts") or []
+              hosts = [h for h in all_hosts if h.get("online")]
+              if any("display" in h for h in all_hosts):
+                  hosts = [h for h in hosts if h.get("display")]
+          except (OSError, ValueError, AttributeError, TypeError) as e:
               print(f"admit: the measure-host table could not be read ({e}); submitting")
               raise SystemExit
           queued = max((int(h.get("queued_eligible") or 0) for h in hosts), default=0)

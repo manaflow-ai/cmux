@@ -1,5 +1,4 @@
 # Functions the React Compiler skips, per file, from before the rule (scripts/check-compiler-bails.mjs). Only moves down.
 src/agent-session/acpmux/App.tsx	1
 src/agent-session/acpmux/ComposerQueue.tsx	1
-src/agent-session/acpmux/QuickModelColumns.tsx	1
 src/agent-session/acpmux/VirtualTranscript.tsx	1

@@ -38,7 +38,8 @@ impl MachineAgentMessages {
     }
 }
 
-pub(super) const ENGLISH: MachineAgentMessages = MachineAgentMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> MachineAgentMessages { cmux_embed::packed_struct!(MachineAgentMessages {
     help: "\
 cmux machine-agent - share one local cmux session through a remote service
 
@@ -73,9 +74,10 @@ edits shell files. It needs a signed-in session with the configured host.
     invalid_cloud_port: "Invalid --cloud-port value: {value}",
     cloud_port_cannot_be_zero: "--cloud-port cannot be zero",
     unknown_argument: "Unknown machine-agent argument: {argument}",
-};
+}) }
 
-pub(super) const JAPANESE: MachineAgentMessages = MachineAgentMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> MachineAgentMessages { cmux_embed::packed_struct!(MachineAgentMessages {
     help: "\
 cmux machine-agent - ローカルの cmux セッションをリモートサービス経由で共有
 
@@ -110,4 +112,4 @@ cmux machine-agent - ローカルの cmux セッションをリモートサー�
     invalid_cloud_port: "--cloud-port の値が無効です: {value}",
     cloud_port_cannot_be_zero: "--cloud-port に 0 は指定できません",
     unknown_argument: "不明な machine-agent 引数です: {argument}",
-};
+}) }
