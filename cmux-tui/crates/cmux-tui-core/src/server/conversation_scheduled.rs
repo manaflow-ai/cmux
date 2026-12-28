@@ -5,6 +5,7 @@
 //! lists, edits, cancels or sends it now; one sender thread commits each
 //! message when it comes due, as its author.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -216,7 +217,7 @@ pub fn start_scheduled_sender(mux: &Arc<Mux>) {
     let weak = Arc::downgrade(mux);
     let _ = std::thread::Builder::new()
         .name("conversation-scheduled".into())
-        .spawn(move || run_sender(&weak));
+        .spawn_erased(move || run_sender(&weak));
 }
 
 fn run_sender(weak: &Weak<Mux>) {

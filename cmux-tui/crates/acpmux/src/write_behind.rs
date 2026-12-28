@@ -11,6 +11,7 @@
 //! link makes one write per disk round, not one per change. Writes run in queue order, one at
 //! a time, so the last change queued is the last one on disk.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -64,8 +65,9 @@ impl<T: Send + 'static> WriteBehind<T> {
             state.running = true;
         }
         let shared = self.shared.clone();
-        let spawned =
-            std::thread::Builder::new().name("write-behind".into()).spawn(move || drain(&shared));
+        let spawned = std::thread::Builder::new()
+            .name("write-behind".into())
+            .spawn_erased(move || drain(&shared));
         if spawned.is_err() {
             // No thread to be had: write here, as before, rather than lose the change.
             drain(&self.shared);

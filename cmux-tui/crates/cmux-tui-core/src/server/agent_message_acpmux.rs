@@ -5,6 +5,7 @@
 //! requires for `_acpmux/prompt_withdraw`, and never starts acpmux.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
@@ -182,7 +183,7 @@ impl crate::mux::Mux {
         let spawned = std::thread::Builder::new()
             .name("mux-agent-message-prompt".into())
             .stack_size(PROMPT_THREAD_STACK_BYTES)
-            .spawn(move || {
+            .spawn_erased(move || {
                 let answer = caller.call("session/prompt", params, ACCEPT_TIMEOUT);
                 let _ = heard.try_send(Heard::Answered(answer));
             });

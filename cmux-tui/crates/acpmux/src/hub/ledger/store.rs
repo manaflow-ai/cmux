@@ -1,5 +1,6 @@
 //! `<home>/ledger/turns.jsonl`: the fold at start, the writer thread, and compaction.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -354,10 +355,11 @@ pub(crate) fn spawn_writer(
         awaiting_seed,
         state,
     };
-    let spawned = std::thread::Builder::new().name("acpmux-ledger".into()).spawn(move || {
-        let _end = end_tx;
-        writer.run(rx);
-    });
+    let spawned =
+        std::thread::Builder::new().name("acpmux-ledger".into()).spawn_erased(move || {
+            let _end = end_tx;
+            writer.run(rx);
+        });
     match spawned {
         Ok(handle) => Some((tx, WriterThread { handle, ended })),
         Err(e) => {

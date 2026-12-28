@@ -26,6 +26,7 @@
 //! conversation principal is `remote_<install>`, never `user_local`.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -157,10 +158,11 @@ pub(super) fn serve_remote_entry_with(
     let shutdown = Arc::new(AtomicBool::new(false));
     let thread_shutdown = shutdown.clone();
     let thread_mux = mux.clone();
-    let thread = std::thread::Builder::new().name("mux-remote-entry".into()).spawn(move || {
-        let config = EntryConfig { entry_fs, record_checks };
-        accept_loop(&thread_mux, &listener, &thread_shutdown, &verifier, &gate, config);
-    })?;
+    let thread =
+        std::thread::Builder::new().name("mux-remote-entry".into()).spawn_erased(move || {
+            let config = EntryConfig { entry_fs, record_checks };
+            accept_loop(&thread_mux, &listener, &thread_shutdown, &verifier, &gate, config);
+        })?;
     Ok(RemoteEntryServer {
         path: path.to_path_buf(),
         identity,
@@ -206,9 +208,18 @@ fn accept_loop(
         };
         let (mux, verifier, gate, render_service) =
             (mux.clone(), verifier.clone(), gate.clone(), render_service.clone());
-        let _ = std::thread::Builder::new().name("mux-remote-conn".into()).spawn(move || {
-            serve_remote_connection(mux, stream, &verifier, gate, render_service, permit, config);
-        });
+        let _ =
+            std::thread::Builder::new().name("mux-remote-conn".into()).spawn_erased(move || {
+                serve_remote_connection(
+                    mux,
+                    stream,
+                    &verifier,
+                    gate,
+                    render_service,
+                    permit,
+                    config,
+                );
+            });
     }
 }
 

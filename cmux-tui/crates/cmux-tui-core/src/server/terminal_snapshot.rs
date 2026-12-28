@@ -61,6 +61,7 @@
 
 use crate::panic_free::JsonFields;
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -903,8 +904,8 @@ fn attach(
         frames: mux.control_clients().supports_capability(client, super::ATTACH_FRAMES_CAPABILITY),
     };
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
-    let spawned =
-        std::thread::Builder::new().name("mux-snapshot-attach-out".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("mux-snapshot-attach-out".into()).spawn_erased(
+        move || {
             if worker_committed.recv().is_ok() {
                 worker.run();
             } else {
@@ -914,7 +915,8 @@ fn attach(
                     worker.outbound_stream.id,
                 );
             }
-        });
+        },
+    );
     if let Err(error) = spawned {
         lifecycle.cancel();
         mux.control_clients().snapshot_viewers.unregister(client, surface_id, outbound_stream.id);

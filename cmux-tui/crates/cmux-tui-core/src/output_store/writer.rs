@@ -3,6 +3,7 @@
 //! then runs the turn that is due: the measurement of the terminals whose history grew
 //! (`memory_budget.rs`), the snapshot and tail pass (`snapshot.rs`), or both.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,7 @@ impl Writer {
         let state = self.state.clone();
         let thread = std::thread::Builder::new()
             .name("mux-output-store-writer".into())
-            .spawn(move || run(&mux, &state))?;
+            .spawn_erased(move || run(&mux, &state))?;
         *self.thread.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
         Ok(())
     }

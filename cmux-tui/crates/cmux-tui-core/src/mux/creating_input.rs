@@ -43,6 +43,7 @@
 
 use super::*;
 use crate::input_ids::{InputIds, UncertainWrite};
+use cmux_scope::ThreadBuilderExt as _;
 use std::ops::ControlFlow;
 
 /// The most bytes queued for one creating terminal; more is refused (`input.overflow`).
@@ -724,7 +725,7 @@ impl Mux {
         let mux = Arc::downgrade(self);
         let terminal_id = terminal_id.to_string();
         let spawned =
-            std::thread::Builder::new().name("input-queue-backstop".into()).spawn(move || {
+            std::thread::Builder::new().name("input-queue-backstop".into()).spawn_erased(move || {
                 let Some(mux) = mux.upgrade() else { return };
                 let inputs = &mux.creating_inputs;
                 let mut terminals = inputs.terminals.lock().unwrap_or_else(PoisonError::into_inner);

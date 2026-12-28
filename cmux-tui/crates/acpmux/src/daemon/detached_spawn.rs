@@ -1,4 +1,5 @@
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// Whether a daemon started from a process in the cgroup `contents` names (`/proc/self/cgroup`)
 /// must get its own scope. A child stays in its starter's cgroup whatever its session: started
@@ -240,7 +241,7 @@ pub(super) fn spawn_detached(
     // A lock-race loser exits promptly. Reap it even when its CLI caller keeps
     // running (stdio/TUI); an unwaited child left a zombie per retry. The waiting
     // thread never holds process exit open, and a detached child is never ended.
-    let _ = std::thread::Builder::new().name("acpmux-daemon-reap".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("acpmux-daemon-reap".into()).spawn_erased(move || {
         let _ = child.wait();
     });
     // Close this process's copy so end of file means the daemon closed it.
@@ -252,7 +253,7 @@ pub(super) fn spawn_detached(
         // child instead of imposing a wall-clock cutoff.
         let _ = std::thread::Builder::new()
             .name("acpmux-person-key".into())
-            .spawn(move || hand_key(ours, &key));
+            .spawn_erased(move || hand_key(ours, &key));
     }
     Ok((reader, child_pid))
 }

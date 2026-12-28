@@ -8,6 +8,7 @@
 //! notification (kqueue on macOS, pidfd on Linux), and TTLs by one thread
 //! that sleeps until the earliest deadline and is woken by new deadlines.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashSet;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
@@ -181,13 +182,14 @@ fn spawn_watch(
     }
     let weak = Arc::downgrade(mux);
     let thread_key = key.clone();
-    let spawned = std::thread::Builder::new().name("cmux-status-owner".into()).spawn(move || {
-        let outcome = wait(&weak);
-        lock(watched()).remove(&thread_key);
-        if let (Watch::Ended, Some(mux)) = (outcome, weak.upgrade()) {
-            clear_now(&mux, &end);
-        }
-    });
+    let spawned =
+        std::thread::Builder::new().name("cmux-status-owner".into()).spawn_erased(move || {
+            let outcome = wait(&weak);
+            lock(watched()).remove(&thread_key);
+            if let (Watch::Ended, Some(mux)) = (outcome, weak.upgrade()) {
+                clear_now(&mux, &end);
+            }
+        });
     if let Err(error) = spawned {
         lock(watched()).remove(&key);
         eprintln!("cmux-tui: status owner watch failed to start: {error}");

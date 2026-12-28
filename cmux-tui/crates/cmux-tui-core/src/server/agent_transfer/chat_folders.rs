@@ -17,6 +17,7 @@
 //! Cloud host): the Mac's link client arrives that way. Adds of one daemon run one at a time, so
 //! two adds never set the list from the same old one.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -195,7 +196,7 @@ pub(super) fn try_handle(
     let spawned = std::thread::Builder::new()
         .name("mux-chat-folder-add".into())
         .stack_size(THREAD_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let result = run(&socket, &add);
             reply(&worker_writer, worker_id, result);
         });

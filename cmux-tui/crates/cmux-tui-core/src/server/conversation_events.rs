@@ -4,6 +4,7 @@
 //! committed op, so a missed rev is detected and ends the stream with `gap`.
 
 use crate::panic_free::JsonFields;
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 
@@ -139,7 +140,7 @@ pub(super) fn start(mux: Arc<Mux>, client: u64, writer: MessageWriter, start: Ev
     let spawned = std::thread::Builder::new()
         .name("mux-resource-conversation-events".into())
         .stack_size(crate::server::RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || run(&worker_mux, client, &worker_writer, start));
+        .spawn_erased(move || run(&worker_mux, client, &worker_writer, start));
     if spawned.is_err() {
         let _ = mux.control_clients().take_resource_stream(client, &stream_id);
         let error = ResourceError::operation_failed(

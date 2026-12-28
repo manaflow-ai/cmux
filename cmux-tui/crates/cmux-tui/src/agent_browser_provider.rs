@@ -5,6 +5,7 @@
 //! local mux socket, then returns a page-scoped CDP URL for one browser tab in
 //! that workspace. Browser automation remains entirely in agent-browser.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -497,7 +498,7 @@ impl MuxControl {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let connector = std::thread::Builder::new()
             .name("agent-browser-provider-connect".into())
-            .spawn(move || {
+            .spawn_erased(move || {
             let _ = sender.send(UnixStream::connect(socket));
         })?;
         let stream = match receiver.recv_timeout(remaining) {

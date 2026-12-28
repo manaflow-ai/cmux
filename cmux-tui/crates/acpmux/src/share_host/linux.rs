@@ -34,6 +34,7 @@
 
 use super::NotRunning;
 use cmux_hub_host::{host_process, identity};
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -319,7 +320,7 @@ fn read_pipe(pipe: Option<impl std::io::Read + Send + 'static>) -> mpsc::Receive
         return text;
     };
     let reader =
-        std::thread::Builder::new().name("share-host-enable-pipe".into()).spawn(move || {
+        std::thread::Builder::new().name("share-host-enable-pipe".into()).spawn_erased(move || {
             use std::io::Read;
             let mut bytes = Vec::new();
             let _ = pipe.take(64 * 1024).read_to_end(&mut bytes);
@@ -678,7 +679,7 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
                     let (done, ended) = tokio::sync::oneshot::channel::<()>();
                     let spawned = std::thread::Builder::new()
                         .name("share-host-linux".into())
-                        .spawn(move || {
+                        .spawn_erased(move || {
                             set_up(&home, &folder, &mark, &rd, &hub, &env, &unset, &cancel);
                             let _ = done.send(());
                         });

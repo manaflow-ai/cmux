@@ -5,6 +5,7 @@
 //! connection that is not a local socket (a link, a WebSocket) is refused here, so no remote
 //! device makes the Mac download or write its files.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -44,17 +45,18 @@ pub(super) fn handle(
     }
     let worker_writer = writer.clone();
     let worker_id = id.clone();
-    let spawned = std::thread::Builder::new().name("language-packs".into()).spawn(move || {
-        struct Done;
-        impl Drop for Done {
-            fn drop(&mut self) {
-                WORKERS.fetch_sub(1, Ordering::AcqRel);
+    let spawned =
+        std::thread::Builder::new().name("language-packs".into()).spawn_erased(move || {
+            struct Done;
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    WORKERS.fetch_sub(1, Ordering::AcqRel);
+                }
             }
-        }
-        let _done = Done;
-        let outcome = crate::language_packs::ensure(&parsed);
-        send_resource_response(&worker_writer, worker_id, operation, Ok(outcome.to_json()));
-    });
+            let _done = Done;
+            let outcome = crate::language_packs::ensure(&parsed);
+            send_resource_response(&worker_writer, worker_id, operation, Ok(outcome.to_json()));
+        });
     match spawned {
         Ok(_) => true,
         Err(_) => {

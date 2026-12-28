@@ -13,6 +13,7 @@
 //! Exit statuses are only collected with `try_wait` (`WNOHANG`): a stale or
 //! early readiness event can never block the shared thread on a live child.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::process::Child;
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -31,7 +32,7 @@ pub(crate) fn reap_when_exited(mut child: Child) {
 
 /// The pre-perf100 path: one thread blocked in `wait4` for this child.
 fn reap_on_own_thread(mut child: Child) {
-    let _ = thread::Builder::new().name("terminal-host-reaper".into()).spawn(move || {
+    let _ = thread::Builder::new().name("terminal-host-reaper".into()).spawn_erased(move || {
         let _ = child.wait();
     });
 }
@@ -55,7 +56,7 @@ fn reaper() -> Option<&'static Reaper> {
             Box::leak(Box::new(Reaper { queue, children: Mutex::new(HashMap::new()) }));
         thread::Builder::new()
             .name("terminal-host-reaper".into())
-            .spawn(move || reaper.run())
+            .spawn_erased(move || reaper.run())
             .ok()?;
         Some(reaper)
     })

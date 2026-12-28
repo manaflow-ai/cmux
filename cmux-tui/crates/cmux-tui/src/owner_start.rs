@@ -1,5 +1,6 @@
 //! Process setup that only the terminal owner (the mux server) needs.
 
+use cmux_scope::ThreadBuilderExt as _;
 mod background_checks;
 mod crash_forward;
 mod crash_scrub;
@@ -15,7 +16,7 @@ impl HangForwarder {
     /// Sends `log`'s unsent lines on a thread of its own.
     pub(crate) fn send_soon(&self, log: std::path::PathBuf) {
         let forwarder = self.0.clone();
-        let _ = std::thread::Builder::new().name("hang-forward".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("hang-forward".into()).spawn_erased(move || {
             if let Err(error) = forwarder.forward(&log) {
                 crate::client_log::info("crash-forward", &format!("hang-forward: failed {error}"));
             }

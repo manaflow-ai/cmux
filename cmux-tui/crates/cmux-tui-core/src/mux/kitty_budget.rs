@@ -1,6 +1,7 @@
 //! Kitty graphics budget: render attachment permits, kitty image surface reservations and commits, per-surface limits, and the budget worker that rebalances them.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 impl Mux {
     pub(crate) fn claim_render_attachment(&self) -> Option<RenderAttachmentPermit> {
@@ -259,7 +260,7 @@ impl Mux {
         let mux = Arc::downgrade(self);
         if let Err(error) = std::thread::Builder::new()
             .name("kitty-image-budget".into())
-            .spawn(move || Self::run_kitty_image_budget_worker(mux))
+            .spawn_erased(move || Self::run_kitty_image_budget_worker(mux))
         {
             self.kitty_image_budget.lock().unwrap().worker_running = false;
             self.kitty_image_budget_changed.notify_all();

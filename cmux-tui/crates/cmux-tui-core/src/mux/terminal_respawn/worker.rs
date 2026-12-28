@@ -5,6 +5,7 @@
 //! after a failed launch (`retry.rs`).
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 impl Mux {
     /// Start the worker of `plan`, with no lock held. Every respawn runs it:
@@ -37,7 +38,7 @@ impl Mux {
         let kind = if plan.user_restart { "restart" } else { "respawn" };
         let name = format!("terminal-{kind}-{terminal_id}");
         let worker = Arc::clone(&mux);
-        let spawned = std::thread::Builder::new().name(name).spawn(move || {
+        let spawned = std::thread::Builder::new().name(name).spawn_erased(move || {
             let mux = worker;
             let stopping =
                 || mux.shutting_down.load(Ordering::Acquire) || mux.session_shutdown.began();

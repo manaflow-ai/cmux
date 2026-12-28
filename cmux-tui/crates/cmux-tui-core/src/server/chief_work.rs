@@ -3,6 +3,7 @@
 //! Background commands come from acpmux's harness process registry. Daemon-owned `bg` tasks
 //! keep their separate person-proof gate; this endpoint does not bypass it.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,23 +55,24 @@ pub(super) fn try_handle(
         return Some(answer(writer, id, Err(("bad_request", "Unknown Chief work field."))));
     }
     let (mux, reply_writer, reply_id) = (mux.clone(), writer.clone(), id.clone());
-    let spawned = std::thread::Builder::new().name("mux-chief-work".into()).spawn(move || {
-        let result = target(&mux, &chief).and_then(|(home, socket)| {
-            let link = AcpmuxLink::connect(&socket, |_| {}).map_err(|_| UNAVAILABLE)?;
-            let home = home_id(&home);
-            let result = match inventory_v2(&home, &socket, &link) {
-                Ok(Some(work)) => Ok(work),
-                // No v2 list: v1's whole list, paged and walked here (a named fallback).
-                Ok(None) => inventory(&home, |method, params, timeout| {
-                    link.call(method, params, timeout).map_err(|_| UNAVAILABLE)
-                }),
-                Err(failure) => Err(failure),
-            };
-            link.close();
-            result
+    let spawned =
+        std::thread::Builder::new().name("mux-chief-work".into()).spawn_erased(move || {
+            let result = target(&mux, &chief).and_then(|(home, socket)| {
+                let link = AcpmuxLink::connect(&socket, |_| {}).map_err(|_| UNAVAILABLE)?;
+                let home = home_id(&home);
+                let result = match inventory_v2(&home, &socket, &link) {
+                    Ok(Some(work)) => Ok(work),
+                    // No v2 list: v1's whole list, paged and walked here (a named fallback).
+                    Ok(None) => inventory(&home, |method, params, timeout| {
+                        link.call(method, params, timeout).map_err(|_| UNAVAILABLE)
+                    }),
+                    Err(failure) => Err(failure),
+                };
+                link.close();
+                result
+            });
+            answer(&reply_writer, reply_id, result);
         });
-        answer(&reply_writer, reply_id, result);
-    });
     Some(spawned.is_ok() || answer(writer, id, Err(UNAVAILABLE)))
 }
 

@@ -1,6 +1,7 @@
 //! Cell pixel size: the creation size, deferred and completed acks, the retry worker, and fanout of cell pixel size reports to surfaces.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 impl Mux {
     pub fn set_cell_pixel_size(self: &Arc<Self>, width_px: u16, height_px: u16) -> CellPixelUpdate {
@@ -130,7 +131,7 @@ impl Mux {
         let mux = Arc::downgrade(self);
         match std::thread::Builder::new()
             .name("cell-pixel-retry".to_string())
-            .spawn(move || Self::run_cell_pixel_retry_worker(mux))
+            .spawn_erased(move || Self::run_cell_pixel_retry_worker(mux))
         {
             Ok(_) => Ok(()),
             Err(error) => {

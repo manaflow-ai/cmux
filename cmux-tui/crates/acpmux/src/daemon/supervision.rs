@@ -15,6 +15,7 @@
 //!   daemon would turn a loop into an outage of every chat on the machine, so here the budget is
 //!   the alarm, and the loop is visible instead of looking like normal life.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -54,16 +55,17 @@ fn write_unsynced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// their folder, on a thread of their own: the start never waits on it.
 fn sync_previous_end(files: &Files) {
     let paths = [files.end.clone(), files.budget.path().to_path_buf()];
-    let spawned = std::thread::Builder::new().name("supervision-sync".into()).spawn(move || {
-        for path in &paths {
-            if let Ok(f) = std::fs::File::open(path) {
-                let _ = f.sync_all();
+    let spawned =
+        std::thread::Builder::new().name("supervision-sync".into()).spawn_erased(move || {
+            for path in &paths {
+                if let Ok(f) = std::fs::File::open(path) {
+                    let _ = f.sync_all();
+                }
             }
-        }
-        if let Some(dir) = paths[0].parent() {
-            let _ = crate::home_fs::sync_dir(dir);
-        }
-    });
+            if let Some(dir) = paths[0].parent() {
+                let _ = crate::home_fs::sync_dir(dir);
+            }
+        });
     if let Err(e) = spawned {
         tracing::warn!("could not sync the previous daemon's end: {e}");
     }

@@ -1,6 +1,7 @@
 //! The ordered mutation queue: pending-mutation accounting, remote tree
 //! refresh, and the `enqueue*` family every session mutation goes through.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::atomic::Ordering;
 
 use cmux_tui_core::SurfaceId;
@@ -78,8 +79,8 @@ impl OrderedSession {
         let refresh_sequence = self.remote_refresh_sequence.fetch_add(1, Ordering::AcqRel) + 1;
         let pending = self.pending_mutation_with_impact(MutationImpact::PointerMap);
         let claim = RemoteRefreshClaim(self.remote_refresh_queued.clone());
-        let spawn =
-            std::thread::Builder::new().name("remote-tree-refresh".into()).spawn(move || {
+        let spawn = std::thread::Builder::new().name("remote-tree-refresh".into()).spawn_erased(
+            move || {
                 let result = session.refresh_tree();
                 drop(claim);
                 match result {
@@ -98,7 +99,8 @@ impl OrderedSession {
                         });
                     }
                 }
-            });
+            },
+        );
         if let Err(error) = spawn {
             self.remote_refresh_queued.store(false, Ordering::Release);
             self.inner.invalidate_remote_tree();
@@ -128,8 +130,8 @@ impl OrderedSession {
         let refresh_sequence = self.remote_refresh_sequence.fetch_add(1, Ordering::AcqRel) + 1;
         let destination_generation = self.destination_mutation_committed.load(Ordering::Acquire);
         let claim = RemoteRefreshClaim(self.remote_refresh_queued.clone());
-        let spawn =
-            std::thread::Builder::new().name("remote-tree-refresh".into()).spawn(move || {
+        let spawn = std::thread::Builder::new().name("remote-tree-refresh".into()).spawn_erased(
+            move || {
                 let result = session.refresh_tree_background().map_err(|error| error.to_string());
                 drop(claim);
                 let _ = events.send(AppEvent::RemoteTreeUpdated {
@@ -137,7 +139,8 @@ impl OrderedSession {
                     destination_generation,
                     result,
                 });
-            });
+            },
+        );
         if let Err(error) = spawn {
             self.remote_refresh_queued.store(false, Ordering::Release);
             let _ = self.events.send(AppEvent::RemoteTreeUpdated {

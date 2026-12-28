@@ -46,6 +46,7 @@ use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
 use crate::store::{LogFilter, LogMarks};
+use cmux_scope::ThreadBuilderExt as _;
 use cmux_session_pack as pack;
 
 /// The one file of a history export's manifest: a session-pack bundle.
@@ -819,10 +820,11 @@ impl Hub {
         };
         // Its own thread, at the lowest CPU priority: the pack encodes on every core (zstd 19)
         // for seconds, and a move's begin that runs meanwhile must not wait for a core.
-        let spawned = std::thread::Builder::new().name("acpmux-prepack".into()).spawn(move || {
-            lower_this_thread();
-            run();
-        });
+        let spawned =
+            std::thread::Builder::new().name("acpmux-prepack".into()).spawn_erased(move || {
+                lower_this_thread();
+                run();
+            });
         if let Err(error) = spawned {
             tracing::debug!("history not packed at prepare: {error}");
             // No thread ends the slot: ended here, as failed, so the export packs.

@@ -24,6 +24,7 @@
 //! those requests.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// The roster owner's thread name.
 const AGENT_ROSTER_THREAD: &str = "cmux-agent-roster";
@@ -344,7 +345,7 @@ impl Mux {
         let weak = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name(AGENT_ROSTER_THREAD.into())
-            .spawn(move || run_owner(&control, &weak));
+            .spawn_erased(move || run_owner(&control, &weak));
         match spawned {
             Ok(thread) => {
                 *worker.thread.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);

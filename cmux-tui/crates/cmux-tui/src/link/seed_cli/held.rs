@@ -19,6 +19,7 @@
 //! the folder's barrier, and the next copy of the folder resumes it. A machine that refuses
 //! the hold (an older build, a folder that is not new) gets the plain copy.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{BufRead as _, BufReader};
 use std::path::Path;
 use std::sync::mpsc;
@@ -244,15 +245,16 @@ impl Renewal {
         let (stop, stopped) = mpsc::channel::<()>();
         let (socket, job) = (socket.to_path_buf(), job.to_owned());
         // Detached: it ends once `stop` is dropped.
-        let _ =
-            std::thread::Builder::new().name("cmux-link-hold-renewal".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("cmux-link-hold-renewal".into()).spawn_erased(
+            move || {
                 while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(RENEW_EVERY) {
                     let asked = fence::now();
                     let answer =
                         sync_cli::machine_call(&socket, "git.seed.status", json!({"job": job}));
                     fence::heard(&job, asked, &answer);
                 }
-            });
+            },
+        );
         Self { _stop: stop, _fence: fence }
     }
 }

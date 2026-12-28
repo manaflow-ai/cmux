@@ -3,6 +3,7 @@
 use super::*;
 use crate::session::sidebar_doc::SIDEBAR_DOC_CAPABILITY;
 use cmux_json::JsonSet as _;
+use cmux_scope::ThreadBuilderExt as _;
 use cmux_tui_core::server::OPEN_DEVICE_KINDS_CAPABILITY;
 use cmux_tui_core::server::PLACEMENT_SHIFT_CAPABILITY;
 
@@ -120,7 +121,7 @@ impl RemoteSession {
         });
 
         let reader_session = Arc::downgrade(&session);
-        std::thread::Builder::new().name("remote-reader".into()).spawn(move || {
+        std::thread::Builder::new().name("remote-reader".into()).spawn_erased(move || {
             let mut report_progress = |partial: &[u8]| {
                 if let Some(session) = reader_session.upgrade() {
                     session.report_read_progress(partial);

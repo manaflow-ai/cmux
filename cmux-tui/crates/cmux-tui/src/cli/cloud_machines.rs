@@ -15,6 +15,7 @@
 //! a note on stderr says the Cloud machines are not in it. With no cmux app
 //! at all (a Linux or headless host), there are none to list and no note.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -121,7 +122,7 @@ pub(super) fn reply_by_deadline(socket: PathBuf) -> Result<Value, String> {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
         .name("cmux-cloud-machines".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             let cloud =
                 super::app::connect(&socket).and_then(|mut stream| cloud_reply(&mut stream));
             let _ = sender.send(cloud);

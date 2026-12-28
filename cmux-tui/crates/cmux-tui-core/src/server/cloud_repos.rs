@@ -1,6 +1,7 @@
 //! The shared repo actions on local sockets and authenticated Cloud links.
 use super::{ClientTransport, MessageWriter, Mux};
 use crate::server::remote_relay::MuxRemoteRelayExt;
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{
@@ -91,7 +92,7 @@ pub(super) fn try_handle(
     let fallback = writer.clone();
     let fallback_id = id.clone();
     let destination = (cmd == "cloud.repo.add").then(|| destination_key(&request)).flatten();
-    match std::thread::Builder::new().name("cloud-repo".into()).spawn(move || {
+    match std::thread::Builder::new().name("cloud-repo".into()).spawn_erased(move || {
         struct Queued;
         impl Drop for Queued {
             fn drop(&mut self) {

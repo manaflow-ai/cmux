@@ -13,6 +13,7 @@
 //! live host loses its fence), and an acquirer that finds its locked file
 //! unlinked or replaced retries on the new file.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Mutex, PoisonError, mpsc};
 
 use super::*;
@@ -112,11 +113,12 @@ impl PtyFenceWait {
         if let Some(held) = held {
             held();
         }
-        let spawned = thread::Builder::new().name("pty-fence-wait".into()).spawn(move || {
-            // The blocking lock and its release that the wait for a host's
-            // exit uses on the liveness lease.
-            let _ = sender.send(FenceEvent::Released(sys::wait_lease_exclusive(&file)));
-        });
+        let spawned =
+            thread::Builder::new().name("pty-fence-wait".into()).spawn_erased(move || {
+                // The blocking lock and its release that the wait for a host's
+                // exit uses on the liveness lease.
+                let _ = sender.send(FenceEvent::Released(sys::wait_lease_exclusive(&file)));
+            });
         let event = match spawned {
             // The state keeps a sender, so this returns only with an event.
             Ok(_) => events.recv().ok(),

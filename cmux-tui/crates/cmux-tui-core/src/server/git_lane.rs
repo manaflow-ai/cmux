@@ -71,6 +71,7 @@
 //! Requests of one class start in the order they came (among those their
 //! connection's order lets start); the lane knows no other priority.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -527,13 +528,14 @@ impl GitLane {
             // The job stays reachable when the thread does not start.
             let slot = Arc::new(Mutex::new(Some(job)));
             let (worker_slot, worker_mux) = (slot.clone(), mux.clone());
-            let spawned = std::thread::Builder::new().name("mux-git".into()).spawn(move || {
-                let place = Place { mux: worker_mux, run };
-                let job = worker_slot.lock().recover_poison().take();
-                if let Some(job) = job {
-                    job.run(&place);
-                }
-            });
+            let spawned =
+                std::thread::Builder::new().name("mux-git".into()).spawn_erased(move || {
+                    let place = Place { mux: worker_mux, run };
+                    let job = worker_slot.lock().recover_poison().take();
+                    if let Some(job) = job {
+                        job.run(&place);
+                    }
+                });
             if let Err(error) = spawned {
                 self.schedule.lock().recover_poison().finish(run);
                 self.changed.notify_all();

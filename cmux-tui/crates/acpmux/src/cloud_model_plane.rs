@@ -17,6 +17,7 @@
 //! Only the file's fixed names are read, never a token: a value that looks like one (a route
 //! token or a JWT) drops the file, as does a file that is not root's or is writable by others.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::BTreeMap;
 use std::net::ToSocketAddrs as _;
 use std::path::Path;
@@ -224,10 +225,11 @@ fn cache() -> std::sync::MutexGuard<'static, Option<Answer>> {
 fn lookup_now(host: &str) -> bool {
     let target = crate::codex_cloud_auth::lookup_target(host.to_owned());
     let (tx, rx) = std::sync::mpsc::channel();
-    let lookup = std::thread::Builder::new().name("model-plane-resolve".into()).spawn(move || {
-        let ok = target.to_socket_addrs().is_ok_and(|mut addrs| addrs.next().is_some());
-        let _ = tx.send(ok);
-    });
+    let lookup =
+        std::thread::Builder::new().name("model-plane-resolve".into()).spawn_erased(move || {
+            let ok = target.to_socket_addrs().is_ok_and(|mut addrs| addrs.next().is_some());
+            let _ = tx.send(ok);
+        });
     if lookup.is_err() {
         return false;
     }

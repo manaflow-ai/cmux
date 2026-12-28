@@ -26,6 +26,7 @@
 //! host's pid, so the app dials the provider socket only when its peer is that
 //! process. A restarted host has a new secret. The secret is never logged.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -417,11 +418,12 @@ fn start(inner: &Arc<Inner>, binary: &Path, config: &Config) -> Result<Running, 
     let written = secret_write.write_all(secret.as_bytes());
     drop(secret_write);
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
-    let reader = std::thread::Builder::new().name("browser-host-ready".into()).spawn(move || {
-        let mut line = String::new();
-        let ok = BufReader::new(stdout).read_line(&mut line).is_ok() && line == "ready\n";
-        let _ = ready_tx.send(ok);
-    });
+    let reader =
+        std::thread::Builder::new().name("browser-host-ready".into()).spawn_erased(move || {
+            let mut line = String::new();
+            let ok = BufReader::new(stdout).read_line(&mut line).is_ok() && line == "ready\n";
+            let _ = ready_tx.send(ok);
+        });
     let ready = written.is_ok()
         && reader.is_ok()
         && matches!(ready_rx.recv_timeout(READY_TIMEOUT), Ok(true));
@@ -445,7 +447,7 @@ fn start(inner: &Arc<Inner>, binary: &Path, config: &Config) -> Result<Running, 
     let watcher = Arc::downgrade(inner);
     std::thread::Builder::new()
         .name("browser-host-watch".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             let idle_exit = child.wait().is_ok_and(|status| status.success());
             Inner::host_stopped(&watcher, pid, started.elapsed(), idle_exit);
         })

@@ -44,6 +44,7 @@
 //! agent_computer_use.rs). The acpmux guest mode of a `cmux acp desktop link` entry is sent
 //! empty (`agent_tools::cmux_server`).
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -247,7 +248,7 @@ fn resolve_until(
     let read = |name: &str, pipe: Option<Box<dyn std::io::Read + Send>>| {
         let (tx, rx) = std::sync::mpsc::channel();
         if let Some(mut pipe) = pipe {
-            let _ = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
+            let _ = std::thread::Builder::new().name(name.to_owned()).spawn_erased(move || {
                 let mut text = String::new();
                 let _ = pipe.read_to_string(&mut text);
                 let _ = tx.send(text);

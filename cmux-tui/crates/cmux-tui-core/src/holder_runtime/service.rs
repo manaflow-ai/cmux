@@ -2,6 +2,7 @@
 //! terminals on it, and hand every live terminal to a new holder after a
 //! holder crash.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::fd::OwnedFd;
@@ -717,8 +718,8 @@ impl HolderService {
                 // daemon link it faults at once) would otherwise be linked
                 // again in a tight loop of connects, LISTs and threads.
                 let delay = service.relink_delay(linked_at);
-                let _ =
-                    std::thread::Builder::new().name("holder-restart".into()).spawn(move || {
+                let _ = std::thread::Builder::new().name("holder-restart".into()).spawn_erased(
+                    move || {
                         if !delay.is_zero() {
                             std::thread::sleep(delay);
                             // Another daemon took the holder meanwhile: this
@@ -734,7 +735,8 @@ impl HolderService {
                             eprintln!("cmux-tui: restart the terminal holder: {error}");
                             service.lose_all();
                         }
-                    });
+                    },
+                );
             }),
         )
     }

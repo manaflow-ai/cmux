@@ -2,6 +2,7 @@
 //! update pump, machine session preparation and completions, and initial
 //! workspace recovery for provider-managed machines.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::TrySendError as StdTrySendError;
@@ -116,7 +117,7 @@ impl MachineActionWorker {
         let cancellation = EventCancellation::new();
         let worker_cancellation = cancellation.clone();
         let worker =
-            std::thread::Builder::new().name("machine-actions".into()).spawn(move || {
+            std::thread::Builder::new().name("machine-actions".into()).spawn_erased(move || {
                 let mut next_action_id = 1_u64;
                 let mut pending_replacement: Option<(u64, bool)> = None;
                 while !worker_stop.load(Ordering::Acquire) {
@@ -454,7 +455,7 @@ impl MachineUpdatePump {
         let forwarder_cancellation = cancellation.clone();
         let forwarder = match std::thread::Builder::new()
             .name("machine-provider-events".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 while !forwarder_stop.load(Ordering::Acquire) {
                     let update = crossbeam_channel::select_biased! {
                         recv(forwarder_cancellation.receiver) -> _ => break,

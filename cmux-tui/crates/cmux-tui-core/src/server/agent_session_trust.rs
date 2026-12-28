@@ -35,6 +35,7 @@
 //! `agent_session.home_unconfirmed` otherwise), so one click never trusts a
 //! whole home folder.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -143,16 +144,16 @@ pub(super) fn trust(
     let spawned = std::thread::Builder::new()
         .name("mux-agent-trust".into())
         .stack_size(THREAD_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let result = run(&worker_mux, &socket, &params);
             drop(slot);
-            match result {
+            let _ = match result {
                 Ok(data) => ok(&worker_writer, worker_id, data),
                 Err(TrustRefused(refusal, Some(reason))) => {
                     refuse_with_data(&worker_writer, worker_id, refusal, json!({"reason": reason}))
                 }
                 Err(TrustRefused(refusal, None)) => refuse(&worker_writer, worker_id, refusal),
-            }
+            };
         });
     if spawned.is_err() {
         return refuse(writer, id, Refusal::Limit);

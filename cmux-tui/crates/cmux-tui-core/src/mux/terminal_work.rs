@@ -20,6 +20,7 @@
 //! The reaper uses the same pool to end several due terminals at once.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 #[cfg(any(unix, windows))]
 mod standby_host;
@@ -75,7 +76,7 @@ impl TerminalWorkPool {
         let state = self.state.clone();
         let started = std::thread::Builder::new()
             .name("mux-terminal-work".into())
-            .spawn(move || Self::work(&state));
+            .spawn_erased(move || Self::work(&state));
         if started.is_ok() {
             return Ok(());
         }

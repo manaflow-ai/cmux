@@ -10,6 +10,7 @@
 //! (cmux-host's `refuse`, the pull's exit 1). Any other failure is noted in the answer, and the
 //! chat starts with the home it has.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -82,7 +83,7 @@ impl HomePull {
         std::thread::Builder::new()
             .name("mux-agent-home-pull".into())
             .stack_size(128 * 1024)
-            .spawn(move || {
+            .spawn_erased(move || {
                 let _ = tx.send(pull());
             })
             .ok()?;

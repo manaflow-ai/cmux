@@ -36,6 +36,7 @@
 //! - The chat watch thread coalesces what arrives into one index pass per burst (`coalesce`,
 //!   behind the `Source` seam its tests drive with a script and no clock).
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -146,7 +147,7 @@ pub(super) fn start(
     // the service is gone.
     if let Err(e) = std::thread::Builder::new()
         .name("acpmux-chat-watch".into())
-        .spawn(move || run(&mut Channel(rx), &service, by_folders, &thread_trees))
+        .spawn_erased(move || run(&mut Channel(rx), &service, by_folders, &thread_trees))
     {
         errors.push(format!("the chat watcher thread cannot start: {e}"));
         return (None, errors);

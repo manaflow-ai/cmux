@@ -23,6 +23,7 @@
 //! - `status --state-dir D`: `{"running":false}`, or `{"running":true}` with
 //!   the link's own `link.status` answer.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::fd::{FromRawFd as _, RawFd};
 use std::path::Path;
@@ -197,7 +198,7 @@ pub(super) fn ensure_lock(state: &LinkState) -> anyhow::Result<std::fs::File> {
     // A lock the helper gets after the deadline is released at once: its
     // send fails and the file drops.
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new().name("cmux-link-lock".into()).spawn(move || {
+    std::thread::Builder::new().name("cmux-link-lock".into()).spawn_erased(move || {
         // SAFETY: flock on a descriptor this thread owns.
         let locked =
             unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&file), libc::LOCK_EX) } == 0;
@@ -453,7 +454,7 @@ fn start(state: &LinkState, flags: &Flags) -> anyhow::Result<Option<Value>> {
     // Close this process's copy so end of file means the link closed it.
     drop(writer);
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new().name("cmux-link-ready".into()).spawn(move || {
+    std::thread::Builder::new().name("cmux-link-ready".into()).spawn_erased(move || {
         let mut line = String::new();
         let read = BufReader::new(reader.take(64 * 1024)).read_line(&mut line);
         let _ = sender.send(read.ok().filter(|n| *n > 0).map(|_| line));

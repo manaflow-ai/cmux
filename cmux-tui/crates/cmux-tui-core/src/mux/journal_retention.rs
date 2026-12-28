@@ -26,6 +26,7 @@
 //! the preview is honestly not fully reducible for at most one interval.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// At most one coalesced reconnect checkpoint per interval.
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
@@ -253,7 +254,7 @@ impl Mux {
             let mux = Arc::downgrade(self);
             let spawned = std::thread::Builder::new()
                 .name("journal-retention".into())
-                .spawn(move || run_retention_worker(&shared, &mux));
+                .spawn_erased(move || run_retention_worker(&shared, &mux));
             if let Err(error) = spawned {
                 retention.worker_started.store(false, Ordering::Release);
                 eprintln!("cmux-tui: could not start the journal retention worker: {error}");

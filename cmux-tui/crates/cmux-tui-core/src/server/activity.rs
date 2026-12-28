@@ -7,6 +7,7 @@
 //! No polling: the worker thread blocks on a condvar until a change arrives and waits with a
 //! timeout only to keep the one-second spacing. It exits when the last subscriber leaves.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
@@ -285,7 +286,7 @@ impl ActivityStream {
                 let shared = Arc::clone(&self.shared);
                 std::thread::Builder::new()
                     .name("cmux-activity".into())
-                    .spawn(move || run_worker(shared))?;
+                    .spawn_erased(move || run_worker(shared))?;
             }
             (self.shared.user_input_ms(&state), state.agent_action_ms)
         };

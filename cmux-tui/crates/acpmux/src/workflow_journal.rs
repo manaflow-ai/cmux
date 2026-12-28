@@ -7,6 +7,7 @@
 //! This journal never grants permission to execute or retry an activity.
 
 use anyhow::{Context, Result, bail};
+use cmux_scope::ThreadBuilderExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -98,7 +99,7 @@ impl Journal {
         crate::config::private_state_dir(directory)?;
         let owner = private_file(&directory.join("resume.lock"))?;
         let (send, receive) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new().name("workflow-handoff".into()).spawn(move || {
+        std::thread::Builder::new().name("workflow-handoff".into()).spawn_erased(move || {
             let result = owner.lock().map(|()| owner);
             // This thread performs no dispatch or journal mutation; it only
             // transfers the kernel-granted owner to the runner.

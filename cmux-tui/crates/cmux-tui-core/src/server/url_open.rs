@@ -3,6 +3,7 @@
 //! projections, claims each request, then acknowledges actual browser delivery.
 
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -190,7 +191,7 @@ pub(super) fn start(
     let spawned = std::thread::Builder::new()
         .name("mux-url-open".into())
         .stack_size(WAIT_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let opened = receiver.recv_timeout(DEADLINE).unwrap_or(false);
             worker_mux.control_clients().url_opens.cancel(&request_id);
             respond(&worker_writer, worker_id, opened);

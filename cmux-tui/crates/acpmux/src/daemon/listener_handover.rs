@@ -22,6 +22,7 @@
 //!    same side socket, late in its stop ([`hand_connections`],
 //!    `server/conn_handover.rs`): their clients read no end of file and redial nothing.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -353,7 +354,7 @@ pub(crate) type HandedConn = (OwnedFd, Option<serde_json::Value>);
 /// start serves them as soon as it is ready instead of reading them then.
 fn queue_connections(side: UnixStream) -> std::sync::mpsc::Receiver<HandedConn> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = std::thread::Builder::new().name("conn-queue".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("conn-queue".into()).spawn_erased(move || {
         let _ = side.set_read_timeout(Some(CONNS_WITHIN));
         while let Ok((kind, Some(fd))) = cmux_unix_socket::descriptor::receive(&side, 4) {
             let state = if kind.as_slice() == CONN_STATE {
@@ -383,7 +384,7 @@ pub(crate) fn receive_connections(
     serve: impl Fn(tokio::net::UnixStream, Option<serde_json::Value>) + Send + 'static,
 ) {
     let runtime = tokio::runtime::Handle::current();
-    let _ = std::thread::Builder::new().name("conn-handover".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("conn-handover".into()).spawn_erased(move || {
         let mut served = 0usize;
         while let Ok((fd, state)) = queued.recv() {
             let stream = UnixStream::from(fd);

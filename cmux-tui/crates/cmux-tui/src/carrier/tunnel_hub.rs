@@ -4,6 +4,7 @@
 
 use super::{HubLauncher, RunningHub};
 use async_trait::async_trait;
+use cmux_scope::ThreadBuilderExt as _;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -281,7 +282,7 @@ impl HubLauncher for ProcessHubLauncher {
         let (waker, wake_rx) = cmux_process::wait_wake_pair().ok().unzip();
         std::thread::Builder::new()
             .name("carrier-hub-owner".into())
-            .spawn(move || own_hub_with_wake(child, asked, done, kill_after, wake_rx))
+            .spawn_erased(move || own_hub_with_wake(child, asked, done, kill_after, wake_rx))
             .map_err(|e| format!("spawn hub owner thread: {e}"))?;
         let hub = ProcessHub { requests, waker, ended };
         let mut input = Zeroizing::new(Vec::with_capacity(self.token.len() + 1 + config.len()));

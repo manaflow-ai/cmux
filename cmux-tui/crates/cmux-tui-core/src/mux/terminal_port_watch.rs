@@ -27,6 +27,7 @@
 //! At daemon start the entries an earlier run left are re-probed
 //! ([`Mux::reconcile_terminal_ports`]): ports still accepting stay, the rest go.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -217,7 +218,7 @@ impl Mux {
         let watch = Arc::clone(&self.terminal_port_watch);
         match std::thread::Builder::new()
             .name("terminal-port-watch".into())
-            .spawn(move || run_worker(&weak, &watch))
+            .spawn_erased(move || run_worker(&weak, &watch))
         {
             Ok(_) => state.worker = true,
             Err(error) => eprintln!("cmux-tui: terminal port watch did not start: {error}"),

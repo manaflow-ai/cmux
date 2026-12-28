@@ -17,6 +17,7 @@
 //!   from the connection and tab the call went to.
 use super::*;
 use crate::server::remote_relay::MuxRemoteRelayExt;
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 pub const AGENT_SESSION_HOST_CALL_CAPABILITY: &str = "agent-session-host-call-v1";
@@ -174,7 +175,7 @@ pub(super) fn call(
     let spawned = std::thread::Builder::new()
         .name("agent-host-call".into())
         .stack_size(THREAD_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let answer = receiver.recv_timeout(HOST_CALL_WAIT).unwrap_or_else(|_| {
                 if let Some(mux) = weak.upgrade() {
                     mux.control_clients().agent_sessions.host_calls.lock().remove(&call_id);

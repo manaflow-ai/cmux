@@ -24,6 +24,7 @@
 //! releases a size reported after it.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::sync::Condvar;
 use std::sync::Mutex;
@@ -205,7 +206,7 @@ pub(super) fn renew_size_lease(mux: &Arc<Mux>, client: u64, surface: SurfaceId) 
     let leases = Arc::clone(&mux.control_clients().size_leases);
     let spawned = std::thread::Builder::new()
         .name("terminal-size-lease".into())
-        .spawn(move || run_worker(&leases, &weak));
+        .spawn_erased(move || run_worker(&leases, &weak));
     if spawned.is_err() {
         // No timer can run: no leases (sizes stay until their views leave).
         mux.control_clients().size_leases.stop_worker();

@@ -5,6 +5,7 @@
 
 use super::size_state_for_client;
 use crate::panic_free::{JsonFields, RecoverPoison};
+use cmux_scope::ThreadBuilderExt as _;
 
 use super::ATTACH_FRAMES_CAPABILITY;
 use super::ATTACH_OUTPUT_COALESCE_CAPABILITY;
@@ -401,8 +402,9 @@ pub(super) fn attach_surface(
         let worker_lifecycle = lifecycle.clone();
         let worker_stream = outbound_stream.clone();
         let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
-        let spawned =
-            std::thread::Builder::new().name("mux-render-attach-out".into()).spawn(move || {
+        let spawned = std::thread::Builder::new()
+            .name("mux-render-attach-out".into())
+            .spawn_erased(move || {
                 let writer = worker_writer;
                 let mux = worker_mux;
                 let lifecycle = worker_lifecycle;
@@ -504,51 +506,52 @@ pub(super) fn attach_surface(
         let worker_lifecycle = lifecycle.clone();
         let worker_stream = outbound_stream.clone();
         let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
-        let spawned = std::thread::Builder::new().name("mux-attach-out".into()).spawn(move || {
-            let writer = worker_writer;
-            let mux = worker_mux;
-            let lifecycle = worker_lifecycle;
-            let outbound_stream = worker_stream;
-            if worker_committed.recv().is_err() {
-                return;
-            }
-            let interrupt = StreamInterrupt::new();
-            writer.register_interrupt(&interrupt);
-            outbound_stream.register_interrupt(&interrupt);
-            lifecycle.register_interrupt(&interrupt);
-            frames.notify.wake_on(&interrupt);
-            while writer.is_open() && outbound_stream.is_open() && !lifecycle.is_canceled() {
-                match frames.notify.recv_until_interrupted(&interrupt) {
-                    Ok(()) => {}
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                        lifecycle.cancel();
-                        if writer.is_open() {
-                            let _ = writer.send_stream_backpressured(
-                                &json!({"event": "detached", "surface": surface_id}),
-                                &outbound_stream,
-                            );
+        let spawned =
+            std::thread::Builder::new().name("mux-attach-out".into()).spawn_erased(move || {
+                let writer = worker_writer;
+                let mux = worker_mux;
+                let lifecycle = worker_lifecycle;
+                let outbound_stream = worker_stream;
+                if worker_committed.recv().is_err() {
+                    return;
+                }
+                let interrupt = StreamInterrupt::new();
+                writer.register_interrupt(&interrupt);
+                outbound_stream.register_interrupt(&interrupt);
+                lifecycle.register_interrupt(&interrupt);
+                frames.notify.wake_on(&interrupt);
+                while writer.is_open() && outbound_stream.is_open() && !lifecycle.is_canceled() {
+                    match frames.notify.recv_until_interrupted(&interrupt) {
+                        Ok(()) => {}
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            lifecycle.cancel();
+                            if writer.is_open() {
+                                let _ = writer.send_stream_backpressured(
+                                    &json!({"event": "detached", "surface": surface_id}),
+                                    &outbound_stream,
+                                );
+                            }
+                            break;
                         }
+                    }
+                    let update = std::mem::take(&mut *frames.slot.lock().recover_poison());
+                    // A frame event applies its bitmap and authority
+                    // atomically. Publish it before a paired state
+                    // snapshot can expose the same positive token.
+                    if let Err(error) =
+                        send_browser_attach_update(&writer, surface_id, update, &outbound_stream)
+                    {
+                        handle_attach_send_error(&lifecycle, &error);
                         break;
                     }
                 }
-                let update = std::mem::take(&mut *frames.slot.lock().recover_poison());
-                // A frame event applies its bitmap and authority
-                // atomically. Publish it before a paired state
-                // snapshot can expose the same positive token.
-                if let Err(error) =
-                    send_browser_attach_update(&writer, surface_id, update, &outbound_stream)
-                {
-                    handle_attach_send_error(&lifecycle, &error);
-                    break;
-                }
-            }
-            report_attach_overflow(&writer, surface_id, &lifecycle, &outbound_stream);
-            // Release this viewer's frame claim before the detach can resize
-            // the page, so a natively hosted page is not restarted for nobody.
-            drop(frames);
-            detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
-        });
+                report_attach_overflow(&writer, surface_id, &lifecycle, &outbound_stream);
+                // Release this viewer's frame claim before the detach can resize
+                // the page, so a natively hosted page is not restarted for nobody.
+                drop(frames);
+                detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
+            });
         finish_startup(spawned, worker_start, lifecycle, client_changed, size_rollback)?;
         return Ok(attach_response(mux, surface_id, client, lease));
     }
@@ -742,159 +745,160 @@ pub(super) fn attach_surface(
     let worker_mux = mux.clone();
     let worker_stream = outbound_stream.clone();
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
-    let spawned = std::thread::Builder::new().name("mux-attach-out".into()).spawn(move || {
-        let writer = worker_writer;
-        let mux = worker_mux;
-        let outbound_stream = worker_stream;
-        if worker_committed.recv().is_err() {
-            return;
-        }
-        let interrupt = StreamInterrupt::new();
-        writer.register_interrupt(&interrupt);
-        outbound_stream.register_interrupt(&interrupt);
-        attach.lifecycle.register_interrupt(&interrupt);
-        attach.stream.wake_on(&interrupt);
-        // `attach-output-coalesce-v1`: `output` at most once per interval;
-        // `None` sends each frame as it comes, as before.
-        let mut coalescer = coalesce_interval.map(OutputCoalescer::new);
-        let mut hybrid = hybrid_viewer;
-        let mut hybrid_out: Vec<HybridOut> = Vec::new();
-        let mut ready: Vec<AttachFrame> = Vec::new();
-        // `terminal-resume-v1`: the position each frame leaves the stream at.
-        let mut position = resume_wire.then_some(attach.stamp);
-        // A read past `DRAIN_MAX_BYTES` that the last drain handed back: it starts the next one.
-        let mut carry: Option<AttachFrame> = None;
-        // The stream offset of the next output byte (OUTPUT frames carry their first byte's).
-        let mut offset = attach.stream_offset;
-        'stream: while writer.is_open()
-            && outbound_stream.is_open()
-            && !attach.lifecycle.is_canceled()
-        {
-            let deadline = match hybrid.as_ref() {
-                Some(viewer) => viewer.due(),
-                None => coalescer.as_ref().and_then(OutputCoalescer::due),
-            };
-            let received = match carry.take() {
-                Some(frame) => Ok(frame),
-                None => attach.stream.recv_interruptible(&interrupt, deadline),
-            };
-            let now = std::time::Instant::now();
-            let ended = match received {
-                Ok(frame) => {
-                    match (hybrid.as_mut(), coalescer.as_mut()) {
-                        (Some(viewer), _) => {
-                            // A frame the shadow terminal cannot build waits for the next
-                            // write: the next frame's delta covers it.
-                            let _ = viewer.take(frame, now, &mut hybrid_out);
-                        }
-                        (None, Some(coalescer)) => coalescer.push(frame, now, &mut ready),
-                        (None, None) => {
-                            // The writer is free now: the reads that queued while it was
-                            // busy go out as one event, at once (no timer), of at most
-                            // `DRAIN_MAX_BYTES`; a longer backlog waits for the next drain,
-                            // which the read past the cap starts.
-                            carry = attach_output_coalesce::drain_merged(
-                                frame,
-                                || attach.stream.try_recv().ok(),
-                                attach_output_coalesce::DRAIN_MAX_BYTES,
-                                &mut ready,
-                            );
-                        }
-                    }
-                    false
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(coalescer) = coalescer.as_mut() {
-                        coalescer.flush_due(now, &mut ready);
-                    }
-                    false
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    // The terminal's last bytes reach the viewer before its end.
-                    if let Some(coalescer) = coalescer.as_mut() {
-                        coalescer.flush(now, &mut ready);
-                    }
-                    if let Some(viewer) = hybrid.as_mut()
-                        && let Ok(Some(event)) = viewer.frame_now(now)
-                    {
-                        hybrid_out.push(HybridOut::Event(event));
-                    }
-                    true
-                }
-            };
-            if let Some(viewer) = hybrid.as_mut()
-                && let Ok(Some(event)) = viewer.frame_due(now)
+    let spawned =
+        std::thread::Builder::new().name("mux-attach-out".into()).spawn_erased(move || {
+            let writer = worker_writer;
+            let mux = worker_mux;
+            let outbound_stream = worker_stream;
+            if worker_committed.recv().is_err() {
+                return;
+            }
+            let interrupt = StreamInterrupt::new();
+            writer.register_interrupt(&interrupt);
+            outbound_stream.register_interrupt(&interrupt);
+            attach.lifecycle.register_interrupt(&interrupt);
+            attach.stream.wake_on(&interrupt);
+            // `attach-output-coalesce-v1`: `output` at most once per interval;
+            // `None` sends each frame as it comes, as before.
+            let mut coalescer = coalesce_interval.map(OutputCoalescer::new);
+            let mut hybrid = hybrid_viewer;
+            let mut hybrid_out: Vec<HybridOut> = Vec::new();
+            let mut ready: Vec<AttachFrame> = Vec::new();
+            // `terminal-resume-v1`: the position each frame leaves the stream at.
+            let mut position = resume_wire.then_some(attach.stamp);
+            // A read past `DRAIN_MAX_BYTES` that the last drain handed back: it starts the next one.
+            let mut carry: Option<AttachFrame> = None;
+            // The stream offset of the next output byte (OUTPUT frames carry their first byte's).
+            let mut offset = attach.stream_offset;
+            'stream: while writer.is_open()
+                && outbound_stream.is_open()
+                && !attach.lifecycle.is_canceled()
             {
-                hybrid_out.push(HybridOut::Event(event));
-            }
-            for out in hybrid_out.drain(..) {
-                let sent = match out {
-                    HybridOut::Event(event) => {
-                        writer.send_stream_backpressured(&event, &outbound_stream)
-                    }
-                    HybridOut::Attach(frame) => writer.send_attach_frame_backpressured(
-                        surface_id,
-                        &frame,
-                        shape,
-                        &outbound_stream,
-                    ),
+                let deadline = match hybrid.as_ref() {
+                    Some(viewer) => viewer.due(),
+                    None => coalescer.as_ref().and_then(OutputCoalescer::due),
                 };
-                if let Err(error) = sent {
-                    handle_attach_send_error(&attach.lifecycle, &error);
-                    break 'stream;
-                }
-            }
-            for frame in ready.drain(..) {
-                let mut shape = shape;
-                let start = offset;
-                if let AttachFrame::Output(output) | AttachFrame::OutputWithColors { output, .. } =
-                    &frame
-                {
-                    offset += output.len() as u64;
-                }
-                if let Some(position) = position.as_mut() {
-                    match &frame {
-                        AttachFrame::Output(output) => position.offset += output.len() as u64,
-                        AttachFrame::OutputWithColors { output, .. } => {
-                            position.offset += output.len() as u64;
-                            position.epoch += 1;
+                let received = match carry.take() {
+                    Some(frame) => Ok(frame),
+                    None => attach.stream.recv_interruptible(&interrupt, deadline),
+                };
+                let now = std::time::Instant::now();
+                let ended = match received {
+                    Ok(frame) => {
+                        match (hybrid.as_mut(), coalescer.as_mut()) {
+                            (Some(viewer), _) => {
+                                // A frame the shadow terminal cannot build waits for the next
+                                // write: the next frame's delta covers it.
+                                let _ = viewer.take(frame, now, &mut hybrid_out);
+                            }
+                            (None, Some(coalescer)) => coalescer.push(frame, now, &mut ready),
+                            (None, None) => {
+                                // The writer is free now: the reads that queued while it was
+                                // busy go out as one event, at once (no timer), of at most
+                                // `DRAIN_MAX_BYTES`; a longer backlog waits for the next drain,
+                                // which the read past the cap starts.
+                                carry = attach_output_coalesce::drain_merged(
+                                    frame,
+                                    || attach.stream.try_recv().ok(),
+                                    attach_output_coalesce::DRAIN_MAX_BYTES,
+                                    &mut ready,
+                                );
+                            }
                         }
-                        _ => position.epoch += 1,
+                        false
                     }
-                    shape.stamp = Some(*position);
-                }
-                // A resume stamp rides on the JSON line only, so a `terminal-resume-v1` attach
-                // keeps JSON `output`; every other plain output goes as an OUTPUT frame.
-                let sent = match &frame {
-                    AttachFrame::Output(output) if frames && position.is_none() => {
-                        writer.send_output_frames_backpressured(output, start, &outbound_stream)
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if let Some(coalescer) = coalescer.as_mut() {
+                            coalescer.flush_due(now, &mut ready);
+                        }
+                        false
                     }
-                    _ => writer.send_attach_frame_backpressured(
-                        surface_id,
-                        &frame,
-                        shape,
-                        &outbound_stream,
-                    ),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        // The terminal's last bytes reach the viewer before its end.
+                        if let Some(coalescer) = coalescer.as_mut() {
+                            coalescer.flush(now, &mut ready);
+                        }
+                        if let Some(viewer) = hybrid.as_mut()
+                            && let Ok(Some(event)) = viewer.frame_now(now)
+                        {
+                            hybrid_out.push(HybridOut::Event(event));
+                        }
+                        true
+                    }
                 };
-                if let Err(error) = sent {
-                    handle_attach_send_error(&attach.lifecycle, &error);
-                    break 'stream;
+                if let Some(viewer) = hybrid.as_mut()
+                    && let Ok(Some(event)) = viewer.frame_due(now)
+                {
+                    hybrid_out.push(HybridOut::Event(event));
+                }
+                for out in hybrid_out.drain(..) {
+                    let sent = match out {
+                        HybridOut::Event(event) => {
+                            writer.send_stream_backpressured(&event, &outbound_stream)
+                        }
+                        HybridOut::Attach(frame) => writer.send_attach_frame_backpressured(
+                            surface_id,
+                            &frame,
+                            shape,
+                            &outbound_stream,
+                        ),
+                    };
+                    if let Err(error) = sent {
+                        handle_attach_send_error(&attach.lifecycle, &error);
+                        break 'stream;
+                    }
+                }
+                for frame in ready.drain(..) {
+                    let mut shape = shape;
+                    let start = offset;
+                    if let AttachFrame::Output(output)
+                    | AttachFrame::OutputWithColors { output, .. } = &frame
+                    {
+                        offset += output.len() as u64;
+                    }
+                    if let Some(position) = position.as_mut() {
+                        match &frame {
+                            AttachFrame::Output(output) => position.offset += output.len() as u64,
+                            AttachFrame::OutputWithColors { output, .. } => {
+                                position.offset += output.len() as u64;
+                                position.epoch += 1;
+                            }
+                            _ => position.epoch += 1,
+                        }
+                        shape.stamp = Some(*position);
+                    }
+                    // A resume stamp rides on the JSON line only, so a `terminal-resume-v1` attach
+                    // keeps JSON `output`; every other plain output goes as an OUTPUT frame.
+                    let sent = match &frame {
+                        AttachFrame::Output(output) if frames && position.is_none() => {
+                            writer.send_output_frames_backpressured(output, start, &outbound_stream)
+                        }
+                        _ => writer.send_attach_frame_backpressured(
+                            surface_id,
+                            &frame,
+                            shape,
+                            &outbound_stream,
+                        ),
+                    };
+                    if let Err(error) = sent {
+                        handle_attach_send_error(&attach.lifecycle, &error);
+                        break 'stream;
+                    }
+                }
+                if ended {
+                    attach.lifecycle.cancel();
+                    if writer.is_open() {
+                        let _ = writer.send_stream_backpressured(
+                            &json!({"event": "detached", "surface": surface_id}),
+                            &outbound_stream,
+                        );
+                    }
+                    break;
                 }
             }
-            if ended {
-                attach.lifecycle.cancel();
-                if writer.is_open() {
-                    let _ = writer.send_stream_backpressured(
-                        &json!({"event": "detached", "surface": surface_id}),
-                        &outbound_stream,
-                    );
-                }
-                break;
-            }
-        }
-        report_attach_overflow(&writer, surface_id, &attach.lifecycle, &outbound_stream);
-        detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
-    });
+            report_attach_overflow(&writer, surface_id, &attach.lifecycle, &outbound_stream);
+            detach_committed_attach(&mux, client, surface_id, outbound_stream.id);
+        });
     finish_startup(spawned, worker_start, lifecycle, client_changed, size_rollback)?;
     let mut response = attach_response(mux, surface_id, client, lease);
     if resume_asked {

@@ -26,6 +26,7 @@
 // Off unix nothing starts the pump (no acpmux), and nothing is handed over.
 #![cfg_attr(not(unix), allow(dead_code))]
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -124,7 +125,7 @@ impl Mux {
         let spawned = std::thread::Builder::new()
             .name("mux-agent-message-pump".into())
             .stack_size(256 * 1024)
-            .spawn(move || run(&mux, &woken));
+            .spawn_erased(move || run(&mux, &woken));
         if spawned.is_err() {
             self.report_internal_diagnostic("agent message pump not started");
             return;
@@ -217,7 +218,9 @@ impl Mux {
         let spawned = std::thread::Builder::new()
             .name("mux-agent-message-handover".into())
             .stack_size(HANDOVER_THREAD_STACK_BYTES)
-            .spawn(move || mux.hand_over(&session_id, &message, &id_owned, &recipient_owned));
+            .spawn_erased(move || {
+                mux.hand_over(&session_id, &message, &id_owned, &recipient_owned);
+            });
         if spawned.is_err() {
             // Nothing went out: the delivery stays queued for a later pass.
             let _delivering = self.agent_message_delivery_lock();

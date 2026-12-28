@@ -8,6 +8,7 @@
 //! The socket is reached only through `connect_same_user`: a socket file another user owns is
 //! refused, the same rule as the unix gate's `owned_socket` (`session_service.rs`).
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -41,7 +42,7 @@ fn splice(socket: cmux::local_socket::Stream) -> DuplexStream {
     // task-owner: the session circuit; ends on a socket EOF or error, or when the circuit closes.
     // A thread that cannot start drops its ends, which closes both directions.
     let up = runtime.clone();
-    let _ = std::thread::Builder::new().name("hub-session-up".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("hub-session-up".into()).spawn_erased(move || {
         let mut buf = vec![0u8; SPLICE_BYTES];
         loop {
             let n = match reader.read(&mut buf) {
@@ -58,7 +59,7 @@ fn splice(socket: cmux::local_socket::Stream) -> DuplexStream {
     });
     // Circuit -> socket.
     // task-owner: the session circuit; ends when the circuit closes or the socket write fails.
-    let _ = std::thread::Builder::new().name("hub-session-down".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("hub-session-down".into()).spawn_erased(move || {
         let mut buf = vec![0u8; SPLICE_BYTES];
         loop {
             let n = match runtime.block_on(from_circuit.read(&mut buf)) {

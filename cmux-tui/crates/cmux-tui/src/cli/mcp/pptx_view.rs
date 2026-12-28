@@ -16,6 +16,7 @@
 //! file on each load, and the files in its folder (pictures the slides name) are served
 //! read-only beside it.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -75,7 +76,7 @@ impl Decks {
         let shared = served.clone();
         std::thread::Builder::new()
             .name("cmux-mcp-deck-view".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 let open = Arc::new(AtomicUsize::new(0));
                 for stream in listener.incoming().flatten() {
                     // Past the cap a connection is dropped unanswered; the browser retries.

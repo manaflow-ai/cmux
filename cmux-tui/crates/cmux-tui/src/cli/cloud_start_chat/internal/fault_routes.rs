@@ -19,6 +19,7 @@
 //! each: any other record, one the client had from the old carrier included, is delivered as it came and is in
 //! the drill's record, for its judge.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -161,7 +162,7 @@ async fn send_off(send: SendPrompt) -> Result<(), String> {
     let (done, sent) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("carrier-drill-send".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             let _ = done.send(send());
         })
         .map_err(|error| format!("the prompt's send did not start: {error}"))?;

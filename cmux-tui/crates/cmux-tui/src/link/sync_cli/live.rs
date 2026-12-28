@@ -22,6 +22,7 @@
 //! Started when a chat turns AutoCloud on (its folder lands on the machine, or a move to the
 //! machine commits); stopped when the machine is paused and when the chat turns AutoCloud off.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::FileTypeExt as _;
@@ -496,7 +497,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     let runner = {
         let (socket, at, refused, stop_tx) =
             (args.socket.clone(), args.at.clone(), refused.clone(), stop_tx.clone());
-        std::thread::Builder::new().name("live-leader".into()).spawn(move || {
+        std::thread::Builder::new().name("live-leader".into()).spawn_erased(move || {
             leader.run(
                 || {
                     let dialed = dial(&socket, &at);

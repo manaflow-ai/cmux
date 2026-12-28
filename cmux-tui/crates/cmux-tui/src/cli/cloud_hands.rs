@@ -34,6 +34,7 @@ mod http;
 mod socket;
 
 use crate::block_on::BlockOnErased as _;
+use cmux_scope::ThreadBuilderExt as _;
 use std::collections::HashMap;
 use std::io::{BufRead as _, Write as _};
 use std::sync::Arc;
@@ -73,7 +74,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let (lines, input) = mpsc::unbounded_channel();
     // stdin blocks: a thread of its own feeds the engine, and its end ends the engine.
-    let _ = std::thread::Builder::new().name("cmux-hands-stdin".into()).spawn(move || {
+    let _ = std::thread::Builder::new().name("cmux-hands-stdin".into()).spawn_erased(move || {
         for line in std::io::stdin().lock().lines() {
             let Ok(line) = line else { break };
             if lines.send(line).is_err() {

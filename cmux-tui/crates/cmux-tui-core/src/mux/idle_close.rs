@@ -16,6 +16,7 @@
 //! (it used to tick every 15 s whether or not any policy existed). The idle
 //! freeing timer (`idle_freeing.rs`) runs on the same thread and deadline.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
 
@@ -292,28 +293,29 @@ pub fn start_idle_terminal_reaper(
             let _ = waker.send(ReaperMessage::Wake);
         }));
     }
-    let thread = std::thread::Builder::new().name("mux-idle-close".into()).spawn(move || {
-        loop {
-            let Some(owner) = mux.upgrade() else { break };
-            let now = Instant::now();
-            let (_, next) = owner.reap_idle_terminals_until_next(now);
-            // The freeing timer shares this thread and its one deadline (`idle_freeing.rs`).
-            let freeing = owner.free_idle_terminals_until_next(now);
-            let next = match (next, freeing) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
-            drop(owner);
-            let message = match next {
-                None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                Some(next) => messages.recv_timeout(next.saturating_duration_since(now)),
-            };
-            match message {
-                Ok(ReaperMessage::Wake) | Err(RecvTimeoutError::Timeout) => {}
-                Ok(ReaperMessage::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+    let thread =
+        std::thread::Builder::new().name("mux-idle-close".into()).spawn_erased(move || {
+            loop {
+                let Some(owner) = mux.upgrade() else { break };
+                let now = Instant::now();
+                let (_, next) = owner.reap_idle_terminals_until_next(now);
+                // The freeing timer shares this thread and its one deadline (`idle_freeing.rs`).
+                let freeing = owner.free_idle_terminals_until_next(now);
+                let next = match (next, freeing) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                drop(owner);
+                let message = match next {
+                    None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(next) => messages.recv_timeout(next.saturating_duration_since(now)),
+                };
+                match message {
+                    Ok(ReaperMessage::Wake) | Err(RecvTimeoutError::Timeout) => {}
+                    Ok(ReaperMessage::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                }
             }
-        }
-    })?;
+        })?;
     Ok(IdleTerminalReaper { stop: Some(stop), thread: Some(thread) })
 }
 

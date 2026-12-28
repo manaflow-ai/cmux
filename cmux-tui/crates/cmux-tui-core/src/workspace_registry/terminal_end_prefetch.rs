@@ -17,6 +17,7 @@
 //! are gone is known only during adoption; when they are all alive the
 //! reads are wasted, a few thousand small reads on a background thread.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
@@ -114,7 +115,8 @@ pub(crate) fn prefetch_terminal_end_pages(database: &Path) -> anyhow::Result<usi
 /// Start [`prefetch_terminal_end_pages`] on a detached thread. Best effort:
 /// nothing waits for it and its errors are dropped.
 pub(crate) fn start_terminal_end_prefetch(database: PathBuf) {
-    let _ = std::thread::Builder::new().name("terminal-end-prefetch".into()).spawn(move || {
-        let _ = prefetch_terminal_end_pages(&database);
-    });
+    let _ =
+        std::thread::Builder::new().name("terminal-end-prefetch".into()).spawn_erased(move || {
+            let _ = prefetch_terminal_end_pages(&database);
+        });
 }

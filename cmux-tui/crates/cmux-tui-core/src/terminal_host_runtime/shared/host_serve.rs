@@ -5,6 +5,7 @@
 //! connection loop (`serve_client*`) over `HostStream`.
 
 use crate::panic_free::RecoverPoison;
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel as mpsc_channel;
 use std::sync::{Arc, TryLockError};
@@ -462,7 +463,7 @@ pub(crate) fn serve_client_with_snapshot_timeout(
 
     let mut command_stream = stream.try_clone()?;
     let command_host = host.clone();
-    thread::Builder::new().name("terminal-host-client-input".into()).spawn(move || {
+    thread::Builder::new().name("terminal-host-client-input".into()).spawn_erased(move || {
         let mut detached = false;
         while let Ok(Some(frame)) = read_frame(&mut command_stream, MAX_FRAME_PAYLOAD) {
             // Client-to-host messages currently define no flags and never

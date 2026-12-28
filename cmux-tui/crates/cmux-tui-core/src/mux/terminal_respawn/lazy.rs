@@ -33,6 +33,7 @@ use super::manual::TabRestartError;
 use super::*;
 use crate::state::kept_tab_store::kept_title;
 use crate::workspace_registry::relaunch_store::RelaunchKind;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// The environment switch of the restore parking.
 pub(crate) const LAZY_START_ENV: &str = "CMUX_TUI_LAZY_START";
@@ -284,8 +285,8 @@ impl Mux {
             return;
         }
         let mux = Arc::clone(self);
-        let spawned =
-            std::thread::Builder::new().name("terminal-wake-parked".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("terminal-wake-parked".into()).spawn_erased(
+            move || {
                 // A never-started tab whose park is still pending is parked
                 // first, so it starts below.
                 for (slot, _) in &tabs {
@@ -306,7 +307,8 @@ impl Mux {
                         eprintln!("cmux-tui: parked tab {tab} did not start: {error:#}");
                     }
                 }
-            });
+            },
+        );
         if let Err(error) = spawned {
             eprintln!("cmux-tui: no thread to start parked tabs: {error}");
         }

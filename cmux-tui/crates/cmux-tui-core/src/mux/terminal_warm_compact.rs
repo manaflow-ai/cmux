@@ -46,6 +46,7 @@
 
 use super::Mux;
 use crate::resource::TerminalPublicId;
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -458,7 +459,7 @@ impl Mux {
         let mux = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("mux-terminal-warm-compact".into())
-            .spawn(move || run(&mux, receiver));
+            .spawn_erased(move || run(&mux, receiver));
         match spawned {
             Ok(_) => {
                 *self.terminal_warm_compact.sender.lock().unwrap_or_else(PoisonError::into_inner) =

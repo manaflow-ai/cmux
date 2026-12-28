@@ -4,6 +4,7 @@
 //! Chief store, conversations, git checkpoints, diff comments and session
 //! settings in the same directory stay.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -132,7 +133,7 @@ fn wait_for_session_release(
     let (released, waited) = std::sync::mpsc::channel();
     std::thread::Builder::new()
         .name("session-release-wait".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             let result = locks.iter().try_for_each(|path| -> anyhow::Result<()> {
                 let file = open_session_lock_file(path)?;
                 FileExt::lock(&file)

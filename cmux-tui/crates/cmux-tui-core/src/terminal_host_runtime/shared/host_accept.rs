@@ -8,6 +8,7 @@
 //! that stays readable under `EMFILE` does not spin), and accepts again. An
 //! aborted connection (`ECONNABORTED`) is retried at once, like `EINTR`.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -67,7 +68,7 @@ pub(crate) fn serve_accepted(shared: &Arc<HostShared>, stream: HostStream) -> st
     stream.set_nonblocking(false)?;
     sys::size_client_send_buffer(&stream);
     let host = shared.clone();
-    thread::Builder::new().name("terminal-host-client".into()).spawn(move || {
+    thread::Builder::new().name("terminal-host-client".into()).spawn_erased(move || {
         let _ = serve_client(host, stream);
     })?;
     Ok(())

@@ -7,6 +7,7 @@
 //! stamped on the owner's records. When the dispatcher grows an actor, pass
 //! `app` and `origin` through.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::{Arc, Weak};
 
 use serde_json::{Value, json};
@@ -100,13 +101,14 @@ impl OpRouter for MuxRouter {
         // mailbox and woke this thread for nothing.
         let events = mux.subscribe_matching(|event| !streams(event).is_empty());
         drop(mux);
-        let _ = std::thread::Builder::new().name("cmux-apps-events".into()).spawn(move || {
-            while let Ok(event) = events.recv() {
-                for stream in streams(&event) {
-                    publish(stream, body(&event));
+        let _ =
+            std::thread::Builder::new().name("cmux-apps-events".into()).spawn_erased(move || {
+                while let Ok(event) = events.recv() {
+                    for stream in streams(&event) {
+                        publish(stream, body(&event));
+                    }
                 }
-            }
-        });
+            });
     }
 
     /// The person typed with an app listening: arm the mux's signal (`server/activity/input_signal.rs`).

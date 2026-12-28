@@ -26,6 +26,7 @@
 //! and wall time, with usage unknown.
 
 use super::command_shadow::{self as shadow, Decision, Predicted, Situation, Table, Verdict};
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -223,17 +224,18 @@ impl Shadow {
         }
         inner.thread = true;
         drop(inner);
-        let spawned = std::thread::Builder::new().name("command-placer".into()).spawn(move || {
-            loop {
-                let mut inner = self.lock();
-                while inner.flights.is_empty() {
-                    inner = self.wake.wait(inner).unwrap_or_else(|e| e.into_inner());
+        let spawned =
+            std::thread::Builder::new().name("command-placer".into()).spawn_erased(move || {
+                loop {
+                    let mut inner = self.lock();
+                    while inner.flights.is_empty() {
+                        inner = self.wake.wait(inner).unwrap_or_else(|e| e.into_inner());
+                    }
+                    drop(inner);
+                    self.tick_live();
+                    std::thread::sleep(TICK);
                 }
-                drop(inner);
-                self.tick_live();
-                std::thread::sleep(TICK);
-            }
-        });
+            });
         if spawned.is_err() {
             self.lock().thread = false;
         }

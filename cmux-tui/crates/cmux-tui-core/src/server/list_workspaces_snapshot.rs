@@ -43,6 +43,7 @@ use super::*;
 use crate::TreeDecorations;
 use crate::panic_free::RecoverPoison as _;
 use crate::workspace_delta::{DeltaCursor, DeltaPin};
+use cmux_scope::ThreadBuilderExt as _;
 use std::sync::LazyLock;
 
 /// `snapshot` on `list-workspaces` with `limit`: every page of one read cut from one copy of
@@ -179,7 +180,7 @@ fn hold(snapshot: Arc<ListSnapshot>) {
         return;
     }
     let started =
-        std::thread::Builder::new().name("cmux-list-snapshot-expiry".into()).spawn(|| {
+        std::thread::Builder::new().name("cmux-list-snapshot-expiry".into()).spawn_erased(|| {
             loop {
                 std::thread::park_timeout(SNAPSHOT_IDLE / 4);
                 let now = Instant::now();

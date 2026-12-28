@@ -13,6 +13,7 @@ use crate::resource::RequestId as ResourceRequestId;
 use crate::resource::ResourceError;
 use crate::resource::ResourceOperation;
 use crate::resource::WireDecimal;
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -263,7 +264,7 @@ pub(super) fn start_resource_wait(
     let spawn = std::thread::Builder::new()
         .name("mux-resource-terminal-wait".into())
         .stack_size(super::RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || {
+        .spawn_erased(move || {
             let _registration = ResourceWaitWorkerGuard {
                 mux: worker_mux.clone(),
                 client,

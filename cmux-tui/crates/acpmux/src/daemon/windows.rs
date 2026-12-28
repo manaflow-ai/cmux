@@ -17,6 +17,7 @@
 //! Unix).
 
 use anyhow::{Context, Result, anyhow};
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -245,7 +246,7 @@ pub(super) async fn start_daemon(home: &Path, prefix: &[OsString]) -> Result<Str
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("acpmux-daemon-ready".into())
-        .spawn(move || {
+        .spawn_erased(move || {
             use std::io::BufRead;
             let mut line = String::new();
             let _ = std::io::BufReader::new(reader).read_line(&mut line);

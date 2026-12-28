@@ -74,6 +74,7 @@ use super::*;
 use crate::event_bus::MuxEventReceiver;
 use crate::panic_free::RecoverPoison;
 use crate::server::orphan_shutdown::MuxOrphanShutdownExt;
+use cmux_scope::ThreadBuilderExt as _;
 
 /// How long live terminals alone keep an owner no client has reached. A
 /// day, the same bound the unowned host reaper gives a live shell of a
@@ -251,7 +252,7 @@ pub fn watch_owner_keepers(
     let watched = shared.clone();
     let thread = std::thread::Builder::new()
         .name("owner-keepers".into())
-        .spawn(move || run(&owner, &watched, stopped))?;
+        .spawn_erased(move || run(&owner, &watched, stopped))?;
     Ok(OwnerKeepersWatch { shared, thread: Some(thread) })
 }
 

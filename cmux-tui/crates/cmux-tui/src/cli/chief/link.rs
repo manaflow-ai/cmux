@@ -6,6 +6,7 @@
 //! connection is `user_local`, the person Home writes as; the daemon admits
 //! it only to conversations it takes part in.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -139,7 +140,7 @@ impl Link {
         let dropped = Arc::clone(&handle.dropped);
         std::thread::Builder::new()
             .name("chief-events".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 let mut reason = String::from("closed");
                 while !dropped.load(Ordering::Acquire) {
                     match stream.recv() {
@@ -194,7 +195,7 @@ impl Link {
         let conversation = conversation.to_owned();
         std::thread::Builder::new()
             .name("chief-cloud-events".into())
-            .spawn(move || {
+            .spawn_erased(move || {
                 let reason = forward_cloud_events(&mut raw, &conversation, tail, &sink);
                 if let Some(reason) = reason {
                     let _ = sink.send(super::Input::Closed(reason));

@@ -20,6 +20,7 @@
 //! was (another key, the same value) tells nobody.
 
 use super::*;
+use cmux_scope::ThreadBuilderExt as _;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::RecvTimeoutError;
@@ -174,7 +175,7 @@ impl Hub {
         let watch = Arc::downgrade(&watch);
         let thread = std::thread::Builder::new()
             .name("acpmux-settings-watch".into())
-            .spawn(move || run(&rx, &watch, &files, &signal));
+            .spawn_erased(move || run(&rx, &watch, &files, &signal));
         if let Err(e) = thread {
             tracing::warn!("settings watch thread cannot start: {e}");
         }

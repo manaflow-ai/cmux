@@ -17,6 +17,7 @@ use crate::SurfaceId;
 use crate::panic_free::JsonFields;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::stream_interrupt::StreamInterrupt;
+use cmux_scope::ThreadBuilderExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -152,7 +153,7 @@ pub(super) fn subscribe_command(
     .then(|| PersonalFollower::start(mux, client));
     let writer = writer.clone();
     let outbound_stream = writer.start_stream(&subscription_overflow_json())?;
-    std::thread::Builder::new().name("mux-events-out".into()).spawn(move || {
+    std::thread::Builder::new().name("mux-events-out".into()).spawn_erased(move || {
         let _permit = permit;
         let mut transport_overflow = false;
         // Replay the current authenticated worker identity before consuming

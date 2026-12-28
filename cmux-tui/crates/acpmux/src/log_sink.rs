@@ -14,6 +14,7 @@
 //! [`flush`] waits, for a bounded time, until the lines queued so far are written: the daemon
 //! calls it before it exits.
 
+use cmux_scope::ThreadBuilderExt as _;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -105,7 +106,7 @@ impl Sink {
         let writer = shared.clone();
         std::thread::Builder::new()
             .name("log-writer".into())
-            .spawn(move || write_lines(rx, out, &writer))?;
+            .spawn_erased(move || write_lines(rx, out, &writer))?;
         Ok(Self { tx, shared })
     }
 
