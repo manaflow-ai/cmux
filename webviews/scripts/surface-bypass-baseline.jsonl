@@ -57,8 +57,6 @@
 {"file":"agent-session/acpmux/composerLook.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/ComposerPickers.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/ComposerPickers.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/ComposerQueue.tsx","kind":"raw-button","count":6}
-{"file":"agent-session/acpmux/ComposerQueue.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/composerStates.css","kind":"own-shell","count":3}
 {"file":"agent-session/acpmux/computerUse/computerUsePreview.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/computerUse/ComputerUsePreviewCard.tsx","kind":"raw-button","count":3}
