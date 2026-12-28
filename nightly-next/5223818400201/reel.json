@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "build": "5223818400201",
+  "notes": "notes/5223818400201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90420,
+      "title": "perf(webviews): eliminate visible-stream getAnimations/forced-layout storms and O(N) per-token rescans (wave 31b)",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90424,
+      "title": "chore(bundle-size): drop 9 index.html + 15 small Chrome-only CEF WebUI maps, history component, and dead locale strings (-169 KiB)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90407,
+      "title": "perf(macos): keep workspace prewarm and browser hover-wake active for parked workspace on top pages",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90407/hv-32ea061b4982-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90401,
+      "title": "perf(cmux-action-catalog): cut allocations in when_clause formatting and deep_link parsing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90411,
+      "title": "perf(cmux-tui-apps): LUT hex encoding, streaming SHA-256 hashing, and zero-alloc header/rank/opener checks (Wave 48)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90403,
+      "title": "feat(acpmux): add packed history outline/range/seq and batch/filter flags to CLI history",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
