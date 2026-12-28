@@ -38,6 +38,8 @@ import zipfile
 from pathlib import Path
 
 import yaml
+import concurrent.futures
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "toolchain-r2.sh"
@@ -122,7 +124,7 @@ class DarwinRestore(unittest.TestCase):
         )
         (t / "fakebin" / "uname").chmod(0o755)
         handler = lambda *a, **k: _Quiet(*a, directory=str(cls.bucket), **k)  # noqa: E731
-        cls.server = socketserver.TCPServer(("127.0.0.1", 0), handler)
+        cls.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), handler)
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
@@ -545,5 +547,102 @@ class RealPinsAndNightlyWiring(unittest.TestCase):
 
 
 
+
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def _run_one_threaded_case(item):
+    cls, method_name = item
+    case = cls(method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main():
+    t0 = time.monotonic()
+    loader = unittest.defaultTestLoader
+    bucket_mutators = {
+        "test_go_rejects_bad_bytes_and_unpinned_versions",
+        "test_miss_and_bad_copy_leave_setup_bun_to_run",
+        "test_seed_all_on_linux_covers_the_darwin_pins",
+    }
+    darwin_names = list(loader.getTestCaseNames(DarwinRestore))
+    parallel_work = [(DarwinRestore, m) for m in darwin_names if m not in bucket_mutators]
+    parallel_work += [(RealPinsAndNightlyWiring, m) for m in loader.getTestCaseNames(RealPinsAndNightlyWiring)]
+    serial_work = [(DarwinRestore, m) for m in darwin_names if m in bucket_mutators]
+    workers = min(len(parallel_work), min(_available_cpus(), 4))
+    if workers < 2:
+        unittest.main()
+        return 0
+
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+
+    DarwinRestore.setUpClass()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for ran, fails, errs, sk, xf, xp in pool.map(_run_one_threaded_case, parallel_work):
+                total_run += ran
+                all_failures.extend(fails)
+                all_errors.extend(errs)
+                total_skipped += sk
+                total_xfail += xf
+                total_xpass += xp
+        for item in serial_work:
+            ran, fails, errs, sk, xf, xp = _run_one_threaded_case(item)
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    finally:
+        DarwinRestore.tearDownClass()
+
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nERROR: " + desc + "\n" + "-" * 70 + "\n" + err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nFAIL: " + desc + "\n" + "-" * 70 + "\n" + err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + f"\nRan {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK\n" if ok else f"FAILED (failures={len(all_failures)}, errors={len(all_errors)})\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get("TEST_CI_TOOLCHAIN_R2_DARWIN_SERIAL") != "1"
+        and _available_cpus() > 1
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
