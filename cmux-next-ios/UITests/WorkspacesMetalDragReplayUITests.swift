@@ -123,6 +123,11 @@ final class WorkspacesMetalDragReplayUITests: XCTestCase {
     @MainActor
     private func play(_ name: String, _ list: String, from start: CGPoint, to end: CGPoint, endHold: TimeInterval) throws {
         let kit = try XCTUnwrap(AzizFlings.Kit(), "XCTest's synthesized event records")
+        // XCTest reads the app's accessibility tree as it plays a record: cold (the class's first launch), the UIKit
+        // list's took 0.6 s on its main thread and its touches came in a burst after the hold (replay run at 47d300c8).
+        // Read once now and let the app settle, so the path's touches reach both lists on time.
+        _ = XCUIApplication().descendants(matching: .any).count
+        pause(1)
         let moves = Self.path(from: start, to: end)
         let record = try XCTUnwrap(kit.record())
         let path = try XCTUnwrap(kit.path(at: start, offset: 0))
