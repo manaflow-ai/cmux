@@ -239,22 +239,64 @@ export function draftAttachmentsStore(
 /// A receipt only proves inline bytes landed when it names every chip that carried them. Path-only
 /// chips have no bytes for the daemon or host to acknowledge, so older stores may answer anything.
 function holdsInlineContents(answer: unknown, chips: ComposerAttachment[]): boolean {
-  const required = chips.filter((chip) => chip.data !== undefined || chip.text !== undefined).map((chip) => chip.id);
-  if (!required.length) return true;
-  const held = (answer as { held?: unknown } | null | undefined)?.held;
-  return Array.isArray(held) && required.every((id) => held.includes(id));
+  let held: unknown[] | undefined;
+  let heldSet: Set<unknown> | undefined;
+  for (let i = 0; i < chips.length; i += 1) {
+    const chip = chips[i]!;
+    if (chip.data === undefined && chip.text === undefined) continue;
+    if (!held) {
+      const rawHeld = (answer as { held?: unknown } | null | undefined)?.held;
+      if (!Array.isArray(rawHeld)) return false;
+      held = rawHeld;
+      if (held.length > 4) heldSet = new Set(held);
+    }
+    if (heldSet ? !heldSet.has(chip.id) : !held.includes(chip.id)) return false;
+  }
+  return true;
 }
 
 /// `chips` in their order, each named without its contents taking them from the same id in `from`.
 function withContents(chips: ComposerAttachment[], from: ComposerAttachment[]): ComposerAttachment[] {
-  return chips.map((chip) => {
-    if (chip.data !== undefined || chip.text !== undefined) return chip;
-    const had = from.find((old) => old.id === chip.id);
-    if (!had || (had.data === undefined && had.text === undefined)) return chip;
-    return {
+  if (chips.length === 0 || from.length === 0) return chips;
+  let fromById: Map<string, ComposerAttachment> | undefined;
+  let out: ComposerAttachment[] | undefined;
+  for (let i = 0; i < chips.length; i += 1) {
+    const chip = chips[i]!;
+    if (chip.data !== undefined || chip.text !== undefined) {
+      if (out) out[i] = chip;
+      continue;
+    }
+    let had: ComposerAttachment | undefined;
+    if (from.length > 4) {
+      if (!fromById) {
+        fromById = new Map<string, ComposerAttachment>();
+        for (let j = 0; j < from.length; j += 1) {
+          const old = from[j]!;
+          if (!fromById.has(old.id)) fromById.set(old.id, old);
+        }
+      }
+      had = fromById.get(chip.id);
+    } else {
+      for (let j = 0; j < from.length; j += 1) {
+        if (from[j]!.id === chip.id) {
+          had = from[j];
+          break;
+        }
+      }
+    }
+    if (!had || (had.data === undefined && had.text === undefined)) {
+      if (out) out[i] = chip;
+      continue;
+    }
+    if (!out) {
+      out = chips.slice(0, i);
+      out.length = chips.length;
+    }
+    out[i] = {
       ...chip,
       ...(had.data !== undefined ? { data: had.data } : {}),
       ...(had.text !== undefined ? { text: had.text } : {}),
     };
-  });
+  }
+  return out ?? chips;
 }

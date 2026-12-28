@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import os
 
@@ -92,12 +93,15 @@ public final class AcpmuxApprovalAnswerer: AgentApprovalAnswering, AgentAskAnswe
             logger.error("question answer: acpmux refused this app's person proof; nothing answered")
             return false
         }
+        guard var params = await JSONCoders.decodeObjectOffMain(Data(reply.canonicalJSON.utf8)) else {
+            logger.info("question answer: the reply payload could not be decoded; nothing answered")
+            return false
+        }
         let input = reply.input
         guard let now = await line.ownPending(of: input.sessionId, chiefHomeID: chiefHomeID)
                 .first(where: { $0["permissionId"] as? String == input.permissionId }),
               let request = now["request"] as? [String: Any],
-              AcpmuxSecretKey.canonicalDigest(request) == input.requestDigest,
-              var params = (try? JSONSerialization.jsonObject(with: Data(reply.canonicalJSON.utf8))) as? [String: Any] else {
+              AcpmuxSecretKey.canonicalDigest(request) == input.requestDigest else {
             logger.info("question answer: the question ended or changed since it was read; nothing answered")
             return false
         }

@@ -218,7 +218,9 @@ export function SenderChip({
         senderLabel((!message.app && sender.displayName) || recorded, sender.host));
   // Read only (a guest): the sender's chat is not the reader's to open.
   const readOnly = useTranscriptReadOnly();
-  const subagentNav = useContext(SubagentPaneContext) ?? useContext(SubagentNavContext);
+  const subagentPaneNav = useContext(SubagentPaneContext);
+  const subagentFallbackNav = useContext(SubagentNavContext);
+  const subagentNav = subagentPaneNav ?? subagentFallbackNav;
   const subagentId = message.lineOrigin === "subagent" && !readOnly && subagentNav ? message.sessionId : undefined;
   const listed = message.chief || message.lineOrigin === "subagent" || readOnly ? undefined : sender.sessionId;
   const notice = laneNotice(message);
@@ -445,11 +447,16 @@ export function IncomingMessageLine({
   // The prompt as the agent got it (cmux's envelope) sits behind Details, open or closed per chat and row, so it survives virtualization.
   const [details, setDetails] = useTranscriptDisclosure(`message-details:${id}`);
   // Only the reader's own clicks play the motion, not Find opening a message.
-  const played = useRef(false);
-  const envelope = useAnchoredCollapse({
+  const [played] = useState(createPlayedFlag);
+  const {
+    present: envelopePresent,
+    bodyProps: envelopeBodyProps,
+    headerRef: envelopeHeaderRef,
+    toggle: envelopeToggle,
+  } = useAnchoredCollapse({
     open: details,
     onOpenChange: setDetails,
-    animates: () => !notice && played.current,
+    animates: () => !notice && played.read(),
     fadeIn: false,
   });
   // Find in Chat opens a closed message holding its match, as a folded thought opens; a match only in the envelope (Find searches the whole prompt) opens Details too.
@@ -464,14 +471,17 @@ export function IncomingMessageLine({
     ).includes(needle),
   );
   const inRaw = Boolean(needle && !inText && foldFind(message.raw).includes(needle));
+  const showRef = useRef(show);
+  useLayoutEffect(() => {
+    showRef.current = show;
+  }, [show]);
   useLayoutEffect(() => {
     if (!inText && !inRaw) return;
-    played.current = false;
-    show(true);
+    played.set(false);
+    showRef.current(true);
     if (inRaw) setDetails(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
-  }, [inText, inRaw, reveal]);
+  }, [inText, inRaw, reveal, played, setDetails]);
   // A lane's report holds its own Details (laneReport.ts `detailsText`), only what its card does not
   // already show: its prompt as sent is the card's words again ("[name] headline · turn 2, idle"),
   // so with none left there are no Details (Leo: "idk what this output is supposed to be trying to do").
@@ -536,14 +546,14 @@ export function IncomingMessageLine({
   const editing = reply === "open" || reply === "failed";
   // Reply opens the message too, so the editor sits under what it answers.
   const startReply = () => {
-    played.current = true;
+    played.set(true);
     setFocusEditor(true);
     show(true);
     setReply("open");
   };
   // The reader's toggle plays the fold; closing the message closes its reply too, draft kept.
   const toggled = (next: boolean) => {
-    played.current = true;
+    played.set(true);
     if (!next && editing) setReply("closed");
     show(next);
   };
@@ -605,20 +615,20 @@ export function IncomingMessageLine({
       {raw !== undefined && (
         <div className="cv-received__details">
           <button
-            ref={envelope.headerRef}
+            ref={envelopeHeaderRef}
             type="button"
             className="cv-received__more"
             aria-expanded={details}
             aria-controls={details ? rawId : undefined}
             onClick={(event) => {
-              if (envelope.toggle(event)) played.current = true;
+              if (envelopeToggle(event)) played.set(true);
             }}
           >
             {t("message.details")}
             <ChevronRight size={12} className={`cv-rotor${details ? " is-open" : ""}`} />
           </button>
-          {envelope.present && (
-            <div id={rawId} {...envelope.bodyProps}>
+          {envelopePresent && (
+            <div id={rawId} {...envelopeBodyProps}>
               <pre className="cv-tool-output selectable">{raw}</pre>
             </div>
           )}
@@ -691,7 +701,7 @@ export function IncomingMessageLine({
         label={t("message.collapsedLabel", { from, preview: preview || t("message.noText") })}
         open={open}
         onToggle={() => toggled(!open)}
-        animates={inPlace ? undefined : () => played.current}
+        animates={inPlace ? undefined : () => played.read()}
         actions={hover}
         peek={inPlace ? wordsOf(true) : undefined}
         body={wordsOf(inPlace)}
@@ -709,7 +719,7 @@ export function IncomingMessageLine({
       }
       open={open}
       onOpenChange={toggled}
-      animates={() => !notice && played.current}
+      animates={() => !notice && played.read()}
       leading={
         person ? (
           <PersonName person={person} />
@@ -762,4 +772,16 @@ export function IncomingNotice({ text }: { text: string }) {
       </div>
     </div>
   );
+}
+
+function createPlayedFlag() {
+  let value = false;
+  return {
+    read() {
+      return value;
+    },
+    set(next: boolean) {
+      value = next;
+    },
+  };
 }

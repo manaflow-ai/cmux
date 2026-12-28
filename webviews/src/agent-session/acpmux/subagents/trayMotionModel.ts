@@ -1,5 +1,5 @@
 import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
-import { useCallback, useRef } from "react";
+import { useCallback, useInsertionEffect, useRef } from "react";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs, FOLD_DROP_MS, foldMotion } from "../conversation/fold";
 
@@ -269,9 +269,11 @@ export function useTrayMotion(
   // Read at attach and detach, so a change of either never makes a new ref (which would detach and
   // reattach the card, playing its exit while it stays).
   const entersRef = useRef(enters);
-  entersRef.current = enters;
   const exitsRef = useRef(exits);
-  exitsRef.current = exits;
+  useInsertionEffect(() => {
+    entersRef.current = enters;
+    exitsRef.current = exits;
+  }, [enters, exits]);
   return useCallback(
     (node: HTMLElement | null) => {
       if (!node || !shown) return undefined;
