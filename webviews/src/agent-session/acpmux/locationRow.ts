@@ -99,8 +99,11 @@ export function useStripSlot(now: {
   readRestored?: () => boolean;
 }): boolean {
   const [holder] = useState(() => new StripSlotHolder());
-  const restored = holder.value.session === undefined && !now.visible && now.readRestored ? now.readRestored() : false;
-  const stripNow = stripSlot(holder.value, {
+  // Clear a previous chat's held slot before checking `readRestored` so switching directly from
+  // a held chat A to a restored chat B preserves B's restored 46px slot on Pass 1.
+  const currentSlot = holder.value.session !== undefined && holder.value.session !== now.session ? {} : holder.value;
+  const restored = currentSlot.session === undefined && !now.visible && now.readRestored ? now.readRestored() : false;
+  const stripNow = stripSlot(currentSlot, {
     visible: now.visible,
     session: now.session,
     queued: now.queued,

@@ -148,6 +148,24 @@ describe("React Compiler runtime: useStripSlot", () => {
       );
       expect(renders - beforeRestored).toBe(1);
       expect(seen).toEqual([true]);
+
+      // Direct transition from a held chat (s3) to a restored chat (s4) clears s3's slot first
+      // and immediately preserves s4's restored slot on Pass 1 with 1 render.
+      const beforeHeldToRestored = renders;
+      seen.length = 0;
+      await act(async () =>
+        root.render(
+          React.createElement(View, {
+            visible: false,
+            session: "s4",
+            queued: false,
+            stackAbove: false,
+            restored: true,
+          }),
+        ),
+      );
+      expect(renders - beforeHeldToRestored).toBe(1);
+      expect(seen).toEqual([true]);
     } finally {
       await act(async () => root.unmount());
     }
