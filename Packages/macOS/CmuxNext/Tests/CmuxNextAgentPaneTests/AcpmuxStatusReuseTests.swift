@@ -172,6 +172,7 @@ struct AcpmuxStatusReuseTests {
         let env = AcpmuxEnvironment(executable: URL(fileURLWithPath: "/usr/bin/true"),
                                     home: URL(fileURLWithPath: "/tmp/harnesses-home"),
                                     socketPath: "/tmp/harnesses-reuse.sock",
+                                    daemonArguments: [],
                                     childEnvironment: [:])
 
         let data1 = try await env.harness(.list, session: session)
