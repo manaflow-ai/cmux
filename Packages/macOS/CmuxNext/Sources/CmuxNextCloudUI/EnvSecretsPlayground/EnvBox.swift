@@ -11,8 +11,8 @@ final class EnvBox: NSView {
         case capsule
     }
 
-    var fill: NSColor? { didSet { needsDisplay = true } }
-    var border: NSColor? { didSet { needsDisplay = true } }
+    var fill: NSColor? { didSet { if fill != oldValue { needsDisplay = true } } }
+    var border: NSColor? { didSet { if border != oldValue { needsDisplay = true } } }
     private let corner: Corner
     private let dash: [CGFloat]?
     private let borderWidth: CGFloat

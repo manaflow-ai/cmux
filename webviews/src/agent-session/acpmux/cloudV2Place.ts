@@ -37,6 +37,8 @@ export type CloudV2Mover = {
   policy(session: string, policy: "here" | "auto" | "cloud"): Promise<CloudV2Meta | undefined>;
 };
 
+/// Maximum sessions retained in `chats` and `moves` (LRU) so long-lived sessions stay bounded.
+export const MAX_CLOUD_V2_SESSIONS = 256;
 const moves = new Map<string, CloudV2MoveNow>();
 const chats = new Map<string, CloudV2Chat>();
 const listeners = new Set<() => void>();
@@ -60,13 +62,26 @@ export function cloudV2Mover(): CloudV2Mover | undefined {
 }
 
 export function setCloudV2Move(session: string, move: CloudV2MoveNow | undefined): void {
-  if (move) moves.set(session, move);
-  else if (!moves.delete(session)) return;
+  if (move) {
+    moves.delete(session);
+    moves.set(session, move);
+    if (moves.size > MAX_CLOUD_V2_SESSIONS) {
+      // Never evict an active in-flight move; evict oldest settled/failed entries first.
+      for (const [key, entry] of moves) {
+        if (moves.size <= MAX_CLOUD_V2_SESSIONS) break;
+        if (entry.state !== "moving") moves.delete(key);
+      }
+    }
+  } else if (!moves.delete(session)) return;
   changed();
 }
 
 export function cloudV2MoveOf(session: string): CloudV2MoveNow | undefined {
-  return moves.get(session);
+  const entry = moves.get(session);
+  if (!entry) return undefined;
+  moves.delete(session);
+  moves.set(session, entry);
+  return entry;
 }
 
 export function setCloudV2Chat(session: string, chat: CloudV2Chat): void {
@@ -76,9 +91,18 @@ export function setCloudV2Chat(session: string, chat: CloudV2Chat): void {
     was.onBridge === chat.onBridge &&
     was.moved?.place === chat.moved?.place &&
     was.moved?.policy === chat.moved?.policy
-  )
+  ) {
+    chats.delete(session);
+    chats.set(session, was);
     return;
+  }
+  chats.delete(session);
   chats.set(session, chat);
+  while (chats.size > MAX_CLOUD_V2_SESSIONS) {
+    const oldest = chats.keys().next().value;
+    if (oldest === undefined) break;
+    chats.delete(oldest);
+  }
   changed();
 }
 
@@ -89,6 +113,12 @@ export function resetCloudV2Place(): void {
   mover = undefined;
   changed();
 }
+
+/// Tests only: current bounded cache sizes.
+export const cloudV2PlaceCacheSizesForTests = (): { moves: number; chats: number } => ({
+  moves: moves.size,
+  chats: chats.size,
+});
 
 const POLICY_MODE = { here: "local", cloud: "cloud", auto: "auto" } as const satisfies Record<string, PlaceMode>;
 

@@ -1,3 +1,4 @@
+import CmuxNextErrorCapture
 public import Foundation
 import CmuxNextWakeups
 

@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 public import Foundation
 
 /// One diff tab's `cmux.diff.*` namespace (diff-host.md decision a): the page
