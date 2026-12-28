@@ -23,17 +23,39 @@ nonisolated extension ScreenGeometry {
             return SplitGeometry.layout(root, in: frame, style: style, scale: scale)
         }
         let result = SplitGeometry.layout(root, in: overflow.content, style: style, scale: scale)
-        let cells = ScrollAreaGeometry.cells(of: root).map { cell in
-            let panes = cell.panes
-            let frames = Dictionary(uniqueKeysWithValues: panes.compactMap { pane in result.panes[pane].map { (pane, $0) } })
-            return ScrollAreaGeometry.Cell(panes: panes, frame: frames.values.reduce(CGRect.null) { $0.union($1) }, paneFrames: frames)
+        recordScrollArea(root: root, overflow: overflow, window: frame, paneFrames: result.panes)
+        return result
+    }
+
+    mutating func layoutTreeIntoSelf(_ root: SplitNode, in frame: CGRect, style: LayoutStyle, scale: CGFloat) {
+        guard let overflow = ScrollAreaGeometry.overflow(of: root, in: frame, style: style, scale: scale) else {
+            SplitGeometry.layout(root, in: frame, style: style, scale: scale, intoPanes: &panes, dividers: &dividers)
+            return
         }
-        let area = ScrollAreaGeometry(id: overflow.id, window: frame, contentWidth: overflow.content.width, panes: root.panes,
+        SplitGeometry.layout(root, in: overflow.content, style: style, scale: scale, intoPanes: &panes, dividers: &dividers)
+        recordScrollArea(root: root, overflow: overflow, window: frame, paneFrames: panes)
+    }
+
+    private mutating func recordScrollArea(root: SplitNode, overflow: (id: SplitID, content: CGRect), window: CGRect,
+                                           paneFrames: [PaneID: CGRect]) {
+        let cells = ScrollAreaGeometry.cells(of: root).map { cell in
+            let cellPanes = cell.panes
+            var frames: [PaneID: CGRect] = [:]
+            frames.reserveCapacity(cellPanes.count)
+            var union = CGRect.null
+            for pane in cellPanes {
+                if let rect = paneFrames[pane] {
+                    frames[pane] = rect
+                    union = union.union(rect)
+                }
+            }
+            return ScrollAreaGeometry.Cell(panes: cellPanes, frame: union, paneFrames: frames)
+        }
+        let area = ScrollAreaGeometry(id: overflow.id, window: window, contentWidth: overflow.content.width, panes: root.panes,
                                       cells: cells, splits: root.splits)
         scrollAreas[area.id] = area
         for pane in area.panes { scrollAreaOfPane[pane] = area.id }
         for split in area.splits { scrollAreaOfSplit[split] = area.id }
-        return result
     }
 
     /// This geometry with each scroll area's panes and dividers moved left by its offset
@@ -42,24 +64,28 @@ nonisolated extension ScreenGeometry {
     /// window's nearer edge, so nothing outside the window resolves to it. Area windows stay.
     public func shiftingAreas(_ offsets: [SplitID: CGFloat]) -> ScreenGeometry {
         guard !scrollAreas.isEmpty else { return self }
-        let live = offsets.filter { $0.value != 0 && scrollAreas[$0.key] != nil }
+        var hasLive = false
+        for (key, value) in offsets where value != 0 && scrollAreas[key] != nil {
+            hasLive = true
+            break
+        }
         var shifted = self
         for (pane, id) in scrollAreaOfPane {
             guard let window = scrollAreas[id]?.window, let rect = panes[pane] else { continue }
-            let moved = rect.offsetBy(dx: -(live[id] ?? 0), dy: 0)
+            let dx = hasLive ? (offsets[id] ?? 0) : 0
+            let moved = dx == 0 ? rect : rect.offsetBy(dx: -dx, dy: 0)
             let shown = moved.intersection(window)
             shifted.panes[pane] = shown.isNull || shown.width <= 0
                 ? CGRect(x: moved.maxX <= window.minX ? window.minX : window.maxX, y: moved.minY, width: 0, height: moved.height)
                 : shown
         }
-        guard !live.isEmpty else { return shifted }
-        shifted.dividers = dividers.map { divider in
-            guard let area = scrollAreaOfSplit[divider.id], let dx = live[area] else { return divider }
-            var moved = divider
-            moved.frame = divider.frame.offsetBy(dx: -dx, dy: 0)
-            moved.hitFrame = divider.hitFrame.offsetBy(dx: -dx, dy: 0)
-            moved.container = divider.container.offsetBy(dx: -dx, dy: 0)
-            return moved
+        guard hasLive else { return shifted }
+        for index in shifted.dividers.indices {
+            let id = shifted.dividers[index].id
+            guard let area = scrollAreaOfSplit[id], let dx = offsets[area], dx != 0, scrollAreas[area] != nil else { continue }
+            shifted.dividers[index].frame = shifted.dividers[index].frame.offsetBy(dx: -dx, dy: 0)
+            shifted.dividers[index].hitFrame = shifted.dividers[index].hitFrame.offsetBy(dx: -dx, dy: 0)
+            shifted.dividers[index].container = shifted.dividers[index].container.offsetBy(dx: -dx, dy: 0)
         }
         return shifted
     }
