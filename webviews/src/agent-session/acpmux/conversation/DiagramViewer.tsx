@@ -150,7 +150,7 @@ export function DiagramViewer({
   const resetZoom = () => setView(DIAGRAM_FIT);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     if (key === " " && !event.shiftKey && !(event.target as Element).closest?.("button")) onClose();

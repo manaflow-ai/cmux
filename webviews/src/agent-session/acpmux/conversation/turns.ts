@@ -6614,11 +6614,38 @@ export function messageRevealTarget(
   drawn: readonly AcpmuxRow[],
   messageRows: readonly string[],
 ): { rowId: string; fold?: string; run?: string; also?: string[] } | undefined {
-  const places = messageRows.map((id) => rows.findIndex((row) => row.id === id)).filter((at) => at >= 0);
-  if (places.length === 0) return undefined;
-  const shown = places.find((at) => findRowIndex(drawn, rows[at]!.id) >= 0);
-  if (shown !== undefined) return { rowId: rows[shown]!.id };
-  const at = places[0]!;
+  if (messageRows.length === 0 || rows.length === 0) return undefined;
+  let firstAt = -1;
+  if (messageRows.length === 1) {
+    const targetId = messageRows[0]!;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i]!.id === targetId) {
+        firstAt = i;
+        break;
+      }
+    }
+    if (firstAt < 0) return undefined;
+    if (findRowIndex(drawn, rows[firstAt]!.id) >= 0) return { rowId: rows[firstAt]!.id };
+  } else {
+    const wanted = new Set(messageRows);
+    const indexById = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) {
+      const id = rows[i]!.id;
+      if (wanted.has(id) && !indexById.has(id)) {
+        indexById.set(id, i);
+        if (indexById.size === wanted.size) break;
+      }
+    }
+    if (indexById.size === 0) return undefined;
+    for (let i = 0; i < messageRows.length; i += 1) {
+      const at = indexById.get(messageRows[i]!);
+      if (at === undefined) continue;
+      if (firstAt < 0) firstAt = at;
+      if (findRowIndex(drawn, rows[at]!.id) >= 0) return { rowId: rows[at]!.id };
+    }
+    if (firstAt < 0) return undefined;
+  }
+  const at = firstAt;
   // The turn's fold first, then the message run inside it (`hiddenRowFolds`).
   // Behind background-task notifications there can be more: the member's line and a message run
   // inside it (`also`).

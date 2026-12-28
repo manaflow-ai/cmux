@@ -11,14 +11,20 @@ fn descriptors_are_well_formed_and_listed_in_first_party_catalog() {
     let accounts = tools.iter().find(|t| t["name"] == ACCOUNTS).expect("agent_accounts");
     assert_eq!(accounts["annotations"]["readOnlyHint"], true);
     assert_eq!(accounts["annotations"]["destructiveHint"], false);
+    assert_eq!(accounts["inputSchema"]["properties"]["peer"]["type"], "string");
+    assert_eq!(accounts["inputSchema"]["properties"]["peer"]["minLength"], 1);
 
     let switch = tools.iter().find(|t| t["name"] == SWITCH_ACCOUNT).expect("agent_switch_account");
     assert_eq!(switch["annotations"]["readOnlyHint"], false);
     assert_eq!(switch["annotations"]["destructiveHint"], false);
     assert_eq!(switch["inputSchema"]["required"], json!(["to"]));
+    assert_eq!(switch["inputSchema"]["properties"]["peer"]["type"], "string");
+    assert_eq!(switch["inputSchema"]["properties"]["peer"]["minLength"], 1);
 
     let first_party = crate::cli::mcp::tool_list::first_party();
-    assert!(first_party.iter().any(|t| t["name"] == ACCOUNTS));
+    let listed_accounts =
+        first_party.iter().find(|t| t["name"] == ACCOUNTS).expect("agent_accounts in first_party");
+    assert_eq!(listed_accounts["inputSchema"]["properties"]["peer"]["type"], "string");
     assert!(first_party.iter().any(|t| t["name"] == SWITCH_ACCOUNT));
 }
 
@@ -29,7 +35,8 @@ fn parse_accounts_args_validates_fields() {
             "family": "antigravity",
             "usage": true,
             "cached": true,
-            "session": "leo-home/s-1"
+            "session": "leo-home/s-1",
+            "peer": "  leo-home  "
         }))
         .unwrap(),
     )
@@ -38,6 +45,17 @@ fn parse_accounts_args_validates_fields() {
     assert!(ok.usage);
     assert!(ok.cached);
     assert_eq!(ok.session.as_deref(), Some("leo-home/s-1"));
+    assert_eq!(ok.peer.as_deref(), Some("leo-home"));
+
+    let empty_peer = parse_accounts_args(
+        &serde_json::from_value::<Map<String, Value>>(json!({"peer": "   "})).unwrap(),
+    );
+    assert!(empty_peer.is_err());
+
+    let non_string_peer = parse_accounts_args(
+        &serde_json::from_value::<Map<String, Value>>(json!({"peer": 42})).unwrap(),
+    );
+    assert!(non_string_peer.is_err());
 
     let cached_without_usage = parse_accounts_args(
         &serde_json::from_value::<Map<String, Value>>(json!({"cached": true})).unwrap(),
@@ -71,6 +89,7 @@ fn parse_switch_args_accepts_single_multi_and_batch_and_rejects_empty_target() {
 
     let batch = parse_switch_args(
         &serde_json::from_value::<Map<String, Value>>(json!({
+            "peer": " leo-home ",
             "to": "antigravity-2",
             "from": "antigravity-1",
             "only_quota_blocked": true
@@ -79,8 +98,19 @@ fn parse_switch_args_accepts_single_multi_and_batch_and_rejects_empty_target() {
     )
     .unwrap();
     assert!(batch.sessions.is_empty());
+    assert_eq!(batch.peer.as_deref(), Some("leo-home"));
     assert_eq!(batch.from.as_deref(), Some("antigravity-1"));
     assert!(batch.only_quota_blocked);
+
+    let empty_peer_switch = parse_switch_args(
+        &serde_json::from_value::<Map<String, Value>>(json!({
+            "session": "s-1",
+            "to": "antigravity-2",
+            "peer": ""
+        }))
+        .unwrap(),
+    );
+    assert!(empty_peer_switch.is_err());
 
     // Neither sessions nor batch filter is rejected.
     let no_selection = parse_switch_args(
@@ -211,4 +241,111 @@ fn cmux_agent_routes_accounts_and_switch_account_through_acpmux() {
     let help = crate::cli::scope_help("agent");
     assert!(help.contains("agent accounts"));
     assert!(help.contains("agent switch-account"));
+    assert!(help.contains("--peer PEER"));
+}
+
+#[cfg(unix)]
+#[test]
+fn call_accounts_with_transport_forwards_peer_and_fails_closed_on_offline_peer() {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::Mutex;
+
+    use acpmux::cli::accounts::AccountsTransport;
+
+    struct StubAccountsTransport {
+        handler: Box<dyn Fn(&str, &Value) -> anyhow::Result<Value> + Send + Sync>,
+        calls: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl AccountsTransport for StubAccountsTransport {
+        fn request<'a>(
+            &'a self,
+            method: &'a str,
+            params: Value,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + 'a>> {
+            self.calls.lock().unwrap().push((method.to_owned(), params.clone()));
+            let out = (self.handler)(method, &params);
+            Box::pin(async move { out })
+        }
+
+        fn list_sessions<'a>(
+            &'a self,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + 'a>> {
+            Box::pin(async { Ok(json!({"sessions": []})) })
+        }
+
+        fn resolve_id<'a>(
+            &'a self,
+            key: &'a str,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + 'a>> {
+            let owned = key.to_owned();
+            Box::pin(async move { Ok(owned) })
+        }
+    }
+
+    let ok_transport = StubAccountsTransport {
+        handler: Box::new(|method, params| match method {
+            "_acpmux/accounts" => Ok(json!({
+                "peer": params["peer"],
+                "accounts": [{
+                    "id": "codex-login", "family": "codex", "name": "Codex login",
+                    "email": "peer@cloud.dev", "signedIn": true, "enabled": true,
+                    "builtin": true, "default": true
+                }]
+            })),
+            "_acpmux/account/usage" => Ok(json!({
+                "id": params["id"],
+                "peer": params["peer"],
+                "kept": true,
+                "usageLimits": {"windows": [{"id": "session", "usedPercent": 20.0, "windowMins": 300}]}
+            })),
+            other => anyhow::bail!("unexpected {other}"),
+        }),
+        calls: Mutex::new(Vec::new()),
+    };
+
+    let args: Map<String, Value> = serde_json::from_value(json!({
+        "peer": "leo-home",
+        "usage": true,
+        "cached": true
+    }))
+    .unwrap();
+    let reply = call_accounts_with_transport(&ok_transport, &args);
+    assert_eq!(reply["isError"], false);
+    assert_eq!(reply["structuredContent"]["peer"], "leo-home");
+    assert_eq!(
+        reply["structuredContent"]["accounts"][0]["usage"]["session5h"]["usedPercent"],
+        20.0
+    );
+    let calls = ok_transport.calls.lock().unwrap();
+    assert_eq!(calls[0], ("_acpmux/accounts".into(), json!({"peer": "leo-home"})));
+    assert_eq!(
+        calls[1],
+        (
+            "_acpmux/account/usage".into(),
+            json!({"id": "codex-login", "peer": "leo-home", "keptOnly": true})
+        )
+    );
+
+    let failing_transport = StubAccountsTransport {
+        handler: Box::new(|_, params| {
+            anyhow::bail!("no peer {:?}", params["peer"].as_str().unwrap_or(""))
+        }),
+        calls: Mutex::new(Vec::new()),
+    };
+    let err_args: Map<String, Value> =
+        serde_json::from_value(json!({"peer": "ghost-box"})).unwrap();
+    let err_reply = call_accounts_with_transport(&failing_transport, &err_args);
+    assert_eq!(err_reply["isError"], true);
+    assert_eq!(err_reply["structuredContent"]["state"], "rejected");
+    assert_eq!(err_reply["structuredContent"]["error"]["code"], "acpmux.accounts_failed");
+    assert!(
+        err_reply["structuredContent"]["error"]["message"].as_str().unwrap().contains("ghost-box")
+    );
+
+    let invalid_args: Map<String, Value> = serde_json::from_value(json!({"peer": "  "})).unwrap();
+    let invalid_reply = call_accounts_with_transport(&ok_transport, &invalid_args);
+    assert_eq!(invalid_reply["isError"], true);
+    assert_eq!(invalid_reply["structuredContent"]["state"], "not_run");
 }

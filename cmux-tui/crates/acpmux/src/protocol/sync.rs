@@ -3,26 +3,30 @@
 //! daemon's. Keys are `title/<sessionId>` (a string) and `read/<sessionId>` (true read, false
 //! unread). The delta is `cmux_sync::Delta` as JSON: `{since, covers, entries}`.
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use super::require_all;
 
 /// `_acpmux/sync/pull`: send the version vector you hold (an object of actor to sequence; none
 /// or `{}` for everything). The answer holds only the edits you lack, so a replica ten edits
 /// behind gets about ten entries however many chats there are.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct SyncPullParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vv: Option<Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct SyncPullResult {
     /// This daemon's replica id: the actor its own edits carry.
     pub actor: String,
@@ -35,16 +39,18 @@ pub struct SyncPullResult {
 /// `_acpmux/sync/push`: a delta from another replica (a phone, the Mac, a VM), merged here in any
 /// order, any number of times. A title or read mark that wins is applied to the chat as a rename
 /// or a mark would be.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct SyncPushParams {
     pub delta: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct SyncPushDone {
     /// The keys whose value changed here.
     pub changed: Vec<String>,

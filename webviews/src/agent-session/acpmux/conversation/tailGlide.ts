@@ -592,9 +592,22 @@ export function createTailGlide(): TailGlide {
       // by the thread's offset over the reply or a send's prompt: those are clipped, never moved).
       // Found by walking out from the moving rows in placement, then read: O(rows the span reaches).
       // A placed height can trail the drawn one by a frame, so the walk reaches SPAN_SLACK_PX further.
-      const reach = Math.min(...parts.map((part) => part.top + Math.min(0, part.start)));
-      const depth = Math.max(...parts.map((part) => part.bottom + Math.max(0, part.start)));
-      const indices = parts.map((part) => now.placed.indexOf(part.id)).filter((index) => index >= 0);
+      let reach = Number.POSITIVE_INFINITY;
+      let depth = Number.NEGATIVE_INFINITY;
+      let low = Number.POSITIVE_INFINITY;
+      let high = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < parts.length; i += 1) {
+        const part = parts[i]!;
+        const partReach = part.top + Math.min(0, part.start);
+        if (partReach < reach) reach = partReach;
+        const partDepth = part.bottom + Math.max(0, part.start);
+        if (partDepth > depth) depth = partDepth;
+        const idx = now.placed.indexOf(part.id);
+        if (idx >= 0) {
+          if (idx < low) low = idx;
+          if (idx > high) high = idx;
+        }
+      }
       const still: Part[] = [];
       const take = (index: number) => {
         const id = now.placed.idAt(index);
@@ -605,9 +618,7 @@ export function createTailGlide(): TailGlide {
           inParts.add(row);
         }
       };
-      if (indices.length) {
-        const low = Math.min(...indices);
-        const high = Math.max(...indices);
+      if (low <= high) {
         for (let index = low - 1; index >= 0; index--) {
           take(index);
           if (now.placed.topAt(index) + now.placed.heightAt(index) <= reach - SPAN_SLACK_PX) break;

@@ -470,14 +470,7 @@ pub enum Command {
     History(crate::cli::history_read::HistoryArgs),
     /// Search prompts and replies in every session here and on this machine's peers.
     #[command(aliases = aliases::SEARCH)]
-    Search {
-        /// Words to find together in one prompt or reply, in any case or order.
-        #[arg(required = true)]
-        query: Vec<String>,
-        /// At most this many matching messages, newest first.
-        #[arg(long, short = 'n', default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=200))]
-        limit: u32,
-    },
+    Search(crate::cli::search_batch::CliSearchArgs),
     /// Run one prompt on several harnesses, one after another, and compare.
     Compare {
         /// HARNESS[/MODEL] per run: -m claude -m codex/gpt-5.5 …
@@ -972,7 +965,7 @@ pub enum Command {
     /// Accounts the agents here (or on a connected `--peer`) run on: sign in (again or a new
     /// one, GitHub too), sign out, switch the default, remove, list, readiness, and plan usage.
     Account(crate::cli::account::AccountArgs),
-    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly).
+    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly, `--peer` for a peer).
     Accounts(crate::cli::accounts::AccountsArgs),
     /// Manually switch or baton-pass agent chat(s) onto another account route (local or peer/Cloud V3).
     #[command(name = "switch-account")]

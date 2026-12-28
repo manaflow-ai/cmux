@@ -3,7 +3,7 @@
 // Agent machines beside Other devices. The list it opens from never changes size or place; this file holds what
 // the picker needs to keep it that way: when a pointer on its way to the side list may cross other rows, and the
 // row order an open list keeps while machine statuses land ("there's a few weird layout shifts taht jitter it").
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { useCallback, type RefObject, useEffect, useRef, useState } from "react";
 import { focusRoute } from "../../ui/focusRoute";
 
 /// How long the pointer may rest on another row of the list a side list opened from before it closes.
@@ -116,7 +116,10 @@ export function useSubmenu(reason: string) {
   // The latest state, for handlers that may run before a render (a close timer, Escape).
   const live = useRef(state);
   const [query, setQuery] = useState("");
-  const row = useRef<HTMLElement | null>(null);
+  const [rowEl, setRowEl] = useState<HTMLElement | null>(null);
+  const setRow = useCallback((el: HTMLElement | null) => {
+    setRowEl((prev) => (prev === el ? prev : el));
+  }, []);
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -156,5 +159,5 @@ export function useSubmenu(reason: string) {
     leave.current = setTimeout(check, SUBMENU_LEAVE_MS);
   };
   useEffect(() => keep, []);
-  return { state, live, query, setQuery, row, input, body, open, close, keep, leaveSoon };
+  return { state, live, query, setQuery, rowEl, setRow, input, body, open, close, keep, leaveSoon };
 }

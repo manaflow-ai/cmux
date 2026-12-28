@@ -50,7 +50,7 @@ pub(super) async fn serve(path: &str) -> Response {
     {
         return response;
     }
-    if configured.is_none() && !SHIPPED.is_empty() {
+    if configured.is_none() && !SHIPPED_INDEX.is_empty() {
         return shipped(relative, kind);
     }
     for root in roots(&exe, configured) {
@@ -87,17 +87,37 @@ async fn patched_file(root: &Path, relative: &str, kind: &'static str) -> Option
 }
 
 fn shipped(relative: &str, kind: &'static str) -> Response {
-    let Some((_, packed)) = SHIPPED
-        .binary_search_by_key(&relative, |(name, _)| *name)
+    let Some(bundle) = SHIPPED_BUNDLE else {
+        return missing();
+    };
+    let inflated = bundle.inflate();
+    shipped_from(SHIPPED_INDEX, &inflated, relative, kind)
+}
+
+fn shipped_from(
+    index: &[(&str, usize, usize)],
+    bundle: &str,
+    relative: &str,
+    kind: &'static str,
+) -> Response {
+    let Some(&(_, start, len)) = index
+        .binary_search_by_key(&relative, |(name, _, _)| *name)
         .ok()
-        .and_then(|index| SHIPPED.get(index))
+        .and_then(|pos| index.get(pos))
     else {
         return missing();
     };
-    let mut body = packed.inflate();
-    if relative == "index.html" {
-        body = body.replace("connect-src 'none'", "connect-src 'self'");
-    }
+    let Some(end) = start.checked_add(len) else {
+        return missing();
+    };
+    let Some(slice) = bundle.get(start..end) else {
+        return missing();
+    };
+    let body = if relative == "index.html" {
+        slice.replace("connect-src 'none'", "connect-src 'self'")
+    } else {
+        slice.to_owned()
+    };
     ("200 OK", body.into_bytes(), kind)
 }
 

@@ -233,3 +233,50 @@ describe("NextStepCard keyboard & share guards", () => {
     }
   });
 });
+
+describe("NextStepCard Other input defaultPrevented guard", () => {
+  test("ignores defaultPrevented Enter on the Other text input; sends on plain Enter", async () => {
+    const { NextStepCard } = await import("./NextStepCard");
+    const answered: string[] = [];
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <NextStepCard
+          ask={{
+            tag: "",
+            question: "Pick a step",
+            rest: "",
+            options: [{ label: "Ship it" }],
+          }}
+          onAnswer={(label) => {
+            answered.push(label);
+            return Promise.resolve();
+          }}
+        />,
+      );
+    });
+
+    const input = container.querySelector<HTMLInputElement>("input[type='text']")!;
+    expect(input).toBeTruthy();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "Custom reply");
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      const prevented = keyEvent("Enter");
+      prevented.preventDefault();
+      input.dispatchEvent(prevented);
+    });
+    expect(answered).toEqual([]);
+
+    await act(async () => {
+      input.dispatchEvent(keyEvent("Enter"));
+    });
+    expect(answered).toEqual(["> Pick a step\n\nCustom reply"]);
+  });
+});

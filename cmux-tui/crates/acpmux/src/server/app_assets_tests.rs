@@ -313,3 +313,32 @@ async fn app_assets_serve_xz_siblings_and_archive_entries() -> Result<(), Box<dy
     assert!(asset("/app/pane.css.xz").is_none());
     Ok(())
 }
+
+#[test]
+fn app_assets_serve_from_solid_shipped_bundle_index() {
+    let html = "<meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'none'\">";
+    let js = "export const solidBundle = true;";
+    let bundle = format!("{js}{html}");
+    let index = [
+        ("chunks/a.js", 0, js.len()),
+        ("index.html", js.len(), html.len()),
+        ("locales/bad.js", bundle.len(), 10),
+    ];
+
+    let (status, body, kind) = shipped_from(&index, &bundle, "chunks/a.js", "text/javascript");
+    assert_eq!((status, kind), ("200 OK", "text/javascript"));
+    assert_eq!(body, js.as_bytes());
+
+    let (status, body, kind) = shipped_from(&index, &bundle, "index.html", "text/html");
+    assert_eq!((status, kind), ("200 OK", "text/html"));
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"connect-src 'self'\">"
+    );
+
+    assert_eq!(shipped_from(&index, &bundle, "missing.js", "text/javascript").0, "404 Not Found");
+    assert_eq!(
+        shipped_from(&index, &bundle, "locales/bad.js", "text/javascript").0,
+        "404 Not Found"
+    );
+}

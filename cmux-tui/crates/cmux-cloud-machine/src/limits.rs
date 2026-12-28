@@ -43,21 +43,25 @@ pub fn read(value: &Value) -> Limits {
     options.retain(|mb| *mb > 0);
     options.sort_unstable();
     options.dedup();
-    let vcpus = value
-        .get("vcpusByMemoryMb")
-        .and_then(Value::as_object)
-        .and_then(|map| {
-            map.iter()
-                .map(|(key, value)| Some((key.clone(), int(value)?)))
-                .collect::<Option<Vec<_>>>()
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(key, vcpus)| {
-            let mb: i64 = key.parse().ok()?;
-            (mb > 0 && vcpus > 0).then(|| (mb.to_string(), vcpus))
-        })
-        .collect();
+    let mut vcpus = BTreeMap::new();
+    if let Some(map) = value.get("vcpusByMemoryMb").and_then(Value::as_object) {
+        let mut all_valid = true;
+        for (key, value) in map {
+            let Some(count) = int(value) else {
+                all_valid = false;
+                break;
+            };
+            if count > 0
+                && let Ok(mb) = key.parse::<i64>()
+                && mb > 0
+            {
+                vcpus.insert(mb.to_string(), count);
+            }
+        }
+        if !all_valid {
+            vcpus.clear();
+        }
+    }
     Limits {
         max_active_vms: value.get("maxActiveVms").and_then(int),
         active_vm_count: value.get("activeVmCount").and_then(int).unwrap_or(0),
@@ -72,10 +76,7 @@ pub fn read(value: &Value) -> Limits {
 /// closed on it (the same rule as the Mac's create gate). No cap is "no cap", which a paid plan
 /// may have; only a zero closes machines.
 pub fn pays_for_cloud(plan_id: Option<&str>, max_active_vms: Option<i64>) -> bool {
-    let named = plan_id.is_some_and(|plan| {
-        let plan = plan.to_lowercase();
-        !plan.is_empty() && plan != "free"
-    });
+    let named = plan_id.is_some_and(|plan| !plan.is_empty() && !plan.eq_ignore_ascii_case("free"));
     named && max_active_vms.unwrap_or(1) > 0
 }
 

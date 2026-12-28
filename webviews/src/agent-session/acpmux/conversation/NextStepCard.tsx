@@ -512,7 +512,14 @@ export const NextStepCard = memo(function NextStepCard({
               onChange={(event) => setDraft(event.currentTarget.value)}
               onKeyDown={(event) => {
                 // Plain Return or ⌘↩ sends; Shift, Option and Control stay the field's.
-                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (
+                  event.defaultPrevented ||
+                  event.key !== "Enter" ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229
+                ) {
+                  return;
+                }
                 if (event.shiftKey || event.altKey || event.ctrlKey) return;
                 event.preventDefault();
                 if (event.repeat) return;

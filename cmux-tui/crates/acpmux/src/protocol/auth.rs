@@ -1,14 +1,16 @@
 //! `_acpmux/session/auth`: what this daemon knows of a chat's sign-in (`hub/session_auth.rs`).
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A chat by `sessionId`, or by `target` before it has a session (a new tab before its first
 /// send). Exactly one of the two. `refresh`: probe the route and run the harness's own sign-in
 /// check that reads no keychain, when no newer evidence answers.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct SessionAuthParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
@@ -21,7 +23,8 @@ pub struct SessionAuthParams {
 /// The chat a send would start: its harness, the peer it runs on (`host`, a peer name; absent:
 /// this daemon) and the route the picker selected (absent: the harness's default route, as at
 /// spawn).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionAuthTarget {
     pub harness: String,
@@ -36,7 +39,8 @@ pub struct SessionAuthTarget {
 
 /// What `_acpmux/session/auth` answers. A client blocks a send only on `signedOut`, `expired`
 /// or `routeAuthNeeded`; `unknown` never blocks.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionAuthResult {
     pub state: SessionAuthState,
@@ -71,7 +75,8 @@ pub struct SessionAuthResult {
 
 /// Whose credential a sign-in refusal is about, so a client names that party and offers the one
 /// fix that works: sign in to the agent, replace the provider's key, or sign in to cmux.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionAuthCredential {
     /// The agent's own login (an OAuth or subscription sign-in): signing in again renews it.
@@ -82,7 +87,8 @@ pub enum SessionAuthCredential {
     Cmux,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionAuthState {
     Ready,
@@ -94,7 +100,8 @@ pub enum SessionAuthState {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionAuthSource {
     PeerLink,
@@ -106,7 +113,8 @@ pub enum SessionAuthSource {
 
 /// `terminal`: run `command` in a terminal on `host` (null: this machine). `route`: edit or
 /// sign in again to the route `routeId`.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionAuthLogin {
     pub kind: SessionAuthLoginKind,
@@ -118,7 +126,8 @@ pub struct SessionAuthLogin {
     pub route_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum SessionAuthLoginKind {
     Terminal,

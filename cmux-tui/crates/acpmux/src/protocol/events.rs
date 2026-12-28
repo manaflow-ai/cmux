@@ -5,17 +5,20 @@
 //! A session is named by `sessionId`; the daemon also takes `session` or a
 //! session `name` there (`server::session_key`), which these types leave out.
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use super::require_all;
 use super::session::SessionSummary;
 
 /// One record of a session's log (`server::event_value`).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct SessionEvent {
     pub session_id: String,
     pub seq: u64,
@@ -37,9 +40,10 @@ pub struct SessionEvent {
 /// params with this `seq`, `at` that frame's plus `dt` (the previous `_acpmux/chunk` of the same
 /// `ref` counts as that frame), and `msg.params.update.content.text` this `text`. A `ref` the
 /// client does not hold: it reads again from its cursor (`_acpmux/attach {afterSeq}`).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct ChunkDelta {
     #[serde(rename = "ref")]
     pub chunk_ref: u64,
@@ -51,16 +55,18 @@ pub struct ChunkDelta {
 
 /// Which records a page or an event stream carries: one kind, or any of
 /// several. Absent or null: every record.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(untagged)]
 pub enum EventKinds {
     One(String),
     Any(Vec<String>),
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct AttachParams {
     pub session_id: String,
     /// Wait for restart-time log restoration before answering; false serves the page immediately.
@@ -104,7 +110,8 @@ pub struct AttachParams {
 
 /// A session as `_acpmux/attach` returns it: its summary plus what an
 /// attached client draws (`Hub::session_detail`).
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
     #[serde(flatten)]
@@ -122,11 +129,12 @@ pub struct SessionDetail {
     pub pending: Vec<Value>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct AttachResult {
-    #[schemars(with = "SessionDetail")]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(with = "SessionDetail"))]
     pub session: Value,
     pub events: Vec<SessionEvent>,
     /// More records lie beyond this page.
@@ -152,9 +160,10 @@ pub struct AttachResult {
     pub time_breakdown_version: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct EventsParams {
     pub session_id: String,
     pub kinds: Option<EventKinds>,
@@ -196,7 +205,8 @@ pub struct EventsParams {
     pub cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct EventsResult {
     pub events: Vec<SessionEvent>,
@@ -221,16 +231,18 @@ pub struct EventsResult {
     pub cursor: Option<Option<String>>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct SessionRef {
     pub session_id: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct ViewParams {
     pub session_id: String,
     /// The attached client shows the chat (`hub/seen.rs`).
@@ -255,7 +267,8 @@ pub struct ViewParams {
 
 /// `_acpmux/view`'s answer: the person's return when coming to attend put "New since you looked"
 /// on the chat (`hub/seen.rs`), so the client draws it without waiting for its list.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ViewDone {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,9 +282,10 @@ pub struct ViewDone {
 
 /// `_acpmux/seen`: the person had the chat's rows through `seq` on screen while attending it
 /// (`hub/seen.rs`). Moves their seen cursor forward only.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct SeenParams {
     pub session_id: String,
     /// The newest log seq of a row that was on screen.
@@ -282,7 +296,8 @@ pub struct SeenParams {
 }
 
 /// `_acpmux/seen`'s answer: the person's cursor after the request.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SeenDone {
     pub read_through: u64,
@@ -290,9 +305,10 @@ pub struct SeenDone {
 
 /// `_acpmux/markUnread`: the person marks the chat unread; with `readThrough`, their seen cursor
 /// moves back to it (never forward).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct MarkUnreadParams {
     pub session_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -303,7 +319,8 @@ pub struct MarkUnreadParams {
 
 /// `_acpmux/pin`: the person pins the chat to the top of their list, or unpins it; synced to
 /// their other replicas as `pin/<id>` (`hub/synced.rs`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PinParams {
     pub session_id: String,
@@ -311,12 +328,14 @@ pub struct PinParams {
 }
 
 /// An acknowledgement with nothing in it.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 pub struct Done {}
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct WatchParams {
     /// Include tool inventories explicitly; default census rows omit them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
