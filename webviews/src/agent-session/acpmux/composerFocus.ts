@@ -58,18 +58,19 @@ export type KeyLike = {
   ctrlKey: boolean;
   altKey: boolean;
   isComposing: boolean;
+  keyCode?: number;
   defaultPrevented: boolean;
 };
 
 /// Controls that own their keys: text fields, and widgets that move or pick with keys.
 const OWNS_KEYS =
-  'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="tree"], [role="grid"], [role="combobox"]';
+  'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tree"], [role="grid"], [role="combobox"]';
 const PRESSABLE =
   'button, a[href], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], summary';
 
 /// Whether a key typed with `target` focused should go into the composer.
 export function routesToComposer(event: KeyLike, target: Element | null): boolean {
-  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   // One printed character: named keys (Enter, arrows, Escape, Tab) keep their meaning.
   if (event.key.length > 1 && /^[A-Za-z0-9]+$/.test(event.key)) return false;
@@ -81,7 +82,7 @@ export function routesToComposer(event: KeyLike, target: Element | null): boolea
 
 /// Whether a key is a plain Tab pressed with nothing in the page focused.
 export function tabsToComposer(event: KeyLike & { shiftKey: boolean }, doc: Document): boolean {
-  if (event.key !== "Tab" || event.defaultPrevented || event.isComposing) return false;
+  if (event.key !== "Tab" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
   return nothingFocused(doc);
 }

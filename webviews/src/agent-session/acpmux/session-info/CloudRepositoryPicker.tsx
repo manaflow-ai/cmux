@@ -179,7 +179,16 @@ const CloudRepositoryOption = memo(function CloudRepositoryOption({
         onFocus={() => onFocusIndex(index)}
         onBlur={() => onFocusIndex(undefined)}
         onKeyDown={(event) => {
-          if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.key !== "Tab" ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey
+          )
+            return;
           if (onTabFrom(index, setSize, event.shiftKey)) event.preventDefault();
         }}
       >

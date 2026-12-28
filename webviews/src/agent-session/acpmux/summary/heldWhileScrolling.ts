@@ -12,7 +12,7 @@
 // only re-arms the one settle timer; the flag notifies its readers twice per gesture (on and off),
 // never per event, so a scroll renders nothing more than before. The timer stops when the scroll
 // settles (`HOLD_SETTLE_MS` without a reader scroll) or when the page clears it (`releaseReaderScroll`).
-import { useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { ScrollPacing } from "../pacing";
 
 /// How long after the reader's last scroll the card takes what changed: the pane's own measure of a
@@ -77,12 +77,28 @@ export const releaseReaderScroll = () => readerScroll.release();
 
 /// `value` as it stood when the reader started scrolling, until the scroll settles; `value` itself
 /// otherwise. A change of `key` (another chat) takes the new value at once.
+class HeldScrollValue<T> {
+  value: T;
+  key: unknown;
+
+  constructor(value: T, key: unknown) {
+    this.value = value;
+    this.key = key;
+  }
+
+  commit(value: T, key: unknown, scrolling: boolean): void {
+    if (!scrolling || !Object.is(this.key, key)) {
+      this.value = value;
+      this.key = key;
+    }
+  }
+}
+
 export function useHeldWhileScrolling<T>(value: T, key: unknown, flag: ReaderScroll = readerScroll): T {
   const scrolling = useSyncExternalStore(flag.subscribe, flag.read, () => false);
-  const [held, setHeld] = useState<{ value: T; key: unknown }>(() => ({ value, key }));
-  if ((!scrolling || !Object.is(held.key, key)) && (!Object.is(held.value, value) || !Object.is(held.key, key))) {
-    setHeld({ value, key });
-    return value;
-  }
-  return held.value;
+  const [held] = useState(() => new HeldScrollValue(value, key));
+  useLayoutEffect(() => {
+    held.commit(value, key, scrolling);
+  }, [held, value, key, scrolling]);
+  return !scrolling || !Object.is(held.key, key) ? value : held.value;
 }

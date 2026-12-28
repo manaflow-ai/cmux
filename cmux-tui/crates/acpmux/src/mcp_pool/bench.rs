@@ -11,6 +11,7 @@
 //! servers that run a process per call, as in a chat.
 
 use super::{Spec, hub, keep, start_at};
+use crate::block_on::BlockOnErased as _;
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -52,7 +53,7 @@ fn parse(args: &[std::ffi::OsString]) -> Result<Args> {
 
 pub fn main(args: &[std::ffi::OsString]) -> Result<()> {
     let args = parse(args)?;
-    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(serve(args))
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on_erased(serve(args))
 }
 
 async fn serve(args: Args) -> Result<()> {

@@ -109,7 +109,8 @@ async function Harness() {
   const { useStepWindow, windowedSteps } = await import("../src/agent-session/acpmux/conversation/stepWindow");
   return function List({ heights, box }: { heights: readonly number[]; box: boolean }) {
     const list = useRef<HTMLDivElement>(null);
-    const stepKeys = useMemo(() => heights.map((_, at) => `s${at}`), [heights.length]);
+    const stepCount = heights.length;
+    const stepKeys = useMemo(() => Array.from({ length: stepCount }, (_, at) => `s${at}`), [stepCount]);
     const pieces = useStepWindow({ list, keys: stepKeys });
     return (
       <div className="acpmux-scroll">
@@ -207,4 +208,57 @@ test("a list in its run's own box moves the box's offset for a step above its vi
   const draw = await drawList(-100, 0, true);
   expect(await draw([32, 32, 32])).toBe(0);
   expect(await draw([42, 32, 32])).toBe(10);
+});
+
+test("a fresh quiet callback with unchanged keys does not rebuild the step window", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { useStepWindow } = await import("../src/agent-session/acpmux/conversation/stepWindow");
+  const stepKeys = ["a", "b", "c"];
+  let quietCalls = 0;
+
+  function Harness({ quiet }: { quiet: (at: number) => boolean }) {
+    const list = useRef<HTMLDivElement>(null);
+    const pieces = useStepWindow({ list, keys: stepKeys, quiet });
+    return (
+      <div className="acpmux-scroll">
+        <div className="acpmux-row">
+          <div ref={list} data-list="">
+            {pieces.map((p, i) => (
+              <div key={i} data-from={p.from} data-to={p.to} />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  root?.unmount();
+  host.innerHTML = "";
+  root = createRoot(host);
+
+  await act(async () => {
+    root!.render(
+      <Harness
+        quiet={(at) => {
+          quietCalls += 1;
+          return at === 1;
+        }}
+      />,
+    );
+  });
+  const afterMount = quietCalls;
+  expect(afterMount).toBe(stepKeys.length);
+
+  // Re-render with a fresh quiet callback identity and the same keys array (streaming chunk).
+  await act(async () => {
+    root!.render(
+      <Harness
+        quiet={(at) => {
+          quietCalls += 1;
+          return at === 1;
+        }}
+      />,
+    );
+  });
+  expect(quietCalls).toBe(afterMount);
 });

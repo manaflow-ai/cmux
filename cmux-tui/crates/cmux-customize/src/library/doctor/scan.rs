@@ -229,12 +229,17 @@ pub(super) fn unknown_keys(object: &serde_json::Map<String, Value>) -> Vec<Strin
 /// The 1-based line where a dotted key's last name is written as a key.
 pub(super) fn line_of_key(text: &str, dotted: &str) -> Option<u32> {
     let name = dotted.rsplit('.').next().filter(|name| !name.is_empty())?;
-    let needle = format!("\"{name}\"");
-    text.match_indices(&needle)
-        .find(|(at, _)| {
-            text.get(at + needle.len()..).is_some_and(|after| after.trim_start().starts_with(':'))
+    let bytes = text.as_bytes();
+    text.match_indices(name)
+        .find(|&(at, _)| {
+            at > 0
+                && bytes.get(at - 1) == Some(&b'"')
+                && bytes.get(at + name.len()) == Some(&b'"')
+                && text
+                    .get(at + name.len() + 1..)
+                    .is_some_and(|after| after.trim_start().starts_with(':'))
         })
-        .map(|(at, _)| text.get(..at).unwrap_or_default().matches('\n').count() as u32 + 1)
+        .map(|(at, _)| text.get(..at - 1).unwrap_or_default().matches('\n').count() as u32 + 1)
 }
 
 pub(super) fn looks_like_theme(path: &Path) -> bool {

@@ -5,13 +5,18 @@
 //! fails CI. Every request also takes `_meta` ([`RequestMeta`]): the local app's token and the
 //! person's key ride on any of them (`server/local_app.rs`, `hub/person.rs`).
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use std::borrow::Cow;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::generate::SchemaGenerator;
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::{JsonSchema, Schema};
+#[cfg(any(test, feature = "protocol-ir"))]
 use serde_json::{Map, Value, json};
 
 /// A closed object of `keys` plus `_meta`, each value any JSON.
+#[cfg(any(test, feature = "protocol-ir"))]
 fn closed(generator: &mut SchemaGenerator, keys: &[&str]) -> Schema {
     let mut properties: Map<String, Value> =
         keys.iter().map(|key| ((*key).to_owned(), Value::Bool(true))).collect();
@@ -27,6 +32,7 @@ macro_rules! keyed {
         $(#[$doc])*
         pub struct $name;
 
+        #[cfg(any(test, feature = "protocol-ir"))]
         impl JsonSchema for $name {
             fn schema_name() -> Cow<'static, str> {
                 stringify!($name).into()
@@ -42,6 +48,7 @@ macro_rules! keyed {
 /// A request's `_meta`: open to other vendors' keys, with acpmux's own under `acpmux`.
 pub struct RequestMeta;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 impl JsonSchema for RequestMeta {
     fn schema_name() -> Cow<'static, str> {
         "RequestMeta".into()
@@ -59,6 +66,7 @@ impl JsonSchema for RequestMeta {
 /// block's own (`upload`, `uploadPath`, `context: true` on a block).
 pub struct AcpmuxRequestMeta;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 impl JsonSchema for AcpmuxRequestMeta {
     fn schema_name() -> Cow<'static, str> {
         "AcpmuxRequestMeta".into()

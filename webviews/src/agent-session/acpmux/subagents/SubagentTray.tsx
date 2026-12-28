@@ -62,6 +62,7 @@
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { flushSync } from "react-dom";
 import { HatChevron } from "./HatChevron";
 import {
   type CSSProperties,
@@ -354,20 +355,26 @@ export const SubagentTray = memo(function SubagentTray({
   useLayoutEffect(() => {
     const node = trayNode.current;
     if (!node) return;
-    const update = (width: number) => {
-      setNarrow((current) => {
-        const next = width <= 400;
-        return current === next ? current : next;
-      });
-      setOneName((current) => {
-        const next = width > 0 && width <= 400;
-        return current === next ? current : next;
-      });
+    const applyWidth = (nextNarrow: boolean, nextOneName: boolean) => {
+      setNarrow((current) => (current === nextNarrow ? current : nextNarrow));
+      setOneName((current) => (current === nextOneName ? current : nextOneName));
     };
-    update(node.getBoundingClientRect().width);
-    return observeElementResize(node, (entry) =>
-      update(entry?.contentRect.width ?? node.getBoundingClientRect().width),
-    );
+    const initialWidth = node.getBoundingClientRect().width;
+    let lastNarrow = initialWidth <= 400;
+    let lastOneName = initialWidth > 0 && initialWidth <= 400;
+    applyWidth(lastNarrow, lastOneName);
+    return observeElementResize(node, (entry) => {
+      const width = entry?.contentRect.width ?? node.getBoundingClientRect().width;
+      if (width <= 0) return;
+      const nextNarrow = width <= 400;
+      const nextOneName = width <= 400;
+      if (nextNarrow === lastNarrow && nextOneName === lastOneName) return;
+      lastNarrow = nextNarrow;
+      lastOneName = nextOneName;
+      return () => {
+        flushSync(() => applyWidth(nextNarrow, nextOneName));
+      };
+    });
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -485,12 +492,22 @@ export const SubagentTray = memo(function SubagentTray({
   const [gutter, setGutter] = useState(0);
   const listRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return undefined;
-    const update = () => {
+    let lastGutter: number | undefined;
+    const initialWidth = node.offsetWidth;
+    if (initialWidth > 0) {
+      const initialGutter = Math.max(0, initialWidth - node.clientWidth);
+      lastGutter = initialGutter;
+      setGutter((current) => (current === initialGutter ? current : initialGutter));
+    }
+    const stopResize = observeElementResize(node, () => {
+      if (node.offsetWidth <= 0) return;
       const next = Math.max(0, node.offsetWidth - node.clientWidth);
-      setGutter((current) => (current === next ? current : next));
-    };
-    update();
-    const stopResize = observeElementResize(node, update);
+      if (next === lastGutter) return;
+      lastGutter = next;
+      return () => {
+        flushSync(() => setGutter((current) => (current === next ? current : next)));
+      };
+    });
     return () => {
       stopResize();
       setGutter(0);
@@ -866,7 +883,20 @@ export const SubagentTray = memo(function SubagentTray({
   const carded = crownHead || items.length > 0 || surface !== "none";
   // `line` and `crown` arms: Esc tucks the open list to its header, focus on the header.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if ((!lineHead && !crownHead) || !open || !headed || event.key !== "Escape" || event.defaultPrevented) return;
+    if (
+      (!lineHead && !crownHead) ||
+      !open ||
+      !headed ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     toggle();

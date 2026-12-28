@@ -866,9 +866,12 @@ function OtherRow({
     resize();
     let width = node.clientWidth;
     return observeElementResize(node, () => {
-      if (node.clientWidth === width) return;
-      width = node.clientWidth;
-      resize();
+      const nextWidth = node.clientWidth;
+      if (nextWidth <= 0 || nextWidth === width) return;
+      width = nextWidth;
+      return () => {
+        if (node.isConnected && node.clientWidth > 0) resize();
+      };
     });
   }, [draft, editing]);
 

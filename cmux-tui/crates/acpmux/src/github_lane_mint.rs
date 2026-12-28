@@ -6,6 +6,7 @@
 //!
 //! The token lives in this process's memory only: never written, never logged, never in argv.
 
+use crate::block_on::BlockOnErased as _;
 use std::time::Duration;
 
 use cmux_host::cloud::github::TokenAsk;
@@ -64,7 +65,7 @@ pub fn ask(ask: &TokenAsk) -> Option<Result<Minted, Refused>> {
                 Ok(runtime) => runtime,
                 Err(e) => return Some(Err(e.into())),
             };
-            runtime.block_on(async move {
+            runtime.block_on_erased(async move {
                 tokio::time::timeout(WAIT, async move {
                     let client = crate::client::Client::connect(&socket).await?;
                     client.request(crate::rpc::method::MUX_GITHUB_ACTION, params).await
