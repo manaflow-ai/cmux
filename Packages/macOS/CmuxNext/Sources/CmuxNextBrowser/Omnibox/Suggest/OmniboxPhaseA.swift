@@ -67,7 +67,7 @@ public nonisolated struct OmniboxPhaseA {
                 for match in history.search(plan, now: query.now, limit: query.maxRows) {
                     candidates.append((Self.row(match, kind: .history), match.key, order, match.allowsInlineCompletion))
                 }
-                if let match = sites.search(plan, now: query.now, limit: 1).first, match.allowsInlineCompletion {
+                if let match = sites.search(plan, now: query.now, limit: 1, inlineOnly: true).first {
                     candidates.append((Self.row(match, kind: .history), match.key, order, true))
                 }
             case .bookmarks:

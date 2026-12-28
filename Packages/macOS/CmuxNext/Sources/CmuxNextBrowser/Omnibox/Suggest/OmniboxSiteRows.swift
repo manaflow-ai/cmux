@@ -30,54 +30,58 @@ nonisolated struct OmniboxSiteRows: Sendable {
             for row in rows { _ = add(row) }
             index.reset(sites.keys.compactMap(row(of:)), now: now)
         case .upsert(let rows):
-            for key in Set(rows.compactMap { add($0) }) {
-                if let row = row(of: key) { index.upsert(row, now: now) }
-            }
+            reindex(rows.compactMap { add($0) }, now: now)
         case .remove(let urls):
-            for (key, front) in forget(urls) {
-                if let row = row(of: key) { index.upsert(row, now: now) } else { index.remove(front) }
-            }
+            reindex(urls.compactMap { forget($0) }, now: now)
         }
     }
 
-    /// The site of `url`: its front page and that page's dedupe key.
-    private static func site(of url: URL) -> (front: URL, key: String)? {
-        guard url.scheme?.lowercased() == "https", var parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
-              parts.host?.isEmpty == false else { return nil }
-        (parts.user, parts.password, parts.path, parts.query, parts.fragment) = (nil, nil, "/", nil, nil)
-        return parts.url.map { ($0, BrowserHistoryRanker.dedupeKey(for: $0)) }
+    /// The dedupe keys of the site and the page `url` names, and the site's front page. The history keeps the `http` and
+    /// `https` addresses of a page as one entry, so both name the same page here.
+    private static func place(of url: URL) -> (site: String, page: String, front: URL)? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: true), parts.host?.isEmpty == false else { return nil }
+        (parts.scheme, parts.user, parts.password, parts.path, parts.query, parts.fragment) = ("https", nil, nil, "/", nil, nil)
+        return parts.url.map { (BrowserHistoryRanker.dedupeKey(for: $0), BrowserHistoryRanker.dedupeKey(for: url), $0) }
     }
 
-    private mutating func add(_ row: OmniboxHistoryRow) -> String? {
+    /// Takes in `row` and answers the front page of the site it changed. An `http` address takes the page out.
+    private mutating func add(_ row: OmniboxHistoryRow) -> URL? {
         // A search is not a visit to the search engine's site.
-        guard !BrowserSearchEngine.isResultsPage(row.url), let (front, key) = Self.site(of: row.url) else { return nil }
+        guard !BrowserSearchEngine.isResultsPage(row.url), let (key, page, front) = Self.place(of: row.url) else { return nil }
+        guard row.url.scheme?.lowercased() == "https" else { return drop(page, of: key) ? front : nil }
         var site = sites.removeValue(forKey: key) ?? Site(front: front)
-        let old = site.pages.updateValue(row, forKey: BrowserHistoryRanker.dedupeKey(for: row.url))
+        let old = site.pages.updateValue(row, forKey: page)
         site.visits += row.visitCount - (old?.visitCount ?? 0)
         if row.lastVisit >= site.lastVisit { (site.front, site.lastVisit) = (front, row.lastVisit) }
         sites[key] = site
-        return key
+        return front
     }
 
-    /// Takes the pages at `urls` out and answers the sites that changed. A front page takes its whole site out until a
-    /// page of it is visited again: the person deleted the row this index offered.
-    private mutating func forget(_ urls: [URL]) -> [String: URL] {
-        var changed: [String: URL] = [:]
-        for url in urls {
-            guard let (front, key) = Self.site(of: url), sites[key] != nil else { continue }
-            let page = BrowserHistoryRanker.dedupeKey(for: url)
-            if page == key { sites[key] = nil } else { sites[key]?.pages[page] = nil }
-            changed[key] = front
+    /// Takes the page at `url` out and answers the front page of its site. A front page takes its whole site out until
+    /// a page of it is visited again: the person deleted the row this index offered.
+    private mutating func forget(_ url: URL) -> URL? {
+        guard let (key, page, front) = Self.place(of: url) else { return nil }
+        if page == key { return sites.removeValue(forKey: key) == nil ? nil : front }
+        return drop(page, of: key) ? front : nil
+    }
+
+    /// Takes one page out of a site, and the site with its last page. Whether the site had it.
+    private mutating func drop(_ page: String, of key: String) -> Bool {
+        guard let old = sites[key]?.pages.removeValue(forKey: page) else { return false }
+        guard let newest = sites[key]?.pages.values.map(\.lastVisit).max() else {
+            sites[key] = nil
+            return true
         }
-        for key in changed.keys {
-            guard let pages = sites[key]?.pages.values, let newest = pages.max(by: { $0.lastVisit < $1.lastVisit }) else {
-                sites[key] = nil
-                continue
-            }
-            sites[key]?.visits = pages.reduce(0) { $0 + $1.visitCount }
-            sites[key]?.lastVisit = newest.lastVisit
+        sites[key]?.visits -= old.visitCount
+        sites[key]?.lastVisit = newest
+        return true
+    }
+
+    private mutating func reindex(_ fronts: [URL], now: Date) {
+        for front in Set(fronts) {
+            if let row = row(of: BrowserHistoryRanker.dedupeKey(for: front)) { index.upsert(row, now: now) } else { index.remove(front) }
         }
-        return changed
     }
 
     /// The front page's row, or nil when the history index holds the same one: no other page of the site was visited.
