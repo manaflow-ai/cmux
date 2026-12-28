@@ -18,8 +18,8 @@ import Observation
         case connected(String)
         /// A joined Mac with no session yet: dial it first.
         case joined(JoinedMachine)
-        /// More than one machine has the name; their ids.
-        case shared([String])
+        /// More than one machine has the name; their ids. `byEnd`: one of them by the end of its id.
+        case shared([String], byEnd: Bool = false)
         case unknown
     }
 
@@ -81,7 +81,7 @@ import Observation
         let machine: JoinedMachine
         switch found {
         case .unknown: return .failure(.noMachine(name))
-        case .shared(let ids): return .failure(.shared(name, ids))
+        case .shared(let ids, let byEnd): return .failure(.shared(name, ids, byEnd: byEnd))
         case .joined(let named): machine = named
         case .connected(let id):
             if macsOnly, !known.machines.contains(where: { $0.id == known.byMachine[id] && $0.opensAsMac }) { return .failure(.noMachine(name)) }
@@ -135,8 +135,8 @@ public nonisolated enum MachineFileOpenRefusal: Error, Equatable, Sendable {
     case noMachine(String)
     case unreachable(String)
     case consent(String)
-    /// More than one machine has the name; their ids.
-    case shared(String, [String])
+    /// More than one machine has the name; their ids. `byEnd`: one of them by the end of its id.
+    case shared(String, [String], byEnd: Bool = false)
     /// A program asked, and the person here did not agree.
     case personOnly
     case noPane
@@ -167,7 +167,7 @@ public nonisolated enum MachineFileOpenRefusal: Error, Equatable, Sendable {
         case .unreachable(let name): String(format: Self.s("machineFileOpen.unreachable", "%@ can’t be reached right now."), name)
         case .consent(let name): String(format: Self.s("machineFileOpen.consent", "Allow this Mac on %1$@ first: open Settings > Devices there and turn on “%2$@”."), name,
                                                  JoinConsentStrings.title(.signedInMachines))
-        case .shared(let name, let ids):
+        case .shared(let name, let ids, _):
             String(format: Self.s("machineFileOpen.shared", "More than one machine is named “%1$@”. Use an id: %2$@"), name, ids.joined(separator: ", "))
         case .personOnly: Self.s("machineFileOpen.personOnly", "Only you can open another of your Macs.")
         case .noPane: nil

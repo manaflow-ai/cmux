@@ -114,10 +114,37 @@ import Testing
     /// Revoke's question and the one for a program's request name one machine: its plain name and the end of its id.
     @Test func theQuestionsSayWhichMachine() {
         let machines = [Self.mac("machine_1aaa111", "stu\u{202E}dio · …2aaa111"), Self.mac("machine_2aaa111")]
-        #expect(JoinedMachineAction.revokePrompt(machines[0], among: machines).title == JoinedMachineStrings.revokeTitle("studio 2aaa111 (…1aaa111)"))
+        #expect(JoinedMachineAction.revokePrompt(machines[0], among: machines).title == JoinedMachineStrings.revokeTitle("\u{2068}studio 2aaa111\u{2069} (…1aaa111)"))
         #expect(JoinedMachineAction.revokePrompt(Self.mac("machine_aaa111", "\u{200B}"), among: []).title == JoinedMachineStrings.revokeTitle("…aaa111"))
         let question = machines[1].openQuestion(among: machines)
-        #expect(question.title == AddMachineStrings.open("studio (…2aaa111)"))
-        #expect(question.line == AddMachineStrings.programAsks("studio (…2aaa111)"))
+        #expect(question.title == AddMachineStrings.open("\u{2068}studio\u{2069} (…2aaa111)"))
+        #expect(question.line == AddMachineStrings.programAsks("\u{2068}studio\u{2069} (…2aaa111)"))
+        #expect(question.allow == AddMachineStrings.open("…2aaa111"), "a long name can cut the end off a button")
+    }
+
+    /// The end of an id that a row shows opens that machine alone; a machine that took it as its name makes it no answer.
+    @Test func aTypedEndOpensOnlyItsMachine() throws {
+        let real = Self.mac("machine_bbb222"), taker = Self.mac("machine_zzz999", "bbb222"), off = Self.mac("machine_0bbb222", state: .revoked)
+        let reach = { (typed: String, joined: [JoinedMachine]) in MachineFileOpener<String>.reach(typed, connected: [], joined: joined, joinedByMachine: [:]) }
+        for typed in ["…bbb222", "...bbb222", " …BBB222", "…\u{200B}bbb222", "bbb222"] {
+            #expect(reach(typed, [real, off]) == .joined(real), "\(typed)")
+            #expect(reach(typed, [taker, real]) == .shared(["machine_bbb222", "machine_zzz999"], byEnd: true), "\(typed)")
+        }
+        #expect(reach("…1aaa111", [Self.mac("machine_1aaa111"), Self.mac("machine_2aaa111")]) == .joined(Self.mac("machine_1aaa111")))
+        #expect(reach("…aaa111", [Self.mac("machine_1aaa111"), Self.mac("machine_2aaa111")]) == .shared(["machine_1aaa111", "machine_2aaa111"], byEnd: true))
+        #expect(reach("…bb222", [real]) == .unknown, "shorter than any end cmux shows")
+        for typed in ["…bbb222", "...bbb222", "\u{200B}⋯bbb222"] {
+            #expect(reach(typed, [taker, off]) == .unknown, "its machine is gone or not read yet: \(typed)")
+        }
+        #expect(reach("bbb222", [taker]) == .joined(taker), "a name typed as a name")
+        #expect(reach("…bbb222", [Self.mac("machine_bbb222", "bbb222")]) == .joined(Self.mac("machine_bbb222", "bbb222")), "one machine, both ways")
+        // A session that has the name, and one of the machine itself.
+        let connected: [(id: String, name: String?)] = [(id: "srv-1", name: "bbb222"), (id: "signed-in-7", name: "studio")]
+        #expect(MachineFileOpener<String>.reach("…bbb222", connected: connected, joined: [real], joinedByMachine: ["signed-in-7": real.id])
+            == .shared(["machine_bbb222", "srv-1"], byEnd: true))
+        #expect(MachineFileOpener<String>.reach("…bbb222", connected: [connected[1]], joined: [real], joinedByMachine: ["signed-in-7": real.id]) == .connected("signed-in-7"))
+        let why = MachineFileOpenRefusal.shared("…bbb222", ["machine_bbb222", "machine_zzz999"], byEnd: true)
+        #expect(why.code == "selector.ambiguous" && why.message?.contains("machine_bbb222, machine_zzz999") == true)
+        #expect(why.message != MachineFileOpenRefusal.shared("…bbb222", ["machine_bbb222", "machine_zzz999"]).message, "it says the name is not the only match")
     }
 }
