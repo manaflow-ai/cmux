@@ -402,9 +402,9 @@ export function SetupModalApp({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === "Escape") {
-        if (e.repeat) return;
+        if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
         e.preventDefault();
         if (state.isPeekingWorkspace) {
           call("cmux.onboarding.setup.togglePeek", { peeking: false });
@@ -413,7 +413,7 @@ export function SetupModalApp({
         }
         return;
       }
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         if (confirmingPasswords || state.switchingToClassic) return;
         // Return accepts the current choice. Keep keyboard activation on other
         // actions, including a different rail step, Back and permission buttons.
@@ -421,7 +421,13 @@ export function SetupModalApp({
         const acceptsReturn = el?.matches(
           '.sm-primary-cta, [aria-current="step"], .sm-wf-card[aria-pressed="true"], input[type="radio"], input[type="checkbox"], input[type="range"]',
         );
-        if (!acceptsReturn && el?.matches('input, textarea, button, a[href], [contenteditable="true"]')) return;
+        if (
+          !acceptsReturn &&
+          el?.closest(
+            'input, textarea, select, button, a[href], [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="listbox"], [role="dialog"]:not(.sm-dialog), [role="alertdialog"], .ui-popup',
+          )
+        )
+          return;
         e.preventDefault();
         if (e.repeat || primaryDisabled) return;
         if (state.isPeekingWorkspace) {

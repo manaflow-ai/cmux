@@ -46,7 +46,7 @@ export function CreateSheet({
   const reached = !!plan && plan.usage.active >= plan.limits.max_active;
   // Each field takes plain Escape (close) and, for inputs, plain Return (create).
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey) return;
     if (event.key === "Escape") store.closeCreate();
     else if (event.key === "Enter" && event.currentTarget.tagName === "INPUT") void store.submitCreate();
     else return;
