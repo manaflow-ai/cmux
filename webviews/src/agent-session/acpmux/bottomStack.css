@@ -33,6 +33,25 @@
      the composer it should just scroll"): see the parts' rule below. */
   pointer-events: none;
 }
+/* WebKit scroll compositor fast path (conversation.css): on an opaque window without experimental
+   dock masks, paint the opaque page ground strictly behind the floating dock's column (rounded to
+   match the composer card's top corners) instead of alpha-masking the full-viewport scroller.
+   The scrollbar lane, minimap lane and corners outside the card's radius stay uncovered, and
+   pointer-events: none keeps wheel scrolling beside/under the composer unchanged. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through])
+    .acpmux-main[data-dock="float"]
+    > .acpmux-dock:not([data-mask-required])::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--cv-inset-end, var(--cv-inset)) 0 var(--cv-inset);
+    border-radius: var(--acpmux-composer-radius) var(--acpmux-composer-radius) 0 0;
+    background:
+      linear-gradient(var(--agent-page-bg), var(--agent-page-bg)),
+      var(--cmux-surface-solid, var(--ds-color-surface));
+    pointer-events: none;
+  }
+}
 /* Claude Code's split adds the quiet row (28 px and its 4 px gap) under the card: the transcript
    gives that up first, down to 64 px above the stack, so a short pane with a queued prompt keeps the
    quiet row inside it (re-review of #22285). */

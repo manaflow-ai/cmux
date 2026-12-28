@@ -230,6 +230,7 @@ export function drawTranscriptShell({
             // Under the bottom stack: rows there stay out of sight (conversation.css), and focus or Find
             // scroll a row into view above it.
             data-docked={dockSpace > 0 || undefined}
+            data-dock-holes={dockHoles ? "true" : undefined}
             style={
               {
                 ...(dockSpace > 0 ? { "--acpmux-dock-space": `${dockSpace}px` } : {}),
