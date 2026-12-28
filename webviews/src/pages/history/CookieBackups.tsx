@@ -5,7 +5,7 @@
 // cannot answer it). A row carries no destructive control of its own. A modal dialog over the
 // page (`showModal`): the timeline under it is inert and never moves, Tab and Shift-Tab stay inside
 // until it closes, and Escape or Done closes it.
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Strings } from "../shared/i18n";
 import { PageMenu, pageMenuKey, type PageMenuItem } from "../shared/PageMenu";
 import { UiProvider, usePopupHost, useUiDirection } from "../../ui/UiProvider";
@@ -72,13 +72,38 @@ export function CookieBackupsPanel({
     };
   }, []);
   const date = intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  const ignoreCancel = useRef(false);
+  const ignoreCancelTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearIgnoreCancel = () => {
+    ignoreCancel.current = false;
+    clearTimeout(ignoreCancelTimer.current);
+    ignoreCancelTimer.current = undefined;
+  };
+  useEffect(() => () => clearTimeout(ignoreCancelTimer.current), []);
   const keys = (event: KeyboardEvent) => {
+    clearIgnoreCancel();
     // An open row menu owns its keys (its Escape closes the menu, not the dialog).
-    if (menu || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (menu) return;
+    const isIme = event.nativeEvent.isComposing || event.keyCode === 229;
+    const isModified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+    if (event.key === "Escape" && (event.defaultPrevented || isIme || isModified)) {
+      // A modal <dialog> can still emit `cancel` when an ignored Escape keydown is not prevented.
+      ignoreCancel.current = true;
+      return;
+    }
+    if (event.defaultPrevented || isIme) return;
     if (dialog.current) wrapTab(dialog.current, event);
-    if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.key !== "Escape" || isModified) return;
     event.preventDefault();
     store.hideCookieBackups();
+  };
+  const keyUp = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !ignoreCancel.current) return;
+    clearTimeout(ignoreCancelTimer.current);
+    ignoreCancelTimer.current = setTimeout(() => {
+      ignoreCancel.current = false;
+      ignoreCancelTimer.current = undefined;
+    }, 0);
   };
   const { backups } = state;
   const rowItems = (id: string): PageMenuItem[] => [
@@ -106,9 +131,14 @@ export function CookieBackupsPanel({
         className="ui-glass history-sheet"
         aria-labelledby="cookie-backups-title"
         onKeyDown={keys}
+        onKeyUp={keyUp}
         onCancel={(event) => {
           // Escape the dialog saw itself (focus on no control): close through the store, as Done does.
           event.preventDefault();
+          if (ignoreCancel.current) {
+            clearIgnoreCancel();
+            return;
+          }
           if (!menu) store.hideCookieBackups();
         }}
       >

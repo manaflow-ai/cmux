@@ -121,9 +121,22 @@ describe("CookieBackupsPanel Escape IME and modifier guards", () => {
     });
     expect(hides).toBe(0);
 
+    // A browser's native modal <dialog> `cancel` following an ignored Shift+Escape must also be suppressed.
+    await act(async () => {
+      dialog!.dispatchEvent(keyEvent("Escape", { shiftKey: true }));
+      dialog!.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+    });
+    expect(hides).toBe(0);
+
+    // An unmodified native `cancel` (e.g. Escape when no inner control holds focus) still closes the dialog.
+    await act(async () => {
+      dialog!.dispatchEvent(new window.Event("cancel", { cancelable: true }));
+    });
+    expect(hides).toBe(1);
+
     await act(async () => {
       dialog!.dispatchEvent(keyEvent("Escape"));
     });
-    expect(hides).toBe(1);
+    expect(hides).toBe(2);
   });
 });
