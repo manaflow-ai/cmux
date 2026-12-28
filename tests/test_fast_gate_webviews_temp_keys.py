@@ -335,5 +335,68 @@ class ExcusedMarkerTest(unittest.TestCase):
         self.assertIn("typecheck:optional-only", marker)
 
 
+
+
+class EarlyBaseOverlapTests(unittest.TestCase):
+    """When a fast check fails while a slow merge check (like check:bundle-matrix) is still running,
+    BaseTree.webviews() and the base rerun overlap with the slow check while preserving exact stdout and
+    stripping CMUX_WEB_LINT_CHANGED_FILES on base subprocesses."""
+
+    def test_fast_failure_overlaps_base_setup_and_rerun_with_slow_merge_check(self):
+        selected = ["check:catalog-unused", "check:bundle-matrix"]
+        base_root = Path("/tmp/fake-overlap-base/webviews")
+        events: list[tuple[str, float]] = []
+        t0 = time.monotonic()
+
+        class FakeBase:
+            def __init__(self, repo, base):
+                pass
+
+            def webviews(self):
+                events.append(("base_prep_start", time.monotonic() - t0))
+                time.sleep(0.15)
+                events.append(("base_prep_end", time.monotonic() - t0))
+                return base_root
+
+            def close(self):
+                pass
+
+        def fake_run(webviews_dir: Path, check: str, fixit: bool = False):
+            if webviews_dir == base_root:
+                self.assertIn(
+                    checks.CHANGED_FILES_ENV,
+                    getattr(checks._SUBPROCESS_ENV_DROP, "keys", ()),
+                    "base reruns overlapping merge checks must drop CHANGED_FILES_ENV per thread",
+                )
+                events.append((f"base_{check}_start", time.monotonic() - t0))
+                time.sleep(0.15)
+                events.append((f"base_{check}_end", time.monotonic() - t0))
+                return (1, "webviews/a.xcstrings: unused key foo\n")
+            if check == "check:bundle-matrix":
+                time.sleep(0.35)
+                events.append(("merge_bundle_end", time.monotonic() - t0))
+                return (0, "web bundle matrix: green\n")
+            time.sleep(0.02)
+            return (1, "webviews/a.xcstrings: unused key foo\n")
+
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"WEBVIEWS_CHECKS_JOBS": "4"}), \
+                mock.patch.object(checks, "BaseTree", FakeBase), \
+                mock.patch.object(checks, "run_check", side_effect=fake_run), \
+                mock.patch.object(checks, "crash_retried", side_effect=lambda w, c, rc, out, f=False: (rc, out, False)), \
+                mock.patch.object(Path, "is_file", return_value=True), \
+                contextlib.redirect_stdout(buf):
+            rc = checks.main(["--base", "deadbeefcafe0123456789", "--no-install",
+                              *[arg for c in selected for arg in ("--only", c)]])
+        elapsed = time.monotonic() - t0
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertIn("webviews checks: check:catalog-unused fails on the base", buf.getvalue())
+        self.assertIn("web bundle matrix: green", buf.getvalue())
+        ev = dict(events)
+        self.assertLess(ev["base_prep_start"], ev["merge_bundle_end"],
+                        f"base prep must start before slow merge check finishes: {events}")
+        self.assertLess(elapsed, 0.55, f"expected overlap to finish near 0.35s, took {elapsed:.3f}s ({events})")
+
+
 if __name__ == "__main__":
     unittest.main()

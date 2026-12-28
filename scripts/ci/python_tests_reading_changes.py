@@ -144,10 +144,12 @@ def changed(paths_file: str | None) -> list[str]:
     return focused_tests.changed_files(ROOT, "HEAD^1", "HEAD")
 
 
-def select(files: list[str], root: Path = ROOT) -> list[dict]:
-    kwargs = {"names_data": False}
+def select(files: list[str], root: Path = ROOT, inventory: list[str] | None = None) -> list[dict]:
+    kwargs: dict[str, object] = {"names_data": False}
     if _supports_keyword(focused_tests.plan, "python_only"):
         kwargs["python_only"] = True
+    if inventory is not None and _supports_keyword(focused_tests.plan, "inventory"):
+        kwargs["inventory"] = inventory
     plan = focused_tests.plan(root, files, **kwargs)
     return [t for t in plan["python"] if t["lane"] == LANE]
 
@@ -215,9 +217,46 @@ def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT
     return max(1, cpus)
 
 
+SOLO_HEAVY_TEST_MIN_SECONDS = 120.0
+SOLO_HEAVY_MAX_JOBS = 6
+
+
 def worker_jobs(cpu_count: int | None = None, shards: int = 1) -> int:
     """Tests one shard runs at once: its 1/SHARDS of CPU_COUNT, at least one, at most MAX_JOBS."""
     return max(1, min(MAX_JOBS, (cpu_count or 1) // max(1, shards)))
+
+
+def shard_worker_jobs(
+    tests: Sequence[Mapping[str, object]],
+    cpu_count: int | None = None,
+    shards: int = 1,
+    seconds: Mapping[str, float] | None = None,
+    root: Path = ROOT,
+) -> int:
+    """worker_jobs, boosted when a shard holds only a single long unittest_shard-capable suite.
+
+    When python-tests-reading-changes-1..4 split across 4 shards on an 8-vCPU runner, LPT sharding puts a
+    single 500s suite (such as tests/test_cmux_next_prepush_gate.py) alone in shard 1 while shards 2..4
+    finish in ~35s. Capping shard 1 at cpu_count // 4 = 2 leaves 6 CPUs idle for >2 min; granting up to
+    SOLO_HEAVY_MAX_JOBS lets run_python_test_lane.py fan that solo suite across idle CPUs without raising
+    concurrency for multi-test shards."""
+    base = worker_jobs(cpu_count, shards)
+    cpus = max(1, cpu_count or 1)
+    if shards <= 1 or len(tests) != 1 or cpus <= base:
+        return base
+    path = str(tests[0].get("path") or "")
+    if not path:
+        return base
+    rec = seconds if seconds is not None else _recorded_seconds_for(root)
+    if rec.get(path, 0.0) < SOLO_HEAVY_TEST_MIN_SECONDS:
+        return base
+    try:
+        from run_python_test_lane import supports_unittest_shard
+    except ImportError:
+        return base
+    if not supports_unittest_shard(root / path):
+        return base
+    return min(MAX_JOBS, SOLO_HEAVY_MAX_JOBS, cpus)
 
 
 def head_failed_paths(head_out: Path) -> set[str] | None:
@@ -388,7 +427,7 @@ def shard_key_scopes(
     if not steps or env.get(RECHECK_ENV) or env.get(HEAD_OUT_ENV):
         return {}
     files = sorted({p.strip() for p in paths if p and p.strip()})
-    tests = select(files, root=root)
+    tests = select(files, root=root, inventory=inventory)
     if env.get("CMUX_DEDUP_COVERED_TESTS", "1") != "0":
         covered_set = {p.strip() for p in covered if p and p.strip()}
         if covered_set:
@@ -566,7 +605,7 @@ def main(argv: list[str]) -> int:
     if args.list or not tests:
         return 0
     # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).
-    jobs = 1 if recheck else worker_jobs(usable_cpus(), args.shard[1] if args.shard else 1)
+    jobs = 1 if recheck else shard_worker_jobs(tests, usable_cpus(), args.shard[1] if args.shard else 1)
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
            "--jobs", str(jobs), "--budget", str(budget())]
     for t in tests:

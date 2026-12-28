@@ -1017,5 +1017,50 @@ class CoveredSiblingDedupTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"CMUX_DEDUP_COVERED_TESTS": "0"}):
                 self.assertEqual(step.covered_paths(str(cov)), set())
 
+    def test_shard_worker_jobs_boosts_solo_heavy_sharded_suite_only(self) -> None:
+        import python_tests_reading_changes as step
+        import run_python_test_lane as lane
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            (troot / "tests").mkdir()
+            sharded = troot / "tests/test_heavy_sharded.py"
+            sharded.write_text('if __name__ == "__main__":\n    unittest_shard.main()\n', encoding="utf-8")
+            plain = troot / "tests/test_heavy_plain.py"
+            plain.write_text('if __name__ == "__main__":\n    unittest.main()\n', encoding="utf-8")
+            seconds = {
+                "tests/test_heavy_sharded.py": 502.7,
+                "tests/test_heavy_plain.py": 502.7,
+            }
+            self.assertEqual(
+                step.shard_worker_jobs([{"path": "tests/test_heavy_sharded.py"}], 8, 4, seconds=seconds, root=troot),
+                6,
+            )
+            self.assertEqual(
+                step.shard_worker_jobs([{"path": "tests/test_heavy_plain.py"}], 8, 4, seconds=seconds, root=troot),
+                2,
+            )
+            self.assertEqual(
+                step.shard_worker_jobs(
+                    [{"path": "tests/test_heavy_sharded.py"}, {"path": "tests/test_heavy_plain.py"}],
+                    8, 4, seconds=seconds, root=troot,
+                ),
+                2,
+            )
+            self.assertEqual(
+                step.shard_worker_jobs(
+                    [{"path": "tests/test_heavy_sharded.py"}],
+                    8, 4, seconds={"tests/test_heavy_sharded.py": 25.0}, root=troot,
+                ),
+                2,
+            )
+            with mock.patch.object(lane, "ROOT", troot):
+                self.assertEqual(lane.file_shard_count("tests/test_heavy_sharded.py", 6), 4)
+                self.assertEqual(
+                    lane.file_shard_count("tests/test_heavy_sharded.py", 6, max_shards=lane.MAX_SOLO_FILE_SHARDS),
+                    6,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

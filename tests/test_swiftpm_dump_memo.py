@@ -5,6 +5,7 @@ memo_dump_package). Every local package was re-dumped before: 43 s on the NIGHTL
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -108,6 +109,40 @@ class DumpMemoTests(unittest.TestCase):
             self.assertEqual(self.dumped, ["job-2/Lib"], "only the changed dependency should be re-dumped across job dirs")
             self.assertIn((f"https://example.invalid/lib-bbbb.zip", "b" * 64), third)
             self.assertIn(("https://example.invalid/app-1.zip", f"{1:064x}"), third)
+
+    def test_ci_target_graph_and_markdown_edits_do_not_bust_memo(self):
+        (self.app / "ci-target-graph.json").write_text('{"targets": {"A": []}}')
+        (self.app / "README.md").write_text("v1\n")
+        first = self.walk()
+        self.assertEqual(sorted(self.dumped), ["App", "Lib"])
+        self.dumped.clear()
+        (self.app / "ci-target-graph.json").write_text('{"targets": {"A": ["B"]}}')
+        (self.app / "README.md").write_text("v2\n")
+        second = self.walk()
+        self.assertEqual(second, first)
+        self.assertEqual(self.dumped, [], "non-manifest metadata edits must not invalidate graph or dump memo")
+
+    def test_dump_package_strips_volatile_ci_env_and_keeps_manifest_reads(self):
+        (self.app / "Package.swift").write_text(
+            '// swift-tools-version: 6.0\nlet linux = ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1"\n'
+        )
+        with mock.patch.dict(os.environ, {
+            "GITHUB_RUN_ID": "99999",
+            "CMUX_CI_STEP_KEY": "step-abc",
+            "CI_STEP_DEADLINE": "1234567890",
+            "CI_TOOLS": "/tmp/tools",
+            "CMUX_SWIFTPM_TARGET_LINUX": "1",
+            "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer",
+        }, clear=False):
+            env = prefetch._dump_package_env(self.app, {"CUSTOM_FLAG": "yes"})
+        self.assertNotIn("GITHUB_RUN_ID", env)
+        self.assertNotIn("CMUX_CI_STEP_KEY", env)
+        self.assertNotIn("CI_STEP_DEADLINE", env)
+        self.assertNotIn("CI_TOOLS", env)
+        self.assertEqual(env.get("CMUX_SWIFTPM_TARGET_LINUX"), "1")
+        self.assertEqual(env.get("DEVELOPER_DIR"), "/Applications/Xcode.app/Contents/Developer")
+        self.assertEqual(env.get("CUSTOM_FLAG"), "yes")
+
 
 if __name__ == "__main__":
     unittest.main()

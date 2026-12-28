@@ -56,6 +56,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 try:
@@ -312,10 +313,26 @@ def lint_module():
     return web_lint_prepush
 
 
+_SUBPROCESS_ENV_DROP = threading.local()
+
+
+def _is_stopped_check(check: str, code: int, output: str) -> bool:
+    if code == 0:
+        return False
+    if timed_out(check, code, output):
+        return True
+    try:
+        return bool(lint_module().tool_crashed(output))
+    except ImportError:
+        return False
+
+
 def run_bounded(argv: list[str], cwd: Path, check: str) -> tuple[int, str]:
     """Run a check with a process-group timeout so a child cannot hold the job until its outer deadline."""
+    drop = getattr(_SUBPROCESS_ENV_DROP, "keys", None)
+    env = {k: v for k, v in os.environ.items() if k not in drop} if drop else None
     process = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                               start_new_session=(os.name == "posix"))
+                               env=env, start_new_session=(os.name == "posix"))
     timeout = webviews_check_timeout()
     try:
         stdout, stderr = process.communicate(timeout=timeout)
@@ -946,10 +963,57 @@ def main(argv: list[str] | None = None) -> int:
         jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(usable_cpus(), 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
         base_pool: concurrent.futures.ThreadPoolExecutor | None = None
+        base_prep_pool: concurrent.futures.ThreadPoolExecutor | None = None
+        base_ready_future: concurrent.futures.Future | None = None
+        early_base_futures: dict[str, concurrent.futures.Future] = {}
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
+
+        def _base_has_script(base_wv: Path, check: str) -> bool:
+            script = NEW_CHECK_SCRIPTS.get(check)
+            if script and not (base_wv / script).is_file():
+                return False
+            if check == "check:refresh-exports" and not (base_wv / "scripts/check-refresh-exports.mjs").is_file():
+                return False
+            return True
+
+        def _prepare_base_full_scan() -> Path | None:
+            _SUBPROCESS_ENV_DROP.keys = (CHANGED_FILES_ENV,)
+            try:
+                return base.webviews() if base is not None else None
+            finally:
+                _SUBPROCESS_ENV_DROP.keys = None
+
+        def _run_base_when_ready(check: str) -> tuple[int, str] | None:
+            assert base_ready_future is not None
+            base_wv = base_ready_future.result()
+            if base_wv is None or not _base_has_script(base_wv, check):
+                return None
+            _SUBPROCESS_ENV_DROP.keys = (CHANGED_FILES_ENV,)
+            try:
+                return run_check(base_wv, check)
+            finally:
+                _SUBPROCESS_ENV_DROP.keys = None
+
         # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
         # the others held; killed again, it is an infra red named as one, never compared as findings.
-        done = {check: futures[check].result() for check in checks}
+        # Non-killed failing checks start base worktree setup + base comparison as soon as they fail (overlapping
+        # with long checks like check:bundle-matrix), using thread-local env drops so merge checks stay scoped.
+        done: dict[str, tuple[int, str]] = {}
+        if jobs > 1 and base is not None:
+            future_to_check = {fut: check for check, fut in futures.items()}
+            for fut in concurrent.futures.as_completed(future_to_check):
+                check = future_to_check[fut]
+                orig_code, orig_output = fut.result()
+                done[check] = (orig_code, orig_output)
+                if orig_code != 0 and not _is_stopped_check(check, orig_code, orig_output):
+                    if base_prep_pool is None:
+                        base_prep_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                        base_ready_future = base_prep_pool.submit(_prepare_base_full_scan)
+                    if base_pool is None:
+                        base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+                    early_base_futures[check] = base_pool.submit(_run_base_when_ready, check)
+        else:
+            done = {check: futures[check].result() for check in checks}
         pool.shutdown(wait=True)
         merge_judged: dict[str, tuple[int, str, bool, str]] = {}
         need_base: list[str] = []
@@ -960,27 +1024,40 @@ def main(argv: list[str] | None = None) -> int:
             merge_judged[check] = (code, output, killed, retry_output)
             if not killed and code != 0 and base is not None:
                 need_base.append(check)
-        # Run every failing check's base comparison side by side too (same pool width and submit_order), then report
-        # and judge in CHECKS order so output, annotations and verdicts match serial execution byte-for-byte.
-        base_webviews = base.webviews() if (base is not None and need_base) else None
+        # Run any remaining failing check's base comparison side by side too (same pool width and submit_order),
+        # then report and judge in CHECKS order so output, annotations and verdicts match serial execution byte-for-byte.
+        if base_ready_future is not None:
+            base_webviews = base_ready_future.result()
+        else:
+            base_webviews = base.webviews() if (base is not None and need_base) else None
         base_done: dict[str, tuple[int, str]] = {}
         if base_webviews is not None:
-            base_to_run = []
-            for check in need_base:
-                script = NEW_CHECK_SCRIPTS.get(check)
-                if script and not (base_webviews / script).is_file():
-                    continue
-                if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
-                    continue
-                base_to_run.append(check)
-            with full_scan_scope():
-                if len(base_to_run) > 1 and jobs > 1:
-                    base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(base_to_run)))
-                    base_futures = {c: base_pool.submit(run_check, base_webviews, c) for c in submit_order(base_to_run)}
-                    base_done = {c: base_futures[c].result() for c in base_to_run}
-                    base_pool.shutdown(wait=True)
-                else:
-                    base_done = {c: run_check(base_webviews, c) for c in submit_order(base_to_run)}
+            remaining_base = [
+                check for check in need_base
+                if check not in early_base_futures and _base_has_script(base_webviews, check)
+            ]
+            if remaining_base:
+                with full_scan_scope():
+                    if len(remaining_base) > 1 and jobs > 1:
+                        if base_pool is None:
+                            base_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(remaining_base)))
+                        rem_futures = {c: base_pool.submit(run_check, base_webviews, c) for c in submit_order(remaining_base)}
+                        for c in remaining_base:
+                            base_done[c] = rem_futures[c].result()
+                    else:
+                        for c in submit_order(remaining_base):
+                            base_done[c] = run_check(base_webviews, c)
+            for c in need_base:
+                if c in early_base_futures:
+                    res = early_base_futures[c].result()
+                    if res is not None:
+                        base_done[c] = res
+        if base_pool is not None:
+            base_pool.shutdown(wait=True)
+            base_pool = None
+        if base_prep_pool is not None:
+            base_prep_pool.shutdown(wait=True)
+            base_prep_pool = None
         for check in checks:
             orig_code, orig_output = done[check]
             code, output, killed, retry_output = merge_judged[check]
@@ -1054,6 +1131,8 @@ def main(argv: list[str] | None = None) -> int:
         pool.shutdown(wait=True, cancel_futures=True)
         if base_pool is not None:
             base_pool.shutdown(wait=True, cancel_futures=True)
+        if "base_prep_pool" in locals() and base_prep_pool is not None:
+            base_prep_pool.shutdown(wait=True, cancel_futures=True)
         if base:
             base.close()
     where = "the pull request merged with its base" if args.base else "this commit"

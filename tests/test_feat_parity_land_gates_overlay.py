@@ -192,5 +192,42 @@ raise SystemExit(1)
         self.assertNotIn("FAIL: test_infra", own.stdout.split("adds failures the base lacks:", 1)[1])
 
 
+    def test_egress_scan_guards_sets_head_sha_in_land_gates_and_runs_in_parallel(self):
+        egress = SCRIPT.with_name("egress_scan_guards.sh")
+        (self.work / "scripts" / "ci" / "egress_scan_guards.sh").write_text(egress.read_text())
+        (self.work / "scripts" / "ci" / "new_red_only.sh").write_text(
+            "#!/usr/bin/env bash\n"
+            "name=$1; shift 2\n"
+            "exec \"$@\"\n"
+        )
+        (self.work / "scripts" / "ci" / "new_red_only.sh").chmod(0o755)
+        (self.work / "tests").mkdir(exist_ok=True)
+        for tname in ("test_outbound_hosts", "test_network_allowlist", "test_egress_gate", "test_egress_seeded"):
+            (self.work / "tests" / f"{tname}.py").write_text(
+                "import os, time\n"
+                "time.sleep(0.2)\n"
+                f"print('{tname}: base=' + os.environ.get('CMUX_GUARDS_BASE_SHA', '') + ' head=' + os.environ.get('CMUX_GUARDS_HEAD_SHA', ''))\n"
+            )
+        head_sha = git(self.work, "rev-parse", "HEAD")
+        env = dict(without_gate_env(os.environ), CMUX_LAND_GATE_WORKTREE=str(self.work))
+        env.pop("CMUX_GUARDS_BASE_SHA", None)
+        env.pop("CMUX_GUARDS_HEAD_SHA", None)
+        import time
+        t0 = time.monotonic()
+        res = subprocess.run(["bash", "scripts/ci/egress_scan_guards.sh"], cwd=self.work, env=env,
+                             capture_output=True, text=True, timeout=30)
+        elapsed = time.monotonic() - t0
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertLess(elapsed, 0.65, f"expected parallel egress guards, took {elapsed:.2f}s")
+        order = [line for line in res.stdout.splitlines() if line.startswith("::group::")]
+        self.assertEqual(order, [
+            "::group::test_outbound_hosts",
+            "::group::test_network_allowlist",
+            "::group::test_egress_gate",
+            "::group::test_egress_seeded",
+        ])
+        self.assertIn(f"test_outbound_hosts: base={self.base} head={head_sha}", res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

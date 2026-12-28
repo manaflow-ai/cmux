@@ -52,6 +52,10 @@ UNKNOWN_SECONDS = 5.0
 # tests/test_cmux_next_prepush_gate.py, which runs 4x sharded in cmux-next-slow-checks.txt)
 # cannot bottleneck the lane past the step timeout.
 DEFAULT_FILE_SHARDS = 4
+# When a lane/shard runs only a single unittest_shard-capable suite (such as
+# tests/test_cmux_next_prepush_gate.py in python-tests-reading-changes-1), allow up to
+# MAX_SOLO_FILE_SHARDS workers so idle CPUs cut the straggler wall time.
+MAX_SOLO_FILE_SHARDS = 6
 # Optional sitecustomize shim that routes yaml.safe_load to CSafeLoader (~11x faster workflow parsing).
 FAST_YAML_DIR = Path(__file__).resolve().parent / "fast_yaml"
 
@@ -256,10 +260,10 @@ def supports_unittest_shard(path: Path) -> bool:
     return False
 
 
-def file_shard_count(path: str, jobs: int) -> int:
+def file_shard_count(path: str, jobs: int, *, max_shards: int = DEFAULT_FILE_SHARDS) -> int:
     if jobs <= 1:
         return 1
-    return min(DEFAULT_FILE_SHARDS, jobs) if supports_unittest_shard(ROOT / path) else 1
+    return min(max_shards, jobs) if supports_unittest_shard(ROOT / path) else 1
 
 
 def combine_shard_results(path: str, shard_results: list[Result]) -> Result:
@@ -395,7 +399,8 @@ def main(argv: list[str]) -> int:
             results.append(result)
 
         seconds = recorded_seconds()
-        shard_counts = {path: file_shard_count(path, args.jobs) for path, _, _ in concurrent}
+        max_file_shards = MAX_SOLO_FILE_SHARDS if len(concurrent) == 1 else DEFAULT_FILE_SHARDS
+        shard_counts = {path: file_shard_count(path, args.jobs, max_shards=max_file_shards) for path, _, _ in concurrent}
         sharded_paths = {path for path, count in shard_counts.items() if count > 1}
         order = concurrent_submit_order([path for path, _, _ in concurrent], seconds, sharded_paths)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:

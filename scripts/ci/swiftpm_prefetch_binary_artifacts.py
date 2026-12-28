@@ -278,9 +278,64 @@ def remote_pins(package: Path) -> list[tuple[str, str]]:
     return found
 
 
+# Non-manifest metadata files in package roots that Package.swift does not read (e.g. ci-target-graph.json
+# is generated for CI routing). Skipping them unless a manifest mentions the filename prevents target-graph
+# edits from busting memo_graph_artifacts and memo_dump_package on CmuxNext (10-26 s per miss).
+NON_MANIFEST_METADATA_FILES = frozenset({"ci-target-graph.json", ".DS_Store"})
+
+# Volatile per-job CI variables that vary every run and bust SwiftPM's ~/Library/Caches/org.swift.swiftpm/
+# manifests/manifest.db (which keys on the whole process environment). Stripped during dump-package unless
+# explicitly passed in `env` or referenced by a manifest in `path`.
+_VOLATILE_DUMP_ENV_PREFIXES = (
+    "GITHUB_",
+    "ACTIONS_",
+    "RUNNER_",
+    "BLACKSMITH_",
+    "CMUX_CI_STEP_",
+    "CI_STEP_",
+    "CI_RUN_",
+    "CI_INFRA_",
+)
+_VOLATILE_DUMP_ENV_EXACT = frozenset({"CI_TOOLS", "SHLVL", "OLDPWD"})
+
+
+def _manifest_referenced_env(package: Path) -> set[str] | None:
+    """Literal env names read by Package*.swift in `package`, or None if any manifest uses a dynamic env lookup."""
+    names: set[str] = set()
+    try:
+        entries = list(os.scandir(package))
+    except OSError:
+        return None
+    for entry in entries:
+        if not MANIFEST.fullmatch(entry.name) or not entry.is_file(follow_symlinks=True):
+            continue
+        try:
+            body = Path(entry.path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        literal = [a or b for a, b in ENV_READ.findall(body)]
+        if len(literal) != len(ENV_ANY.findall(body)):
+            return None
+        names.update(literal)
+    return names
+
+
+def _dump_package_env(path: Path, env: dict[str, str] | None = None) -> dict[str, str]:
+    merged = {**os.environ, **(env or {})}
+    explicit = set(env or ())
+    referenced = _manifest_referenced_env(path)
+    if referenced is None:
+        return merged
+    keep = explicit | referenced
+    return {
+        k: v for k, v in merged.items()
+        if k in keep or (k not in _VOLATILE_DUMP_ENV_EXACT and not k.startswith(_VOLATILE_DUMP_ENV_PREFIXES))
+    }
+
+
 def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = None) -> dict:
     done = run_bounded([swift, "package", "dump-package", "--package-path", str(path)],
-                          capture_output=True, text=True, timeout=600, env={**os.environ, **(env or {})})
+                          capture_output=True, text=True, timeout=600, env=_dump_package_env(path, env))
     if done.returncode != 0:
         raise RuntimeError(f"dump-package {path} exited {done.returncode}: {done.stderr.strip()[-400:]}")
     return json.loads(done.stdout)
@@ -445,12 +500,28 @@ def graph_digest(packages: list[Path], env: dict[str, str], *, base: Path | None
                 if entry.is_file(follow_symlinks=True):
                     files.append((entry.name, entry.path))
         files.sort(key=lambda item: item[0])
+        manifest_bodies: dict[str, bytes] = {}
+        manifest_text_parts: list[str] = []
         for fname, fpath in files:
-            with open(fpath, "rb") as fh:
-                body = fh.read()
+            if MANIFEST.fullmatch(fname):
+                with open(fpath, "rb") as fh:
+                    body = fh.read()
+                manifest_bodies[fname] = body
+                manifest_text_parts.append(body.decode("utf-8", "replace"))
+        manifest_text = "\n".join(manifest_text_parts)
+        for fname, fpath in files:
+            if fname not in manifest_bodies and (
+                fname in NON_MANIFEST_METADATA_FILES or fname.lower().endswith(".md")
+            ):
+                if fname not in manifest_text:
+                    continue
+            body = manifest_bodies.get(fname)
+            if body is None:
+                with open(fpath, "rb") as fh:
+                    body = fh.read()
             digest.update(f"\0{fname} {len(body)}\0".encode())
             digest.update(body)
-            if MANIFEST.fullmatch(fname):
+            if fname in manifest_bodies:
                 text = body.decode("utf-8", "replace")
                 literal = [a or b for a, b in ENV_READ.findall(text)]
                 if len(literal) != len(ENV_ANY.findall(text)):

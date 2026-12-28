@@ -81,6 +81,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
@@ -368,35 +369,135 @@ def rebased_match(staged_root: Path, rel: str, data: bytes, tree: Path, base: st
     return _rebased_match(staged_copies(staged_root).get(rel, {}), rel, data, tree, base)
 
 
-def _rebased_match(copies: dict[Path, str], rel: str, data: bytes, tree: Path, base: str) -> Path | None:
-    current = git_reader(tree, base)(rel)
+def _git_read_spec_batch(repo: Path, specs: list[str]) -> dict[str, bytes | None]:
+    """Batch-read arbitrary `<sha>:<rel>` specs via `git cat-file --batch`, with per-spec fallback."""
+    out: dict[str, bytes | None] = {}
+    unique = list(dict.fromkeys(specs))
+    for start in range(0, len(unique), 32):
+        chunk = unique[start:start + 32]
+        queries = [os.fsencode(spec) for spec in chunk]
+        try:
+            if any(b"\n" in q or b"\r" in q for q in queries):
+                raise ValueError("spec contains a batch delimiter")
+
+            def batch(option):
+                return run_bounded(["git", "-C", str(repo), "cat-file", option], capture_output=True,
+                                   input=b"\n".join(queries) + b"\n", timeout=120,
+                                   env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+
+            check = batch("--batch-check")
+            rows = check.stdout.splitlines()
+            if check.returncode or len(rows) != len(queries):
+                raise ValueError("batch metadata unavailable")
+            total = 0
+            for query, row in zip(queries, rows):
+                if row == query + b" missing":
+                    continue
+                oid, _kind, size = row.split(b" ")
+                if not re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", oid) or not size.isdigit():
+                    raise ValueError("invalid batch metadata")
+                total += int(size)
+            if total > 8 * 1024 * 1024:
+                raise ValueError("batch exceeds memory budget")
+            p = batch("--batch")
+            if p.returncode:
+                raise ValueError("batch read failed")
+            blobs = parse_blob_batch(p.stdout, queries)
+        except (ValueError, subprocess.TimeoutExpired):
+            for spec in chunk:
+                sha, rel = spec.split(":", 1)
+                out[spec] = git_reader(repo, sha)(rel)
+        else:
+            for spec, blob in zip(chunk, blobs):
+                out[spec] = blob
+    return out
+
+
+def _rebased_match(
+    copies: dict[Path, str],
+    rel: str,
+    data: bytes,
+    tree: Path,
+    base: str,
+    *,
+    ancestor_cache: dict[str, bool] | None = None,
+    blob_cache: dict[str, bytes | None] | None = None,
+) -> Path | None:
+    def read_blob(sha: str) -> bytes | None:
+        spec = f"{sha}:{rel}"
+        if blob_cache is not None and spec in blob_cache:
+            return blob_cache[spec]
+        blob = git_reader(tree, sha)(rel)
+        if blob_cache is not None:
+            blob_cache[spec] = blob
+        return blob
+
+    def is_ancestor(recorded: str) -> bool:
+        if ancestor_cache is not None and recorded in ancestor_cache:
+            return ancestor_cache[recorded]
+        ok = git_ok(tree, "merge-base", "--is-ancestor", recorded, base) is not None
+        if ancestor_cache is not None:
+            ancestor_cache[recorded] = ok
+        return ok
+
+    current = read_blob(base)
     if current is None:
         return None
     for staged, digest in copies.items():
         recorded = staged_base(staged)
-        if recorded is None or git_ok(tree, "merge-base", "--is-ancestor", recorded, base) is None:
+        if recorded is None or not is_ancestor(recorded):
             continue
-        old = git_reader(tree, recorded)(rel)
+        old = read_blob(recorded)
         if old is None or staged.is_symlink():
             continue
         try:
             staged_bytes = staged.read_bytes()
         except OSError:
             continue
-        if sha256(staged_bytes) == digest and merge_file(current, old, staged_bytes) == data:
+        if sha256(staged_bytes) != digest:
+            continue
+        if old == staged_bytes:
+            if current == data:
+                return staged
+            continue
+        if merge_file(current, old, staged_bytes) == data:
             return staged
     return None
 
 
 def _staged_matches(inventory, read, tree=None, base=None, *, read_many=None):
     observed = read_many(list(inventory)) if read_many is not None else ((rel, read(rel)) for rel in inventory)
+    pending_rebase: list[tuple[str, bytes, str, dict[Path, str]]] = []
     for rel, data in observed:
         if data is None:
             continue
         digest = sha256(data)
         copies = inventory[rel]
-        if digest in copies.values() or (tree is not None and base is not None
-                                         and _rebased_match(copies, rel, data, tree, base) is not None):
+        if digest in copies.values():
+            yield rel, digest
+        elif tree is not None and base is not None:
+            pending_rebase.append((rel, data, digest, copies))
+    if not pending_rebase:
+        return
+    ancestor_cache: dict[str, bool] = {}
+    needed_specs: list[str] = []
+    for rel, _data, _digest, copies in pending_rebase:
+        has_valid = False
+        for staged in copies:
+            recorded = staged_base(staged)
+            if recorded is None:
+                continue
+            if recorded not in ancestor_cache:
+                ancestor_cache[recorded] = git_ok(tree, "merge-base", "--is-ancestor", recorded, base) is not None
+            if ancestor_cache[recorded]:
+                has_valid = True
+                needed_specs.append(f"{recorded}:{rel}")
+        if has_valid:
+            needed_specs.append(f"{base}:{rel}")
+    blob_cache = _git_read_spec_batch(tree, needed_specs) if needed_specs else {}
+    for rel, data, digest, copies in pending_rebase:
+        if _rebased_match(copies, rel, data, tree, base,
+                          ancestor_cache=ancestor_cache, blob_cache=blob_cache) is not None:
             yield rel, digest
 
 
@@ -433,6 +534,7 @@ def overlay(root: Path, tree: Path, base: str | None = None) -> None:
     matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
     counts = {}
     verified_dirs: set[Path] = set()
+    copy_jobs: list[tuple[Path, Path]] = []
     for section in ("scripts/ci", "tests"):
         count = 0
         for rel_tail, src in _scandir_regular_files(root / section, skip_suffix=".pyc"):
@@ -446,10 +548,23 @@ def overlay(root: Path, tree: Path, base: str | None = None) -> None:
                     raise SystemExit(f"staged_tests: refusing to overlay through a symlink: {rel}")
                 parent.mkdir(parents=True, exist_ok=True)
                 verified_dirs.add(parent)
-            dest.unlink(missing_ok=True)
-            shutil.copy2(src, dest)
+            copy_jobs.append((src, dest))
             count += 1
         counts[section] = count
+    if copy_jobs:
+        def _copy_one(pair: tuple[Path, Path]) -> None:
+            src, dest = pair
+            dest.unlink(missing_ok=True)
+            shutil.copy2(src, dest)
+
+        workers = min(8, os.cpu_count() or 4, len(copy_jobs))
+        if workers > 1 and len(copy_jobs) >= 16:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for _ in pool.map(_copy_one, copy_jobs):
+                    pass
+        else:
+            for pair in copy_jobs:
+                _copy_one(pair)
     print(f"staged_tests: laid ci-stable overlay ({counts['scripts/ci']} scripts, {counts['tests']} test files); "
           f"kept {len(matches - excluded)} staged matches in the worktree")
 
@@ -490,8 +605,23 @@ def owned_edits(root: Path, tree: Path, changed: list[str], base: str | None = N
     """[(rel, why)] for each CHANGED path the overlay would silently replace in TREE: one ci-stable (ROOT) owns under
     tests/ or scripts/ci/, whose bytes in TREE differ from ci-stable's, unless its exact bytes are staged (the overlay
     keeps those). A path TREE deleted, or ci-stable does not carry, or infra-only.txt leaves out, is not named."""
-    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
-    return replaced(root, tree_reader(tree), changed, matches)
+    private = root / "infra-only.txt"
+    excluded = {line for raw in private.read_text().splitlines()
+                if (line := raw.strip()) and not line.startswith("#")} if private.is_file() else set()
+    relevant = [rel for rel in sorted(set(changed))
+                if (rel.startswith("tests/") or rel.startswith("scripts/ci/")) and rel not in excluded]
+    if not relevant:
+        return []
+    read = tree_reader(tree)
+    relevant_tests = {rel for rel in relevant if rel.startswith("tests/")}
+    matches: set[str] = set()
+    if relevant_tests:
+        inventory = staged_copies(root / STAGED)
+        subset = {rel: copies for rel, copies in inventory.items() if rel in relevant_tests}
+        if subset:
+            resolved_base = resolve_base(tree, base)
+            matches = {rel for rel, _ in _staged_matches(subset, read, tree, resolved_base)}
+    return replaced(root, read, relevant, matches)
 
 
 def replaced(root: Path, read, changed: list[str], matches: set[str]) -> list[tuple[str, str]]:

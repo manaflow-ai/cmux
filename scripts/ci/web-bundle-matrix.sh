@@ -29,7 +29,12 @@
 set -uo pipefail
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
-JOBS="${CMUX_WEB_MATRIX_JOBS:-3}"
+if [ -n "${CMUX_WEB_MATRIX_JOBS:-}" ]; then
+  JOBS="$CMUX_WEB_MATRIX_JOBS"
+else
+  _cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  if [ "${_cpus:-4}" -ge 6 ] 2>/dev/null; then JOBS=4; else JOBS=3; fi
+fi
 OUT=""
 INSTALL=1
 LIST=0
@@ -95,7 +100,16 @@ prelude() {
   if [ "$INSTALL" = 1 ]; then
     (cd webviews && bun install --frozen-lockfile) || return 1
   fi
-  (cd webviews && bun scripts/pages/gen-strings.mjs && bun run protocol:codegen) || return 1
+  if [ "$INSTALL" = 0 ] && [ "${CMUX_WEB_STRINGS_PREPARED:-0}" = 1 ]; then
+    (cd webviews && bun run protocol:codegen) || return 1
+  else
+    local p_str p_proto rc_str=0 rc_proto=0
+    (cd webviews && bun scripts/pages/gen-strings.mjs) & p_str=$!
+    (cd webviews && bun run protocol:codegen) & p_proto=$!
+    wait "$p_str" || rc_str=$?
+    wait "$p_proto" || rc_proto=$?
+    [ "$rc_str" -eq 0 ] && [ "$rc_proto" -eq 0 ]
+  fi
 }
 
 # First FILE:LINE a log names, and the error line around it. esbuild and Vite print `path:line:col`, Babel
@@ -155,6 +169,22 @@ export CMUX_WEB_BUNDLES_PREPARED=1
 set -m # one process group per job, so the first red can stop the rest
 PIDS=(); RUNNING=(); NEXT=0; FAILED=""; TOTAL="${#JOB_NAMES[@]}"
 SLOTS=()
+# Dispatch the two longest builds (bundle:pages, bundle:agent-pane) alongside the cheap fail-fast
+# checks so neither 36-38s bundle waits behind lint-redeclare/store-packages, while keeping JOB_NAMES
+# order for --list and the summary table.
+DISPATCH_ORDER=()
+for _prio in lint-redeclare router-security bundle:pages bundle:agent-pane store-packages inspector typecheck bundle:webviews-app bundle:agent-activity; do
+  for _idx in "${!JOB_NAMES[@]}"; do
+    if [ "${JOB_NAMES[$_idx]}" = "$_prio" ]; then DISPATCH_ORDER+=("$_idx"); fi
+  done
+done
+for _idx in "${!JOB_NAMES[@]}"; do
+  _seen=0
+  for _d in ${DISPATCH_ORDER[@]+"${DISPATCH_ORDER[@]}"}; do
+    if [ "$_d" = "$_idx" ]; then _seen=1; break; fi
+  done
+  if [ "$_seen" = 0 ]; then DISPATCH_ORDER+=("$_idx"); fi
+done
 start_job() { # <index>
   local i="$1" name="${JOB_NAMES[$1]}" log
   log="$OUT/logs/${name//[:\/]/-}.log"
@@ -185,7 +215,7 @@ trap 'stop_all' INT TERM
 
 while [ "$NEXT" -lt "$TOTAL" ] || [ "${#RUNNING[@]}" -gt 0 ]; do
   while [ -z "$FAILED" ] && [ "$NEXT" -lt "$TOTAL" ] && [ "${#RUNNING[@]}" -lt "$JOBS" ]; do
-    start_job "$NEXT"; NEXT=$((NEXT + 1))
+    start_job "${DISPATCH_ORDER[$NEXT]}"; NEXT=$((NEXT + 1))
   done
   still=()
   for i in "${RUNNING[@]:-}"; do
@@ -206,7 +236,7 @@ while [ "$NEXT" -lt "$TOTAL" ] || [ "${#RUNNING[@]}" -gt 0 ]; do
     break
   fi
   [ "${#RUNNING[@]}" -eq 0 ] && [ "$NEXT" -ge "$TOTAL" ] && break
-  sleep 0.2
+  sleep 0.05
 done
 
 elapsed=$(( $(date +%s) - started ))
