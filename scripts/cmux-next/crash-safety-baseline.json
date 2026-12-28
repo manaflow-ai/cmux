@@ -35,7 +35,7 @@
   "unwrap": {
    "acpmux": 94,
    "chatmux-relay": 7,
-   "cmux-remote": 4,
+   "cmux-remote": 3,
    "cmux-terminal-client": 30,
    "cmux-tui": 429,
    "cmux-tui-apps": 44,

@@ -141,8 +141,7 @@ extension MacScreenPages {
                 return hubState
             case "relay_add":
                 guard let path = params["secret_file"]?.stringValue,
-                      let data = await Task.detached(operation: { try? Data(contentsOf: URL(filePath: path)) }).value,
-                      let secret = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+                      let secret = await readMacScreenSecretFile(at: path) else {
                     return ["error": "secret_file must name a readable JSON file"]
                 }
                 let urls = params["urls"]?.arrayValue?.compactMap(\.stringValue) ?? params["urls"]?.stringValue.map { [$0] } ?? []
@@ -199,8 +198,7 @@ extension MacScreenPages {
     private func settingsRun(_ settings: MacScreenDevicesSettings?, _ params: [String: JSONValue]) async -> JSONValue {
         guard let settings else { return ["error": "no Settings > Devices"] }
         do {
-            let data = try JSONSerialization.data(withJSONObject: JSONValue.object(params).foundationObject)
-            let run = try JSONCoders.decode(MacScreenDevicesSettings.Run.self, from: data)
+            let run = try await decodeMacScreenSettingsRun(from: .object(params))
             return Self.json(await settings.run(run))
         } catch {
             return ["error": .string("\(error)")]
@@ -258,6 +256,17 @@ extension MacScreenPages {
             "tabs": .array(tabsRows),
         ]
     }
+}
+@concurrent
+private nonisolated func readMacScreenSecretFile(at path: String) async -> [String: String]? {
+    // concurrency-allow: @concurrent: runs on the global executor, never the main actor.
+    guard let data = try? Data(contentsOf: URL(filePath: path)) else { return nil }
+    return try? JSONCoders.decode([String: String].self, from: data)
+}
+
+@concurrent
+private nonisolated func decodeMacScreenSettingsRun(from params: JSONValue) async throws -> MacScreenDevicesSettings.Run {
+    try JSONCoders.decode(MacScreenDevicesSettings.Run.self, from: Data(params.compactText.utf8))
 }
 #else
 extension MacScreenPages {

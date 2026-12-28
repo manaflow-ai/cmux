@@ -138,6 +138,14 @@ export function ChiefPage({
   const engineSeq = useRef(0);
   const pendingTools = useRef(0);
   const pendingEngine = useRef(0);
+  const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!embedded || !chief || chief.rev === lastRev.current) return;
     lastRev.current = chief.rev;
@@ -256,13 +264,21 @@ export function ChiefPage({
       byo.querySelector<HTMLButtonElement>("[data-chief-byo-add]:not(:disabled)")?.click();
       return;
     }
-    if (!ready) return;
+    if (!ready || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setError(undefined);
     let sent = image === null ? null : image && { mediaType: image.mediaType, data: image.data };
     if (placing) {
-      const drawn = await preparePicture(placing.file, crop, placing.size);
+      const drawn = await preparePicture(placing.file, crop, placing.size).catch(() => ({
+        error: "unreadable" as const,
+      }));
+      if (!mountedRef.current) {
+        submittingRef.current = false;
+        return;
+      }
       if ("error" in drawn) {
+        submittingRef.current = false;
         setBusy(false);
         return refuse(drawn.error);
       }
@@ -278,14 +294,20 @@ export function ChiefPage({
         };
     const done = chief ? service.update(chief, save) : service.create(save);
     void done
-      .then((ok) => {
-        if (ok && embedded) {
-          setProfile((p) => ({ ...p, name: p.name.trim(), role: p.role.trim() }));
-          setImage(undefined);
-          setPlacing(undefined);
-        }
-      })
-      .finally(() => setBusy(false));
+      .then(
+        (ok) => {
+          if (ok && embedded && mountedRef.current) {
+            setProfile((p) => ({ ...p, name: p.name.trim(), role: p.role.trim() }));
+            setImage(undefined);
+            setPlacing(undefined);
+          }
+        },
+        () => {},
+      )
+      .finally(() => {
+        submittingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   const shownPicture = image === null ? undefined : (image?.url ?? picture);
   const lead =

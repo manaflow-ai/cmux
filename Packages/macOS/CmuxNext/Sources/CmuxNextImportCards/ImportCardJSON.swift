@@ -11,17 +11,44 @@ struct ImportCardJSON {
     /// Null for an empty list: the surface draws nothing and keeps no room. A card's `icon` is its app's icon from
     /// `icons` when it is rendered (never rendered here); nil `icons` adds none.
     static func value(_ list: ImportCardList, icons: ImportAppIconCache?, keepEmpty: Bool = false) -> JSONValue {
-        guard keepEmpty || !list.cards.isEmpty, let data = try? JSONCoders.encode(list),
-              let object = try? JSONSerialization.jsonObject(with: data), var value = JSONValue(foundation: object) else { return .null }
-        if let icons, case .object(var members) = value, case .array(let cards) = members["cards"] {
-            members["cards"] = .array(cards.map { card in
-                guard case .object(var fields) = card, let app = fields["app"]?.stringValue, let icon = icons.url(app) else { return card }
-                fields["icon"] = .string(icon)
-                return .object(fields)
-            })
-            value = .object(members)
+        guard keepEmpty || !list.cards.isEmpty else { return .null }
+        var cards: [JSONValue] = []
+        cards.reserveCapacity(list.cards.count)
+        for card in list.cards {
+            guard let encoded = cardValue(card, icons: icons) else { return .null }
+            cards.append(encoded)
         }
-        return value
+        return .object(["title": .string(list.title), "cards": .array(cards)])
+    }
+
+    private static func cardValue(_ card: ImportCard, icons: ImportAppIconCache?) -> JSONValue? {
+        var fields: [String: JSONValue] = [
+            "id": .string(card.id),
+            "kind": .string(card.kind.rawValue),
+            "title": .string(card.title),
+            "facts": .string(card.facts),
+            "benefit": .string(card.benefit),
+            "state": .string(card.state.rawValue),
+            "secondary": .array(card.secondary.map(buttonValue)),
+            "dismissed": .bool(card.dismissed),
+        ]
+        if let app = card.app {
+            fields["app"] = .string(app)
+            if let icon = icons?.url(app) { fields["icon"] = .string(icon) }
+        }
+        if let reason = card.reason { fields["reason"] = .string(reason) }
+        if let requestedBy = card.requestedBy { fields["requestedBy"] = .string(requestedBy) }
+        if let progress = card.progress {
+            guard progress.isFinite else { return nil }
+            fields["progress"] = .number(progress)
+        }
+        if let status = card.status { fields["status"] = .string(status) }
+        if let primary = card.primary { fields["primary"] = buttonValue(primary) }
+        return .object(fields)
+    }
+
+    private static func buttonValue(_ button: ImportCard.Button) -> JSONValue {
+        .object(["action": .string(button.action.rawValue), "title": .string(button.title)])
     }
 
     /// The list as JSON text (`import.list`'s `cards` field).
