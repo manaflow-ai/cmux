@@ -81,7 +81,7 @@ import Testing
 
     @Test func encodedDeviceListJSONProducesSortedKeyRows() async throws {
         let phones = try service(FakePhoneRunner())
-        let devices = try await phones.devices()
+        let devices = try await phones.reload()
         let encoded = try await phones.encodedDeviceListJSON(devices)
         let parsed = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [[String: Any]])
         #expect(parsed.count == devices.count)
