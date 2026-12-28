@@ -39,6 +39,16 @@ nonisolated extension CGImage {
     public func pngDataURLOffMain() async -> String? {
         await Task.detached(priority: .utility) { [self] in pngDataURL() }.value
     }
+
+    /// Encodes as PNG and writes to `url` off the caller's actor (hang-watch 3cbda935f7).
+    @concurrent
+    public func writePNGOffMain(to url: URL, createDirectory: Bool = false) async throws {
+        guard let data = pngData() else { throw CocoaError(.fileWriteUnknown) }
+        if createDirectory {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try data.write(to: url)
+    }
 }
 
 /// `data:` URLs of images for synchronous main-actor code (a page's context, a reply built in one pass): a

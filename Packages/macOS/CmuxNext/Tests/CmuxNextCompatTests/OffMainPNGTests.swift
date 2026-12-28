@@ -21,6 +21,15 @@ struct OffMainPNGTests {
         #expect(data?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
     }
 
+    @Test func writePNGOffMainCreatesParentAndWritesValidPNG() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("off-main-png-\(UUID().uuidString)")
+        let file = dir.appendingPathComponent("nested/out.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await Self.image().writePNGOffMain(to: file, createDirectory: true)
+        let data = try Data(contentsOf: file)
+        #expect(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+    }
+
     @Test func cacheMissAnswersNilAndEncodesOffTheMainThreadOnce() async throws {
         let image = try Self.image()
         let threads = OSAllocatedUnfairLock<[Bool]>(initialState: [])

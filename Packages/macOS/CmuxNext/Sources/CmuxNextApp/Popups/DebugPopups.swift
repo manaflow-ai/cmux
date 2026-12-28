@@ -1,6 +1,7 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
 import CmuxNextBrowser
+import CmuxNextCompat
 import CmuxNextPopups
 import CmuxNextSettings
 
@@ -18,22 +19,20 @@ import CmuxNextSettings
 /// panel frame, key/visible, parent window), or null.
 @MainActor
 enum DebugPopups {
-    static func report(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
-        if params["action"]?.stringValue == "close" {
-            services.popups.closeAll()
-            services.iconPicker.open?.provider.finish(.cancel)
+    static func report(_ params: [String: JSONValue], services: AppServices) async -> JSONValue {
+        if params["action"]?.stringValue == "close" { services.popups.closeAll(); services.iconPicker.open?.provider.finish(.cancel) }
+        let dir = params["snapshot_dir"]?.stringValue
+        let captured = services.popups.windows.enumerated().map { index, window in
+            (popup(window, services: services), dir.flatMap { d in window.compositedSnapshot().map { ($0, URL(fileURLWithPath: d).appendingPathComponent("popup-\(index).png")) } })
         }
-        return .object([
-            "panels": .array(services.popups.windows.enumerated().map { index, window in
-                var entry = popup(window, services: services)
-                if let dir = params["snapshot_dir"]?.stringValue, case .object(var fields) = entry {
-                    fields["snapshot"] = snapshot(window, to: URL(fileURLWithPath: dir).appendingPathComponent("popup-\(index).png"))
-                    entry = .object(fields)
-                }
-                return entry
-            }),
-            "icon_picker": iconPicker(services),
-        ])
+        let picker = iconPicker(services)
+        var panels: [JSONValue] = []
+        for (entry, snap) in captured {
+            guard dir != nil, case .object(var fields) = entry else { panels.append(entry); continue }
+            fields["snapshot"] = await writeSnapshot(snap)
+            panels.append(.object(fields))
+        }
+        return .object(["panels": .array(panels), "icon_picker": picker])
     }
 
     private static func iconPicker(_ services: AppServices) -> JSONValue {
@@ -93,16 +92,9 @@ enum DebugPopups {
     }
 
     /// Writes `window` (and its page window) as a PNG; the path, or null.
-    private static func snapshot(_ window: NSWindow, to url: URL) -> JSONValue {
-        guard let image = window.compositedSnapshot(),
-              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return .null }
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url)
-            return .string(url.path)
-        } catch {
-            return .null
-        }
+    private static func writeSnapshot(_ snap: (CGImage, URL)?) async -> JSONValue {
+        guard let (image, url) = snap, (try? await image.writePNGOffMain(to: url, createDirectory: true)) != nil else { return .null }
+        return .string(url.path)
     }
 
     private static func rect(_ rect: CGRect) -> JSONValue {

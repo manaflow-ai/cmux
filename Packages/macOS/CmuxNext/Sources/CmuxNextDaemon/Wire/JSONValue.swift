@@ -82,6 +82,56 @@ public enum JSONValue: Sendable, Hashable, Codable {
     public static func parse(_ data: Data) throws -> JSONValue {
         try JSONCoders.decode(JSONValue.self, from: data)
     }
+
+    /// Bridges a `JSONSerialization`-compatible object graph directly without a JSON encode/decode roundtrip.
+    /// Rejects non-finite numbers (`NaN`/`Infinity`) and unsupported types to match `JSONSerialization`.
+    public init?(foundation object: Any) {
+        switch object {
+        case is NSNull:
+            self = .null
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                self = .bool(number.boolValue)
+            } else {
+                let value = number.doubleValue
+                guard value.isFinite else { return nil }
+                self = .number(value)
+            }
+        case let string as String:
+            self = .string(string)
+        case let array as [Any]:
+            var items: [JSONValue] = []
+            items.reserveCapacity(array.count)
+            for element in array {
+                guard let item = JSONValue(foundation: element) else { return nil }
+                items.append(item)
+            }
+            self = .array(items)
+        case let dictionary as [String: Any]:
+            var members: [String: JSONValue] = [:]
+            members.reserveCapacity(dictionary.count)
+            for (key, element) in dictionary {
+                guard let item = JSONValue(foundation: element) else { return nil }
+                members[key] = item
+            }
+            self = .object(members)
+        default:
+            return nil
+        }
+    }
+
+    /// The `JSONSerialization`-compatible object graph without a JSON encode/decode roundtrip.
+    public var foundationObject: Any {
+        switch self {
+        case .null: NSNull()
+        case .bool(let value): NSNumber(value: value)
+        case .number(let value):
+            if abs(value) < 1e15, let exact = Int(exactly: value) { NSNumber(value: exact) } else { NSNumber(value: value) }
+        case .string(let value): value
+        case .array(let items): items.map(\.foundationObject)
+        case .object(let members): members.mapValues(\.foundationObject)
+        }
+    }
 }
 
 extension JSONValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral,

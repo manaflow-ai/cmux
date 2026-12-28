@@ -1,5 +1,6 @@
 #if DEBUG || CMUX_BENCH_HOOKS
 public import AppKit
+import CmuxNextPageContract
 import CmuxNextPages
 public import WebKit
 
@@ -79,7 +80,7 @@ extension AgentPaneView {
         do {
             let result = try await callPageScript(Self.locateScript, arguments: ["selector": selector, "text": text])
             guard let json = result as? String,
-                  let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else {
+                  let object = await JSONValue.parseOffMain(json)?.foundationObject as? [String: Any] else {
                 return ["error": "the page returned no JSON"]
             }
             return object
