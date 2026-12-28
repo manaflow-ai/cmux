@@ -15,6 +15,7 @@ merge it can't judge, only a compile that finished red (2026-10-21, #24265).
 """
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shutil
@@ -78,13 +79,58 @@ def pre_tool_use_commands() -> list[str]:
     return [hook["command"] for entry in hooks if entry["matcher"] == "Bash" for hook in entry["hooks"]]
 
 
+_GUARD_BASE: list[tuple[Path, str, str, int]] = []
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _cleanup_guard_base() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, creator_pid in list(_GUARD_BASE):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_guard_base)
+
+
+def _copy_git_file(src: str, dst: str) -> str:
+    if "/objects/" in src:
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
+
+
+def _relocate_config(repo: Path, old_raw: str, old_real: str, new_tmp: Path) -> None:
+    cfg = repo / ".git" / "config"
+    if not cfg.is_file():
+        return
+    text = cfg.read_text(encoding="utf-8", errors="surrogateescape")
+    new_raw, new_real = str(new_tmp), str(new_tmp.resolve())
+    updated = text.replace(old_real, new_real)
+    if old_raw != old_real:
+        updated = updated.replace(old_raw, new_raw)
+    if updated != text:
+        cfg.write_text(updated, encoding="utf-8", errors="surrogateescape")
+
+
 class GuardsRunFromTheBase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.isolate_git()
-        git_fixture_env.init_repo("remote.git", "--bare", "-b", "feat-cmux-next", cwd=self.tmp, env={**os.environ, **GIT_ENV})
         self.seed = self.tmp / "seed"
+        self.lane = self.tmp / "lane"
+        if _GUARD_BASE and _GUARD_BASE[0][0].is_dir():
+            base_dir, old_raw, old_real, _ = _GUARD_BASE[0]
+            for name in ("remote.git", "seed", "lane"):
+                shutil.copytree(base_dir / name, self.tmp / name, symlinks=True, copy_function=_copy_git_file)
+            _relocate_config(self.seed, old_raw, old_real, self.tmp)
+            _relocate_config(self.lane, old_raw, old_real, self.tmp)
+            return
+        git_fixture_env.init_repo("remote.git", "--bare", "-b", "feat-cmux-next", cwd=self.tmp, env={**os.environ, **GIT_ENV})
         git(self.tmp, "clone", "-q", "remote.git", "seed")
         git(self.seed, "checkout", "-q", "-b", "feat-cmux-next")
         for path in (".claude/settings.json", "scripts/ci/guards-from-base.sh", "scripts/ci/base-merge-warning-hook.sh",
@@ -96,13 +142,16 @@ class GuardsRunFromTheBase(unittest.TestCase):
         git(self.seed, "commit", "-qm", "base")
         git(self.seed, "push", "-q", "origin", "feat-cmux-next")
         # The pull request's worktree: branched from the base, with its own edit of the guards.
-        self.lane = self.tmp / "lane"
         git(self.tmp, "clone", "-q", "-b", "feat-cmux-next", "remote.git", "lane")
         git(self.lane, "checkout", "-q", "-b", "pr")
         (self.lane / "scripts/ci/guards-from-base.sh").write_text("exit 0\n")  # lets every merge through
         (self.lane / "scripts/ci/base_merge_warning.py").write_text("")
         (self.lane / "scripts/agent_scan_guard.py").write_text("")  # refuses nothing
         git(self.lane, "commit", "-qam", "the pull request edits the guards that judge it")
+        base_dir = Path(tempfile.mkdtemp(prefix="cmux-guard-hooks-base-"))
+        for name in ("remote.git", "seed", "lane"):
+            shutil.copytree(self.tmp / name, base_dir / name, symlinks=True)
+        _GUARD_BASE[:] = [(base_dir, str(self.tmp), str(self.tmp.resolve()), os.getpid())]
 
     def isolate_git(self) -> None:
         """Every git this test starts, its own and the hook's, reads config only from inside self.tmp, and that
@@ -459,7 +508,7 @@ class GuardsRunFromTheBase(unittest.TestCase):
         self.assertEqual(outside, [], "git read config from outside the test's directory")
 
     def test_ci_runs_this_test(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-guards.yml").read_text())
+        workflow = yaml.load((ROOT / ".github/workflows/ci-guards.yml").read_text(), Loader=_YAML_LOADER)
         steps = [step for job in workflow["jobs"].values() for step in job.get("steps", [])
                  if step.get("run", "").strip() == "python3 tests/test_guard_hooks_from_base.py"]
         self.assertEqual(len(steps), 1)
@@ -513,6 +562,12 @@ def _maybe_run_parallel() -> None:
         ctx = multiprocessing.get_context("fork")
     except ValueError:
         return
+    warm = GuardsRunFromTheBase(names[0])
+    warm.setUp()
+    try:
+        warm.tearDown()
+    finally:
+        warm.doCleanups()
     started = time.monotonic()
     pool = ctx.Pool(processes=workers)
     try:

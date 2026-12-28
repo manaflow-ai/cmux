@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Harmless marker regressions for code execution during an ordinary Git push."""
+import atexit
 import os
 from pathlib import Path
 import shutil
@@ -30,19 +31,73 @@ subprocess.run([sys.executable, str(Path(__file__).with_name("candidate-check.py
 '''
 
 
+_TRUST_BASE: list[tuple[Path, str, str, int]] = []
+
+
+def _cleanup_trust_base() -> None:
+    pid = os.getpid()
+    for base_dir, _, _, creator_pid in list(_TRUST_BASE):
+        if creator_pid == pid:
+            shutil.rmtree(base_dir, ignore_errors=True)
+
+
+atexit.register(_cleanup_trust_base)
+
+
+def _fast_copy(src: str, dst: str) -> str:
+    if (
+        "/objects/" in src
+        or ("/cmux-git-hooks/" in src and not src.endswith(("/install.lock", "/.in-use")))
+    ):
+        try:
+            os.link(src, dst)
+            return dst
+        except OSError:
+            pass
+    return shutil.copy2(src, dst)
+
+
+def _relocate_trust_repo(repo: Path, old_raw: str, old_real: str, new_root: Path) -> None:
+    new_raw = str(new_root)
+    new_real = str(new_root.resolve())
+    for rel in (".git/config", ".git/FETCH_HEAD"):
+        target = repo / rel
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8", errors="surrogateescape")
+        updated = text
+        if old_real != new_real:
+            updated = updated.replace(old_real, new_real)
+        if old_raw != old_real and old_raw != new_raw:
+            updated = updated.replace(old_raw, new_raw)
+        if updated != text:
+            target.write_text(updated, encoding="utf-8", errors="surrogateescape")
+    try:
+        (repo / ".git" / "cmux-git-hooks" / "install.lock").unlink()
+    except FileNotFoundError:
+        pass
+
+
 class PreflightTrustTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="cmux-trust-fixture-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.repo = self.root / "repository"
-        self.repo.mkdir()
         self.remote = self.root / "remote.git"
         self.marker = self.root / "marker"
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         self.env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                        CMUX_FIXTURE_MARKER=str(self.marker), PYTHONDONTWRITEBYTECODE="1")
+                        CMUX_FIXTURE_MARKER=str(self.marker), PYTHONDONTWRITEBYTECODE="1",
+                        CMUX_PREPUSH_QUEUE_DIR=str(self.root))
         git_fixture_env.without_auto_maintenance(self.env)
+        if _TRUST_BASE and _TRUST_BASE[0][0].is_dir():
+            base_dir, old_raw, old_real, _ = _TRUST_BASE[0]
+            shutil.copytree(base_dir / "repository", self.repo, symlinks=True, copy_function=_fast_copy)
+            shutil.copytree(base_dir / "remote.git", self.remote, symlinks=True, copy_function=_fast_copy)
+            _relocate_trust_repo(self.repo, old_raw, old_real, self.root)
+            return
+        self.repo.mkdir()
         self.git("init", "--quiet", "--initial-branch=main")
         self.git("config", "user.name", "Trust fixture")
         self.git("config", "user.email", "fixture@example.invalid")
@@ -94,6 +149,10 @@ class PreflightTrustTests(unittest.TestCase):
         self.git("fetch", "--quiet", "origin")
         subprocess.run(["bash", "scripts/install-git-hooks.sh"], cwd=self.repo,
                        env=self.env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        base_dir = Path(tempfile.mkdtemp(prefix="cmux-trust-base-"))
+        shutil.copytree(self.repo, base_dir / "repository", symlinks=True)
+        shutil.copytree(self.remote, base_dir / "remote.git", symlinks=True)
+        _TRUST_BASE[:] = [(base_dir, str(self.root), str(self.root.resolve()), os.getpid())]
 
     def test_hook_installation_has_no_candidate_code_runner(self):
         """The installed hook set must never execute code from a pushed tree.
@@ -230,6 +289,13 @@ def _run_parallel_main():
     total_skipped = 0
     total_xfail = 0
     total_xpass = 0
+
+    warm = PreflightTrustTests(work[0][1])
+    warm.setUp()
+    try:
+        warm.tearDown()
+    finally:
+        warm.doCleanups()
 
     ctx = multiprocessing.get_context("fork")
     pool = ctx.Pool(processes=workers)

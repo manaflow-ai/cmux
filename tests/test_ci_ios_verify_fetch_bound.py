@@ -49,8 +49,8 @@ class FetchReadTest(unittest.TestCase):
         "from pathlib import Path\n"
         "sys.path.insert(0, sys.argv[1])\n"
         "import ios_verify\n"
-        "ios_verify.FETCH_POLL_S = 0.1\n"
-        "ios_verify.FETCH_RETRY_WAIT_S = 0.5\n"
+        "ios_verify.FETCH_POLL_S = 0.05\n"
+        "ios_verify.FETCH_RETRY_WAIT_S = 0.25\n"
         "tries = int(sys.argv[6])\n"
         "if tries > 0:\n"
         "    ios_verify.FETCH_TRIES = tries\n"
@@ -98,7 +98,7 @@ class FetchReadTest(unittest.TestCase):
         # Order longest cases first so all 7 overlap cleanly even on 2-CPU cgroup-throttled runners.
         add_case(
             "slow_moving", "s1",
-            lambda d, _: ('d=$(dirname "$3"); for i in 1 2 3 4 5 6; do echo -n x >> "$d/.fleet-download-t"; sleep 0.4; done\n'
+            lambda d, _: ('d=$(dirname "$3"); for i in 1 2 3 4; do echo -n x >> "$d/.fleet-download-t"; sleep 0.35; done\n'
                           f'rm "$d/.fleet-download-t"; cp {d}/z.zip "$3"\n'),
             zip_files=["a-attachments/one.png", "ui-video-small.mp4", "build.log"],
             timeout=60, stall=1,
@@ -140,7 +140,7 @@ class FetchReadTest(unittest.TestCase):
         )
 
         cls._cases = {}
-        workers = min(4, max(2, _usable_cpus()))
+        workers = min(len(prepared), max(7, _usable_cpus()))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for name, outcome in pool.map(cls._exec_case, prepared):
                 cls._cases[name] = outcome
@@ -182,8 +182,8 @@ class FetchReadTest(unittest.TestCase):
     def test_a_retry_waits_out_a_short_outage(self) -> None:
         _names, why, _entries, t = self._cases["retry_outage"]
         self.assertEqual(len(t), 3)
-        self.assertGreaterEqual(t[1] - t[0], 0.45)
-        self.assertGreaterEqual(t[2] - t[1], 0.95)  # the wait grows with each try
+        self.assertGreaterEqual(t[1] - t[0], 0.22)
+        self.assertGreaterEqual(t[2] - t[1], 0.45)  # the wait grows with each try
         self.assertIn("controller unavailable", why)
 
     def test_the_defaults_are_progress_bounds(self) -> None:

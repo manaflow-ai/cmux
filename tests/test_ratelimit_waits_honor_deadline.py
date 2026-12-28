@@ -53,7 +53,8 @@ def _comment(line: str) -> bool:
     return line.lstrip().startswith(("#", "//", "*", '"""'))
 
 
-def files() -> list[str]:
+@functools.lru_cache(maxsize=1)
+def files() -> tuple[str, ...]:
     out = subprocess.run(["git", "ls-files", "scripts", ".github/workflows"], cwd=ROOT, capture_output=True,
                          text=True, check=True).stdout.split()
     keep = []
@@ -65,11 +66,13 @@ def files() -> list[str]:
             keep.append(f)
         elif f.endswith(CODE) or ("." not in name and f.startswith("scripts/")):
             keep.append(f)
-    return keep
+    return tuple(keep)
 
 
 def violations(path: str, text: str) -> list[int]:
     """Line numbers (1-based) of sleeps toward a reset that do not consult the job's deadline."""
+    if "reset" not in text.lower():
+        return []
     lines = text.splitlines()
     resets = [i for i, line in enumerate(lines) if RESET.search(line) and not _comment(line)]
     if not resets:
@@ -276,14 +279,4 @@ def _run_parallel_main():
 
 
 if __name__ == "__main__":
-    if (
-        unittest.main is unittest.TestProgram
-        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
-        and os.environ.get('TEST_RATELIMIT_WAITS_HONOR_DEADLINE_SERIAL') != "1"
-        and _available_cpus() > 1
-        and threading.active_count() == 1
-        and not multiprocessing.current_process().daemon
-        and "fork" in multiprocessing.get_all_start_methods()
-    ):
-        sys.exit(_run_parallel_main())
     unittest.main()
