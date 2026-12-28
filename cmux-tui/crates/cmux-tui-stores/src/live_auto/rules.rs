@@ -143,6 +143,30 @@ fn is_plain_literal(s: &str) -> bool {
 
 /// Split a pattern on top-level `|` alternations when it has no top-level
 /// inline flag modifiers (like `(?i)` / `(?m)`) that would span branches.
+/// Returns `true` when `pattern` may contain a numeric (`\1`..`\9`) or named
+/// (`\k<...>`, `(?P=...)`) backreference whose group index would shift if top-level
+/// alternation branches were split across separate regexes.
+fn has_backreference(pattern: &str) -> bool {
+    let bytes = pattern.as_bytes();
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'\\' {
+            match bytes.get(i.saturating_add(1)).copied() {
+                Some(b'1'..=b'9' | b'k') => return true,
+                _ => {
+                    i = i.saturating_add(2);
+                    continue;
+                }
+            }
+        }
+        if b == b'(' && bytes.get(i.saturating_add(1)..i.saturating_add(4)) == Some(b"?P=") {
+            return true;
+        }
+        i = i.saturating_add(1);
+    }
+    false
+}
+
 fn split_top_level_alternations(pattern: &str) -> Option<Vec<&str>> {
     let bytes = pattern.as_bytes();
     let mut parts = Vec::new();
@@ -214,7 +238,9 @@ impl FastRegex {
         if !maybe_fancy && let Ok(re) = Regex::new(pattern) {
             return Ok(Self::Standard(re));
         }
-        if let Some(branches) = split_top_level_alternations(pattern) {
+        if !has_backreference(pattern)
+            && let Some(branches) = split_top_level_alternations(pattern)
+        {
             let mut std_branches = Vec::new();
             let mut neg_prefixes = Vec::new();
             let mut fancy_branches = Vec::new();
@@ -465,7 +491,7 @@ fn collapse_whitespace(text: &str) -> std::borrow::Cow<'_, str> {
                     break;
                 }
                 prev_space = true;
-            } else if b.is_ascii_whitespace() {
+            } else if b.is_ascii_whitespace() || b == 0x0b {
                 clean = false;
                 break;
             } else {
@@ -782,6 +808,7 @@ mod fast_path_tests {
             r"[]a|b]x|y",
             r"^(?!foo)(?=bar)barz$",
             r"(?<=/)(foo|bar)\.rs$",
+            r"(foo)|(bar)\2",
         ];
         let inputs = [
             "cmux-tui/src/shim.c",
@@ -800,6 +827,9 @@ mod fast_path_tests {
             "foobarz",
             "a/foo.rs",
             "foo.rs",
+            "foo",
+            "barbar",
+            "bar",
         ];
         for pat in patterns {
             let fast = FastRegex::compile(pat).expect("FastRegex compile");
@@ -825,6 +855,7 @@ mod fast_path_tests {
             "line1\n\t  line2",
             "unicode\u{00A0}\u{2003}space",
             "single space only",
+            "func f(a:\x0bInt)",
         ];
         for text in cases {
             assert_eq!(
