@@ -146,6 +146,7 @@ fn container<T>(
     mut element: impl FnMut(T, &mut String) -> Result<(), OpError>,
 ) -> Result<(), OpError> {
     let empty = items.len() == 0;
+    let inner = indent + 1;
     out.push(open);
     for (index, item) in items.enumerate() {
         if index > 0 {
@@ -153,7 +154,7 @@ fn container<T>(
         }
         if pretty {
             out.push('\n');
-            push_spaces(out, indent + 1);
+            push_spaces(out, inner);
         }
         element(item, out)?;
     }
