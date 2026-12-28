@@ -883,7 +883,20 @@ export const SubagentTray = memo(function SubagentTray({
   const carded = crownHead || items.length > 0 || surface !== "none";
   // `line` and `crown` arms: Esc tucks the open list to its header, focus on the header.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if ((!lineHead && !crownHead) || !open || !headed || event.key !== "Escape" || event.defaultPrevented) return;
+    if (
+      (!lineHead && !crownHead) ||
+      !open ||
+      !headed ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     toggle();

@@ -233,9 +233,22 @@ export function MediaPlayer({
     if (!video) return;
     // Two native 37 px bars, two 8 px clearances, our 28 px target and its 4 px margin.
     // If they cannot fit, reserve an action row above the player, including before playback.
-    const update = () => setShort(video.getBoundingClientRect().height < 126);
-    update();
-    return observeElementResize(video, update);
+    let lastShort: boolean | undefined;
+    const initialHeight = video.getBoundingClientRect().height;
+    if (initialHeight > 0) {
+      lastShort = initialHeight < 126;
+      setShort(lastShort);
+    }
+    return observeElementResize(video, () => {
+      const height = video.getBoundingClientRect().height;
+      if (height <= 0) return;
+      const next = height < 126;
+      if (next === lastShort) return;
+      lastShort = next;
+      return () => {
+        setShort(next);
+      };
+    });
   }, [kind]);
   if (kind === "audio")
     return (

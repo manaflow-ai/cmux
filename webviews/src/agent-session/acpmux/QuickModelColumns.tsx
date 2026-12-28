@@ -2592,6 +2592,21 @@ function Columns({
     : shown?.logIn;
   const shownLogInLabel = shownNeedsLogIn ? undefined : shown?.logInLabel;
   const shownLogInKeepsOpen = shownNeedsLogIn ? false : !!shown?.logInKeepsOpen;
+  const onUpdateArrowUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      event.key !== "ArrowUp"
+    )
+      return;
+    event.preventDefault();
+    field.current?.focus();
+  };
   return (
     <>
       <Button
@@ -2618,7 +2633,18 @@ function Columns({
         }}
         // The closed chip opens on ArrowDown too, as the list menu did.
         onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" || open) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey ||
+            event.key !== "ArrowDown" ||
+            open
+          )
+            return;
           event.preventDefault();
           onOpenChange(true);
         }}
@@ -3231,11 +3257,7 @@ function Columns({
                   updates={menu.updates}
                   onOwnUpdate={close}
                   firstAction={updateAction}
-                  onFirstKeyDown={(event) => {
-                    if (event.key !== "ArrowUp") return;
-                    event.preventDefault();
-                    field.current?.focus();
-                  }}
+                  onFirstKeyDown={onUpdateArrowUp}
                 />
               ) : (
                 menu.update && (
@@ -3249,11 +3271,7 @@ function Columns({
                         ref={updateAction}
                         type="button"
                         className="acpmux-cols-update-action"
-                        onKeyDown={(event) => {
-                          if (event.key !== "ArrowUp") return;
-                          event.preventDefault();
-                          field.current?.focus();
-                        }}
+                        onKeyDown={onUpdateArrowUp}
                         onClick={() => {
                           menu.update?.run();
                           close();

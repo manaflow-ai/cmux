@@ -204,6 +204,17 @@ export function FilesSidebar({
         }}
         onPointerMove={(event) => resizeFiles(event.clientX)}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
             return;
           }
