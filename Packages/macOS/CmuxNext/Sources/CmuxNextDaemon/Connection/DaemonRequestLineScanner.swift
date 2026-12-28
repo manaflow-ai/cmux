@@ -156,22 +156,20 @@ nonisolated struct DaemonRequestLineScanner {
         var workspace: String?
         var screen: String?
         var pane: String?
-        var surface: String?
         var tab: String?
+        var surface: String?
         var terminal: String?
-        var group: String?
-        var profile: String?
+        var browser: String?
         var seen: UInt16 = 0
 
         mutating func scanIfMatching(key: Range<Int>, cursor: inout DaemonJSONCursor, depth: Int) -> Bool? {
             if cursor.equals(key, "workspace") { return Self.readSlot(seen: &seen, bit: 1, into: &workspace, cursor: &cursor, depth: depth) }
             if cursor.equals(key, "screen") { return Self.readSlot(seen: &seen, bit: 2, into: &screen, cursor: &cursor, depth: depth) }
             if cursor.equals(key, "pane") { return Self.readSlot(seen: &seen, bit: 4, into: &pane, cursor: &cursor, depth: depth) }
-            if cursor.equals(key, "surface") { return Self.readSlot(seen: &seen, bit: 8, into: &surface, cursor: &cursor, depth: depth) }
-            if cursor.equals(key, "tab") { return Self.readSlot(seen: &seen, bit: 16, into: &tab, cursor: &cursor, depth: depth) }
+            if cursor.equals(key, "tab") { return Self.readSlot(seen: &seen, bit: 8, into: &tab, cursor: &cursor, depth: depth) }
+            if cursor.equals(key, "surface") { return Self.readSlot(seen: &seen, bit: 16, into: &surface, cursor: &cursor, depth: depth) }
             if cursor.equals(key, "terminal") { return Self.readSlot(seen: &seen, bit: 32, into: &terminal, cursor: &cursor, depth: depth) }
-            if cursor.equals(key, "group") { return Self.readSlot(seen: &seen, bit: 64, into: &group, cursor: &cursor, depth: depth) }
-            if cursor.equals(key, "profile") { return Self.readSlot(seen: &seen, bit: 128, into: &profile, cursor: &cursor, depth: depth) }
+            if cursor.equals(key, "browser") { return Self.readSlot(seen: &seen, bit: 64, into: &browser, cursor: &cursor, depth: depth) }
             return nil
         }
 
@@ -186,11 +184,10 @@ nonisolated struct DaemonRequestLineScanner {
             if let v = workspace { found.append(SlowRequestLog.LoggedID(key: "workspace", value: v)) }
             if let v = screen { found.append(SlowRequestLog.LoggedID(key: "screen", value: v)) }
             if let v = pane { found.append(SlowRequestLog.LoggedID(key: "pane", value: v)) }
-            if let v = surface { found.append(SlowRequestLog.LoggedID(key: "surface", value: v)) }
             if let v = tab { found.append(SlowRequestLog.LoggedID(key: "tab", value: v)) }
+            if let v = surface { found.append(SlowRequestLog.LoggedID(key: "surface", value: v)) }
             if let v = terminal { found.append(SlowRequestLog.LoggedID(key: "terminal", value: v)) }
-            if let v = group { found.append(SlowRequestLog.LoggedID(key: "group", value: v)) }
-            if let v = profile { found.append(SlowRequestLog.LoggedID(key: "profile", value: v)) }
+            if let v = browser { found.append(SlowRequestLog.LoggedID(key: "browser", value: v)) }
             return found
         }
     }

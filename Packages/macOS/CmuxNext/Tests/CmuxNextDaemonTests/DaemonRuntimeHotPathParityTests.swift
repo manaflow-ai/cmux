@@ -258,10 +258,10 @@ import Testing
         #expect(DaemonRequestExecutor.standInReference(inLine: Data(#"{"surface":\#(standIn + 2),"anchor":\#(standIn + 1)}"#.utf8)) == "anchor=\(standIn + 1)")
 
         let ws = "ws_0123456789abcdef0123456789abcdef"
-        let legacy = Data(#"{"id":1,"cmd":"split","pane":7,"workspace":"\#(ws)","surface":12,"bad":"nope"}"#.utf8)
-        #expect(SlowRequestLog.ids(in: legacy).map { "\($0.key)=\($0.value)" } == ["workspace=\"\(ws)\"", "pane=7", "surface=12"])
-        let v2 = Data(#"{"protocol":"cmux.protocol/2","params":{"pane":3,"workspace":"\#(ws)"},"pane":99}"#.utf8)
-        #expect(SlowRequestLog.ids(in: v2).map { "\($0.key)=\($0.value)" } == ["workspace=\"\(ws)\"", "pane=3"])
+        let legacy = Data(#"{"id":1,"cmd":"split","browser":5,"surface":12,"tab":9,"pane":7,"workspace":"\#(ws)","bad":"nope"}"#.utf8)
+        #expect(SlowRequestLog.ids(in: legacy).map { "\($0.key)=\($0.value)" } == ["workspace=\"\(ws)\"", "pane=7", "tab=9", "surface=12", "browser=5"])
+        let v2 = Data(#"{"protocol":"cmux.protocol/2","params":{"browser":3,"pane":3,"workspace":"\#(ws)"},"pane":99}"#.utf8)
+        #expect(SlowRequestLog.ids(in: v2).map { "\($0.key)=\($0.value)" } == ["workspace=\"\(ws)\"", "pane=3", "browser=3"])
 
         for ms: UInt64 in [0, 999, 1_794_324_001_123, 2_534_023_007_999] {
             var seconds = time_t(clamping: ms / 1000)
