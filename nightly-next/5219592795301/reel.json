@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "build": "5219592795301",
+  "notes": "notes/5219592795301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90246,
+      "title": "perf(bundle): consolidate pages/__shared/*.deflate into indexed chunks.pack (-1,284 KiB APFS)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90246/hv-436aea23111f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90166,
+      "title": "refactor(ios): strip unused SwiftUI/UIKit imports in pure files, ungate CmuxMobileSupport + MenuSnapshotTests on macOS, add pure-import ratchet",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
