@@ -42,6 +42,7 @@
 
 use super::*;
 use crate::store::{ColdPreview, PreviewMessage};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The `dir` and `kind` of the unlogged hub event that says a chat's archive came or went
 /// (`cold_changed`); `server::deliver` sends it as a `session_changed`. Its `dir` also routes
@@ -690,7 +691,7 @@ impl Hub {
         let Ok((hosted, sessions)) = tokio::task::spawn_blocking(move || {
             let hosted = Arc::new(Self::live_host_sessions());
             let mut sessions = hub.sessions();
-            sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+            sessions.sort_by_key_erased(|s| s.read_meta(|m| m.updated_at));
             (hosted, sessions)
         })
         .await
@@ -760,7 +761,7 @@ impl Hub {
         let cutoff = now_ms().saturating_sub(u64::try_from(after.as_millis()).unwrap_or(u64::MAX));
         let hosted = Self::live_host_sessions();
         let mut sessions = self.sessions();
-        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        sessions.sort_by_key_erased(|s| s.read_meta(|m| m.updated_at));
         let (mut archived, mut before, mut after_bytes, mut has_more) = (0u64, 0u64, 0u64, false);
         for session in sessions {
             if self.shutting_down() {

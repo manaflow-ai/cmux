@@ -5,7 +5,7 @@
 //! (Leo, 2026-11-01: "optional ofc we don't wanna change defaults or whatnot
 //! yet").
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -91,6 +91,7 @@ fn routing_auto(dir: &tempfile::TempDir) -> std::path::PathBuf {
 /// trimmed or dropped, as `Call::parse` does for a live spawn.
 #[test]
 fn a_launch_from_the_log_trims_its_harness_and_model() {
+    let _env = crate::env_guard::lock();
     use optchat_core::Kind;
     let log = vec![
         (Kind::Echo, "Queued a1.\n- a1: queued (a cap)".to_owned()),
@@ -108,10 +109,10 @@ fn a_launch_from_the_log_trims_its_harness_and_model() {
 /// shared across threads.
 #[test]
 fn the_picker_respects_presets_and_the_task_cap() {
+    let mut _env = crate::env_guard::lock();
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), "{}").unwrap();
-    // SAFETY: the only test in this binary that reads the settings file.
-    unsafe { std::env::set_var("CMUX_NEXT_CONFIG_FILE", config.path()) };
+    _env.set("CMUX_NEXT_CONFIG_FILE", config.path());
     let dir = tempfile::tempdir().unwrap();
     let engine_file = routing_auto(&dir);
 

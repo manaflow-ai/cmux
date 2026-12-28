@@ -1,5 +1,6 @@
 //! Progressive, catalog-backed documentation for agents and scripts.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::OnceLock;
@@ -487,7 +488,7 @@ fn search(query: &str) -> Vec<SearchResult> {
             Some((score(name, &haystack, &terms), result(name, descriptor)))
         })
         .collect::<Vec<_>>();
-    matches.sort_by(|(left_score, left), (right_score, right)| {
+    matches.sort_by_erased(|(left_score, left), (right_score, right)| {
         right_score.cmp(left_score).then_with(|| left.name.cmp(&right.name))
     });
     matches.into_iter().take(20).map(|(_, result)| result).collect()

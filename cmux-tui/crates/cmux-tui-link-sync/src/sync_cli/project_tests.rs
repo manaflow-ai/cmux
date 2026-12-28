@@ -172,9 +172,8 @@ fn ask_read(listed: &Listed, entry: u32) -> Part {
         let mut lines = cmux_tui_git::projection::LineWriter::new(&machine);
         wire::Ask::Read { ask: 7, entry, offset: 0, len: 64 }.write(&mut lines).unwrap();
         lines.flush().unwrap();
-        let mut answers = cmux_tui_git::projection::LineReader::new(BufReader::new(
-            machine.try_clone().unwrap(),
-        ));
+        let mut answers =
+            cmux_tui_git::projection::LineReader::new(BufReader::new(machine.try_clone().unwrap()));
         let (_, mut parts) = wire::read_answer(&mut answers).unwrap().expect("answer for the read");
         machine.shutdown(std::net::Shutdown::Write).unwrap();
         worker.join().unwrap();

@@ -5,6 +5,7 @@
 .cargo/**
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/PublicSuffixList.dat
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 Resources/cmux-cli-path/bash/agent-shims.bash
@@ -488,7 +489,11 @@ cmux-tui/crates/cmux-tui-hosts/Cargo.toml
 cmux-tui/crates/cmux-tui-hosts/src/**
 cmux-tui/crates/cmux-tui-image-paste/Cargo.toml
 cmux-tui/crates/cmux-tui-image-paste/src/**
+cmux-tui/crates/cmux-tui-link-sync/Cargo.toml
+cmux-tui/crates/cmux-tui-link-sync/src/**
 cmux-tui/crates/cmux-tui-lib/Cargo.toml
+cmux-tui/crates/cmux-tui-link-sync/Cargo.toml
+cmux-tui/crates/cmux-tui-link-sync/src/**
 cmux-tui/crates/cmux-tui-lib/build.rs
 cmux-tui/crates/cmux-tui-machine-agent-protocol/Cargo.toml
 cmux-tui/crates/cmux-tui-machine-agent-protocol/src/**
@@ -498,6 +503,8 @@ cmux-tui/crates/cmux-tui-platform/Cargo.toml
 cmux-tui/crates/cmux-tui-platform/src/**
 cmux-tui/crates/cmux-tui-remote-access/Cargo.toml
 cmux-tui/crates/cmux-tui-remote-access/src/**
+cmux-tui/crates/cmux-tui-stores/Cargo.toml
+cmux-tui/crates/cmux-tui-stores/src/**
 cmux-tui/crates/cmux-tui-util/Cargo.toml
 cmux-tui/crates/cmux-tui-util/src/**
 cmux-tui/crates/cmux-tui/Cargo.toml

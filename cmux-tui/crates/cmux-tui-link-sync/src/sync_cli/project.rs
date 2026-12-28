@@ -877,11 +877,7 @@ fn serve_reads(reader: BufReader<UnixStream>, source: &(dyn Source + Sync), pack
     if let Ok(writer) = reader.get_ref().try_clone() {
         let reader = cmux_tui_git::projection::LineReader::new(reader);
         let _ = if packed {
-            answer_asks_packed(
-                reader,
-                cmux_tui_git::projection::LineWriter::binary(writer),
-                source,
-            )
+            answer_asks_packed(reader, cmux_tui_git::projection::LineWriter::binary(writer), source)
         } else {
             answer_asks(reader, cmux_tui_git::projection::LineWriter::new(writer), source)
         };

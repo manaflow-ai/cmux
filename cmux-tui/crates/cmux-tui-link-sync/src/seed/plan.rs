@@ -25,7 +25,6 @@
 
 use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -986,7 +985,7 @@ fn commits(repo: &Here, scratch: &Scratch, sparse_checkout: bool) -> Result<Comm
 
 impl Here {
     /// git in the working copy with the scratch index.
-    fn scratch_git(&self, index: &Path) -> Command {
+    fn scratch_git(&self, index: &Path) -> git::GitCommand {
         let mut command = git::at(&self.top);
         command.env("GIT_INDEX_FILE", index);
         command
@@ -1041,7 +1040,7 @@ fn name_refs(store: &Path, refs: &[(&str, &str)]) -> Result<(), Fallback> {
         .map_err(|error| failed("naming the seed commits", error))
 }
 
-fn run(command: &mut Command, what: &str) -> Result<(), Fallback> {
+fn run(command: &mut git::GitCommand, what: &str) -> Result<(), Fallback> {
     git::output(command).map(drop).map_err(|error| failed(what, error))
 }
 

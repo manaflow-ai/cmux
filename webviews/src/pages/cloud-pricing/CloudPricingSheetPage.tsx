@@ -2,6 +2,7 @@
 // component (CloudPricingCards.tsx) inside the native sheet panel (CloudPricingSheet.swift).
 // Reports its rendered height via `cmux.cloudPricing.ready` so the native panel fits tightly.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloudPricingCards } from "../../agent-session/acpmux/CloudPricingCards";
 import type { CloudPlanId } from "../../agent-session/acpmux/cloudPlans";
@@ -51,17 +52,46 @@ export function CloudPricingSheetPage({ client, strings }: { client: PageClient 
   }, [pricingOn, client]);
 
   useLayoutEffect(() => {
+    const doc = cardRef.current?.ownerDocument;
+    let frame = 0;
+    let pending = false;
     const reportSize = () => {
+      frame = 0;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const el = cardRef.current;
       if (!el || !client) return;
       const height = Math.ceil(el.getBoundingClientRect().height);
       if (height > 0) void client.call(CloudPricingOps.ready, { height }).catch(() => undefined);
     };
-    const frame = requestAnimationFrame(reportSize);
-    const stopResize = cardRef.current ? observeElementResize(cardRef.current, reportSize) : undefined;
+    const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(reportSize);
+    };
+    schedule();
+    const stopResize = cardRef.current ? observeElementResize(cardRef.current, schedule) : undefined;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     return () => {
-      cancelAnimationFrame(frame);
+      if (frame) cancelAnimationFrame(frame);
       stopResize?.();
+      stopVisibility();
     };
   }, [client]);
 

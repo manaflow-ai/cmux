@@ -143,12 +143,7 @@ fn serves_live(socket: &Path) -> Result<(), String> {
 /// Starts live sync of `local` with `remote` on the machine at `socket` for `chat`: a server of
 /// its own that outlives this process. Answers once the first catch-up finished (or a server
 /// already runs for `remote`). A machine that cannot, or a refusal, is posted and returned.
-pub fn start(
-    socket: &Path,
-    local: &Path,
-    remote: &str,
-    chat: &str,
-) -> anyhow::Result<Value> {
+pub fn start(socket: &Path, local: &Path, remote: &str, chat: &str) -> anyhow::Result<Value> {
     match start_inner(socket, local, remote, chat) {
         Ok(answer) => Ok(answer),
         Err(error) => {

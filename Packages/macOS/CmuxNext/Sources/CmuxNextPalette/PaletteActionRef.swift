@@ -21,4 +21,8 @@ public nonisolated struct PaletteActionRef: Sendable, Hashable {
         self.title = title
         self.isDestructive = isDestructive
     }
+    public var navigationTarget: ActionTargetRef? {
+        if action == "tab.focus", let target, target.kind == .tab { return target }
+        guard action == "goToWorkspace", case .target(let ref)? = arguments["workspace"], ref.kind == .workspace else { return nil }; return ref
+    }
 }

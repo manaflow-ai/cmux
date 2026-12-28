@@ -4,6 +4,7 @@
 //!
 //! 100% manual / read-only: never modifies routes or switches accounts.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
@@ -662,7 +663,7 @@ fn is_default_in_bindings(bindings: &Value, family: &str, id: &str, is_builtin: 
 }
 
 fn sort_accounts(entries: &mut [AccountEntry]) {
-    entries.sort_by(|a, b| {
+    entries.sort_by_erased(|a, b| {
         family_rank(&a.family)
             .cmp(&family_rank(&b.family))
             .then_with(|| b.active.cmp(&a.active))

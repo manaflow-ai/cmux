@@ -26,6 +26,9 @@ public nonisolated struct AgentPaneTurnUndo: Equatable, Sendable, CustomStringCo
     public var files: [File]
     public var apply: Bool
 
+    /// Moves a file to the Trash (called off-main from `run`).
+    static func defaultTrashFile(_ url: URL) throws { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+
     /// The most files in one request, and the longest text of one side.
     public static let maximumFiles = 200
     public static let maximumTextBytes = 8 << 20

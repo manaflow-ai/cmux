@@ -522,3 +522,34 @@ fn a_shape_answer_says_its_vcpus_and_any_floor_it_was_raised_to() {
     assert_eq!(floor["cpu"], json!(2));
     assert!(floor["size_note"].as_str().unwrap().starts_with("made 2 vCPU, 4 GiB"));
 }
+
+#[test]
+fn disk_serializers_match_serde_json_to_value() {
+    let status = Status {
+        machine_id: "vm-1".into(),
+        title: "box".into(),
+        status: "running".into(),
+        state: "connected".into(),
+        disk: Some(
+            DiskReport::from_mib(Some(20_480.0), Some(13_500.0), Some(6_980.0)).with_split_mib(
+                Some(4_000.0),
+                Some(7_500.0),
+                Some(2_000.0),
+            ),
+        ),
+        disk_chats: vec![disk::ChatDisk { id: "c-1".into(), bytes: 42_000 }],
+        disk_evicted: Some(disk::DiskEviction {
+            at: 1_700_000_000_000,
+            freed_bytes: 99_000,
+            paths: vec!["/tmp/a".into(), "/tmp/b".into()],
+        }),
+        ..Status::default()
+    };
+    let fields = status_fields(&status);
+    assert_eq!(fields["disk"], serde_json::to_value(status.disk().unwrap()).unwrap());
+    assert_eq!(fields["disk_chats"], serde_json::to_value(&status.disk_chats).unwrap());
+    assert_eq!(
+        fields["disk_evicted"],
+        serde_json::to_value(status.disk_evicted.as_ref().unwrap()).unwrap()
+    );
+}

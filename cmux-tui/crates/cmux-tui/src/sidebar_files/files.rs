@@ -1,3 +1,4 @@
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::{
     cmp::Ordering,
     fs,
@@ -48,7 +49,7 @@ pub fn list_directory(directory: &Path, show_hidden: bool) -> Result<Vec<FileEnt
         entries.push(FileEntry { name, path: item.path(), kind });
     }
 
-    entries.sort_by(compare_entries);
+    entries.sort_by_erased(compare_entries);
     Ok(entries)
 }
 

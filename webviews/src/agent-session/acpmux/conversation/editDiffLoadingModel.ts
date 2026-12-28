@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Lines drawn as text while the renderer loads; past this an edit's remaining lines are one block
 /// of their unwrapped height, so a huge diff paints a bounded number of nodes.
@@ -19,18 +20,36 @@ export function useDiffPainted(ref: RefObject<HTMLElement | null>): boolean {
       setPainted(true);
       return;
     }
-    const view = node.ownerDocument.defaultView;
-    const resize = createSharedResizeObserver(() => {
+    const doc = node.ownerDocument;
+    const view = doc.defaultView;
+    let pending = false;
+    const checkDrawn = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (drawn()) setPainted(true);
-    });
+    };
+    const resize = createSharedResizeObserver(checkDrawn);
     const watch = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (drawn()) setPainted(true);
       else hosts().forEach((host) => resize.observe(host));
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        watch();
+      }
+    }, doc);
     const added = new (view?.MutationObserver ?? MutationObserver)(watch);
     added.observe(node, { childList: true, subtree: true });
     watch();
     return () => {
+      stopVisibility();
       added.disconnect();
       resize.disconnect();
     };

@@ -121,11 +121,7 @@ fn found(socket: &Path, folder: &Path, at: &str) -> anyhow::Result<(String, Path
 /// `path` relative to the projected folder, `/`-separated: an absolute path inside `folder`
 /// (this Mac's) or `remote` (the machine's mount) loses that prefix, a relative one is taken as
 /// is. `.` and empty names go, `..` and a path outside both are refused. `""` is the whole folder.
-pub fn folder_path(
-    folder: Option<&Path>,
-    remote: &str,
-    path: &str,
-) -> anyhow::Result<String> {
+pub fn folder_path(folder: Option<&Path>, remote: &str, path: &str) -> anyhow::Result<String> {
     let given = Path::new(path);
     let inside = if given.is_absolute() {
         // This Mac's folder is recorded canonical: a path through a link is read canonical too.

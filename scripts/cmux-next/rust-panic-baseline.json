@@ -2536,16 +2536,16 @@
   },
   "cmux-tui-core": {
    "unwrap_used": 922,
-   "expect_used": 141,
+   "expect_used": 140,
    "panic": 1,
    "unreachable": 21,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 775,
-   "string_slice": 31,
+   "indexing_slicing": 740,
+   "string_slice": 22,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1110,
-   "cast_possible_truncation": 111
+   "arithmetic_side_effects": 1011,
+   "cast_possible_truncation": 101
   },
   "cmux-tui-git": {
    "unwrap_used": 0,
@@ -2606,11 +2606,24 @@
    "unreachable": 30,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 866,
-   "string_slice": 97,
+   "indexing_slicing": 829,
+   "string_slice": 91,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2009,
-   "cast_possible_truncation": 234
+   "arithmetic_side_effects": 1849,
+   "cast_possible_truncation": 232
+  },
+  "cmux-tui-link-sync": {
+   "unwrap_used": 0,
+   "expect_used": 0,
+   "panic": 0,
+   "unreachable": 0,
+   "todo": 0,
+   "unimplemented": 0,
+   "indexing_slicing": 37,
+   "string_slice": 6,
+   "panic_in_result_fn": 0,
+   "arithmetic_side_effects": 160,
+   "cast_possible_truncation": 2
   },
   "cmux-tui-machine-agent-protocol": {
    "unwrap_used": 0,
@@ -2663,6 +2676,19 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 3,
    "cast_possible_truncation": 0
+  },
+  "cmux-tui-stores": {
+   "unwrap_used": 0,
+   "expect_used": 1,
+   "panic": 0,
+   "unreachable": 0,
+   "todo": 0,
+   "unimplemented": 0,
+   "indexing_slicing": 35,
+   "string_slice": 9,
+   "panic_in_result_fn": 0,
+   "arithmetic_side_effects": 99,
+   "cast_possible_truncation": 10
   },
   "cmux-tui-util": {
    "unwrap_used": 12,

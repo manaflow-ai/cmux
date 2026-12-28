@@ -137,12 +137,7 @@ pub fn hop_frozen(
 /// Undoes a bulk pass whose frozen pass can't follow it as git ([`many_stashes`]): the folder it
 /// seeded on the second machine and its waiting record go, so a relay can copy the folder whole.
 /// A folder that was there before the move (module docs, 3) is never deleted: the move stops.
-pub fn abandon(
-    to: &Path,
-    to_root: &str,
-    local: Option<&Path>,
-    owner: &str,
-) -> anyhow::Result<()> {
+pub fn abandon(to: &Path, to_root: &str, local: Option<&Path>, owner: &str) -> anyhow::Result<()> {
     let key = store(local)?;
     let side = side_key(to_root, owner);
     let waiting = record::load(&key, &side)?;
@@ -495,11 +490,7 @@ pub fn started(local: Option<&Path>, to_root: &str, owner: &str) -> bool {
 
 /// The move committed. With a folder of this Mac's, the second machine's record is this Mac's
 /// record of `to_root` now (R: Bring Back Local's base); without one there is nothing to keep.
-pub fn land(
-    local: Option<&Path>,
-    to_root: &str,
-    owner: &str,
-) -> anyhow::Result<bool> {
+pub fn land(local: Option<&Path>, to_root: &str, owner: &str) -> anyhow::Result<bool> {
     let key = store(local)?;
     let side = side_key(to_root, owner);
     let Some(kept) = record::load(&key, &side)? else { return Ok(false) };

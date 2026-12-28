@@ -32,6 +32,7 @@ cmux-projection.workspace = true
 cmux-sync.workspace = true
 cmux-tui-git.workspace = true
 cmux-tui-platform.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 crossbeam-channel.workspace = true
 diffy.workspace = true

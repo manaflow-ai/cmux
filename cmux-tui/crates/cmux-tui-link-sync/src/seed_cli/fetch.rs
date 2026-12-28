@@ -46,9 +46,9 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::secrets as access_cli;
 use super::super::sync_cli::{self, Back, SeedBase, SeedPulled, fetch::Shape};
 use super::pull::{keep, partial_reason};
+use crate::secrets as access_cli;
 use cmux_cloud_start_core::moves::promote::{self as rule, Candidate, FROM_CLOUD, PARTIAL_FILE};
 use std::path::PathBuf;
 

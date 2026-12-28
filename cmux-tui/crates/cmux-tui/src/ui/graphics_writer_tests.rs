@@ -1241,3 +1241,20 @@ fn panic_hook_cancellation_does_not_join_writer_waiting_on_owned_stdout() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn swar_apc_scanners_handle_unaligned_esc_and_non_st_escapes() {
+    // Test ESC bytes at every alignment modulo 8, including non-ST ESC sequences (7, [1;1H).
+    for pad in 0..16usize {
+        let prefix = "A".repeat(pad);
+        let wire =
+            format!("{prefix}\x1b7\x1b[1;1H\x1b_Ga=t,m=1;AAAA\x1b\\\x1b_Gq=2,m=0;BBBB\x1b\\\x1b8");
+        let bytes = wire.as_bytes();
+        let end = next_graphics_write_end(bytes, 0).expect("complete Kitty segment");
+        assert_eq!(end, bytes.len(), "pad={pad}");
+        assert!(!multipart_state_after_complete_commands(bytes, false), "pad={pad}");
+
+        let partial = format!("{prefix}\x1b_Ga=t,m=1;AAAA\x1b\\");
+        assert!(multipart_state_after_complete_commands(partial.as_bytes(), false), "pad={pad}");
+    }
+}

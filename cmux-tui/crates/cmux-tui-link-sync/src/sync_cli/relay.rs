@@ -37,6 +37,7 @@
 //! "skipped","bytes","skipped_files","skipped_counts"}`), or `{"ok":false,
 //! "error","error_code"}` (exit 1); bad usage exits 64.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -295,7 +296,7 @@ pub fn relay(
         save(path, &record)?;
     }
     // Big files last, so the small ones fill every connection first.
-    jobs.sort_by_key(|job| job.size);
+    jobs.sort_by_key_erased(|job| job.size);
     let landed = copy_parallel(from, from_root, to, to_root, jobs, &mut |job, revision| {
         summary.written = summary.written.saturating_add(1);
         summary.bytes = summary.bytes.saturating_add(job.size);

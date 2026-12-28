@@ -5,16 +5,79 @@
 //! another repository, index or object store is dropped; the plan sets its
 //! own where it needs one.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{Seek as _, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Output;
 
-/// The command type every plan git call is built on, named for the plan's other modules.
-pub(super) type GitCommand = Command;
+use cmux_process::{Child, Stdio};
+
+/// The command type every plan git call is built on, backed by `cmux_process::Command`
+/// (descriptor-safe spawn) while recording arguments for [`crate::spans::git_name`].
+pub(super) struct GitCommand {
+    inner: cmux_process::Command,
+    args: Vec<OsString>,
+}
+
+impl GitCommand {
+    fn new(program: impl AsRef<OsStr>) -> Self {
+        Self { inner: cmux_process::Command::new(program), args: Vec::new() }
+    }
+
+    pub(super) fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
+        self.args.push(arg.as_ref().to_os_string());
+        self.inner.arg(arg);
+        self
+    }
+
+    pub(super) fn args<I, S>(&mut self, args: I) -> &mut Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        for arg in args {
+            self.arg(arg);
+        }
+        self
+    }
+
+    pub(super) fn env(&mut self, key: impl AsRef<OsStr>, val: impl AsRef<OsStr>) -> &mut Self {
+        self.inner.env(key, val);
+        self
+    }
+
+    pub(super) fn env_remove(&mut self, key: impl AsRef<OsStr>) -> &mut Self {
+        self.inner.env_remove(key);
+        self
+    }
+
+    pub(super) fn stdin(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.inner.stdin(cfg);
+        self
+    }
+
+    pub(super) fn stdout(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.inner.stdout(cfg);
+        self
+    }
+
+    pub(super) fn stderr(&mut self, cfg: impl Into<Stdio>) -> &mut Self {
+        self.inner.stderr(cfg);
+        self
+    }
+
+    pub(super) fn spawn(&mut self) -> std::io::Result<Child> {
+        self.inner.spawn()
+    }
+
+    pub(super) fn output(&mut self) -> std::io::Result<Output> {
+        self.inner.output()
+    }
+}
 
 /// git with the plan's fixed settings and no `-C` or `--git-dir` yet.
-fn base() -> Command {
-    let mut command = Command::new("git");
+fn base() -> GitCommand {
+    let mut command = GitCommand::new("git");
     command.args([
         "-c",
         "core.fsmonitor=false",
@@ -56,14 +119,14 @@ fn base() -> Command {
 }
 
 /// git in the working copy (or any folder) at `folder`.
-pub(super) fn at(folder: &Path) -> Command {
+pub(super) fn at(folder: &Path) -> GitCommand {
     let mut command = base();
     command.arg("-C").arg(folder);
     command
 }
 
 /// git in the bare repository at `git_dir`.
-pub(super) fn bare(git_dir: &Path) -> Command {
+pub(super) fn bare(git_dir: &Path) -> GitCommand {
     let mut command = base();
     command.arg("--git-dir").arg(git_dir);
     command
@@ -71,16 +134,16 @@ pub(super) fn bare(git_dir: &Path) -> Command {
 
 /// Feed a batch from an anonymous file, as the LFS scan does. Git can read and write in
 /// either order without filling a pipe or needing a second thread.
-pub(super) fn output_fed(command: &mut Command, input: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn output_fed(command: &mut GitCommand, input: &[u8]) -> Result<Vec<u8>, String> {
     let mut file = tempfile::tempfile().map_err(|error| error.to_string())?;
     file.write_all(input).and_then(|()| file.rewind()).map_err(|error| error.to_string())?;
     output(command.stdin(file))
 }
 
 /// stdout of a successful run, else git's stderr (or why it did not run).
-pub(super) fn output(command: &mut Command) -> Result<Vec<u8>, String> {
+pub(super) fn output(command: &mut GitCommand) -> Result<Vec<u8>, String> {
     let out = {
-        let name = super::super::spans::git_name(command.get_args());
+        let name = super::super::spans::git_name(command.args.iter().map(OsString::as_os_str));
         super::super::spans::time(&name, || command.output())
     }
     .map_err(|error| format!("cannot run git: {error}"))?;
@@ -93,13 +156,13 @@ pub(super) fn output(command: &mut Command) -> Result<Vec<u8>, String> {
 }
 
 /// stdout of a successful run as text, without its trailing newline.
-pub(super) fn text(command: &mut Command) -> Result<String, String> {
+pub(super) fn text(command: &mut GitCommand) -> Result<String, String> {
     let bytes = output(command)?;
     let text = String::from_utf8_lossy(&bytes);
     Ok(text.trim_end_matches(['\n', '\r']).to_string())
 }
 
 /// stdout of a successful run with any output; None on failure or nothing.
-pub(super) fn optional(command: &mut Command) -> Option<String> {
+pub(super) fn optional(command: &mut GitCommand) -> Option<String> {
     text(command).ok().filter(|line| !line.is_empty())
 }

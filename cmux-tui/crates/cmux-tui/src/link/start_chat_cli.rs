@@ -194,8 +194,10 @@ pub(super) fn run(args: &[String]) -> i32 {
         "copy" => StartCopy::of(&flags).map(|copy| {
             // `--store PLATFORM|default`: content store, credential on stdin.
             if let Some(platform) = flags.one("--store")
-                && let Err(error) =
-                    { super::install_sync_hooks(); super::sync_cli::store_from_stdin(platform, &mut std::io::stdin().lock()) }
+                && let Err(error) = {
+                    super::install_sync_hooks();
+                    super::sync_cli::store_from_stdin(platform, &mut std::io::stdin().lock())
+                }
             {
                 eprintln!("{}", json!({"store": {"used": false, "error": error}}));
             }

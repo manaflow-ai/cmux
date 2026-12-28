@@ -15,7 +15,11 @@ const LEDGER_FILE: &str = "destinations.json";
 
 /// The start-chat ledger this Mac keeps, if it has a state folder.
 pub fn default_ledger() -> Option<PathBuf> {
-    Some(cmux_tui_platform::platform::workspace_state_dir()?.join("cloud-start-chat").join(LEDGER_FILE))
+    Some(
+        cmux_tui_platform::platform::workspace_state_dir()?
+            .join("cloud-start-chat")
+            .join(LEDGER_FILE),
+    )
 }
 
 /// Project identity for `folder` using `ledger` (when provided) or the repo's `origin` URL.

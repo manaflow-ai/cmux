@@ -4,6 +4,7 @@
 // the middle of a line, a chip or a code block, and again whenever the pane's width changes it.
 // The caller owns whether it is open, so a virtualized row keeps it.
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useT } from "../i18n";
@@ -34,14 +35,30 @@ export function ClampedText({
     void watch;
     const node = ref.current;
     if (!node) return;
+    const doc = node.ownerDocument;
     const readCut = () => {
-      const limit = lines * parseFloat(node.ownerDocument.defaultView!.getComputedStyle(node).lineHeight);
+      const limit = lines * parseFloat(doc.defaultView!.getComputedStyle(node).lineHeight);
       return node.scrollHeight > limit + 1 ? wholeLineCut(node, limit) : undefined;
     };
     let lastCut = readCut();
     setCutAt(lastCut);
     // The pane's width decides the wrap and therefore the safe cut.
-    return observeElementsResize([node, node.firstElementChild], () => {
+    let pending = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (node.clientWidth <= 0 && node.clientHeight <= 0) return;
+        const next = readCut();
+        if (next === lastCut) return;
+        lastCut = next;
+        setCutAt(next);
+      }
+    }, doc);
+    const stopResize = observeElementsResize([node, node.firstElementChild], () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (node.clientWidth <= 0 && node.clientHeight <= 0) return;
       const next = readCut();
       if (next === lastCut) return;
@@ -51,6 +68,10 @@ export function ClampedText({
         flushSync(() => setCutAt(next));
       };
     });
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [watch, lines]);
   const cut = !expanded && cutAt !== undefined;
   return (

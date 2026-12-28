@@ -23,10 +23,7 @@ pub(in crate::sync_cli) const READ_DEADLINE: Duration = Duration::from_secs(20);
 /// no optional lock. Its stdout and stderr go to scratch files, never into
 /// memory or a pipe. Its exit code with its stdout (code 0 or 1) or its
 /// stderr (any other), rewound.
-pub(in crate::sync_cli) fn bounded(
-    folder: &Path,
-    args: &[&str],
-) -> anyhow::Result<(i32, File)> {
+pub(in crate::sync_cli) fn bounded(folder: &Path, args: &[&str]) -> anyhow::Result<(i32, File)> {
     let out = tempfile::tempfile().context("cannot create git scratch")?;
     let err = tempfile::tempfile().context("cannot create git scratch")?;
     let mut command = cmux_process::Command::new(cmux_git::run::PROGRAM);

@@ -19,6 +19,12 @@ export interface ParsedLink {
  * `cmux-…` one; the host checks the ids again (DeepLink.parse) and opens nothing it does not know. An agent link's
  * percent-encoded or malformed hint is dropped by the host, never the link (schemas/deeplinks/agent-link.json). */
 const APP_AUTHORITY = /^cmux(-[a-z0-9-]+)?:\/\//i;
+const MAIL_SCHEME_RE = /^(mailto|tel):/i;
+const HTTP_SCHEME_RE = /^https?:\/\//i;
+const ANY_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const URL_TAIL_RE = /[?#].*$/;
+const SLUG_STRIP_RE = /[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu;
+const SPACE_RE = / /g;
 const APP_ORDINARY =
   /^(workspace|pane|tab|session|chief|group)\/[A-Za-z0-9._~/-]+(\?[A-Za-z0-9._~=&-]+)?(#[A-Za-z0-9._~-]+)?$/i;
 const APP_AGENT =
@@ -47,12 +53,12 @@ export function parseLink(raw: string): ParsedLink {
   const hash = href.indexOf("#");
   const anchor = hash >= 0 ? decode(href.slice(hash + 1)) : "";
   if (href.startsWith("#")) return { kind: "anchor", href, path: "", anchor };
-  if (/^(mailto|tel):/i.test(href)) return { kind: "mail", href, path: "", anchor: "" };
-  if (/^https?:\/\//i.test(href) || href.startsWith("//")) return { kind: "external", href, path: "", anchor: "" };
+  if (MAIL_SCHEME_RE.test(href)) return { kind: "mail", href, path: "", anchor: "" };
+  if (HTTP_SCHEME_RE.test(href) || href.startsWith("//")) return { kind: "external", href, path: "", anchor: "" };
   // A cmux app link (a workspace, pane, tab or chat): the host opens it inside cmux, never in another app.
   if (isAppLink(href)) return { kind: "app", href, path: "", anchor: "" };
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) || !href) return { kind: "unsafe", href, path: "", anchor: "" };
-  const path = decode(href.replace(/[?#].*$/, ""));
+  if (ANY_SCHEME_RE.test(href) || !href) return { kind: "unsafe", href, path: "", anchor: "" };
+  const path = decode(href.replace(URL_TAIL_RE, ""));
   return { kind: MARKDOWN_PATH.test(path) ? "markdown" : "file", href, path, anchor };
 }
 
@@ -61,11 +67,7 @@ export function parseLink(raw: string): ParsedLink {
  * spaces to `-`. Letters and digits of every script stay.
  */
 export function githubSlug(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, "")
-    .replace(/ /g, "-");
+  return text.trim().toLowerCase().replace(SLUG_STRIP_RE, "").replace(SPACE_RE, "-");
 }
 
 /** Slugs in document order, with GitHub's `-1`, `-2` suffixes for repeated headings. */

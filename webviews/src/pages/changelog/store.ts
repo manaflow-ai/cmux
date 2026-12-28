@@ -46,10 +46,26 @@ export interface UpdateSpan {
   to: string;
 }
 
+let cachedHashKey: string | undefined;
+let cachedHashParams: URLSearchParams | undefined;
+
+function hashParams(hash: string): URLSearchParams {
+  if (cachedHashKey === hash && cachedHashParams) return cachedHashParams;
+  let start = 0;
+  if (hash.charCodeAt(start) === 35) {
+    start += 1;
+    if (hash.charCodeAt(start) === 47) start += 1;
+  }
+  if (hash.charCodeAt(start) === 63) start += 1;
+  const params = new URLSearchParams(start === 0 ? hash : hash.slice(start));
+  cachedHashKey = hash;
+  cachedHashParams = params;
+  return params;
+}
+
 /** `#/?from=1.2.0&to=1.3.0` (the host's ChangelogPageTab.route); undefined without `to`. */
 export function parseSpan(hash: string): UpdateSpan | undefined {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const params = new URLSearchParams(query);
+  const params = hashParams(hash);
   const to = params.get("to")?.trim();
   if (!to) return undefined;
   const from = params.get("from")?.trim();
@@ -67,8 +83,7 @@ export interface ChangelogFocus {
 }
 
 export function parseFocus(hash: string): ChangelogFocus | undefined {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const params = new URLSearchParams(query);
+  const params = hashParams(hash);
   const area = params.get("area")?.trim();
   const entry = params.get("entry")?.trim();
   if (!area && !entry) return undefined;
@@ -78,35 +93,30 @@ export function parseFocus(hash: string): ChangelogFocus | undefined {
 
 /** The design the route names (`design=ledger|journal|rail|digest`, Debug Settings `whatsNew.design`); the sheet by default. */
 export function parseDesign(hash: string): ChangelogDesign {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const design = new URLSearchParams(query).get("design");
+  const design = hashParams(hash).get("design");
   return design === "ledger" || design === "journal" || design === "rail" || design === "digest" ? design : "sheet";
 }
 
 /** The update's news layout the route names (`news=alternate|stack|lead`); grid by default. */
 export function parseNewsLayout(hash: string): NewsLayout {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const news = new URLSearchParams(query).get("news");
+  const news = hashParams(hash).get("news");
   return news === "alternate" || news === "stack" || news === "lead" ? news : "grid";
 }
 
 /** The What's New sheet's row layout the route names (`sheet=stack|grid`); inline by default. */
 export function parseSheetLayout(hash: string): SheetLayout {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const sheet = new URLSearchParams(query).get("sheet");
+  const sheet = hashParams(hash).get("sheet");
   return sheet === "stack" || sheet === "grid" ? sheet : "inline";
 }
 
 /** How a before/after pair shows (`compare=side|toggle`); the dragged split by default. */
 export function parseCompareMode(hash: string): CompareMode {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const compare = new URLSearchParams(query).get("compare");
+  const compare = hashParams(hash).get("compare");
   return compare === "side" || compare === "toggle" ? compare : "slider";
 }
 
 export function parseSheetLinks(hash: string): SheetLinks {
-  const query = hash.replace(/^#\/?/, "").replace(/^\?/, "");
-  const prs = new URLSearchParams(query).get("prs");
+  const prs = hashParams(hash).get("prs");
   return prs === "end" || prs === "row" ? prs : "hover";
 }
 

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { useT } from "./i18n";
 import type { AcpmuxSecretAsk } from "./model";
+import { useSessionScopedState } from "./useSessionScopedState";
 
 /// An agent's ask for a secret (cx-ncc.42), among the chat's asks above the composer: what it asks
 /// for and why, a private field, Provide and Decline. The value goes to acpmux only (`onAnswer`),
@@ -19,10 +20,10 @@ export function SecretCard({
   onAnswer(value?: string, keep?: boolean): void | Promise<unknown>;
 }) {
   const t = useT();
-  const [value, setValue] = useState("");
-  const [refused, setRefused] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [keep, setKeep] = useState(false);
+  const [value, setValue] = useSessionScopedState(ask.secretId, "");
+  const [refused, setRefused] = useSessionScopedState(ask.secretId, false);
+  const [sending, setSending] = useSessionScopedState(ask.secretId, false);
+  const [keep, setKeep] = useSessionScopedState(ask.secretId, false);
   const mounted = useRef(true);
   const request = useRef(0);
   const inFlight = useRef(false);
@@ -35,10 +36,6 @@ export function SecretCard({
   useEffect(() => {
     request.current += 1;
     inFlight.current = false;
-    setValue("");
-    setRefused(false);
-    setSending(false);
-    setKeep(false);
   }, [ask.secretId]);
   const submitAnswer = (sent?: string) => {
     if (inFlight.current) return;

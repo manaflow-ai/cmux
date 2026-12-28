@@ -4,6 +4,7 @@
 
 use super::inbox_point;
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 impl Hub {
     /// The record kinds `restore_inbox` reads (a log load's, so `store/kind_index.rs` copies them).
@@ -523,7 +524,7 @@ impl Hub {
         let lapsed = super::super::cold_wake::coldness(&meta, now).is_some();
         let mut threads: Vec<(u64, &str, Vec<&Item>)> =
             threads.into_iter().map(|(k, list)| (newest(&list), k, list)).collect();
-        threads.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
+        threads.sort_by_key_erased(|(at, _, _)| std::cmp::Reverse(*at));
         if let Some(before) = before {
             threads.retain(|(at, _, _)| *at < before);
         }

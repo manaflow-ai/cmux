@@ -104,13 +104,17 @@ export function barState(answer: unknown): CustomizeBarState {
 }
 
 /** A profile name the CLI takes (CustomizeChatPage.isProfileName): what a typed name becomes. */
+const WS_RUN_RE = /\s+/g;
+const INVALID_PROFILE_CHAR_RE = /[^a-z0-9_-]/g;
+const LEADING_SEP_RE = /^[-_]+/;
+
 export function profileName(typed: string): string | undefined {
   const name = typed
     .trim()
     .toLowerCase()
-    .replace(/\s+/g, "-")
-    .replace(/[^a-z0-9_-]/g, "")
-    .replace(/^[-_]+/, "")
+    .replace(WS_RUN_RE, "-")
+    .replace(INVALID_PROFILE_CHAR_RE, "")
+    .replace(LEADING_SEP_RE, "")
     .slice(0, 64);
   return name ? name : undefined;
 }

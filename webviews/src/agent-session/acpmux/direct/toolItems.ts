@@ -27,16 +27,20 @@ export function toolDiffs(content: any, locations: any): AcpmuxFileDiff[] | unde
       !lines.has(location.path)
     )
       lines.set(location.path, location.line);
-  const diffs = content
-    .filter((item: any) => item?.type === "diff" && typeof item.path === "string" && typeof item.newText === "string")
-    .map((item: any): AcpmuxFileDiff => ({
+  const diffs: AcpmuxFileDiff[] = [];
+  for (const item of content) {
+    if (item?.type !== "diff" || typeof item.path !== "string" || typeof item.newText !== "string") continue;
+    const diff: AcpmuxFileDiff = {
       path: item.path,
       oldText: typeof item.oldText === "string" ? item.oldText : undefined,
       newText: item.newText,
       line: lines.get(item.path),
-      ...(item.fragment === true || item._meta?.acpmux?.fragment === true ? { fragment: true as const } : {}),
-      ...canonicalOf(item),
-    }));
+    };
+    if (item.fragment === true || item._meta?.acpmux?.fragment === true) diff.fragment = true;
+    const canonical = canonicalOf(item).canonical;
+    if (canonical) diff.canonical = canonical;
+    diffs.push(diff);
+  }
   return diffs.length ? diffs : undefined;
 }
 
@@ -86,14 +90,16 @@ export function inputDiffs(rawInput: any, result?: string, canonical?: string): 
       ? [{ path, newText: rawInput.content, ...mark }]
       : undefined;
   const edits: any[] = Array.isArray(rawInput.edits) ? rawInput.edits : [rawInput];
-  const diffs = edits
-    .filter((edit) => typeof edit?.old_string === "string" && typeof edit.new_string === "string")
-    .map((edit): AcpmuxFileDiff => ({
+  const diffs: AcpmuxFileDiff[] = [];
+  for (const edit of edits) {
+    if (typeof edit?.old_string !== "string" || typeof edit.new_string !== "string") continue;
+    diffs.push({
       path,
       oldText: edit.old_string,
       newText: edit.new_string,
       ...mark,
-    }));
+    });
+  }
   return diffs.length ? diffs : undefined;
 }
 
@@ -228,16 +234,26 @@ export function callDescription(rawInput: any): string | undefined {
 /// The command line a shell call ran, from `rawInput.command`: a string, or an argv array. An
 /// argv that runs a script through a shell (`zsh -lc "cd x && bun test"`) shows the script;
 /// otherwise a part with spaces or quotes is single-quoted, so the line reads as typed.
+const SHELL_PROG_RE = /(?:^|\/)(?:ba|z|da|fi)?sh$/;
+const SHELL_FLAG_RE = /^-l?c$/;
+const SHELL_SAFE_ARG_RE = /^[\w@%+=:,./-]+$/;
+const SINGLE_QUOTE_RE = /'/g;
+const IMAGE_MIME_RE = /^image\/(?:png|jpeg|gif|webp)$/;
+
 export function shellCommand(rawInput: any): string | undefined {
   const command = rawInput?.command;
   if (typeof command === "string") return command;
-  if (!Array.isArray(command) || !command.every((part) => typeof part === "string") || !command.length)
-    return undefined;
+  if (!Array.isArray(command) || !command.length) return undefined;
+  for (const part of command) if (typeof part !== "string") return undefined;
   const [program, flag, script] = command as string[];
-  if (command.length === 3 && /(^|\/)(ba|z|da|fi)?sh$/.test(program!) && /^-l?c$/.test(flag!)) return script;
-  return (command as string[])
-    .map((part) => (/^[\w@%+=:,./-]+$/.test(part) ? part : `'${part.replace(/'/g, "'\\''")}'`))
-    .join(" ");
+  if (command.length === 3 && SHELL_PROG_RE.test(program!) && SHELL_FLAG_RE.test(flag!)) return script;
+  let joined = "";
+  for (let i = 0; i < command.length; i++) {
+    const part = command[i] as string;
+    const formatted = SHELL_SAFE_ARG_RE.test(part) ? part : `'${part.replace(SINGLE_QUOTE_RE, "'\\''")}'`;
+    joined = i === 0 ? formatted : `${joined} ${formatted}`;
+  }
+  return joined;
 }
 
 const CLAIM_KINDS = new Set(["tests", "build", "lint", "typecheck", "ran"]);
@@ -246,20 +262,27 @@ const CLAIM_VERDICTS = new Set(["backed", "failed", "none"]);
 /// The claims of a `claim_checks` record a page can draw; one of a kind or verdict this page does
 /// not know draws nothing.
 export function readClaims(raw: unknown[]): ClaimCheck[] {
-  return raw.flatMap((item): ClaimCheck[] => {
+  const out: ClaimCheck[] = [];
+  for (const item of raw) {
     const claim = item as Record<string, unknown> | null;
-    if (!claim || typeof claim.text !== "string" || !claim.text.trim()) return [];
-    if (!CLAIM_KINDS.has(String(claim.kind)) || !CLAIM_VERDICTS.has(String(claim.verdict))) return [];
-    return [
-      {
-        text: claim.text,
-        kind: claim.kind as ClaimCheck["kind"],
-        verdict: claim.verdict as ClaimCheck["verdict"],
-        ...(typeof claim.toolCallId === "string" ? { toolCallId: claim.toolCallId } : {}),
-        ...(typeof claim.command === "string" ? { command: claim.command } : {}),
-      },
-    ];
-  });
+    if (!claim || typeof claim.text !== "string" || !claim.text.trim()) continue;
+    if (
+      typeof claim.kind !== "string" ||
+      typeof claim.verdict !== "string" ||
+      !CLAIM_KINDS.has(claim.kind) ||
+      !CLAIM_VERDICTS.has(claim.verdict)
+    )
+      continue;
+    const parsed: ClaimCheck = {
+      text: claim.text,
+      kind: claim.kind as ClaimCheck["kind"],
+      verdict: claim.verdict as ClaimCheck["verdict"],
+    };
+    if (typeof claim.toolCallId === "string") parsed.toolCallId = claim.toolCallId;
+    if (typeof claim.command === "string") parsed.command = claim.command;
+    out.push(parsed);
+  }
+  return out;
 }
 
 /// A finished shell call's exit status: `rawOutput.exit_code` (Codex; acpmux puts the others'
@@ -290,7 +313,11 @@ export function textFromContent(content: any): string {
   if (content?.type === "text") return String(content.text ?? "");
   // A tool call's content blocks wrap their text: `{ type: "content", content: { type: "text" } }`.
   if (content?.type === "content") return textFromContent(content.content);
-  if (Array.isArray(content)) return content.map(textFromContent).join("");
+  if (Array.isArray(content)) {
+    let out = "";
+    for (const part of content) out += textFromContent(part);
+    return out;
+  }
   return "";
 }
 
@@ -306,7 +333,7 @@ function imagesFromContent(content: any): string[] | undefined {
     if (block?.type === "content") return visit(block.content);
     if (block?.type !== "image" || typeof block.data !== "string") return;
     const type = String(block.mimeType ?? "");
-    if (/^image\/(png|jpeg|gif|webp)$/.test(type) && block.data.length <= MAX_TOOL_IMAGE_LENGTH)
+    if (IMAGE_MIME_RE.test(type) && block.data.length <= MAX_TOOL_IMAGE_LENGTH)
       found.push(`data:${type};base64,${block.data}`);
   };
   visit(content);
@@ -318,7 +345,10 @@ function imagesFromContent(content: any): string[] | undefined {
 /// a folded thought can read "Thought for 12s" (conversation/ThoughtRow.tsx `thoughtDuration`).
 export function appendThought(items: AcpmuxActivity[], text: string, at?: number): AcpmuxActivity[] {
   const last = items.at(-1);
-  if (last?.kind === "thought" && !last.tool)
-    return [...items.slice(0, -1), { ...last, text: last.text + text, ...(at !== undefined && { endedAt: at }) }];
+  if (last?.kind === "thought" && !last.tool) {
+    const next = items.slice();
+    next[next.length - 1] = { ...last, text: last.text + text, ...(at !== undefined && { endedAt: at }) };
+    return next;
+  }
   return [...items, { kind: "thought", text, ...(at !== undefined && { startedAt: at, endedAt: at }) }];
 }

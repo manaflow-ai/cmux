@@ -14,9 +14,9 @@
 //! `CMUX_SEED_CARRY_BUDGET_S`, else [`DEFAULT_MAX_MB`]); past that the machine's own clone is the
 //! better bet over a slow uplink.
 
+use cmux_process::Stdio;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::Stdio;
 
 use super::git;
 

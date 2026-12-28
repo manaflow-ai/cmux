@@ -34,8 +34,8 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[test]
 fn a_brain_with_no_gateway_set_is_unavailable_and_names_no_team_host() {
-    // SAFETY: this test binary's only test that reads the variable.
-    unsafe { std::env::remove_var(brain_home::BASE_URL_ENV) };
+    let mut _env = crate::env_guard::lock();
+    _env.remove(brain_home::BASE_URL_ENV);
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path());
     let setup = BrainSetup::from_choice(&EngineChoice::default(), &paths);

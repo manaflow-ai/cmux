@@ -215,7 +215,9 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
   private readonly settled = new Set<string>();
   private errorList: IntentError[] = [];
   private readonly listeners = new Set<() => void>();
-  private readonly traceBuffer: IntentTrace[] = [];
+  private readonly traceRing: (IntentTrace | undefined)[] = [];
+  private traceHead = 0;
+  private traceCount = 0;
   private readonly traceLimit: number;
   private readonly errorLimit: number;
   private readonly onTrace: ((entry: IntentTrace) => void) | undefined;
@@ -287,10 +289,18 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
 
   /** A resource's status, derived from the queue: no loading flags of its own. */
   status(resource: string): ResourceStatus {
-    const pending = this.records.filter((record) => record.resource === resource);
-    if (pending.some((record) => record.phase === "waiting")) return "waiting";
-    if (pending.length > 0) return "pending";
-    return this.errorList.some((error) => error.resource === resource) ? "refused" : "idle";
+    let hasPending = false;
+    for (let i = 0; i < this.records.length; i += 1) {
+      const record = this.records[i]!;
+      if (record.resource !== resource) continue;
+      if (record.phase === "waiting") return "waiting";
+      hasPending = true;
+    }
+    if (hasPending) return "pending";
+    for (let i = 0; i < this.errorList.length; i += 1) {
+      if (this.errorList[i]!.resource === resource) return "refused";
+    }
+    return "idle";
   }
 
   get errors(): readonly IntentError[] {
@@ -312,7 +322,13 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
 
   /** The last trace entries (oldest first). */
   trace(): readonly IntentTrace[] {
-    return [...this.traceBuffer];
+    if (this.traceCount === 0) return [];
+    const out: IntentTrace[] = [];
+    const start = (this.traceHead - this.traceCount + this.traceLimit) % this.traceLimit;
+    for (let i = 0; i < this.traceCount; i += 1) {
+      out.push(this.traceRing[(start + i) % this.traceLimit]!);
+    }
+    return out;
   }
 
   // Writing.
@@ -629,13 +645,21 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
   private changed(stateChanged: boolean): void {
     if (stateChanged) this.dirty = true;
     this.meta = null;
-    for (const listener of Array.from(this.listeners)) listener();
+    if (this.listeners.size === 1) {
+      const only = this.listeners.values().next().value!;
+      only();
+    } else if (this.listeners.size > 1) {
+      for (const listener of Array.from(this.listeners)) listener();
+    }
   }
 
   private traceEntry(entry: Omit<IntentTrace, "at">): void {
     const full: IntentTrace = { at: now(), ...entry };
-    this.traceBuffer.push(full);
-    if (this.traceBuffer.length > this.traceLimit) this.traceBuffer.shift();
+    if (this.traceLimit > 0) {
+      this.traceRing[this.traceHead] = full;
+      this.traceHead = (this.traceHead + 1) % this.traceLimit;
+      if (this.traceCount < this.traceLimit) this.traceCount += 1;
+    }
     this.onTrace?.(full);
   }
 }

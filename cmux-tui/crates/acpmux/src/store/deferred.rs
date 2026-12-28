@@ -45,6 +45,7 @@
 
 use super::superseded::{call_of_msg, fields, only_output};
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
@@ -534,7 +535,7 @@ impl HeldBack {
             }
         }
         // Stored in the order they were written.
-        back.found.sort_by_key(|found| found.after);
+        back.found.sort_by_key_erased(|found| found.after);
         back
     }
 

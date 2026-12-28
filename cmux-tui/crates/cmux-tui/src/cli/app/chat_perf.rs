@@ -13,6 +13,7 @@
 //! how many are asleep, and how many were let go while hidden. No tab, no capture, so it answers at once and an
 //! unloaded or asleep chat changes nothing; it never passes `reset`, so the read leaves the counts.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::fmt::Write as _;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -122,7 +123,7 @@ fn reasons(map: &Value) -> Option<String> {
     if pairs.is_empty() {
         return None;
     }
-    pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    pairs.sort_by_erased(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     Some(
         pairs
             .iter()

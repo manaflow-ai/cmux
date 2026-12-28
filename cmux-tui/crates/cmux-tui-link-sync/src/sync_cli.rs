@@ -895,10 +895,7 @@ enum Action {
 
 /// [`store::configure`]; `platform` or `default`
 /// ([`crate::host::platform_origin`]); credential: stdin line 1.
-pub fn store_from_stdin(
-    platform: &str,
-    stdin: &mut dyn std::io::BufRead,
-) -> Result<(), String> {
+pub fn store_from_stdin(platform: &str, stdin: &mut dyn std::io::BufRead) -> Result<(), String> {
     let mut credential = String::new();
     if stdin.read_line(&mut credential).is_err() || credential.trim().is_empty() {
         return Err("--store needs the cmux credential on stdin".into());
@@ -953,11 +950,7 @@ pub fn push(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Result<Su
 /// counted `kept`. The resume of a partial copy (RFD 0206 goal 5, "nothing is deleted on either
 /// side") goes this way: the machine folder may hold what the chat wrote there, which a pull
 /// into another folder (`seed fetch --adopt`) recorded as if this Mac had pushed it.
-pub fn push_sparing(
-    socket: &Path,
-    local: &Path,
-    remote_root: &str,
-) -> anyhow::Result<Summary> {
+pub fn push_sparing(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Result<Summary> {
     if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
         return Err(refused);
     }

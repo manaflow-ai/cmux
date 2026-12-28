@@ -76,7 +76,7 @@ export function MachineDetailView({
     setRenaming(null);
   };
   const renameKeys = (event: KeyboardEvent) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey) return;
     if (event.key === "Enter") saveRename();
     else if (event.key === "Escape") setRenaming(null);
     else return;

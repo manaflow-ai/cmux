@@ -30,12 +30,7 @@ pub struct Raised(());
 
 /// Raises the fence of `job` on `socket`; `heard` is when the machine last said it runs
 /// (None: the first write reads it).
-pub fn raise(
-    socket: &Path,
-    job: &str,
-    lease: Duration,
-    heard: Option<Now>,
-) -> Raised {
+pub fn raise(socket: &Path, job: &str, lease: Duration, heard: Option<Now>) -> Raised {
     let held = Held { socket: socket.to_path_buf(), job: job.to_owned(), lease, heard, lost: None };
     *lock() = Some(held);
     Raised(())

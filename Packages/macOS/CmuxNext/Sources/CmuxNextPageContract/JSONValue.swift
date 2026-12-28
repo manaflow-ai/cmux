@@ -181,9 +181,7 @@ public enum JSONValue: Sendable, Hashable, Codable {
 
     /// Single-line JSON text with sorted keys.
     public var compactText: String {
-        var out = ""
-        appendCompactText(to: &out)
-        return out
+        String(decoding: utf8JSONData(sortedKeys: true), as: UTF8.self)
     }
 
     /// Appends ``compactText`` to `out` (one buffer, linear in the output size).
@@ -332,11 +330,5 @@ public extension JSONValue {
     @concurrent
     nonisolated static func parseOffMain(_ text: String) async -> JSONValue? {
         try? parse(Data(text.utf8))
-    }
-
-    /// Encodes a `Sendable` `Encodable` value into a `JSONValue` off the caller's actor (or `.null` on error).
-    @concurrent
-    nonisolated static func encodeOffMain<T: Encodable & Sendable>(_ value: T) async -> JSONValue {
-        (try? parse(JSONEncoder().encode(value))) ?? .null
     }
 }

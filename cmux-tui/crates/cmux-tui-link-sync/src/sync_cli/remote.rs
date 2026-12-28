@@ -214,9 +214,8 @@ pub(super) struct Remote {
 
 impl Remote {
     pub(super) fn connect(socket: &Path) -> anyhow::Result<Self> {
-        let stream = crate::spans::time("rpc dial", || {
-            dial(socket, Some(IO_DEADLINE), Some(IO_DEADLINE))
-        })?;
+        let stream =
+            crate::spans::time("rpc dial", || dial(socket, Some(IO_DEADLINE), Some(IO_DEADLINE)))?;
         let mut remote = Self::on(stream);
         remote.socket = Some(socket.to_path_buf());
         Ok(remote)

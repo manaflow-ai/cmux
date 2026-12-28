@@ -791,9 +791,7 @@ fn big_untracked_files_share_one_budget_and_the_rest_are_named() {
 // RFD 0066 piece 13: LFS pointers in the work commit.
 mod lfs_files {
     use super::{Fixture, git, write};
-    use crate::seed::lfs::{
-        LfsFile, object_path, parse_pointer, scan, skipped, stage_objects,
-    };
+    use crate::seed::lfs::{LfsFile, object_path, parse_pointer, scan, skipped, stage_objects};
     use sha2::{Digest as _, Sha256};
     use std::path::Path;
 

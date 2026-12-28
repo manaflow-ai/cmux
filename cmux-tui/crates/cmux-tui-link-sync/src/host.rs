@@ -2,7 +2,6 @@
 //! hooks needed by `machine_gate` and `sync_cli`, plus tiny shared helpers.
 
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::OnceLock;
 
 /// The note written at the top of a partial copy on a remote machine
@@ -80,21 +79,6 @@ pub(crate) trait BlockOnErased {
 impl BlockOnErased for tokio::runtime::Runtime {
     #[inline]
     fn block_on_erased<F: Future>(&self, future: F) -> F::Output {
-        let mut slot: Option<F::Output> = None;
-        {
-            let mut future = std::pin::pin!(async {
-                slot = Some(future.await);
-            });
-            block_on_dyn(self, future.as_mut());
-        }
-        match slot {
-            Some(value) => value,
-            None => unreachable!("future completed without writing its output"),
-        }
+        self.block_on(future)
     }
-}
-
-#[inline(never)]
-fn block_on_dyn(rt: &tokio::runtime::Runtime, future: Pin<&mut dyn Future<Output = ()>>) {
-    rt.block_on(future);
 }

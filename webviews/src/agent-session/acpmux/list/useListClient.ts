@@ -4,6 +4,7 @@
 // latest message when the rows end before it.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { noteSendFromLatest } from "../conversation/sendMorph";
 import type { AcpmuxRow } from "../model";
 import type { PromptHeads } from "../promptHeads";
@@ -124,8 +125,16 @@ export function useListClient(engine: ListView, props: ListClientProps) {
   const [seen] = useState(() => new SeenRows());
   const [kept] = useState(() => new KeepFrom());
   const frame = useRef(0);
+  const pendingReport = useRef(false);
+  const docOf = () =>
+    now.current.scroller?.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
   const report = useCallback(() => {
     frame.current = 0;
+    if (isPageHidden(docOf())) {
+      pendingReport.current = true;
+      return;
+    }
+    pendingReport.current = false;
     const { onSeenRows: tellSeen, onKeepFrom: tellKept, released } = now.current;
     const shown = tellSeen || tellKept ? engine.onScreen() : undefined;
     // A list that let its rows go shows none: the rows its view holds then are not seen.
@@ -149,16 +158,38 @@ export function useListClient(engine: ListView, props: ListClientProps) {
   }, [engine, kept]);
   const viewed = useCallback(() => {
     const { onSeenRows: tellSeen, onKeepFrom: tellKept } = now.current;
-    if ((!tellSeen && !tellKept) || frame.current !== 0) return;
+    if (!tellSeen && !tellKept) return;
+    if (isPageHidden(docOf())) {
+      pendingReport.current = true;
+      return;
+    }
+    if (frame.current !== 0) return;
     frame.current = requestAnimationFrame(report);
   }, [report]);
-  useEffect(
-    () => () => {
-      cancelAnimationFrame(frame.current);
+  useEffect(() => {
+    const doc = docOf();
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (frame.current !== 0) {
+                cancelAnimationFrame(frame.current);
+                frame.current = 0;
+                pendingReport.current = true;
+              }
+            } else if (pendingReport.current) {
+              pendingReport.current = false;
+              viewed();
+            }
+          }, doc)
+        : () => {};
+    return () => {
+      stopVisibility();
+      if (frame.current !== 0) cancelAnimationFrame(frame.current);
       frame.current = 0;
-    },
-    [],
-  );
+      pendingReport.current = false;
+    };
+  }, [viewed]);
   // A commit with no pass (the same frame, another callback) still tells a new listener.
   useEffect(() => viewed(), [viewed, onSeenRows, onKeepFrom, sessionId]);
 

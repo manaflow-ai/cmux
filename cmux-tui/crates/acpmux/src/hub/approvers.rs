@@ -20,6 +20,7 @@
 //!   to a question cannot be swapped for another one on the way.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// At most this many approvers.
 pub const MAX_APPROVERS: usize = 16;
@@ -282,7 +283,7 @@ pub fn canonical_json(v: &Value, out: &mut String) {
         }
         Value::Object(o) => {
             let mut keys: Vec<&String> = o.keys().collect();
-            keys.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+            keys.sort_by_erased(|a, b| a.as_bytes().cmp(b.as_bytes()));
             out.push('{');
             for (i, k) in keys.into_iter().enumerate() {
                 if i > 0 {

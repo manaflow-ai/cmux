@@ -31,36 +31,57 @@ const ACT_MS = 500;
 const INPUT_MS = 500;
 /** Undeclared moves kept for `report()`. */
 const KEEP = 50;
+const ACTS_CAP = 32;
 
 export type MotionAudit = { stop(): void; report(): UndeclaredMove[] };
 
 export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => void): MotionAudit {
   const doc = win.document;
-  const kept: UndeclaredMove[] = [];
+  const keptRing: (UndeclaredMove | undefined)[] = [];
+  let keptHead = 0;
+  let keptCount = 0;
   let frames: JudgeFrame[] = [];
   let handle = 0;
   let started = 0;
   let quiet = 0;
   let stopped = false;
-  const acts: (() => void)[] = [];
+  const actsRing: ((() => void) | undefined)[] = [];
+  let actsHead = 0;
+  let actsCount = 0;
 
   const act = (event: MotionEvent, targets?: Element[]) => {
     const end = declareMove(
       { event, scope: targets ? "targets" : "all", ...(targets ? { targets } : {}), by: "person" },
       { ms: ACT_MS },
     );
-    acts.push(end);
-    if (acts.length > 32) acts.shift()?.();
+    const evicted = actsCount >= ACTS_CAP ? actsRing[actsHead] : undefined;
+    actsRing[actsHead] = end;
+    actsHead = (actsHead + 1) % ACTS_CAP;
+    if (actsCount < ACTS_CAP) actsCount += 1;
+    evicted?.();
   };
 
   const read = () => {
     const open = openDeclarations();
-    const targets = open.flatMap((declaration) => declaration.targets ?? []);
-    const samples = sampleBoxes(doc, targets, [...doc.querySelectorAll(MEDIA_SELECTOR)]);
-    frames.push({
-      samples,
-      declared: open.map(({ key, event, scope, once, strict, by }) => ({ key, event, scope, once, strict, by })),
-    });
+    const targets: Element[] = [];
+    const declared: JudgeFrame["declared"][number][] = [];
+    for (let i = 0; i < open.length; i += 1) {
+      const declaration = open[i]!;
+      const declTargets = declaration.targets;
+      if (declTargets) {
+        for (let t = 0; t < declTargets.length; t += 1) targets.push(declTargets[t]!);
+      }
+      declared.push({
+        key: declaration.key,
+        event: declaration.event,
+        scope: declaration.scope,
+        once: declaration.once,
+        strict: declaration.strict,
+        by: declaration.by,
+      });
+    }
+    const samples = sampleBoxes(doc, targets, Array.from(doc.querySelectorAll(MEDIA_SELECTOR)));
+    frames.push({ samples, declared });
   };
 
   const still = (a: JudgeFrame | undefined, b: JudgeFrame | undefined) => {
@@ -101,10 +122,12 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
     quiet = still(frames.at(-2), frames.at(-1)) ? quiet + 1 : 0;
     if (quiet >= QUIET_FRAMES || win.performance.now() - started > CAP_MS) {
       const verdict = judgeMotion(frames);
-      for (const move of verdict.moves) {
+      for (let i = 0; i < verdict.moves.length; i += 1) {
+        const move = verdict.moves[i]!;
         record(move);
-        kept.push(move);
-        if (kept.length > KEEP) kept.shift();
+        keptRing[keptHead] = move;
+        keptHead = (keptHead + 1) % KEEP;
+        if (keptCount < KEEP) keptCount += 1;
       }
       // The next burst starts from where this one ended: its last frames have rested.
       frames = frames.slice(-3);
@@ -201,7 +224,15 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
       drawn.port1.close();
       mutations.disconnect();
       shifts?.disconnect();
-      for (const end of acts) end();
+      const actStart = (actsHead - actsCount + ACTS_CAP) % ACTS_CAP;
+      for (let i = 0; i < actsCount; i += 1) {
+        const idx = (actStart + i) % ACTS_CAP;
+        const end = actsRing[idx];
+        actsRing[idx] = undefined;
+        end?.();
+      }
+      actsHead = 0;
+      actsCount = 0;
       win.removeEventListener("resize", onResize);
       win.removeEventListener("wheel", onInput, { capture: true });
       win.removeEventListener("scroll", onScroll, { capture: true });
@@ -214,6 +245,14 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
       stopHidden();
       doc.removeEventListener("visibilitychange", onVisible);
     },
-    report: () => [...kept],
+    report: () => {
+      if (keptCount === 0) return [];
+      const out: UndeclaredMove[] = [];
+      const start = (keptHead - keptCount + KEEP) % KEEP;
+      for (let i = 0; i < keptCount; i += 1) {
+        out.push(keptRing[(start + i) % KEEP]!);
+      }
+      return out;
+    },
   };
 }
