@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52367107994",
+  "recorded_at": "2026-12-28T19:38:40Z",
+  "reason": "cmux-tui fcf9017ac326 changes the image's cmux-tui (pinned a1099db29df6)",
+  "dry_run": false,
+  "cmux_tui": "fcf9017ac3267169dbde792b7492c1c7b8f31178",
+  "fixes": [
+    {
+      "sha": "fcf9017ac3267169dbde792b7492c1c7b8f31178",
+      "mergedAt": "2026-12-28T19:00:55Z",
+      "subject": "perf(cmux-stack-auth): zero-alloc JWT claims, stack header lookups, and single-pass redaction/errors (#90585)"
+    },
+    {
+      "sha": "934985cb7b63a5b3b059b65457e6735971255817",
+      "mergedAt": "2026-12-28T18:52:46Z",
+      "subject": "fix(cmux-tui-spec): scan extracted cmux-tui-hosts/machine_state_push in spec inventory (#90643)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T19:38:40Z",
+    "snapshot_id": "sh-ffa19ba5ca40435fb8aa211c3d07c400",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52367107994): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cbefda12176029aebf4712de5f7af94d676b1853",
+    "image": "cloud-native-auto-fcf9017a-52367107994-1",
+    "revision": "ci-52367107994-1",
+    "at": "2026-12-28T19:38:40Z"
+  },
+  "rolled_back": false
+}
