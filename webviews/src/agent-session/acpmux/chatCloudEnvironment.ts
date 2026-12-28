@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { AUTO_ENVIRONMENT, cloudStartEnvironment, type CloudEnvironmentPick } from "./cloudEnvironmentChoice";
 import { useSessionScopedState } from "./useSessionScopedState";
 
@@ -31,9 +31,21 @@ export function useChatCloudEnvironment(chat: string): {
   // chats reads Auto on Pass 1 with zero render-phase setState retries.
   const [own, setOwn] = useSessionScopedState<string | undefined>(chat, undefined);
   const current = chatEnvironmentPick(own);
-  // The same pick object while the pick stays: the composer takes it in its run mode
+  const activeChatRef = useRef(chat);
+  useLayoutEffect(() => {
+    activeChatRef.current = chat;
+  }, [chat]);
+  // The same pick object while the chat and its pick stay: the composer takes it in its run mode
   // rows, and a new object each render drew the composer again on every pane event.
-  const pick = useMemo<CloudEnvironmentPick>(() => ({ current, onPick: (id) => setOwn(id) }), [current, setOwn]);
+  const pick = useMemo<CloudEnvironmentPick>(
+    () => ({
+      current,
+      onPick: (id) => {
+        if (activeChatRef.current === chat) setOwn(id);
+      },
+    }),
+    [chat, current, setOwn],
+  );
   return {
     pick,
     forSend: (explicit, retry) => {
