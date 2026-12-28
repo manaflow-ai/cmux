@@ -61,10 +61,20 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
       }
       return cachedScroller;
     };
-    const measure = () => {
+    const prepareMeasure = (): (() => void) | undefined => {
       const scroller = getScroller();
-      write(scroller ? chatCut(scroller.getBoundingClientRect(), panel.getBoundingClientRect()) : undefined);
+      if (!scroller) {
+        if (written === undefined) return;
+        return () => write(undefined);
+      }
+      const scrollerRect = scroller.getBoundingClientRect();
+      // Ignore 0x0 hidden-tab collapse so hiding a tab preserves --acpmux-session-info-cut.
+      if (scrollerRect.width <= 0 && scrollerRect.height <= 0) return;
+      const next = chatCut(scrollerRect, panel.getBoundingClientRect());
+      if (next === written) return;
+      return () => write(next);
     };
+    const measure = () => prepareMeasure()?.();
     measure();
     // The panel opens sliding in (ui/presence.ts), which moves it without resizing it: the cut is
     // measured again where the slide ends, or it stays at the enter offset. Ignore child transitions
@@ -74,7 +84,7 @@ export function useChatCut(frame: RefObject<HTMLElement | null>, on: boolean, la
     };
     panel.addEventListener("transitionend", onTransitionEnd);
     const scroller = getScroller();
-    const stopResize = observeElementsResize([panel, scroller], measure);
+    const stopResize = observeElementsResize([panel, scroller], prepareMeasure);
     // Nodes added or removed in the panel: measured in the same task as the change, before it paints.
     const content = typeof MutationObserver === "function" ? new MutationObserver(measure) : undefined;
     content?.observe(panel, { childList: true, subtree: true });

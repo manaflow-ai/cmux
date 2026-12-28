@@ -112,12 +112,11 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
     }
     const row = element;
     const shares = new Map<string, { width: number; step: number }>();
-    const measure = () => {
-      // A header not laid out (a hidden pane) has no width to fit: fold nothing until it shows.
-      if (header.clientWidth <= 0) {
-        unshrink();
-        return setFold(0);
-      }
+    let observing = false;
+    const prepareMeasure = (): (() => void) | undefined => {
+      // A header not laid out (a hidden/parked pane) has no width to fit: preserve the last fold state
+      // so hiding a narrow pane never unfolds every button and flashes on tab return.
+      if (header.clientWidth <= 0) return;
       const style = getComputedStyle(header);
       const room =
         header.clientWidth -
@@ -149,44 +148,67 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       // one, so there is no flip-flop at an edge.
       const natural = width + steps.slice(0, folded.current).reduce((sum, step) => sum + step, 0) + (shrunk?.px ?? 0);
       const plan = headerFoldPlan(natural - room, ids.length, steps);
-      // The observer reports between the browser's layout and its paint: commit the fold now, so a
-      // header that does not fit is folded in the frame that first draws it, not one frame later.
-      if (plan.fold !== folded.current) flushSync(() => setFold(plan.fold));
-      const target = plan.shrink > 0 && tools.current ? foldTarget(tools.current, ids[plan.fold]) : null;
-      if (shrunk && shrunk.target !== target) unshrink();
-      if (!target) return;
+      const foldChanged = plan.fold !== folded.current;
       // Rounded to a device pixel's quarter: a sub-pixel width change on every step would lay the row out again
       // for nothing.
       const shrink = Math.round(plan.shrink * 4) / 4;
       const share = shares.get(ids[plan.fold]!) ?? { width: pitch - gap, step: pitch };
+      const preTarget =
+        !foldChanged && plan.shrink > 0 && tools.current ? foldTarget(tools.current, ids[plan.fold]) : null;
       if (
-        shrunk &&
-        shrunk.target === target &&
-        shrunk.px === shrink &&
-        shrunk.base === share.width &&
-        shrunk.step === share.step
+        !foldChanged &&
+        ((!preTarget && !shrunk) ||
+          (shrunk &&
+            shrunk.target === preTarget &&
+            shrunk.px === shrink &&
+            shrunk.base === share.width &&
+            shrunk.step === share.step))
       ) {
         return;
       }
-      if (!target.hasAttribute("data-header-shrink")) target.setAttribute("data-header-shrink", "");
-      target.style.setProperty("--acpmux-fold-base", `${share.width}px`);
-      target.style.setProperty("--acpmux-fold-shrink", `${shrink}px`);
-      target.style.setProperty("--acpmux-fold-left", `${Math.max(0, 1 - shrink / share.step)}`);
-      shrunk = { target, px: shrink, base: share.width, step: share.step };
+      const syncCommit = observing;
+      const toolsNode = tools.current;
+      const apply = () => {
+        // The observer reports between the browser's layout and its paint: commit the fold in Phase 2,
+        // so sibling observers read clean layout in Phase 1 and the folded row draws in the same frame.
+        if (plan.fold !== folded.current) {
+          if (syncCommit) flushSync(() => setFold(plan.fold));
+          else setFold(plan.fold);
+        }
+        const target = plan.shrink > 0 && toolsNode ? foldTarget(toolsNode, ids[plan.fold]) : null;
+        if (shrunk && shrunk.target !== target) unshrink();
+        if (!target) return;
+        if (
+          shrunk &&
+          shrunk.target === target &&
+          shrunk.px === shrink &&
+          shrunk.base === share.width &&
+          shrunk.step === share.step
+        ) {
+          return;
+        }
+        if (!target.hasAttribute("data-header-shrink")) target.setAttribute("data-header-shrink", "");
+        target.style.setProperty("--acpmux-fold-base", `${share.width}px`);
+        target.style.setProperty("--acpmux-fold-shrink", `${shrink}px`);
+        target.style.setProperty("--acpmux-fold-left", `${Math.max(0, 1 - shrink / share.step)}`);
+        shrunk = { target, px: shrink, base: share.width, step: share.step };
+      };
+      return apply;
     };
     // No read in this layout effect. Here it forced a style and layout of the whole page in the
     // middle of a chat's first commit, before the transcript placed its rows (about 19 ms of an
     // attach, goal chat-attach-p95). The observer's first report, which observe() always sends,
     // comes after the browser's own layout of that frame, where these reads cost nothing extra.
     const alreadyDelivered = hasDeliveredInitialResize(header) && hasDeliveredInitialResize(row);
-    const observer = createSharedResizeObserver(measure);
+    const observer = createSharedResizeObserver(prepareMeasure);
     observer.observe(header);
     observer.observe(row);
+    observing = true;
     let initFrame = 0;
     if (alreadyDelivered && typeof requestAnimationFrame === "function") {
       initFrame = requestAnimationFrame(() => {
         initFrame = 0;
-        measure();
+        prepareMeasure()?.();
       });
     }
     return () => {
