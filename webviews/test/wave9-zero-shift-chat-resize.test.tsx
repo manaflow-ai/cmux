@@ -276,18 +276,7 @@ describe("Wave 9 zero-shift chat resize & two-phase sharedResizeObserver", () =>
 
   test("SessionInfoPresence useDockHeight and usePaneRoom defer flushSync to Phase 2 and ignore 0x0 hidden-tab collapse", async () => {
     const mount = installDom();
-    const mod = (await import("../src/agent-session/acpmux/session-info/SessionInfoPresence")) as Record<
-      string,
-      unknown
-    >;
-    const useDockHeight = mod.useDockHeight as (shell: HTMLElement | null | undefined, on: boolean) => number;
-    const usePaneRoom = mod.usePaneRoom as (
-      shell: HTMLElement | null | undefined,
-      live: boolean,
-      beside: unknown,
-    ) => { width: number; side: number; height: number };
-    expect(typeof useDockHeight).toBe("function");
-    expect(typeof usePaneRoom).toBe("function");
+    const { useDockHeight, usePaneRoom } = await import("../src/agent-session/acpmux/session-info/sessionInfoRoom");
 
     const { observeElementResize } = await import("../src/ui/sharedResizeObserver");
 
