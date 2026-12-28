@@ -46,6 +46,7 @@ const CLASSIC_HOLD_MS = 600;
 // Release before opening the native confirmation. A held Return key must not also confirm it.
 function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: SetupCallFn }) {
   const [press, setPress] = useState<{ source: number | string; start: number } | null>(null);
+  const rejectedKey = useRef<"Enter" | " " | null>(null);
   const cancel = () => setPress(null);
   const review = () => call("cmux.onboarding.setup.switchToClassic");
 
@@ -70,6 +71,7 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
       disabled={disabled}
       aria-description="Hold for a moment, then release to review the switch. You can cancel before cmux quits."
       onPointerDown={(e) => {
+        rejectedKey.current = null;
         if (e.button === 0 && e.isPrimary && !e.ctrlKey) setPress({ source: e.pointerId, start: e.timeStamp });
       }}
       onPointerUp={(e) => {
@@ -83,10 +85,16 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
       }}
       onPointerLeave={cancel}
       onPointerCancel={cancel}
-      onBlur={cancel}
+      onBlur={() => {
+        rejectedKey.current = null;
+        cancel();
+      }}
       onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") {
+          rejectedKey.current = null;
+          return;
+        }
         if (
-          (e.key !== "Enter" && e.key !== " ") ||
           e.defaultPrevented ||
           e.nativeEvent.isComposing ||
           e.keyCode === 229 ||
@@ -94,8 +102,11 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
           e.ctrlKey ||
           e.altKey ||
           e.shiftKey
-        )
+        ) {
+          rejectedKey.current = e.key;
           return;
+        }
+        rejectedKey.current = null;
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) {
@@ -103,11 +114,19 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
         }
       }}
       onKeyUp={(e) => {
+        if (e.key === "Enter" && rejectedKey.current === "Enter") {
+          rejectedKey.current = null;
+        }
         if ((e.key !== "Enter" && e.key !== " ") || press?.source !== e.key) return;
         e.preventDefault();
         release(e.key, e.timeStamp);
       }}
       onClick={(e) => {
+        if (rejectedKey.current !== null) {
+          rejectedKey.current = null;
+          return;
+        }
+        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
         // VoiceOver and other assistive tools can activate a button without a physical press.
         if (e.detail === 0 && !press && !disabled) review();
       }}

@@ -113,9 +113,13 @@ describe("SetupModalApp keyboard guards", () => {
     expect(calls).toEqual(["cmux.onboarding.setup.close"]);
   });
 
-  test("ClassicSwitchButton does not swallow modified or IME Enter/Space keys", async () => {
+  test("ClassicSwitchButton suppresses native keyboard-generated clicks from rejected keys while preserving assistive click activation", async () => {
+    const calls: string[] = [];
     const client: PageClient = {
-      call: async () => ({}) as never,
+      call: async (op) => {
+        calls.push(op);
+        return {} as never;
+      },
       subscribe: async () => () => {},
       handle: () => () => {},
     };
@@ -140,13 +144,52 @@ describe("SetupModalApp keyboard guards", () => {
         { isComposing: true },
         { keyCode: 229 },
       ]) {
-        const event = keyEvent(key, init);
+        const down = keyEvent(key, init);
         await act(async () => {
-          classicBtn.dispatchEvent(event);
+          classicBtn.dispatchEvent(down);
+          // Simulate browser native button activation (detail === 0 click) for Enter (before keyup) or Space (after keyup).
+          if (key === "Enter") {
+            classicBtn.dispatchEvent(
+              new window.MouseEvent("click", {
+                bubbles: true,
+                cancelable: true,
+                detail: 0,
+                shiftKey: init.shiftKey,
+                metaKey: init.metaKey,
+                ctrlKey: init.ctrlKey,
+                altKey: init.altKey,
+              }),
+            );
+            classicBtn.dispatchEvent(
+              new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true, ...init }),
+            );
+          } else {
+            classicBtn.dispatchEvent(
+              new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true, ...init }),
+            );
+            classicBtn.dispatchEvent(
+              new window.MouseEvent("click", {
+                bubbles: true,
+                cancelable: true,
+                detail: 0,
+                shiftKey: init.shiftKey,
+                metaKey: init.metaKey,
+                ctrlKey: init.ctrlKey,
+                altKey: init.altKey,
+              }),
+            );
+          }
         });
-        expect(event.defaultPrevented).toBe(false);
+        expect(down.defaultPrevented).toBe(false);
       }
     }
+    expect(calls).toEqual([]);
+
+    // VoiceOver / assistive click (detail === 0 with no prior rejected key) still activates review().
+    await act(async () => {
+      classicBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+    });
+    expect(calls).toEqual(["cmux.onboarding.setup.switchToClassic"]);
 
     const plainEnter = keyEvent("Enter");
     await act(async () => {

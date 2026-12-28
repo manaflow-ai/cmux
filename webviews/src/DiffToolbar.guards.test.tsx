@@ -186,4 +186,61 @@ describe("DiffToolbar keyboard guards", () => {
     expect(plainEsc.defaultPrevented).toBe(true);
     expect(document.body.querySelector(".source-menu")).toBeNull();
   });
+
+  test("SourceMenu committed submenu trigger suppresses native click from modified Enter/Space and opens on plain Enter", async () => {
+    const model: ComponentProps<typeof SourceMenu>["model"] = {
+      selected: { id: "working", text: "Working tree", checked: true, target: { kind: "working" } },
+      sections: [
+        [
+          { id: "working", text: "Working tree", checked: true, target: { kind: "working" } },
+          {
+            id: "commits",
+            text: "Commits",
+            checked: false,
+            children: [{ id: "c1", text: "abc123", checked: false, target: { kind: "commit", sha: "abc123" } }],
+          },
+        ],
+      ],
+    } as unknown as ComponentProps<typeof SourceMenu>["model"];
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<SourceMenu additions={1} deletions={0} label={label} model={model} onSelect={() => {}} />);
+    });
+
+    const button = container.querySelector<HTMLButtonElement>(".source-pill-button")!;
+    await act(async () => {
+      button.click();
+    });
+
+    const submenuTrigger = Array.from(document.body.querySelectorAll<HTMLButtonElement>("[role=menuitem]")).find(
+      (el) => el.getAttribute("aria-haspopup") === "menu",
+    )!;
+    expect(submenuTrigger).toBeTruthy();
+    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // Shift+Enter + browser-synthesized native click must NOT toggle the submenu open.
+    await act(async () => {
+      const down = keyEvent("Enter", { shiftKey: true });
+      submenuTrigger.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(false);
+      submenuTrigger.dispatchEvent(
+        new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 0, shiftKey: true }),
+      );
+      submenuTrigger.dispatchEvent(
+        new window.KeyboardEvent("keyup", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("false");
+
+    // Plain Enter opens the submenu cleanly.
+    await act(async () => {
+      const plainEnter = keyEvent("Enter");
+      submenuTrigger.dispatchEvent(plainEnter);
+      expect(plainEnter.defaultPrevented).toBe(true);
+    });
+    expect(submenuTrigger.getAttribute("aria-expanded")).toBe("true");
+  });
 });

@@ -157,6 +157,7 @@ export function SourceMenu({
 }) {
   const [open, setOpen] = useState(false);
   const committedSubmenu = useHoverSubmenu();
+  const suppressSubmenuClickRef = useRef(false);
   const submenuEdges = useScrollEdges();
   const submenuRef = usePopupSettle<HTMLElement>(focusFirstMenuItem);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -260,14 +261,34 @@ export function SourceMenu({
                           aria-haspopup="menu"
                           aria-expanded={committedSubmenu.open}
                           data-checked={entry.checked}
-                          onClick={committedSubmenu.toggle}
+                          onPointerDown={() => {
+                            suppressSubmenuClickRef.current = false;
+                          }}
+                          onBlur={() => {
+                            suppressSubmenuClickRef.current = false;
+                          }}
+                          onClick={(event) => {
+                            if (suppressSubmenuClickRef.current) {
+                              suppressSubmenuClickRef.current = false;
+                              return;
+                            }
+                            if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                            committedSubmenu.toggle();
+                          }}
                           onKeyDown={(event) => {
-                            if (!isPlainKey(event)) return;
+                            if (!isPlainKey(event)) {
+                              if (event.key === "Enter" || event.key === " ") suppressSubmenuClickRef.current = true;
+                              return;
+                            }
+                            suppressSubmenuClickRef.current = false;
                             if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
                               event.preventDefault();
                               event.stopPropagation();
                               committedSubmenu.openNow();
                             }
+                          }}
+                          onKeyUp={(event) => {
+                            if (event.key === "Enter") suppressSubmenuClickRef.current = false;
                           }}
                         >
                           <span className="menu-label">{entryText(entry)}</span>
@@ -745,6 +766,7 @@ export function ViewMenuSubmenu({
   label: string;
 }) {
   const submenu = useHoverSubmenu();
+  const suppressClickRef = useRef(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const submenuRef = usePopupSettle<HTMLDivElement>(focusFirstMenuItem);
   return (
@@ -763,14 +785,34 @@ export function ViewMenuSubmenu({
         data-option={id}
         aria-haspopup="menu"
         aria-expanded={submenu.open}
-        onClick={submenu.toggle}
+        onPointerDown={() => {
+          suppressClickRef.current = false;
+        }}
+        onBlur={() => {
+          suppressClickRef.current = false;
+        }}
+        onClick={(event) => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          submenu.toggle();
+        }}
         onKeyDown={(event) => {
-          if (!isPlainKey(event)) return;
+          if (!isPlainKey(event)) {
+            if (event.key === "Enter" || event.key === " ") suppressClickRef.current = true;
+            return;
+          }
+          suppressClickRef.current = false;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();
             submenu.openNow();
           }
+        }}
+        onKeyUp={(event) => {
+          if (event.key === "Enter") suppressClickRef.current = false;
         }}
       >
         <Icon name={icon} />
