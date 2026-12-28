@@ -116,17 +116,34 @@ export interface Drag {
 
 /// A drag from a press at `start` (time `at`, in ms). The caller holds the thing (its timer
 /// stops) from the press to the release; `release` says where it goes.
+const DRAG_SAMPLE_CAP = 16;
+
 export function createDrag(start: Point, at: number): Drag {
   let offset: Point = { x: 0, y: 0 };
   let dragging = false;
-  const samples: { point: Point; at: number }[] = [{ point: start, at }];
+  const sampleX: number[] = [start.x];
+  const sampleY: number[] = [start.y];
+  const sampleAt: number[] = [at];
+  let sampleHead = 1;
+  let sampleCount = 1;
   const velocity = (now: number): Point => {
-    const recent = samples.filter((sample) => now - sample.at <= VELOCITY_WINDOW_MS);
-    const first = recent[0] ?? samples.at(-1)!;
-    const last = samples.at(-1)!;
-    const ms = last.at - first.at;
+    const lastIdx = (sampleHead - 1 + DRAG_SAMPLE_CAP) % DRAG_SAMPLE_CAP;
+    const lastAt = sampleAt[lastIdx]!;
+    const oldest = (sampleHead - sampleCount + DRAG_SAMPLE_CAP) % DRAG_SAMPLE_CAP;
+    let firstIdx = lastIdx;
+    for (let i = 0; i < sampleCount; i += 1) {
+      const idx = (oldest + i) % DRAG_SAMPLE_CAP;
+      if (now - sampleAt[idx]! <= VELOCITY_WINDOW_MS) {
+        firstIdx = idx;
+        break;
+      }
+    }
+    const ms = lastAt - sampleAt[firstIdx]!;
     if (ms <= 0) return { x: 0, y: 0 };
-    return { x: (last.point.x - first.point.x) / ms, y: (last.point.y - first.point.y) / ms };
+    return {
+      x: (sampleX[lastIdx]! - sampleX[firstIdx]!) / ms,
+      y: (sampleY[lastIdx]! - sampleY[firstIdx]!) / ms,
+    };
   };
   return {
     get dragging() {
@@ -138,8 +155,11 @@ export function createDrag(start: Point, at: number): Drag {
     move(point, now) {
       offset = { x: point.x - start.x, y: point.y - start.y };
       if (!dragging && Math.hypot(offset.x, offset.y) >= DRAG_SLOP) dragging = true;
-      samples.push({ point, at: now });
-      if (samples.length > 16) samples.shift();
+      sampleX[sampleHead] = point.x;
+      sampleY[sampleHead] = point.y;
+      sampleAt[sampleHead] = now;
+      sampleHead = (sampleHead + 1) % DRAG_SAMPLE_CAP;
+      if (sampleCount < DRAG_SAMPLE_CAP) sampleCount += 1;
       return offset;
     },
     release(point, now, box) {
