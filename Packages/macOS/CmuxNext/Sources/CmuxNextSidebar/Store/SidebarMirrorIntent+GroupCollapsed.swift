@@ -6,7 +6,7 @@ extension SidebarMirrorIntent {
     private static let groupCollapseTrueSuffix = Array(#","patch":{"collapsed":true}}]"#.utf8)
     private static let groupCollapseFalseSuffix = Array(#","patch":{"collapsed":false}}]"#.utf8)
 
-    ///  op setting  on , built directly into one UTF-8 buffer.
+    /// `group.update` op setting `collapsed` on `itemID`, built directly into one UTF-8 buffer.
     public static func groupCollapsed(itemID: String, collapsed: Bool, key: String) -> SidebarMirrorIntent {
         let suffix = collapsed ? groupCollapseTrueSuffix : groupCollapseFalseSuffix
         var bytes: [UInt8] = []
