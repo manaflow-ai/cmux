@@ -360,7 +360,7 @@ impl Mux {
             default_colors: crate::lock_rank::RankedMutex::new(
                 crate::lock_rank::LockRank::Leaf,
                 "mux.default_colors",
-                default_colors,
+                terminal_defaults::DefaultColorLayers::new(default_colors),
             ),
             durable_terminal_defaults: AtomicBool::new(has_terminal_defaults),
             sidebar_plugin: Mutex::new(SidebarPluginRuntime::default()),
