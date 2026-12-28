@@ -198,7 +198,7 @@ pub fn take_allow_large(args: &[String], takes_value: &[&str]) -> (Vec<String>, 
 
 /// Where the `--allow-large` of `folder` is kept: `<state>/link-sync/allow-large/<sha256>`.
 fn grant_path(folder: &Path) -> Option<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let state = TEST_STATE.with(|state| state.borrow().clone());
     #[cfg(not(test))]
     let state = None;
@@ -242,7 +242,7 @@ pub(super) fn allowed(folder: &Path) -> bool {
 
 /// The limits a copy runs with: [`MAX_BYTES`] and [`MAX_FILES`], or a test's own.
 fn limits() -> (u64, u64) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(limits) = TEST_LIMITS.with(std::cell::Cell::get) {
         return limits;
     }
@@ -251,7 +251,7 @@ fn limits() -> (u64, u64) {
 
 /// The first pass a copy past its limits sends: [`FIRST_BYTES`] and [`FIRST_FILES`], or a test's own.
 pub(super) fn first_limits() -> (u64, u64) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(limits) = TEST_FIRST.with(std::cell::Cell::get) {
         return limits;
     }
@@ -259,7 +259,7 @@ pub(super) fn first_limits() -> (u64, u64) {
     (super::estimate::within_budget(FIRST_BYTES), FIRST_FILES)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// A test's own first pass (bytes, files) for copies on its thread.
     pub(super) static TEST_FIRST: std::cell::Cell<Option<(u64, u64)>> =
@@ -273,7 +273,7 @@ thread_local! {
 }
 
 /// Runs `run` with a copy's limits at `bytes` and `files` on this thread (other modules' tests).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn with_test_limits<T>(bytes: u64, files: u64, run: impl FnOnce() -> T) -> T {
     TEST_LIMITS.with(|limits| limits.set(Some((bytes, files))));
     let out = run();

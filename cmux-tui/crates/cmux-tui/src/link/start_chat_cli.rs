@@ -966,61 +966,7 @@ fn folder_repo(local: &str) -> Option<String> {
     github_repo(&origin_url(&config)?)
 }
 
-/// Memory project id (`cmux link memory plan`): normalised remote, else the ledger's
-/// folder id; `None` if neither.
-pub(in crate::link) fn memory_project_id(
-    ledger: Option<&Path>,
-    folder: &Path,
-) -> anyhow::Result<Option<String>> {
-    let Some(local) = folder.to_str() else { return Ok(None) };
-    match ledger {
-        Some(ledger) => project::folder_key(ledger, local),
-        None => Ok(git_common_dir(folder)
-            .and_then(|dir| std::fs::read_to_string(dir.join("config")).ok())
-            .and_then(|config| origin_url(&config))
-            .and_then(|remote| project::remote_key(&remote))),
-    }
-}
-
-/// The start-chat ledger this Mac keeps, if it has a state folder.
-pub(in crate::link) fn default_ledger() -> Option<PathBuf> {
-    ledger::path()
-}
-
-/// Config dir of `folder`'s repo: nearest `.git`, via `gitdir:` and `commondir`.
-fn git_common_dir(folder: &Path) -> Option<PathBuf> {
-    let dot_git =
-        folder.ancestors().map(|dir| dir.join(".git")).find(|dot_git| dot_git.exists())?;
-    if dot_git.is_dir() {
-        return Some(dot_git);
-    }
-    let link = std::fs::read_to_string(&dot_git).ok()?;
-    let gitdir = link.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim();
-    let gitdir = dot_git.parent()?.join(gitdir);
-    match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(common) => Some(gitdir.join(common.trim())),
-        Err(_) => Some(gitdir),
-    }
-}
-
-/// Origin's `url` (last wins, as git).
-pub(super) fn origin_url(config: &str) -> Option<String> {
-    let mut in_origin = false;
-    let mut url = None;
-    for line in config.lines().map(str::trim) {
-        if let Some(section) = line.strip_prefix('[') {
-            let section = section.split(']').next().unwrap_or("");
-            let (name, sub) = section.split_once(char::is_whitespace).unwrap_or((section, ""));
-            in_origin = name.eq_ignore_ascii_case("remote") && sub.trim() == "\"origin\"";
-        } else if in_origin
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim().eq_ignore_ascii_case("url")
-        {
-            url = Some(value.trim().trim_matches('"').to_string());
-        }
-    }
-    url
-}
+pub(super) use cmux_tui_link_sync::project_id::{git_common_dir, origin_url};
 
 /// GitHub URL's `owner/name` (any form); else None.
 pub(super) fn github_repo(url: &str) -> Option<String> {

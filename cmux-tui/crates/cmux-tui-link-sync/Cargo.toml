@@ -11,6 +11,11 @@ description = "Link folder sync, git seed CLI, machine capability gate, and timi
 [lints]
 workspace = true
 
+[features]
+default = []
+# Test seams for cmux-tui's unit tests, never enabled in shipped builds.
+test-support = []
+
 [target.'cfg(unix)'.dependencies]
 anyhow.workspace = true
 base64.workspace = true
