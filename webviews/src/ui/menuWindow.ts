@@ -119,19 +119,31 @@ export class MenuWindow {
     let target: number | undefined;
     switch (event.key) {
       case "ArrowDown":
-        if (event.shiftKey) return false;
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = from < 0 ? 0 : (from + 1) % this.total;
         break;
       case "ArrowUp":
-        if (event.shiftKey) return false;
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = from < 0 ? this.total - 1 : (from - 1 + this.total) % this.total;
         break;
       case "Home":
-        if (event.shiftKey) return false;
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = 0;
         break;
       case "End":
-        if (event.shiftKey) return false;
+        if (event.shiftKey) {
+          (event as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+          return false;
+        }
         target = this.total - 1;
         break;
       default:
