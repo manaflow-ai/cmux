@@ -339,7 +339,7 @@ async fn batch_run_preserves_order_isolates_failures_and_errors_nonzero() -> Res
         }
     });
 
-    let client = Arc::new(Client::connect(&socket).await?);
+    let client = Client::connect(&socket).await?;
     let args = HistoryArgs {
         sessions: vec!["missing-chat".into(), "ok-chat".into()],
         ..Default::default()
