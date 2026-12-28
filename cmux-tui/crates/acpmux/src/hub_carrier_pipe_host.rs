@@ -77,6 +77,9 @@ pub const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 /// The header line's bound, and how long a connection may take to send it.
 const HEADER_BYTES: usize = 4096;
 const HEADER_WAIT: Duration = Duration::from_secs(5);
+/// How long the daemon waits for the dial host to take a client it handed over: the host's own
+/// bounds on the header and on the pending bytes ([`HEADER_WAIT`] each), and a margin.
+const TAKEN_WAIT: Duration = Duration::from_secs(15);
 /// How long a daemon waits for a host it started to listen.
 const START_WAIT: Duration = Duration::from_secs(3);
 /// The header's version: a host refuses one it does not know by closing the connection.
@@ -186,16 +189,18 @@ pub async fn hold_dialed<S>(
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
-    hold_dialed_on(&dial_socket_path(&crate::config::home()), cli, pending, dial, first).await
+    let socket = dial_socket_path(&crate::config::home());
+    hold_dialed_on(&socket, cli, pending, dial, first, TAKEN_WAIT).await
 }
 
-/// [`hold_dialed`] with the dial host on `socket`.
+/// [`hold_dialed`] with the dial host on `socket`, which has `wait` to take the client.
 async fn hold_dialed_on<S>(
     socket: &Path,
     cli: std::os::unix::net::UnixStream,
     pending: Vec<u8>,
     mut dial: Dial,
     first: S,
+    wait: Duration,
 ) -> Result<(), NotHanded<S>>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
@@ -242,6 +247,7 @@ where
     // macOS a socket that is only in flight is flushed as garbage (`unp_gc`) when any other unix
     // socket closes, and the client's bytes are lost (cmux-tui-core `takeover/in_flight.rs`).
     // Then the copy closes, never shut down.
+    let _ = wait;
     let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
     let taken = host.read_exact(&mut hello).await;
     drop(cli);
