@@ -1,5 +1,10 @@
 use super::*;
 use crate::config::{Config, StoreMode};
+
+#[cfg(feature = "hub-carrier")]
+#[path = "mesh_book_same_host_tests.rs"]
+mod same_host;
+
 use crate::mesh::{BookDaemon, Heartbeat, SessionRow};
 
 fn hub() -> Arc<Hub> {
