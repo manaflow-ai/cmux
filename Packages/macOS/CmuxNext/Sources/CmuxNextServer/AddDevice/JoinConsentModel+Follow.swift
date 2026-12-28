@@ -105,10 +105,25 @@ extension JoinConsentModel {
     }
 
     /// The sheet goes away with no answer written; the same ask shows again after a while (``cameForward(at:)``).
+    /// Also while a Not now is being kept, which goes on and counts; never over a grant still landing.
     func putAway(at now: ContinuousClock.Instant = .now) {
-        guard !writing, ask != nil else { return }
+        guard !writing || declining, let ask else { return }
+        away = PutAway(at: now, account: ask.account ?? consent?.account)
         dismissAsk()
-        putAwayAt = now
+    }
+
+    /// An ask put away with no answer: when, and the account it was for (nil when none was known).
+    struct PutAway {
+        var at: ContinuousClock.Instant
+        var account: String?
+    }
+
+    /// SECURITY: an ask was put away and its time is not over: no ask for that account shows, whatever the other
+    /// machine sends (each new request gives acpmux's refusal a new time). An unknown account counts as the same one.
+    func staysAway(for refusal: JoinConsentRefusal, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard let away, now - away.at < Self.putAwayFor else { return false }
+        guard let was = away.account, let account = refusal.account ?? consent?.account else { return true }
+        return was == account
     }
 
     /// How long an ask put away with no answer stays away.
@@ -117,8 +132,8 @@ extension JoinConsentModel {
     /// cmux came to the front: acpmux is read again, and another Mac's ask put away long enough ago shows again (any
     /// program may have put it away). One the person answered does not.
     public func cameForward(at now: ContinuousClock.Instant = .now) async {
-        if let putAwayAt, now - putAwayAt >= Self.putAwayFor {
-            self.putAwayAt = nil
+        if let away, now - away.at >= Self.putAwayFor {
+            self.away = nil
             shownSignedInAsk = nil
         }
         await refresh()

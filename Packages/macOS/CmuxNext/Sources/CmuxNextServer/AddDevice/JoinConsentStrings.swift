@@ -98,6 +98,10 @@ public nonisolated struct JoinConsentStrings {
     static var confirmCancelled: String {
         s("devices.join.confirmCancelled", "Still off: Touch ID or your login password was cancelled, so this Mac could not confirm it was you.")
     }
+    /// The person was confirmed; the account the grant is for could not be read.
+    static var accountUnread: String {
+        s("devices.join.accountUnread", "Still off: this Mac could not read which account it is joined as. Try again.")
+    }
     static func acpmuxRefused(_ said: String) -> String {
         String(format: s("devices.join.acpmuxRefused", "cmux's background service did not take it: %@"), said)
     }
@@ -130,6 +134,8 @@ public nonisolated struct JoinConsentStrings {
     static var askNote: String { s("devices.join.ask.note", "You can change this later in Settings > Devices.") }
     /// Allow and Deny take only a click; the switch in Settings is the way for a person who uses none.
     static var askMouseNote: String { s("devices.join.ask.mouseNote", "Without a mouse, use Settings > Devices.") }
+    /// Not now that was not kept: the sheet stays up.
+    static var notNowNotSaved: String { s("devices.join.ask.notNowNotSaved", "Not saved: this Mac could not store your answer. Try again.") }
     static var deny: String { s("devices.join.ask.deny", "Deny") }
     /// The sheet's decline: Not now for a workspace ask (it is answered once), Deny otherwise.
     static func decline(_ surface: JoinConsentSurface) -> String {

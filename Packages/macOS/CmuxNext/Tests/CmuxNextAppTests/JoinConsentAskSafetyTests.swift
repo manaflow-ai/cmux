@@ -11,7 +11,7 @@ import Testing
 @MainActor @Suite(.serialized) struct JoinConsentAskSafetyTests {
     typealias Fake = JoinConsentTests.Fake
 
-    private func asked(from: String = "studio-mini", account: String? = nil) -> Fake {
+    func asked(from: String = "studio-mini", account: String? = nil) -> Fake {
         let fake = Fake()
         fake.enabled = false
         fake.record = JoinConsentRecord(lastRefusal: .signedInMachines, consentRequired: true, lastRefusalFrom: from,
@@ -94,7 +94,14 @@ import Testing
         #expect(sheet.model.ask == nil, "the same ask comes back at once")
         fake.record.lastRefusalAt = 3000
         await sheet.model.refresh()
-        #expect(sheet.model.ask != nil, "a new one shows")
+        #expect(sheet.model.ask == nil, "a new one brings the sheet back before its time")
+        fake.enabled = true
+        fake.record.lastRefusal = .control
+        await sheet.model.refresh()
+        #expect(sheet.model.ask == nil && !fake.askShown, "another surface's does too")
+        fake.record.lastRefusal = .signedInMachines
+        await sheet.model.cameForward(at: .now + .seconds(10 * 60))
+        #expect(sheet.model.ask != nil, "shown again after its time")
     }
 
     /// The name is the other machine's own word: one plain line, and the sheet says so.
@@ -197,11 +204,52 @@ import Testing
         #expect(model.ask == nil, "only cmux coming to the front shows it")
         await model.cameForward(at: start + .seconds(10 * 60))
         #expect(model.ask?.requester == "studio-mini")
-        // The person's Not now is final, also when acpmux did not take it.
-        fake.takes = false
+        // The person's Not now is final.
         _ = await model.answer(allow: false)
         await model.cameForward(at: start + .seconds(3600))
         #expect(model.ask == nil && fake.writes == ["signedInMachines false"])
+    }
+
+    /// A Not now that was not kept never looks as if it was: the sheet stays up and says so. A second one that is not
+    /// kept either puts the sheet away with no answer, so a broken acpmux never leaves it up, and the ask comes back.
+    @Test(arguments: ["read", "line", "set"]) func aNotNowThatIsNotKeptSaysSo(fails: String) async {
+        let fake = asked(account: "user_1")
+        let base = fake.services()
+        let broken = Counter()
+        let model = JoinConsentModel(services: JoinConsentServices(
+            status: base.status, openLine: { broken.value == 1 && fails == "line" ? nil : await base.openLine() }, enabled: base.enabled,
+            confirmOwner: base.confirmOwner, askShown: base.askShown, markAskShown: base.markAskShown))
+        await model.refresh()
+        broken.value = 1
+        fake.readFails = fails == "read"
+        fake.takes = fails != "set"
+        #expect(await model.answer(allow: false) != nil)
+        #expect(model.ask != nil && model.askError == JoinConsentStrings.notNowNotSaved)
+        let start = ContinuousClock.now
+        #expect(await model.answer(allow: false) != nil)
+        #expect(model.ask == nil)
+        broken.value = 0
+        (fake.readFails, fake.takes) = (false, true)
+        await model.cameForward(at: start + .seconds(11 * 60))
+        #expect(model.ask != nil, "it was never answered")
+        #expect(await model.answer(allow: false) == nil)
+        #expect(model.ask == nil && model.askError == nil && fake.record.signedInMachines == false)
+    }
+
+    /// An account that can't be read is no proof of the one that was asked, for Allow too.
+    @Test func anUnreadAccountGrantsNothing() async {
+        let fake = asked()
+        let base = fake.services()
+        let model = JoinConsentModel(services: JoinConsentServices(
+            status: base.status, openLine: base.openLine, enabled: base.enabled,
+            confirmOwner: { surface in
+                fake.readFails = true
+                return await base.confirmOwner(surface)
+            }, askShown: base.askShown, markAskShown: base.markAskShown))
+        await model.refresh()
+        #expect(await model.answer(allow: true) != nil)
+        #expect(fake.confirms.count == 1 && fake.writes.isEmpty && model.ask != nil)
+        #expect(model.askError != nil && model.askError != JoinConsentStrings.onFailed, "Touch ID did confirm the person")
     }
 
     /// Not now is kept for good, so it too is only for the account that was asked. Turning the switch off always goes through.
@@ -222,7 +270,7 @@ import Testing
     }
 
     /// Counts join status reads (each starts a process and asks the hub).
-    private func counting(_ fake: Fake, status: @escaping @MainActor (Int) -> JoinStatus?) -> (JoinConsentModel, () -> Int) {
+    func counting(_ fake: Fake, status: @escaping @MainActor (Int) -> JoinStatus?) -> (JoinConsentModel, () -> Int) {
         let base = fake.services()
         let count = Counter()
         let model = JoinConsentModel(services: JoinConsentServices(
@@ -230,7 +278,7 @@ import Testing
             confirmOwner: base.confirmOwner, askShown: base.askShown, markAskShown: base.markAskShown))
         return (model, { count.value })
     }
-    private final class Counter { var value = 0 }
+    final class Counter { var value = 0 }
 
     /// With the Labs switch off a run of changes in the folder is few reads, and the last change still counts.
     @Test(.timeLimit(.minutes(1))) func aRunOfChangesReadsSeldomAndNeverLosesTheLast() async throws {
