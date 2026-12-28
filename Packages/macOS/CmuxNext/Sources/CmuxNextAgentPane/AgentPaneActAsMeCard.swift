@@ -51,13 +51,11 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
             }
             body()
             if let up = eventInHand(), up.type == .leftMouseUp { endClick(up) }
-        case .leftMouseDragged, .pressure:
-            body()
         case .leftMouseUp:
             body()
             endClick(event)
         default:
-            personDown = nil
+            if !CmuxDialogPersonClick.keepsClick(event.type) { personDown = nil }
             body()
         }
     }
