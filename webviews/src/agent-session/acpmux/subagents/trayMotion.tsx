@@ -15,7 +15,7 @@
 //   and out as the new roll in, both opaque, so no frame is blank and none shows both at once.
 // Reduce Motion, the host's motion switch (`data-agent-motion="off"`, a 0 ms token) and a page that
 // is away apply every change at once, and no copy is made.
-import { Fragment, useRef, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Sign, signed } from "../../../ui/Typography";
 import { onAnimationDone } from "../../../ui/motion/animationDone";
 import { TextRoll } from "../../../ui/motion/TextRoll";
@@ -50,18 +50,28 @@ export function Tick({
   steadyCounts?: boolean;
   slide?: boolean;
 }): ReactNode {
-  // `rolled` is the text whose numbers are rolling out, for a numbers-only change; `turn` counts them.
-  const [counts, setCounts] = useState<{ text: string; rolled?: string; turn: number }>({ text, turn: 0 });
+  // `roll` holds the outgoing text for a numbers-only change while its digits roll; `turn` counts them.
+  const [roll, setRoll] = useState<{ text: string; rolled: string; turn: number } | undefined>(undefined);
   const cell = useRef<HTMLSpanElement>(null);
-  let shown = counts;
-  if (counts.text !== text) {
-    const numbersOnly = steadyCounts && sameWords(counts.text, text);
+  const prevText = useRef(text);
+  useLayoutEffect(() => {
+    const previous = prevText.current;
+    prevText.current = text;
+    if (previous === text) return;
+    const numbersOnly = steadyCounts && sameWords(previous, text);
     const moves = numbersOnly && cell.current ? motionAllowed(cell.current) : false;
-    shown = { text, rolled: moves ? counts.text : undefined, turn: counts.turn + 1 };
-    setCounts(shown);
-  }
-  const turn = shown.turn;
-  const settled = () => setCounts((current) => (current.turn !== turn ? current : { ...current, rolled: undefined }));
+    if (moves) {
+      setRoll((current) => ({ text, rolled: previous, turn: (current?.turn ?? 0) + 1 }));
+    } else {
+      setRoll((current) => (current ? undefined : current));
+    }
+  }, [text, steadyCounts]);
+  const activeRoll = roll && roll.text === text ? roll : undefined;
+  const settled = () => {
+    if (!activeRoll) return;
+    const turn = activeRoll.turn;
+    setRoll((current) => (current && current.turn === turn ? undefined : current));
+  };
   return (
     <TextRoll
       cellRef={cell}
@@ -71,7 +81,7 @@ export function Tick({
       className={className}
       attributes={{ "data-slide": slide || undefined }}
     >
-      {shown.rolled !== undefined ? rolling(shown.rolled, shown.text, settled) : signed(shown.text)}
+      {activeRoll ? rolling(activeRoll.rolled, text, settled) : signed(text)}
     </TextRoll>
   );
 }

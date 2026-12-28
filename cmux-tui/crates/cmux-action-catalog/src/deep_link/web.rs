@@ -31,8 +31,8 @@ pub fn app_link(url: &str, link_scheme: &str, has_chief: bool) -> Option<DeepLin
     let link = read_components(&components, CHIEF_SCHEME)
         .or_else(|| read_components(&components, link_scheme))
         .or_else(|| {
-            let other = components.lower_scheme().filter(|s| is_build_scheme(s))?;
-            read_components(&components, &other)
+            let other = components.scheme.as_deref().filter(|s| is_build_scheme_ignore_case(s))?;
+            read_components(&components, other)
         })
         .map(|parsed| parsed.link)
         .or_else(|| group_web_components(&components))?;
@@ -134,8 +134,10 @@ fn agent_web_query(c: &Components) -> Option<Vec<QueryItem>> {
     (path == ["deeplink", "agent"]).then(|| c.query_items().unwrap_or_default())
 }
 
-fn named<'a>(query: &'a [QueryItem], name: &str) -> Vec<&'a QueryItem> {
-    query.iter().filter(|q| q.name == name).collect()
+fn single_named<'a>(query: &'a [QueryItem], name: &str) -> Option<&'a QueryItem> {
+    let mut matches = query.iter().filter(|q| q.name == name);
+    let only = matches.next()?;
+    matches.next().is_none().then_some(only)
 }
 
 /// The agent link an https agent session link names (`https://cmux.com/deeplink/agent?harness=
@@ -143,56 +145,50 @@ fn named<'a>(query: &'a [QueryItem], name: &str) -> Vec<&'a QueryItem> {
 /// other URL and for the opaque `?id=` form.
 pub fn agent_web(url: &str) -> Option<DeepLink> {
     let query = agent_web_query(&Components::parse(url))?;
-    let one = |name: &str| {
-        let items = named(&query, name);
-        if let [only] = items.as_slice() { only.value.clone() } else { None }
-    };
-    let harness = one("harness")?;
-    let session = one("session")?;
+    let harness = single_named(&query, "harness")?.value.as_deref()?;
+    let session = single_named(&query, "session")?.value.as_deref()?;
     // The native form, read as the parser reads it: the two values are its path, the hints its
     // query, every value as written.
+    let mut encoded_path = String::with_capacity(harness.len() + session.len() + 2);
+    encoded_path.push('/');
+    push_encoded_part(&mut encoded_path, harness);
+    encoded_path.push('/');
+    push_encoded_part(&mut encoded_path, session);
+    let mut encoded_query = String::new();
+    for q in query.iter().filter(|q| matches!(q.name.as_str(), "host" | "name" | "message")) {
+        if !encoded_query.is_empty() {
+            encoded_query.push('&');
+        }
+        push_encoded_part(&mut encoded_query, &q.name);
+        if let Some(value) = &q.value {
+            encoded_query.push('=');
+            push_encoded_part(&mut encoded_query, value);
+        }
+    }
     let native = Components {
         scheme: Some(CHIEF_SCHEME.to_owned()),
         host: Some("agent".to_owned()),
-        encoded_path: format!("/{}/{}", encode_path_part(&harness), encode_path_part(&session)),
-        encoded_query: {
-            let hints: Vec<String> = query
-                .iter()
-                .filter(|q| ["host", "name", "message"].contains(&q.name.as_str()))
-                .map(|q| match &q.value {
-                    Some(value) => {
-                        format!("{}={}", encode_query_part(&q.name), encode_query_part(value))
-                    }
-                    None => encode_query_part(&q.name),
-                })
-                .collect();
-            (!hints.is_empty()).then(|| hints.join("&"))
-        },
+        encoded_path,
+        encoded_query: (!encoded_query.is_empty()).then_some(encoded_query),
         ..Components::default()
     };
     let link = read_components(&native, CHIEF_SCHEME)?.link;
     link.target.is_agent().then_some(link)
 }
 
-fn encode(text: &str, keep: impl Fn(u8) -> bool) -> String {
-    let mut out = String::with_capacity(text.len());
+fn push_encoded_part(out: &mut String, text: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for b in text.bytes() {
-        if keep(b) {
-            out.push(b as char);
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            let hi = HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+            out.push('%');
+            out.push(char::from(hi));
+            out.push(char::from(lo));
         }
     }
-    out
-}
-
-/// A path segment: everything but unreserved characters is escaped, so it decodes to itself.
-fn encode_path_part(text: &str) -> String {
-    encode(text, |b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
-}
-
-fn encode_query_part(text: &str) -> String {
-    encode_path_part(text)
 }
 
 /// The harness session id an https agent link names when it names no harness (`?session=&host=`).
@@ -201,10 +197,8 @@ pub fn agent_web_session(url: &str) -> Option<String> {
     if query.iter().any(|q| q.name == "harness") {
         return None;
     }
-    let sessions = named(&query, "session");
-    let [only] = sessions.as_slice() else { return None };
-    let session = only.value.clone()?;
-    is_agent_session(&session).then_some(session)
+    let session = single_named(&query, "session")?.value.as_deref()?;
+    is_agent_session(session).then(|| session.to_owned())
 }
 
 /// The opaque agent reference (`aid-` and 20 lowercase hex digits) a link names in place of a
@@ -212,19 +206,32 @@ pub fn agent_web_session(url: &str) -> Option<String> {
 /// `https://cmux.com/deeplink/agent?id=aid-…`. Nil for any other URL, for one that also names a
 /// harness or session, and for an `id` written twice.
 pub fn agent_reference(url: &str, link_scheme: &str) -> Option<String> {
-    let c = Components::parse(url);
-    let query = match agent_web_query(&c) {
+    agent_reference_components(&Components::parse(url), link_scheme)
+}
+
+pub(super) fn is_build_scheme_ignore_case(scheme: &str) -> bool {
+    if scheme.bytes().all(|b| !b.is_ascii_uppercase()) {
+        is_build_scheme(scheme)
+    } else {
+        is_build_scheme(&scheme.to_ascii_lowercase())
+    }
+}
+
+fn agent_reference_components(c: &Components, link_scheme: &str) -> Option<String> {
+    let query = match agent_web_query(c) {
         Some(web) => web,
         None => {
-            let scheme = c.lower_scheme()?;
-            let path = c.path();
-            if !(scheme == link_scheme.to_lowercase() || is_build_scheme(&scheme))
-                || c.lower_host().as_deref() != Some("agent")
-                || !(path.is_empty() || path == "/")
+            let scheme = c.scheme.as_deref()?;
+            if !(c.scheme_eq_lower(link_scheme) || is_build_scheme_ignore_case(scheme))
+                || !c.host_eq_lower("agent")
                 || c.user.is_some()
                 || c.has_port
                 || c.fragment.is_some()
             {
+                return None;
+            }
+            let path = c.path_cow();
+            if !(path.is_empty() || path == "/") {
                 return None;
             }
             c.query_items().unwrap_or_default()
@@ -233,19 +240,18 @@ pub fn agent_reference(url: &str, link_scheme: &str) -> Option<String> {
     if query.iter().any(|q| q.name == "harness" || q.name == "session") {
         return None;
     }
-    let ids = named(&query, "id");
-    let [only] = ids.as_slice() else { return None };
-    let id = only.value.clone()?;
-    is_agent_reference(&id).then_some(id)
+    let id = single_named(&query, "id")?.value.as_deref()?;
+    is_agent_reference(id).then(|| id.to_owned())
 }
 
 /// Whether `url` opens an agent's chat: an agent link in `link_scheme` or any build's scheme
 /// (`is_build_scheme`), or an opaque reference.
 pub fn opens_agent_chat(url: &str, link_scheme: &str) -> bool {
-    agent_reference(url, link_scheme).is_some()
-        || super::read(url, link_scheme).is_some_and(|parsed| parsed.link.target.is_agent())
-        || Components::parse(url).lower_scheme().filter(|s| is_build_scheme(s)).is_some_and(|s| {
-            super::read(url, &s).is_some_and(|parsed| parsed.link.target.is_agent())
+    let c = Components::parse(url);
+    agent_reference_components(&c, link_scheme).is_some()
+        || read_components(&c, link_scheme).is_some_and(|parsed| parsed.link.target.is_agent())
+        || c.scheme.as_deref().filter(|s| is_build_scheme_ignore_case(s)).is_some_and(|s| {
+            read_components(&c, s).is_some_and(|parsed| parsed.link.target.is_agent())
         })
 }
 
@@ -260,9 +266,8 @@ pub fn is_agent_reference(text: &str) -> bool {
 /// A settings link's path (`URL.path`, lowercased) when `url` is one in `cmux` or `link_scheme`.
 pub fn settings_path(url: &str, link_scheme: &str) -> Option<String> {
     let c = Components::parse(url);
-    let scheme = c.lower_scheme()?;
-    ((scheme == CHIEF_SCHEME || scheme == link_scheme.to_lowercase())
-        && c.lower_host().as_deref() == Some("settings"))
+    ((c.scheme_eq_lower(CHIEF_SCHEME) || c.scheme_eq_lower(link_scheme))
+        && c.host_eq_lower("settings"))
     .then(|| c.url_path().to_lowercase())
 }
 

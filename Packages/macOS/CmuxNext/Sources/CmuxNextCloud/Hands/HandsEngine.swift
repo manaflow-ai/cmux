@@ -42,8 +42,8 @@ final class HandsEngine {
 
     /// Sends one command (`t`), starting the child first when it is not running.
     func send(_ command: [String: Any]) {
-        guard let line = try? JSONSerialization.data(withJSONObject: command) else { return }
-        let data = line + Data("\n".utf8)
+        guard var data = JSONCoders.jsonData(foundation: command, fragmentsAllowed: false) else { return }
+        data.append(0x0A)
         if let input {
             writes.async { try? input.write(contentsOf: data) }
             return
@@ -127,7 +127,7 @@ final class HandsEngine {
             (self.process, self.input) = (started.process, started.writer)
             // task-owner: HandsEngine.launch: reads the child's stdout until it ends (the child exited).
             self.reader = Task { [weak self] in
-                for await line in started.lines { self?.handle(line) }
+                for await line in started.lines { await self?.handle(line) }
                 self?.ended()
             }
             let lines = self.outbox
@@ -189,14 +189,15 @@ final class HandsEngine {
         return Started(process: process, writer: writer, lines: lines)
     }
 
-    private func handle(_ line: IncomingLine) {
+    private func handle(_ line: IncomingLine) async {
         switch line {
         case let .replySuccess(id, data):
             waiting.removeValue(forKey: id)?.resume(returning: .success(data))
         case let .replyFailure(id, refusal):
             waiting.removeValue(forKey: id)?.resume(returning: .failure(refusal))
         case let .event(raw):
-            guard let object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+            guard let object = await JSONCoders.decodeObjectOffMain(Data(raw.utf8)),
+                  !Task.isCancelled,
                   let event = object["event"] as? String else { return }
             onEvent?(event, object)
         }

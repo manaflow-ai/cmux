@@ -22,10 +22,11 @@ const REQUIRED: [&str; 9] = [
     "locales/loader.js",
 ];
 
-/// Writes `$OUT_DIR/browser_app_assets.rs`: `SHIPPED`, the files of
-/// `ACPMUX_BUNDLED_APP_ASSETS_DIR` (the output of `build-agent-pane-web.sh`) sorted by
-/// path, each zstd-packed by `cmux_embed`. Without the variable it is empty and the
-/// daemon reads the pane from disk (`app_assets.rs`).
+/// Writes `$OUT_DIR/browser_app_assets.rs`: `SHIPPED_BUNDLE` + `SHIPPED_INDEX`, the
+/// files of `ACPMUX_BUNDLED_APP_ASSETS_DIR` (the output of `build-agent-pane-web.sh`)
+/// concatenated by extension/directory into one solid `cmux_embed::PackedStr` (~225 KiB
+/// smaller than per-file zstd-19 frames, plus fewer static relocations). Without the
+/// variable the index is empty and the daemon reads the pane from disk (`app_assets.rs`).
 fn browser_assets() -> Result<()> {
     println!("cargo:rerun-if-env-changed=ACPMUX_BUNDLED_APP_ASSETS_DIR");
     println!("cargo:rerun-if-changed=src/server/app_asset_paths.rs");
@@ -33,21 +34,49 @@ fn browser_assets() -> Result<()> {
         Some(directory) => pane_files(&std::fs::canonicalize(directory)?)?,
         None => Vec::new(),
     };
-    files.sort();
-    // An array by value: a `PackedStr` holds a `OnceLock`, which a static may own but not borrow.
-    let mut generated =
-        format!("static SHIPPED: [(&str, cmux_embed::PackedStr); {}] = [\n", files.len());
+    let out =
+        PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?);
+    if files.is_empty() {
+        let generated = concat!(
+            "static SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = None;\n",
+            "static SHIPPED_INDEX: &[(&str, usize, usize)] = &[];\n",
+        );
+        return write_if_changed(&out.join("browser_app_assets.rs"), generated.as_bytes());
+    }
+
+    // Group files by extension and directory inside the solid stream so similar JS, CSS,
+    // and locale files sit adjacent for cross-file zstd-19 matches.
+    fn sort_key(name: &str) -> (&str, &str, &str) {
+        let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+        let dir = name.split_once('/').map_or("", |(d, _)| d);
+        (ext, dir, name)
+    }
+    files.sort_by(|(a, _), (b, _)| sort_key(a).cmp(&sort_key(b)));
+
+    let mut bundle = String::new();
+    let mut index: Vec<(&str, usize, usize)> = Vec::with_capacity(files.len());
     for (name, file) in &files {
         println!("cargo:rerun-if-changed={}", file.display());
-        let path = file
-            .to_str()
-            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", file.display())))?;
-        let _ =
-            writeln!(generated, "    ({name:?}, cmux_embed::packed_str!(include_str!({path:?}))),");
+        let content = std::fs::read_to_string(file)?;
+        let start = bundle.len();
+        bundle.push_str(&content);
+        index.push((name.as_str(), start, content.len()));
+    }
+    let bundle_path = out.join("browser_app_bundle.txt");
+    write_if_changed(&bundle_path, bundle.as_bytes())?;
+    let bundle_path_str = bundle_path
+        .to_str()
+        .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", bundle_path.display())))?;
+
+    index.sort_by_key(|&(name, _, _)| name);
+    let mut generated = format!(
+        "static SHIPPED_BUNDLE_DATA: cmux_embed::PackedStr =\n    cmux_embed::packed_str!(include_str!({bundle_path_str:?}));\nstatic SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = Some(&SHIPPED_BUNDLE_DATA);\nstatic SHIPPED_INDEX: &[(&str, usize, usize)] = &[\n"
+    );
+    for (name, start, len) in index {
+        let _ = writeln!(generated, "    ({name:?}, {start}, {len}),");
     }
     generated.push_str("];\n");
-    let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    write_if_changed(&PathBuf::from(out).join("browser_app_assets.rs"), generated.as_bytes())
+    write_if_changed(&out.join("browser_app_assets.rs"), generated.as_bytes())
 }
 
 /// Writes `content` to `path` only when the file is missing or its bytes differ,

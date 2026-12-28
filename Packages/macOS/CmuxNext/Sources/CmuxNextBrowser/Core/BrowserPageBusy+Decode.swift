@@ -41,4 +41,10 @@ nonisolated extension BrowserPageBusy {
             webRTC: payload.rtc, connectedDevice: payload.device, unreadableFrame: payload.opaque
         )
     }
+
+    /// Decodes the fieldProbe JSON (`[String: Bool]`) off the caller's actor.
+    @concurrent
+    public static func decodeFieldProbe(_ json: String) async -> [String: Bool]? {
+        try? JSONCoders.decode([String: Bool].self, from: Data(json.utf8))
+    }
 }

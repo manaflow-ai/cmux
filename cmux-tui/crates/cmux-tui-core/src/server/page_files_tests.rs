@@ -183,3 +183,28 @@ fn xz_siblings_and_archived_shared_chunks_are_served_decompressed()
     }
     Ok(())
 }
+
+#[test]
+fn trailing_slash_serves_deflated_index_html() -> Result<(), Box<dyn std::error::Error>> {
+    let root = packed_tree("deflated-index");
+    let page_dir = root.join("changelog");
+    std::fs::create_dir_all(&page_dir)?;
+    let html = b"<!doctype html><html><body>changelog</body></html>";
+    std::fs::write(page_dir.join("index.html.deflate"), deflate_raw(html)?)?;
+
+    let (slash_file, slash_body) =
+        page_file(&root, "/pages/changelog/").ok_or("missing /pages/changelog/")?;
+    assert_eq!(slash_body, html);
+    assert_eq!(content_type(&slash_file), "text/html; charset=utf-8");
+
+    let (explicit_file, explicit_body) = page_file(&root, "/pages/changelog/index.html")
+        .ok_or("missing /pages/changelog/index.html")?;
+    assert_eq!(explicit_body, html);
+    assert_eq!(content_type(&explicit_file), "text/html; charset=utf-8");
+
+    assert!(page_file(&root, "/pages/changelog/index.html.deflate").is_none());
+    if let Some(parent) = root.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+    Ok(())
+}

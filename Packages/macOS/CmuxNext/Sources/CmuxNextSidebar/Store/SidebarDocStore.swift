@@ -1,4 +1,4 @@
-import CmuxNextActions
+import CmuxNextActions; import CmuxNextCompat
 public import Foundation
 public import Observation
 import os
@@ -421,7 +421,7 @@ public final class SidebarDocStore {
     /// Sends reducer ops (`[{op: ...}]`, JSON objects) as one `sidebar.apply`:
     /// group edits, adopt-then-move. `undoable` false (a collapse) puts no undo step.
     public func send(ops: [[String: Any]], title: String, undoable: Bool = true) {
-        guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
+        guard !ops.isEmpty, let data = JSONCoders.jsonData(foundation: ops, fragmentsAllowed: false) else { return }
         send(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
             try await remote.apply(ops: stamped ?? data, key: key)
         }
@@ -439,7 +439,7 @@ public final class SidebarDocStore {
     /// its message instead of showing it, so an automation caller gets the
     /// error. A later daemon refusal still shows in the refusal HUD.
     public func sendChecked(ops: [[String: Any]], title: String, undoable: Bool = true) throws(SidebarDocSendRefusal) {
-        guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
+        guard !ops.isEmpty, let data = JSONCoders.jsonData(foundation: ops, fragmentsAllowed: false) else { return }
         try submit(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
             try await remote.apply(ops: stamped ?? data, key: key)
         }

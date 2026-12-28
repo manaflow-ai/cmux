@@ -87,10 +87,6 @@ pub fn announces(kind: &str) -> bool {
 /// What the app remembers of a notice: the key, a digest of the value (never
 /// the value itself) and the reason. A file that does not parse is one notice
 /// whatever the parse error says.
-#[allow(
-    clippy::indexing_slicing,
-    reason = "positions come from the value's own length or search, so they are in range"
-)]
 pub fn fingerprint(
     kind: &str,
     path: &str,
@@ -98,21 +94,39 @@ pub fn fingerprint(
     message: &str,
     file: Option<&str>,
 ) -> String {
-    let mut parts: Vec<String> = file.map(str::to_owned).into_iter().collect();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let file_len = file.map_or(0, |f| f.len() + 1);
     if kind == "unreadableFile" {
-        parts.push(kind.to_owned());
-    } else {
-        let digest = value
-            .map(|text| {
-                Sha256::digest(text.as_bytes())[..12]
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()
-            })
-            .unwrap_or_default();
-        parts.extend([path.to_owned(), digest, message.to_owned()]);
+        let mut out = String::with_capacity(file_len + kind.len());
+        if let Some(f) = file {
+            out.push_str(f);
+            out.push('\0');
+        }
+        out.push_str(kind);
+        return out;
     }
-    parts.join("\0")
+    let digest_len = if value.is_some() { 24 } else { 0 };
+    let mut out = String::with_capacity(file_len + path.len() + 1 + digest_len + 1 + message.len());
+    if let Some(f) = file {
+        out.push_str(f);
+        out.push('\0');
+    }
+    out.push_str(path);
+    out.push('\0');
+    if let Some(text) = value {
+        let digest = Sha256::digest(text.as_bytes());
+        if let Some(prefix) = digest.get(..12) {
+            for &byte in prefix {
+                let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+                out.push(char::from(hi));
+                out.push(char::from(lo));
+            }
+        }
+    }
+    out.push('\0');
+    out.push_str(message);
+    out
 }
 
 /// A key a managed layer sets, inside one, or holding one.

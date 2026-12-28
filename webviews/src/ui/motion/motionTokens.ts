@@ -26,7 +26,16 @@ const MOTION_ROOT_ATTRIBUTES = [
   "data-theme",
 ];
 
-type Kept = { epoch: number; key: string; value: string };
+type TokenKey = {
+  minimal: string;
+  entrance: string;
+  pop: string;
+  rise: string;
+  rootStyle: string;
+  ownStyle: string;
+};
+
+type Kept = TokenKey & { epoch: number; value: string };
 
 const epochs = new WeakMap<Document, { epoch: number }>();
 const kept = new WeakMap<Element, Map<string, Kept>>();
@@ -103,14 +112,74 @@ function attrOf(el: Element | null, name: string): string {
   return el && typeof el.getAttribute === "function" ? (el.getAttribute(name) ?? "") : "";
 }
 
-function keyOf(node: Element, doc: Document): string {
-  const minimal = node.closest('[data-chat-motion="minimal"]') ? "1" : "";
-  const entrance = attrOf(node.closest("[data-send-entrance]"), "data-send-entrance");
-  const pop = attrOf(node.closest("[data-send-pop]"), "data-send-pop");
-  const rise = attrOf(node.closest("[data-send-rise]"), "data-send-rise");
-  const rootStyle = attrOf(doc.documentElement, "style");
-  const ownStyle = node !== doc.documentElement ? attrOf(node, "style") : "";
-  return `${minimal}\x1f${entrance}\x1f${pop}\x1f${rise}\x1f${rootStyle}\x1f${ownStyle}`;
+const scratchKey: TokenKey = {
+  minimal: "",
+  entrance: "",
+  pop: "",
+  rise: "",
+  rootStyle: "",
+  ownStyle: "",
+};
+
+function readKeyInto(node: Element, doc: Document, out: TokenKey): void {
+  const root = doc.documentElement;
+  if (node === root && typeof node.getAttribute === "function") {
+    out.minimal = node.getAttribute("data-chat-motion") === "minimal" ? "1" : "";
+    out.entrance = node.getAttribute("data-send-entrance") ?? "";
+    out.pop = node.getAttribute("data-send-pop") ?? "";
+    out.rise = node.getAttribute("data-send-rise") ?? "";
+    out.rootStyle = node.getAttribute("style") ?? "";
+    out.ownStyle = "";
+    return;
+  }
+  if (typeof node.getAttribute === "function" && "parentElement" in node) {
+    let minimal = "";
+    let entrance: string | null = null;
+    let pop: string | null = null;
+    let rise: string | null = null;
+    let cur: Element | null = node;
+    while (cur) {
+      if (!minimal && cur.getAttribute("data-chat-motion") === "minimal") minimal = "1";
+      if (entrance === null) {
+        const v = cur.getAttribute("data-send-entrance");
+        if (v !== null) entrance = v;
+      }
+      if (pop === null) {
+        const v = cur.getAttribute("data-send-pop");
+        if (v !== null) pop = v;
+      }
+      if (rise === null) {
+        const v = cur.getAttribute("data-send-rise");
+        if (v !== null) rise = v;
+      }
+      if (minimal && entrance !== null && pop !== null && rise !== null) break;
+      cur = cur.parentElement;
+    }
+    out.minimal = minimal;
+    out.entrance = entrance ?? "";
+    out.pop = pop ?? "";
+    out.rise = rise ?? "";
+    out.rootStyle = attrOf(root, "style");
+    out.ownStyle = node !== root ? (node.getAttribute("style") ?? "") : "";
+    return;
+  }
+  out.minimal = node.closest('[data-chat-motion="minimal"]') ? "1" : "";
+  out.entrance = attrOf(node.closest("[data-send-entrance]"), "data-send-entrance");
+  out.pop = attrOf(node.closest("[data-send-pop]"), "data-send-pop");
+  out.rise = attrOf(node.closest("[data-send-rise]"), "data-send-rise");
+  out.rootStyle = attrOf(root, "style");
+  out.ownStyle = node !== root ? attrOf(node, "style") : "";
+}
+
+function sameKey(known: Kept, key: TokenKey): boolean {
+  return (
+    known.minimal === key.minimal &&
+    known.entrance === key.entrance &&
+    known.pop === key.pop &&
+    known.rise === key.rise &&
+    known.rootStyle === key.rootStyle &&
+    known.ownStyle === key.ownStyle
+  );
 }
 
 /// The computed value of the custom property `name` on `node` (trimmed), read through getComputedStyle only
@@ -126,13 +195,22 @@ export function motionToken(
   // A stand-in node that cannot be watched or keyed (no document, no `closest`) reads every time.
   const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
   if (!state) return read();
-  const key = keyOf(node, doc!);
+  readKeyInto(node, doc!, scratchKey);
   let names = kept.get(node);
   const known = names?.get(name);
-  if (known && known.epoch === state.epoch && known.key === key) return known.value;
+  if (known && known.epoch === state.epoch && sameKey(known, scratchKey)) return known.value;
   const value = read();
   if (!names) kept.set(node, (names = new Map()));
-  names.set(name, { epoch: state.epoch, key, value });
+  names.set(name, {
+    epoch: state.epoch,
+    minimal: scratchKey.minimal,
+    entrance: scratchKey.entrance,
+    pop: scratchKey.pop,
+    rise: scratchKey.rise,
+    rootStyle: scratchKey.rootStyle,
+    ownStyle: scratchKey.ownStyle,
+    value,
+  });
   return value;
 }
 
@@ -148,21 +226,30 @@ export function motionTokens(
     const style = doc?.defaultView?.getComputedStyle(node);
     return tokenNames.map((n) => style?.getPropertyValue(n).trim() ?? "");
   }
-  const key = keyOf(node, doc!);
+  readKeyInto(node, doc!, scratchKey);
   let names = kept.get(node);
   const out: string[] = [];
   let style: CSSStyleDeclaration | null | undefined;
   for (let i = 0; i < tokenNames.length; i += 1) {
     const name = tokenNames[i]!;
     const known = names?.get(name);
-    if (known && known.epoch === state.epoch && known.key === key) {
+    if (known && known.epoch === state.epoch && sameKey(known, scratchKey)) {
       out.push(known.value);
       continue;
     }
     if (style === undefined) style = doc?.defaultView?.getComputedStyle(node) ?? null;
     const value = style?.getPropertyValue(name).trim() ?? "";
     if (!names) kept.set(node, (names = new Map()));
-    names.set(name, { epoch: state.epoch, key, value });
+    names.set(name, {
+      epoch: state.epoch,
+      minimal: scratchKey.minimal,
+      entrance: scratchKey.entrance,
+      pop: scratchKey.pop,
+      rise: scratchKey.rise,
+      rootStyle: scratchKey.rootStyle,
+      ownStyle: scratchKey.ownStyle,
+      value,
+    });
     out.push(value);
   }
   return out;

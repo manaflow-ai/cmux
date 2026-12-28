@@ -2,6 +2,7 @@
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { LayeredMap } from "../conversation/layeredMap";
 import { noteKeptPrefix, notedKeptPrefix, PrefixFlatCache } from "../conversation/prefixFlatMap";
+import { isPureTextAppend, markPureTextAppend } from "../rowChanges";
 import { shellCommands, isPullRequestCommand } from "./shellCommands";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -440,6 +441,18 @@ function activityFindings(row: AcpmuxRow, previous: AcpmuxRow | undefined): Find
   return findings;
 }
 
+/// Returns true if the trailing non-whitespace token of `text` contains `#`, `/`, or `` ` ``
+/// (characters that can participate in a PR/issue URL, `#N` reference, or fenced code block when
+/// extended by a subsequent streaming chunk). Runs in O(trailing token length).
+function trailingTokenHasPrMarker(text: string): boolean {
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || (c >= 9 && c <= 13)) return false;
+    if (c === 35 || c === 47 || c === 96) return true;
+  }
+  return false;
+}
+
 const replyCache = new WeakMap<AcpmuxRow, Finding[]>();
 
 function cachedReplyFindings(row: AcpmuxRow, previous?: AcpmuxRow): Finding[] {
@@ -451,14 +464,20 @@ function cachedReplyFindings(row: AcpmuxRow, previous?: AcpmuxRow): Finding[] {
     if (prevFindings !== undefined) {
       const prevText = previous.text ?? "";
       if (text === prevText) {
+        markPureTextAppend(row, previous);
         replyCache.set(row, prevFindings);
         return prevFindings;
       }
-      if (text.length > prevText.length && text.startsWith(prevText) && SAFE_BOUNDARY_END.test(prevText)) {
-        const delta = text.slice(prevText.length);
-        if (!delta.includes("#") && !delta.includes("/") && !delta.includes("`")) {
-          replyCache.set(row, prevFindings);
-          return prevFindings;
+      const pureAppend =
+        text.length > prevText.length && (isPureTextAppend(row, previous) || text.startsWith(prevText));
+      if (pureAppend) {
+        markPureTextAppend(row, previous);
+        if (SAFE_BOUNDARY_END.test(prevText) || !trailingTokenHasPrMarker(prevText)) {
+          const delta = text.slice(prevText.length);
+          if (!delta.includes("#") && !delta.includes("/") && !delta.includes("`")) {
+            replyCache.set(row, prevFindings);
+            return prevFindings;
+          }
         }
       }
     }

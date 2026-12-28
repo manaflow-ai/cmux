@@ -79,7 +79,14 @@ const editOnMount = (node: HTMLInputElement | null) => {
 function plain(event: KeyboardEvent): boolean {
   // Let an IME keep composition Enter and candidate-navigation arrows. WebKit can report only
   // keyCode 229 for the composition commit, so checking isComposing alone is insufficient.
-  return !event.metaKey && !event.ctrlKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229;
+  return (
+    !event.defaultPrevented &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.nativeEvent.isComposing &&
+    event.keyCode !== 229
+  );
 }
 
 /** IME candidate navigation and commit must stay with the composing text field. */
@@ -298,7 +305,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       if (tabKeys(event)) event.preventDefault();
       return;
     }
-    if (!plain(event) || composing(event) || snap.editing) return;
+    if (!plain(event) || composing(event) || event.shiftKey || snap.editing) return;
     // Return on a focused button belongs to that button.
     const onControl = (event.target as Element).closest?.("button, input") != null;
     if (event.key === "ArrowDown") store.select(moveSelection(list, snap.selection, 1));
@@ -310,7 +317,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   };
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!plain(event) || composing(event)) return;
+    if (!plain(event) || composing(event) || event.shiftKey) return;
     if (event.key === "Escape" && (snap.text || snap.keyFilter || snap.filter !== "all")) {
       store.resetQuery();
       event.preventDefault();
@@ -1005,7 +1012,7 @@ const BindingRow = memo(function BindingRow({
             onBlur={() => store.cancelEdit()}
             onKeyDown={(event) => {
               event.stopPropagation();
-              if (!plain(event) || composing(event)) return;
+              if (!plain(event) || composing(event) || event.shiftKey) return;
               if (event.key === "Enter") {
                 event.preventDefault();
                 void store.commitWhen(binding, event.currentTarget.value);

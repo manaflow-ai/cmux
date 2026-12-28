@@ -6,6 +6,8 @@
 // and Shift-F10 or the context-menu key on a focused Send opens it too. Only Send has the menu:
 // Stop has none.
 import {
+  useState,
+  useLayoutEffect,
   cloneElement,
   useEffect,
   useRef,
@@ -141,17 +143,31 @@ export function SendMenu({
     event.preventDefault();
     event.stopPropagation();
   };
+  const [pressHandlers] = useState(createSendPressHandlers);
+  useLayoutEffect(() => {
+    pressHandlers.publish({ onPointerDown, onPointerLeave: stopTimer, onClickCapture });
+  });
   return (
     // Send keeps its own place in the composer's action slot (Send right before the mic), as
     // before the menu: the menu and the press add handlers to it, no element around it.
     <ContextMenu asChild popupClassName="acpmux-send-menu-popup" items={items} selection="menu" native={{ model }}>
-      {cloneElement(children, {
-        onPointerDown,
-        onPointerLeave: stopTimer,
-        onClickCapture,
-      })}
+      {cloneElement(children, pressHandlers.props)}
     </ContextMenu>
   );
+}
+
+function createSendPressHandlers() {
+  let latest: SendPress = {};
+  return {
+    publish(next: SendPress) {
+      latest = next;
+    },
+    props: {
+      onPointerDown: (event: PointerEvent<Element>) => latest.onPointerDown?.(event),
+      onPointerLeave: () => latest.onPointerLeave?.(),
+      onClickCapture: (event: ReactMouseEvent<Element>) => latest.onClickCapture?.(event),
+    },
+  };
 }
 
 /** The press handlers SendMenu puts on Send. */

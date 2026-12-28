@@ -176,22 +176,20 @@ fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     if let Some(file) = resolve(root, target) {
         return read_file(&file).ok().map(|body| (file, body));
     }
-    if path.ends_with('/') {
-        return None;
-    }
-    if let Some(packed) = resolve(root, &format!("{path}{PACKED_SUFFIX}")) {
+    let file_path = if path.ends_with('/') { format!("{path}index.html") } else { path.to_owned() };
+    if let Some(packed) = resolve(root, &format!("{file_path}{PACKED_SUFFIX}")) {
         let body = inflate(&read_file(&packed).ok()?)?;
         let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
         return Some((packed.with_file_name(name), body));
     }
     #[cfg(target_os = "macos")]
-    if let Some(packed) = resolve(root, &format!("{path}{PACKED_XZ_SUFFIX}")) {
+    if let Some(packed) = resolve(root, &format!("{file_path}{PACKED_XZ_SUFFIX}")) {
         let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
         let body = decompress_xz(&read_file(&packed).ok()?, max_bytes)?;
         let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_XZ_SUFFIX)?.to_owned();
         return Some((packed.with_file_name(name), body));
     }
-    read_packed_archive_entry(root, path)
+    read_packed_archive_entry(root, &file_path)
 }
 
 /// Looks up `path`'s final segment in a sibling `chunks.pack` archive via

@@ -149,7 +149,8 @@ mod blocked_reply_tests {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum StuckReason {
     HarnessUnavailable,
