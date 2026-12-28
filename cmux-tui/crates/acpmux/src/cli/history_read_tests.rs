@@ -8,7 +8,7 @@ fn bare_history_keeps_turn_summary_mode() -> Result<()> {
     let Some(Command::History(args)) = cli.command else {
         bail!("expected History command");
     };
-    assert_eq!(args.session, "chat-1");
+    assert_eq!(args.sessions, vec!["chat-1"]);
     assert_eq!(args.limit, None);
     assert!(!args.wants_packed_read());
     Ok(())
@@ -58,7 +58,7 @@ fn session_history_accepts_packed_batch_flags() -> Result<()> {
 #[test]
 fn around_seq_seqs_outline_and_single_record_requests() -> Result<()> {
     let around = HistoryArgs {
-        session: "s".into(),
+        sessions: vec!["s".into()],
         around_seq: Some(100),
         window: Some(5),
         ..Default::default()
@@ -68,11 +68,12 @@ fn around_seq_seqs_outline_and_single_record_requests() -> Result<()> {
         json!({"sessionId": "s", "aroundSeq": 100, "window": 5})
     );
 
-    let seqs = HistoryArgs { session: "s".into(), seqs: vec![10, 12, 15], ..Default::default() };
+    let seqs =
+        HistoryArgs { sessions: vec!["s".into()], seqs: vec![10, 12, 15], ..Default::default() };
     assert_eq!(build_request("s", &seqs)?, json!({"sessionId": "s", "seqs": [10, 12, 15]}));
 
     let outline = HistoryArgs {
-        session: "s".into(),
+        sessions: vec!["s".into()],
         outline: true,
         before: Some(40),
         compacted: true,
@@ -84,7 +85,7 @@ fn around_seq_seqs_outline_and_single_record_requests() -> Result<()> {
     );
 
     let single = HistoryArgs {
-        session: "s".into(),
+        sessions: vec!["s".into()],
         seq: Some(42),
         offset: Some(1024),
         ..Default::default()
@@ -118,7 +119,7 @@ fn rejects_invalid_flag_combinations() {
 
 #[test]
 fn formats_cli_continuation_hints_with_shell_safe_quoting() {
-    let args = HistoryArgs { session: "chat-1".into(), ..Default::default() };
+    let args = HistoryArgs { sessions: vec!["chat-1".into()], ..Default::default() };
     let paged = format_text(
         &args,
         &json!({
@@ -140,7 +141,7 @@ fn formats_cli_continuation_hints_with_shell_safe_quoting() {
     );
 
     let spaced = HistoryArgs {
-        session: "my chat '1'".into(),
+        sessions: vec!["my chat '1'".into()],
         contains: Some("$VAR".into()),
         limit: Some(15),
         ..Default::default()
@@ -163,7 +164,7 @@ fn formats_cli_continuation_hints_with_shell_safe_quoting() {
 #[test]
 fn formats_outline_continuation_preserving_compacted_and_limit() {
     let args = HistoryArgs {
-        session: "my chat".into(),
+        sessions: vec!["my chat".into()],
         outline: true,
         compacted: true,
         limit: Some(30),
@@ -185,7 +186,7 @@ fn formats_outline_continuation_preserving_compacted_and_limit() {
 
 #[test]
 fn outline_last_page_does_not_suggest_continuation_when_prompt_mentions_before() {
-    let args = HistoryArgs { session: "chat-1".into(), outline: true, ..Default::default() };
+    let args = HistoryArgs { sessions: vec!["chat-1".into()], outline: true, ..Default::default() };
     let answer = json!({
         "mode": "outline",
         "turns": [{"range": "s@1-20", "at": 1, "records": 3, "ask": "check before=120"}],
@@ -196,4 +197,77 @@ fn outline_last_page_does_not_suggest_continuation_when_prompt_mentions_before()
     let rendered = format_text(&args, &answer);
     assert!(!rendered.contains("older turns remain"), "{rendered}");
     assert!(!rendered.contains("--before 120"), "{rendered}");
+}
+
+#[test]
+fn parses_multi_session_and_stdin_history_and_validates_batch_flags() -> Result<()> {
+    let multi =
+        Cli::try_parse_from(["acpmux", "history", "s1", "host-a/s2", "--outline", "-n", "10"])?;
+    let Some(Command::History(args)) = multi.command else {
+        bail!("expected History");
+    };
+    assert_eq!(args.sessions, vec!["s1", "host-a/s2"]);
+    assert!(args.outline);
+    validate_batch_history_flags(2, &args)?;
+
+    let dash = Cli::try_parse_from([
+        "acpmux",
+        "session",
+        "history",
+        "-",
+        "--kind",
+        "user_message",
+        "--contains",
+        "greptile",
+    ])?;
+    let Some(Command::Session(crate::cli::command_session::SessionCmd::History(dargs))) =
+        dash.command
+    else {
+        bail!("expected Session(History)");
+    };
+    assert_eq!(dargs.sessions, vec!["-"]);
+    validate_batch_history_flags(3, &dargs)?;
+
+    for bad in [
+        HistoryArgs { range: Some("s@1-2".into()), ..Default::default() },
+        HistoryArgs { seq: Some(5), offset: Some(100), ..Default::default() },
+        HistoryArgs { outline: true, before: Some(20), ..Default::default() },
+        HistoryArgs { from_seq: Some(20), to_seq: Some(10), ..Default::default() },
+    ] {
+        assert!(validate_batch_history_flags(2, &bad).is_err(), "expected error for {bad:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn formats_history_batch_items_and_turn_summaries() {
+    let ok = history_batch_item("s1", Ok(("sid-1".into(), json!({"turns": []}))));
+    assert_eq!(ok["session"], json!("s1"));
+    assert_eq!(ok["ok"], json!(true));
+    assert_eq!(ok["sessionId"], json!("sid-1"));
+    assert_eq!(ok["history"], json!({"turns": []}));
+
+    let err = history_batch_item("bad", Err("not found".into()));
+    assert_eq!(err["ok"], json!(false));
+    assert_eq!(err["error"], json!("not found"));
+
+    assert_eq!(format_turn_summary_text(&json!({"turns": []})), "no turns yet");
+    let rendered = format_turn_summary_text(&json!({
+        "turns": [{
+            "seq": 3,
+            "status": "done",
+            "wallMs": 1500,
+            "toAgentMs": 100,
+            "queuedMs": 200,
+            "queuedOn": "busy",
+            "firstModelMs": 400,
+            "toolCalls": 2,
+            "tokens": 900,
+            "prompt": "check greptile",
+        }]
+    }));
+    assert!(rendered.contains("SEQ"), "{rendered}");
+    assert!(rendered.contains("1.5s"), "{rendered}");
+    assert!(rendered.contains("0.2s b"), "{rendered}");
+    assert!(rendered.contains("check greptile"), "{rendered}");
 }
