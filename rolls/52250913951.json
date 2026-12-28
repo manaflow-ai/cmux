@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52250913951",
+  "recorded_at": "2026-12-28T08:00:07Z",
+  "reason": "cmux-tui b72f935faf02 changes the image's cmux-tui (pinned ad194eb67143)",
+  "dry_run": false,
+  "cmux_tui": "b72f935faf02ec083288af3ad98fa4857c3d4b56",
+  "fixes": [
+    {
+      "sha": "b2b7f709d9fc2fe59bf2fa174af20e8661c2a8f7",
+      "mergedAt": "2026-12-28T07:18:49Z",
+      "subject": "perf(bundle): replace 515 KiB psl crate with 38 KiB zstd PublicSuffixList.dat (~-477 KiB/arch) (#90432)"
+    },
+    {
+      "sha": "0d20a06946109cf8a7a2d34cc16f28cb1ee9fad6",
+      "mergedAt": "2026-12-28T07:18:16Z",
+      "subject": "feat(acpmux,cmux-tui): wire peer accounts and usage into unified CLI, MCP, and switch-account (#90398)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T08:00:07Z",
+    "snapshot_id": "sh-c1c17c4c2387431daf55d512132dda84",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52250913951): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "736f55fcc875154fd02ca555d838bdcbed9e63bf",
+    "image": "cloud-native-auto-b72f935f-52250913951-1",
+    "revision": "ci-52250913951-1",
+    "at": "2026-12-28T08:00:07Z"
+  },
+  "rolled_back": false
+}
