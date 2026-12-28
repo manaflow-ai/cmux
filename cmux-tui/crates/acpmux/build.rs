@@ -38,22 +38,20 @@ fn browser_assets() -> Result<()> {
         PathBuf::from(std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?);
     if files.is_empty() {
         let generated = concat!(
-            "static SHIPPED_BUNDLE: Option<&cmux_embed::PackedStr> = None;\n",
-            "static SHIPPED_INDEX: &[(&str, usize, usize)] = &[];\n",
+            "static SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = None;\n",
+            "static SHIPPED_INDEX: &[(&'static str, usize, usize)] = &[];\n",
         );
         return write_if_changed(&out.join("browser_app_assets.rs"), generated.as_bytes());
     }
 
     // Group files by extension and directory inside the solid stream so similar JS, CSS,
     // and locale files sit adjacent for cross-file zstd-19 matches.
-    files.sort_by(|(a, _), (b, _)| {
-        let key = |name: &str| {
-            let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-            let dir = name.split_once('/').map_or("", |(d, _)| d);
-            (ext, dir, name)
-        };
-        key(a).cmp(&key(b))
-    });
+    fn sort_key(name: &str) -> (&str, &str, &str) {
+        let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+        let dir = name.split_once('/').map_or("", |(d, _)| d);
+        (ext, dir, name)
+    }
+    files.sort_by(|(a, _), (b, _)| sort_key(a).cmp(&sort_key(b)));
 
     let mut bundle = String::new();
     let mut index: Vec<(&str, usize, usize)> = Vec::with_capacity(files.len());
@@ -71,12 +69,9 @@ fn browser_assets() -> Result<()> {
         .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", bundle_path.display())))?;
 
     index.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
-    let mut generated = format!(concat!(
-        "static SHIPPED_BUNDLE_DATA: cmux_embed::PackedStr =\n",
-        "    cmux_embed::packed_str!(include_str!({bundle_path_str:?}));\n",
-        "static SHIPPED_BUNDLE: Option<&cmux_embed::PackedStr> = Some(&SHIPPED_BUNDLE_DATA);\n",
-        "static SHIPPED_INDEX: &[(&str, usize, usize)] = &[\n",
-    ));
+    let mut generated = format!(
+        "static SHIPPED_BUNDLE_DATA: cmux_embed::PackedStr =\n    cmux_embed::packed_str!(include_str!({bundle_path_str:?}));\nstatic SHIPPED_BUNDLE: Option<&'static cmux_embed::PackedStr> = Some(&SHIPPED_BUNDLE_DATA);\nstatic SHIPPED_INDEX: &[(&'static str, usize, usize)] = &[\n"
+    );
     for (name, start, len) in index {
         let _ = writeln!(generated, "    ({name:?}, {start}, {len}),");
     }
