@@ -266,7 +266,7 @@ pub static ACTIONS: &[Action] = &[
         category: "notifications",
         symbol: "bell.slash.circle",
         surfaces: PALETTE | KEYBOARD | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "identity", 113).folder("options").label(t("Localizable", "menu.workspace.toggleNotificationMute", "Mute/Unmute Notifications"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceRow", "identity", 113).folder("options").label(&t("Localizable", "menu.workspace.toggleNotificationMute", "Mute/Unmute Notifications"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace"],
         cli_name: "notification toggle-workspace-mute",
         ..Action::DEFAULT

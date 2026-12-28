@@ -223,7 +223,7 @@ pub static ACTIONS: &[Action] = &[
         group: GROUP,
         title: t("ActionCatalog", "action.toggleQuickTerminal", "Toggle Quick Terminal"),
         keywords: &["quick", "terminal", "floating", "scratch", "drop down", "visor"],
-        default_chord: Some(Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "t", modifiers: 0 } }),
+        default_chord: Some(&Chord { first: Shortcut { key: "j", modifiers: CMD }, second: Shortcut { key: "t", modifiers: 0 } }),
         category: "pane",
         symbol: "terminal",
         surfaces: PALETTE | KEYBOARD,

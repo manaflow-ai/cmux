@@ -14,7 +14,7 @@ const CLOUD_PROVIDER: Argument = Argument { name: "provider", title: t("Accounts
 /// A stored Cloud secret, by its Keychain account (`*/NAME`, or `owner/repo/NAME` for one repo);
 /// the App lists the accounts of `~/.config/cmux/cloud-secrets.json`, which holds no value.
 #[rustfmt::skip]
-const CLOUD_SECRET: Argument = Argument { name: "secret", title: t("CloudSessionActions", "argument.cloud.secret", "Secret"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "cloudSecrets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const CLOUD_SECRET: Argument = Argument { name: "secret", title: t("CloudSessionActions", "argument.cloud.secret", "Secret"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "cloudSecrets", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
@@ -373,7 +373,7 @@ pub static ACTIONS: &[Action] = &[
         symbol: "arrow.left.arrow.right",
         surfaces: PALETTE,
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("ownerVerb")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
-        arguments: &[Argument { kind: ArgKind::String, required: false, suggestions: Some(Suggestions { source: "chatMoveTargets", pinned: &[], other_title: None, allows_multiple: false }), ..args::MACHINE }],
+        arguments: &[Argument { kind: ArgKind::String, required: false, suggestions: Some(&Suggestions { source: "chatMoveTargets", pinned: &[], other_title: None, allows_multiple: false }), ..args::MACHINE }],
         targets: &["tab"],
         cli_name: "agent move",
         ..Action::DEFAULT
