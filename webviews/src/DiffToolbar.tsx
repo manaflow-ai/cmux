@@ -91,8 +91,21 @@ function useDismissOnOutsidePress(open: boolean, refs: React.RefObject<HTMLEleme
   }, [open]);
 }
 
+function isPlainKey(event: React.KeyboardEvent): boolean {
+  return (
+    !event.defaultPrevented &&
+    !event.nativeEvent.isComposing &&
+    event.keyCode !== 229 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.shiftKey
+  );
+}
+
 /** Arrow, Home and End move focus between a menu's enabled items. */
 function onMenuKeyDown(event: React.KeyboardEvent<HTMLElement>, onEscape: () => void) {
+  if (!isPlainKey(event)) return;
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -189,6 +202,7 @@ export function SourceMenu({
         aria-label={`${label("diffTarget")}: ${selectedText}`}
         onClick={() => (open ? close(false) : setOpen(true))}
         onKeyDown={(event) => {
+          if (!isPlainKey(event)) return;
           if (event.key === "ArrowDown" && !open) {
             event.preventDefault();
             setOpen(true);
@@ -248,6 +262,7 @@ export function SourceMenu({
                           data-checked={entry.checked}
                           onClick={committedSubmenu.toggle}
                           onKeyDown={(event) => {
+                            if (!isPlainKey(event)) return;
                             if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
                               event.preventDefault();
                               event.stopPropagation();
@@ -270,6 +285,7 @@ export function SourceMenu({
                             tabIndex={-1}
                             aria-label={entryText(entry)}
                             onKeyDown={(event) => {
+                              if (!isPlainKey(event)) return;
                               if (event.key === "ArrowLeft") {
                                 event.preventDefault();
                                 event.stopPropagation();
@@ -444,6 +460,7 @@ export function JumpToFilePalette({
                     setHighlight(0);
                   }}
                   onKeyDown={(event) => {
+                    if (!isPlainKey(event)) return;
                     if (event.key === "Escape") {
                       event.preventDefault();
                       event.stopPropagation();
@@ -648,6 +665,7 @@ export function FloatingToolbar({
         aria-label={label("diffToolbar")}
         aria-orientation="horizontal"
         onKeyDown={(event) => {
+          if (!isPlainKey(event)) return;
           const next = rovingIndex(event.key, focusIndex, buttons.length, "horizontal");
           if (next == null || !(event.target instanceof HTMLButtonElement)) return;
           event.preventDefault();
@@ -747,6 +765,7 @@ export function ViewMenuSubmenu({
         aria-expanded={submenu.open}
         onClick={submenu.toggle}
         onKeyDown={(event) => {
+          if (!isPlainKey(event)) return;
           if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();
@@ -769,6 +788,7 @@ export function ViewMenuSubmenu({
           tabIndex={-1}
           aria-label={label}
           onKeyDown={(event) => {
+            if (!isPlainKey(event)) return;
             if (event.key === "ArrowRight" || event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
@@ -884,6 +904,7 @@ export function FileMenuButton({ items, label }: { items: FileMenuItem[]; label:
               // menu's clicks and keys from reaching its toggle.
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
+                if (!isPlainKey(event)) return;
                 event.stopPropagation();
                 onMenuKeyDown(event, close);
               }}

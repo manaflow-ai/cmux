@@ -85,15 +85,25 @@ function ClassicSwitchButton({ disabled, call }: { disabled: boolean; call: Setu
       onPointerCancel={cancel}
       onBlur={cancel}
       onKeyDown={(e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
+        if (
+          (e.key !== "Enter" && e.key !== " ") ||
+          e.defaultPrevented ||
+          e.nativeEvent.isComposing ||
+          e.keyCode === 229 ||
+          e.metaKey ||
+          e.ctrlKey ||
+          e.altKey ||
+          e.shiftKey
+        )
+          return;
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat && !e.nativeEvent.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (!e.repeat) {
           setPress({ source: e.key, start: e.timeStamp });
         }
       }}
       onKeyUp={(e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
+        if ((e.key !== "Enter" && e.key !== " ") || press?.source !== e.key) return;
         e.preventDefault();
         release(e.key, e.timeStamp);
       }}
@@ -402,9 +412,9 @@ export function SetupModalApp({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === "Escape") {
-        if (e.repeat) return;
+        if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
         e.preventDefault();
         if (state.isPeekingWorkspace) {
           call("cmux.onboarding.setup.togglePeek", { peeking: false });
@@ -413,7 +423,7 @@ export function SetupModalApp({
         }
         return;
       }
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         if (confirmingPasswords || state.switchingToClassic) return;
         // Return accepts the current choice. Keep keyboard activation on other
         // actions, including a different rail step, Back and permission buttons.
