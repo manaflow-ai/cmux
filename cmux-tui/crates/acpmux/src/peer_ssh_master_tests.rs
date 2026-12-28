@@ -249,8 +249,6 @@ async fn open_tunnel_returns_recorded_listener_port_not_url_port() {
 
 #[tokio::test]
 async fn open_ssh_skips_doomed_tunnel_and_token_rereads_when_known_remote_daemon_is_down() {
-
-
     let dir = tempfile::Builder::new().prefix("fr").tempdir_in("/tmp").unwrap();
     let log = dir.path().join("log");
     let program = dir.path().join("ssh");
@@ -357,12 +355,7 @@ esac
         std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
     assert_eq!(
         calls,
-        vec![
-            "tunnel:127.0.0.1:47811",
-            "listener",
-            "read",
-            "tunnel:127.0.0.1:39815",
-        ],
+        vec!["tunnel:127.0.0.1:47811", "listener", "read", "tunnel:127.0.0.1:39815",],
         "repointing to a newly discovered listener port must read fresh peer tokens before dialing"
     );
 }

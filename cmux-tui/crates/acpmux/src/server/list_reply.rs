@@ -240,15 +240,12 @@ async fn list(
         return page(hub, conn, params, tools, cursor).await;
     }
     let own_cursor = crate::hub::session_pages::is_own_byte_cursor(params);
-    if own_cursor
-        && params.get("peer").and_then(Value::as_str).is_some_and(|p| !p.is_empty())
-    {
+    if own_cursor && params.get("peer").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
         return Err(RpcError::invalid_params(
             "an own-only cursor cannot be combined with a peer filter",
         ));
     }
-    let target_reach =
-        if own_cursor { crate::hub::page_replies::Reach::OWN } else { reach(conn) };
+    let target_reach = if own_cursor { crate::hub::page_replies::Reach::OWN } else { reach(conn) };
     whole_read(hub, conn, params, tools, target_reach, cursor).await
 }
 

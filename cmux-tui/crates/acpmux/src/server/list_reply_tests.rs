@@ -183,10 +183,8 @@ async fn watch_all_pages(
     let (req_id, line) = call(method::INITIALIZE, hello);
     input.send(line).await.unwrap();
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(5), outgoing.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let line =
+            tokio::time::timeout(Duration::from_secs(5), outgoing.recv()).await.unwrap().unwrap();
         let reply: Value = serde_json::from_str(&line).unwrap();
         if reply["id"] == req_id {
             assert!(reply.get("error").is_none(), "initialize: {reply}");
@@ -273,7 +271,8 @@ async fn a_peer_link_watch_pages_only_own_sessions_without_falling_back_to_mirro
         .unwrap();
     assert_eq!(hub.remote_sessions().len(), 5);
 
-    let (peer_cursors, peer_rows) = watch_all_pages(&hub, Origin::Peer, crate::peer::CLIENT_NAME).await;
+    let (peer_cursors, peer_rows) =
+        watch_all_pages(&hub, Origin::Peer, crate::peer::CLIENT_NAME).await;
     assert!(!peer_cursors.is_empty(), "own sessions must span multiple byte pages");
     assert!(
         peer_cursors.iter().all(|c| c.starts_with("ho")),
