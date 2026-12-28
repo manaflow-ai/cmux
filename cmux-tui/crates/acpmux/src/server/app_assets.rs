@@ -105,7 +105,10 @@ fn shipped(relative: &str, kind: &'static str) -> Response {
 /// scripts/cmux-next/pack-webviews-chunks.py replaces the app copy's
 /// `chunks/<name>` by `chunks/<name>.deflate`.
 const PACKED_SUFFIX: &str = ".deflate";
-/// Consolidated raw-DEFLATE archive storing sibling packed chunks in app builds
+/// Suffix of a macOS-only chunk or stylesheet stored XZ/LZMA2-compressed by
+/// `scripts/cmux-next/pack-webviews-chunks.py`.
+const PACKED_XZ_SUFFIX: &str = ".xz";
+/// Consolidated raw-DEFLATE/XZ archive storing sibling packed chunks in app builds
 /// (`scripts/cmux-next/pack-webviews-chunks.py`).
 const PACKED_ARCHIVE: &str = "chunks.pack";
 const PACKED_ARCHIVE_MAGIC: &[u8; 8] = b"CMUXPK01";
@@ -141,18 +144,26 @@ async fn read(root: &Path, relative: &str, kind: &'static str) -> Response {
 /// would be), inflated in memory. The packed copy must be a regular file below
 /// `root` whose real name is the file's name plus the suffix, as for a plain
 /// file; one that does not inflate within the limit is a 404.
+async fn read_packed_sibling(root: &Path, relative: &str, suffix: &str) -> Option<Vec<u8>> {
+    let wanted = root.join(format!("{relative}{suffix}"));
+    let packed = tokio::fs::canonicalize(&wanted).await.ok()?;
+    if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
+        return None;
+    }
+    let meta = tokio::fs::metadata(&packed).await.ok()?;
+    if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
+        return None;
+    }
+    tokio::fs::read(packed).await.ok()
+}
+
 async fn read_packed(root: &Path, relative: &str, kind: &'static str) -> Response {
-    let wanted = root.join(format!("{relative}{PACKED_SUFFIX}"));
-    if let Ok(packed) = tokio::fs::canonicalize(&wanted).await {
-        if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
-            return missing();
-        }
-        let Ok(meta) = tokio::fs::metadata(&packed).await else { return missing() };
-        if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
-            return missing();
-        }
-        let Ok(stored) = tokio::fs::read(packed).await else { return missing() };
+    if let Some(stored) = read_packed_sibling(root, relative, PACKED_SUFFIX).await {
         return inflate_response(&stored, kind);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(stored) = read_packed_sibling(root, relative, PACKED_XZ_SUFFIX).await {
+        return decompress_xz_response(&stored, kind);
     }
     read_packed_archive(root, relative, kind).await
 }
@@ -169,13 +180,25 @@ fn inflate_response(stored: &[u8], kind: &'static str) -> Response {
     ("200 OK", body, kind)
 }
 
+#[cfg(target_os = "macos")]
+fn decompress_xz_response(stored: &[u8], kind: &'static str) -> Response {
+    let Ok(max_bytes) = usize::try_from(MAX_ASSET_BYTES) else { return missing() };
+    let Some(body) = cmux_panic_log::symbol_map::decompress_xz(stored, max_bytes) else {
+        return missing();
+    };
+    ("200 OK", body, kind)
+}
+
 /// Fallback when a folder's lazy chunks are consolidated in sibling `chunks.pack`.
 async fn read_packed_archive(root: &Path, relative: &str, kind: &'static str) -> Response {
     let rel_path = Path::new(relative);
     let Some(entry_name) = rel_path.file_name().and_then(|name| name.to_str()) else {
         return missing();
     };
-    if entry_name == PACKED_ARCHIVE || entry_name.ends_with(PACKED_SUFFIX) {
+    if entry_name == PACKED_ARCHIVE
+        || entry_name.ends_with(PACKED_SUFFIX)
+        || entry_name.ends_with(PACKED_XZ_SUFFIX)
+    {
         return missing();
     }
     let parent_rel = rel_path.parent().unwrap_or_else(|| Path::new(""));
@@ -194,17 +217,26 @@ async fn read_packed_archive(root: &Path, relative: &str, kind: &'static str) ->
         return missing();
     }
     let target_name = entry_name.as_bytes().to_vec();
-    let Ok(Some(stored)) =
+    let Ok(Some((stored, is_xz))) =
         tokio::task::spawn_blocking(move || lookup_archive_entry(&archive, &target_name)).await
     else {
         return missing();
     };
+    if is_xz {
+        #[cfg(target_os = "macos")]
+        {
+            return decompress_xz_response(&stored, kind);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            return missing();
+        }
+    }
     inflate_response(&stored, kind)
 }
 
-fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
-    use std::cmp::Ordering;
-    use std::io::{Read, Seek, SeekFrom};
+fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read;
 
     let mut file = std::fs::File::open(archive_path).ok()?;
     let file_len = file.metadata().ok()?.len();
@@ -223,6 +255,30 @@ fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u
     if count == 0 || table_end > file_len {
         return None;
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut xz_name = Vec::with_capacity(target_name.len() + PACKED_XZ_SUFFIX.len());
+        xz_name.extend_from_slice(target_name);
+        xz_name.extend_from_slice(PACKED_XZ_SUFFIX.as_bytes());
+        if let Some(stored) = binary_search_archive(&mut file, file_len, count, table_end, &xz_name)
+        {
+            return Some((stored, true));
+        }
+    }
+    binary_search_archive(&mut file, file_len, count, table_end, target_name)
+        .map(|stored| (stored, false))
+}
+
+fn binary_search_archive(
+    file: &mut std::fs::File,
+    file_len: u64,
+    count: u64,
+    table_end: u64,
+    target_name: &[u8],
+) -> Option<Vec<u8>> {
+    use std::cmp::Ordering;
+    use std::io::{Read, Seek, SeekFrom};
 
     let mut lo = 0u64;
     let mut hi = count;

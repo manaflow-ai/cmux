@@ -187,6 +187,14 @@ impl<'a> Reader<'a> {
 
 #[cfg(target_os = "macos")]
 fn decompress_lzma(payload: &[u8]) -> Option<Vec<u8>> {
+    const MAX_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+    decompress_xz(payload, MAX_DECOMPRESSED_BYTES)
+}
+
+/// Decompresses an XZ/LZMA2 stream via macOS's `/usr/lib/libcompression.dylib` (`COMPRESSION_LZMA`),
+/// rejecting streams that are empty, truncated, have trailing bytes, or expand past `max_bytes`.
+#[cfg(target_os = "macos")]
+pub fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
     use std::ffi::c_void;
     use std::sync::OnceLock;
 
@@ -195,7 +203,6 @@ fn decompress_lzma(payload: &[u8]) -> Option<Vec<u8>> {
     const COMPRESSION_STREAM_FINALIZE: i32 = 1;
     const COMPRESSION_STATUS_OK: i32 = 0;
     const COMPRESSION_STATUS_END: i32 = 1;
-    const MAX_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 
     #[repr(C)]
     struct CompressionStream {
@@ -290,7 +297,7 @@ fn decompress_lzma(payload: &[u8]) -> Option<Vec<u8>> {
         // and `dst_ptr`/`dst_size` point to `chunk`.
         let status = unsafe { (lib.process)(&mut guard.stream, COMPRESSION_STREAM_FINALIZE) };
         let written = chunk.len().checked_sub(guard.stream.dst_size)?;
-        if out.len().checked_add(written)? > MAX_DECOMPRESSED_BYTES {
+        if out.len().checked_add(written)? > max_bytes {
             return None;
         }
         out.extend_from_slice(&chunk[..written]);
