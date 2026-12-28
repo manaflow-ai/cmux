@@ -1,4 +1,12 @@
-import { createContext, createElement, useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 
 // After a model pick the keyboard is in the prompt (Lawrence 2026-10-22: "after selecting a model my
 // keyboard should be focused in text area"). A composer hands its chips the way to focus its prompt
@@ -10,13 +18,22 @@ export const PromptFocus = createContext<(() => void) | null>(null);
 /// builds `focus` again on each of its renders, every keystroke among them, and a new context value
 /// drew each chip that reads it (the model picker and its menus) again on every key (CMUX-571).
 /// The function calls the latest `focus` passed.
+function createFocusHolder(initial: () => void) {
+  let current = initial;
+  return {
+    update(next: () => void) {
+      current = next;
+    },
+    stable: () => current(),
+  };
+}
+
 export function PromptFocusProvider({ focus, children }: { focus: () => void; children?: ReactNode }) {
-  const latest = useRef(focus);
+  const [holder] = useState(() => createFocusHolder(focus));
   useLayoutEffect(() => {
-    latest.current = focus;
-  });
-  const stable = useCallback(() => latest.current(), []);
-  return createElement(PromptFocus, { value: stable }, children);
+    holder.update(focus);
+  }, [holder, focus]);
+  return createElement(PromptFocus, { value: holder.stable }, children);
 }
 
 /// Focuses the prompt of the composer around the caller, as its latest render handed it; returns

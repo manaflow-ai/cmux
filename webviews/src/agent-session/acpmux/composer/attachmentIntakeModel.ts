@@ -314,10 +314,8 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   /// Gestures whose files are still read for twins (attachments.ts filesOnce), each with its chat.
   const [twinReads, setTwinReads] = useState<GestureChat[]>([]);
-  const twinReadsRef = useRef<GestureChat[]>([]);
-  twinReadsRef.current = twinReads;
-  const pendingRef = useRef<PendingAttachment[]>([]);
-  pendingRef.current = pending;
+  const twinReadsRef = useRef<GestureChat[]>(twinReads);
+  const pendingRef = useRef<PendingAttachment[]>(pending);
   /// Files a send went ahead of (`goAhead`), by chip id: their result settles the stand-in in the
   /// sent prompt (composer/sendBehind.ts), not a strip chip.
   const ahead = useRef(new Map<string, (result: BehindSendResult) => void>());
@@ -333,7 +331,6 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     setDropState(next);
   });
   const live = useRef({ options, t });
-  live.current = { options, t };
   /// Each batch still being read, with its chat (`scope`). A `bound` one (attachLater) stays with
   /// its chat when a switch carries the prompt.
   const batches = useRef(new Set<{ scope?: string; bound?: boolean }>());
@@ -346,22 +343,25 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   /// Chips whose upload (or making) failed, retried on their own (uploadRetry.ts) only while the
   /// chip is here and its chat is shown: another chat's options would upload to that chat's machine.
   /// Its x, a settle or the composer going ends it.
-  const [autoRetries] = useState(
-    () =>
-      new ChipRetries((id) => {
+  const autoRetriesRef = useRef<ChipRetries | undefined>(undefined);
+  const getAutoRetries = () => {
+    if (!autoRetriesRef.current) {
+      autoRetriesRef.current = new ChipRetries((id) => {
         const chip = pendingRef.current.find((candidate) => candidate.id === id);
         if (!chip || chip.scope !== live.current.options.scope || !sources.current.has(id)) return false;
         retryRef.current(id);
         return true;
-      }),
-  );
+      });
+    }
+    return autoRetriesRef.current;
+  };
   /// Chip `id`'s upload or making failed (`why`, host's words): it keeps loading, says why once that
   /// lasts, and is retried on its own.
   const [retryLater] = useState(() => (id: string, why: string) => {
     setPending((chips) =>
       chips.map((chip) => (chip.id === id ? { ...chip, retrying: why, uploading: false, progress: undefined } : chip)),
     );
-    autoRetries.failed(id);
+    getAutoRetries().failed(id);
   });
   /// Files of chips cancelled while loading (node deleted from the prompt), by id: an undo restoring
   /// the node re-reads its file under the same id (`revive`).
@@ -390,8 +390,26 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   /// Host-made chips (attachLater) whose `make` has not answered, each with its host-side stop, if any.
   const making = useRef(new Map<string, (() => void) | undefined>());
   /// Staged chips now, so an upload can see its chip was removed (x or send).
-  const stagedNow = useRef<readonly ComposerAttachment[]>([]);
-  stagedNow.current = attachments;
+  const stagedNow = useRef<readonly ComposerAttachment[]>(attachments);
+  /// `retryOriginal`, for the asks below (declared after them).
+  const retryOriginalRef = useRef<(id: string) => Promise<void>>(async () => {});
+  /// Originals retried on their own (uploadRetry.ts), in the chat showing them: a chip leaving the strip takes its file, and one not in the strip (another chat's swapped-in drafts) is not asked through this chat's upload.
+  const originalRetriesRef = useRef<ChipRetries | undefined>(undefined);
+  const getOriginalRetries = () => {
+    if (!originalRetriesRef.current) {
+      originalRetriesRef.current = new ChipRetries((id) => {
+        if (!originals.current.has(id) || !stagedNow.current.some((chip) => chip.id === id)) return false;
+        void retryOriginalRef.current(id);
+        return true;
+      });
+    }
+    return originalRetriesRef.current;
+  };
+  /// Staged image `id`'s original was not saved (`failed`, why): it is re-saved on its own, local chat or not (an oversized prompt goes with links only once originals are saved, promptBudget.ts), and its chip says why once that lasts, with no Retry.
+  const [originalMissed] = useState(() => (id: string, failed: string) => {
+    setOriginalFailures((now) => (now[id] === failed ? now : { ...now, [id]: failed }));
+    getOriginalRetries().failed(id);
+  });
   /// Chips a commit has drawn: one not yet drawn is not gone. Set from the layout phase, before that commit's passive effects (cleanup effect below), never from a discarded render.
   const everDrawn = useRef(new Set<string>());
   useLayoutEffect(() => {
@@ -598,7 +616,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       const id = shown[index]!.id;
       if (!owns(index)) return false;
       sources.current.delete(id);
-      autoRetries.end(id);
+      autoRetriesRef.current?.end(id);
       setPending((chips) => chips.filter((chip) => chip.id !== id));
       return true;
     };
@@ -656,14 +674,14 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         return;
       }
       // Refused here (a re-read included): retrying would fail the same way.
-      autoRetries.end(id);
+      autoRetriesRef.current?.end(id);
       setPending((chips) =>
         chips.map((chip) =>
           chip.id === id ? { ...chip, failed, retrying: undefined, uploading: false, progress: undefined } : chip,
         ),
       );
     };
-    try {
+    await (async () => {
       // A file still being made (a huge paste's text, one slice per task) is awaited here, after its tile drew.
       const settled = files.every((file): file is File => !isMadeFile(file))
         ? files
@@ -760,14 +778,14 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
           },
         },
       );
-    } finally {
+    })().finally(() => {
       batches.current.delete(batch);
       for (const id of made) if (id) originalUpload(id, false);
       // A file intake said nothing of (it threw) is not left loading.
       shown.forEach((chip, index) => {
         if (owns(index) && !marked.has(index)) failed(index, { name: chip.name, reason: "unsupported" });
       });
-    }
+    });
   });
   /// The refusal now (`refusal`), said in the composer's note: true when nothing may be attached.
   const [refused] = useState(() => () => {
@@ -823,7 +841,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
             if (!sources.current.has(chip.id)) return;
             // Not made: retried on its own (uploadRetry.ts), tile still loading.
             if (!made) return retryLater(chip.id, failure);
-            autoRetries.end(chip.id);
+            autoRetriesRef.current?.end(chip.id);
             sources.current.delete(chip.id);
             const attachment = { ...made, id: chip.id };
             setPending((chips) => chips.filter((shown) => shown.id !== chip.id));
@@ -865,7 +883,7 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     }
     making.current.delete(id);
     sources.current.delete(id);
-    autoRetries.end(id);
+    autoRetriesRef.current?.end(id);
     for (const changed of cancellationListeners.current) changed();
     setPending((chips) => chips.filter((chip) => chip.id !== id));
   });
@@ -913,27 +931,11 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     void intake(["then" in file ? { name, type, file } : file], source.uploads, undefined, id);
     return true;
   });
-  /// `retryOriginal`, for the asks below (declared after them).
-  const retryOriginalRef = useRef<(id: string) => Promise<void>>(async () => {});
-  /// Originals retried on their own (uploadRetry.ts), in the chat showing them: a chip leaving the strip takes its file, and one not in the strip (another chat's swapped-in drafts) is not asked through this chat's upload.
-  const [originalRetries] = useState(
-    () =>
-      new ChipRetries((id) => {
-        if (!originals.current.has(id) || !stagedNow.current.some((chip) => chip.id === id)) return false;
-        void retryOriginalRef.current(id);
-        return true;
-      }),
-  );
-  /// Staged image `id`'s original was not saved (`failed`, why): it is re-saved on its own, local chat or not (an oversized prompt goes with links only once originals are saved, promptBudget.ts), and its chip says why once that lasts, with no Retry.
-  const [originalMissed] = useState(() => (id: string, failed: string) => {
-    setOriginalFailures((now) => (now[id] === failed ? now : { ...now, [id]: failed }));
-    originalRetries.failed(id);
-  });
   /// A staged image's original re-uploaded, preview staying staged. Its failure stays meanwhile and goes once saved.
   const [retryOriginal] = useState(() => async (id: string) => {
     const file = originals.current.get(id);
     const upload = live.current.options.upload;
-    if (!file || !upload) return originalRetries.end(id);
+    if (!file || !upload) return originalRetriesRef.current?.end(id);
     originals.current.delete(id);
     // Out of the strip meanwhile (sent, removed, chat switched): the upload stops silently.
     const gone = () => !stagedNow.current.some((chip) => chip.id === id);
@@ -944,12 +946,13 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       }))
       .finally(() => originalUpload(id, false));
     const path = sent && "paths" in sent ? sent.paths[0] : undefined;
-    if (gone()) return originalRetries.end(id);
+    if (gone()) return originalRetriesRef.current?.end(id);
     if (path) {
-      originalRetries.end(id);
+      originalRetriesRef.current?.end(id);
       setOriginalFailures((now) => {
         if (!(id in now)) return now;
-        const { [id]: _, ...rest } = now;
+        const rest = { ...now };
+        delete rest[id];
         return rest;
       });
       return setAttachments((chips) =>
@@ -961,7 +964,9 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       sent && "error" in sent ? { text: sent.error } : { name: file.name, reason: "unsupported" };
     originalMissed(id, intakeErrorText(error, live.current.t));
   });
-  retryOriginalRef.current = retryOriginal;
+  useLayoutEffect(() => {
+    retryOriginalRef.current = retryOriginal;
+  }, [retryOriginal]);
   /// An image no longer in the strip has nothing to retry: its original's file and failure go. Only for one a commit drew (`everDrawn`): this runs after paint, and an original failing in between belongs to a chip not yet drawn, which is not gone (same race as inlineAttachments.tsx `drawnLoading`).
   useEffect(() => {
     const left = [...originals.current.keys()].filter(
@@ -969,11 +974,11 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     );
     for (const id of left) {
       originals.current.delete(id);
-      originalRetries.end(id);
+      originalRetriesRef.current?.end(id);
     }
     if (left.length)
       setOriginalFailures((now) => Object.fromEntries(Object.entries(now).filter(([id]) => !left.includes(id))));
-  }, [attachments, originalRetries]);
+  }, [attachments]);
   /// A failed chip retried (uploadRetry.ts): its file is re-read (and re-uploaded if it was) as the same chip, in place; a retry read as a new paste went in at the caret or nowhere (review of #26545). A staged image: its original is re-uploaded.
   const [retry] = useState(() => (id: string) => {
     if (originals.current.has(id)) return void retryOriginal(id);
@@ -988,23 +993,29 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
     // Without the paste's kind: the host's record of file locations was for that gesture only.
     void intake([file], source.uploads, undefined, id);
   });
-  retryRef.current = retry;
+  useLayoutEffect(() => {
+    twinReadsRef.current = twinReads;
+    pendingRef.current = pending;
+    live.current = { options, t };
+    stagedNow.current = attachments;
+    retryRef.current = retry;
+  });
   // The pane showing again retries each failing chip at once; a hidden pane retries nothing (autoRetry.ts). A pending retry timer goes with the composer.
   useEffect(() => {
     const stopVisibility = subscribePageVisibilityWake(() => {
-      autoRetries.wake();
-      originalRetries.wake();
+      autoRetriesRef.current?.wake();
+      originalRetriesRef.current?.wake();
     });
     return () => {
       stopVisibility();
-      autoRetries.dispose();
-      originalRetries.dispose();
+      autoRetriesRef.current?.dispose();
+      originalRetriesRef.current?.dispose();
     };
-  }, [autoRetries, originalRetries]);
+  }, []);
   // Back in a failing chip's chat: retry at once, not after the backoff grown while another chat was shown.
   useEffect(() => {
-    autoRetries.wake();
-  }, [scope, autoRetries]);
+    autoRetriesRef.current?.wake();
+  }, [scope]);
   useEffect(() => {
     // One set of bytes is one chip (attachments.ts filesOnce). While twins are read (at most a frame)
     // the gesture holds a send, and its chips go to the chat it was made in.
@@ -1132,41 +1143,58 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
 /// `hold(send, kept)`: a send already holding its gesture keeps it and binds none; a later hold
 /// keeps the held one's gesture. `hold(send, kept, bindOwn)`: a send whose gesture binds otherwise
 /// (`/side`'s) binds with `bindOwn`.
+function createSendWhenAttachedController<G>(initialPending: number, initialBind?: () => G | undefined) {
+  let held: { send: (gesture?: G) => void; gesture: G | undefined } | undefined;
+  let count = initialPending;
+  let binder = initialBind;
+  const hold = Object.assign(
+    (send: (gesture?: G) => void, kept?: G, bindOwn?: () => G | undefined) => {
+      if (count === 0 && !held) return false;
+      held = { send, gesture: kept ?? held?.gesture ?? (bindOwn ?? binder)?.() };
+      return true;
+    },
+    {
+      cancel: () => {
+        held = undefined;
+      },
+    },
+  );
+  return {
+    hold,
+    sync(nextPending: number, nextBind?: () => G | undefined) {
+      count = nextPending;
+      binder = nextBind;
+    },
+    clear() {
+      held = undefined;
+    },
+    flush() {
+      const waiting = held;
+      if (!waiting) return;
+      held = undefined;
+      waiting.send(waiting.gesture);
+    },
+  };
+}
+
 export function useSendWhenAttached<G = unknown>(
   pending: number,
   scope?: string,
   unsettled: number = pending,
   bind?: () => G | undefined,
 ): ((send: (gesture?: G) => void, kept?: G, bindOwn?: () => G | undefined) => boolean) & { cancel(): void } {
-  const held = useRef<{ send: (gesture?: G) => void; gesture: G | undefined } | undefined>(undefined);
-  const count = useRef(pending);
-  count.current = pending;
-  const binder = useRef(bind);
-  binder.current = bind;
+  const [controller] = useState(() => createSendWhenAttachedController<G>(pending, bind));
+  useLayoutEffect(() => {
+    controller.sync(pending, bind);
+  }, [controller, pending, bind]);
   useEffect(() => {
-    held.current = undefined;
-  }, [scope]);
+    controller.clear();
+  }, [controller, scope]);
   useEffect(() => {
-    const waiting = held.current;
-    if (unsettled > 0 || !waiting) return;
-    held.current = undefined;
-    waiting.send(waiting.gesture);
-  }, [unsettled]);
-  const [hold] = useState(() =>
-    Object.assign(
-      (send: (gesture?: G) => void, kept?: G, bindOwn?: () => G | undefined) => {
-        if (count.current === 0 && !held.current) return false;
-        held.current = { send, gesture: kept ?? held.current?.gesture ?? (bindOwn ?? binder.current)?.() };
-        return true;
-      },
-      {
-        cancel: () => {
-          held.current = undefined;
-        },
-      },
-    ),
-  );
-  return hold;
+    if (unsettled > 0) return;
+    controller.flush();
+  }, [controller, unsettled]);
+  return controller.hold;
 }
 
 /// A send too large for one acpmux message waits for the originals of its images still uploading
