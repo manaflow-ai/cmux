@@ -271,35 +271,45 @@ export function Tree({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Cmd, Ctrl and Option chords are the app's.
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // Cmd, Ctrl and Option chords, IME commits, and already-handled events are not tree navigation.
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
     const handled = (() => {
-      switch (event.key) {
-        case "ArrowDown":
-          return (move(index + 1), true);
-        case "ArrowUp":
-          return (move(index < 0 ? 0 : index - 1), true);
-        case "Home":
-          return (move(0), true);
-        case "End":
-          return (move(items.length - 1), true);
-        case "ArrowRight":
-          if (!current?.expandable) return false;
-          if (current.expanded) move(index + 1);
-          else onExpand(current.key, true);
-          return true;
-        case "ArrowLeft": {
-          if (!current) return false;
-          const up = current.expanded ? undefined : items[model.parent[index]!];
-          if (current.expanded) onExpand(current.key, false);
-          else if (up) onSelect(up.key);
-          return true;
+      if (!event.shiftKey) {
+        switch (event.key) {
+          case "ArrowDown":
+            return (move(index + 1), true);
+          case "ArrowUp":
+            return (move(index < 0 ? 0 : index - 1), true);
+          case "Home":
+            return (move(0), true);
+          case "End":
+            return (move(items.length - 1), true);
+          case "ArrowRight":
+            if (!current?.expandable) return false;
+            if (current.expanded) move(index + 1);
+            else onExpand(current.key, true);
+            return true;
+          case "ArrowLeft": {
+            if (!current) return false;
+            const up = current.expanded ? undefined : items[model.parent[index]!];
+            if (current.expanded) onExpand(current.key, false);
+            else if (up) onSelect(up.key);
+            return true;
+          }
+          case "Enter":
+          case " ":
+            return current ? (onActivate(current), true) : false;
         }
-        case "Enter":
-        case " ":
-          return current ? (onActivate(current), true) : false;
       }
-      if (event.key.length !== 1) return false;
+      if (event.key.length !== 1 || event.key === " ") return false;
       const now = event.timeStamp;
       const text = (now - typed.current.at < TYPEAHEAD_RESET_MS ? typed.current.text : "") + event.key.toLowerCase();
       typed.current = { text, at: now };
