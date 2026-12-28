@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52400113899",
+  "recorded_at": "2026-12-28T22:44:13Z",
+  "reason": "cmux-tui 9c227237aeee changes the image's cmux-tui (pinned c0bb89a5dad1)",
+  "dry_run": false,
+  "cmux_tui": "9c227237aeee5829ab15c0702dd41a7b24c3022c",
+  "fixes": [
+    {
+      "sha": "3cb67d17cbd4eac3699b998619f50649e76116c9",
+      "mergedAt": "2026-12-28T21:51:38Z",
+      "subject": "build(rust): consolidate optchat-chief, cmux-focus-core, cmux-mobile-ffi, cmux-tailnet, and cmux-theme-tokens test binaries from 37 to 10 (wave 63) (#90673)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T22:44:13Z",
+    "snapshot_id": "sh-0bc3c717ffbe45f1ab71ef69ea47ff91",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52400113899): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "50b8e94a6febea9530be57feef22f6eaf35d9842",
+    "image": "cloud-native-auto-9c227237-52400113899-1",
+    "revision": "ci-52400113899-1",
+    "at": "2026-12-28T22:44:13Z"
+  },
+  "rolled_back": false
+}
