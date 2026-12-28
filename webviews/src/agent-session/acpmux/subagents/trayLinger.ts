@@ -27,7 +27,7 @@
 //
 // The state is pure (injected clock); App.tsx feeds it the tray's running keys and ended candidates
 // (runningTray.ts `finishedTrayItems`, plus ended background commands).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { trayItemKey, type TrayItem } from "./runningTray";
 
 /// How long a finished line stays in the hat, counting only seen, unheld time: three minutes (two
@@ -192,6 +192,30 @@ export type LingerOptions = {
 /// The linger for one chat's hat: what stays, by key; a new map only when that changes. At most one
 /// timeout, for the next expiry; none while held, out of sight or empty; cleared on unmount, chat
 /// switch and input change. `offsetMs` (the snapshot's `clockOffsetMs`) lets it read the session's time.
+function createTrayLingerStepper() {
+  let own: { chat: string | undefined; linger: Linger; shown: Lingering } | undefined;
+  return (
+    chat: string | undefined,
+    live: readonly string[],
+    ended: readonly LingerCandidate[],
+    hold: boolean,
+    seen: boolean,
+    now: number,
+    grace: number,
+    cooldown: number,
+    together: number,
+    _tick: number,
+  ) => {
+    if (!own || own.chat !== chat) {
+      own = { chat, linger: createLinger(), shown: NO_LINGERING };
+    }
+    const result = stepLinger(own.linger, { live, ended, hold, seen, now, grace, cooldown, together });
+    if (!sameKept(result.kept, own.shown.kept) || !sameKept(result.ends, own.shown.ends))
+      own.shown = { kept: result.kept, ends: result.ends };
+    return { shown: own.shown, next: result.next };
+  };
+}
+
 export function useTrayLinger(
   chat: string | undefined,
   live: readonly string[],
@@ -207,20 +231,12 @@ export function useTrayLinger(
   }: LingerOptions = {},
 ): Lingering {
   const clock = useCallback(() => localClock() - offsetMs, [localClock, offsetMs]);
-  const state = useRef<{ chat: string | undefined; linger: Linger; shown: Lingering }>(undefined);
+  const [runStep] = useState(createTrayLingerStepper);
   const [tick, setTick] = useState(0);
-  const step = useMemo(() => {
-    let own = state.current;
-    if (!own || own.chat !== chat) {
-      own = { chat, linger: createLinger(), shown: NO_LINGERING };
-      state.current = own;
-    }
-    const result = stepLinger(own.linger, { live, ended, hold, seen, now: clock(), grace, cooldown, together });
-    if (!sameKept(result.kept, own.shown.kept) || !sameKept(result.ends, own.shown.ends))
-      own.shown = { kept: result.kept, ends: result.ends };
-    return { shown: own.shown, next: result.next };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `tick` re-runs the pass when the next expiry is due
-  }, [chat, live, ended, hold, seen, grace, cooldown, together, clock, tick]);
+  const step = useMemo(
+    () => runStep(chat, live, ended, hold, seen, clock(), grace, cooldown, together, tick),
+    [runStep, chat, live, ended, hold, seen, grace, cooldown, together, clock, tick],
+  );
   useEffect(() => {
     if (step.next === undefined) return undefined;
     const timer = setTimeout(() => setTick((current) => current + 1), Math.max(0, step.next - clock()));

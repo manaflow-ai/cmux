@@ -1,7 +1,7 @@
 import { escapeSurfaceOpen } from "./paneSurface";
 import type React from "react";
 import { runResumedSubmit } from "./composer/resumedSend";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
 import {
   applyDictation,
   type DictationAnchor,
@@ -130,17 +130,19 @@ export function useDictation(
   /// What `finish(then)` waits to run: the send, once the session's last words are in the prompt.
   const afterFinish = useRef<(() => void) | null>(null);
   const attachAudio = useRef(audio?.attach);
-  attachAudio.current = audio?.attach;
   const omitAudio = useRef(audio?.omitted);
-  omitAudio.current = audio?.omitted;
   const shownChat = useRef(audio?.chat);
-  shownChat.current = audio?.chat;
   const audioElsewhere = useRef(audio?.elsewhere);
-  audioElsewhere.current = audio?.elsewhere;
   const acceptsAudio = audio?.accepts === true;
   /// A session that ends after the chat moved to a harness without audio keeps its words only.
   const acceptsAudioNow = useRef(acceptsAudio);
-  acceptsAudioNow.current = acceptsAudio;
+  useLayoutEffect(() => {
+    attachAudio.current = audio?.attach;
+    omitAudio.current = audio?.omitted;
+    shownChat.current = audio?.chat;
+    audioElsewhere.current = audio?.elsewhere;
+    acceptsAudioNow.current = acceptsAudio;
+  });
 
   // The host decides for every start (the mic, its shortcut, the palette), so it hears each change.
   useEffect(() => {
@@ -298,7 +300,9 @@ export function useDictation(
 
   // A closed composer must not leave the microphone on.
   const latest = useRef(state);
-  latest.current = state;
+  useLayoutEffect(() => {
+    latest.current = state;
+  }, [state]);
   useEffect(
     () => () => {
       if (isActive(latest.current) || requested.current) void call("dictation.cancel").catch(() => {});

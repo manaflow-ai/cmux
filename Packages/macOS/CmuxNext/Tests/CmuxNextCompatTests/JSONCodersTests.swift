@@ -165,6 +165,7 @@ nonisolated struct JSONCodersTests {
             #expect(!text.contains("\u{2029}"))
             let decoded = try JSONCoders.decode(String.self, from: Data(bytes))
             #expect(decoded == sample)
+            #expect(JSONCoders.jsonString(sample, escapeLineSeparators: true) == text)
         }
     }
 }
