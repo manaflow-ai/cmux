@@ -108,7 +108,10 @@ public enum ListDragMath {
         if pointerY < top + topEdge { return -band.maxSpeed * ramp(min(1.5, (top + topEdge - pointerY) / topEdge)) }
         let bottomEdge = min(band.bottomEdge, height / 3)
         if pointerY > bottom - bottomEdge {
-            return band.bottomMaxSpeed * ramp(min(1.5, (pointerY - (bottom - bottomEdge)) / bottomEdge))
+            let depth = min(1.5, (pointerY - (bottom - bottomEdge)) / bottomEdge)
+            guard let curve = band.bottomCurve else { return band.bottomMaxSpeed * ramp(depth) }
+            let shape = (1 - curve) * depth + curve * depth * depth
+            return band.bottomFloor + (band.bottomMaxSpeed - band.bottomFloor) * shape
         }
         return 0
     }
@@ -137,22 +140,31 @@ public struct ListAutoscrollBand: Equatable, Sendable {
     /// The bottom band's depth and its speed at the visible bottom (the top band's `edge` and `maxSpeed` unless set).
     public var bottomEdge: CGFloat
     public var bottomMaxSpeed: CGFloat
+    /// Set: the bottom band's own ramp, `bottomFloor` as the finger enters it, rising to `bottomMaxSpeed` at the visible
+    /// bottom through a mix of linear and quadratic in depth (0 linear, 1 quadratic); unset, `linear` decides.
+    public var bottomCurve: CGFloat?
+    public var bottomFloor: CGFloat
 
-    public init(edge: CGFloat, maxSpeed: CGFloat, linear: Bool, bottomEdge: CGFloat? = nil, bottomMaxSpeed: CGFloat? = nil) {
+    public init(edge: CGFloat, maxSpeed: CGFloat, linear: Bool, bottomEdge: CGFloat? = nil, bottomMaxSpeed: CGFloat? = nil,
+                bottomCurve: CGFloat? = nil, bottomFloor: CGFloat = 0) {
         self.edge = edge
         self.maxSpeed = maxSpeed
         self.linear = linear
         self.bottomEdge = bottomEdge ?? edge
         self.bottomMaxSpeed = bottomMaxSpeed ?? maxSpeed
+        self.bottomCurve = bottomCurve
+        self.bottomFloor = bottomFloor
     }
 
-    /// A UICollectionView's drag autoscroll, fitted from the phone's UIKit Workspaces list's frames (a 400 pt/s drag
-    /// toward the composer): a linear ramp of about 17.5 pt/s per point of depth (60, 180, 480, 1020 pt/s at 0, 7, 26,
-    /// 55 pt deep). Its bottom band starts with the finger at 661-667 pt, about 60 pt above the engine's visible bottom
-    /// (874 - 83.5 safe area - 68 compose room = 723 pt). The first fit measured 80 pt from the composer's text field
-    /// (741 pt), and the engine applied it from 723: the Metal list began 643 pt down and scrolled 158-164 pt where the
-    /// UIKit list scrolled 71-75 (WorkspacesMetalParityUITests' autoscroll clip at c1820c53, d6ef20ba, f6e38116). 50 pt
-    /// also takes in the Metal list's measured lead of about 10 pt. The top band was never measured and keeps 80 pt.
+    /// A UICollectionView's drag autoscroll, fitted from the phone's UIKit Workspaces list's frames. The top band was never
+    /// measured: a linear ramp to 1400 pt/s over 80 pt. The bottom band is the UIKit list's on one finger path replayed
+    /// into both lists (WorkspacesMetalDragReplayUITests' autoscroll, 36 pt/s toward the composer, runs at 47d300c8 and
+    /// 31ac82a1): it began about 55 pt above the visible bottom (874 - 83.5 safe area - 68 compose room = 723 pt) at about
+    /// 40 pt/s, then 154, 505 and 900 pt/s at 12, 36 and 55 pt deep (41 + 7.7 d + 0.14 d² pt/s). The 50 pt linear band
+    /// before it (17.5 pt/s per point, fitted from 400 pt/s drags) started 6 pt deeper and from rest, so the Metal list
+    /// fell 11-14 pt behind in the band's first half second, then matched. Both ramps scroll the same distance across the
+    /// band, so a fast drag's total (71-75 pt in the UIKit list) is kept.
     public static let collectionView = ListAutoscrollBand(edge: 80, maxSpeed: 1400, linear: true,
-                                                          bottomEdge: 50, bottomMaxSpeed: 875)
+                                                          bottomEdge: 55, bottomMaxSpeed: 900,
+                                                          bottomCurve: 0.5, bottomFloor: 40)
 }

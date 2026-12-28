@@ -184,14 +184,14 @@ import Testing
         #expect(ListDragMath.autoscrollVelocity(pointerY: 590, viewportHeight: 600) > 0)
     }
 
-    @Test func aCollectionViewsBandsSitInsideTheInsetsAndRampLinearly() {
+    @Test func aCollectionViewsBandsSitInsideTheInsets() {
         let band = ListAutoscrollBand.collectionView
         let bottom: CGFloat = 723
         let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 100, visibleBottom: bottom,
                                                                     band: band) }
-        // Linear: twice as deep, twice as fast; the visible edge is the bottom band's speed.
-        #expect(abs(at(bottom - 20) - 2 * at(bottom - 35)) < 0.001)
+        // The visible edge is the bottom band's speed, and deeper is faster.
         #expect(at(bottom) == band.bottomMaxSpeed)
+        #expect(at(bottom - 35) < at(bottom - 20) && at(bottom - 20) < at(bottom))
         // The top band sits under the top inset, scrolling up.
         #expect(at(150) < 0)
         #expect(at(190) == 0)
@@ -210,10 +210,32 @@ import Testing
         #expect(at(663) == 0)
         #expect(at(668) == 0)
         #expect(at(680) > 0)
-        // The fitted ramp is kept: 17.5 pt/s per point of depth.
-        #expect(abs(at(bottom - 20) - 17.5 * 30) < 0.001)
         // The top band is unchanged.
         #expect(abs(at(116 + 40) - -700) < 0.001)
+    }
+
+    /// The UIKit list's bottom band on one finger path replayed into both lists (WorkspacesMetalDragReplayUITests'
+    /// autoscroll at 47d300c8 and 31ac82a1, 36 pt/s toward the composer): it moved at about 40 pt/s as the finger
+    /// entered, 55 pt above the visible bottom, and 151, about 520 and 932-942 pt/s 12, 36 and 57 pt deep. The linear
+    /// 50 pt band before it was still at rest there and reached 158 pt/s 9 pt deep, so the Metal list fell 11-14 pt
+    /// behind in the first half second. Both ramps scroll the same distance across the band, keeping a 400 pt/s drag's.
+    @Test func aCollectionViewsBottomBandRampsAsTheUIKitListsDidOnAReplayedPath() {
+        let band = ListAutoscrollBand.collectionView
+        let bottom: CGFloat = 874 - (83.5 + 68)
+        let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 116, visibleBottom: bottom,
+                                                                    band: band) }
+        let entry = bottom - 55
+        #expect(at(entry) == 0)
+        #expect(abs(at(entry + 0.01) - 40) < 1, "it starts moving, not from rest")
+        // The measured speeds, within 10% (the video's frames measure them to a few pt/s).
+        for (depth, uikit) in [(12.0, 151.0), (36, 520), (55, 900)] as [(CGFloat, CGFloat)] {
+            #expect(abs(at(entry + depth) - uikit) < uikit * 0.1, "\(depth) pt deep: \(at(entry + depth)) against \(uikit)")
+        }
+        // The same distance across the band as the 50 pt linear ramp (875 pt/s at the bottom) it replaced.
+        var distance: CGFloat = 0
+        var y = entry
+        while y < bottom { distance += at(y + 0.05) * 0.1; y += 0.1 }
+        #expect(abs(distance - 875 * 50 / 2) < 875 * 50 / 2 * 0.02)
     }
 
     /// The finger over a view laid on the list (the composer): no place, no autoscroll, the lifted row following the

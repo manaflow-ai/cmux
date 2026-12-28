@@ -30,6 +30,13 @@ final class WorkspacesMetalDragReplayUITests: XCTestCase {
         super.tearDown()
     }
 
+    /// Not compared: the simulator's first drags start their sessions late, and the class's first case paid it (replay
+    /// run at 31ac82a1: the UIKit list's session began 785 ms after its lift, against 247 ms in the next case, and the
+    /// Metal list's 378 against 255). XCTest runs a class's tests by name, so this one comes first and takes that cost.
+    @MainActor func testReplay0WarmsTheDragService() throws {
+        try replay("warm-up", from: "ws-web", to: "ws-infra", dy: 0.8)
+    }
+
     @MainActor func testReplayWithinAGroup() throws {
         try replay("within-group", from: "ws-web", to: "ws-infra", dy: 0.8)
     }
