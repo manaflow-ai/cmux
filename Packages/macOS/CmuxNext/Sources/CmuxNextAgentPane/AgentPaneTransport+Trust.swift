@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 extension AgentPaneTransport {
@@ -80,16 +81,7 @@ extension AgentPaneTransport {
 
     private func trustRequest(_ folder: String, ids: AcpmuxRequestIds) -> (id: Int, frame: String)? {
         let id = ids.hostID()
-        let request: [String: Any] = [
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "acp.trust.set",
-            "params": ["cwd": folder, "level": "trusted"],
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: request, options: [.withoutEscapingSlashes]) else {
-            return nil
-        }
-        return (id, String(decoding: data, as: UTF8.self))
+        return (id, trustSetFrame(id: id, folder: folder))
     }
 
     func submitHost(connection id: Int, requestID: Int, folder: String, frame: String) async -> AgentPaneTransportError? {
@@ -181,4 +173,20 @@ extension AgentPaneTransport {
             self.personProofID = nil
         }
     }
+}
+
+private nonisolated let trustSetPrefix = Array(#"{"jsonrpc":"2.0","id":"#.utf8)
+private nonisolated let trustSetMiddle = Array(#","method":"acp.trust.set","params":{"cwd":"#.utf8)
+private nonisolated let trustSetSuffix = Array(#","level":"trusted"}}"#.utf8)
+
+private nonisolated func trustSetFrame(id: Int, folder: String) -> String {
+    let idText = String(id)
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(trustSetPrefix.count + idText.utf8.count + trustSetMiddle.count + folder.utf8.count + trustSetSuffix.count + 2)
+    bytes.append(contentsOf: trustSetPrefix)
+    bytes.append(contentsOf: idText.utf8)
+    bytes.append(contentsOf: trustSetMiddle)
+    JSONCoders.appendJSONString(folder, to: &bytes)
+    bytes.append(contentsOf: trustSetSuffix)
+    return String(decoding: bytes, as: UTF8.self)
 }

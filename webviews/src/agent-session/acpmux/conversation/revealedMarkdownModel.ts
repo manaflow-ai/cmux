@@ -185,14 +185,20 @@ function nextShown(
 /// growth fed the follow chase (cmuxterm-hq docs/design/agent-transcript-clean-slate.md, step 3).
 /// A frame loop runs only to show a held last word once text stops arriving and to drop finished fades.
 /// `style` is `agentPane.display.streaming` (streamingStyle.ts); `words`, the default, is the reveal above.
+function createRevealIdGenerator() {
+  let nextId = 0;
+  return () => (nextId += 1);
+}
+
 export function useStreamReveal(
   text: string,
   streaming: boolean,
   style: StreamingStyle = "words",
   options?: { allowShrink?: boolean },
 ): { visible: string; fresh: Reveal[]; now: number } {
-  const reduce = useRef<boolean | null>(null);
-  reduce.current ??= reducedMotion();
+  const [reduce, setReduce] = useState(reducedMotion);
+  const reduceRef = useRef(reduce);
+  const [nextRevealId] = useState(createRevealIdGenerator);
   const allowShrink = options?.allowShrink === true;
   // Assistant text is append-only. A reconnect can briefly deliver a shorter prefix; keep the
   // last complete body on screen until the replacement page restores it, unless the caller
@@ -208,8 +214,6 @@ export function useStreamReveal(
     fresh: [],
     now: 0,
   }));
-  const nextId = useRef(0);
-  const id = () => (nextId.current += 1);
   const done = !streaming;
   let current = shown;
   if (displayText !== shown.text || done !== shown.done) {
@@ -219,10 +223,10 @@ export function useStreamReveal(
       done && shown.done
         ? { text: displayText, done, length: displayText.length, fresh: [], now: shown.now }
         : nextShown(shown, displayText, done, revealFrames.now(), {
-            reduce: reduce.current,
+            reduce,
             away: pageAway(),
             release: false,
-            id,
+            id: nextRevealId,
             style,
           });
     // Set during render: React draws this component again before its children, so the reply's
@@ -230,9 +234,12 @@ export function useStreamReveal(
     setShown(current);
   }
   const latestStyle = useRef(style);
-  latestStyle.current = style;
   const latest = useRef(current);
-  latest.current = current;
+  useLayoutEffect(() => {
+    reduceRef.current = reduce;
+    latestStyle.current = style;
+    latest.current = current;
+  });
   // This row's work on the page's one reveal clock (revealClock), made once: while the last word is
   // held, or a step still fades, once a frame. It reads the latest state itself; a new chunk puts it
   // on the clock only when it is off.
@@ -244,10 +251,10 @@ export function useStreamReveal(
     // after it, and the agent may work on the call for seconds.
     if (held && now - before.now >= StreamReveal.stallMs)
       next = nextShown(before, before.text, before.done, now, {
-        reduce: reduce.current!,
+        reduce: reduceRef.current,
         away: pageAway(),
         release: true,
-        id,
+        id: nextRevealId,
         style: latestStyle.current,
       });
     // A finished fade's span goes in a commit that draws text anyway, or once every fade is done.
@@ -273,8 +280,9 @@ export function useStreamReveal(
     if (!query) return;
     const changed = () => {
       const on = query.matches;
-      if (reduce.current === on) return;
-      reduce.current = on;
+      if (reduceRef.current === on) return;
+      reduceRef.current = on;
+      setReduce(on);
       if (!on) return;
       revealClock.remove(tick);
       const before = latest.current;

@@ -284,6 +284,75 @@ pub fn open_in(
     Ok(Opened { file, identity, mime })
 }
 
+/// An opened, verified root folder for repeated [`open_regular_below`] walks without repeating
+/// `canonicalize` and `/`-to-root `openat` traversal on every child file in a batch.
+pub(crate) struct VerifiedRoot {
+    dir: File,
+    id: (u64, u64),
+    device: (u64, u64),
+}
+
+impl VerifiedRoot {
+    /// Resolves `root` once, opens it from `/` with `O_DIRECTORY | O_NOFOLLOW`, and records its
+    /// device, inode, and mount identity. Blocking: run it off the runtime.
+    pub(crate) fn open(root: &Path) -> Result<Self, RpcError> {
+        let root = resolve(root).ok_or_else(unreadable)?;
+        let dir = sys::open_root(&root.path).ok_or_else(unreadable)?;
+        if sys::dev_ino(&dir.metadata().map_err(|_| unreadable())?) != root.id {
+            return Err(unreadable());
+        }
+        let device = sys::mount(&dir).ok_or_else(unreadable)?;
+        Ok(Self { dir, id: root.id, device })
+    }
+
+    /// Opens the regular file `parts` names below this verified root with the exact same
+    /// `O_NOFOLLOW`, same-mount, `..` climb-back, regular-file, and single-link checks as
+    /// [`open_regular_below`].
+    pub(crate) fn open_regular(&self, parts: &[OsString]) -> Result<File, RpcError> {
+        let (name, folders) = parts.split_last().ok_or_else(unreadable)?;
+        let file = if let Some((first, rest)) = folders.split_first() {
+            let mut dir = sys::open_below(&self.dir, first, true).ok_or_else(unreadable)?;
+            if sys::mount(&dir).ok_or_else(unreadable)? != self.device {
+                return Err(mount());
+            }
+            for folder in rest {
+                dir = sys::open_below(&dir, folder, true).ok_or_else(unreadable)?;
+                if sys::mount(&dir).ok_or_else(unreadable)? != self.device {
+                    return Err(mount());
+                }
+            }
+            let file = sys::open_below(&dir, name, false).ok_or_else(unreadable)?;
+            let mut up = dir;
+            for _ in folders {
+                up = sys::open_below(&up, std::ffi::OsStr::new(".."), true)
+                    .ok_or_else(unreadable)?;
+            }
+            if sys::dev_ino(&up.metadata().map_err(|_| unreadable())?) != self.id {
+                return Err(outside());
+            }
+            file
+        } else {
+            sys::open_below(&self.dir, name, false).ok_or_else(unreadable)?
+        };
+        if sys::mount(&file).ok_or_else(unreadable)? != self.device {
+            return Err(mount());
+        }
+        let meta = file.metadata().map_err(|_| unreadable())?;
+        if !meta.is_file() {
+            return Err(refused("media.notFile", "the path is not a regular file"));
+        }
+        if sys::links(&meta) != 1 {
+            return Err(refused("media.linked", "the file has another name (a hard link)"));
+        }
+        Ok(file)
+    }
+}
+
+/// Hard-link count of `meta` (1 for a live, unlinked-free regular file on Unix; 0 off Unix).
+pub(crate) fn file_links(meta: &std::fs::Metadata) -> u64 {
+    sys::links(meta)
+}
+
 /// Opens the regular file `parts` names below `root`, the way [`open_in`] opens media: the root
 /// resolved once and opened from `/` without following a link, each component below it opened
 /// with `O_NOFOLLOW` on the root's mount, the file's folder's `..` chain back to the root, and
@@ -291,38 +360,7 @@ pub fn open_in(
 /// under a root it chose (`subagent_transcript.rs`), so no type sniff and no private-place check.
 /// Blocking: run it off the runtime.
 pub(crate) fn open_regular_below(root: &Path, parts: &[OsString]) -> Result<File, RpcError> {
-    let root = resolve(root).ok_or_else(unreadable)?;
-    let mut dir = sys::open_root(&root.path).ok_or_else(unreadable)?;
-    if sys::dev_ino(&dir.metadata().map_err(|_| unreadable())?) != root.id {
-        return Err(unreadable());
-    }
-    let device = sys::mount(&dir).ok_or_else(unreadable)?;
-    let (name, folders) = parts.split_last().ok_or_else(unreadable)?;
-    for folder in folders {
-        dir = sys::open_below(&dir, folder, true).ok_or_else(unreadable)?;
-        if sys::mount(&dir).ok_or_else(unreadable)? != device {
-            return Err(mount());
-        }
-    }
-    let file = sys::open_below(&dir, name, false).ok_or_else(unreadable)?;
-    let mut up = dir;
-    for _ in folders {
-        up = sys::open_below(&up, std::ffi::OsStr::new(".."), true).ok_or_else(unreadable)?;
-    }
-    if sys::dev_ino(&up.metadata().map_err(|_| unreadable())?) != root.id {
-        return Err(outside());
-    }
-    if sys::mount(&file).ok_or_else(unreadable)? != device {
-        return Err(mount());
-    }
-    let meta = file.metadata().map_err(|_| unreadable())?;
-    if !meta.is_file() {
-        return Err(refused("media.notFile", "the path is not a regular file"));
-    }
-    if sys::links(&meta) != 1 {
-        return Err(refused("media.linked", "the file has another name (a hard link)"));
-    }
-    Ok(file)
+    VerifiedRoot::open(root)?.open_regular(parts)
 }
 
 /// Fills `buf` from `offset` until it is full or the file ends; answers how many bytes it read.
