@@ -105,6 +105,8 @@ public nonisolated struct DesktopPicture: Sendable {
         return url
     }
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     /// A small PNG of the fill color, written once per color.
     private func fillPicture() -> URL? {
         let channel = { (value: Double) in UInt8((min(max(value, 0), 1) * 255).rounded()) }
@@ -113,7 +115,7 @@ public nonisolated struct DesktopPicture: Sendable {
         if FileManager.default.fileExists(atPath: file.path) { return file }
         let width = 320, height = 200
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: Self.srgbSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.setFillColor(CGColor(srgbRed: fill.red, green: fill.green, blue: fill.blue, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
