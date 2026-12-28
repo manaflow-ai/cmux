@@ -42,7 +42,123 @@ pub(crate) enum Flow {
     Stop,
 }
 
-/// `acpmux session tail`.
+/// Optional event filter and compact formatting for `acpmux tail` / `acpmux session tail`.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TailFilter {
+    kinds: Vec<String>,
+    contains: Option<String>,
+    compact: bool,
+}
+
+impl TailFilter {
+    pub(crate) fn new(kinds: &[String], contains: Option<&str>, compact: bool) -> Result<Self> {
+        let mut cleaned = Vec::new();
+        for raw in kinds {
+            let trimmed = raw.trim().to_ascii_lowercase();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !cleaned.iter().any(|existing| existing == &trimmed) {
+                cleaned.push(trimmed);
+            }
+        }
+        if !kinds.is_empty() && cleaned.is_empty() {
+            anyhow::bail!("--kind requires at least one non-empty event kind");
+        }
+        let needle = contains.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
+        Ok(Self { kinds: cleaned, contains: needle, compact })
+    }
+
+    pub(crate) fn is_compact(&self) -> bool {
+        self.compact
+    }
+
+    /// True when event `v` passes `--kind` and `--contains` filters.
+    pub(crate) fn matches(&self, v: &Value) -> bool {
+        if !self.kinds.is_empty() {
+            let kind = event_kind_label(v);
+            if !self.kinds.iter().any(|want| kind.eq_ignore_ascii_case(want)) {
+                return false;
+            }
+        }
+        if let Some(needle) = self.contains.as_deref() {
+            let found = event_text_preview(v)
+                .is_some_and(|s| s.to_ascii_lowercase().contains(needle))
+                || v.to_string().to_ascii_lowercase().contains(needle);
+            if !found {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Extract a canonical event kind string from a history event or live notification JSON object.
+pub(crate) fn event_kind_label(v: &Value) -> &str {
+    v.get("kind")
+        .or_else(|| v.get("type"))
+        .or_else(|| v.get("event"))
+        .or_else(|| v.pointer("/params/sessionUpdate"))
+        .or_else(|| v.get("method"))
+        .and_then(Value::as_str)
+        .unwrap_or("event")
+}
+
+/// Extract the primary human-readable text field from an event if present.
+fn event_text_preview(v: &Value) -> Option<&str> {
+    for ptr in [
+        "/text",
+        "/prompt",
+        "/message",
+        "/content",
+        "/delta",
+        "/error",
+        "/title",
+        "/params/text",
+        "/params/content/text",
+        "/params/delta",
+    ] {
+        if let Some(s) =
+            v.pointer(ptr).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+        {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// Format one tail event as a concise single-line summary for `acpmux tail --compact`.
+pub(crate) fn format_compact_event(v: &Value) -> String {
+    let seq = v
+        .get("seq")
+        .or_else(|| v.pointer("/_meta/acpmux/seq"))
+        .and_then(Value::as_u64)
+        .map(|n| format!("#{n}"))
+        .unwrap_or_else(|| "-".to_owned());
+    let kind = event_kind_label(v);
+    let summary = match event_text_preview(v) {
+        Some(text) => {
+            let single_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            crate::output::short(&single_line, 120)
+        }
+        None => {
+            let fallback = v
+                .get("tool")
+                .or_else(|| v.get("status"))
+                .or_else(|| v.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            crate::output::short(fallback, 120)
+        }
+    };
+    if summary.is_empty() {
+        format!("{seq:<7} {kind}")
+    } else {
+        format!("{seq:<7} {kind:<20} {summary}")
+    }
+}
+
+/// `acpmux session tail` (default unfiltered JSON-lines mode).
 pub(crate) async fn tail(
     client: Arc<Client>,
     key: &str,
@@ -51,12 +167,25 @@ pub(crate) async fn tail(
     follow: bool,
     suppress_reads: bool,
 ) -> Result<()> {
+    tail_filtered(client, key, last, since, follow, suppress_reads, TailFilter::default()).await
+}
+
+/// `acpmux session tail` with optional `--kind`, `--contains`, and `--compact` filter.
+pub(crate) async fn tail_filtered(
+    client: Arc<Client>,
+    key: &str,
+    last: u64,
+    since: Option<String>,
+    follow: bool,
+    suppress_reads: bool,
+    tail_filter: TailFilter,
+) -> Result<()> {
     let id = resolve_id(&client, &expand_session_key(key)?).await?;
     let notes =
         client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
     // Whichever comes first: the tail's own end, or nobody left to read it (`unread`).
     tokio::select! {
-        r = run(&client, &id, last, since, follow, suppress_reads, notes) => r,
+        r = run(&client, &id, last, since, follow, suppress_reads, tail_filter, notes) => r,
         () = unread() => Ok(()),
     }
 }
@@ -69,9 +198,10 @@ pub(crate) async fn stream_snapshot(
     last: u64,
     since: Option<String>,
     suppress_reads: bool,
+    tail_filter: TailFilter,
 ) -> Result<Flow> {
     let id = resolve_id(client, &expand_session_key(key)?).await?;
-    let mut out = Out::new(&id, suppress_reads, io::stdout());
+    let mut out = Out::with_filter(&id, suppress_reads, tail_filter, io::stdout());
     match since {
         Some(cursor) if cursor == "seen" => stream_seen(client, &id, &mut out).await,
         Some(cursor) => {
@@ -141,10 +271,12 @@ pub(crate) async fn collect_tail_bounded(
     last: u64,
     since: Option<String>,
     suppress_reads: bool,
+    tail_filter: TailFilter,
     max_bytes: usize,
 ) -> Result<(String, Vec<Value>, usize, bool)> {
     let id = resolve_id(client, &expand_session_key(key)?).await?;
-    let mut out = Out::new(&id, suppress_reads, BoundedEventSink::new(max_bytes));
+    let mut out =
+        Out::with_filter(&id, suppress_reads, tail_filter, BoundedEventSink::new(max_bytes));
     match since {
         Some(cursor) if cursor == "seen" => {
             stream_seen(client, &id, &mut out).await?;
@@ -168,10 +300,11 @@ async fn run(
     since: Option<String>,
     follow: bool,
     suppress_reads: bool,
+    tail_filter: TailFilter,
     mut notes: tokio::sync::mpsc::Receiver<Message>,
 ) -> Result<()> {
     let (client, id) = (client.clone(), id.to_owned());
-    let mut out = Out::new(&id, suppress_reads, io::stdout());
+    let mut out = Out::with_filter(&id, suppress_reads, tail_filter, io::stdout());
     let flow = match since {
         Some(cursor) if cursor == "seen" => {
             if follow {
@@ -337,6 +470,7 @@ pub(crate) struct Out<W: Write> {
     id: String,
     suppress_reads: bool,
     sup: ReadSuppressor,
+    tail_filter: TailFilter,
     /// The newest seq written: a live event at or below it was in a page.
     printed_seq: u64,
     w: W,
@@ -344,10 +478,20 @@ pub(crate) struct Out<W: Write> {
 
 impl<W: Write> Out<W> {
     pub(crate) fn new(id: &str, suppress_reads: bool, w: W) -> Self {
+        Self::with_filter(id, suppress_reads, TailFilter::default(), w)
+    }
+
+    pub(crate) fn with_filter(
+        id: &str,
+        suppress_reads: bool,
+        tail_filter: TailFilter,
+        w: W,
+    ) -> Self {
         Self {
             id: id.to_owned(),
             suppress_reads,
             sup: ReadSuppressor::default(),
+            tail_filter,
             printed_seq: 0,
             w,
         }
@@ -400,7 +544,16 @@ impl<W: Write> Out<W> {
 
     /// One line, flushed: a closed pipe shows on this write, not at exit.
     fn line(&mut self, v: &Value) -> io::Result<Flow> {
-        match writeln!(self.w, "{v}").and_then(|()| self.w.flush()) {
+        if !self.tail_filter.matches(v) {
+            return Ok(Flow::Go);
+        }
+        let res = if self.tail_filter.is_compact() {
+            let line = format_compact_event(v);
+            writeln!(self.w, "{line}").and_then(|()| self.w.flush())
+        } else {
+            writeln!(self.w, "{v}").and_then(|()| self.w.flush())
+        };
+        match res {
             Ok(()) => Ok(Flow::Go),
             Err(e) if gone(&e) => Ok(Flow::Stop),
             Err(e) => Err(e),

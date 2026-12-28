@@ -5,7 +5,7 @@
 
 use crate::client::Client;
 use crate::output::print_json;
-use crate::session_tail::Flow;
+use crate::session_tail::{Flow, TailFilter};
 use anyhow::{Result, bail};
 use clap::Args;
 use serde_json::{Map, Value, json};
@@ -33,6 +33,15 @@ pub struct TailArgs {
     /// reader's cutover.
     #[arg(long)]
     pub since: Option<String>,
+    /// Only show events of these kinds (comma-separated and/or repeatable, e.g. `--kind user_message,turn_end`).
+    #[arg(long = "kind", alias = "kinds", value_name = "KIND", value_delimiter = ',')]
+    pub kinds: Vec<String>,
+    /// Only show events whose text/payload contains this substring (case-insensitive).
+    #[arg(long, value_name = "TEXT")]
+    pub contains: Option<String>,
+    /// Print one concise human-readable line per event instead of raw JSON lines.
+    #[arg(long)]
+    pub compact: bool,
 }
 
 /// Format one session row for multi-session batch `tail --json`.
@@ -106,16 +115,24 @@ pub(super) async fn run_tail(
     json_out: bool,
     suppress_reads: bool,
 ) -> Result<()> {
+    if args.compact && json_out {
+        return Err(crate::cli::errors::AppError::usage(
+            "--compact cannot be combined with --json",
+        )
+        .into());
+    }
+    let tail_filter = TailFilter::new(&args.kinds, args.contains.as_deref(), args.compact)?;
     let sessions = super::batch_read::expand_session_targets(&args.sessions)?;
     if sessions.len() == 1 {
         let single = sessions.first().map(String::as_str).unwrap_or_default();
-        return crate::session_tail::tail(
+        return crate::session_tail::tail_filtered(
             client,
             single,
             args.last,
             args.since,
             args.follow,
             suppress_reads,
+            tail_filter,
         )
         .await;
     }
@@ -123,7 +140,7 @@ pub(super) async fn run_tail(
 
     // Race batch execution against `unread()` so abandoned pipelines stop reading immediately.
     tokio::select! {
-        r = run_tail_batch(client, sessions, args.last, args.since, json_out, suppress_reads) => r,
+        r = run_tail_batch(client, sessions, args.last, args.since, json_out, suppress_reads, tail_filter) => r,
         () = crate::session_tail::unread() => Ok(()),
     }
 }
@@ -135,6 +152,7 @@ async fn run_tail_batch(
     since: Option<String>,
     json_out: bool,
     suppress_reads: bool,
+    tail_filter: TailFilter,
 ) -> Result<()> {
     if !json_out {
         // Stream each session one page at a time directly to stdout (O(1) memory).
@@ -152,6 +170,7 @@ async fn run_tail_batch(
                 last,
                 since.clone(),
                 suppress_reads,
+                tail_filter.clone(),
             )
             .await
             {
@@ -187,6 +206,7 @@ async fn run_tail_batch(
                 last,
                 since.clone(),
                 suppress_reads,
+                tail_filter.clone(),
                 budget,
             )
             .await

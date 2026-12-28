@@ -91,3 +91,82 @@ fn bounded_event_sink_stops_at_byte_budget_and_marks_truncated() -> Result<()> {
     assert!(truncated);
     Ok(())
 }
+
+#[test]
+fn parses_tail_kind_contains_and_compact_flags() -> Result<()> {
+    let parsed = Cli::try_parse_from([
+        "acpmux",
+        "tail",
+        "s1",
+        "s2",
+        "--kind",
+        "user_message,turn_end",
+        "--contains",
+        "greptile",
+        "--compact",
+    ])?;
+    let Some(Command::Tail(args)) = parsed.command else {
+        bail!("expected Tail");
+    };
+    assert_eq!(args.sessions, vec!["s1", "s2"]);
+    assert_eq!(args.kinds, vec!["user_message", "turn_end"]);
+    assert_eq!(args.contains.as_deref(), Some("greptile"));
+    assert!(args.compact);
+    Ok(())
+}
+
+#[test]
+fn tail_filter_matches_kinds_contains_and_formats_compact_lines() -> Result<()> {
+    let filter =
+        TailFilter::new(&["user_message".into(), "turn_end".into()], Some("Greptile"), true)?;
+    let hit = json!({"seq": 42, "kind": "user_message", "text": "check greptile\nscore"});
+    let wrong_kind = json!({"seq": 43, "kind": "tool_call_delta", "text": "greptile"});
+    let wrong_text = json!({"seq": 44, "kind": "turn_end", "text": "all done"});
+
+    assert!(filter.matches(&hit));
+    assert!(!filter.matches(&wrong_kind));
+    assert!(!filter.matches(&wrong_text));
+
+    let compact = crate::session_tail::format_compact_event(&hit);
+    assert!(compact.contains("#42"), "{compact}");
+    assert!(compact.contains("user_message"), "{compact}");
+    assert!(compact.contains("check greptile score"), "{compact}");
+
+    assert!(TailFilter::new(&["   ".into()], None, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn out_with_filter_skips_unmatched_events_before_budget_and_renders_compact() -> Result<()> {
+    let filter = TailFilter::new(&["turn_end".into()], None, false)?;
+    let mut out = crate::session_tail::Out::with_filter(
+        "sid-1",
+        false,
+        filter,
+        crate::session_tail::BoundedEventSink::new(128),
+    );
+    let flow = out.events(vec![
+        json!({"seq": 1, "kind": "chunk", "text": "x".repeat(200)}),
+        json!({"seq": 2, "kind": "turn_end", "text": "ok"}),
+    ])?;
+    assert_eq!(flow, Flow::Go);
+    let (events, _used, truncated) = out.into_writer().into_parts();
+    assert!(!truncated);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["seq"], json!(2));
+
+    let compact_filter = TailFilter::new(&[], Some("hello"), true)?;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut compact_out =
+        crate::session_tail::Out::with_filter("sid-1", false, compact_filter, &mut buf);
+    compact_out.events(vec![
+        json!({"seq": 10, "kind": "user_message", "text": "hello world"}),
+        json!({"seq": 11, "kind": "user_message", "text": "skip me"}),
+    ])?;
+    let rendered = String::from_utf8(buf)?;
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("#10"), "{rendered}");
+    assert!(lines[0].contains("hello world"), "{rendered}");
+    Ok(())
+}
