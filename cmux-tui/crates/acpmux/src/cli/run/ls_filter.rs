@@ -23,9 +23,19 @@ pub(super) fn daemon_status_filter(statuses: &[String]) -> Option<&str> {
     None
 }
 
-/// True when the daemon should exclude closed rows (multi-status list that omits `"closed"`).
+/// True when the daemon should exclude closed rows (non-empty status list that omits `"closed"`).
 pub(super) fn exclude_closed_for_statuses(statuses: &[String]) -> bool {
     !statuses.is_empty() && !statuses.iter().any(|s| s == "closed")
+}
+
+/// True when every requested status is `"closed"` (so open summaries can be skipped).
+pub(super) fn only_closed_statuses(statuses: &[String]) -> bool {
+    !statuses.is_empty() && statuses.iter().all(|s| s == "closed")
+}
+
+/// True when every requested status is `"waiting"` (so summaries without pending permissions can be skipped).
+pub(super) fn only_waiting_statuses(statuses: &[String]) -> bool {
+    !statuses.is_empty() && statuses.iter().all(|s| s == "waiting")
 }
 
 /// True when row `s` satisfies any requested status in `statuses` (empty list matches all).

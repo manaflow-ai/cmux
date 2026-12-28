@@ -421,16 +421,19 @@ async fn scoped_output_with_budget(
         exact: !named
             && !archived
             && tag.is_none()
+            && cwd.is_none()
             && !pending
-            && (status.is_none() || daemon_status.is_some())
+            && (statuses.is_empty() || daemon_status.is_some())
             && (host.is_none() || rows.local_only()),
     };
     let cursor = cursor.filter(|c| !c.is_empty());
     let one_page = cursor.is_some();
-    let live_status = status.as_deref().is_some_and(|s| s != "closed");
+    let live_status = super::ls_filter::exclude_closed_for_statuses(&statuses);
+    let only_closed = super::ls_filter::only_closed_statuses(&statuses);
+    let only_waiting = super::ls_filter::only_waiting_statuses(&statuses);
     // The v1 list a `--limit` read's `nextCursor` speaks of holds closed rows unless a daemon
     // filter drops them: such a read walks the whole view to know.
-    let daemon_live = live || daemon_status.is_some_and(|s| s != "closed");
+    let daemon_live = live || live_status;
     let view = if daemon_live || (want.is_none() && (pending || live_status || compact)) {
         ListView::Live
     } else {
@@ -475,16 +478,18 @@ async fn scoped_output_with_budget(
             let may_keep = |s: &Summary| {
                 let peer = (s.origin != "local").then_some(s.origin.as_str());
                 (!live || !list_read::closed(s))
-                    && (status.as_deref() != Some("closed") || list_read::closed(s))
+                    && (!only_closed || list_read::closed(s))
                     && (!live_status || !list_read::closed(s))
-                    && (!(pending || status.as_deref() == Some("waiting")) || list_read::pending(s))
+                    && (!(pending || only_waiting) || list_read::pending(s))
                     && rows.keeps(&json!({"peer": peer}))
                     && (!named
                         || list_read::name_probe(s)
                             .is_none_or(|probe| select::name_matches(&probe, &patterns)))
             };
             let lists = |s: &Summary| {
-                if (live && list_read::closed(s)) || (rows.local_only() && s.origin != "local") {
+                if (daemon_live && list_read::closed(s))
+                    || (rows.local_only() && s.origin != "local")
+                {
                     return Some(false);
                 }
                 match daemon_status {
@@ -495,7 +500,7 @@ async fn scoped_output_with_budget(
                 }
             };
             let lists_row = |r: &Value| {
-                (!live || is_live(r))
+                (!daemon_live || is_live(r))
                     && daemon_status.is_none_or(|st| r["status"].as_str() == Some(st))
                     && (!rows.local_only() || r["peer"].as_str().is_none())
             };

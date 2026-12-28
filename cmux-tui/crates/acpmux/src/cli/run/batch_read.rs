@@ -1,7 +1,7 @@
 //! Batch multi-session `acpmux last S1 S2...` and `acpmux info S1 S2...` (CLI parity with MCP
 //! batch `last` and `info`). Single-session calls keep their exact existing stdout and JSON format.
 
-use crate::cli::select::{self, FieldPath};
+use crate::cli::select;
 use crate::client::Client;
 use crate::output::print_json;
 use anyhow::{Result, bail};
@@ -57,7 +57,7 @@ pub(super) fn last_batch_item(query: &str, res: Result<(String, Vec<String>), St
 pub(super) fn info_batch_item(
     query: &str,
     res: Result<Value, String>,
-    field_paths: Option<&[FieldPath]>,
+    field_paths: Option<&[String]>,
 ) -> Value {
     match res {
         Ok(record) => {
@@ -142,6 +142,9 @@ pub(super) async fn run_last_batch(
             "failedCount": failed,
             "results": rows,
         }));
+        if failed > 0 {
+            crate::cli::errors::exit_code(1);
+        }
         return Ok(());
     }
     for (idx, row) in rows.iter().enumerate() {
@@ -210,6 +213,9 @@ pub(super) async fn run_info_batch(
             "failedCount": failed,
             "results": rows,
         }));
+        if failed > 0 {
+            crate::cli::errors::exit_code(1);
+        }
         return Ok(());
     }
     for (idx, row) in rows.iter().enumerate() {

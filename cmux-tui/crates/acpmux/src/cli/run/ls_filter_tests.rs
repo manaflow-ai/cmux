@@ -45,3 +45,26 @@ fn matches_cwd_case_insensitively() {
     assert!(!cwd_matches(&row, Some("cmux-ci")));
     assert!(!cwd_matches(&json!({}), Some("cmux")));
 }
+
+#[test]
+fn closed_and_waiting_summary_predicates_handle_multi_status() {
+    let rc = parse_status_filters(Some("running,closed"));
+    assert!(!exclude_closed_for_statuses(&rc));
+    assert!(!only_closed_statuses(&rc));
+    assert!(!only_waiting_statuses(&rc));
+
+    let closed_only = parse_status_filters(Some("closed"));
+    assert!(!exclude_closed_for_statuses(&closed_only));
+    assert!(only_closed_statuses(&closed_only));
+    assert!(!only_waiting_statuses(&closed_only));
+
+    let rw = parse_status_filters(Some("running,waiting"));
+    assert!(exclude_closed_for_statuses(&rw));
+    assert!(!only_closed_statuses(&rw));
+    assert!(!only_waiting_statuses(&rw));
+
+    let wait_only = parse_status_filters(Some("waiting"));
+    assert!(exclude_closed_for_statuses(&wait_only));
+    assert!(!only_closed_statuses(&wait_only));
+    assert!(only_waiting_statuses(&wait_only));
+}
