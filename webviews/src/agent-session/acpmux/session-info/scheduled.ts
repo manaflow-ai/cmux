@@ -16,6 +16,7 @@ import { spanDuration } from "../conversation/turns";
 import type { PaneLanguage, StringKey, Translate } from "../i18n";
 import { cronWords, nextCronFire } from "./cronWords";
 import { intl } from "../../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How long Claude Code keeps a recurring cron job before it expires on its own.
 export const RECURRING_CRON_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -58,22 +59,30 @@ export function splitScheduled(
   items: readonly SummaryWakeup[],
   now: number,
 ): { active: ScheduledEntry[]; finished: ScheduledEntry[] } {
-  const entries = items.map((item) => ({ item, status: scheduledStatus(item, now) }));
-  return {
-    active: entries.filter((entry) => entry.status.state === "scheduled"),
-    finished: entries
-      .filter((entry) => entry.status.state !== "scheduled")
-      .sort((a, b) => (b.status.endedAt ?? -Infinity) - (a.status.endedAt ?? -Infinity)),
-  };
+  const active: ScheduledEntry[] = [];
+  const finished: ScheduledEntry[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const status = scheduledStatus(item, now);
+    if (status.state === "scheduled") active.push({ item, status });
+    else finished.push({ item, status });
+  }
+  if (finished.length > 1) {
+    finished.sort((a, b) => (b.status.endedAt ?? -Infinity) - (a.status.endedAt ?? -Infinity));
+  }
+  return { active, finished };
 }
 
 /// The earliest moment after `now` that an item still ahead ends, or undefined when none will.
 export function nextScheduledChange(items: readonly SummaryWakeup[], now: number): number | undefined {
   let next: number | undefined;
-  for (const item of items) {
-    if (scheduledStatus(item, now).state !== "scheduled") continue;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.failed) continue;
     const ends = endsAt(item);
-    if (ends !== undefined && ends > now && (next === undefined || ends < next)) next = ends;
+    if (ends === undefined || ends <= now) continue;
+    if (item.cancelledAt !== undefined && item.cancelledAt < ends) continue;
+    if (next === undefined || ends < next) next = ends;
   }
   return next;
 }
@@ -100,8 +109,43 @@ export function useScheduledClock(items: readonly SummaryWakeup[], clock: () => 
   const next = nextScheduledChange(items, now);
   useEffect(() => {
     if (next === undefined) return;
-    const timer = setTimeout(() => setNow(clock() - offset), scheduledTimerDelay(next, clock() - offset));
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      const current = clock() - offset;
+      if (current >= next) {
+        setNow(current);
+        return;
+      }
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          setNow(clock() - offset);
+        },
+        scheduledTimerDelay(next, current),
+      );
+    };
+    const doc = typeof document !== "undefined" && typeof document.addEventListener === "function" ? document : null;
+    if (!isPageHidden(doc)) arm();
+    const stopVisibility = doc
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (timer !== undefined) {
+              clearTimeout(timer);
+              timer = undefined;
+            }
+          } else {
+            arm();
+          }
+        }, doc)
+      : undefined;
+    return () => {
+      stopVisibility?.();
+      if (timer !== undefined) clearTimeout(timer);
+    };
     // `now` too: a wait capped at the longest timeout fires before `next`, and re-arms from there.
   }, [next, now, offset, clock]);
   return now;

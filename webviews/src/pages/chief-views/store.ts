@@ -57,18 +57,26 @@ function readLayout(views: ViewDefaults): Layout | undefined {
     const text = globalThis.localStorage?.getItem(LAYOUT_KEY);
     const value: unknown = text ? JSON.parse(text) : undefined;
     if (!value || typeof value !== "object") return undefined;
-    const known = new Set(views.map((view) => view.id));
+    const known = new Set<string>();
+    for (let i = 0; i < views.length; i += 1) known.add(views[i]!.id);
     const raw = value as Partial<Layout>;
-    const enabled = Array.isArray(raw.enabled) ? raw.enabled.filter((id) => known.has(id)) : [];
-    const main = raw.main && enabled.includes(raw.main) ? raw.main : enabled[0];
+    const enabledSet = new Set<string>();
+    if (Array.isArray(raw.enabled)) {
+      for (let i = 0; i < raw.enabled.length; i += 1) {
+        const id = raw.enabled[i];
+        if (typeof id === "string" && known.has(id)) enabledSet.add(id);
+      }
+    }
+    const orderedEnabled = orderSet(enabledSet, views);
+    const main = raw.main && enabledSet.has(raw.main) ? raw.main : orderedEnabled[0];
     const side =
       raw.side &&
-      enabled.includes(raw.side.id) &&
+      enabledSet.has(raw.side.id) &&
       raw.side.id !== main &&
-      ["split", "sidebar"].includes(raw.side.placement)
+      (raw.side.placement === "split" || raw.side.placement === "sidebar")
         ? raw.side
         : undefined;
-    return { enabled: order(enabled, views), main, side };
+    return { enabled: orderedEnabled, main, side };
   } catch {
     // No storage (a sandboxed page) or a malformed value: the defaults.
     return undefined;
@@ -85,11 +93,23 @@ function writeLayout(layout: Layout) {
   }
 }
 
-const order = (ids: readonly string[], views: ViewDefaults) =>
-  views.map((view) => view.id).filter((id) => ids.includes(id));
+function orderSet(ids: ReadonlySet<string>, views: ViewDefaults): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < views.length; i += 1) {
+    const id = views[i]!.id;
+    if (ids.has(id)) out.push(id);
+  }
+  return out;
+}
+
+const order = (ids: readonly string[], views: ViewDefaults) => orderSet(new Set(ids), views);
 
 export function defaultLayout(views: ViewDefaults): Layout {
-  const enabled = views.filter((view) => view.defaultOn).map((view) => view.id);
+  const enabled: string[] = [];
+  for (let i = 0; i < views.length; i += 1) {
+    const view = views[i]!;
+    if (view.defaultOn) enabled.push(view.id);
+  }
   return { enabled, main: enabled[0] };
 }
 
@@ -165,10 +185,8 @@ export class ChiefViewsStore {
 
   /** Reads again what the shown views need (the Refresh button). */
   refresh(needs: readonly ViewNeed[]) {
-    for (const need of ["fleet", "landing"] as const) {
-      const status = this.snapshot[need].status;
-      if (needs.includes(need) && status !== "loading") void this.load(need);
-    }
+    if (needs.includes("fleet") && this.snapshot.fleet.status !== "loading") void this.load("fleet");
+    if (needs.includes("landing") && this.snapshot.landing.status !== "loading") void this.load("landing");
   }
 
   private async load(kind: "fleet" | "landing"): Promise<void> {
