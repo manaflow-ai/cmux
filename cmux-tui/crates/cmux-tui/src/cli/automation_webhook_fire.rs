@@ -6,6 +6,7 @@
 //! The trigger URL needs no sign-in; the secret is the authority. It prints what the platform
 //! answered: the run it queued, or why it started nothing (`condition_unmet`, `cooldown`, ...).
 
+use crate::block_on::BlockOnErased as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -146,7 +147,7 @@ fn post(url: &str, headers: &[(&str, String)], body: Vec<u8>) -> Result<(u16, Va
         .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         let mut request = client
             .post(url)
             .header(reqwest::header::CONTENT_TYPE, "application/json")

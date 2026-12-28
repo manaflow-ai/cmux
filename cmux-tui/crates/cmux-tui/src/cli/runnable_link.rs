@@ -16,6 +16,7 @@
 //! Off by default: `cloud.runnableLinks: true` in cmux-next.json (a hidden key, like `cloud.autoCloud` was before
 //! it had a switch) or `CMUX_RUNNABLE_LINKS=1` turns it on.
 
+use crate::block_on::BlockOnErased as _;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
@@ -801,7 +802,7 @@ pub(crate) fn run(words: &[String], json_flag: bool) -> i32 {
             return 1;
         }
     };
-    let answer = runtime.block_on(async {
+    let answer = runtime.block_on_erased(async {
         let common = &parsed.common;
         let (token, issued_by) =
             match backend_credential(&common.token, common.team.as_deref()).await {

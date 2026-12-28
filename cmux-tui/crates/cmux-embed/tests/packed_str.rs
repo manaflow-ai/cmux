@@ -1,4 +1,4 @@
-use cmux_embed::{PackedStr, minified_json_str, packed_str};
+use cmux_embed::{PackedStr, minified_json_str, packed_str, packed_struct};
 
 static RELATIVE: PackedStr = packed_str!(include_str!("fixtures/catalog.json"));
 static MANIFEST: PackedStr =
@@ -61,4 +61,46 @@ fn empty_file() {
     assert!(EMPTY.is_empty());
     assert_eq!(EMPTY.get(), "");
     assert_eq!(EMPTY.inflate(), "");
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct NestedPacked {
+    flag: bool,
+    raw: &'static str,
+    cjk: &'static str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SamplePacked {
+    plain: &'static str,
+    escaped: &'static str,
+    continued: &'static str,
+    joined: &'static str,
+    embedded: &'static str,
+    nested: NestedPacked,
+}
+
+#[test]
+fn packed_struct_round_trips_literals_escapes_raw_concat_and_include() {
+    let built: SamplePacked = packed_struct!(SamplePacked {
+        plain: "hello world",
+        escaped: "line1\n\t\"quoted\"\\path\0\x41\u{1F600}",
+        continued: "first \
+                    second",
+        joined: concat!("part-", "one-", "two"),
+        embedded: include_str!("fixtures/catalog.json"),
+        nested: NestedPacked {
+            flag: true,
+            raw: r#"raw "quotes" \n untouched"#,
+            cjk: "日本語メッセージ {value}",
+        },
+    });
+    assert_eq!(built.plain, "hello world");
+    assert_eq!(built.escaped, "line1\n\t\"quoted\"\\path\0A\u{1F600}");
+    assert_eq!(built.continued, "first second");
+    assert_eq!(built.joined, "part-one-two");
+    assert_eq!(built.embedded, PLAIN);
+    assert!(built.nested.flag);
+    assert_eq!(built.nested.raw, r#"raw "quotes" \n untouched"#);
+    assert_eq!(built.nested.cjk, "日本語メッセージ {value}");
 }

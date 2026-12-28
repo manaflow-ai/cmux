@@ -25,6 +25,7 @@
 //! again), `owner.unreachable`); `cloud.unreachable` (no answer; retry with
 //! the same `--idempotency-key`) and `cloud.client.unreadable` (exit 1).
 
+use crate::block_on::BlockOnErased as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -273,7 +274,7 @@ pub(super) fn run(command: &Command, target: &Target) -> Result<Value, ApiError>
             }
         })?;
     let key = command.idempotency_key.clone().unwrap_or_else(cmux_cloud_client::client_key);
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         match &command.verb {
             Verb::Help => Ok(json!({})),
             Verb::Status => {

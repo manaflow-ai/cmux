@@ -707,7 +707,16 @@ export function PermissionCard({
                 onKeyDown={(event) => {
                   // Typing stays in the field; Escape closes the edit without sending it.
                   event.stopPropagation();
-                  if (event.key === "Escape") {
+                  if (
+                    event.key === "Escape" &&
+                    !event.defaultPrevented &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.altKey &&
+                    !event.shiftKey
+                  ) {
                     event.preventDefault();
                     setPlanEdit(undefined);
                   }

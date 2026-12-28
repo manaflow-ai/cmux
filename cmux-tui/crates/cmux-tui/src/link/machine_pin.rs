@@ -9,6 +9,7 @@
 //! line: `{"ok":true,"commit":..,"sha256":..,"target":"x86_64-unknown-linux-musl"}`,
 //! or `{"ok":false,"error":..,"error_code":..}` (exit 1; bad usage exits 64).
 
+use crate::block_on::BlockOnErased as _;
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage: cmux link machine pin";
@@ -33,7 +34,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         .build()
         .map_err(|e| e.to_string())
         .map(|runtime| {
-            runtime.block_on(cmux_remote::pinned_linux_pin(
+            runtime.block_on_erased(cmux_remote::pinned_linux_pin(
                 CLOUD_ARCH,
                 crate::build_identity::identity(),
             ))

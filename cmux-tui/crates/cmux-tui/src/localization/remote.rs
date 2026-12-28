@@ -97,7 +97,8 @@ impl RemoteMessages {
     }
 }
 
-pub(super) const ENGLISH: RemoteMessages = RemoteMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> RemoteMessages { cmux_embed::packed_struct!(RemoteMessages {
     remote_stop_help: "USAGE: cmux remote stop [--session NAME] [--state-dir PATH] [--acknowledge-failed-finalization | --acknowledge-legacy-finalization]\n\nThis command manages only replaceable SSH sidecars. Stop a listener embedded by `cmux daemon start` with `cmux daemon stop`; this also stops its local owner and workspaces.\n\n--acknowledge-legacy-finalization is only for an already-stopped pre-fence daemon. Verify that no legacy cmux-tui process remains before using it.\n",
     remote_update_need_help: "USAGE: cmux remote update-need --probe-json <FILE|->\n\nReads a machine's `cmux remote-probe --json` output and prints whether that machine runs an older, the same or a newer cmux than this one: {\"need\":\"older|none|newer\",\"reason\":...}. Builds order by their daemon capabilities first and by their build time only when those are equal. The exit status is 0 for every answer.\n",
     remote_stop_unknown_option: "unknown option {option} for cmux remote stop",
@@ -161,9 +162,10 @@ pub(super) const ENGLISH: RemoteMessages = RemoteMessages {
     shutdown_evidence_requires_failed_ack: "remote daemon shutdown evidence requires --acknowledge-failed-finalization",
     lifecycle_evidence_changed_during_legacy_recovery: "remote daemon lifecycle evidence changed during legacy recovery",
     lifecycle_evidence_changed_during_recovery: "remote daemon lifecycle evidence changed during recovery",
-};
+}) }
 
-pub(super) const JAPANESE: RemoteMessages = RemoteMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> RemoteMessages { cmux_embed::packed_struct!(RemoteMessages {
     remote_stop_help: "使用方法: cmux remote stop [--session NAME] [--state-dir PATH] [--acknowledge-failed-finalization | --acknowledge-legacy-finalization]\n\nこのコマンドは置換可能な SSH サイドカーだけを管理します。`cmux daemon start` に組み込まれたリスナーは `cmux daemon stop` で停止してください。この操作はローカルの所有者とワークスペースも停止します。\n\n--acknowledge-legacy-finalization は、停止済みでライフサイクルフェンス導入前のデーモン専用です。使用前に旧 cmux-tui プロセスが残っていないことを確認してください。\n",
     remote_update_need_help: "使用方法: cmux remote update-need --probe-json <FILE|->\n\nマシンの `cmux remote-probe --json` の出力を読み、そのマシンの cmux がこの cmux より古いか、同じか、新しいかを出力します: {\"need\":\"older|none|newer\",\"reason\":...}。ビルドはまずデーモンの機能で比較し、機能が同じときだけビルド時刻で比較します。どの答えでも終了ステータスは 0 です。\n",
     remote_stop_unknown_option: "cmux remote stop の不明なオプションです: {option}",
@@ -227,4 +229,4 @@ pub(super) const JAPANESE: RemoteMessages = RemoteMessages {
     shutdown_evidence_requires_failed_ack: "リモートデーモンの停止情報には --acknowledge-failed-finalization が必要です",
     lifecycle_evidence_changed_during_legacy_recovery: "旧形式復旧中にリモートデーモンのライフサイクル情報が変更されました",
     lifecycle_evidence_changed_during_recovery: "復旧中にリモートデーモンのライフサイクル情報が変更されました",
-};
+}) }
