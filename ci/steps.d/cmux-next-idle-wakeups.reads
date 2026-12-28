@@ -367,7 +367,6 @@ cmux-tui/crates/cmux-signed-bundle/Cargo.toml
 cmux-tui/crates/cmux-signed-bundle/src/**
 cmux-tui/crates/cmux-signed-envelope/Cargo.toml
 cmux-tui/crates/cmux-signed-envelope/src/**
-cmux-tui/crates/cmux-signed-envelope/tests/fixtures/openssl_ml_dsa_87.json
 cmux-tui/crates/cmux-signed-envelope/tests/fixtures/production_ml_dsa_87_partner.json
 cmux-tui/crates/cmux-source-scan/Cargo.toml
 cmux-tui/crates/cmux-source-scan/src/**
@@ -429,18 +428,18 @@ cmux-tui/crates/cmux-transport-rewrite/src/**
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-transport/proptest-regressions/**
 cmux-tui/crates/cmux-transport/src/**
-cmux-tui/crates/cmux-tui-cdp/Cargo.toml
-cmux-tui/crates/cmux-tui-cdp/src/**
 cmux-tui/crates/cmux-tui-apps/Cargo.toml
 cmux-tui/crates/cmux-tui-apps/src/**
-cmux-tui/crates/cmux-tui-git/Cargo.toml
-cmux-tui/crates/cmux-tui-git/src/**
-cmux-tui/crates/cmux-tui-hosts/Cargo.toml
-cmux-tui/crates/cmux-tui-hosts/src/**
+cmux-tui/crates/cmux-tui-cdp/Cargo.toml
+cmux-tui/crates/cmux-tui-cdp/src/**
 cmux-tui/crates/cmux-tui-cloud-conversations/Cargo.toml
 cmux-tui/crates/cmux-tui-cloud-conversations/src/**
 cmux-tui/crates/cmux-tui-core/**
+cmux-tui/crates/cmux-tui-git/Cargo.toml
+cmux-tui/crates/cmux-tui-git/src/**
 cmux-tui/crates/cmux-tui-hooks/**
+cmux-tui/crates/cmux-tui-hosts/Cargo.toml
+cmux-tui/crates/cmux-tui-hosts/src/**
 cmux-tui/crates/cmux-tui-image-paste/Cargo.toml
 cmux-tui/crates/cmux-tui-image-paste/src/**
 cmux-tui/crates/cmux-tui-lib/**
@@ -478,7 +477,6 @@ cmux-tui/crates/cmux-wallpaper-manifest/Cargo.toml
 cmux-tui/crates/cmux-wallpaper-manifest/src/**
 cmux-tui/crates/cmux-wallpaper-signature/Cargo.toml
 cmux-tui/crates/cmux-wallpaper-signature/src/**
-cmux-tui/crates/cmux-wallpaper/<absolute path>
 cmux-tui/crates/cmux-wallpaper/Cargo.toml
 cmux-tui/crates/cmux-wallpaper/build.rs
 cmux-tui/crates/cmux-wallpaper/src/**

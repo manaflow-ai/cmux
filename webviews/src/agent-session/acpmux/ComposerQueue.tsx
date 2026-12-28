@@ -680,6 +680,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   }, [queue, leaving, editing]);
   // The row a move keeps focus on, once the new order draws.
   const refocus = useRef<string>(undefined);
+  const refocusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refocusSeq = useRef(0);
   const list = useRef<HTMLOListElement>(null);
   const listHeard = useRef(onList);
   useLayoutEffect(() => {
@@ -697,12 +699,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   };
   // Row to focus once drawn: the next after a leaving row when folded.
   const focusNext = useRef<string>(undefined);
+  const focusNextTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusNextSeq = useRef(0);
+  const focusTimersMounted = useRef(true);
   const foldButton = useRef<HTMLButtonElement>(null);
   // A press in the list until release: the focus it gives a row does not scroll the list.
   const pressing = useRef(false);
   // The press's watch (pressRelease.ts); a queue gone mid-press leaves no listener.
   const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
+  useEffect(() => {
+    focusTimersMounted.current = true;
+    return () => {
+      focusTimersMounted.current = false;
+      refocusSeq.current += 1;
+      focusNextSeq.current += 1;
+      clearTimeout(refocusTimer.current);
+      refocusTimer.current = undefined;
+      clearTimeout(focusNextTimer.current);
+      focusNextTimer.current = undefined;
+      stopPress.current?.();
+    };
+  }, []);
   useEffect(() => {
     setLeaving((current) => {
       const kept = [...current].filter((id) => queue.some((entry) => entry.id === id));
@@ -839,6 +856,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const active = document.activeElement;
     if (into && (!active || active === document.body || list.current?.contains(active))) {
       focusNext.current = undefined;
+      clearTimeout(focusNextTimer.current);
+      focusNextTimer.current = undefined;
       focusRoute(into, "system", "the queue changed: the composer");
     }
   }, [
@@ -956,8 +975,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const row = list.current?.querySelector<HTMLElement>(`[data-prompt-id="${next.id}"]`);
     if (row) return row.focus();
     focusNext.current = next.id;
-    setTimeout(() => {
-      if (focusNext.current === next.id) focusNext.current = undefined;
+    const seq = ++focusNextSeq.current;
+    clearTimeout(focusNextTimer.current);
+    focusNextTimer.current = setTimeout(() => {
+      focusNextTimer.current = undefined;
+      if (focusTimersMounted.current && focusNextSeq.current === seq && focusNext.current === next.id) {
+        focusNext.current = undefined;
+      }
     }, 1000);
   };
   const remove = onRemove && ((entry: QueuedEntry) => act(entry.id, () => onRemove(entry.id)));
@@ -1184,12 +1208,20 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       // A move into the folded part opens the queue so the row stays in sight.
       if (folded && index >= visible.length) unfold(true);
       refocus.current = entry.id;
+      const seq = ++refocusSeq.current;
+      clearTimeout(refocusTimer.current);
+      refocusTimer.current = undefined;
       void onChange(entry.id, { op: "move", index: to })
-        .finally(() =>
-          setTimeout(() => {
-            if (refocus.current === entry.id) refocus.current = undefined;
-          }, 500),
-        )
+        .finally(() => {
+          if (!focusTimersMounted.current || refocusSeq.current !== seq) return;
+          clearTimeout(refocusTimer.current);
+          refocusTimer.current = setTimeout(() => {
+            refocusTimer.current = undefined;
+            if (focusTimersMounted.current && refocusSeq.current === seq && refocus.current === entry.id) {
+              refocus.current = undefined;
+            }
+          }, 500);
+        })
         .catch(() => undefined);
     });
   // The open edit ends unsaved, images kept; focus returns to its row.

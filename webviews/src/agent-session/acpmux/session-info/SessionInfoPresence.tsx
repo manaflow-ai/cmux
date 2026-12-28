@@ -392,38 +392,17 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   // Floating moves nothing.
   useLayoutEffect(() => {
     if (!shell) return;
-    if (!drawn) {
-      wasDrawn.current = false;
-      delete shell.dataset.sessionInfoChatPlacement;
-      delete shell.dataset.sessionInfoLeaving;
-      delete shell.dataset.sessionInfoSliding;
-      shell.style.removeProperty("--acpmux-header-room");
-      shell.style.removeProperty(SESSION_INFO_COLUMN);
-      shell.style.removeProperty(SESSION_INFO_ROOM);
-      shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
-      return;
-    }
-    shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
-    // Pushing, the transcript column keeps its whole-pane width every slide frame and only moves left
-    // (pushKeepsColumn, sessionInfo.css). The computer use card floats over the chat and keeps no room.
-    if (push && paneWidth > 0)
-      shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column).width}px`);
-    else shell.style.removeProperty(SESSION_INFO_COLUMN);
-    // Column's leftward move (sessionInfo.css --acpmux-session-info-shift): the room, 0 as the panel leaves.
-    // The native panel's room is a flex item.
-    const shift = push && !native && !leaving ? room : 0;
-    const opening = !wasDrawn.current;
-    wasDrawn.current = true;
-    if (push && !native && (opening || leaving)) shell.dataset.sessionInfoSliding = "";
-    // A change that is no open or leave (a resize, a stage the new width picks) after the slide ended:
-    // no transition, even before the slide's transitionend has come.
-    else if ("sessionInfoSliding" in shell.dataset && !columnSliding(shell)) delete shell.dataset.sessionInfoSliding;
-    shell.style.setProperty(SESSION_INFO_ROOM, `${shift}px`);
-    shell.toggleAttribute("data-session-info-leaving", leaving);
-    shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
-    // Push narrows the transcript, not the header: native tabs reserve the pane's trailing tools. Reuse
-    // the measured room (excluding an artifact beside the chat).
-    if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
+    wasDrawn.current = syncShellSessionInfoLayout(shell, {
+      drawn,
+      wasDrawn: wasDrawn.current,
+      push,
+      inline,
+      paneWidth,
+      column,
+      native,
+      leaving,
+      room,
+    });
   }, [shell, drawn, push, paneWidth, column, native, leaving, room, inline]);
   // Find in Chat's bar keeps left of the panel (sessionInfoClear, conversation.css .acpmux-find__bar).
   // Separate effect, so a width drag moves only the bar, with no chat layout event per frame.
@@ -846,4 +825,44 @@ function useInlineHost(shell: HTMLElement | null | undefined, on: boolean): HTML
     return () => observer.disconnect();
   }, [shell, on]);
   return host;
+}
+
+function syncShellSessionInfoLayout(
+  shell: HTMLElement,
+  state: {
+    drawn: boolean;
+    wasDrawn: boolean;
+    push: boolean;
+    inline: boolean;
+    paneWidth: number;
+    column: Parameters<typeof transcriptColumn>[1];
+    native: boolean;
+    leaving: boolean;
+    room: number;
+  },
+): boolean {
+  const { drawn, wasDrawn, push, inline, paneWidth, column, native, leaving, room } = state;
+  if (!drawn) {
+    delete shell.dataset.sessionInfoChatPlacement;
+    delete shell.dataset.sessionInfoLeaving;
+    delete shell.dataset.sessionInfoSliding;
+    shell.style.removeProperty("--acpmux-header-room");
+    shell.style.removeProperty(SESSION_INFO_COLUMN);
+    shell.style.removeProperty(SESSION_INFO_ROOM);
+    shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
+    return false;
+  }
+  shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
+  if (push && paneWidth > 0)
+    shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column).width}px`);
+  else shell.style.removeProperty(SESSION_INFO_COLUMN);
+  const shift = push && !native && !leaving ? room : 0;
+  const opening = !wasDrawn;
+  if (push && !native && (opening || leaving)) shell.dataset.sessionInfoSliding = "";
+  else if ("sessionInfoSliding" in shell.dataset && !columnSliding(shell)) delete shell.dataset.sessionInfoSliding;
+  shell.style.setProperty(SESSION_INFO_ROOM, `${shift}px`);
+  shell.toggleAttribute("data-session-info-leaving", leaving);
+  shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
+  if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
+  return true;
 }

@@ -58,7 +58,9 @@ const WATCH_MS = 1000;
 const MAX_HELD = 64;
 
 export class FlickerLog {
-  private held: FlickerEvent[] = [];
+  private held: (FlickerEvent | undefined)[] = [];
+  private heldHead = 0;
+  private heldCount = 0;
   private dropped = 0;
   /// A flush waits for the end of the recording task (`soon`).
   private queued = false;
@@ -71,12 +73,11 @@ export class FlickerLog {
   ) {}
 
   record(kind: string, fields: Record<string, string | number | boolean> = {}): void {
-    if (this.held.length >= MAX_HELD) {
-      this.held.shift();
-      this.dropped += 1;
-    }
+    if (this.heldCount >= MAX_HELD) this.dropped += 1;
     const at = this.now();
-    this.held.push({ ...fields, kind, at });
+    this.held[this.heldHead] = { ...fields, kind, at };
+    this.heldHead = (this.heldHead + 1) % MAX_HELD;
+    if (this.heldCount < MAX_HELD) this.heldCount += 1;
     if (this.queued) return;
     // The batch goes out at the end of the recording task, already awake: no timer. A throttle timer woke a chat at rest
     // after a switch (the long frame reached the PerformanceObserver ~280 ms later and armed one;
@@ -96,10 +97,17 @@ export class FlickerLog {
   }
 
   flush(): void {
-    if (!this.held.length) return;
-    const events = this.held;
+    if (this.heldCount === 0) return;
+    const events = new Array<FlickerEvent>(this.heldCount);
+    const start = (this.heldHead - this.heldCount + MAX_HELD) % MAX_HELD;
+    for (let i = 0; i < this.heldCount; i += 1) {
+      const idx = (start + i) % MAX_HELD;
+      events[i] = this.held[idx]!;
+      this.held[idx] = undefined;
+    }
+    this.heldHead = 0;
+    this.heldCount = 0;
     if (this.dropped) events[0] = { ...events[0]!, dropped: this.dropped };
-    this.held = [];
     this.dropped = 0;
     this.send(events);
   }

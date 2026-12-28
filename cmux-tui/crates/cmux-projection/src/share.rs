@@ -522,10 +522,13 @@ struct Ask {
 
 fn digest_of(encoded: &[u8]) -> String {
     let hash = Sha256::digest(encoded);
-    hash.iter().take(16).map(|byte| format!("{byte:02x}")).collect()
+    crate::hex_lower(hash.get(..16).unwrap_or_default())
 }
 
-fn send_line(writer: &mut impl std::io::Write, value: &Value) -> std::io::Result<()> {
+fn send_line<T: Serialize + ?Sized>(
+    writer: &mut impl std::io::Write,
+    value: &T,
+) -> std::io::Result<()> {
     let mut bytes = serde_json::to_vec(value).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
     writer.write_all(&bytes)?;
@@ -714,7 +717,7 @@ pub fn dial(from: &str, path: &str, digest: Option<&str>) -> Result<Dialed, Dial
     let _ = stream.set_nodelay(true);
     let mut writer = stream.try_clone().map_err(io)?;
     let ask = Ask { path: path.to_owned(), digest: digest.map(str::to_owned) };
-    send_line(&mut writer, &serde_json::to_value(&ask).unwrap_or_default()).map_err(io)?;
+    send_line(&mut writer, &ask).map_err(io)?;
     stream.set_read_timeout(Some(ANSWER_WAIT)).map_err(io)?;
     let mut reader = BufReader::with_capacity(256 * 1024, stream);
     let mut line = String::new();

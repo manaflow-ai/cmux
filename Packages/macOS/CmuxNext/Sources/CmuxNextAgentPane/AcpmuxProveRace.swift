@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// The first of a person proof's events (``AgentPaneTransport/provePerson(socket:ids:)``): its
@@ -42,5 +43,22 @@ enum AcpmuxProveRace {
         send { sink.yield(.answered($0)) }
         for await event in events { return event }
         return .answered(false)
+    }
+
+    private nonisolated static let provePrefix = Array(#"{"jsonrpc":"2.0","id":"#.utf8)
+    private nonisolated static let proveMiddle = Array(#","method":"_acpmux/person_prove","params":{"proof":"#.utf8)
+    private nonisolated static let proveSuffix = Array("}}".utf8)
+
+    /// Builds `_acpmux/person_prove` JSON-RPC frame directly into one UTF-8 buffer.
+    nonisolated static func personProveFrame(id: Int, proof: String) -> String {
+        let idText = String(id)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(provePrefix.count + idText.utf8.count + proveMiddle.count + proof.utf8.count + 4)
+        bytes.append(contentsOf: provePrefix)
+        bytes.append(contentsOf: idText.utf8)
+        bytes.append(contentsOf: proveMiddle)
+        JSONCoders.appendJSONString(proof, to: &bytes)
+        bytes.append(contentsOf: proveSuffix)
+        return String(decoding: bytes, as: UTF8.self)
     }
 }

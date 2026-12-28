@@ -6,6 +6,7 @@ saves disk blocks, and an incremental build's second run packs the fresh raw cop
 from __future__ import annotations
 
 import importlib.util
+import lzma
 import tempfile
 import unittest
 import zlib
@@ -252,16 +253,21 @@ class PackWebviewsChunksTests(unittest.TestCase):
             ("CmuxNext_CmuxNextServer.bundle/Contents/Resources/pairing-words.txt", words_bytes),
             ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources/springs.json", springs_bytes),
             ("CmuxNext_CmuxNextUpdater.bundle/Contents/Resources/web-update-keys.json", keys_bytes),
-            (
-                "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures/pending-with-html-preview.request.json",
-                fixture_bytes,
-            ),
         ]:
             raw_path = res / rel
             packed_path = raw_path.with_name(raw_path.name + ".deflate")
             self.assertFalse(raw_path.exists(), f"{rel} should be replaced by .deflate")
             self.assertTrue(packed_path.exists(), f"{rel}.deflate missing")
             self.assertEqual(zlib.decompress(packed_path.read_bytes(), -15), expected)
+
+        # AgentQuestion Fixtures are consolidated into Fixtures/chunks.pack.
+        self.assertFalse((question / "pending-with-html-preview.request.json").exists())
+        q_parsed = self.pack._parse_deflate_archive((question / self.pack.ARCHIVE_NAME).read_bytes())
+        assert q_parsed is not None
+        self.assertEqual(
+            zlib.decompress(q_parsed[b"pending-with-html-preview.request.json"], -15),
+            fixture_bytes,
+        )
 
         # Non-allowlisted files and single-block files remain raw.
         self.assertTrue((icons / "untouched.strings").exists())
@@ -286,12 +292,18 @@ class PackWebviewsChunksTests(unittest.TestCase):
         shared = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
         shared.mkdir(parents=True)
 
-        # Unpacked first-window files stay untouched.
-        (shared / "page-base.css").write_bytes(b".base{margin:0}\n")
-        (shared / "kept.js").write_bytes(b"export const kept = 1;\n")
+        # Raw first-window JS/CSS files fold into chunks.pack as raw-DEFLATE (never .xz),
+        # even when >= 4 KiB, to eliminate APFS slack without adding XZ first-window latency.
+        base_css = b".base{margin:0;padding:0}\n" * 400
+        kept_js = b"export const kept = 1;\n"
+        (shared / "page-base.css").write_bytes(base_css)
+        (shared / "kept.js").write_bytes(kept_js)
 
         # 20 tiny .deflate files (20 * 4 KiB = 80 KiB on APFS -> 1 single 4 KiB block in chunks.pack).
-        expected: dict[bytes, bytes] = {}
+        expected: dict[bytes, bytes] = {
+            b"page-base.css": base_css,
+            b"kept.js": kept_js,
+        }
         for i in range(20):
             name = f"chunk-{i:04d}.js"
             raw = f"export const c{i} = {i};\n".encode()
@@ -309,8 +321,8 @@ class PackWebviewsChunksTests(unittest.TestCase):
 
         archive_path = shared / self.pack.ARCHIVE_NAME
         self.assertTrue(archive_path.is_file())
-        self.assertTrue((shared / "page-base.css").is_file())
-        self.assertTrue((shared / "kept.js").is_file())
+        self.assertFalse((shared / "page-base.css").exists())
+        self.assertFalse((shared / "kept.js").exists())
         self.assertTrue((shared / "escape.js.deflate").is_symlink())
         for i in range(20):
             self.assertFalse((shared / f"chunk-{i:04d}.js.deflate").exists())
@@ -426,6 +438,120 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertIsNone(self.pack.pack_deflate_archive(wv_chunks, include_raw_extensions=self.pack.PACKED_EXTENSIONS))
         self.assertEqual((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes(), blob_before)
 
+
+    def test_pack_app_resources_uses_xz_for_macos_viewers_and_pages_shared(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-xz"
+        ap_root = res / "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane"
+        ap_chunks = ap_root / "chunks"
+        wv_chunks = res / "markdown-viewer/webviews-app/chunks"
+        shared = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
+        for d in (ap_chunks, wv_chunks, shared):
+            d.mkdir(parents=True)
+
+        # Realistic semi-structured CSS/JS (> 64 KiB) where LZMA2 beats raw-DEFLATE by multiple 4 KiB blocks.
+        pane_css = b"".join(
+            f".cmux-token-{i:04d} {{ color: rgb({i % 255}, {(i * 7) % 255}, {(i * 13) % 255}); grid-column: {(i % 12) + 1}; }}\n".encode()
+            for i in range(1800)
+        )
+        pane_js = b"".join(
+            f"export function boot_{i:04d}(x) {{ return x + {(i * 31) % 997}; }}\n".encode()
+            for i in range(1800)
+        )
+        big_chunk = b"".join(
+            f"export const symbol_{i:04d} = {{ id: {i}, name: 'lang_{i % 64}', hash: '{i * 2654435761:08x}' }};\n".encode()
+            for i in range(1800)
+        )
+        (ap_root / "pane.css").write_bytes(pane_css)
+        (ap_root / "pane.js").write_bytes(pane_js)
+        (ap_chunks / "shiki-big.js").write_bytes(big_chunk)
+        (ap_chunks / "tiny.js").write_bytes(b"export const t = 1;\n")
+        (wv_chunks / "view.mjs").write_bytes(big_chunk)
+        (wv_chunks / "tiny.mjs").write_bytes(b"export const m = 1;\n")
+        # pages/__shared must stay raw-DEFLATE for Linux cmux-tui-core compatibility.
+        (shared / "page-big.js.deflate").write_bytes(self.pack.deflate_raw(big_chunk))
+        (shared / "page-small.js.deflate").write_bytes(self.pack.deflate_raw(b"export const s = 1;\n"))
+
+        cache = Path(self.tmp.name) / "xz-cache"
+        rc = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc, 0)
+
+        # agent-pane/pane.css -> pane.css.xz, while pane.js stays pane.js.deflate.
+        self.assertTrue((ap_root / "pane.css.xz").is_file())
+        self.assertFalse((ap_root / "pane.css").exists())
+        self.assertFalse((ap_root / "pane.css.deflate").exists())
+        self.assertEqual(lzma.decompress((ap_root / "pane.css.xz").read_bytes()), pane_css)
+        self.assertTrue((ap_root / "pane.js.deflate").is_file())
+        self.assertFalse((ap_root / "pane.js.xz").exists())
+
+        # macOS-only chunks.pack archives store big entries as `<name>.xz` and tiny ones as `<name>`.
+        for d, big_name, tiny_name in [
+            (ap_chunks, b"shiki-big.js", b"tiny.js"),
+            (wv_chunks, b"view.mjs", b"tiny.mjs"),
+        ]:
+            parsed = self.pack._parse_deflate_archive((d / self.pack.ARCHIVE_NAME).read_bytes())
+            assert parsed is not None
+            self.assertIn(big_name + b".xz", parsed)
+            self.assertNotIn(big_name, parsed)
+            self.assertEqual(lzma.decompress(parsed[big_name + b".xz"]), big_chunk)
+            self.assertIn(tiny_name, parsed)
+            self.assertNotIn(tiny_name + b".xz", parsed)
+
+        # pages/__shared upgrades large entries to <name>.xz and keeps small entries raw-DEFLATE.
+        shared_parsed = self.pack._parse_deflate_archive((shared / self.pack.ARCHIVE_NAME).read_bytes())
+        assert shared_parsed is not None
+        self.assertIn(b"page-big.js.xz", shared_parsed)
+        self.assertNotIn(b"page-big.js", shared_parsed)
+        self.assertEqual(lzma.decompress(shared_parsed[b"page-big.js.xz"]), big_chunk)
+        self.assertIn(b"page-small.js", shared_parsed)
+        self.assertNotIn(b"page-small.js.xz", shared_parsed)
+        self.assertEqual(zlib.decompress(shared_parsed[b"page-small.js"], -15), b"export const s = 1;\n")
+
+        # Incremental rebuild where a previously XZ chunk shrinks to tiny removes the stale .xz key.
+        (ap_chunks / "shiki-big.js").write_bytes(b"export const shrunk = 1;\n")
+        rc2 = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc2, 0)
+        ap_parsed2 = self.pack._parse_deflate_archive((ap_chunks / self.pack.ARCHIVE_NAME).read_bytes())
+        assert ap_parsed2 is not None
+        self.assertNotIn(b"shiki-big.js.xz", ap_parsed2)
+        self.assertEqual(zlib.decompress(ap_parsed2[b"shiki-big.js"], -15), b"export const shrunk = 1;\n")
+
+
+    def test_pack_app_resources_packs_cold_subpage_html_and_fixtures_archive(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-wave48"
+        pages = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages"
+        hot_home = pages / "home-channels"
+        hot_sidebar = pages / "sidebar-chats"
+        cold_settings = pages / "settings"
+        fixtures = res / "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures"
+        for d in (hot_home, hot_sidebar, cold_settings, fixtures):
+            d.mkdir(parents=True)
+
+        big_html = ("<!doctype html><html><body>" + ("<div>cmux page shell</div>\n" * 400) + "</body></html>").encode()
+        (hot_home / "index.html").write_bytes(big_html)
+        (hot_sidebar / "index.html").write_bytes(big_html)
+        (cold_settings / "index.html").write_bytes(big_html)
+        (fixtures / "alpha.request.json").write_bytes(b"{\"permissionId\":\"p1\",\"session\":\"s1\",\"request\":{}}")
+        (fixtures / "alpha.json").write_bytes(b"{\"state\":\"pending\",\"title\":\"Alpha\"}")
+
+        rc = self.pack.main(["--app-resources", str(res), "--no-cache"])
+        self.assertEqual(rc, 0)
+
+        # Hot first-window pages remain raw; cold subpage index.html is packed as .deflate.
+        self.assertTrue((hot_home / "index.html").exists())
+        self.assertFalse((hot_home / "index.html.deflate").exists())
+        self.assertTrue((hot_sidebar / "index.html").exists())
+        self.assertFalse((hot_sidebar / "index.html.deflate").exists())
+        self.assertFalse((cold_settings / "index.html").exists())
+        self.assertTrue((cold_settings / "index.html.deflate").exists())
+        self.assertEqual(zlib.decompress((cold_settings / "index.html.deflate").read_bytes(), -15), big_html)
+
+        # AgentQuestion Fixtures JSON files are consolidated into Fixtures/chunks.pack.
+        self.assertFalse((fixtures / "alpha.request.json").exists())
+        self.assertFalse((fixtures / "alpha.json").exists())
+        parsed = self.pack._parse_deflate_archive((fixtures / self.pack.ARCHIVE_NAME).read_bytes())
+        assert parsed is not None
+        self.assertEqual(sorted(parsed), [b"alpha.json", b"alpha.request.json"])
+        self.assertEqual(zlib.decompress(parsed[b"alpha.json"], -15), b"{\"state\":\"pending\",\"title\":\"Alpha\"}")
 
 if __name__ == "__main__":
     unittest.main()

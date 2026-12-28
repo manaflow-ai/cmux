@@ -273,3 +273,39 @@ test("ImageViewer cancels an active pan drag when switching images and ignores S
   act(() => void stage.dispatchEvent(move));
   expect(img().style.transform).toBe("translate(0px, 0px) scale(1)");
 });
+
+test("ImageViewer ignores defaultPrevented Space and Arrow keys", () => {
+  let closed = 0;
+  let stepped = 0;
+  const document = setupDom();
+  const images = [
+    { src: "data:image/png;base64,AA==", alt: "A" },
+    { src: "data:image/png;base64,BB==", alt: "B" },
+  ];
+  act(() =>
+    root!.render(
+      <ImageViewer
+        images={images}
+        index={0}
+        onIndex={() => {
+          stepped += 1;
+        }}
+        onClose={() => {
+          closed += 1;
+        }}
+      />,
+    ),
+  );
+  const stage = document.querySelector<HTMLElement>(".acpmux-image-viewer-stage")!;
+  for (const key of [" ", "ArrowLeft", "ArrowRight"]) {
+    const event = new document.defaultView!.KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    event.preventDefault();
+    act(() => void stage.dispatchEvent(event));
+  }
+  expect(closed).toBe(0);
+  expect(stepped).toBe(0);
+});

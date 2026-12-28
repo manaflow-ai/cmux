@@ -29,6 +29,8 @@ export class KeptRowKeys {
   /// The row as drawn with its kept key, per source row, so a frame that did not change it hands the
   /// pane the same object.
   private made = new WeakMap<AcpmuxRow, AcpmuxRow>();
+  /// Reused across frames in `draw()` (cleared before returning so no keys are retained).
+  private readonly own = new Set<string>();
 
   /// `rows` as the pane draws them for `chat`. `before`: the rows the frame before drew, when this frame
   /// follows a reset of the same chat (direct.ts `cleared`); their keys are matched once here.
@@ -39,45 +41,71 @@ export class KeptRowKeys {
       this.made = new WeakMap();
     }
     if (before && before.length > 0 && rows.length > 0) this.match(rows, before);
-    if (this.keys.size === 0) return rows;
-    const own = new Set<string>();
-    for (const row of rows) if (!this.keys.has(row.id)) own.add(rowFrameKey(row));
-    let changed = false;
-    const out = rows.map((row) => {
+    if (this.keys.size === 0 || rows.length === 0) return rows;
+    const own = this.own;
+    own.clear();
+    let hasCandidate = false;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (this.keys.has(row.id)) hasCandidate = true;
+      else own.add(rowFrameKey(row));
+    }
+    if (!hasCandidate) {
+      own.clear();
+      return rows;
+    }
+    let out: AcpmuxRow[] | undefined;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       const key = this.keys.get(row.id);
-      if (key === undefined || own.has(key) || row.frame !== undefined) return row;
+      if (key === undefined || own.has(key) || row.frame !== undefined) {
+        if (out) out[i] = row;
+        continue;
+      }
       let made = this.made.get(row);
       if (!made || made.frame !== key) {
         made = { ...row, frame: key };
         this.made.set(row, made);
       }
-      changed = true;
-      return made;
-    });
-    return changed ? out : rows;
+      if (!out) {
+        out = rows.slice(0, i);
+        out.length = rows.length;
+      }
+      out[i] = made;
+    }
+    own.clear();
+    return out ?? rows;
   }
 
   /// Gives each new row whose key the frame before did not draw the key of the row before that showed
   /// the same, in order.
   private match(rows: readonly AcpmuxRow[], before: readonly AcpmuxRow[]): void {
-    const drawnBefore = new Set(before.map((row) => this.keyOf(row)));
-    const keysNow = new Set(rows.map((row) => rowFrameKey(row)));
-    // The rows before whose key no row now has, queued by what they show.
-    const free = new Map<string, string[]>();
-    for (const row of before) {
+    const drawnBefore = new Set<string>();
+    for (let i = 0; i < before.length; i += 1) drawnBefore.add(this.keyOf(before[i]!));
+    const keysNow = new Set<string>();
+    for (let i = 0; i < rows.length; i += 1) keysNow.add(rowFrameKey(rows[i]!));
+    // The rows before whose key no row now has, queued by what they show (head cursor -> O(1) dequeue).
+    const free = new Map<string, { items: string[]; head: number }>();
+    for (let i = 0; i < before.length; i += 1) {
+      const row = before[i]!;
       const key = this.keyOf(row);
       const what = shows(row);
       if (what === undefined || keysNow.has(key)) continue;
       const queue = free.get(what);
-      if (queue) queue.push(key);
-      else free.set(what, [key]);
+      if (queue) queue.items.push(key);
+      else free.set(what, { items: [key], head: 0 });
     }
     if (free.size === 0) return;
-    for (const row of rows) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       if (drawnBefore.has(rowFrameKey(row)) || row.frame !== undefined) continue;
       const what = shows(row);
-      const key = what === undefined ? undefined : free.get(what)?.shift();
-      if (key !== undefined) this.keys.set(row.id, key);
+      if (what === undefined) continue;
+      const queue = free.get(what);
+      if (queue && queue.head < queue.items.length) {
+        this.keys.set(row.id, queue.items[queue.head]!);
+        queue.head += 1;
+      }
     }
   }
 

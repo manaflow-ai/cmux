@@ -232,8 +232,35 @@ export function useRevealPins(items: readonly AcpmuxActivity[]): readonly number
 }
 
 /// The window over `keys.length` steps, each an element with `data-step={key}` child of `list`. `keys` is new only when the shape changes. `quiet(at)`: a step that draws nothing, 0 tall until drawn. `pinned`: steps mounted wherever the view is (Find's match). The focused step stays mounted, and a selection touching the list keeps every step between its ends mounted (an end in a box or past the list means that edge), so drags and Select All copy every step in order, like lineWindow.ts. Returns the pieces in order: draw each mounted one's steps and a box per `rest`.
+type BuiltStepWindow = {
+  readonly keys: readonly string[];
+  readonly usual: number | undefined;
+  readonly heights: StepHeights;
+  readonly index: ReadonlyMap<string, number>;
+};
+
+/// Per-instance measurement store for `useStepWindow`: keeps measured heights in place (O(log N)
+/// updates with zero map copies) while building render-phase Fenwick trees without mutating the
+/// committed snapshot used by DOM callbacks.
+class StepWindowCache {
+  readonly measured = new Map<string, number>();
+  usual: number | undefined = undefined;
+
+  build(keys: readonly string[], usual: number | undefined, quiet?: (at: number) => boolean): BuiltStepWindow {
+    const pitch = usual ?? STEP_PX;
+    const values = new Float64Array(keys.length);
+    const index = new Map<string, number>();
+    for (let at = 0; at < keys.length; at++) {
+      const key = keys[at]!;
+      index.set(key, at);
+      values[at] = this.measured.get(key) ?? (quiet?.(at) ? 0 : pitch);
+    }
+    return { keys, usual, heights: new StepHeights(values), index };
+  }
+}
+
 export function useStepWindow({
-  list,
+  list: listRef,
   keys,
   quiet,
   pinned,
@@ -243,29 +270,13 @@ export function useStepWindow({
   quiet?: (at: number) => boolean;
   pinned?: readonly number[];
 }): StepPiece[] {
-  /// Heights read so far, by step key; kept across shape changes.
-  const measured = useRef(new Map<string, number>());
-  /// The usual step's height, from the first steps drawn.
-  const usual = useRef<number | undefined>(undefined);
-  const built = useRef<{
-    keys: readonly string[];
-    usual: number | undefined;
-    heights: StepHeights;
-    index: Map<string, number>;
-  }>(undefined);
-  const rebuild = () => {
-    const pitch = usual.current ?? STEP_PX;
-    const values = new Float64Array(keys.length);
-    const index = new Map<string, number>();
-    for (let at = 0; at < keys.length; at++) {
-      const key = keys[at]!;
-      index.set(key, at);
-      values[at] = measured.current.get(key) ?? (quiet?.(at) ? 0 : pitch);
-    }
-    built.current = { keys, usual: usual.current, heights: new StepHeights(values), index };
-  };
-  if (built.current?.keys !== keys || built.current.usual !== usual.current) rebuild();
-  const { heights, index } = built.current!;
+  const [cache] = useState(() => new StepWindowCache());
+  const [usualState, setUsualState] = useState<number | undefined>(undefined);
+  const activeBuilt = useMemo(() => cache.build(keys, usualState, quiet), [cache, keys, usualState, quiet]);
+  const { heights, index } = activeBuilt;
+  // Last committed build: DOM callbacks (measure, ResizeObserver, scroll, selection) read only this
+  // ref, never an uncommitted concurrent render.
+  const built = useRef<BuiltStepWindow>(activeBuilt);
   const [view, setView] = useState<View>(() => ({ top: 0, height: BOX_PX }));
   const [, redraw] = useState(0);
   // The focused step, by key (survives shape changes).
@@ -296,7 +307,6 @@ export function useStepWindow({
   if (next < keys.length) pieces.push({ from: next, to: keys.length, rest: heights.total() - heights.before(next) });
 
   const drawn = useRef({ first, last, pieces });
-  drawn.current = { first, last, pieces };
 
   /// The list's row height as last drawn with no step changed (the row the transcript placed); undefined before first draw, which shows real heights, not the STEP_PX guess, so its correction moves nothing on screen.
   const rowDrawn = useRef<number | undefined>(undefined);
@@ -306,130 +316,145 @@ export function useStepWindow({
   const ancestorsRef = useRef<CachedAncestors | undefined>(undefined);
   const scrollOnlyRef = useRef(false);
 
-  /// Reads drawn steps' heights; a change above the view's top shifts its offset equally so the reader's view stays put. Returns whether a height changed.
+  /// Reads drawn steps' heights; a change above the view's top shifts its offset equally so the reader's view stays put. Returns the updated BuiltStepWindow when a height changed.
   /// In the transcript's scroller only a list whose row the view's top cuts through shifts it: the transcript keeps the top row and its offset as rows above change (preserveScrollAnchorTop). Correcting here too, each tool row mounting above a reader scrolling up pushed the view down by its guess (22 px a step vs 32 drawn), fighting the scroll.
-  const measure = useRef<(scrollOnly?: boolean) => boolean>(() => false);
-  measure.current = (scrollOnly = false) => {
-    const node = list.current;
-    if (!node || !node.getClientRects().length) return false;
-    const ancestors = resolveAncestors(node, ancestorsRef.current);
-    const now = built.current!;
-    const skipMeasured = scrollOnly && usual.current !== undefined;
-    let changed = false;
-    let viewInfo: (View & { clip?: HTMLElement }) | undefined;
-    let anchor = -1;
-    let was = 0;
-    let total = 0;
-    const drawnRow = rowDrawn.current;
-    const drawnBox = boxDrawn.current;
-    const ensureView = () => {
-      if (viewInfo) return viewInfo;
-      viewInfo = readView(node, ancestors);
-      anchor = drawnRow !== undefined && viewInfo.top > 0 ? now.heights.at(viewInfo.top) : -1;
-      was = anchor >= 0 ? now.heights.before(anchor) : 0;
-      total = now.heights.total();
-      return viewInfo;
-    };
-    if (!skipMeasured) ensureView();
-    const seen = new Set<number>();
-    for (const child of node.children) {
-      if (!(child instanceof HTMLElement)) continue;
-      const key = child.dataset.step;
-      if (key === undefined) continue;
-      const at = now.index.get(key);
-      if (at === undefined) continue;
-      seen.add(at);
-      if (skipMeasured && measured.current.has(key)) continue;
-      if (!viewInfo) ensureView();
-      const height = outerHeight(child);
-      measured.current.set(key, height);
-      if (now.heights.set(at, height)) changed = true;
-    }
-    // A mounted step with no element draws nothing (a quiet thought).
-    for (const piece of drawn.current.pieces)
-      if (piece.rest === undefined)
-        for (let at = piece.from; at < piece.to; at++)
-          if (!seen.has(at)) {
-            const key = now.keys[at]!;
-            if (skipMeasured && measured.current.get(key) === 0) continue;
-            if (!viewInfo) ensureView();
-            measured.current.set(key, 0);
-            if (now.heights.set(at, 0)) changed = true;
-          }
-    if (usual.current === undefined && seen.size) {
-      // The usual step is the median drawn one, so a tall lead thought or failure doesn't set it; unmeasured steps take it.
-      const sizes = [...seen].map((at) => now.heights.height(at)).filter((height) => height > 0);
-      sizes.sort((a, b) => a - b);
-      if (sizes.length) {
-        usual.current = sizes[sizes.length >> 1]!;
-        rebuild();
-        changed = true;
-      }
-    }
-    if (!changed) {
-      if (!skipMeasured || rowDrawn.current === undefined || boxDrawn.current === undefined) {
-        rowDrawn.current = ancestors.row.getBoundingClientRect().height;
-        boxDrawn.current = (ancestors.box ?? node).getBoundingClientRect().height;
-      }
-      return false;
-    }
-    const { top, clip } = ensureView();
-    const heights = built.current!.heights;
-    // A view top past the list's end is under every step: the whole change is above it.
-    const moved =
-      anchor < 0 || !heldByView(node, top, clip, drawnRow!, ancestors)
-        ? 0
-        : top >= total
-          ? heights.total() - total
-          : heights.before(anchor) - was;
-    // The change above the view's top whether or not `heldByView` holds it: `viewShift` decides how
-    // much of it this list corrects, the gap under its row included, stopping inside the row's old end.
-    const above = anchor < 0 ? 0 : top >= total ? heights.total() - total : heights.before(anchor) - was;
-    const shift =
-      drawnBox === undefined || Math.abs(above) < 0.5 ? moved : viewShift(node, top, clip, drawnBox, above, ancestors);
-    if (clip && Math.abs(shift) >= 0.5) writeScrollBy(clip, shift, "steps");
-    // The transcript places the rows under this one before paint while its height settles.
-    markHeightFold(node, SETTLE_MS);
-    return true;
-  };
+  const measure = useRef<(scrollOnly?: boolean, sync?: boolean) => boolean>(() => false);
 
   /// Reads the view and returns the next View only when the mounted window needs to shift.
   const readFollow = useRef<(useCushion: boolean) => View | undefined>(() => undefined);
-  readFollow.current = (useCushion) => {
-    const node = list.current;
-    if (!node) return undefined;
-    const next = readView(node, ancestorsRef.current);
-    const heights = built.current!.heights;
-    if (useCushion && withinScrollCushion(heights, next, drawn.current.first, drawn.current.last)) return undefined;
-    const [from, to] = range(heights, next);
-    if (from === drawn.current.first && to === drawn.current.last) return undefined;
-    return next;
-  };
 
   /// Takes the view's new place; redraws only when other steps mount.
   const follow = useRef<(sync: boolean) => void>(() => {});
-  follow.current = (sync) => {
-    const next = readFollow.current(false);
-    if (!next) return;
-    if (sync) commitStepsSync(() => setView(next));
-    else setView(next);
-  };
+
+  // Keep refs synced before the post-draw measurement layout effect runs.
+  useLayoutEffect(() => {
+    built.current = activeBuilt;
+    drawn.current = { first, last, pieces };
+    measure.current = (scrollOnly = false, sync = false) => {
+      const node = listRef.current;
+      if (!node || !node.getClientRects().length) return false;
+      const ancestors = resolveAncestors(node, ancestorsRef.current);
+      const now = built.current;
+      const skipMeasured = scrollOnly && cache.usual !== undefined;
+      let changed = false;
+      let viewInfo: (View & { clip?: HTMLElement }) | undefined;
+      let anchor = -1;
+      let was = 0;
+      let total = 0;
+      const drawnRow = rowDrawn.current;
+      const drawnBox = boxDrawn.current;
+      const ensureView = () => {
+        if (viewInfo) return viewInfo;
+        viewInfo = readView(node, ancestors);
+        anchor = drawnRow !== undefined && viewInfo.top > 0 ? now.heights.at(viewInfo.top) : -1;
+        was = anchor >= 0 ? now.heights.before(anchor) : 0;
+        total = now.heights.total();
+        return viewInfo;
+      };
+      if (!skipMeasured) ensureView();
+      const seen = new Set<number>();
+      for (const child of node.children) {
+        if (!(child instanceof HTMLElement)) continue;
+        const key = child.dataset.step;
+        if (key === undefined) continue;
+        const at = now.index.get(key);
+        if (at === undefined) continue;
+        seen.add(at);
+        if (skipMeasured && cache.measured.has(key)) continue;
+        if (!viewInfo) ensureView();
+        const height = outerHeight(child);
+        cache.measured.set(key, height);
+        if (now.heights.set(at, height)) changed = true;
+      }
+      // A mounted step with no element draws nothing (a quiet thought).
+      for (const piece of drawn.current.pieces)
+        if (piece.rest === undefined)
+          for (let at = piece.from; at < piece.to; at++)
+            if (!seen.has(at)) {
+              const key = now.keys[at]!;
+              if (skipMeasured && cache.measured.get(key) === 0) continue;
+              if (!viewInfo) ensureView();
+              cache.measured.set(key, 0);
+              if (now.heights.set(at, 0)) changed = true;
+            }
+      let nextUsual: number | undefined;
+      if (cache.usual === undefined && seen.size) {
+        // The usual step is the median drawn one, so a tall lead thought or failure doesn't set it; unmeasured steps take it.
+        const sizes = [...seen].map((at) => now.heights.height(at)).filter((height) => height > 0);
+        sizes.sort((a, b) => a - b);
+        if (sizes.length) {
+          nextUsual = sizes[sizes.length >> 1]!;
+          cache.usual = nextUsual;
+          built.current = cache.build(now.keys, nextUsual, quiet);
+          changed = true;
+        }
+      }
+      if (!changed) {
+        if (!skipMeasured || rowDrawn.current === undefined || boxDrawn.current === undefined) {
+          rowDrawn.current = ancestors.row.getBoundingClientRect().height;
+          boxDrawn.current = (ancestors.box ?? node).getBoundingClientRect().height;
+        }
+        return false;
+      }
+      const { top, clip } = ensureView();
+      const nextHeights = built.current.heights;
+      // A view top past the list's end is under every step: the whole change is above it.
+      const moved =
+        anchor < 0 || !heldByView(node, top, clip, drawnRow!, ancestors)
+          ? 0
+          : top >= total
+            ? nextHeights.total() - total
+            : nextHeights.before(anchor) - was;
+      // The change above the view's top whether or not `heldByView` holds it: `viewShift` decides how
+      // much of it this list corrects, the gap under its row included, stopping inside the row's old end.
+      const above = anchor < 0 ? 0 : top >= total ? nextHeights.total() - total : nextHeights.before(anchor) - was;
+      const shift =
+        drawnBox === undefined || Math.abs(above) < 0.5
+          ? moved
+          : viewShift(node, top, clip, drawnBox, above, ancestors);
+      if (clip && Math.abs(shift) >= 0.5) writeScrollBy(clip, shift, "steps");
+      // The transcript places the rows under this one before paint while its height settles.
+      markHeightFold(node, SETTLE_MS);
+      const flush = () => {
+        if (nextUsual !== undefined) setUsualState(nextUsual);
+        else redraw((n) => n + 1);
+      };
+      if (sync) commitStepsSync(flush);
+      else flush();
+      return true;
+    };
+    readFollow.current = (useCushion) => {
+      const node = listRef.current;
+      if (!node) return undefined;
+      const next = readView(node, ancestorsRef.current);
+      const currentHeights = built.current.heights;
+      if (useCushion && withinScrollCushion(currentHeights, next, drawn.current.first, drawn.current.last))
+        return undefined;
+      const [from, to] = range(currentHeights, next);
+      if (from === drawn.current.first && to === drawn.current.last) return undefined;
+      return next;
+    };
+    follow.current = (sync) => {
+      const next = readFollow.current(false);
+      if (!next) return;
+      if (sync) commitStepsSync(() => setView(next));
+      else setView(next);
+    };
+  });
 
   // Before paint, after every draw: the drawn steps' heights, then the view (a list opened scrolled
   // into, or whose heights just changed). It draws again only when a height changed, and a draw that
   // changes none settles it.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- after every draw by design: what it reads is the DOM just drawn
   useLayoutEffect(() => {
     const scrollOnly = scrollOnlyRef.current;
     scrollOnlyRef.current = false;
-    const changed = measure.current(scrollOnly);
-    if (changed) redraw((n) => n + 1);
+    const changed = measure.current(scrollOnly, false);
     if (!scrollOnly || changed) follow.current(false);
   });
 
   // Scrolls, list and view sizes, focus and selection, for the list's life.
   useLayoutEffect(() => {
-    const node = list.current;
+    const node = listRef.current;
     if (!node) return;
     const ancestors = resolveAncestors(node);
     ancestorsRef.current = ancestors;
@@ -449,7 +474,7 @@ export function useStepWindow({
     const Observer = view?.ResizeObserver;
     const sizes = Observer
       ? new Observer(() => {
-          if (measure.current(false)) commitStepsSync(() => redraw((n) => n + 1));
+          measure.current(false, true);
           follow.current(true);
         })
       : undefined;
@@ -474,12 +499,12 @@ export function useStepWindow({
         setSpan((prior) => (prior ? null : prior));
         return;
       }
-      const total = built.current!.keys.length;
+      const total = built.current.keys.length;
       const stepAt = (target: Node, end: boolean): number => {
         if (!node.contains(target) || target === node) return end ? total - 1 : 0;
         const child = childOf(target);
         const step = child?.dataset.step;
-        if (step !== undefined) return built.current!.index.get(step) ?? (end ? total - 1 : 0);
+        if (step !== undefined) return built.current.index.get(step) ?? (end ? total - 1 : 0);
         const from = Number(child?.dataset.restFrom);
         const to = Number(child?.dataset.restTo);
         if (Number.isFinite(from) && Number.isFinite(to)) return end ? to - 1 : from;
@@ -503,7 +528,7 @@ export function useStepWindow({
       node.removeEventListener("focusout", focusout);
       doc.removeEventListener("selectionchange", selection);
     };
-  }, [list]);
+  }, [listRef]);
 
   return pieces;
 }

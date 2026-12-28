@@ -168,9 +168,10 @@ fn flight_key(
 }
 
 /// A read with no `limit` (`params`: the whole list, a filter of it, or a byte page by its `h`
-/// cursor) as the client reads it: its rows built as they go, at most [`LIST_PAGE_BYTES`] of them
-/// (`Hub::session_list_text`), the rows `reach` holds. With `Reach::OWN`, this daemon's rows
-/// alone when they fit in one reply, else the whole list's first page.
+/// or `ho` cursor) as the client reads it: its rows built as they go, at most [`LIST_PAGE_BYTES`]
+/// of them (`Hub::session_list_text`), the rows `reach` holds. With `Reach::OWN`, pages stay
+/// own-only via `ho<32 hex>` cursors so follow-up `_acpmux/sessions` pages never build or send
+/// mirrored peer rows.
 async fn whole_read(
     hub: &Hub,
     conn: &Conn,
@@ -189,17 +190,7 @@ async fn whole_read(
         // 47 s (one 22.5 s), and the daemon's own bench answered in 1.2 to 5.3 s.
         crate::qos::off_worker(|| {
             within_limit(raw, LIST_PAGE_BYTES, |budget| {
-                let text = hub.session_list_text_in(params, tools, reach, budget)?;
-                // `page_text` writes a page's cursor first.
-                if reach.is_own() && text.starts_with("{\"nextCursor\"") {
-                    return hub.session_list_text_in(
-                        params,
-                        tools,
-                        crate::hub::page_replies::Reach::ALL,
-                        budget,
-                    );
-                }
-                Ok(text)
+                hub.session_list_text_in(params, tools, reach, budget)
             })
         })
     };
@@ -268,7 +259,14 @@ async fn list(
     if !by_bytes {
         return page(hub, conn, params, tools, cursor).await;
     }
-    whole_read(hub, conn, params, tools, reach(conn), cursor).await
+    let own_cursor = crate::hub::session_pages::is_own_byte_cursor(params);
+    if own_cursor && params.get("peer").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+        return Err(RpcError::invalid_params(
+            "an own-only cursor cannot be combined with a peer filter",
+        ));
+    }
+    let target_reach = if own_cursor { crate::hub::page_replies::Reach::OWN } else { reach(conn) };
+    whole_read(hub, conn, params, tools, target_reach, cursor).await
 }
 
 /// `_acpmux/sessions {pendingOnly: true}`: the sessions with a pending ask
@@ -410,10 +408,10 @@ async fn watch_list(
     tools: bool,
     cursor: Cursor,
 ) -> Result<Value, RpcError> {
-    // A peer's link reads this daemon's own rows only, when they fit in one reply; it drops the
-    // rows mirrored from its peers anyway (`peer.rs` `watch_sessions`). Too many for one, they go
-    // as the whole list's byte pages, whose cursor the link follows with `_acpmux/sessions`
-    // (`peer.rs` `watch_pages`): every page of one order, so no row is skipped.
+    // A peer's link reads this daemon's own rows only: it drops every row mirrored from its peers
+    // anyway (`peer.rs` `watch_sessions`). When own rows span multiple byte pages, `Reach::OWN`
+    // emits `ho<32 hex>` cursors that `_acpmux/sessions` follows in the same own-only order, so no
+    // row is skipped and no mirrored peer row is built or sent over the wire.
     if conn.origin == super::Origin::Peer && whole(params) {
         return whole_read(
             hub,

@@ -211,7 +211,9 @@ impl Aging {
 }
 
 fn cold_name(hash: &Hash, bytes: u64) -> String {
-    format!("{}-{bytes}.zst", hex(hash))
+    let buf = crate::hex_32_buf(hash);
+    let hex = std::str::from_utf8(&buf).unwrap_or_default();
+    format!("{hex}-{bytes}.zst")
 }
 
 /// A cold file's hash and bytes, from its name.
@@ -239,19 +241,8 @@ pub(super) struct Content {
     inner: Mutex<Inner>,
 }
 
-fn hex(hash: &Hash) -> String {
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 pub(crate) fn unhex(text: &str) -> Option<Hash> {
-    if text.len() != 64 {
-        return None;
-    }
-    let mut hash = [0u8; 32];
-    for (at, byte) in hash.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(text.get(at * 2..at * 2 + 2)?, 16).ok()?;
-    }
-    Some(hash)
+    crate::unhex_32(text)
 }
 
 pub(super) fn hash_of(bytes: &[u8]) -> Hash {
@@ -272,9 +263,10 @@ fn recipe_of(bytes: &[u8]) -> Option<Vec<(Hash, u32)>> {
 }
 
 fn record(name: &Name, hash: &Hash) -> Vec<u8> {
+    let buf = crate::hex_32_buf(hash);
+    let hex = std::str::from_utf8(&buf).unwrap_or_default();
     let mut out =
-        format!("{} {} {} {} {}", hex(hash), name.size, name.mtime_ns, name.part, name.path)
-            .into_bytes();
+        format!("{hex} {} {} {} {}", name.size, name.mtime_ns, name.part, name.path).into_bytes();
     out.push(0);
     out
 }
@@ -429,11 +421,13 @@ impl Content {
     }
 
     fn blob_path(&self, hash: &Hash) -> PathBuf {
-        self.blobs.join(hex(hash))
+        let buf = crate::hex_32_buf(hash);
+        self.blobs.join(std::str::from_utf8(&buf).unwrap_or_default())
     }
 
     fn recipe_path(&self, hash: &Hash) -> PathBuf {
-        self.recipes.join(hex(hash))
+        let buf = crate::hex_32_buf(hash);
+        self.recipes.join(std::str::from_utf8(&buf).unwrap_or_default())
     }
 
     /// Drops blob `hash` and its recipe from the disk.

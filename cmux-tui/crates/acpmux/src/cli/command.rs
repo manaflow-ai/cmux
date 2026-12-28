@@ -467,21 +467,10 @@ pub enum Command {
     /// went to getting the prompt to the agent (START), to the agent holding it behind its own
     /// work or a compaction (QUEUED, `b` busy or `c` compacting), and to the model's first
     /// output (MODEL).
-    History {
-        session: String,
-        #[arg(long, short = 'n', default_value_t = 20)]
-        limit: usize,
-    },
+    History(crate::cli::history_read::HistoryArgs),
     /// Search prompts and replies in every session here and on this machine's peers.
     #[command(aliases = aliases::SEARCH)]
-    Search {
-        /// Words to find together in one prompt or reply, in any case or order.
-        #[arg(required = true)]
-        query: Vec<String>,
-        /// At most this many matching messages, newest first.
-        #[arg(long, short = 'n', default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=200))]
-        limit: u32,
-    },
+    Search(crate::cli::search_batch::CliSearchArgs),
     /// Run one prompt on several harnesses, one after another, and compare.
     Compare {
         /// HARNESS[/MODEL] per run: -m claude -m codex/gpt-5.5 …
@@ -600,12 +589,7 @@ pub enum Command {
     LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
-    Last {
-        session: String,
-        /// How many replies, newest last.
-        #[arg(long, short = 'n', default_value_t = 1)]
-        count: usize,
-    },
+    Last(crate::cli::run::LastArgs),
     /// List pending permission requests across sessions, and how to answer them, and the other
     /// sessions' messages a chat's Claude Code holds (`heldMessages` in --json). acpmux keeps the
     /// held messages in memory only: after a daemon restart they no longer show.
@@ -981,7 +965,7 @@ pub enum Command {
     /// Accounts the agents here (or on a connected `--peer`) run on: sign in (again or a new
     /// one, GitHub too), sign out, switch the default, remove, list, readiness, and plan usage.
     Account(crate::cli::account::AccountArgs),
-    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly).
+    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly, `--peer` for a peer).
     Accounts(crate::cli::accounts::AccountsArgs),
     /// Manually switch or baton-pass agent chat(s) onto another account route (local or peer/Cloud V3).
     #[command(name = "switch-account")]
@@ -1115,11 +1099,7 @@ pub enum Command {
     #[command(name = "spare-shapes", hide = true)]
     SpareShapes,
     #[command(hide = true)]
-    Info {
-        session: String,
-        #[arg(long, value_name = "FIELD[,FIELD…]")]
-        fields: Option<String>,
-    },
+    Info(crate::cli::run::InfoArgs),
     #[command(hide = true)]
     Cancel { session: String },
     #[command(hide = true, aliases = aliases::KILL)]
@@ -1602,7 +1582,7 @@ pub struct CloseArgs {
 pub fn flatten(c: Command) -> Command {
     match c {
         Command::Session(sc) => match sc {
-            SessionCmd::Info { session, fields } => Command::Info { session, fields },
+            SessionCmd::Info(args) => Command::Info(args),
             SessionCmd::Cancel { session } => Command::Cancel { session },
             SessionCmd::Stop { session, purge, now, all_hosts, mesh, condition, close }
                 if !mesh.mesh =>
@@ -1743,7 +1723,7 @@ pub fn flatten(c: Command) -> Command {
             SessionCmd::Rules { session, rules, clear } => {
                 Command::RulesCmd { session, rules, clear }
             }
-            SessionCmd::History { session, limit } => Command::History { session, limit },
+            SessionCmd::History(args) => Command::History(args),
             SessionCmd::Search(args) => Command::SessionSearch(args),
             SessionCmd::Queue(q) => Command::QueueCmd(q),
         },

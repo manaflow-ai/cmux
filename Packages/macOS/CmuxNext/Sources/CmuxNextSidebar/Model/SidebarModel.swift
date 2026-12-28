@@ -380,7 +380,7 @@ public final class SidebarModel {
     /// Current filter matches, or nil when not filtering.
     public var filterMatches: Set<WorkspaceID>? { SidebarFilter.matches(filterText, in: sections) }
 
-    public var isFiltering: Bool { filterMatches != nil }
+    public var isFiltering: Bool { SidebarFilter.isActive(filterText) }
 
     /// Drag and keyboard reorder are off while filtering, grouping, or onboarding-locked.
     public var locksReorder: Bool { isOnboardingLocked || (isFiltering && docDrag == nil) || grouping.isGrouped }

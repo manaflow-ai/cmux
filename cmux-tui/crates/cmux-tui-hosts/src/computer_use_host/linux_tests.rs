@@ -50,6 +50,29 @@ fn trusted_for_test(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Multi-threaded `cargo test` on Linux can hit ETXTBSY (os error 26) when another test thread
+/// forks a child while `script()` still holds the newly created file's write fd. Retry briefly
+/// once that transient fork-exec window closes.
+fn worker_env_retry<F, T>(
+    own: F,
+    starter: &Path,
+    trust: T,
+) -> Result<Vec<(String, OsString)>, String>
+where
+    F: Fn(&str) -> Option<OsString> + Copy,
+    T: Fn(&Path) -> Result<(), String> + Copy,
+{
+    let mut last = worker_env(own, starter, trust);
+    for _ in 0..7 {
+        if !matches!(&last, Err(err) if err.contains("Text file busy")) {
+            return last;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+        last = worker_env(own, starter, trust);
+    }
+    last
+}
+
 /// The variables of a Cloud VM's starter, as agent-tools.ts writes them, plus ones it must not pass.
 const CLOUD_STARTER: &str = "#!/bin/sh\n\
     echo starting the display >&2\n\
@@ -75,7 +98,7 @@ fn without_a_display_the_machines_desktop_starter_gives_the_worker_its_desktop()
         "XDG_RUNTIME_DIR" => Some(OsString::from("/nonexistent-run")),
         _ => None,
     };
-    let env = worker_env(own, &starter, trusted_for_test).expect("the starter's desktop");
+    let env = worker_env_retry(own, &starter, trusted_for_test).expect("the starter's desktop");
     assert_eq!(get(&env, "DISPLAY"), Some(":99"));
     assert_eq!(get(&env, "XAUTHORITY"), Some("/home/cmux/.cache/cmux-display/Xauthority-99"));
     assert_eq!(
@@ -100,7 +123,7 @@ fn a_daemon_with_a_display_never_runs_the_starter() {
         &format!("#!/bin/sh\ntouch {}/ran\necho DISPLAY=:99\n", "$(dirname \"$0\")"),
     );
     let own = |name: &str| (name == "DISPLAY").then(|| OsString::from(":1"));
-    let env = worker_env(own, &starter, trusted_for_test).expect("the daemon's own desktop");
+    let env = worker_env_retry(own, &starter, trusted_for_test).expect("the daemon's own desktop");
     assert_eq!(get(&env, "DISPLAY"), Some(":1"));
     assert!(!dir.join("ran").exists(), "the starter ran although the daemon has a display");
     let _ = std::fs::remove_dir_all(dir);
@@ -126,7 +149,7 @@ fn a_starter_that_fails_says_why() {
         "computer-use-desktop",
         "#!/bin/sh\necho 'cmux-agent-display@99.service did not start' >&2\nexit 3\n",
     );
-    let error = worker_env(|_| None, &starter, trusted_for_test).expect_err("no desktop");
+    let error = worker_env_retry(|_| None, &starter, trusted_for_test).expect_err("no desktop");
     assert!(error.contains("cmux-agent-display@99.service did not start"), "{error}");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -137,7 +160,7 @@ fn a_starter_whose_display_keeps_its_output_open_still_returns() {
     let (dir, starter) =
         script("computer-use-desktop", "#!/bin/sh\nsleep 30 &\necho DISPLAY=:99\necho up >&2\n");
     let started = std::time::Instant::now();
-    let env = worker_env(|_| None, &starter, trusted_for_test).expect("desktop");
+    let env = worker_env_retry(|_| None, &starter, trusted_for_test).expect("desktop");
     assert_eq!(get(&env, "DISPLAY"), Some(":99"));
     assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
     let _ = std::fs::remove_dir_all(dir);
@@ -146,7 +169,7 @@ fn a_starter_whose_display_keeps_its_output_open_still_returns() {
 #[test]
 fn a_starter_that_prints_no_display_gives_no_desktop() {
     let (dir, starter) = script("computer-use-desktop", "#!/bin/sh\necho CMUX_CU_HEADLESS=1\n");
-    let error = worker_env(|_| None, &starter, trusted_for_test).expect_err("no display");
+    let error = worker_env_retry(|_| None, &starter, trusted_for_test).expect_err("no display");
     assert!(error.contains("no graphical session"), "{error}");
     let _ = std::fs::remove_dir_all(dir);
 }
