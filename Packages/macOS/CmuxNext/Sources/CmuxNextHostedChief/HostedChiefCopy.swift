@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxEgress
 import CmuxNextDaemon
 import CmuxNextHomeEngine
@@ -25,11 +26,21 @@ final class HostedChiefCopy {
         var headers: [String: String] = [:]
 
         /// The status and the decoded JSON object (empty when the body is not one).
-        func send(_ method: String, _ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> (status: Int, json: [String: Any]) {
+        func send(_ method: String, _ path: String, query: [URLQueryItem] = []) async throws -> (status: Int, json: [String: Any]) {
+            let reply = try await send(method, path, query: query, data: nil)
+            return (reply.status, await Self.decode(reply.body))
+        }
+
+        /// The status and the decoded JSON object, encoding `body` off the main actor (memory batches can reach 900 KB).
+        func send<Body: Encodable & Sendable>(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Body) async throws -> (status: Int, json: [String: Any]) {
             // The memory batches are measured in this form (no escaped slashes).
-            let data = try body.map { try JSONSerialization.data(withJSONObject: $0, options: [.withoutEscapingSlashes]) }
+            let data = try await Self.encode(body)
             let reply = try await send(method, path, query: query, data: data)
             return (reply.status, await Self.decode(reply.body))
+        }
+
+        @concurrent nonisolated static func encode<Body: Encodable & Sendable>(_ body: Body) async throws -> Data {
+            try JSONCoders.encodeWithoutEscapingSlashes(body)
         }
 
         /// The status and the body of one request whose body is already encoded.
@@ -94,10 +105,12 @@ final class HostedChiefCopy {
         return (value?["config"] as? [String: Any])?["enabled"] as? Bool ?? false
     }
 
+    private nonisolated struct BrainEnabledBody: Encodable, Sendable { let enabled: Bool }
+    private nonisolated struct MemoryBatchBody: Encodable, Sendable { let after: Int; let main: [String]; let tree: [String]; let done: Bool }
+
     func setBrain(enabled: Bool) async throws {
         // Only `enabled`: the user's model and effort stay as they are.
-        let body: [String: Any] = ["enabled": enabled]
-        let reply = try await http.send("PUT", "v1/chiefs/\(chief)/brain", body: body)
+        let reply = try await http.send("PUT", "v1/chiefs/\(chief)/brain", body: BrainEnabledBody(enabled: enabled))
         guard reply.status == 200 else { throw HostedChiefError.owner(code: HTTP.errorCode(reply.json) ?? "http_\(reply.status)", message: "brain update") }
         if !enabled { brainTurnedOff = true } else { brainTurnedOff = false }
     }
@@ -156,7 +169,7 @@ final class HostedChiefCopy {
             let planned = try rules.call("hosted_copy_memory_batches", object: ["main": main, "tree": tree, "count": count, "maxBytes": maxBytes])
             for batch in planned["batches"] as? [[String: Any]] ?? [] {
                 let batchMain = batch["main"] as? [String] ?? []
-                let body: [String: Any] = ["after": count, "main": batchMain, "tree": batch["tree"] as? [String] ?? [], "done": batch["done"] as? Bool ?? true]
+                let body = MemoryBatchBody(after: count, main: batchMain, tree: batch["tree"] as? [String] ?? [], done: batch["done"] as? Bool ?? true)
                 let reply = try await http.send("PUT", path, query: query, body: body)
                 if reply.status == 200 {
                     count = ((reply.json["value"] as? [String: Any])?["count"] as? NSNumber)?.intValue ?? count + batchMain.count
