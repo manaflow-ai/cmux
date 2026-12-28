@@ -67,7 +67,7 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
             }
             return
         }
-        // task-owner: one answer per click; the sheet hides at once and the write ends on its own
+        // task-owner: one answer per click; it ends with its write, and the sheet stays up, disabled, until it is kept
         Task { [weak model, allow = taken === content.allow] in await model?.answer(allow: allow) }
     }
 

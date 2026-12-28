@@ -132,6 +132,138 @@
         }
       }
     },
+    "devices.join.accountUnread": {
+      "comment": "The consent sheet, after Allow: Touch ID confirmed the person, but the account could not be read.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Still off: this Mac could not read which account it is joined as. Try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يزال متوقفًا: تعذّر على هذا الـ Mac قراءة الحساب المنضم به. حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "I dalje isključeno: ovaj Mac nije mogao pročitati s kojim je računom pridružen. Pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Stadig slået fra: Denne Mac kunne ikke læse, hvilken konto den er tilsluttet med. Prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Weiterhin aus: Dieser Mac konnte nicht lesen, mit welchem Account er beigetreten ist. Versuche es erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sigue desactivado: este Mac no pudo leer con qué cuenta está unido. Inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Toujours désactivé : ce Mac n’a pas pu lire le compte avec lequel il est associé. Réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ancora disattivato: questo Mac non ha potuto leggere con quale account è collegato. Riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "オフのままです。この Mac は、どのアカウントで参加しているかを読み取れませんでした。もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "នៅតែបិទ៖ Mac នេះមិនអាចអានបានថាវាបានចូលរួមដោយគណនីណាទេ។ សូមព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "여전히 꺼져 있음: 이 Mac이 어떤 계정으로 참여했는지 읽지 못했습니다. 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fortsatt av: Denne Mac-en kunne ikke lese hvilken konto den er koblet til med. Prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nadal wyłączone: ten Mac nie mógł odczytać, z którym kontem jest połączony. Spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ainda desativado: este Mac não conseguiu ler com qual conta está associado. Tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Всё ещё выключено: этот Mac не смог прочитать, с какой учётной записью он подключён. Попробуйте ещё раз."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ยังปิดอยู่: Mac เครื่องนี้อ่านไม่ได้ว่าเข้าร่วมด้วยบัญชีใด ลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Hâlâ kapalı: Bu Mac hangi hesapla katıldığını okuyamadı. Yeniden deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Досі вимкнено: цей Mac не зміг прочитати, з яким обліковим записом він приєднаний. Спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Vẫn tắt: máy Mac này không thể đọc được nó đã tham gia bằng tài khoản nào. Hãy thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "仍为关闭：这台 Mac 无法读取它以哪个账户加入。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "仍為關閉：這部 Mac 無法讀取它以哪個帳號加入。請再試一次。"
+          }
+        }
+      }
+    },
     "devices.join.confirmUnavailable": {
       "extractionState": "manual",
       "localizations": {

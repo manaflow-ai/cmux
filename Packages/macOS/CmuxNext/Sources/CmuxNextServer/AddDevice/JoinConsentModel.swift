@@ -61,8 +61,12 @@ public final class JoinConsentModel {
     /// The `signedInMachines` ask (acpmux's refusal time) the sheet already showed: it shows again only for
     /// a newer ask, so a Not now whose write failed doesn't bring it back on every read.
     @ObservationIgnored var shownSignedInAsk: Double?
-    /// When that sheet was put away with no answer (``putAway(at:)``).
-    @ObservationIgnored var putAwayAt: ContinuousClock.Instant?
+    /// The sheet put away with no answer (``putAway(at:)``), until its time is over.
+    @ObservationIgnored var away: PutAway?
+    /// A Not now on the ask now shown was not kept (``notKept(_:)``).
+    @ObservationIgnored var notNowFailed = false
+    /// The write in flight is the sheet's Not now, so Escape may close the sheet over it.
+    @ObservationIgnored var declining = false
 
     /// What the app follows for the model (the Labs switch, acpmux's folder); cancelled with the model.
     @ObservationIgnored public var following: Task<Void, Never>? {
@@ -208,14 +212,17 @@ public final class JoinConsentModel {
         }
         let written: JoinConsentRecord?
         (lastError, written) = await write(surface, on: on, answering: asked, generation: mine, epoch: epoch, ticket: ticket)
-        if asked != nil, lastError == nil, ask == asked { dismissAsk() }
+        if let asked { lastError == nil ? kept(asked) : notKept(asked) }
         // What acpmux holds now, whichever way the write went; reads made meanwhile are never applied,
-        // and when one was asked for, this reads again (until none was), so its news is not lost.
+        // and when one was asked for, this reads again, so its news is not lost. Changes that keep coming never
+        // hold the write up: after a few reads the next one is a plain read, once the write has ended.
         var (reading, current) = await read(.afterWrite)
-        while askedDuringWrite {
+        for _ in 0..<Self.readsAfterWrite where askedDuringWrite {
             askedDuringWrite = false
             (reading, current) = await read(.afterWrite)
         }
+        // task-owner: one read, which starts after this write has ended
+        if askedDuringWrite { Task { [weak self] in await self?.refresh() } }
         // When that read fails, the switches show the record acpmux answered the write with; Mac Screen
         // still has nothing it may serve on until a read gets through.
         if current, offers(surface), reading.consent == nil, let written {
@@ -281,7 +288,9 @@ public final class JoinConsentModel {
         // and shows no error; turning the switch off (no ask) always goes through.
         // An account that can't be read proves nothing, so neither answer is written then.
         if on || asked != nil, surface == .signedInMachines {
-            guard let now = await line.read() else { return refuse(failed, "the account this Mac is joined as could not be read") }
+            guard let now = await line.read() else {
+                return refuse(on ? JoinConsentStrings.accountUnread : failed, "the account this Mac is joined as could not be read")
+            }
             if now.account != account {
                 let refused = refuse(JoinConsentStrings.changedMeanwhile, "this Mac was joined as another account while it was asked")
                 return on ? refused : (nil, nil)
@@ -348,15 +357,17 @@ public final class JoinConsentModel {
     /// acpmux refused a team machine's request with `consent_required`: the first one on this Mac
     /// shows the sheet, once. Later ones, or a screen or control one while the Labs switch is off, show nothing. A
     /// `signedInMachines` ask is asked once by acpmux, which keeps its answer per account, so it does not
-    /// take or spend this Mac's one screen-or-control ask. True when the sheet showed it.
+    /// take or spend this Mac's one screen-or-control ask. None shows while one was just put away
+    /// (``staysAway(for:at:)``). True when the sheet showed it.
     @discardableResult
     public func refused(_ refusal: JoinConsentRefusal) -> Bool {
         let once = refusal.surface != .signedInMachines
-        guard offers(refusal.surface), ask == nil, !once || !services.askShown() else { return false }
+        guard offers(refusal.surface), ask == nil, !staysAway(for: refusal), !once || !services.askShown() else { return false }
         if once { services.markAskShown() }
         ask = refusal
-        putAwayAt = nil
+        away = nil
         askError = nil
+        notNowFailed = false
         present(true)
         return true
     }

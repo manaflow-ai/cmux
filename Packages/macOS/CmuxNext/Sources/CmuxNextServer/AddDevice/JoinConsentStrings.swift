@@ -98,6 +98,10 @@ public nonisolated struct JoinConsentStrings {
     static var confirmCancelled: String {
         s("devices.join.confirmCancelled", "Still off: Touch ID or your login password was cancelled, so this Mac could not confirm it was you.")
     }
+    /// The person was confirmed; the account the grant is for could not be read.
+    static var accountUnread: String {
+        s("devices.join.accountUnread", "Still off: this Mac could not read which account it is joined as. Try again.")
+    }
     static func acpmuxRefused(_ said: String) -> String {
         String(format: s("devices.join.acpmuxRefused", "cmux's background service did not take it: %@"), said)
     }
