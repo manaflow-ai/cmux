@@ -86,7 +86,7 @@ pub fn admit(
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .filter(|(name, _)| !STRIPPED.contains(&name.to_ascii_lowercase().as_str()))
+        .filter(|(name, _)| !STRIPPED.iter().any(|s| name.eq_ignore_ascii_case(s)))
         .filter_map(|(name, value)| value.as_str().map(|v| (name.clone(), v.to_string())))
         .collect();
     let body = params.get("body").and_then(Value::as_str).map(str::to_string);
