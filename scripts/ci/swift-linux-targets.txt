@@ -53,10 +53,6 @@ Packages/Shared/CmuxVNC  CmuxVNCTests
 Packages/Shared/CmuxVisibleRows  CmuxVisibleRows
 Packages/Shared/CmuxVisibleRows  CmuxVisibleRowsTesting
 Packages/Shared/CmuxVisibleRows  CmuxVisibleRowsTests
-Packages/iOS/CmuxConversation  CmuxConversationCore
-Packages/iOS/CmuxConversation  CmuxConversationCoreTests
-Packages/iOS/CmuxConversation  CmuxConversationGeometry
-Packages/iOS/CmuxConversation  CmuxConversationGeometryTests
 Packages/iOS/CmuxMobileBilling  CmuxMobileBilling
 Packages/iOS/CmuxMobileBilling  CmuxMobileBillingTests
 Packages/iOS/CmuxMobilePairedMac  CmuxMobilePairedMac
