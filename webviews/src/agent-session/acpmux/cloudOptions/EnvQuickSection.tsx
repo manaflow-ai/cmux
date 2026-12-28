@@ -2,7 +2,9 @@
 // environment the chat starts in (its pick, else the selected folder/repo's environment, else Default).
 // Supports root environment variables (`env_vars` / `secrets`) and nested directory `.env` files (`files`),
 // pasting a `.env` into any Key input (or multi-line / blank Value input), and immediate auto-save.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import type { CloudEnvironment, EnvironmentPatch } from "../../../pages/cloud/environmentModel";
 import { DOTENV_LINE_BREAK, parseDotenv } from "../../../pages/shared/dotenv";
 import { Button } from "../../../ui/Button";
@@ -182,28 +184,35 @@ export function EnvQuickSection({
     [scrollEdges],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = listNodeRef.current;
     if (!el || disabled) return;
-    const measure = () => {
-      const h = el.clientHeight;
-      if (h <= 0) return;
-      const fits = Math.max(1, Math.floor((h - LIST_PADDING_Y_PX + 5) / ROW_PITCH_PX));
-      if (fits !== slotCountRef.current) {
-        slotCountRef.current = fits;
-        setSlotCount(fits);
-        setRows((current) => {
-          const padded = ensureTrailingBlank(current, fits);
-          latestRowsRef.current = padded;
-          return padded;
-        });
-      }
+    const applyFits = (fits: number) => {
+      setSlotCount(fits);
+      setRows((current) => {
+        const padded = ensureTrailingBlank(current, fits);
+        latestRowsRef.current = padded;
+        return padded;
+      });
     };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
+    const readFits = () => {
+      const h = el.clientHeight;
+      if (h <= 0) return undefined;
+      return Math.max(1, Math.floor((h - LIST_PADDING_Y_PX + 5) / ROW_PITCH_PX));
+    };
+    const initialFits = readFits();
+    if (initialFits !== undefined && initialFits !== slotCountRef.current) {
+      slotCountRef.current = initialFits;
+      applyFits(initialFits);
+    }
+    return observeElementResize(el, () => {
+      const fits = readFits();
+      if (fits === undefined || fits === slotCountRef.current) return;
+      slotCountRef.current = fits;
+      return () => {
+        flushSync(() => applyFits(fits));
+      };
+    });
   }, [disabled, listing.state, environment?.id]);
 
   // Sync editable rows when the target environment or active directory switches.

@@ -16,6 +16,7 @@
 // a pulsing dot.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { compactTokens } from "../conversation/compactionNoteModel";
 import { Spinner } from "../conversation/icons";
 import { CountLine } from "../summary/LiveCount";
@@ -583,10 +584,21 @@ function OutputPreview({ text }: { text: string }) {
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
-    const measure = () => setLong(node.scrollHeight - node.clientHeight > 1);
-    measure();
+    let lastLong: boolean | undefined;
+    if (node.clientHeight > 0) {
+      lastLong = node.scrollHeight - node.clientHeight > 1;
+      setLong(lastLong);
+    }
     // Stops with the effect: the cleanup unsubscribes when the text changes, it opens or unmounts.
-    return observeElementResize(node, measure);
+    return observeElementResize(node, () => {
+      if (node.clientHeight <= 0) return;
+      const next = node.scrollHeight - node.clientHeight > 1;
+      if (next === lastLong) return;
+      lastLong = next;
+      return () => {
+        flushSync(() => setLong(next));
+      };
+    });
   }, [text, open]);
   return (
     <>
