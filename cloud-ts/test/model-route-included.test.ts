@@ -560,6 +560,16 @@ test("the owner's Cloud route survives a settings change and machine headers nev
   // above independently checks the actual boot environment and calls from the machine.
   const routeToken = modelRouteFeature.of(app.control.ctx).mint(ready.machineId!);
   const callRoute = (id: string | null) => messageWithRouteToken(routeToken, id);
+  // Echo has no picker. The HTTP response only queues the change. Until its matching
+  // refusal arrives, the route correctly returns 503 and another pick cannot start.
+  const refusedPick = async (id: string, choice: string) => {
+    const { configMid } = await client.configure(id, { model: choice });
+    expect(configMid).toBeString();
+    await until(() => app.control.events(id).some(({ ev }) => ev.t === "error" && ev.configMid === configMid));
+    const thread = await client.thread(id);
+    expect(thread.pendingInference).toBeUndefined();
+    expect(thread.model).toBe(model);
+  };
   try {
     const check = async (mode: string, thread = ready) => {
       const before = seen.length;
@@ -596,13 +606,13 @@ test("the owner's Cloud route survives a settings change and machine headers nev
     // The trial is over and shared data has become active. Reopening the old chat cannot select that route.
     plan.sharedOnly = true;
     await (await fetch(`${app.url}/v1/model-route/inference`, { headers: auth })).json();
-    await client.configure(ready.id, { model });
+    await refusedPick(ready.id, model);
     expect((await client.thread(ready.id)).inferenceMode).toBe("free_zdr");
     await check("free_zdr");
     const teammate = { kind: "user" as const, userId: "another-member", teamId: ready.teamId!, role: "member" as const };
     await expect(app.control.configure(ready.id, { model, inferenceMode: "zdr" }, teammate)).rejects.toThrow("Only the chat owner");
     await expect(client.configure(ready.id, { model, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
-    await client.configure(ready.id, { model: "particle-ai/another-model" });
+    await refusedPick(ready.id, "particle-ai/another-model");
     expect((await client.thread(ready.id)).inferenceMode).toBe("free_zdr");
     await expect(client.createThread({ agent: "echo", model, forkSourceThreadId: ready.id, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
     await expect(client.createThread({ agent: "echo", model, inferenceMode: "credits" as never })).rejects.toThrow("Unknown inference mode");
@@ -629,7 +639,7 @@ test("the owner's Cloud route survives a settings change and machine headers nev
       await expect(client.createThread({ agent: "echo", model, forkSourceThreadId: thread.id, inferenceMode: "zdr" })).rejects.toThrow("Start a new chat");
     }
     await check("free", sharedReady);
-    await client.configure(ready.id, { model });
+    await refusedPick(ready.id, model);
     await check("free_zdr");
     const paid = await client.createThread({ agent: "echo", prompt: "new private chat", model, machineId: ready.machineId!, inferenceMode: "zdr" });
     const paidReady = await until(() => {
@@ -639,9 +649,9 @@ test("the owner's Cloud route survives a settings change and machine headers nev
     plan.sharedOnly = true;
     await (await fetch(`${app.url}/v1/model-route/inference`, { headers: auth })).json();
     await expect(client.configure(paid.id, { model, inferenceMode: "free" })).rejects.toThrow("Start a new chat");
-    await client.configure(paid.id, { model: "particle-ai/another-model" });
+    await refusedPick(paid.id, "particle-ai/another-model");
     expect((await client.thread(paid.id)).inferenceMode).toBe("zdr");
-    await client.configure(paid.id, { model });
+    await refusedPick(paid.id, model);
     await check("zdr", paidReady);
   } finally {
     plan.sharedOnly = false;
