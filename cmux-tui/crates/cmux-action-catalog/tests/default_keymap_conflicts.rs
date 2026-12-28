@@ -191,7 +191,7 @@ fn default_keymap() -> Vec<Entry> {
                 });
             }
         }
-        if let Some(chord) = &action.default_chord {
+        if let Some(chord) = action.default_chord {
             entries.push(Entry {
                 stroke: of(&chord.first),
                 command: action.id,
@@ -543,7 +543,7 @@ fn chord_leaders_and_chords_are_their_own() {
 
     let mut chords: BTreeMap<(Stroke, Stroke), Vec<&str>> = BTreeMap::new();
     for action in actions() {
-        if let Some(chord) = &action.default_chord {
+        if let Some(chord) = action.default_chord {
             if action.shortcut_family == Some("digits") {
                 continue;
             }
@@ -720,7 +720,7 @@ fn default_leader_chords_leave_the_looks_their_keys() {
         "the leader look's cmd+j e was not read"
     );
     let clashes: Vec<String> = actions()
-        .filter_map(|action| action.default_chord.as_ref().map(|chord| (action.id, chord)))
+        .filter_map(|action| action.default_chord.map(|chord| (action.id, chord)))
         .filter(|(_, chord)| of(&chord.first) == leader)
         .flat_map(|(id, chord)| {
             let second = of(&chord.second);
@@ -737,7 +737,7 @@ fn default_leader_chords_leave_the_looks_their_keys() {
 fn open_in_editor_chord_is_command_j_i() {
     let action =
         cmux_action_catalog::find("workspace.openInEditor").expect("Open Workspace in Editor");
-    let chord = action.default_chord.as_ref().expect("Open Workspace in Editor has a chord");
+    let chord = action.default_chord.expect("Open Workspace in Editor has a chord");
     assert_eq!((of(&chord.first), of(&chord.second)), (parse("cmd+j"), parse("i")));
     assert!(
         action.surfaces & cmux_action_catalog::KEYBOARD != 0,

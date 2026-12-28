@@ -1,5 +1,6 @@
 // The Set Up cmux page's one view: the React card in its shipped look, sized to by the host.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { cardStrings, type Strings } from "./strings";
 import { SetupCard } from "./SetupCard";
@@ -26,7 +27,26 @@ export function SetupCardPage({ store, strings: stringsProp }: { store: SetupCar
   useEffect(() => {
     const node = frame.current;
     if (!node) return;
-    return observeElementResize(node, report);
+    const doc = node.ownerDocument;
+    let pending = false;
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      report();
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        report();
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
   }, [report]);
   useEffect(() => {
     const onFocus = () => store.send(SETUP_OPS.focused, {});

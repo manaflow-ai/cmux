@@ -19,6 +19,7 @@
 use super::tests::{Home, ID, book_rows, translated, wait_ready};
 use super::*;
 use acpmux_core::chat::ChatActor;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 
 /// Chunks in one measured stretch: 2 MiB of log, all of the small chat.
@@ -150,7 +151,7 @@ fn smaps_top(label: &str, base: &str) {
         }
     }
     let mut rows: Vec<_> = by.into_iter().filter(|(_, v)| v.0 > 0).collect();
-    rows.sort_by_key(|(_, v)| std::cmp::Reverse(v.0));
+    rows.sort_by_key_erased(|(_, v)| std::cmp::Reverse(v.0));
     for (path, (rss, anon, size)) in rows.into_iter().take(12) {
         eprintln!(
             "v2.pr03b.catchup_peak_rss smaps {label} rss_kib={rss} anon_kib={anon} size_kib={size} {path}"

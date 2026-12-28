@@ -2,6 +2,7 @@
 //! an aligned table, an object becomes key/value rows, and every cell is
 //! sanitized so remote text cannot drive the terminal.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{self, Write};
 
 use ratatui::buffer::CellWidth;
@@ -76,7 +77,7 @@ pub(super) fn append_record_table(values: &[Value], output: &mut String) {
         .filter_map(Value::as_object)
         .flat_map(|object| object.keys().cloned())
         .collect::<Vec<_>>();
-    columns.sort_by(|left, right| {
+    columns.sort_by_erased(|left, right| {
         human_key_rank(left).cmp(&human_key_rank(right)).then_with(|| left.cmp(right))
     });
     columns.dedup();
@@ -134,7 +135,7 @@ pub(super) fn flatten_human_object(
     rows: &mut Vec<(String, String)>,
 ) {
     let mut fields = object.iter().collect::<Vec<_>>();
-    fields.sort_by(|(left, _), (right, _)| {
+    fields.sort_by_erased(|(left, _), (right, _)| {
         human_key_rank(left).cmp(&human_key_rank(right)).then_with(|| left.cmp(right))
     });
     for (key, value) in fields {

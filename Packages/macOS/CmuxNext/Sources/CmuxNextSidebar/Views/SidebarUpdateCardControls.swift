@@ -142,10 +142,24 @@ final class SidebarUpdateButton: NSView {
         Typography.system(size: Typography.cardButton.pointSize, weight: bordered ? TypeScale.regular : TypeScale.emphasis)
     }
 
+    private var cachedLabelTextWidth: (text: String, font: NSFont, width: CGFloat)?
+    var measureLabelTextWidth: @MainActor (String, NSFont) -> CGFloat = { text, font in
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
     /// The width that fits the label on one line with the button's inset (the compact layout).
     var fittingWidth: CGFloat {
+        let text = label.stringValue
         let font = Self.font(bordered: isBordered)
-        return ceil((label.stringValue as NSString).size(withAttributes: [.font: font]).width) + 2 * Metrics.space2
+        let width: CGFloat
+        if let cached = cachedLabelTextWidth, cached.text == text, cached.font == font {
+            width = cached.width
+        } else {
+            let measured = measureLabelTextWidth(text, font)
+            cachedLabelTextWidth = (text, font, measured)
+            width = measured
+        }
+        return width + 2 * Metrics.space2
     }
 
     func configure(title: String, enabled: Bool, help: String?) {

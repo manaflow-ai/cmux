@@ -24,7 +24,18 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
     /// The content lines' zero height while there are none.
     private var linesCollapsed: NSLayoutConstraint?
     private var thumbnailTop: NSLayoutConstraint?
+    private static let symbolCacheLimit = 32
     private(set) var preview: HomeLinkPreview?
+    private var cachedSymbols: [String: NSImage] = [:]
+    var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+
+    private func cachedSymbol(_ name: String) -> NSImage? {
+        if let cached = cachedSymbols[name] { return cached }
+        guard let image = resolveSymbol(name) else { return nil }
+        if cachedSymbols.count >= Self.symbolCacheLimit { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[name] = image
+        return image
+    }
 
     init() {
         super.init(frame: .zero)
@@ -87,7 +98,8 @@ final class HomeLinkPreviewCardView: NSView, HoverCardTextReporting {
 
     func configure(_ preview: HomeLinkPreview) {
         self.preview = preview
-        icon.image = NSImage(systemSymbolName: preview.kind.symbolName, accessibilityDescription: nil)
+        let symbolImage = cachedSymbol(preview.kind.symbolName)
+        if icon.image !== symbolImage { icon.image = symbolImage }
         titleLabel.stringValue = preview.title
         statusLabel.stringValue = preview.status ?? ""
         statusLabel.isHidden = (preview.status ?? "").isEmpty

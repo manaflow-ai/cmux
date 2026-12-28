@@ -17,6 +17,7 @@
 //!   and cache validity checks root directory mtime, top-level entry hash (guaranteeing `extend` is
 //!   always a superset of `head_dirs`), git HEAD/index/refs metadata, and an adaptive TTL.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::fs::File;
 use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
@@ -410,7 +411,7 @@ fn prune_old_folders(keep: &Path) {
     if dirs.len() <= MAX_CACHED_FOLDERS {
         return;
     }
-    dirs.sort_by_key(|b| std::cmp::Reverse(b.0));
+    dirs.sort_by_key_erased(|b| std::cmp::Reverse(b.0));
     for (_, path) in dirs.into_iter().skip(MAX_CACHED_FOLDERS) {
         if path != keep {
             let _ = std::fs::remove_dir_all(path);

@@ -18,6 +18,7 @@
 //! A threaded send (`threads: true`) keeps them as review threads instead,
 //! and `diff.comments.thread` adds replies and resolves (`thread.rs`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -372,7 +373,7 @@ impl File {
     /// then insertion order.
     pub(super) fn sorted(&self) -> Vec<&Map<String, Value>> {
         let mut comments: Vec<_> = self.comments.iter().collect();
-        comments.sort_by(|left, right| {
+        comments.sort_by_erased(|left, right| {
             let created = |comment: &Map<String, Value>| {
                 comment.get("createdAt").and_then(Value::as_str).unwrap_or_default().to_string()
             };

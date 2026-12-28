@@ -22,6 +22,7 @@
 //! price (Anthropic's rule), or nothing where the vendor charges no writes at all (no `cacheWrite`,
 //! or `"cacheWrite": 0`).
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
@@ -112,7 +113,7 @@ impl PriceTable {
                 v.models.into_iter().map(move |e| (e.id, vendor.clone(), e.price))
             })
             .collect();
-        entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        entries.sort_by_erased(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
         Ok(Self { version: file.version, currency: file.currency, aliases: file.aliases, entries })
     }
 

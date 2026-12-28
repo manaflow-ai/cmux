@@ -25,6 +25,7 @@
 
 use super::*;
 use crate::no_panic::JsonExt;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Map;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -363,7 +364,7 @@ impl WorkflowRun {
                 _ => {}
             }
         }
-        phases.sort_by_key(|phase| phase.get("index").and_then(Value::as_u64));
+        phases.sort_by_key_erased(|phase| phase.get("index").and_then(Value::as_u64));
         let phases = (phases != self.phases).then(|| {
             self.phases = phases.clone();
             phases
@@ -407,7 +408,7 @@ impl WorkflowRun {
                 (*index, Value::Object(fields))
             })
             .collect();
-        agents.sort_by_key(|(index, _)| *index);
+        agents.sort_by_key_erased(|(index, _)| *index);
         let phases = (!self.phases.is_empty()).then(|| self.phases.clone());
         Rows { phases, agents: agents.into_iter().map(|(_, agent)| agent).collect(), full: true }
     }

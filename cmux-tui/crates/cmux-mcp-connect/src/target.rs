@@ -42,21 +42,54 @@ const SHARED_SUFFIXES: [&str; 14] = [
     "fly.dev",
 ];
 
+#[inline]
+fn ends_with_domain_suffix(host: &str, suffix: &str) -> bool {
+    let h = host.as_bytes();
+    let s = suffix.as_bytes();
+    let Some(split) = h.len().checked_sub(s.len()) else {
+        return false;
+    };
+    let Some(tail) = h.get(split..) else {
+        return false;
+    };
+    if !tail.eq_ignore_ascii_case(s) {
+        return false;
+    }
+    split == 0 || h.get(split - 1) == Some(&b'.')
+}
+
+#[inline]
+fn looks_like_ip(host: &str) -> bool {
+    host.starts_with('[')
+        || (!host.is_empty()
+            && host.bytes().all(|b| b.is_ascii_hexdigit() || b == b'.' || b == b':'))
+}
+
+fn publisher_slice(trimmed: &str) -> &str {
+    if trimmed.starts_with('[') || (looks_like_ip(trimmed) && trimmed.parse::<IpAddr>().is_ok()) {
+        return trimmed;
+    }
+    let take =
+        if SHARED_SUFFIXES.iter().any(|s| ends_with_domain_suffix(trimmed, s)) { 3 } else { 2 };
+    let mut dots = 0usize;
+    let mut start = 0usize;
+    for (idx, b) in trimmed.bytes().enumerate().rev() {
+        if b == b'.' {
+            dots += 1;
+            if dots == take {
+                start = idx + 1;
+                break;
+            }
+        }
+    }
+    trimmed.get(start..).unwrap_or(trimmed)
+}
+
 /// The registrable domain of `host`: its last two labels, or three under a
 /// shared suffix (`a.github.io`). An IP is its own publisher.
 pub fn publisher_of(host: &str) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if host.parse::<IpAddr>().is_ok() || host.starts_with('[') {
-        return host;
-    }
-    let labels: Vec<&str> = host.split('.').collect();
-    let take = if SHARED_SUFFIXES.iter().any(|s| host == *s || host.ends_with(&format!(".{s}"))) {
-        3
-    } else {
-        2
-    };
-    let start = labels.len().saturating_sub(take);
-    labels.get(start..).map(|l| l.join(".")).unwrap_or(host)
+    let trimmed = host.trim_end_matches('.');
+    publisher_slice(trimmed).to_ascii_lowercase()
 }
 
 /// Whether an address may be reached by a connection: never the cloud
@@ -124,9 +157,14 @@ pub fn check_url(text: &str) -> Result<RemoteTarget, Refusal> {
     let host = url.host().ok_or_else(|| Refusal::new("the URL has no host"))?;
     let (host_text, loopback) = match &host {
         Host::Domain(d) => {
-            let d = d.trim_end_matches('.').to_ascii_lowercase();
-            let lo = d == "localhost" || d.ends_with(".localhost");
-            (d, lo)
+            let trimmed = d.trim_end_matches('.');
+            let normalized = if trimmed.bytes().any(|b| b.is_ascii_uppercase()) {
+                trimmed.to_ascii_lowercase()
+            } else {
+                trimmed.to_owned()
+            };
+            let lo = normalized == "localhost" || normalized.ends_with(".localhost");
+            (normalized, lo)
         }
         Host::Ipv4(ip) => {
             check_ip(IpAddr::V4(*ip))?;
@@ -148,11 +186,7 @@ pub fn check_url(text: &str) -> Result<RemoteTarget, Refusal> {
         other => return Err(Refusal::new(format!("{other}:// is not an MCP server URL"))),
     }
     let idn = host_text.split('.').any(|l| l.starts_with("xn--"));
-    Ok(RemoteTarget {
-        url: url.to_string(),
-        publisher: if loopback { "this Mac".to_owned() } else { publisher_of(&host_text) },
-        host: host_text,
-        idn,
-        loopback,
-    })
+    let publisher =
+        if loopback { "this Mac".to_owned() } else { publisher_slice(&host_text).to_owned() };
+    Ok(RemoteTarget { url: String::from(url), publisher, host: host_text, idn, loopback })
 }

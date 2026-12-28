@@ -40,6 +40,7 @@
 //!   to ask again, spread over `RETRY_SPREAD` by caller so refused lanes do not all come back in
 //!   the same second.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex};
 
@@ -307,7 +308,7 @@ impl Budget {
                     }
                     let mut consumers: Vec<(String, usize)> =
                         by.into_iter().map(|(c, n)| (c.to_owned(), n)).collect();
-                    consumers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                    consumers.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                     return PoolLedger {
                         pool,
                         limit: Some(WRITES_PER_HOUR as u64),
@@ -327,7 +328,7 @@ impl Budget {
                     })
                     .filter(|(_, n)| *n > 0)
                     .collect();
-                consumers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                consumers.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                 PoolLedger {
                     pool,
                     limit: self.readings.get(&pool).map(|r| r.limit),

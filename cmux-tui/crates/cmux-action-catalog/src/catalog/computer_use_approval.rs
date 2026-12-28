@@ -14,7 +14,7 @@ const GROUP: &str = "ComputerUseApprovalActionCatalog";
 #[rustfmt::skip]
 const CASES_ALWAYS_NEVER: &[EnumCase] = &[EnumCase { value: "always", title: t("ComputerUseActions", "argument.computerUse.approval.decision.always", "Always Allow") }, EnumCase { value: "never", title: t("ComputerUseActions", "argument.computerUse.approval.decision.never", "Never") }];
 #[rustfmt::skip]
-const APP_ID: Argument = Argument { name: "appId", title: t("ComputerUseActions", "argument.computerUse.approval.appID", "App"), kind: ArgKind::String, required: true, suggestions: Some(Suggestions { source: "computerUseApprovals", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+const APP_ID: Argument = Argument { name: "appId", title: t("ComputerUseActions", "argument.computerUse.approval.appID", "App"), kind: ArgKind::String, required: true, suggestions: Some(&Suggestions { source: "computerUseApprovals", pinned: &[], other_title: None, allows_multiple: false }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 const DECISION: Argument = Argument { name: "decision", title: t("ComputerUseActions", "argument.computerUse.approval.decision", "Always or Never"), kind: ArgKind::Enumeration(CASES_ALWAYS_NEVER), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 

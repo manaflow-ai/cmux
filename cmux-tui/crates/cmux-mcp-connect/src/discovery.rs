@@ -2,6 +2,8 @@
 //! RFC 7591, RFC 8707, RFC 9207): reading the metadata, checking it, and
 //! building the requests. The daemon does the HTTP; this decides.
 
+use std::borrow::Cow;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
@@ -42,17 +44,17 @@ pub struct AuthServer {
 
 /// The `resource_metadata` URL of a `WWW-Authenticate: Bearer ...` header.
 pub fn resource_metadata_url(www_authenticate: &str) -> Option<String> {
-    param(www_authenticate, "resource_metadata")
+    param_str(www_authenticate, "resource_metadata").map(str::to_owned)
 }
 
 /// The `scope` a `WWW-Authenticate` header asks for, as a list.
 pub fn challenge_scopes(www_authenticate: &str) -> Vec<String> {
-    param(www_authenticate, "scope")
+    param_str(www_authenticate, "scope")
         .map(|s| s.split_whitespace().map(str::to_owned).collect())
         .unwrap_or_default()
 }
 
-fn param(header: &str, name: &str) -> Option<String> {
+fn param_str<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     let needle = name.as_bytes();
     let bytes = header.as_bytes();
     let mut from = 0;
@@ -61,15 +63,16 @@ fn param(header: &str, name: &str) -> Option<String> {
             && w.get(..needle.len()).is_some_and(|head| head.eq_ignore_ascii_case(needle))
     }) {
         let start = from + rel;
-        let before = header.get(..start)?.chars().last();
+        let before_ident = start > 0
+            && bytes.get(start - 1).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
         from = start + needle.len() + 1;
-        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if before_ident {
             continue;
         }
         let rest = header.get(from..)?;
         return Some(match rest.strip_prefix('"') {
-            Some(q) => q.split('"').next()?.to_owned(),
-            None => rest.split([',', ' ']).next()?.to_owned(),
+            Some(q) => q.split('"').next()?,
+            None => rest.split([',', ' ']).next()?,
         });
     }
     None
@@ -89,15 +92,25 @@ pub fn auth_server_url(issuer: &str) -> Result<String, Refusal> {
 
 fn well_known(base: &str, which: &str) -> Result<String, Refusal> {
     let mut url = Url::parse(base).map_err(|e| Refusal::new(e.to_string()))?;
-    let path = url.path().trim_end_matches('/').to_owned();
-    url.set_path(&format!("/.well-known/{which}{path}"));
+    let trimmed_path = url.path().trim_end_matches('/');
+    let mut new_path =
+        String::with_capacity("/.well-known/".len() + which.len() + trimmed_path.len());
+    new_path.push_str("/.well-known/");
+    new_path.push_str(which);
+    new_path.push_str(trimmed_path);
+    url.set_path(&new_path);
     url.set_query(None);
-    Ok(url.to_string())
+    Ok(String::from(url))
 }
 
 fn same_url(a: &str, b: &str) -> bool {
-    let n = |s: &str| Url::parse(s).ok().map(|u| u.to_string().trim_end_matches('/').to_owned());
-    n(a).is_some() && n(a) == n(b)
+    let Ok(ua) = Url::parse(a) else {
+        return false;
+    };
+    let Ok(ub) = Url::parse(b) else {
+        return false;
+    };
+    ua.as_str().trim_end_matches('/') == ub.as_str().trim_end_matches('/')
 }
 
 impl ProtectedResource {
@@ -163,35 +176,49 @@ impl AuthServer {
                 .append_pair("code_challenge", req.code_challenge)
                 .append_pair("code_challenge_method", "S256")
                 .append_pair("resource", req.resource);
-            if !req.scopes.is_empty() {
-                q.append_pair("scope", &req.scopes.join(" "));
+            match req.scopes {
+                [] => {}
+                [only] => {
+                    q.append_pair("scope", only);
+                }
+                many => {
+                    q.append_pair("scope", &many.join(" "));
+                }
             }
         }
-        Ok(url.to_string())
+        Ok(String::from(url))
     }
 
     /// Checks the redirect's query and returns the code (T12): the state
     /// matches, there is no error, and `iss` is this issuer when the server
     /// says it sends one (RFC 9207 mix-up defense).
     pub fn callback_code(&self, query: &str, expected_state: &str) -> Result<String, Refusal> {
-        let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-        let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        if !state_matches(expected_state, get("state").unwrap_or("")) {
+        let mut state: Option<Cow<'_, str>> = None;
+        let mut error: Option<Cow<'_, str>> = None;
+        let mut iss: Option<Cow<'_, str>> = None;
+        let mut code: Option<Cow<'_, str>> = None;
+        for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+            match k.as_ref() {
+                "state" if state.is_none() => state = Some(v),
+                "error" if error.is_none() => error = Some(v),
+                "iss" if iss.is_none() => iss = Some(v),
+                "code" if code.is_none() => code = Some(v),
+                _ => {}
+            }
+        }
+        if !state_matches(expected_state, state.as_deref().unwrap_or("")) {
             return Err(Refusal::new("the sign-in answer's state does not match; ignored"));
         }
-        if let Some(e) = get("error") {
+        if let Some(e) = error {
             return Err(Refusal::new(format!("the server refused the sign-in: {e}")));
         }
         if self.authorization_response_iss_parameter_supported
-            && !get("iss").is_some_and(|i| same_url(i, &self.issuer))
+            && !iss.as_deref().is_some_and(|i| same_url(i, &self.issuer))
         {
             return Err(Refusal::new("the sign-in answer came from another issuer"));
         }
-        get("code")
-            .filter(|c| !c.is_empty())
-            .map(str::to_owned)
+        code.filter(|c| !c.is_empty())
+            .map(Cow::into_owned)
             .ok_or_else(|| Refusal::new("the sign-in answer has no code"))
     }
 }

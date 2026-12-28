@@ -81,7 +81,7 @@ pub struct Placement {
     pub style: &'static str,
     pub parent: Option<&'static str>,
     pub folder: Option<&'static str>,
-    pub label: Option<Text>,
+    pub label: Option<&'static Text>,
 }
 
 /// Which surfaces offer the action, with a reason for each that does not.
@@ -146,7 +146,7 @@ pub enum ArgKind {
 pub struct Suggestions {
     pub source: &'static str,
     pub pinned: &'static [EnumCase],
-    pub other_title: Option<Text>,
+    pub other_title: Option<&'static Text>,
     pub allows_multiple: bool,
 }
 
@@ -157,7 +157,7 @@ pub struct Argument {
     pub title: Text,
     pub kind: ArgKind,
     pub required: bool,
-    pub suggestions: Option<Suggestions>,
+    pub suggestions: Option<&'static Suggestions>,
     pub is_target_name: bool,
     pub is_target_description: bool,
     pub is_supplied_by_target: bool,
@@ -199,7 +199,7 @@ pub struct Action {
     pub title: Text,
     /// One line the GUI shows beside the title (the palette row's subtitle while it can run, its
     /// Settings button's tooltip), for an action whose title alone does not say what it does.
-    pub hint: Option<Text>,
+    pub hint: Option<&'static Text>,
     /// What the action does, for `action.list`, `action.describe` and MCP. English only.
     pub description: Option<&'static str>,
     pub keywords: &'static [&'static str],
@@ -208,7 +208,7 @@ pub struct Action {
     pub shortcut_label: Option<&'static str>,
     /// `digits`: the shortcut stands for 1 to 9.
     pub shortcut_family: Option<&'static str>,
-    pub default_chord: Option<Chord>,
+    pub default_chord: Option<&'static Chord>,
     pub category: &'static str,
     /// SF Symbol name.
     pub symbol: &'static str,
@@ -238,7 +238,7 @@ pub struct Action {
     pub opens_workspace_content: bool,
     /// The one daemon request the app sends to run the action, with no Swift handler of its
     /// own (`CatalogRequestHandlers`); `None`: a handler bound by id runs it.
-    pub request: Option<Request>,
+    pub request: Option<&'static Request>,
 }
 
 /// Where a catalog [`Request`] goes. There is no CLI lane: the app never runs the `cmux` CLI
@@ -440,8 +440,30 @@ impl Placement {
         self
     }
 
-    pub const fn label(mut self, label: Text) -> Self {
+    pub const fn label(mut self, label: &'static Text) -> Self {
         self.label = Some(label);
         self
+    }
+}
+
+#[cfg(test)]
+mod layout_size_tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn sparse_descriptor_fields_stay_out_of_line() {
+        // Sparse fields (hint 0.3%, default_chord 0.5%, request 1.1%, suggestions 11.7%,
+        // Placement::label, Suggestions::other_title) stay behind Option<&'static T> so
+        // 1,600+ Actions and 1,100+ Arguments do not pay hundreds of KiB of None padding
+        // in __DATA_CONST per binary.
+        assert!(size_of::<Placement>() <= 96, "Placement grew to {} B", size_of::<Placement>());
+        assert!(
+            size_of::<Suggestions>() <= 56,
+            "Suggestions grew to {} B",
+            size_of::<Suggestions>()
+        );
+        assert!(size_of::<Argument>() <= 184, "Argument grew to {} B", size_of::<Argument>());
+        assert!(size_of::<Action>() <= 496, "Action grew to {} B", size_of::<Action>());
     }
 }
