@@ -235,13 +235,18 @@ import Testing
     }
 
     /// When `keptOnly` reports a fresh cached snapshot (`fresh: true`), Settings skips the live
-    /// `_acpmux/account/usage` read (and Keychain lookup) completely and clears `usagePending`.
+    /// `_acpmux/account/usage` read (and Keychain lookup) both on first open and on revisit while
+    /// still within the daemon's TTL, without minting a new client freshness window; once the
+    /// daemon reports `fresh: false`, the next refresh runs the live read and stamps `usageReadAt`.
     @Test func freshKeptUsageSkipsRedundantLiveRead() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-fresh-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
             socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
         let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
+        let daemonFresh = OSAllocatedUnfairLock<Bool>(initialState: true)
         let freshReply = Data(#"{"id":"codex-login","kept":true,"fresh":true,"usageLimits":{"windows":[{"id":"session","usedPercent":12,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let expiredKept = Data(#"{"id":"codex-login","kept":true,"fresh":false,"usageLimits":{"windows":[{"id":"session","usedPercent":12,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let liveReply = Data(#"{"id":"codex-login","usageLimits":{"windows":[{"id":"session","usedPercent":25,"windowMins":300}],"plan":"pro"}}"#.utf8)
         let harnesses = SettingsHarnesses(environment: { environment },
             fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
             fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
@@ -255,7 +260,11 @@ import Testing
                 calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
                 switch method {
                 case .accounts: return Self.accountsReply
-                case .accountUsage: return freshReply
+                case .accountUsage:
+                    if (params["keptOnly"] as? Bool) == true {
+                        return daemonFresh.withLock { $0 } ? freshReply : expiredKept
+                    }
+                    return liveReply
                 default: return Data("{}".utf8)
                 }
             },
@@ -270,6 +279,23 @@ import Testing
         #expect(accounts[0]["usage"]?["plan"] == .string("pro"))
         // Must not start a new 60s client freshness window from a persisted snapshot.
         #expect(harnesses.usageReadAt["codex-login"] == nil)
+
+        // Revisit while daemon's original TTL is still fresh: checks keptOnly, skips live/Keychain.
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(calls) == [
+            ["id": "antigravity-login", "keptOnly": "true"],
+            ["id": "codex-login", "keptOnly": "true"],
+        ])
+        #expect(harnesses.usageReadAt["codex-login"] == nil)
+
+        // Once daemon's original TTL expires (`fresh: false`), revisit proceeds to live read.
+        daemonFresh.withLock { $0 = false }
+        calls.withLock { $0.removeAll() }
+        await harnesses.refresh(recheck: false)
+        #expect(Self.usageAsks(calls) == Self.keptThenFresh)
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(25))
+        #expect(harnesses.usageReadAt["codex-login"] != nil)
     }
 
     /// A `stale: true` live fallback shows the stale limits but never stamps `usageReadAt`, so the

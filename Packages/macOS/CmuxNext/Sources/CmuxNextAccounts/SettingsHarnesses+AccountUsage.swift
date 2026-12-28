@@ -67,7 +67,7 @@ enum SettingsAccountUsage {
         listed: Set<String>
     ) -> Bool {
         guard limits != .null, listed.contains(id) else { return false }
-        if harnesses.accountUsage[id] == nil { harnesses.accountUsage[id] = limits }
+        if harnesses.accountUsage[id] == nil || (isFresh && harnesses.accountUsage[id] != limits) { harnesses.accountUsage[id] = limits }
         if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
         if isFresh && !recheck {
             harnesses.usageReading.remove(id)
@@ -127,7 +127,7 @@ enum SettingsAccountUsage {
         await withTaskGroup(of: Void.self) { group in
             for id in start {
                 let service = services[id]
-                let needsKept = harnesses.accountUsage[id] == nil
+                let needsKept = !recheck
                 group.addTask {
                     if needsKept,
                        let data = try? await harnesses.callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true]) {
