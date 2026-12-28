@@ -104,6 +104,10 @@ export const DEFER_MOUNT_NAME = "__cmuxPageDeferMount";
 /** How many not-yet-registered subscriptions, and events per subscription, the client holds. */
 const EARLY_SUBS = 16;
 const EARLY_EVENTS = 64;
+const EMPTY_EVENT_META: PageEventMeta = Object.freeze({});
+
+type EarlyEvent = { data: unknown; seq: number; meta: PageEventMeta };
+type EarlyRing = { items: (EarlyEvent | undefined)[]; head: number; count: number };
 
 /** A call or subscription a parked document holds until its claim. */
 interface Held {
@@ -129,7 +133,7 @@ export class BridgePageClient implements PageClient {
   private readonly lastSeq = new Map<number, number>();
   private readonly handlers = new Map<string, PageHandler>();
   /** Events for a sub id whose subscribe reply the page has not read yet, replayed on registration. */
-  private readonly early = new Map<number, { data: unknown; seq: number; meta: PageEventMeta }[]>();
+  private readonly early = new Map<number, EarlyRing>();
   /** True from boot in a parked pooled host until the claim (`PARKED_NAME`). */
   private parked: boolean;
   private held: Held[] = [];
@@ -212,10 +216,27 @@ export class BridgePageClient implements PageClient {
     if (typeof sub !== "number") throw pageError("cmux.protocol.invalid_result", `subscribe ${stream}: no sub id`);
     const listener = onEvent as (data: unknown, seq: number, meta?: PageEventMeta) => void;
     this.listeners.set(sub, listener);
-    const held = this.early.get(sub) ?? [];
-    this.early.delete(sub);
-    for (const event of held.sort((a, b) => a.seq - b.seq))
-      this.deliver(sub, listener, event.data, event.seq, event.meta);
+    const ring = this.early.get(sub);
+    if (ring) {
+      this.early.delete(sub);
+      if (ring.count > 0) {
+        const ordered: EarlyEvent[] = [];
+        const start = (ring.head - ring.count + EARLY_EVENTS) % EARLY_EVENTS;
+        let sorted = true;
+        let prevSeq = Number.NEGATIVE_INFINITY;
+        for (let i = 0; i < ring.count; i += 1) {
+          const event = ring.items[(start + i) % EARLY_EVENTS]!;
+          if (event.seq < prevSeq) sorted = false;
+          prevSeq = event.seq;
+          ordered.push(event);
+        }
+        if (!sorted) ordered.sort((a, b) => a.seq - b.seq);
+        for (let i = 0; i < ordered.length; i += 1) {
+          const event = ordered[i]!;
+          this.deliver(sub, listener, event.data, event.seq, event.meta);
+        }
+      }
+    }
     return () => {
       if (!this.listeners.delete(sub)) return;
       this.lastSeq.delete(sub);
@@ -301,15 +322,19 @@ export class BridgePageClient implements PageClient {
   }
 
   /** Bounded: a sub id the page never registers (a cancelled subscribe) cannot grow memory. */
-  private hold(sub: number, event: { data: unknown; seq: number; meta: PageEventMeta }): void {
-    if (!this.early.has(sub) && this.early.size >= EARLY_SUBS) {
-      const oldest = this.early.keys().next().value;
-      if (oldest !== undefined) this.early.delete(oldest);
+  private hold(sub: number, event: EarlyEvent): void {
+    let ring = this.early.get(sub);
+    if (!ring) {
+      if (this.early.size >= EARLY_SUBS) {
+        const oldest = this.early.keys().next().value;
+        if (oldest !== undefined) this.early.delete(oldest);
+      }
+      ring = { items: [], head: 0, count: 0 };
+      this.early.set(sub, ring);
     }
-    const held = this.early.get(sub) ?? [];
-    if (held.length >= EARLY_EVENTS) held.shift();
-    held.push(event);
-    this.early.set(sub, held);
+    ring.items[ring.head] = event;
+    ring.head = (ring.head + 1) % EARLY_EVENTS;
+    if (ring.count < EARLY_EVENTS) ring.count += 1;
   }
 
   /** Host to page. Exposed for tests; the host calls it through `window.__cmuxPageReceive`. */
@@ -322,7 +347,7 @@ export class BridgePageClient implements PageClient {
         data: unknown;
         opid?: unknown;
       };
-      const meta: PageEventMeta = typeof opid === "string" ? { opid } : {};
+      const meta: PageEventMeta = typeof opid === "string" ? { opid } : EMPTY_EVENT_META;
       const listener = this.listeners.get(sub);
       if (!listener) {
         this.hold(sub, { data, seq, meta });
