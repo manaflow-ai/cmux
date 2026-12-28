@@ -89,8 +89,8 @@ final class SidebarBridge {
         }
         container.sidebarView.onHoverTab = { [weak self] tab in // the row likely opened next: the agent chat on screen or the New Tab spare reads its chat ahead (HQ#5914), this Mac's chats only
             guard let self, let window = self.state.flatMap({ self.services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue) // a terminal's attach ahead
-            let tabs = self.services.agentTabs, active = window.focusedPane?.stripModel.selectedID.flatMap { tabs.existingView($0.rawValue) }, onPage = self.state?.page != nil
-            self.hoverDispatcher.forward(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil }, shown: onPage ? nil : active, spares: self.services.newTabSpares.spares, idle: { tabs.idlePage() }, fallback: onPage ? active : nil)
+            let tabs = self.services.agentTabs, active = window.workspaceContent?.focusedPane?.stripModel.selectedID.flatMap { tabs.existingView($0.rawValue) }, onPage = self.state?.page != nil
+            self.hoverDispatcher.forward(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil }, shown: onPage ? nil : active, spares: self.services.newTabSpares.spares, idle: { tabs.idlePage(where: $0) }, fallback: onPage ? active : nil)
         }
         // The pages a row's click would show wake once the pointer rests on it (plans/cmux-next/hover-preload-DESIGN.md).
         container.sidebarView.onHoverWorkspace = { [weak self] id in
