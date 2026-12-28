@@ -15,6 +15,9 @@ export type DraftAttachmentsStoreOptions = {
   actionsChanged?: (listener: () => void) => () => void;
   /// How long a read before the client connects waits for its actions before it reads the host's.
   connectWaitMs?: number;
+  /// Keys that name no chat (a tab's leftover chips): acpmux has no session for them and the app refuses
+  /// the ask, so the host alone keeps them.
+  hostOnly?: (key: string) => boolean;
 };
 
 /// How long a read waits for the page's client to connect: a page reads its chat's chips as it
@@ -165,6 +168,7 @@ export function draftAttachmentsStore(
     }
   };
   const readSession = async (sessionId: string): Promise<ComposerAttachment[]> => {
+    if (options.hostOnly?.(sessionId)) return host.read(sessionId);
     const { read, write } = await connected();
     if (!read) {
       const authority = authorityFor(sessionId);
@@ -207,6 +211,7 @@ export function draftAttachmentsStore(
     async write(sessionId, attachments) {
       return ordered(sessionId, async () => {
         remember(sessionId, attachments);
+        if (options.hostOnly?.(sessionId)) return host.write(sessionId, contents.get(sessionId) ?? attachments);
         const { write } = actions();
         if (!write) return toHost(sessionId, attachments);
         // The last write went to the host: acpmux may not hold the contents of a chip named without them.
