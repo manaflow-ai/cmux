@@ -108,6 +108,16 @@ def _env_nonneg_int(name: str, default: int, environ=os.environ) -> int:
 
 def skip_kit_if_green_default(environ=os.environ) -> bool:
     return (environ.get("CMUX_IOS_VERIFY_SKIP_KIT_IF_GREEN") or "1").strip() not in ("0", "false", "no", "off")
+
+
+def ui_products_enabled(environ=os.environ) -> bool:
+    """Whether >= 2 warm UI shards build once (`ui-build config=debug`) and share `products=JOB`."""
+    return (environ.get("CMUX_IOS_VERIFY_UI_PRODUCTS") or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+VALID_ARTIFACT = re.compile(r"^sha256:[0-9a-f]{64}$")
+VALID_JOB_ID = re.compile(r"^[0-9a-f]{24}$")
+UI_PRODUCTS_REFUSAL = re.compile(r"invalid ci-step:.*(?:ui-build|products=|ui-products)", re.I)
 # Host names are read from the fleet registry at run time (scripts/ci/fleet_config.py), never written here: every
 # machine name is scrubbed from public proof text, and Leo's own Macs (owner "leo") take no builds.
 LEGACY_WORKERS = tuple(sorted(fleet_config.names()))
@@ -466,6 +476,8 @@ def step_key(step: dict, head: str, pr: int, strict: bool = False, attempt: str 
     queued one "commits aside" and cmux-ci's supersede replaces it rather than queueing both."""
     shard = step["name"].split(":", 1)[0].replace(" ", "").replace("/", "of")
     work = [SIM_SCRIPT, ARTIFACT, step["args"], strict, attempt]
+    if step.get("inputs"):
+        work.append(sorted(step["inputs"].items()))
     if sign_in(step):  # a signed-in step is new work: never reuse the unsigned step that failed on its credential
         work.append(f"sign-in={sign_in(step)}")
     workload = json.dumps(work, separators=(",", ":"))
@@ -645,7 +657,7 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     """Run STEP on the first placement the controller takes. A placement refused for a reservation lease (and only
     that refusal) moves to the next; under --pin-strict the refusal is the result. VIA slot or auto first tries an
     ios-live slot (slot_step), unless the run is pinned."""
-    if via in ("slot", "auto") and not strict and not step["worker"]:
+    if via in ("slot", "auto") and not strict and not step["worker"] and not step.get("inputs"):
         run = slot_step(step, head, pr, attempt)
         if run is not None:
             return run
@@ -655,6 +667,12 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
         # would dedupe the retry back onto the refusal.
         tries = attempt if not refused else f"{attempt}-fallback{len(refused)}"
         run = dispatch_step({**step, "worker": where}, head, pr, strict, tries, queue_s)
+        if run["result"] in ("fail", "error") and step.get("inputs") and UI_PRODUCTS_REFUSAL.search(run["tail"]):
+            print(f"ios verify: {step['name']}: the controller refused shared ui-products; sending it to build locally",
+                  file=sys.stderr, flush=True)
+            step = {k: v for k, v in step.items() if k != "inputs"}
+            step["args"] = strip_ui_products(step["args"])
+            run = dispatch_step({**step, "worker": where}, head, pr, strict, f"{tries}-noproducts", queue_s)
         if run["result"] == "fail" and "slim" in step["args"] and SLIM_REFUSAL.search(run["tail"]):
             # The head's script takes `slim` but the live controller's ci-step check does not yet (it validates the
             # words before any Mac runs): the same step without it packs a bigger artifact and is the same work.
@@ -920,9 +938,13 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
             return step_result(step, {}, "queued", f"signed step not sent: {why}")
         attempt = tries
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
-           "--key", step_key(step, head, pr, strict, attempt),
-           "--sim-features", "none", "--artifact", ARTIFACT, "--priority", "agent",
-           "--reason", f"cmux ios verify #{pr}"]
+           "--key", step_key(step, head, pr, strict, attempt)]
+    if step["mode"] != "ui-build":
+        cmd += ["--sim-features", "none"]
+    cmd += ["--artifact", ARTIFACT, "--priority", "agent",
+            "--reason", f"cmux ios verify #{pr}"]
+    for in_name, in_val in sorted((step.get("inputs") or {}).items()):
+        cmd += ["--input", f"{in_name}={in_val}"]
     label = xcode_label()
     if label:
         cmd += ["--label", label]
@@ -1020,7 +1042,7 @@ def finished_step(step: dict, head: str, ids: list[str]) -> dict | None:
             job = json.loads(p.stdout) if p.returncode == 0 else {}
         except ValueError:
             job = {}
-        if job.get("ref") != head or job.get("script") != SIM_SCRIPT or unslim(job.get("args")) != unslim(step["args"]):
+        if job.get("ref") != head or job.get("script") != SIM_SCRIPT or strip_ui_products(unslim(job.get("args")) or []) != strip_ui_products(unslim(step["args"]) or []):
             continue
         ok = job.get("state") == "done" and job.get("exit_code") == 0
         return {"name": step["name"], "mode": step["mode"], "worker": job.get("worker") or step["worker"],
@@ -1037,6 +1059,118 @@ def unslim(args) -> list | None:
 def head_takes_slim(head: str) -> bool:
     """Whether HEAD's simulator script takes `slim` (a head forked before it would exit 2 on the unknown word)."""
     return "slim) ui_slim=1" in git("show", f"{head}:{SIM_SCRIPT}", check=False)
+
+
+def head_takes_ui_products(head: str) -> bool:
+    """Whether HEAD's simulator script supports `ui-build` and `test ui=... products=JOB`."""
+    body = git("show", f"{head}:{SIM_SCRIPT}", check=False)
+    return '"$mode" == ui-build' in body and "products=*)" in body
+
+
+def is_warm_ui_step(step: dict) -> bool:
+    """True when STEP is a plain warm UI test shard eligible for shared `ui-build config=debug` products."""
+    if step.get("mode") != "test":
+        return False
+    args = step.get("args") or []
+    if not args or args[0] != "test":
+        return False
+    has_ui = False
+    for word in args[1:]:
+        if word.startswith("ui="):
+            suites = [s for s in word[3:].split(",") if s]
+            if not suites:
+                return False
+            for suite in suites:
+                cls = suite[len("CmuxMobileAppUITests/"):] if suite.startswith("CmuxMobileAppUITests/") else suite
+                cls = cls.split("/", 1)[0]
+                if cls.endswith("ColdUITests") or cls.endswith("ColdLiveUITests"):
+                    return False
+            has_ui = True
+        elif word in ("video", "slim", "config=debug"):
+            continue
+        else:
+            return False
+    return has_ui
+
+
+def with_ui_products(args: list[str], build_id: str) -> list[str]:
+    """Add `config=debug` (if absent) and `products=BUILD_ID` to a warm UI test shard's args."""
+    out = [a for a in args if not a.startswith("products=")]
+    if "config=debug" not in out:
+        out.append("config=debug")
+    out.append(f"products={build_id}")
+    return out
+
+
+def strip_ui_products(args: list[str]) -> list[str]:
+    """Drop `products=...` and its paired `config=debug` when falling back to a local build."""
+    return [a for a in args if not a.startswith("products=") and a != "config=debug"]
+
+
+def job_artifact(step_id: str | None) -> str | None:
+    """Read a finished step's artifact digest (`sha256:<64 hex>`) from `cmux-ci status`."""
+    if not step_id or not VALID_JOB_ID.fullmatch(step_id):
+        return None
+    try:
+        p = run_bounded(["cmux-ci", "status", step_id], capture_output=True, text=True, timeout=120)
+        job = json.loads(p.stdout) if p.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    art = str((job or {}).get("artifact") or "").strip()
+    return art if VALID_ARTIFACT.fullmatch(art) else None
+
+
+def resolve_ui_products(
+    steps: list[dict],
+    reused: dict,
+    head: str,
+    pr: int,
+    attempt: str,
+    queue_s: int | None,
+    via: str,
+) -> tuple[list[dict], dict | None]:
+    """Build UI test products once (`ui-build config=debug`) when >= 2 warm UI shards are un-reused.
+
+    Returns (rewritten_steps, build_run). When `build_run` is None, every shard builds locally as before.
+    When `build_run["result"]` is `detached`, `queued`, or `fail`, the caller stops before dispatching the
+    dependent shards (under `IOS_VERIFY_DETACH=1`, `ui-build`'s check run resumes verify once done).
+    """
+    if not ui_products_enabled() or via == "slot":
+        return steps, None
+    eligible = [i for i, s in enumerate(steps) if s["name"] not in reused and is_warm_ui_step(s)]
+    if len(eligible) < 2 or not head_takes_ui_products(head):
+        return steps, None
+    build_step = {
+        "name": "ui-build: debug",
+        "mode": "ui-build",
+        "args": ["ui-build", "config=debug"],
+        "worker": None,
+    }
+    build_run = dispatch_step(build_step, head, pr, strict=False, attempt=attempt, queue_s=queue_s)
+    res = build_run.get("result")
+    if res in ("detached", "queued", "fail"):
+        return steps, build_run
+    if res != "pass":
+        print(f"ios verify: ui-build did not produce shared products ({res}: {str(build_run.get('tail') or '')[-160:]}); "
+              "falling back to per-shard builds", file=sys.stderr, flush=True)
+        return steps, None
+    build_id = str(build_run.get("step") or "").strip()
+    art = job_artifact(build_id)
+    if not VALID_JOB_ID.fullmatch(build_id) or not art:
+        print(f"ios verify: ui-build {build_id or '?'} finished with no valid artifact digest; "
+              "falling back to per-shard builds", file=sys.stderr, flush=True)
+        return steps, None
+    print(f"ios verify: sharing ui-build {build_id} ({art[:19]}) across {len(eligible)} warm UI shards",
+          file=sys.stderr, flush=True)
+    rewritten = list(steps)
+    for i in eligible:
+        s = rewritten[i]
+        rewritten[i] = {
+            **s,
+            "args": with_ui_products(s["args"], build_id),
+            "inputs": {"ui-products": art},
+        }
+    return rewritten, build_run
 
 
 # Where a flow's `scripts` run, and with which environment. By default the checkout this tool runs from (a person's
@@ -1880,13 +2014,20 @@ def main(argv: list[str] | None = None) -> int:
                 return UNSIGNED_EXIT
             leased = set() if a.pin_strict or not workers or reused else leased_hosts()
             queue_s = step_queue_bound(steps, reused, a.queue_timeout)
-            with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
-                futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
-                        pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
-                                    queue_s, via_mode(a.via))
-                        for s in steps]
-                futs += [pool.submit(run_script, s) for s in selection["scripts"]]
-                runs = [f.result() for f in futs]
+            via = via_mode(a.via)
+            steps, build_run = resolve_ui_products(steps, reused, head, int(view["number"]), a.attempt, queue_s, via)
+            if build_run and build_run.get("result") in ("detached", "queued", "fail"):
+                runs = [build_run]
+            else:
+                with cf.ThreadPoolExecutor(max_workers=len(steps) + len(selection["scripts"]) or 1) as pool:
+                    futs = [pool.submit(lambda r: r, reused[s["name"]]) if s["name"] in reused else
+                            pool.submit(run_step, s, head, int(view["number"]), a.pin_strict, a.attempt, workers, leased,
+                                        queue_s, via)
+                            for s in steps]
+                    futs += [pool.submit(run_script, s) for s in selection["scripts"]]
+                    runs = [f.result() for f in futs]
+                if build_run:
+                    runs = [build_run, *runs]
             queued = [r for r in runs if r.get("result") == "queued"]
             if queued:
                 for r in queued:
@@ -1912,23 +2053,26 @@ def main(argv: list[str] | None = None) -> int:
                 return QUEUED_EXIT
             shots, video, unread, base_notes = [], None, [], []
             tests = test_runs(runs)
-            # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
-            with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
-                base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
-                reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"]) if r.get("step")
-                          else pool.submit(extract_read, Path(r["evidence"]), work / f"slot-{r['run_id']}"))
-                         for r in tests]
-                again = (f"python3 scripts/ci/ios_verify.py --pr {view['number']} --repo {repo} --no-merge-base " +
-                         " ".join(f"--from-step {r['step']}" for r in runs if r.get("step")))
-                for r, f in reads:
-                    got, why = f.result()
-                    if why:
-                        unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({public_run_name(r)})", "why": why, "rerun": again})
-                    shots += [p for p in got if p.suffix == ".png"]
-                    video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
-                base_meta, base_shots = base_fut.result()
-            unread += [{"what": "the baseline", "why": n} for n in base_notes]
-            captures = compare(shots, base_shots, view.get("body") or "")
+            if not tests:
+                base_meta, captures = None, []
+            else:
+                # The head's reads and the baseline's run at once: each is network-bound, and in turn they added up.
+                with cf.ThreadPoolExecutor(max_workers=len(tests) + 1) as pool:
+                    base_fut = pool.submit(baseline, repo, view["baseRefName"], work, None, base_notes)
+                    reads = [(r, pool.submit(fetch_read, r["step"], work / r["step"]) if r.get("step")
+                              else pool.submit(extract_read, Path(r["evidence"]), work / f"slot-{r['run_id']}"))
+                             for r in tests]
+                    again = (f"python3 scripts/ci/ios_verify.py --pr {view['number']} --repo {repo} --no-merge-base " +
+                             " ".join(f"--from-step {r['step']}" for r in runs if r.get("step")))
+                    for r, f in reads:
+                        got, why = f.result()
+                        if why:
+                            unread.append({"what": f"step {r.get('step') or 'slot-' + str(r['run_id'])} ({public_run_name(r)})", "why": why, "rerun": again})
+                        shots += [p for p in got if p.suffix == ".png"]
+                        video = video or next((str(p.relative_to(work)) for p in got if p.name == "ui-video-small.mp4"), None)
+                    base_meta, base_shots = base_fut.result()
+                unread += [{"what": "the baseline", "why": n} for n in base_notes]
+                captures = compare(shots, base_shots, view.get("body") or "")
         proof_at = now()
         pushed = pushed_at(repo, head)
         p2p = int((dt.datetime.fromisoformat(proof_at.replace("Z", "+00:00"))
