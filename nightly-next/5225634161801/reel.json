@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "build": "5225634161801",
+  "notes": "notes/5225634161801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90479,
+      "title": "perf(webviews): wave 63 — single-pass toolRunSummary, subagents, O(A+F) runApi, and allocation-free question cardState",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90479/hv-979e3beb1c51-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90447,
+      "title": "perf(bundle): solid zstd-19 bundle for acpmux embedded agent-pane assets (~-235 KiB/arch)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90457,
+      "title": "perf(bundle): gate acpmux schemars behind protocol-ir and serve zstd-19 protocol IR (~-400 KiB/arch)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90476,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-28fbb89f0c78db4ff449b605301b66c5bb3331a8",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90470,
+      "title": "fix(webviews): guard TerminalHistoryPage async jump/loadOlder, ChatDisplaySettings, EffortTrack, HelpSheet, and ChoiceGroup",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90470/hv-fef3550bba72-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90483,
+      "title": "perf(webviews): keep useStepWindow build independent of quiet callback identity",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90481,
+      "title": "perf(webviews): compile Markdown under React Compiler",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90481/hv-fbd509d02b6e-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90459,
+      "title": "perf(cmux-cloud-config): zero-alloc URL/cookie/redirect checks, streaming SHA-256 hex LUT, and direct JWT claim visitor",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
