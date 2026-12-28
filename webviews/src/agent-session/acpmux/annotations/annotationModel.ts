@@ -383,11 +383,11 @@ export function flushAnnotationDrafts() {
       "}";
     let text = build((item) => dropped.has(item.id));
     try {
-      store?.setItem(STORAGE_KEY, text);
+      if (store && store.getItem(STORAGE_KEY) !== text) store.setItem(STORAGE_KEY, text);
     } catch {
       // Full still (other pages' data share the quota): the words alone, the bytes only live for this page.
       text = build(() => true);
-      store?.setItem(STORAGE_KEY, text);
+      if (store && store.getItem(STORAGE_KEY) !== text) store.setItem(STORAGE_KEY, text);
     }
     lastRaw = text;
   } catch {
@@ -422,7 +422,10 @@ function subscribe(session: string | undefined, listener: () => void) {
   let set = listeners.get(session);
   if (!set) listeners.set(session, (set = new Set()));
   set.add(listener);
-  return () => void set.delete(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0 && listeners.get(session) === set) listeners.delete(session);
+  };
 }
 
 /** The chat's annotation draft, re-rendering on each change. */
@@ -661,7 +664,11 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
     // The draft's copy: the put kept the files the chat holds for it.
     const sent = [...others, after.find((item) => item.id === change.annotation.id) ?? change.annotation];
     composer.send(sent, () => {
-      for (const item of sent) removeAnnotation(session, item.id);
+      const removed = new Set(sent.map((item) => item.id));
+      const current = annotationDraft(session);
+      const annotations = current.annotations.filter((item) => !removed.has(item.id));
+      const editing = current.editing && removed.has(current.editing.id) ? undefined : current.editing;
+      write(session, { annotations, ...(editing ? { editing } : {}) }, true);
     });
     return;
   }
