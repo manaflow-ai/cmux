@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type SavedEnvironment,
   type SavedEnvironmentDraft,
@@ -17,9 +17,7 @@ export function useSavedEnvironments(host: SavedEnvironmentHost | undefined) {
   const [editing, setEditing] = useState<SavedEnvironment | null | undefined>(undefined);
   // The App hands new actions on each render: the list is read when a host arrives, not then.
   const latest = useRef(host);
-  useLayoutEffect(() => {
-    latest.current = host;
-  }, [host]);
+  latest.current = host;
   useEffect(() => {
     if (!on) return;
     let live = true;

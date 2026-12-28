@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SubsessionLimits } from "../model";
 import { clampRunning, MAX_RUNNING } from "../subsessionLimits";
 import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
@@ -73,9 +73,7 @@ export function useSubagentLimitController({
   const pendingMax = standing ? asked?.value : undefined;
   const max = pendingMax ?? current;
   const latestMax = useRef(max);
-  useLayoutEffect(() => {
-    latestMax.current = max;
-  }, [max]);
+  latestMax.current = max;
   const set = (value: number | null, from?: number) => {
     if (!onSet || !limits) return;
     const chat = chatId;

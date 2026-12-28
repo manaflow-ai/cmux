@@ -1,6 +1,6 @@
 // Escape closes a subagent's view to the chat's, as the × in its corner does
 // (SubagentViewCorner.tsx). Leo, 2026-11-03: "this opened subagent has no close button".
-import { useEffect, useRef, useLayoutEffect } from "react";
+import { useEffect, useRef } from "react";
 import { escapeSurfaceOpen } from "../paneSurface";
 
 const EDITABLE = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
@@ -30,9 +30,7 @@ export function escapeClosesSubagent(event: KeyboardEvent, document: Document): 
 /// alone, so the press closes the view and stops nothing.
 export function useEscapeClosesSubagent(enabled: boolean, onClose: () => void) {
   const latest = useRef(onClose);
-  useLayoutEffect(() => {
-    latest.current = onClose;
-  }, [onClose]);
+  latest.current = onClose;
   useEffect(() => {
     if (!enabled) return;
     let active = true;
