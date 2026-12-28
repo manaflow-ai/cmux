@@ -168,4 +168,83 @@ describe("QuickModelColumns keyboard guards", () => {
     });
     expect(plainUp.defaultPrevented).toBe(true);
   });
+
+  test("grouped updates footer buttons ignore IME, defaultPrevented, and modified ArrowUp", async () => {
+    const families: QuickFamily[] = [
+      {
+        id: "claude",
+        name: "Claude",
+        mark: "claude",
+        accountFamily: "claude",
+        models: [{ id: "claude-opus", name: "Opus", family: "claude", efforts: [] }],
+        more: [],
+      },
+    ];
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      const trigger = useRef<HTMLButtonElement | null>(null);
+      return (
+        <UiProvider container={container!}>
+          <QuickModelColumns
+            open={open}
+            onOpenChange={setOpen}
+            trigger={trigger}
+            chip={{ "data-menu": "model", label: "Model", title: "Model" }}
+            menu={{
+              models: [],
+              current: "claude-opus",
+              onModel() {},
+              families: {
+                list: families,
+                current: "claude",
+                onPick() {},
+                onLaunch: () => true,
+                stars: { has: () => false, toggle() {} },
+              },
+              updates: {
+                rows: [
+                  { harness: "claude", agent: "Claude", version: "1.0.0", latest: "1.1.0", own: true, update() {} },
+                  { harness: "codex", agent: "Codex", version: "1.0.0", latest: "1.2.0", update() {} },
+                ],
+                updateAll() {},
+              },
+            }}
+            onMore={() => {}}
+          >
+            Opus
+          </QuickModelColumns>
+        </UiProvider>
+      );
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<Harness />);
+    });
+
+    const updateAllBtn = document.querySelector<HTMLButtonElement>(".acpmux-harness-updates-all");
+    expect(updateAllBtn).not.toBeNull();
+    updateAllBtn!.focus();
+
+    await act(async () => {
+      const preventedUp = keyEvent("ArrowUp");
+      preventedUp.preventDefault();
+      updateAllBtn!.dispatchEvent(preventedUp);
+      updateAllBtn!.dispatchEvent(keyEvent("ArrowUp", { isComposing: true }));
+      updateAllBtn!.dispatchEvent(keyEvent("ArrowUp", { keyCode: 229 }));
+      updateAllBtn!.dispatchEvent(keyEvent("ArrowUp", { metaKey: true }));
+      updateAllBtn!.dispatchEvent(keyEvent("ArrowUp", { ctrlKey: true }));
+      updateAllBtn!.dispatchEvent(keyEvent("ArrowUp", { altKey: true }));
+      updateAllBtn!.dispatchEvent(keyEvent("ArrowUp", { shiftKey: true }));
+    });
+    expect(document.activeElement).toBe(updateAllBtn);
+
+    const plainUp = keyEvent("ArrowUp");
+    await act(async () => {
+      updateAllBtn!.dispatchEvent(plainUp);
+    });
+    expect(plainUp.defaultPrevented).toBe(true);
+  });
 });
