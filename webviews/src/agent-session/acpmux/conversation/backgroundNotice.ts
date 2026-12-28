@@ -44,9 +44,22 @@ export function backgroundNotice(outcome: { answer: unknown } | { error: unknown
   return error?.code === "native.timed_out" ? "timedOut" : "refused";
 }
 
-/// A key that clears the notice: a new press, not a held key's repeat or a modifier alone.
+const NON_CLEARING_KEYS = new Set([
+  "Control",
+  "Meta",
+  "Alt",
+  "AltGraph",
+  "Shift",
+  "CapsLock",
+  "Fn",
+  "Dead",
+  "Process",
+  "Unidentified",
+]);
+
+/// A key that clears the notice: a new press, not a held key's repeat, IME composition, or a modifier/dead key alone.
 function clearsNotice(event: KeyboardEvent): boolean {
-  return !event.repeat && !["Control", "Meta", "Alt", "Shift"].includes(event.key);
+  return !event.repeat && !event.isComposing && event.keyCode !== 229 && !NON_CLEARING_KEYS.has(event.key);
 }
 
 /// The chat's Ctrl-B notice, and `track` to show the one a request earns (`undefined`: no
