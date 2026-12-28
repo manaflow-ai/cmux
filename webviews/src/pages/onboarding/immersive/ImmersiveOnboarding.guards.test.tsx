@@ -8,6 +8,24 @@ import { createStrings } from "../../shared/i18n";
 import table from "../generated/strings.json";
 
 const restore = installDom();
+let reduceMotion = false;
+Object.defineProperty(window, "matchMedia", {
+  configurable: true,
+  value: (query: string) => ({
+    get matches() {
+      return reduceMotion && query.includes("prefers-reduced-motion");
+    },
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  }),
+});
 afterAll(restore);
 
 const { ImmersiveOnboardingRoot } = await import("./ImmersiveOnboarding");
@@ -130,56 +148,65 @@ describe("ImmersiveOnboarding keyboard guards", () => {
   });
 
   test("Finale stage ignores IME, Shift+Enter, repeat, and defaultPrevented Enter; launches on plain Enter", async () => {
-    const sent: Array<Record<string, unknown>> = [];
-    const client = {
-      call: async (op: string, params: unknown) => {
-        if (op === "cmux.onboarding.immersive") sent.push(params as Record<string, unknown>);
-        return {} as never;
-      },
-      subscribe: async () => () => {},
-      handle: () => () => {},
-    };
-    host = document.createElement("div");
-    document.body.append(host);
-    root = createRoot(host);
-    await act(async () => {
-      root?.render(
-        <ImmersiveOnboardingRoot
-          client={client}
-          initial={makePayload({ stage: "finale", stageIndex: 6 })}
-          strings={createStrings(table, ["en"])}
-        />,
-      );
-    });
-    sent.length = 0;
-
-    const prevented = keyEvent("Enter");
-    prevented.preventDefault();
-    await act(async () => {
-      window.dispatchEvent(prevented);
-    });
-
-    for (const init of [
-      { isComposing: true },
-      { keyCode: 229 },
-      { repeat: true },
-      { shiftKey: true },
-      { metaKey: true },
-      { ctrlKey: true },
-      { altKey: true },
-    ]) {
-      const event = keyEvent("Enter", init);
+    reduceMotion = true;
+    try {
+      const sent: Array<Record<string, unknown>> = [];
+      const client = {
+        call: async (op: string, params: unknown) => {
+          if (op === "cmux.onboarding.immersive") sent.push(params as Record<string, unknown>);
+          return {} as never;
+        },
+        subscribe: async () => () => {},
+        handle: () => () => {},
+      };
+      host = document.createElement("div");
+      document.body.append(host);
+      root = createRoot(host);
       await act(async () => {
-        window.dispatchEvent(event);
+        root?.render(
+          <ImmersiveOnboardingRoot
+            client={client}
+            initial={makePayload({ stage: "finale", stageIndex: 6 })}
+            strings={createStrings(table, ["en"])}
+          />,
+        );
       });
-      expect(event.defaultPrevented).toBe(false);
-    }
-    expect(sent.some((m) => m.action === "complete")).toBe(false);
+      sent.length = 0;
 
-    const plainEnter = keyEvent("Enter");
-    await act(async () => {
-      window.dispatchEvent(plainEnter);
-    });
-    expect(plainEnter.defaultPrevented).toBe(true);
+      const prevented = keyEvent("Enter");
+      prevented.preventDefault();
+      await act(async () => {
+        window.dispatchEvent(prevented);
+      });
+      expect(host.querySelector(".imm-finale")?.getAttribute("data-launching")).toBe("false");
+      expect(sent.some((m) => m.action === "finish")).toBe(false);
+
+      for (const init of [
+        { isComposing: true },
+        { keyCode: 229 },
+        { repeat: true },
+        { shiftKey: true },
+        { metaKey: true },
+        { ctrlKey: true },
+        { altKey: true },
+      ]) {
+        const event = keyEvent("Enter", init);
+        await act(async () => {
+          window.dispatchEvent(event);
+        });
+        expect(event.defaultPrevented).toBe(false);
+        expect(host.querySelector(".imm-finale")?.getAttribute("data-launching")).toBe("false");
+        expect(sent.some((m) => m.action === "finish")).toBe(false);
+      }
+
+      const plainEnter = keyEvent("Enter");
+      await act(async () => {
+        window.dispatchEvent(plainEnter);
+      });
+      expect(plainEnter.defaultPrevented).toBe(true);
+      expect(sent.some((m) => m.action === "finish")).toBe(true);
+    } finally {
+      reduceMotion = false;
+    }
   });
 });

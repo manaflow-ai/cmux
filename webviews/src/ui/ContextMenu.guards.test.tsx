@@ -132,4 +132,83 @@ describe("ContextMenu keyboard guards", () => {
     expect(picked).toEqual(["b"]);
     expect(document.querySelector("[role=menu]")).toBeNull();
   });
+
+  test("suppresses synthesized button clicks on focused menuitem after rejected Enter/Space", async () => {
+    const picked: string[] = [];
+    const items: ContextMenuItem[] = [
+      { id: "a", label: "First", onSelect: () => picked.push("a") },
+      { id: "b", label: "Second", onSelect: () => picked.push("b") },
+    ];
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <UiProvider container={container!}>
+          <ContextMenu items={items}>
+            <button type="button" className="target">
+              Right click me
+            </button>
+          </ContextMenu>
+        </UiProvider>,
+      );
+    });
+
+    const target = container.querySelector<HTMLElement>(".target")!;
+    await act(async () => {
+      target.dispatchEvent(
+        new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+      );
+    });
+
+    const menuitem = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+    expect(menuitem).toBeTruthy();
+    menuitem.focus();
+
+    for (const [key, init] of [
+      ["Enter", { shiftKey: true }],
+      ["Enter", { metaKey: true }],
+      ["Enter", { ctrlKey: true }],
+      ["Enter", { altKey: true }],
+      ["Enter", { isComposing: true }],
+      ["Enter", { keyCode: 229 }],
+      [" ", { shiftKey: true }],
+      [" ", { metaKey: true }],
+      [" ", { ctrlKey: true }],
+      [" ", { altKey: true }],
+      [" ", { isComposing: true }],
+      [" ", { keyCode: 229 }],
+    ] as const) {
+      await act(async () => {
+        menuitem.dispatchEvent(keyEvent(key, init));
+        if (key === " ") {
+          menuitem.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true, ...init }));
+        }
+        menuitem.dispatchEvent(
+          new window.MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            detail: 0,
+            shiftKey: "shiftKey" in init ? init.shiftKey : false,
+            metaKey: "metaKey" in init ? init.metaKey : false,
+            ctrlKey: "ctrlKey" in init ? init.ctrlKey : false,
+            altKey: "altKey" in init ? init.altKey : false,
+          }),
+        );
+        if (key === "Enter") {
+          menuitem.dispatchEvent(new window.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true, ...init }));
+        }
+      });
+    }
+
+    expect(picked).toEqual([]);
+    expect(document.querySelector("[role=menu]")).toBeTruthy();
+
+    // Unmodified assistive-technology click (detail === 0 without prior rejected keydown) still activates.
+    await act(async () => {
+      menuitem.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 0 }));
+    });
+    expect(picked).toEqual(["a"]);
+    expect(document.querySelector("[role=menu]")).toBeNull();
+  });
 });

@@ -377,12 +377,14 @@ function ContextMenuEngine({
   // The async row whose work runs (menu-row-states): the menu waits, the row spins.
   const [pending, setPending] = useState<string | null>(null);
   const pendingRun = useRef(0);
+  const rejectedActivation = useRef<"Enter" | " " | null>(null);
   const openSubmenu = (item: ContextMenuItem, keys: boolean) => {
     setOpenSub(item.id);
     setInSub(keys);
     setSubActive(0);
   };
   const close = (restoreFocus = false) => {
+    rejectedActivation.current = null;
     nativeRequest.current += 1;
     pendingRun.current += 1;
     setPending(null);
@@ -436,6 +438,17 @@ function ContextMenuEngine({
     item.onSelect();
     restore();
   };
+  const onItemClick = (event: ReactMouseEvent<HTMLButtonElement>, item: ContextMenuItem) => {
+    const rejectedKey = rejectedActivation.current;
+    rejectedActivation.current = null;
+    if (
+      event.detail === 0 &&
+      (rejectedKey !== null || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+    ) {
+      return;
+    }
+    run(item);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, restoreFocus = false) => {
     if (
       event.defaultPrevented ||
@@ -445,8 +458,19 @@ function ContextMenuEngine({
       event.ctrlKey ||
       event.altKey ||
       event.shiftKey
-    )
+    ) {
+      if (
+        !event.defaultPrevented &&
+        (event.key === "Enter" || event.key === " ") &&
+        event.target instanceof Element &&
+        event.target.closest("button")
+      ) {
+        // Suppress the browser's synthesized detail === 0 click on a focused menuitem button.
+        rejectedActivation.current = event.key;
+      }
       return;
+    }
+    rejectedActivation.current = null;
     if (subItem && inSub && event.key !== "Escape" && event.key !== "ArrowLeft") {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -692,7 +716,20 @@ function ContextMenuEngine({
                   top: place?.top ?? point.y,
                   visibility: place ? undefined : "hidden",
                 }}
-                onPointerDown={(event) => event.stopPropagation()}
+                onPointerDown={(event) => {
+                  rejectedActivation.current = null;
+                  event.stopPropagation();
+                }}
+                onKeyUp={(event) => {
+                  if (event.key === "Enter" && rejectedActivation.current === "Enter") {
+                    rejectedActivation.current = null;
+                  }
+                }}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    rejectedActivation.current = null;
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
                     onKeyDown(event, true);
@@ -722,7 +759,7 @@ function ContextMenuEngine({
                             else if (openSub !== null) setOpenSub(null);
                           }}
                           data-highlighted={enabled[active] === item ? "" : undefined}
-                          onClick={() => run(item)}
+                          onClick={(event) => onItemClick(event, item)}
                         >
                           {rowContent(item, iconSlot)}
                         </button>
@@ -757,7 +794,7 @@ function ContextMenuEngine({
                                       setSubActive(Math.max(0, subEnabled.indexOf(sub)));
                                     }}
                                     data-highlighted={inSub && subEnabled[subActive] === sub ? "" : undefined}
-                                    onClick={() => run(sub)}
+                                    onClick={(event) => onItemClick(event, sub)}
                                   >
                                     {rowContent(sub, subIcon)}
                                   </button>
