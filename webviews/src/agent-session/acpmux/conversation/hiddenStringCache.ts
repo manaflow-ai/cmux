@@ -6,6 +6,32 @@ import { trimGithubReferencesForHidden } from "../../../githubReferences";
 
 const registered = new Set<() => number>();
 
+/// Default per-key length cap so unguarded callers never pin multi-hundred-kilobyte tool outputs.
+export const DEFAULT_TWO_GEN_MAX_KEY_LEN = 16_384;
+/// Default per-generation character budget (~512K chars/gen, ~1M chars max across both generations).
+export const DEFAULT_TWO_GEN_MAX_CHARS = 512_000;
+
+/// Registers a pure/recomputable cache trimmer to run when a tab stays hidden (`trimConversationCachesForHidden`).
+export function registerHiddenCacheTrimmer(trim: () => number): () => void {
+  registered.add(trim);
+  return () => {
+    registered.delete(trim);
+  };
+}
+
+function estimateTwoGenEntryChars(key: string, value: unknown): number {
+  let chars = key.length;
+  if (typeof value === "string") {
+    chars += value.length;
+  } else if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i];
+      if (typeof item === "string") chars += item.length;
+    }
+  }
+  return chars;
+}
+
 export type TwoGenCache<V> = {
   get(key: string): V | undefined;
   set(key: string, value: V): void;
@@ -16,17 +42,30 @@ export type TwoGenCache<V> = {
  * Creates a bounded two-generation string-keyed cache that drops both generations when a tab hides.
  * `undefined` denotes a cache miss (store `null` for negative hits).
  */
-export function createTwoGenCache<V>(genLimit: number, maxKeyLen?: number): TwoGenCache<V> {
+export function createTwoGenCache<V>(
+  genLimit: number,
+  maxKeyLen?: number,
+  maxGenChars = DEFAULT_TWO_GEN_MAX_CHARS,
+): TwoGenCache<V> {
+  const keyLimit = maxKeyLen ?? DEFAULT_TWO_GEN_MAX_KEY_LEN;
   let curr = new Map<string, V>();
   let prev = new Map<string, V>();
+  let currChars = 0;
 
   const set = (key: string, value: V): void => {
-    if (maxKeyLen !== undefined && key.length > maxKeyLen) return;
-    if (curr.size >= genLimit) {
+    if (key.length > keyLimit) return;
+    const entryChars = estimateTwoGenEntryChars(key, value);
+    if (entryChars > maxGenChars) return;
+    const existing = curr.get(key);
+    if (existing !== undefined) {
+      currChars = Math.max(0, currChars - estimateTwoGenEntryChars(key, existing));
+    } else if (curr.size >= genLimit || (curr.size > 0 && currChars + entryChars > maxGenChars)) {
       prev = curr;
       curr = new Map();
+      currChars = 0;
     }
     curr.set(key, value);
+    currChars += entryChars;
   };
 
   const get = (key: string): V | undefined => {
@@ -42,6 +81,7 @@ export function createTwoGenCache<V>(genLimit: number, maxKeyLen?: number): TwoG
     if (dropped === 0) return 0;
     curr = new Map();
     prev = new Map();
+    currChars = 0;
     return dropped;
   };
 

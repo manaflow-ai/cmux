@@ -30,6 +30,7 @@
 // (tabReach.ts), never to one with no box or to a transcript row drawn past the viewport's edge.
 import { observeElementResize } from "./sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   anchorPoint,
   createDrag,
@@ -290,7 +291,17 @@ export function NoticeDeck({
   useLayoutEffect(() => {
     const element = deck.current;
     if (!element) return;
-    return observeElementResize(element, (entry) => setWidth(Math.round(entry?.contentRect.width ?? 0)));
+    let lastWidth = Math.round(element.clientWidth);
+    if (lastWidth > 0) setWidth(lastWidth);
+    return observeElementResize(element, (entry) => {
+      const raw = entry?.contentRect?.width;
+      const next = Math.round(raw && raw > 0 ? raw : element.clientWidth);
+      if (next <= 0 || next === lastWidth) return;
+      lastWidth = next;
+      return () => {
+        flushSync(() => setWidth(next));
+      };
+    });
   }, []);
 
   // A new card's start must be drawn before it moves to its place, or no transition runs. A card
