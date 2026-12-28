@@ -2,4 +2,6 @@
 //! Implementation lives in `cmux_tui_link_sync::project_id` so `cmux link memory`
 //! shares the exact same key derivation without depending back on `cmux-tui`.
 
-pub(super) use cmux_tui_link_sync::project_id::{folder_key, normalize_key, remote_key};
+#[cfg(test)]
+pub(super) use cmux_tui_link_sync::project_id::remote_key;
+pub(super) use cmux_tui_link_sync::project_id::{folder_key, normalize_key};
