@@ -27,6 +27,7 @@
 // scroller, each group's rows a TanStack list of its own (WindowedRows), and redraws a row only when
 // its own change does; the count of rows below reads the lists' sizes, not every row's box. The row
 // holding the keyboard focus stays drawn wherever the card is scrolled, so the focus stays on it.
+import { flushSync } from "react-dom";
 import { observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
@@ -356,13 +357,33 @@ function WindowedRows({
     const element = ul.current;
     const box = scroller();
     if (!element || !box) return undefined;
+    let lastTop = -1;
+    let lastGap = -1;
     const read = () => {
+      if (box.clientHeight <= 0) return undefined;
       const top = Math.round(element.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop);
       const gap = Number.parseFloat(element.ownerDocument.defaultView?.getComputedStyle(element).rowGap ?? "") || 0;
-      setPlace((was) => (was.top === top && was.gap === gap ? was : { top, gap }));
+      return { top, gap };
     };
-    read();
-    return observeElementResize(element.closest(".wn-notes-list") ?? element, read);
+    const initial = read();
+    if (initial) {
+      lastTop = initial.top;
+      lastGap = initial.gap;
+      setPlace((was) => (was.top === initial.top && was.gap === initial.gap ? was : initial));
+    }
+    let observing = false;
+    const stop = observeElementResize(element.closest(".wn-notes-list") ?? element, () => {
+      const next = read();
+      if (!next || (next.top === lastTop && next.gap === lastGap)) return;
+      const commit = () => {
+        lastTop = next.top;
+        lastGap = next.gap;
+        setPlace((was) => (was.top === next.top && was.gap === next.gap ? was : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
   }, [scroller]);
   // The row holding the keyboard focus, kept drawn: scrolled away, it would unmount and drop the
   // focus to the page.
