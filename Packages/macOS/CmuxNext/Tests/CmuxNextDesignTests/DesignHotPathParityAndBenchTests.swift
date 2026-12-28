@@ -405,7 +405,7 @@ import Testing
         let a = ThemeRGB(red: 0.2, green: 0.4, blue: 0.8, alpha: 0.5)
         let b = ThemeRGB(red: 0.9, green: 0.1, blue: 0.3, alpha: 1.0)
         let curves: [ColorTransition.Curve] = [
-            .easeOut, .easeInOut, .linear, .cubicBezier(0.22, 1.0, 0.36, 1.0), .spring(.default),
+            .easeOut, .easeInOut, .linear, .cubicBezier(0.22, 1.0, 0.36, 1.0), .spring(SpringParameters(response: 0.35, dampingFraction: 0.85)),
         ]
         for space in [ThemeColorSpace.oklab, .srgb] {
             for curve in curves {
@@ -488,7 +488,7 @@ import Testing
         palette = 15=#a6adc8
         """
         let zoneTab = (try? String(contentsOf: BackdropLocation.zoneTable, encoding: .utf8)) ?? "US\t+374630-1222510\tAmerica/Los_Angeles\n"
-        let springTransition = ColorTransition(duration: 0.25, curve: .spring(.default), space: .oklab)
+        let springTransition = ColorTransition(duration: 0.25, curve: .spring(SpringParameters(response: 0.35, dampingFraction: 0.85)), space: .oklab)
         let menuCards = sampleTokens.map { CmuxDialogButtonLook.menuCardSurfaces($0) }
 
         func measure(name: String, iters: Int, before: () -> Int, after: () -> Int) {
