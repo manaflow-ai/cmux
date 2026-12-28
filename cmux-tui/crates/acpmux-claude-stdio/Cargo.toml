@@ -17,6 +17,7 @@ cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-file-lock.workspace = true
 cmux-git.workspace = true
 cmux-json.workspace = true
+cmux-tui-util.workspace = true
 cmux-local-auth.workspace = true
 cmux-redact = { path = "../cmux-redact" }
 cmux-scope.workspace = true
