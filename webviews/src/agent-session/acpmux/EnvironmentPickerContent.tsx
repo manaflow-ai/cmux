@@ -862,6 +862,7 @@ function EnvironmentPickerRows({
   useEffect(() => {
     if (!digits) return;
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const digit = environmentDigit(event);
       if (digit === undefined) return;
       const scope = control.current?.closest(".acpmux-composer, .nt-composer");

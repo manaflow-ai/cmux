@@ -437,6 +437,16 @@ function ContextMenuEngine({
     restore();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, restoreFocus = false) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     if (subItem && inSub && event.key !== "Escape" && event.key !== "ArrowLeft") {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
