@@ -35,6 +35,9 @@ public final class CmuxDialogPersonClick {
     /// The last mouse-up that answered Allow: each click answers once.
     private var spentUp: (number: Int, time: TimeInterval)?
 
+    /// Why the person's last mouse-up on an enabled Allow did not answer it; nil when it did.
+    private(set) var lastMiss: String?
+
     /// - Parameter activationDelay: Chrome's guard against a click aimed at what was there before the
     ///   prompt; 0 takes a click at once (``shown(at:)`` is then not needed).
     public init(activationDelay: TimeInterval = 0) {

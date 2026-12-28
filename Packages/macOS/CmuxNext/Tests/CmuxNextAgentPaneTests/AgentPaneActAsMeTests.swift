@@ -369,9 +369,10 @@ struct AgentPaneActAsMeTests {
         card.content.allowPressed(allow)
         (allow as? NSButton)?.performClick(nil)
         #expect(!grant.isOn, "Allow's action turned it on")
-        // The person's own click does.
+        // The person's own click does, also with the pointer's own events between its halves.
         card.isPersonEvent = { _ in true }
         card.dispatch(try #require(click(.leftMouseDown, number: 3))) {}
+        card.dispatch(try #require(click(.mouseMoved, number: 3))) {}
         card.dispatch(try #require(click(.leftMouseUp, number: 4))) {}
         #expect(grant.holder == .person)
     }
