@@ -149,24 +149,30 @@ export function isMarkdownConfig(value: unknown): value is MarkdownConfig {
   return typeof config?.path === "string" && typeof config.text === "string" && typeof config.hash === "string";
 }
 
+const DATA_OR_BLOB_RE = /^(?:data:image\/|blob:)/i;
+const HTTP_URL_RE = /^https?:\/\//i;
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const QUERY_OR_HASH_RE = /[?#].*$/;
+const LEADING_DOT_SLASH_RE = /^\.\//;
+
 /** Image URL for `src`: relative paths via the asset base, http(s) via the remote image base; empty before the reader approves the document, since returning the original URL would make privacy depend on CSP. */
 export function resolveImageURL(src: string, assetBase: string | undefined, remoteImageBase?: string): string {
   const value = src.trim();
   if (!value) return "";
-  if (/^(data:image\/|blob:)/i.test(value)) return value;
-  if (/^https?:\/\//i.test(value)) return remoteImageBase ? remoteImageURL(value, remoteImageBase) : "";
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//")) return "";
+  if (DATA_OR_BLOB_RE.test(value)) return value;
+  if (HTTP_URL_RE.test(value)) return remoteImageBase ? remoteImageURL(value, remoteImageBase) : "";
+  if (SCHEME_RE.test(value) || value.startsWith("//")) return "";
   if (!assetBase) return "";
   // Segments stay as written (encoded or not); `..` escapes are rejected.
-  const path = value.replace(/[?#].*$/, "").replace(/^\.\//, "");
-  if (path.startsWith("/") || path.split("/").includes("..")) return "";
-  return (
-    assetBase +
-    path
-      .split("/")
-      .map((segment) => encodeURIComponent(safeDecode(segment)))
-      .join("/")
-  );
+  const path = value.replace(QUERY_OR_HASH_RE, "").replace(LEADING_DOT_SLASH_RE, "");
+  if (path.startsWith("/")) return "";
+  const segments = path.split("/");
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i]!;
+    if (segment === "..") return "";
+    segments[i] = encodeURIComponent(safeDecode(segment));
+  }
+  return assetBase + segments.join("/");
 }
 
 function safeDecode(segment: string): string {

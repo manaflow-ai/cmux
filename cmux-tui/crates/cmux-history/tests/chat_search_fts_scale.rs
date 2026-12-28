@@ -16,7 +16,7 @@
 //! history at all."
 //!
 //! Run by hand, release (tens of minutes at 50,000 chats):
-//! `cargo test -p cmux-history --release --test chat_search_fts_scale -- --ignored --nocapture`.
+//! `cargo test -p cmux-history --release --test it_scale -- chat_search_fts_scale:: --ignored --nocapture`.
 //! `CHAT_FTS_SIZES=2000,20000` picks the sizes; `CHAT_FTS_MIB=0.1` scales the stores as
 //! `chats_search_bench`'s `CHAT_SEARCH_BENCH_MIB` does.
 

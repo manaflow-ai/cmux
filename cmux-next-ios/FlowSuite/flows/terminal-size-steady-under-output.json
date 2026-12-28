@@ -11,7 +11,7 @@
   ],
   "ui": [],
   "scripts": [
-    "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host --test terminal_view_requests",
+    "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-host --test it -- terminal_view_requests::",
     "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link --lib -- the_peers_close_drops_the_channels_queued_data"
   ],
   "paths": [

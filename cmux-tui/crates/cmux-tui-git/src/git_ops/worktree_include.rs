@@ -37,10 +37,48 @@ const MAX_ANY_DEPTH: usize = 8;
 /// The paths a report lists in each of its lists.
 const MAX_LISTED: usize = 20;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Segment {
+    AnyDepth,
+    Literal(String),
+    Glob(String),
+}
+
+impl PartialEq<&str> for Segment {
+    fn eq(&self, other: &&str) -> bool {
+        match self {
+            Self::AnyDepth => *other == "**",
+            Self::Literal(s) | Self::Glob(s) => s == other,
+        }
+    }
+}
+
+impl Segment {
+    fn from_str(s: &str) -> Self {
+        if s == "**" {
+            Self::AnyDepth
+        } else if is_glob(s) {
+            Self::Glob(s.to_owned())
+        } else {
+            Self::Literal(s.to_owned())
+        }
+    }
+
+    #[inline]
+    fn matches_name(&self, name: &str) -> bool {
+        match self {
+            Self::Literal(lit) => lit == name,
+            Self::Glob(pat) => glob(pat.as_bytes(), name.as_bytes()),
+            Self::AnyDepth => true,
+        }
+    }
+}
+
 /// One pattern line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
-    segments: Vec<String>,
+    segments: Vec<Segment>,
+    has_any_depth: bool,
     negated: bool,
     directory_only: bool,
 }
@@ -74,7 +112,7 @@ fn pattern(line: &str) -> Result<Option<Pattern>, &'static str> {
     }
     let (negated, rest) = match text.strip_prefix('!') {
         Some(rest) => (true, rest.trim_start()),
-        None => (false, text.as_str()),
+        None => (false, text.as_ref()),
     };
     let rest = match rest.strip_prefix('\\') {
         Some(escaped) if escaped.starts_with(['!', '#']) => escaped,
@@ -87,39 +125,50 @@ fn pattern(line: &str) -> Result<Option<Pattern>, &'static str> {
         return Err("a pattern cannot start at the home folder");
     }
     let directory_only = rest.ends_with('/');
-    let mut segments: Vec<String> =
-        rest.split('/').filter(|segment| !segment.is_empty()).map(str::to_string).collect();
+    let mut raw_segments: Vec<&str> =
+        rest.split('/').filter(|segment| !segment.is_empty()).collect();
     // `**/**` is `**`.
-    segments.dedup_by(|next, last| next == "**" && last == "**");
-    if segments.len() > MAX_SEGMENTS
-        || segments.iter().filter(|segment| *segment == "**").count() > MAX_ANY_DEPTH
-    {
+    raw_segments.dedup_by(|next, last| *next == "**" && *last == "**");
+    let any_depth_count = raw_segments.iter().filter(|segment| **segment == "**").count();
+    if raw_segments.len() > MAX_SEGMENTS || any_depth_count > MAX_ANY_DEPTH {
         return Err("this pattern has too many names or ** to follow");
     }
-    if segments.is_empty() {
+    if raw_segments.is_empty() {
         return Err("nothing is left of this line to match");
     }
-    if segments.iter().any(|segment| segment == ".." || segment == ".") {
+    if raw_segments.iter().any(|segment| *segment == ".." || *segment == ".") {
         return Err("a pattern cannot contain . or ..; copying stays inside the repository");
     }
-    Ok(Some(Pattern { segments, negated, directory_only }))
+    let segments: Vec<Segment> = raw_segments.into_iter().map(Segment::from_str).collect();
+    Ok(Some(Pattern { segments, has_any_depth: any_depth_count > 0, negated, directory_only }))
 }
 
 /// Leading whitespace goes; trailing whitespace too, except one a `\`
 /// escaped (a name can end in a space).
-fn trim_line(line: &str) -> String {
-    let mut text: Vec<char> = line.trim_start().chars().collect();
-    while matches!(text.last(), Some(' ' | '\t' | '\r')) {
-        let escapes = text
-            .split_last()
-            .map_or(0, |(_, rest)| rest.iter().rev().take_while(|c| **c == '\\').count());
-        if escapes % 2 == 1 {
-            text.remove(text.len() - 2);
-            break;
-        }
-        text.pop();
+fn trim_line(line: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = line.trim_start();
+    let bytes = trimmed.as_bytes();
+    if !matches!(bytes.last(), Some(b' ' | b'\t' | b'\r')) {
+        return std::borrow::Cow::Borrowed(trimmed);
     }
-    text.into_iter().collect()
+    let mut end = bytes.len();
+    while end > 0 && matches!(bytes.get(end.saturating_sub(1)), Some(b' ' | b'\t' | b'\r')) {
+        let before = bytes.get(..end.saturating_sub(1)).unwrap_or_default();
+        let escapes = before.iter().rev().take_while(|&&b| b == b'\\').count();
+        if escapes % 2 == 1 {
+            // Drop the escaping backslash right before the preserved whitespace byte.
+            let mut owned = String::with_capacity(end.saturating_sub(1));
+            if let Some(prefix) = trimmed.get(..end.saturating_sub(2)) {
+                owned.push_str(prefix);
+            }
+            if let Some(ws) = trimmed.get(end.saturating_sub(1)..end) {
+                owned.push_str(ws);
+            }
+            return std::borrow::Cow::Owned(owned);
+        }
+        end = end.saturating_sub(1);
+    }
+    std::borrow::Cow::Borrowed(trimmed.get(..end).unwrap_or_default())
 }
 
 /// What a copy did, for the setup output and the status.
@@ -235,12 +284,33 @@ pub fn select(root: &Path, patterns: &[Pattern]) -> (Vec<PathBuf>, bool) {
 /// `private/token.env` out, and `private/*.env` after `!private/` takes it
 /// back.
 fn deciding<'a>(patterns: &'a [Pattern], path: &Path, is_directory: bool) -> Option<&'a Pattern> {
-    let names: Vec<String> = path.iter().map(|name| name.to_string_lossy().into_owned()).collect();
+    let names: Vec<std::borrow::Cow<'_, str>> =
+        path.iter().map(|name| name.to_string_lossy()).collect();
+    let total = names.len();
     patterns.iter().rev().find(|pattern| {
-        (1..=names.len()).any(|depth| {
-            let folder = depth < names.len() || is_directory;
+        if !pattern.has_any_depth {
+            let depth = pattern.segments.len();
+            if depth == 0 || depth > total {
+                return false;
+            }
+            let folder = depth < total || is_directory;
+            if pattern.directory_only && !folder {
+                return false;
+            }
+            return names.get(..depth).is_some_and(|prefix| {
+                pattern
+                    .segments
+                    .iter()
+                    .zip(prefix.iter())
+                    .all(|(seg, name)| seg.matches_name(name.as_ref()))
+            });
+        }
+        (1..=total).any(|depth| {
+            let folder = depth < total || is_directory;
             (!pattern.directory_only || folder)
-                && names.get(..depth).is_some_and(|names| matches(&pattern.segments, names))
+                && names
+                    .get(..depth)
+                    .is_some_and(|prefix| matches_compiled(&pattern.segments, prefix))
         })
     })
 }
@@ -250,53 +320,66 @@ fn deciding<'a>(patterns: &'a [Pattern], path: &Path, is_directory: bool) -> Opt
 fn expand(
     root: &Path,
     relative: &Path,
-    segments: &[String],
+    segments: &[Segment],
     directory_only: bool,
     budget: &mut Budget,
     found: &mut BTreeSet<(PathBuf, bool)>,
 ) {
     let Some((segment, rest)) = segments.split_first() else { return };
-    if segment == "**" {
-        // A trailing `**` is everything under the folder: each entry, a
-        // folder copied whole.
-        if rest.is_empty() {
+    match segment {
+        Segment::AnyDepth => {
+            // A trailing `**` is everything under the folder: each entry, a
+            // folder copied whole.
+            if rest.is_empty() {
+                for (name, is_directory) in children(root, relative, budget) {
+                    if !directory_only || is_directory {
+                        found.insert((relative.join(name), is_directory));
+                    }
+                }
+                return;
+            }
+            expand(root, relative, rest, directory_only, budget, found);
             for (name, is_directory) in children(root, relative, budget) {
-                if !directory_only || is_directory {
-                    found.insert((relative.join(name), is_directory));
+                if is_directory {
+                    expand(root, &relative.join(name), segments, directory_only, budget, found);
                 }
             }
-            return;
         }
-        expand(root, relative, rest, directory_only, budget, found);
-        for (name, is_directory) in children(root, relative, budget) {
-            if is_directory {
-                expand(root, &relative.join(name), segments, directory_only, budget, found);
+        Segment::Glob(pat) => {
+            let candidates: Vec<(String, bool)> = children(root, relative, budget)
+                .into_iter()
+                .filter(|(name, _)| glob(pat.as_bytes(), name.as_bytes()))
+                .collect();
+            for (name, is_directory) in candidates {
+                if skipped(relative, &name) {
+                    continue;
+                }
+                let path = relative.join(&name);
+                if rest.is_empty() {
+                    if !directory_only || is_directory {
+                        found.insert((path, is_directory));
+                    }
+                } else if is_directory {
+                    expand(root, &path, rest, directory_only, budget, found);
+                }
             }
         }
-        return;
-    }
-    let candidates: Vec<(String, bool)> = if is_glob(segment) {
-        children(root, relative, budget)
-            .into_iter()
-            .filter(|(name, _)| glob(segment.as_bytes(), name.as_bytes()))
-            .collect()
-    } else {
-        match fs::symlink_metadata(root.join(relative).join(segment)) {
-            Ok(metadata) => vec![(segment.clone(), metadata.is_dir())],
-            Err(_) => Vec::new(),
-        }
-    };
-    for (name, is_directory) in candidates {
-        if skipped(relative, &name) {
-            continue;
-        }
-        let path = relative.join(&name);
-        if rest.is_empty() {
-            if !directory_only || is_directory {
-                found.insert((path, is_directory));
+        Segment::Literal(lit) => {
+            if skipped(relative, lit) {
+                return;
             }
-        } else if is_directory {
-            expand(root, &path, rest, directory_only, budget, found);
+            let Ok(metadata) = fs::symlink_metadata(root.join(relative).join(lit)) else {
+                return;
+            };
+            let is_directory = metadata.is_dir();
+            let path = relative.join(lit);
+            if rest.is_empty() {
+                if !directory_only || is_directory {
+                    found.insert((path, is_directory));
+                }
+            } else if is_directory {
+                expand(root, &path, rest, directory_only, budget, found);
+            }
         }
     }
 }
@@ -307,8 +390,8 @@ fn expand(
 fn skipped(relative: &Path, name: &str) -> bool {
     name == ".git"
         || relative
-            .join(name)
             .iter()
+            .chain(std::iter::once(std::ffi::OsStr::new(name)))
             .eq(cmux_config::session_worktrees::PROJECT_FOLDER.iter().map(std::ffi::OsStr::new))
 }
 
@@ -342,28 +425,67 @@ fn children(root: &Path, relative: &Path, budget: &mut Budget) -> Vec<(String, b
 /// Whether a path's names match a pattern's segments. One table row per
 /// segment, from the last: each `**` costs a pass over the names, never a
 /// search through every way to split them.
-fn matches(segments: &[String], names: &[String]) -> bool {
+fn matches_compiled(segments: &[Segment], names: &[std::borrow::Cow<'_, str>]) -> bool {
     let at = |row: &[bool], index: usize| row.get(index).copied().unwrap_or(false);
     let width = names.len().saturating_add(1);
+    if width <= 65 {
+        let mut after = [false; 65];
+        let mut here = [false; 65];
+        if let Some(slot) = after.get_mut(names.len()) {
+            *slot = true;
+        }
+        for segment in segments.iter().rev() {
+            if let Some(slice) = here.get_mut(..width) {
+                slice.fill(false);
+            }
+            for index in (0..width).rev() {
+                let next = index.saturating_add(1);
+                let value = match segment {
+                    Segment::AnyDepth => at(&after, index) || at(&here, next),
+                    other => {
+                        at(&after, next)
+                            && names
+                                .get(index)
+                                .is_some_and(|name| other.matches_name(name.as_ref()))
+                    }
+                };
+                if let Some(slot) = here.get_mut(index) {
+                    *slot = value;
+                }
+            }
+            std::mem::swap(&mut after, &mut here);
+        }
+        return at(&after, 0);
+    }
     // `after[j]`: whether the segments after this one match `names[j..]`.
     let mut after: Vec<bool> = (0..width).map(|index| index == names.len()).collect();
+    let mut here = vec![false; width];
     for segment in segments.iter().rev() {
-        let mut here = vec![false; width];
+        here.fill(false);
         for index in (0..width).rev() {
             let next = index.saturating_add(1);
-            let value = if segment == "**" {
-                at(&after, index) || at(&here, next)
-            } else {
-                names.get(index).is_some_and(|name| glob(segment.as_bytes(), name.as_bytes()))
-                    && at(&after, next)
+            let value = match segment {
+                Segment::AnyDepth => at(&after, index) || at(&here, next),
+                other => {
+                    at(&after, next)
+                        && names.get(index).is_some_and(|name| other.matches_name(name.as_ref()))
+                }
             };
             if let Some(slot) = here.get_mut(index) {
                 *slot = value;
             }
         }
-        after = here;
+        std::mem::swap(&mut after, &mut here);
     }
     at(&after, 0)
+}
+
+#[cfg(test)]
+fn matches(segments: &[String], names: &[String]) -> bool {
+    let compiled: Vec<Segment> = segments.iter().map(|s| Segment::from_str(s)).collect();
+    let borrowed: Vec<std::borrow::Cow<'_, str>> =
+        names.iter().map(|s| std::borrow::Cow::Borrowed(s.as_str())).collect();
+    matches_compiled(&compiled, &borrowed)
 }
 
 fn is_glob(segment: &str) -> bool {

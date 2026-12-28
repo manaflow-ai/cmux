@@ -53,25 +53,51 @@ public nonisolated struct RowStackGeometry: Hashable, Sendable {
     /// needs (`minimumHeights`) unless `fits` cannot give it.
     public static func compute(column: ColumnID, rows: [LayoutRow], minimumHeights: [CGFloat] = [], in frame: CGRect,
                                gap: CGFloat, fits: Bool = false, scale: CGFloat = 2) -> RowStackGeometry {
-        let sum = rows.reduce(0) { $0 + max($1.height, 1) }
+        let count = rows.count
+        var sum = 0
+        for row in rows { sum += max(row.height, 1) }
         let fill = fits || sum <= 1000
         let factor = fill && sum > 0 ? 1000 / Double(sum) : 1
-        var heights = rows.map { row in
-            SplitGeometry.roundToPixel(pixelHeight(permille: Double(max(row.height, 1)) * factor, columnHeight: frame.height, gap: gap),
-                                       scale: scale)
+        var heights: [CGFloat] = []
+        heights.reserveCapacity(count)
+        var baseSum: CGFloat = 0
+        var minSum: CGFloat = 0
+        let available = frame.height - gap * CGFloat(max(count - 1, 0))
+        if !fits {
+            for index in 0..<count {
+                let raw = SplitGeometry.roundToPixel(
+                    pixelHeight(permille: Double(max(rows[index].height, 1)) * factor, columnHeight: frame.height, gap: gap), scale: scale)
+                let height = index < minimumHeights.count ? max(raw, SplitGeometry.ceilToPixel(minimumHeights[index], scale: scale)) : raw
+                heights.append(height)
+                minSum += height
+            }
+        } else {
+            var withMinimums: [CGFloat] = []
+            withMinimums.reserveCapacity(count)
+            for index in 0..<count {
+                let raw = SplitGeometry.roundToPixel(
+                    pixelHeight(permille: Double(max(rows[index].height, 1)) * factor, columnHeight: frame.height, gap: gap), scale: scale)
+                heights.append(raw)
+                baseSum += raw
+                let raised = index < minimumHeights.count ? max(raw, SplitGeometry.ceilToPixel(minimumHeights[index], scale: scale)) : raw
+                withMinimums.append(raised)
+                minSum += raised
+            }
+            if minSum <= available + 0.5 {
+                heights = withMinimums
+                baseSum = minSum
+            }
         }
-        let withMinimums = heights.enumerated().map { index, height in
-            index < minimumHeights.count ? max(height, SplitGeometry.ceilToPixel(minimumHeights[index], scale: scale)) : height
-        }
-        let available = frame.height - gap * CGFloat(max(rows.count - 1, 0))
-        if !fits || withMinimums.reduce(0, +) <= available + 0.5 { heights = withMinimums }
+        let totalHeights = fits ? baseSum : minSum
+        let clampLast = fill && totalHeights <= available + 0.5
         var y = frame.minY
         var placed: [RowFrame] = []
-        for (index, row) in rows.enumerated() {
+        placed.reserveCapacity(count)
+        for index in 0..<count {
             var height = heights[index]
             // A filled stack ends exactly at the column's bottom edge.
-            if fill, index == rows.count - 1, heights.reduce(0, +) <= available + 0.5 { height = max(1, frame.maxY - y) }
-            placed.append(RowFrame(id: row.id, frame: CGRect(x: frame.minX, y: y, width: frame.width, height: height)))
+            if clampLast, index == count - 1 { height = max(1, frame.maxY - y) }
+            placed.append(RowFrame(id: rows[index].id, frame: CGRect(x: frame.minX, y: y, width: frame.width, height: height)))
             y += height + gap
         }
         let content = placed.last.map { $0.frame.maxY - frame.minY } ?? frame.height

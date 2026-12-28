@@ -40,15 +40,17 @@ let fallback: Stored | undefined;
 
 function bucketOf(value: unknown): Record<string, string> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const entries = Object.entries(value as Record<string, unknown>).filter(
-    (entry): entry is [string, string] =>
-      entry[0] !== "" &&
-      entry[0].length <= 128 &&
-      typeof entry[1] === "string" &&
-      entry[1] !== "" &&
-      entry[1].length <= 128,
-  );
-  return entries.length ? Object.fromEntries(entries) : undefined;
+  const record = value as Record<string, unknown>;
+  let out: Record<string, string> | undefined;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key) || key === "" || key === "__proto__" || key.length > 128)
+      continue;
+    const mode = record[key];
+    if (typeof mode !== "string" || mode === "" || mode.length > 128) continue;
+    if (!out) out = {};
+    out[key] = mode;
+  }
+  return out;
 }
 
 function readRaw(): string | null {
@@ -97,7 +99,7 @@ function applyEvent(state: HookState, event: ModeEvent, version: number): HookSt
     delete kept[event.harness];
     kept[event.harness] = event.modeId;
     const names = Object.keys(kept);
-    for (const name of names.slice(0, Math.max(0, names.length - MAX_AGENTS))) delete kept[name];
+    for (let i = 0; i < names.length - MAX_AGENTS; i += 1) delete kept[names[i]!];
   } else if (kept[event.harness] === event.modeId) {
     delete kept[event.harness];
   }
@@ -181,7 +183,7 @@ export function rememberNewChatMode(bucket: NewChatModeBucket, harness: string |
   delete kept[harness];
   kept[harness] = modeId;
   const names = Object.keys(kept);
-  for (const name of names.slice(0, Math.max(0, names.length - MAX_AGENTS))) delete kept[name];
+  for (let i = 0; i < names.length - MAX_AGENTS; i += 1) delete kept[names[i]!];
   const next: Stored = { ...stored, [bucket]: kept };
   writeStoredModes(next);
   emit({ kind: "set", bucket, harness, modeId });
@@ -214,9 +216,19 @@ export function seedNewChatModes(value: unknown): void {
   for (const bucket of ["cloud", "local"] as const) {
     const kept = bucketOf(app[bucket]);
     if (!kept) continue;
-    const merged = { ...kept, ...stored[bucket] };
-    if (Object.keys(merged).some((harness) => merged[harness] !== stored[bucket]?.[harness])) {
-      next[bucket] = merged;
+    const existing = stored[bucket];
+    let differs = false;
+    for (const harness in kept) {
+      if (
+        Object.prototype.hasOwnProperty.call(kept, harness) &&
+        !(existing && Object.prototype.hasOwnProperty.call(existing, harness))
+      ) {
+        differs = true;
+        break;
+      }
+    }
+    if (differs) {
+      next[bucket] = { ...kept, ...existing };
       changed = true;
     }
   }
