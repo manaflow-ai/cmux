@@ -84,7 +84,7 @@ fn redacted_endpoint_and_form_preserve_edge_cases() {
 #[cfg(feature = "http")]
 #[test]
 fn hexclave_header_str_prefers_hexclave_falls_back_to_stack_and_handles_long_suffix() {
-    let mut headers = reqwest::header::HeaderMap::new();
+    let mut headers = HeaderMap::new();
     headers.insert("x-stack-known-error", reqwest::header::HeaderValue::from_static("legacy_err"));
     assert_eq!(hexclave_header_str(&headers, "known-error"), Some("legacy_err"));
     headers.insert("x-hexclave-known-error", reqwest::header::HeaderValue::from_static("new_err"));
