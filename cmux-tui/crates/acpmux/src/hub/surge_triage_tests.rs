@@ -930,3 +930,82 @@ async fn a_cold_chat_is_never_rehydrated_for_the_subscriber_read() {
     assert!(hub.store.is_cold(&old_closed), "unrelated closed cold chat stayed archived");
     assert!(hub.store.is_cold(&old_granted), "granted idle cold chat stayed archived");
 }
+
+#[test]
+fn retry_backoff_doubles_and_caps_at_max_without_overflow() {
+    assert_eq!(retry_backoff(1), Duration::from_secs(30));
+    assert_eq!(retry_backoff(2), Duration::from_secs(60));
+    assert_eq!(retry_backoff(3), Duration::from_secs(120));
+    assert_eq!(retry_backoff(4), Duration::from_secs(240));
+    assert_eq!(retry_backoff(5), Duration::from_secs(480));
+    assert_eq!(retry_backoff(6), MAX_RETRY_BACKOFF);
+    assert_eq!(retry_backoff(100), MAX_RETRY_BACKOFF);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn model_outage_short_circuits_remaining_batches_in_pass() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (hub, s) = chat(None).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_seen = calls.clone();
+    hub.set_surge_triager(Some(Arc::new(move |_| {
+        calls_seen.fetch_add(1, Ordering::SeqCst);
+        None
+    })));
+    // Hold 4 full batches of ordinary messages (64 messages).
+    for i in 0..(triage::MAX_BATCH * 4) {
+        hold(&hub, &s, &format!("m-{i}"), &format!("t-{i}"), "result", "status update");
+    }
+    let end = hub.surge_triage_pass(&s).await.unwrap();
+    assert_eq!(end, PassEnd::Undecided);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "a timed-out/failed batch must short-circuit the remaining 3 batches in the same pass"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backoff_persists_across_new_arrivals_and_resets_on_recovery() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (hub, s) = chat(None).await;
+    let healthy = Arc::new(AtomicBool::new(false));
+    let healthy_flag = healthy.clone();
+    hub.set_surge_triager(Some(Arc::new(move |_| {
+        if healthy_flag.load(Ordering::SeqCst) {
+            Some(
+                "1 this
+2 this"
+                    .to_owned(),
+            )
+        } else {
+            None
+        }
+    })));
+    hold(&hub, &s, "m1", "review", "result", "needs review");
+    scheduled(&hub, &s);
+    hub.schedule_surge_triage(&s);
+    wait_idle(&hub, &s).await;
+
+    // After exhausting RETRIES + 1 passes during an outage, consecutive failures are retained
+    // in `surge_triage_backoff` so a new arrival does not reset backoff back to 0.
+    let after_outage = backoff_get(&hub, &s.id);
+    assert_eq!(
+        after_outage.map(|(n, _)| n),
+        Some(RETRIES + 1),
+        "consecutive failure count must persist after the retry task exits"
+    );
+
+    // Model recovers and a new message arrives: pass succeeds and clears backoff.
+    healthy.store(true, Ordering::SeqCst);
+    hold(&hub, &s, "m2", "review", "result", "second message");
+    scheduled(&hub, &s);
+    hub.schedule_surge_triage(&s);
+    wait_idle(&hub, &s).await;
+    assert!(
+        backoff_get(&hub, &s.id).is_none(),
+        "backoff state must clear once the model answers again"
+    );
+}

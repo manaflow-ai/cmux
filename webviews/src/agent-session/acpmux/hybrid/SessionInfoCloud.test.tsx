@@ -8,6 +8,7 @@ import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { MOVES } from "../place/fixtures";
 import { isRawMachineId, machineDisplayName } from "../machineCardText";
+import { setHeaderState } from "../header/headerState";
 import { machineMenuEntries } from "../machine/sessionMachineMoves";
 import { machinePlaceModes, machinePlaceOpen } from "./machinePlace";
 import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
@@ -309,10 +310,8 @@ test("the native row's menu names a move's destination and says why the last mov
   expect(failed[0]?.disabled).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: for now Session Info's machine row moves nothing. It names the
-// machine and says where the chat runs (This Mac or Cloud), with no dropdown, no Runs On and no gate line.
-test("the shipped machine row is no dropdown: the machine's name and This Mac or Cloud at its end", () => {
-  const local = new JSDOM(
+test("the shipped machine row opens its move menu when moves or Cloud apply, and stays static when no moves exist", () => {
+  const withCloud = new JSDOM(
     renderToStaticMarkup(
       <EnvironmentSection
         summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
@@ -326,11 +325,20 @@ test("the shipped machine row is no dropdown: the machine's name and This Mac or
       />,
     ),
   ).window.document;
-  expect(local.querySelector('[data-menu="Machine"], [data-menu="MachinePlace"], [aria-haspopup="menu"]')).toBeNull();
-  expect(local.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
-  expect(local.querySelector(".acpmux-machine-place-gate")).toBeNull();
-  expect(local.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
-  expect(local.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
+  expect(withCloud.querySelector('[data-menu="Machine"]')).not.toBeNull();
+  expect(withCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+
+  const localPlain = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(localPlain.querySelector('[data-menu="Machine"]')).toBeNull();
+  expect(localPlain.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
+
   const onCloud = new JSDOM(
     renderToStaticMarkup(
       <EnvironmentSection
@@ -339,7 +347,115 @@ test("the shipped machine row is no dropdown: the machine's name and This Mac or
       />,
     ),
   ).window.document;
-  expect(onCloud.querySelector('[data-menu="Machine"]')).toBeNull();
+  expect(onCloud.querySelector('[data-menu="Machine"]')).not.toBeNull();
   expect(onCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
-  expect(onCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.cloud"));
+});
+
+test("machineMenuEntries surfaces bidirectional Move to <machine> and Move to Local targets", () => {
+  const moved: string[] = [];
+  const actions = {
+    move: () => undefined,
+    moveTo: (id: string) => {
+      moved.push(id);
+    },
+    cancel: () => undefined,
+    retry: () => undefined,
+  };
+  const fromLocal = machineMenuEntries(
+    {
+      onCloud: false,
+      where: { kind: "local", name: "Studio Mac" },
+      place: undefined,
+      offloads: ["move"],
+      offloadReasons: {},
+      targets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh", status: "Connected" }],
+      actions,
+      localName: "Studio Mac",
+    },
+    translate,
+  );
+  expect(fromLocal.map((entry) => [entry.id, entry.label, entry.subtitle])).toEqual([
+    ["move", "Move to Cloud", undefined],
+    ["target:peer:cloud-box", "Move to cloud-box", "Connected"],
+  ]);
+  fromLocal[1]!.run();
+  expect(moved).toEqual(["peer:cloud-box"]);
+
+  const fromRemote = machineMenuEntries(
+    {
+      onCloud: false,
+      where: { kind: "ssh", name: "cloud-box" },
+      place: undefined,
+      offloads: [],
+      offloadReasons: {},
+      targets: [
+        { id: "local", label: "", kind: "local" },
+        { id: "peer:build-box", label: "build-box", kind: "ssh" },
+      ],
+      actions,
+      localName: "Studio Mac",
+    },
+    translate,
+  );
+  expect(fromRemote.map((entry) => [entry.id, entry.label, entry.subtitle])).toEqual([
+    ["target:local", "Move to Local", "Studio Mac"],
+    ["target:peer:build-box", "Move to build-box", undefined],
+  ]);
+  fromRemote[0]!.run();
+  expect(moved).toEqual(["peer:cloud-box", "local"]);
+
+  const remoteWithLocalNamedPeer = machineMenuEntries(
+    {
+      onCloud: false,
+      where: { kind: "ssh", name: "cloud-box" },
+      place: undefined,
+      offloads: [],
+      offloadReasons: {},
+      targets: [
+        { id: "local", label: "", kind: "local" },
+        { id: "peer:studio", label: "Studio Mac", kind: "ssh" },
+      ],
+      actions,
+      localName: "Studio Mac",
+    },
+    translate,
+  );
+  expect(remoteWithLocalNamedPeer.map((entry) => [entry.id, entry.label, entry.subtitle])).toEqual([
+    ["target:local", "Move to Local", "Studio Mac"],
+    ["target:peer:studio", "Move to Studio Mac", undefined],
+  ]);
+});
+
+test("EnvironmentSection does not render an empty machine dropdown for local-only or self-only moveTargets", () => {
+  setHeaderState({
+    moves: [],
+    moveTargets: [
+      { id: "local", label: "Studio Mac", kind: "local" },
+      { id: "Studio Mac", label: "Studio Mac", kind: "ssh" },
+    ],
+  });
+  const localOnly = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(localOnly.querySelector('[data-menu="Machine"]')).toBeNull();
+
+  setHeaderState({
+    moves: [],
+    moveTargets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh", status: "Connected" }],
+  });
+  const withPeer = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(withPeer.querySelector('[data-menu="Machine"]')).not.toBeNull();
+  setHeaderState({ moves: [], moveTargets: [] });
 });

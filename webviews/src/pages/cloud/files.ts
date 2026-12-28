@@ -8,6 +8,7 @@
 // are daemon ops on the machine's link behind the `fs-v1` capability: a machine whose daemon lacks it
 // answers `cmux.cloud.unsupported`, and the section shows "Not available yet" for that machine only
 // and keeps no rows. A reply for another machine than the selected one is dropped.
+import { utf8Encoder, utf8FatalDecoder } from "../../ui/utf8";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import type { MachineDetail } from "./detail";
 import {
@@ -84,8 +85,8 @@ export function validName(name: string): boolean {
   return name !== "" && name !== "." && name !== ".." && !/[/\u0000-\u001f\u007f]/.test(name);
 }
 
-const UTF8_ENCODER = new TextEncoder();
-const FATAL_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF8_ENCODER = utf8Encoder;
+const FATAL_UTF8_DECODER = utf8FatalDecoder;
 const BASE64_CHUNK_SIZE = 0x4000;
 
 function utf8ByteLength(text: string): number {

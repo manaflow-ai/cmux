@@ -90,6 +90,7 @@ final class AcpmuxPermissionFeedBridge {
     /// `_acpmux/permission_pending` notices handled to the end (posted or skipped): a test's wait before it reads ``posted``.
     private(set) var pendingNoticesHandled = 0
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "acpmux.feed-bridge")
+    private nonisolated static let initializeFrame = Data(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"cmux-next-feed-bridge","version":"1"},"clientCapabilities":{}}}"#.utf8) + Data([0x0A])
 
     init(environment: AcpmuxEnvironment, owner: @escaping Owner, isSignedIn: @escaping @MainActor () -> Bool,
          ownInstall: @escaping @Sendable () async -> String?,
@@ -119,10 +120,7 @@ final class AcpmuxPermissionFeedBridge {
             for data in drain.values { handle(data); if connection !== line { return } }
             if drain.overflowed || drain.closed { line.cancel(); lost(line) }
         }
-        line.start(send: Data(acpmuxRequest: 1, method: "initialize", params: [
-            "protocolVersion": 1, "clientInfo": ["name": "cmux-next-feed-bridge", "version": "1"],
-            "clientCapabilities": [String: Any](),
-        ]), onLine: { batch.submit($0) }, onClose: { batch.close() })
+        line.start(send: Self.initializeFrame, onLine: { batch.submit($0) }, onClose: { batch.close() })
     }
 
     /// The `initialize` reply: the person proof for its challenge as the SECOND request (acpmux

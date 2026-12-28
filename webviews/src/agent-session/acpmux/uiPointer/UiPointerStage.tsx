@@ -23,7 +23,7 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
   useLayoutEffect(() => {
     let stop = () => {};
     let cancelled = false;
-    void import("./picker").then(({ installUiPointer }) => {
+    void loadUiPointer().then(({ installUiPointer }) => {
       if (cancelled) return;
       const doc = root.current?.ownerDocument ?? document;
       const picker = installUiPointer(doc, { post: () => {}, label: { density, placement } });
@@ -59,3 +59,5 @@ export function UiPointerStage({ step, density, placement, children }: UiPointer
   }, [step, density, placement]);
   return <div ref={root}>{children}</div>;
 }
+
+const loadUiPointer = () => import("./picker");

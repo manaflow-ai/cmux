@@ -1,0 +1,39 @@
+# Extracted from cmux-tui-core: runs cmux-tui-apps unit tests (including its
+# relocated cmux_next_ tests) on PRs touching cmux-tui-apps without building
+# cmux-tui-core or ghostty-vt/Zig.
+[step.cmux-next-tui-apps]
+job = "linux"
+tier = "push"
+land_gate = true
+alone = true
+timeout = 540
+title = "Extracted cmux-tui-apps unit tests"
+about = "run cmux-tui-apps unit tests before landing, without building cmux-tui-core"
+needs = ["rust"]
+inputs = [
+  "ci/steps.d/cmux-next-tui-apps.toml",
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "scripts/ci/cargo-mem-env.sh",
+  "scripts/ci/cargo-mem-jobs.sh",
+  "scripts/ci/cargo-giant-lock.sh",
+  "cmux-tui/crates/cmux-tui-apps/*",
+  "cmux-tui/crates/cmux-tui-apps/src/*",
+  "cmux-tui/crates/cmux-tui-apps/src/apps/*",
+  "cmux-tui/crates/cmux-tui-apps/src/apps/testdata/store-signed/*",
+  "cmux-tui/crates/cmux-tui-apps/src/apps/testdata/store-signed/hello/*",
+  "cmux-tui/crates/cmux-tui-apps/src/apps/testdata/store-signed/hello/dist/*",
+  "cmux-tui/crates/cmux-tui-apps/src/feed_client/*",
+  "cmux-tui/crates/cmux-tui-apps/src/terminal_backend/*",
+  "cmux-tui/crates/cmux-tui-core/src/apps/store-keys.json",
+]
+run = '''
+set -euo pipefail
+source scripts/ci/cargo-mem-env.sh
+cd cmux-tui
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+rustup toolchain install "$channel" --profile minimal
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
+cargo test --locked -p cmux-tui-apps --lib
+'''

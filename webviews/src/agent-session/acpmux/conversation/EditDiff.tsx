@@ -69,7 +69,6 @@ function useFindInFile(file: TurnFile) {
     if (!hit) return;
     setFound((count) => count + 1);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
   return found;
 }
