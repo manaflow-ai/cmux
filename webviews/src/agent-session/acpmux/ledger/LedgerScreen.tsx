@@ -16,7 +16,7 @@
 // `acpmux ledger --csv` prints, for an audit or a spreadsheet. Save writes the same range and
 // grouping to a file through the host's save panel, as that CSV or as JSON (`ledgerJson`): every
 // session, read again at acpmux's most when the page holds only the top ones.
-import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Select } from "../../../ui/Select";
 import { Tabs, TabsList, TabsTrigger } from "../../../ui/Tabs";
@@ -162,7 +162,9 @@ export function LedgerScreen({
   const saveRequest = useRef(0);
   const mounted = useRef(true);
   const loadRef = useRef(load);
-  loadRef.current = load;
+  useLayoutEffect(() => {
+    loadRef.current = load;
+  }, [load]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -303,13 +305,23 @@ export function LedgerScreen({
         </Tabs>
         <span className="cst-fill" />
         {copy && (
-          <button type="button" className="cst-link" disabled={!copyCsv} onClick={copyCsv}>
+          <button
+            type="button"
+            className="cst-link"
+            disabled={!(state.phase === "ready" && reply && lines.length > 0)}
+            onClick={copyCsv}
+          >
             {t("ledger.copyCsv")}
           </button>
         )}
         {save && (
           <Menu {...(initialSaveOpen ? { open: true } : {})}>
-            <MenuButton className="cst-link" data-menu="costs-save" label={t("ledger.export")} disabled={!saveFile}>
+            <MenuButton
+              className="cst-link"
+              data-menu="costs-save"
+              label={t("ledger.export")}
+              disabled={!(state.phase === "ready" && reply && lines.length > 0)}
+            >
               {t("ledger.export")}
             </MenuButton>
             <MenuPopup side="bottom" align="end" className="acpmux-quick-menu" label={t("ledger.export")}>
