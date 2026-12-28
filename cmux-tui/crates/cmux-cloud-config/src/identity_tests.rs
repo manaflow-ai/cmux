@@ -212,3 +212,81 @@ fn a_share_team_is_allowed_only_while_listed_and_mintable() {
         "a managed team that is not active mints nothing"
     );
 }
+
+#[test]
+fn claims_edge_cases_match_value_parser() {
+    use base64::Engine as _;
+
+    let encode_jwt = |payload: &str| {
+        let mid = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.as_bytes());
+        format!("hdr.{mid}.sig")
+    };
+
+    // Duplicate keys: last key wins, including when overwritten by a non-string.
+    assert_eq!(
+        claims(&encode_jwt(r#"{"sub":"user_old","sub":"user_new","team":"t1","team":"t2"}"#)),
+        Claims { user: Some("user_new".into()), expires_at: None, team: Some("t2".into()) }
+    );
+    assert_eq!(
+        claims(&encode_jwt(r#"{"sub":"user_old","sub":123,"exp":42,"exp":"bad"}"#)),
+        Claims::default()
+    );
+
+    // Escaped JSON keys decode identically to Value::get.
+    assert_eq!(
+        claims(&encode_jwt(
+            r#"{"\u0073ub":"user_esc","te\u0061m":"team_esc","\u0065xp":1700000000}"#
+        )),
+        Claims {
+            user: Some("user_esc".into()),
+            expires_at: Some(1_700_000_000.0),
+            team: Some("team_esc".into()),
+        }
+    );
+
+    // Wrong claim types (objects, arrays, bools, numbers, null) are ignored without failing other claims.
+    assert_eq!(
+        claims(&encode_jwt(r#"{"sub":123,"exp":"soon","team":{"nested":[1,true]},"extra":null}"#)),
+        Claims::default()
+    );
+    assert_eq!(
+        claims(&encode_jwt(r#"{"sub":["a",{"b":2}],"exp":true,"team":"team_ok"}"#)),
+        Claims { user: None, expires_at: None, team: Some("team_ok".into()) }
+    );
+    assert_eq!(
+        claims(&encode_jwt(r#"{"sub":"user_ok","exp":-5,"team":false}"#)),
+        Claims { user: Some("user_ok".into()), expires_at: None, team: None }
+    );
+
+    // Nested extra claims skipped cleanly alongside valid float/int exp.
+    assert_eq!(
+        claims(&encode_jwt(
+            r#"{"meta":{"arr":[1,{"deep":"val"}],"flag":true},"sub":"user_ok","exp":1700000000.5,"team":"team_ok"}"#
+        )),
+        Claims {
+            user: Some("user_ok".into()),
+            expires_at: Some(1_700_000_000.5),
+            team: Some("team_ok".into()),
+        }
+    );
+
+    // Malformed JSON and non-object JSON return default claims.
+    assert_eq!(claims(&encode_jwt("{not valid json")), Claims::default());
+    assert_eq!(claims(&encode_jwt("[1,2,3]")), Claims::default());
+    assert_eq!(claims(&encode_jwt("null")), Claims::default());
+
+    // Payloads on both sides of the 660-character base64 stack/heap cutoff.
+    for pad_len in [440usize, 460, 495, 520, 900] {
+        let pad = "a".repeat(pad_len);
+        let payload =
+            format!(r#"{{"pad":"{pad}","sub":"user_cut","exp":1700000123,"team":"team_cut"}}"#);
+        assert_eq!(
+            claims(&encode_jwt(&payload)),
+            Claims {
+                user: Some("user_cut".into()),
+                expires_at: Some(1_700_000_123.0),
+                team: Some("team_cut".into()),
+            }
+        );
+    }
+}

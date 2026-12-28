@@ -53,7 +53,16 @@ pub fn auth_environment(
 pub fn mask(email: &str) -> String {
     match email.split_once('@') {
         Some((_, domain)) => {
-            format!("{}***@{domain}", email.chars().next().map(String::from).unwrap_or_default())
+            let first = email.chars().next();
+            let mut out = String::with_capacity(
+                first.map_or(0, char::len_utf8) + "***@".len() + domain.len(),
+            );
+            if let Some(ch) = first {
+                out.push(ch);
+            }
+            out.push_str("***@");
+            out.push_str(domain);
+            out
         }
         None => "***".to_owned(),
     }
@@ -164,9 +173,7 @@ pub fn decide(reads: &Reads) -> Decision {
         {
             return Decision { session: Some(found), ..Decision::default() };
         }
-        let Some(found) =
-            pair(&values, "CMUX_DOGFOOD_STACK").or_else(|| pair(&values, "CMUX_UITEST_STACK"))
-        else {
+        let Some(found) = pair(&values, DOGFOOD_KEYS).or_else(|| pair(&values, UITEST_KEYS)) else {
             return match (found_session, expected) {
                 (Some(_), Some(expected)) => Decision {
                     refusal: Some(Refusal::UnverifiedSession { declared: expected.clone() }),
@@ -199,23 +206,26 @@ pub fn decide(reads: &Reads) -> Decision {
     let Some(declared) = declared else {
         return Decision { refusal: Some(Refusal::NoDeclaredAccount), ..Decision::default() };
     };
-    let prefixes: &[&str] =
-        match environment.get("CMUX_DEV_AUTH_PROFILE").map(|p| p.to_lowercase()).as_deref() {
-            None | Some("") => &["CMUX_DOGFOOD_STACK", "CMUX_UITEST_STACK"],
-            Some("personal") => &["CMUX_DOGFOOD_STACK"],
-            Some("agent") => &["CMUX_UITEST_STACK"],
+    let key_pairs: &[(&str, &str)] =
+        match environment.get("CMUX_DEV_AUTH_PROFILE").map(String::as_str) {
+            None | Some("") => &[DOGFOOD_KEYS, UITEST_KEYS],
+            Some(p) if p.eq_ignore_ascii_case("personal") => &[DOGFOOD_KEYS],
+            Some(p) if p.eq_ignore_ascii_case("agent") => &[UITEST_KEYS],
             Some(_) => &[],
         };
-    let mut sources: Vec<BTreeMap<String, String>> =
+    let file_sources: Vec<BTreeMap<String, String>> =
         [".secrets/cmuxterm-dev.env", ".secrets/cmux.env"]
             .iter()
             .filter_map(|file| reads.files.get(&format!("{home}/{file}")))
             .map(|text| parse(text))
             .collect();
-    sources.push(environment.clone());
     let mut first: Option<Credentials> = None;
-    for prefix in prefixes {
-        for found in sources.iter().filter_map(|values| pair(values, prefix)) {
+    for &keys in key_pairs {
+        for found in file_sources
+            .iter()
+            .chain(std::iter::once(environment))
+            .filter_map(|values| pair(values, keys))
+        {
             if found.email.eq_ignore_ascii_case(&declared) {
                 return Decision { credentials: Some(found), ..Decision::default() };
             }
@@ -228,6 +238,9 @@ pub fn decide(reads: &Reads) -> Decision {
     }
 }
 
+const DOGFOOD_KEYS: (&str, &str) = ("CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD");
+const UITEST_KEYS: (&str, &str) = ("CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD");
+
 /// The explicit file's session: a non-empty `CMUX_UITEST_STACK_REFRESH_TOKEN`, with
 /// `CMUX_UITEST_STACK_ACCESS_TOKEN` when it is non-empty.
 fn session(values: &BTreeMap<String, String>) -> Option<Session> {
@@ -237,9 +250,12 @@ fn session(values: &BTreeMap<String, String>) -> Option<Session> {
 }
 
 /// A complete pair from one source; never mixes sources.
-fn pair(values: &BTreeMap<String, String>, prefix: &str) -> Option<Credentials> {
-    let email = values.get(&format!("{prefix}_EMAIL")).filter(|v| !v.is_empty())?;
-    let password = values.get(&format!("{prefix}_PASSWORD")).filter(|v| !v.is_empty())?;
+fn pair(
+    values: &BTreeMap<String, String>,
+    (email_key, password_key): (&str, &str),
+) -> Option<Credentials> {
+    let email = values.get(email_key).filter(|v| !v.is_empty())?;
+    let password = values.get(password_key).filter(|v| !v.is_empty())?;
     Some(Credentials { email: email.clone(), password: password.clone() })
 }
 
@@ -352,20 +368,30 @@ pub struct TeamRow {
     pub plan: Option<String>,
 }
 
+fn strip_suffix_ignore_ascii_case<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = text.len().checked_sub(suffix.len())?;
+    let tail = text.as_bytes().get(split..)?;
+    if tail.eq_ignore_ascii_case(suffix.as_bytes()) { text.get(..split) } else { None }
+}
+
 /// Whether `name` is the default team the sign-in service made for the signed-in account by
 /// itself: "<own email>'s Team", its sign-up naming. The client can read no creator or default
 /// flag for a team (its provenance is server-only metadata), so only the account's own email
 /// counts: a team someone named after any other email keeps its name (Leo 2026-11-10: "apparently
 /// sometimes stakcauth just adds a team of jsut u when it's ur personal account?").
-fn is_own_default_team(name: &str, own_email: Option<&str>) -> bool {
-    let Some(email) = own_email.map(str::trim).filter(|email| email.contains('@')) else {
-        return false;
-    };
+fn is_own_default_team(name: &str, email: &str) -> bool {
+    if email.is_ascii()
+        && let Some(prefix) = strip_suffix_ignore_ascii_case(name, "'s team")
+            .or_else(|| strip_suffix_ignore_ascii_case(name, "\u{2019}s team"))
+        && prefix.is_ascii()
+    {
+        return prefix.eq_ignore_ascii_case(email);
+    }
     let lower = name.to_lowercase();
-    let email = email.to_lowercase();
+    let email_lower = email.to_lowercase();
     ["'s team", "\u{2019}s team"]
         .iter()
-        .any(|suffix| lower.strip_suffix(suffix) == Some(email.as_str()))
+        .any(|suffix| lower.strip_suffix(suffix) == Some(email_lower.as_str()))
 }
 
 /// The account's teams as rows, in the order given, with `active` checked: at most one row is,
@@ -378,11 +404,16 @@ pub fn team_rows(
     own_email: Option<&str>,
 ) -> Vec<TeamRow> {
     let has_personal = teams.iter().any(|team| team.name.trim() == PERSONAL_TEAM_NAME);
+    let own_email = if has_personal {
+        None
+    } else {
+        own_email.map(str::trim).filter(|email| email.contains('@'))
+    };
     teams
         .iter()
         .map(|team| {
             let name = team.name.trim();
-            let name = if !has_personal && is_own_default_team(name, own_email) {
+            let name = if own_email.is_some_and(|email| is_own_default_team(name, email)) {
                 PERSONAL_TEAM_NAME
             } else {
                 name
@@ -604,7 +635,9 @@ pub fn creation_survives_scope_change(
     previous: &[Option<String>],
     current: &[Option<String>],
 ) -> bool {
-    let at = |scope: &[Option<String>], i: usize| scope.get(i).cloned().flatten();
+    fn at(scope: &[Option<String>], i: usize) -> Option<&str> {
+        scope.get(i).and_then(Option::as_deref)
+    }
     let (was_user, was_team) = (at(previous, 0), at(previous, 1));
     let (user, team) = (at(current, 0), at(current, 1));
     (previous.len() == 2 && was_user.is_none() && was_team.is_none() && user.is_some())
