@@ -5,6 +5,7 @@
 // Every move is the engine's (`scrollToRow`, `stay`, `showPart`).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import {
   type ChatFind,
   type FindRevealTarget,
@@ -134,7 +135,7 @@ export function useListFind(
     if (taken()) return void (revealing.current = undefined);
     // A match in a closed group is drawn before the group opens (no size) and moves as opened parts
     // measure, so it is kept in view for a while once drawn.
-    if (!hold.current) {
+    if (!hold.current && !isPageHidden(node.ownerDocument)) {
       const opened = (hold.current = ++holds.current);
       const start = performance.now();
       let frames = 0;
@@ -142,7 +143,7 @@ export function useListFind(
       let placed: number | undefined;
       const tick = () => {
         if (hold.current !== opened) return;
-        if (!held()) {
+        if (!held() || isPageHidden(node.ownerDocument)) {
           revealing.current = undefined;
           return;
         }

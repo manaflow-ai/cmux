@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { useSessionScopedState } from "../useSessionScopedState";
 
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
@@ -121,7 +122,7 @@ function FolderRow({
     if (!failure) return;
     const timer = setTimeout(() => setFailure(undefined), 4_000);
     return () => clearTimeout(timer);
-  }, [failure]);
+  }, [failure, setFailure]);
   const name = extraFolderName(folder);
   return (
     // tooltip-allow: the row shows the folder's name; the tooltip is its full path
@@ -173,7 +174,8 @@ function SourceRow({
   cwd,
 }: RowProps & { label: string }) {
   const t = useT();
-  const [failure, setFailure] = useState<string>();
+  const sourceScopeKey = `${source.kind ?? ""}\0${source.url ?? ""}\0${source.label ?? ""}\0${source.image?.id ?? ""}\0${source.image?.src ?? ""}`;
+  const [failure, setFailure] = useSessionScopedState<string | undefined>(sourceScopeKey, undefined);
   const mounted = useRef(true);
   const pending = useRef(false);
   const generation = useRef(0);
@@ -188,13 +190,12 @@ function SourceRow({
   useEffect(() => {
     generation.current += 1;
     pending.current = false;
-    setFailure(undefined);
-  }, [source.kind, source.url, source.label, source.image?.id, source.image?.src]);
+  }, [sourceScopeKey]);
   useEffect(() => {
     if (!failure) return;
     const timer = setTimeout(() => setFailure(undefined), 4_000);
     return () => clearTimeout(timer);
-  }, [failure]);
+  }, [failure, setFailure]);
   const icon = {
     file: "file.text",
     mcp: "extension",

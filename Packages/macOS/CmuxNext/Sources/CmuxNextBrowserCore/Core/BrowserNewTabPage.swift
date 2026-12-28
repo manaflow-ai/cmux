@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import Foundation
 
 /// The New Tab page. A new Chromium tab opens

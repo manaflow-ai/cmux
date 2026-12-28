@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../ui/visibleInterval";
 import "./onboardingPrompt.css";
 
 // The first tour turn uses the same text in the New Tab field and the chat transcript.
@@ -19,9 +20,14 @@ function prepare() {
   const fields = document.querySelectorAll<HTMLElement>(
     ".nt-field.acpmux-md-field, .acpmux-newtab-field.acpmux-md-field",
   );
-  const field = Array.from(fields).find(
-    (el) => el.offsetWidth > 20 && el.offsetHeight > 10 && getComputedStyle(el).visibility === "visible",
-  );
+  let field: HTMLElement | undefined;
+  for (let i = 0; i < fields.length; i += 1) {
+    const el = fields[i]!;
+    if (el.offsetWidth > 20 && el.offsetHeight > 10 && getComputedStyle(el).visibility === "visible") {
+      field = el;
+      break;
+    }
+  }
   if (!field) return false;
   clear();
   layer = document.createElement("div");
@@ -40,6 +46,11 @@ function start() {
   function type(now: number) {
     frame = undefined;
     if (!prompt?.isConnected) return;
+    if (isPageHidden(prompt.ownerDocument)) {
+      count = onboardingPromptText.length;
+      prompt.textContent = onboardingPromptText;
+      return;
+    }
     const previous = count;
     while (count < onboardingPromptText.length && now >= next) {
       next += onboardingPromptText[count] === " " ? 34 : rhythm[count % rhythm.length];

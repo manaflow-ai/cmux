@@ -1,5 +1,4 @@
 package import CmuxNextCompat
-import CmuxNextSettings
 
 /// Which tabs stay awake beside each pane's shown tab
 /// (`browser.keepNeighborTabsAwake`, plans/cmux-next/neighbor-tabs-DESIGN.md).
