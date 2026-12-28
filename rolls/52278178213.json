@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52278178213",
+  "recorded_at": "2026-12-28T10:55:39Z",
+  "reason": "cmux-tui 854c6f94e127 changes the image's cmux-tui (pinned 9353109ffe79)",
+  "dry_run": false,
+  "cmux_tui": "854c6f94e127b9f735421b8a56b6229c8574ced8",
+  "fixes": [
+    {
+      "sha": "84b18e2fa77a3cd91ff1b5186b915fd930da91a0",
+      "mergedAt": "2026-12-28T10:17:42Z",
+      "subject": "perf(cmux-automations): single-read runner tick, zero-alloc gate verdict, O(1) webhook dedupe and stack HMAC verify (#90540)"
+    },
+    {
+      "sha": "84727b48c8c3db1458d3d426b4acaf39f0d6d644",
+      "mergedAt": "2026-12-28T10:16:46Z",
+      "subject": "feat(acpmux): add multi-session and stdin - batch support for CLI history (#90533)"
+    },
+    {
+      "sha": "dadf26ac128de44b00b1049ce812e6a1f8546e95",
+      "mergedAt": "2026-12-28T10:01:55Z",
+      "subject": "perf(cmux-home-rules): O(N) cloud snapshot/missing_heads, zero-clone participant lookup, and single-pass inbox/format helpers (#90524)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T10:55:39Z",
+    "snapshot_id": "sh-7703625083e64405bdde6fc66125d837",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52278178213): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "869e66e62bb8e4cc451ed37149d62c35a725fa72",
+    "image": "cloud-native-auto-854c6f94-52278178213-1",
+    "revision": "ci-52278178213-1",
+    "at": "2026-12-28T10:55:39Z"
+  },
+  "rolled_back": false
+}
