@@ -2,7 +2,7 @@
 // core, CPU, free memory, busy runners and how many of the person's agents run on each, with the
 // runner and queue totals on top. Without a dashboard named, or when it does not answer, the view
 // says so and offers a field to name one.
-import { memo, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { agentsOnHost, fleetTotals, loadPerCore } from "../model";
@@ -175,12 +175,32 @@ function FleetSetup({
   const [url, setURL] = useState("");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const attemptRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!url.trim() || busy) return;
+    if (!url.trim() || busy || savingRef.current) return;
+    savingRef.current = true;
+    const attempt = ++attemptRef.current;
     setBusy(true);
-    setRefused(!(await onSave(url)));
-    setBusy(false);
+    try {
+      const ok = await onSave(url);
+      if (mountedRef.current && attempt === attemptRef.current) setRefused(!ok);
+    } catch {
+      if (mountedRef.current && attempt === attemptRef.current) setRefused(true);
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
   return (
     <form className="cv-setup" onSubmit={submit}>
@@ -199,6 +219,7 @@ function FleetSetup({
           aria-label={strings.t("chiefViews.fleet.url.label")}
           aria-invalid={refused || undefined}
           onChange={(event) => {
+            attemptRef.current += 1;
             setURL(event.currentTarget.value);
             setRefused(false);
           }}
