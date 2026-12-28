@@ -669,7 +669,6 @@ pub use shared::unadoptable::*;
 // written before a rename. The name is a new one: the files of this module
 // name the function `sys::barrier_sync`, and they see each name of this file.
 #[cfg(unix)]
-pub(crate) use sys::barrier_sync as sync_before_rename;
 // The shared directory of this user's host sockets (`/tmp/cmux-th-<uid>`),
 // for the process census's look for sockets no record names.
 #[cfg(unix)]
