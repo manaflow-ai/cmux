@@ -253,16 +253,21 @@ class PackWebviewsChunksTests(unittest.TestCase):
             ("CmuxNext_CmuxNextServer.bundle/Contents/Resources/pairing-words.txt", words_bytes),
             ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources/springs.json", springs_bytes),
             ("CmuxNext_CmuxNextUpdater.bundle/Contents/Resources/web-update-keys.json", keys_bytes),
-            (
-                "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures/pending-with-html-preview.request.json",
-                fixture_bytes,
-            ),
         ]:
             raw_path = res / rel
             packed_path = raw_path.with_name(raw_path.name + ".deflate")
             self.assertFalse(raw_path.exists(), f"{rel} should be replaced by .deflate")
             self.assertTrue(packed_path.exists(), f"{rel}.deflate missing")
             self.assertEqual(zlib.decompress(packed_path.read_bytes(), -15), expected)
+
+        # AgentQuestion Fixtures are consolidated into Fixtures/chunks.pack.
+        self.assertFalse((question / "pending-with-html-preview.request.json").exists())
+        q_parsed = self.pack._parse_deflate_archive((question / self.pack.ARCHIVE_NAME).read_bytes())
+        assert q_parsed is not None
+        self.assertEqual(
+            zlib.decompress(q_parsed[b"pending-with-html-preview.request.json"], -15),
+            fixture_bytes,
+        )
 
         # Non-allowlisted files and single-block files remain raw.
         self.assertTrue((icons / "untouched.strings").exists())
@@ -504,6 +509,43 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertNotIn(b"shiki-big.js.xz", ap_parsed2)
         self.assertEqual(zlib.decompress(ap_parsed2[b"shiki-big.js"], -15), b"export const shrunk = 1;\n")
 
+
+    def test_pack_app_resources_packs_cold_subpage_html_and_fixtures_archive(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-wave48"
+        pages = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages"
+        hot_home = pages / "home-channels"
+        hot_sidebar = pages / "sidebar-chats"
+        cold_settings = pages / "settings"
+        fixtures = res / "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures"
+        for d in (hot_home, hot_sidebar, cold_settings, fixtures):
+            d.mkdir(parents=True)
+
+        big_html = ("<!doctype html><html><body>" + ("<div>cmux page shell</div>\n" * 400) + "</body></html>").encode()
+        (hot_home / "index.html").write_bytes(big_html)
+        (hot_sidebar / "index.html").write_bytes(big_html)
+        (cold_settings / "index.html").write_bytes(big_html)
+        (fixtures / "alpha.request.json").write_bytes(b"{\"permissionId\":\"p1\",\"session\":\"s1\",\"request\":{}}")
+        (fixtures / "alpha.json").write_bytes(b"{\"state\":\"pending\",\"title\":\"Alpha\"}")
+
+        rc = self.pack.main(["--app-resources", str(res), "--no-cache"])
+        self.assertEqual(rc, 0)
+
+        # Hot first-window pages remain raw; cold subpage index.html is packed as .deflate.
+        self.assertTrue((hot_home / "index.html").exists())
+        self.assertFalse((hot_home / "index.html.deflate").exists())
+        self.assertTrue((hot_sidebar / "index.html").exists())
+        self.assertFalse((hot_sidebar / "index.html.deflate").exists())
+        self.assertFalse((cold_settings / "index.html").exists())
+        self.assertTrue((cold_settings / "index.html.deflate").exists())
+        self.assertEqual(zlib.decompress((cold_settings / "index.html.deflate").read_bytes(), -15), big_html)
+
+        # AgentQuestion Fixtures JSON files are consolidated into Fixtures/chunks.pack.
+        self.assertFalse((fixtures / "alpha.request.json").exists())
+        self.assertFalse((fixtures / "alpha.json").exists())
+        parsed = self.pack._parse_deflate_archive((fixtures / self.pack.ARCHIVE_NAME).read_bytes())
+        assert parsed is not None
+        self.assertEqual(sorted(parsed), [b"alpha.json", b"alpha.request.json"])
+        self.assertEqual(zlib.decompress(parsed[b"alpha.json"], -15), b"{\"state\":\"pending\",\"title\":\"Alpha\"}")
 
 if __name__ == "__main__":
     unittest.main()
