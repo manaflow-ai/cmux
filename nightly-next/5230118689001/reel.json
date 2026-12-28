@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "build": "5230118689001",
+  "notes": "notes/5230118689001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90599,
+      "title": "fix(tests): import CmuxNextBridge in WorkspacePrewarmTests for LayoutScreenID",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90590,
+      "title": "perf(webviews): eliminate chat-switch/send render-phase retries in 4 acpmux hooks & Frame-1 checkpoint drawer flash",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90587,
+      "title": "fix(webviews): guard DrillList, videoPlayback, Tooltip scrollCard, WindowedRows & SteerQueue keydowns (Wave 49)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90587/hv-339184a2a381-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90594,
+      "title": "perf(cmux-supervise-core): cache boot_id, dedup steady-state health fsyncs, and avoid liveness clones",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
