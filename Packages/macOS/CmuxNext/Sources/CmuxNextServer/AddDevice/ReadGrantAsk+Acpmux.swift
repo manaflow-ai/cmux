@@ -35,7 +35,12 @@ extension JoinConsentConfirm {
 extension OwnerAnswer {
     /// The answer of an `LAContext` evaluation: only Cancel in its window is the person's cancel.
     public nonisolated static func of(_ success: Bool, _ error: (any Error)?) -> OwnerAnswer {
-        success ? .yes : (error as? LAError)?.code == .userCancel ? .cancelled : .failed
+        if success { return .yes }
+        return switch (error as? LAError)?.code {
+        case .userCancel: .cancelled
+        case .systemCancel, .appCancel, .invalidContext: .takenAway
+        default: .failed
+        }
     }
 }
 

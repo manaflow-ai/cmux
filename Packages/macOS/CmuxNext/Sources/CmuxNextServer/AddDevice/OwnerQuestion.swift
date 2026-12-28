@@ -11,7 +11,7 @@ private final class AuthReply: Sendable {
             state.continuation = continuation
             return false
         }
-        if resume { continuation.resume(returning: .failed) }
+        if resume { continuation.resume(returning: .takenAway) }
     }
 
     nonisolated func finish(_ answer: OwnerAnswer) {
@@ -39,7 +39,7 @@ extension OwnerAnswer {
             }
         }, onCancel: {
             MainDelivery().run(takeAway)
-            reply.finish(.failed)
+            reply.finish(.takenAway)
         })
     }
 }

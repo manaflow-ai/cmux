@@ -14,7 +14,8 @@ public nonisolated enum OwnerAnswer: Sendable {
 
 /// The wait after a cancelled Touch ID or password question that any press may start (a consent card's other way, a
 /// `--confirm` card's, a security setting's). A program could put it up again without end until the person gives in:
-/// each cancelled one doubles the wait, and a yes or a quiet hour ends that. The person's own click on the card does not wait.
+/// each cancelled one doubles the wait, and a yes or a quiet hour ends that. One that was taken away waits ``first`` each
+/// time, since the person refused nothing. The person's own click on the card does not wait.
 public nonisolated struct OwnerQuestionPause {
     public static let first: Duration = .seconds(10)
     public static let longest: Duration = .seconds(300)
@@ -49,7 +50,10 @@ public nonisolated struct OwnerQuestionPause {
     /// The question ended with `answer`. One that failed proves nothing and changes nothing here.
     @MainActor public mutating func ended(_ answer: OwnerAnswer) {
         switch answer {
-        case .failed, .takenAway: return
+        case .failed: return
+        case .takenAway:
+            let end = now() + Self.first
+            until = max(until ?? end, end)
         case .yes: (until, next) = (nil, Self.first)
         case .cancelled:
             let now = self.now()
