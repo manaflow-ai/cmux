@@ -30,7 +30,7 @@ export interface AgentSession {
   answerPermission(requestId: string, optionId: string): void;
   close(): void;
   /** Change model, effort, mode or another setting mid-thread. Emits a `config` event. */
-  configure?(patch: ConfigPatch): Promise<void>;
+  configure?(patch: ConfigPatch, mid?: string): Promise<void>;
   /** Answer an ask-user question (`question` event). */
   answerQuestion?(requestId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): void;
   /** Drop a queued prompt. */

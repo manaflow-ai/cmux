@@ -107,7 +107,8 @@ export type ChatEvent =
   | { t: "question"; id: string; message: string; fields: QuestionField[]; toolCallId?: string; url?: string; raw?: unknown } // ask-user
   | { t: "resolved"; id: string; kind: "permission" | "question"; outcome: string; content?: unknown } // a card was answered or cancelled
   | { t: "commands"; commands: SlashCommand[] } // the slash commands list, replacing the last
-  | { t: "config"; options: SessionOptions } // model, effort and mode now, with their choices
+  // Only the terminal answer to a setting change carries its request id. Resume and picker notifications do not.
+  | { t: "config"; options: SessionOptions; configMid?: string }
   | { t: "usage"; usage: Usage; raw?: unknown }
   | { t: "info"; title?: string; raw?: unknown } // session info, e.g. the harness's title
   | { t: "queue"; items: QueuedPrompt[] } // prompts waiting behind the running turn, replacing the last
@@ -118,7 +119,7 @@ export type ChatEvent =
   | { t: "turn_start"; id?: string } // the prompt with this id (a `user` event's) reached the agent
   | { t: "turn_end"; stop: string }
   // `code` and `details`: a refusal a client acts on (ext/plan.ts `Refusal`), e.g. a plan gate; absent on a plain failure.
-  | { t: "error"; message: string; code?: string; details?: Record<string, unknown> };
+  | { t: "error"; message: string; code?: string; details?: Record<string, unknown>; configMid?: string };
 
 export type StoredEvent = { seq: number; ts: number; ev: ChatEvent };
 
@@ -228,7 +229,7 @@ export type FromMachine =
   // `nextWaitsMs`: how long one has lain there. `refused`: the build the machine went back from, because it did not link.
   // `takesOnce`: this agent takes a named message once and says that it has it (`Named`). `typesOnce`: it types what a
   // viewer numbered once, and confirms it (`TypedFrom`).
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; takesOnce?: boolean; typesOnce?: boolean; confirmsConfig?: boolean; build?: string; makesRoom?: boolean; nextWaitsMs?: number; refused?: string }
   | { op: "session.got"; mid: string }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
@@ -322,6 +323,8 @@ export type ThreadInfo = {
   model: string | null;
   /** Bound to the model selection, kept on resume and never passed to the machine. */
   inferenceMode?: InferenceMode;
+  /** The previous choice stays on resume. Model calls wait for the machine to answer this exact request. */
+  pendingInference?: { mid: string; at: number; model: string; inferenceMode: InferenceMode };
   createdAt: number;
   lastSeq: number;
   status: "starting" | "ready" | "working" | "idle" | "error";
@@ -340,7 +343,7 @@ export type ThreadInfo = {
   cwdOwn?: boolean | null;
   /** The creating client's own name for this thread (see CreateThreadRequest.clientRef). */
   clientRef?: string | null;
-  /** The pickers as the harness last reported them. `model`, `effort` and `mode` above are what was asked for. */
+  /** The pickers as the harness last reported them. For pinned chats, `model` above is the last confirmed selection. */
   options?: SessionOptions | null;
   usage?: Usage | null;
   acpSessionId?: string | null; // the harness's own session id, for session/load

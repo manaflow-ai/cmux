@@ -504,6 +504,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           bootMs: Math.round(Date.now() - bootT0),
           takesOnce: true,
           typesOnce: true,
+          confirmsConfig: true,
           build: BUILD,
           makesRoom,
           ...(roomDir ? { nextWaitsMs: nextWaits(roomDir), refused: refusedBuild(roomDir) } : {}),
@@ -850,9 +851,9 @@ async function act(m: ToMachine) {
       return sessions.get(m.sessionId)?.answerPermission(m.requestId, m.optionId);
     case "session.config": {
       const session = await sessionFor(m.sessionId, m.resume);
-      if (!session) return;
-      if (!session.configure) return sessionEvent(m.sessionId, { t: "error", message: "this harness has no settings to change" });
-      await session.configure({ model: m.model, effort: m.effort, mode: m.mode, config: m.config });
+      if (!session) return sessionEvent(m.sessionId, { t: "error", message: "The chat could not be loaded to change settings.", configMid: m.mid });
+      if (!session.configure) return sessionEvent(m.sessionId, { t: "error", message: "this harness has no settings to change", configMid: m.mid });
+      await session.configure({ model: m.model, effort: m.effort, mode: m.mode, config: m.config }, m.mid);
       return remember(m.sessionId);
     }
     case "session.answer":

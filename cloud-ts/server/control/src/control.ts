@@ -50,6 +50,8 @@ type Link = {
   takesOnce?: boolean;
   /** Its agent types what a viewer numbered once (`TypedFrom`): what was sent here may be sent again. */
   typesOnce?: boolean;
+  /** The final config or error identifies the setting request that produced it. */
+  confirmsConfig?: boolean;
   /** Which agent is on it (`hello.build`): the SHA-256 of its file. None from an agent of before it was said. */
   build?: string;
   /** It makes room for a next agent by itself (`hello.makesRoom`) and speaks this plane's protocol. */
@@ -1589,6 +1591,7 @@ export class Control {
         link.warm = msg.warm;
         link.takesOnce = msg.takesOnce === true;
         link.typesOnce = msg.typesOnce === true;
+        link.confirmsConfig = msg.confirmsConfig === true;
         link.build = msg.build;
         link.makesRoom = msg.makesRoom === true && speaksProtocol(msg.version);
         this.agentSeen(msg);
@@ -1608,6 +1611,7 @@ export class Control {
         const tid = this.bySession.get(msg.sessionId);
         if (!tid) return;
         const t = this.threads.get(tid)!;
+        if (t.machineId !== machineId) return;
         // The harness's own session id: what a machine that lost the session loads it by.
         if (msg.acpSessionId) t.acpSessionId = msg.acpSessionId;
         // Where the session works on the machine. A chat with no folder learns it here (the machine made one), so
@@ -1625,6 +1629,7 @@ export class Control {
         if (!tid) return;
         m.lastActiveAt = Date.now();
         const t = this.threads.get(tid)!;
+        if (t.machineId !== machineId) return;
         if (msg.ev.t === "text" && t.marks.first_text === undefined) this.mark(tid, "first_text");
         if (msg.ev.t === "turn_end" && t.marks.turn_end === undefined) this.mark(tid, "turn_end");
         if (msg.ev.t === "turn_start") this.wakeTurn(machineId, tid, msg.ev.id);
@@ -1636,7 +1641,18 @@ export class Control {
         if (msg.ev.t === "status" && msg.ev.status === "error") this.pendingStart.delete(tid);
         // The pickers and the context numbers ride on the thread too, so a list or a
         // composer shows them without reading the log.
-        if (msg.ev.t === "config") this.setThread(t, { options: msg.ev.options });
+        const pending = t.pendingInference;
+        if (msg.ev.t === "config") {
+          const { options, configMid } = msg.ev;
+          // A resumed session and unsolicited picker updates also emit config. Neither can
+          // confirm a request, even if the model happens to match.
+          if (pending && pending.mid === configMid) {
+            const { model, inferenceMode } = pending;
+            const accepted = options.model === model && isInferenceMode(inferenceMode) && !changesInferenceMode(t.inferenceMode, inferenceMode);
+            this.setThread(t, { options, pendingInference: undefined, ...(accepted ? { model, inferenceMode } : {}) });
+          } else this.setThread(t, { options });
+        }
+        if (msg.ev.t === "error" && pending && pending.mid === msg.ev.configMid) this.setThread(t, { pendingInference: undefined });
         if (msg.ev.t === "usage") this.setThread(t, { usage: { ...t.usage, ...msg.ev.usage } });
         this.append(tid, msg.ev);
         return;
@@ -1757,12 +1773,13 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false, build?: string, makesRoom = false) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], takesOnce = false, typesOnce = false, build?: string, makesRoom = false, confirmsConfig = false) {
     link.warm = warm;
     link.build = build;
     link.makesRoom = makesRoom;
     link.takesOnce = takesOnce;
     link.typesOnce = typesOnce;
+    link.confirmsConfig = confirmsConfig;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
@@ -2415,18 +2432,22 @@ export class Control {
   }
 
   /**
-   * Changes a thread's model, effort, mode or another harness setting mid-thread. The record
-   * keeps what was asked for; the machine answers with a `config` event (what is in effect,
-   * also on `thread.options`) or an `error` event when the harness refused.
+   * Changes a thread's model, effort, mode or another harness setting mid-thread. A pinned
+   * model also determines the upstream request, so wait for the machine's `config` event
+   * before committing that change. A refusal leaves the previous model and mode in effect.
    */
   async configure(threadId: string, patch: ThreadConfig, principal: Principal | null = null) {
     const t = this.threads.get(threadId);
     if (!t) throw new Error(`no thread ${threadId}`);
     if (patch.inferenceMode !== undefined && (!isInferenceMode(patch.inferenceMode) || !patch.model)) throw new Error("An inference mode requires a model selection");
     const checkRoute = () => {
-      if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || (t.inferenceMode && patch.model !== undefined)))
+      if (principal && t.createdBy && principal.userId !== t.createdBy && (patch.inferenceMode || ((t.inferenceMode || t.pendingInference) && patch.model !== undefined)))
         throw new Error("Only the chat owner can change its inference route");
       if (changesInferenceMode(t.inferenceMode, patch.inferenceMode)) throw new Error(NEW_INFERENCE_CHAT);
+      // A lost answer must not prevent an explicit retry after the bridge's wait expires.
+      // Replacing the request id makes any late answer harmless.
+      if (patch.model !== undefined && t.pendingInference && Date.now() - t.pendingInference.at < 10_000)
+        throw new Error("The previous model is still being confirmed. Try again.");
       if (!t.inferenceMode && patch.inferenceMode) for (const f of this.features) f.validateInferenceMode?.(t.id, undefined, this.ctx);
     };
     // Reject a conflict before spending machine minutes. A login or route can change during a wake.
@@ -2434,17 +2455,26 @@ export class Control {
     const link = await this.threadLink(t);
     checkRoute();
     const resume = this.resumeOf(t);
+    const mid = newId("m");
     const next: Partial<ThreadInfo> = {};
     if (patch.model !== undefined) {
-      next.model = patch.model;
       // Every model in this thread can see earlier messages, including when an old client omits the mode.
-      next.inferenceMode = patch.inferenceMode ?? t.inferenceMode;
+      const inferenceMode = patch.inferenceMode ?? t.inferenceMode;
+      if (inferenceMode) {
+        if (!link.confirmsConfig) throw new Error("Update the Cloud agent before switching models in this chat.");
+        next.pendingInference = { mid, at: Date.now(), model: patch.model, inferenceMode };
+      } else {
+        if (t.pendingInference) throw new Error("Choose an inference mode to retry the model change.");
+        next.model = patch.model;
+      }
+      if (t.pendingInference) this.unheard.delete(t.pendingInference.mid);
     }
     if (patch.effort !== undefined) next.effort = patch.effort;
     if (patch.mode !== undefined) next.mode = patch.mode;
     if (patch.config) next.config = { ...t.config, ...patch.config };
     this.setThread(t, next);
-    this.sendNamed(t, link, { op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume });
+    this.sendNamed(t, link, { op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume }, mid);
+    return next.pendingInference ? { configMid: mid } : undefined;
   }
 
   /** Answers an ask-user question (`question` event). */

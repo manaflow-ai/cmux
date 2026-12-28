@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { ThreadInfo } from "@cloud-ts/protocol";
+import type { ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import type { AccountTokenResult, IncludedModels, ModelUsageResponse } from "@cloud-ts/protocol/ext/model-route";
 import { MODEL_ROUTE_ACCOUNT_TOKEN, MODEL_ROUTE_NS, MODEL_ROUTE_THREAD_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import { CloudClient } from "@cloud-ts/client";
@@ -84,9 +84,10 @@ const router = Bun.serve({
       if (url.pathname === "/v1/inference/retention") return Response.json({ available: true, free: true, active: true, models });
     }
     if (url.pathname === "/v1/inference/included" && req.method === "GET") return Response.json(included());
-    if (url.pathname === "/v1/inference/pinned/v1/messages" && req.method === "POST") {
+    if (["/v1/inference/pinned/v1/messages", "/v1/inference/pinned/v1/messages/count_tokens"].includes(url.pathname) && req.method === "POST") {
       const body = (await req.json()) as Record<string, unknown>;
       seen.push({ path: url.pathname, auth, body, effort: req.headers.get("x-cmux-effort"), mode: req.headers.get("x-cmux-inference-mode") });
+      if (url.pathname.endsWith("/count_tokens")) return Response.json({ input_tokens: 30 });
       if (plan.used >= plan.monthly)
         return Response.json(
           { error: { code: "inference.included.reached", message: "this team used the model usage included with Pro for this month", type: "insufficient_quota" } },
@@ -169,8 +170,8 @@ async function until<T>(f: () => T | undefined | false | null | Promise<T | unde
 const as = (token: string) => ({ authorization: `Bearer ${token}` });
 const threadsOf = async (token: string) => ((await (await fetch(`${app.url}/v1/threads`, { headers: as(token) })).json()) as { threads: ThreadInfo[] }).threads;
 /** Call the real HTTP route without depending on a second machine command during a reconnect. */
-const messageWithRouteToken = (routeToken: string, id: string | null, model = "claude-opus-5-5") =>
-  fetch(`${app.url}/v1/model/anthropic/v1/messages`, {
+const messageWithRouteToken = (routeToken: string, id: string | null, model = "claude-opus-5-5", suffix = "") =>
+  fetch(`${app.url}/v1/model/anthropic/v1/messages${suffix}`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${routeToken}`,
@@ -323,6 +324,96 @@ test("the full flow: the bridge's account token runs a keyless Claude chat on th
     plan.byDefault = undefined;
   }
 });
+
+test("a refused Cloud model never replaces the accepted model for messages, token counts or resume", async () => {
+  const token = await jwt({ sub: "model-refusal", email: "model-refusal@example.test", email_verified: true });
+  const client = new CloudClient({ baseUrl: app.url, token });
+  await (await fetch(`${app.url}/v1/model-route/inference`, { headers: { ...as(token), "x-cmux-account-token": token } })).json();
+  const model = "particle-ai/particle-1";
+  const inferenceMode = "zdr";
+  const { id } = await client.createThread({ agent: "claude", prompt: "!config", model: "alpha", inferenceMode });
+  await until(() => app.control.getThread(id)?.marks.turn_end !== undefined);
+  await client.configure(id, { model, inferenceMode });
+  await until(() => app.control.getThread(id)?.options?.model === model);
+  const ready = await client.thread(id);
+  expect(ready.model).toBe(model);
+  const routeToken = modelRouteFeature.of(app.control.ctx).mint(ready.machineId!);
+  const refused = "particle-ai/unknown";
+  await client.configure(id, { model: refused, inferenceMode });
+  await until(() => app.control.events(id).some(({ ev }) => ev.t === "error" && ev.message.includes(refused)));
+  for (const suffix of ["", "/count_tokens"]) {
+    const response = await messageWithRouteToken(routeToken, id, "claude-opus-5-5", suffix);
+    expect(response.status).toBe(200);
+    await response.text();
+  }
+  expect(seen.map((r) => [r.path, r.mode, r.body.model])).toEqual(
+    ["", "/count_tokens"].map((suffix) => [`/v1/inference/pinned/v1/messages${suffix}`, inferenceMode, model]),
+  );
+  expect(await client.thread(id)).toMatchObject({ model, inferenceMode, options: { model } });
+  // A cold machine must load the accepted model too, before the next prompt reaches the router.
+  const link = await app.control.waitLink(ready.machineId!);
+  const send = link.send;
+  let resumeModel: string | undefined;
+  link.send = (m) => {
+    if (m.op === "session.prompt" && m.sessionId === ready.sessionId) resumeModel = m.resume?.model;
+    send(m);
+  };
+  try {
+    await client.prompt(id, "!messages after refusal", { inferenceMode });
+    await until(() => seen.length === 3);
+    expect(resumeModel).toBe(model);
+    expect(seen.at(-1)).toMatchObject({ mode: inferenceMode, body: { model } });
+  } finally {
+    link.send = send;
+  }
+}, 30_000);
+
+test("a pending or rejected first model change cannot authorize prepaid inference", async () => {
+  const token = await jwt({ sub: "unconfirmed-model", email: "unconfirmed-model@example.test", email_verified: true });
+  const client = new CloudClient({ baseUrl: app.url, token });
+  await (await fetch(`${app.url}/v1/model-route/inference`, { headers: { ...as(token), "x-cmux-account-token": token } })).json();
+  const { id } = await client.createThread({ agent: "claude", model: "alpha", prompt: "!config" });
+  await until(() => app.control.getThread(id)?.marks.turn_end !== undefined);
+  const thread = await client.thread(id);
+  const link = await app.control.waitLink(thread.machineId!);
+  const send = link.send;
+  const refused = "particle-ai/unknown";
+  const held: ToMachine[] = [];
+  link.send = (m) => {
+    if (m.op === "session.config" && m.sessionId === thread.sessionId) held.push(m);
+    else send(m);
+  };
+  try {
+    await client.configure(id, { model: refused, inferenceMode: "zdr" });
+    expect(held).toHaveLength(1);
+    const route = modelRouteFeature.of(app.control.ctx);
+    // A resume, notification or error from an earlier setting can arrive before the answer.
+    // Even an unsolicited report of the requested model must not authorize a charge.
+    const report = (ev: import("@cloud-ts/protocol").ChatEvent) =>
+      app.control.onMachineMessage(thread.machineId!, link, { op: "session.event", sessionId: thread.sessionId, ev });
+    report({ t: "config", options: { model: "alpha" } });
+    report({ t: "error", message: "could not set effort high" });
+    report({ t: "config", options: { model: refused } });
+    expect(await client.thread(id)).toMatchObject({ model: "alpha", pendingInference: { model: refused } });
+    await expect(client.configure(id, { model: "other", inferenceMode: "free_zdr" })).rejects.toThrow("still being confirmed");
+    expect(() => route.setCredentials(id, { env: { ANTHROPIC_API_KEY: "sk-test-during-config" } })).toThrow("personal login");
+    const inflight = await messageWithRouteToken(route.mint(thread.machineId!), id, refused);
+    expect(inflight.status).toBe(503);
+    await inflight.text();
+    expect(seen).toHaveLength(0);
+  } finally {
+    link.send = send;
+    for (const m of held) send(m);
+  }
+  await until(() => app.control.events(id).some(({ ev }) => ev.t === "error" && ev.message.includes(refused)));
+  const after = await client.thread(id);
+  expect(after.model).toBe("alpha");
+  expect(after.inferenceMode).toBeUndefined();
+  expect(after.pendingInference).toBeUndefined();
+  await client.configure(id, { model: "particle-ai/particle-1", inferenceMode: "free_zdr" });
+  await until(() => app.control.getThread(id)?.inferenceMode === "free_zdr");
+  expect(await client.thread(id)).toMatchObject({ model: "particle-ai/particle-1", inferenceMode: "free_zdr" });
+}, 30_000);
 
 test("the owner's Cloud route survives a settings change and machine headers never choose a billing or retention mode", async () => {
   const token = await jwt({ sub: "cmux-mode-pin", email: "mode-pin@example.com", email_verified: true });

@@ -92,12 +92,12 @@ export class AcpSession implements AgentSession {
     return { agent: this.host.kind, acpSessionId: this.acpSessionId, cwd: this.cwd, model, effort, mode, config };
   }
 
-  private emitConfig(force = false) {
+  private emitConfig(force = false, configMid?: string) {
     const options = this.options();
     const s = JSON.stringify(options);
     if (!force && s === this.lastConfig) return;
     this.lastConfig = s;
-    this.emit({ t: "config", options });
+    this.emit({ t: "config", options, ...(configMid ? { configMid } : {}) });
     this.host.note({ options });
   }
 
@@ -398,17 +398,17 @@ export class AcpSession implements AgentSession {
   // ---------- pickers ----------
 
   /** Changes settings mid-thread, also while a turn runs. What can't be applied is reported and left as it was. */
-  configure(patch: ConfigPatch): Promise<void> {
+  configure(patch: ConfigPatch, configMid?: string): Promise<void> {
     const run = this.chain.then(async () => {
       await this.ensure("the agent process exited");
       const before = this.want;
       this.want = { ...before, ...definedOnly(patch), config: { ...before.config, ...patch.config } };
       const errors = await applyWant(this.setter(), this.state, this.host.harness, patch);
       if (errors.length) this.want = before;
-      for (const message of errors) this.emit({ t: "error", message });
-      this.emitConfig(true);
+      for (const message of errors) this.emit({ t: "error", message, configMid });
+      this.emitConfig(true, errors.length ? undefined : configMid);
     });
-    this.chain = run.catch((e) => this.emit({ t: "error", message: (e as Error).message }));
+    this.chain = run.catch((e) => this.emit({ t: "error", message: (e as Error).message, configMid }));
     return this.chain as Promise<void>;
   }
 

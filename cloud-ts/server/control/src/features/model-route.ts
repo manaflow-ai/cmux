@@ -435,7 +435,8 @@ export function modelRoute(): ModelRouteFeature {
   const credentialConflict = "Start a new chat to use a personal login instead of a cmux inference mode.";
   const setCredentials = (threadId: string, c: ModelCredentials) => {
     // All paths, including live credential refreshes, must stop before storing or forwarding the secret.
-    if (ctx.control.getThread(threadId)?.inferenceMode) throw new Error(credentialConflict);
+    const thread = ctx.control.getThread(threadId);
+    if (thread?.inferenceMode || thread?.pendingInference) throw new Error(credentialConflict);
     const creds = ownCredentials(c?.env);
     const families = Object.keys(creds) as ModelFamily[];
     if (!families.length) throw new Error("no usable credential in credentials.env");
@@ -840,6 +841,13 @@ export function modelRoute(): ModelRouteFeature {
         return routeError(family, 401, "authentication_error", machine === "expired" ? "The model route token has expired." : "A valid model route token is required.");
       const thread = attribute(req, machine.id);
       if (thread === undefined) return routeError(family, 400, "invalid_request_error", "This model call needs a valid chat ID for this machine.");
+      // The machine may already have switched while its acknowledgement is still in flight.
+      // Never route that call with the previous billing choice or the account's default.
+      const priorModel = thread?.model;
+      const priorMode = thread?.inferenceMode;
+      const changing = () => api.method === "POST" && (thread?.pendingInference || thread?.model !== priorModel || thread?.inferenceMode !== priorMode);
+      const retryModel = () => routeError(family, 503, "api_error", "Waiting for the agent to confirm the model. Try again.");
+      if (changing()) return retryModel();
       let r = resolve(family, thread);
       // The person's own login is not here (this plane restarted, or it ran out): a client that holds it is asked
       // on the thread, and the call waits for it rather than failing the agent's turn.
@@ -882,6 +890,8 @@ export function modelRoute(): ModelRouteFeature {
       // The router names models `vendor/model`: a Claude harness's model is named its way.
       const pinnedModel = thread?.inferenceMode && thread.model?.includes("/") ? thread.model : undefined;
       const inc = source === "included" && !pinnedModel ? await includedOf(thread?.createdBy) : undefined;
+      // Reading the request, refreshing the login or fetching the catalog can race a model change.
+      if (changing()) return retryModel();
       // Today's preference cannot tell us whether an older chat contains ZDR turns.
       // Never send its history on a shared route. A free trial can only narrow its use.
       if (source === "included" && api.method === "POST" && !thread?.inferenceMode) {
