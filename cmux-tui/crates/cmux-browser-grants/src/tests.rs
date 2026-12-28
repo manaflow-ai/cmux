@@ -150,3 +150,26 @@ fn a_commit_lease_is_spent_by_one_action() {
     assert_eq!(leases.authorize("shop.example.com", Tier::Act, NOW), Ok(None));
     assert_eq!(leases.0.len(), 2);
 }
+
+#[test]
+fn public_suffix_wildcards_exceptions_and_idn_tlds_match_psl_spec() {
+    // Wildcard rules (*.ck, *.kobe.jp): one extra label is part of the public suffix.
+    assert!(grant_site("foo.ck").is_err(), "foo.ck matches *.ck");
+    assert_eq!(site_of("foo.ck"), "foo.ck");
+    assert_eq!(grant_site("bar.foo.ck").unwrap(), "bar.foo.ck");
+    assert_eq!(site_of("sub.bar.foo.ck"), "bar.foo.ck");
+    assert!(grant_site("foo.kobe.jp").is_err(), "foo.kobe.jp matches *.kobe.jp");
+    assert_eq!(site_of("a.b.foo.kobe.jp"), "b.foo.kobe.jp");
+
+    // Exception rules (!www.ck, !city.kobe.jp) override wildcards and remove leftmost label.
+    assert_eq!(grant_site("www.ck").unwrap(), "www.ck");
+    assert_eq!(site_of("sub.www.ck"), "www.ck");
+    assert_eq!(grant_site("city.kobe.jp").unwrap(), "city.kobe.jp");
+    assert_eq!(site_of("portal.city.kobe.jp"), "city.kobe.jp");
+
+    // Private section multi-label suffixes and IDN punycode TLDs.
+    assert!(grant_site("s3.amazonaws.com").is_err());
+    assert_eq!(grant_site("bucket.s3.amazonaws.com").unwrap(), "bucket.s3.amazonaws.com");
+    assert_eq!(grant_site("example.рф").unwrap(), "example.xn--p1ai");
+    assert!(grant_site("рф").is_err());
+}
