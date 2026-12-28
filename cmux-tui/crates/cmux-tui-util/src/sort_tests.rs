@@ -22,7 +22,7 @@ fn preserves_stability_and_matches_std_sort_by() {
     let mut expected = items.clone();
 
     items.sort_by_erased(|a, b| a.0.cmp(&b.0));
-    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    expected.sort_by_key(|a| a.0);
     assert_eq!(items, expected);
 }
 
@@ -62,7 +62,7 @@ fn matches_std_across_all_permutations_of_six_elements() {
         let mut a = p.clone();
         let mut b = p;
         a.sort_by_erased(|x, y| x.cmp(y));
-        b.sort_by(|x, y| x.cmp(y));
+        b.sort();
         assert_eq!(a, b);
     }
 }

@@ -24,14 +24,23 @@ fn apply_permutation<T>(slice: &mut [T], perm: &mut [usize]) {
     let len = slice.len().min(perm.len());
     for i in 0..len {
         let mut cur = i;
-        let mut src = perm[cur];
+        let Some(mut src) = perm.get(cur).copied() else {
+            break;
+        };
         while src != i && src < len {
             slice.swap(cur, src);
-            perm[cur] = cur;
+            if let Some(slot) = perm.get_mut(cur) {
+                *slot = cur;
+            }
             cur = src;
-            src = perm[cur];
+            let Some(next) = perm.get(cur).copied() else {
+                break;
+            };
+            src = next;
         }
-        perm[cur] = cur;
+        if let Some(slot) = perm.get_mut(cur) {
+            *slot = cur;
+        }
     }
 }
 
@@ -43,7 +52,11 @@ where
     if slice.len() <= 1 {
         return;
     }
-    let mut perm = sort_indices_stable(slice.len(), &mut |i, j| cmp(&slice[i], &slice[j]));
+    let mut perm =
+        sort_indices_stable(slice.len(), &mut |i, j| match (slice.get(i), slice.get(j)) {
+            (Some(a), Some(b)) => cmp(a, b),
+            _ => Ordering::Equal,
+        });
     apply_permutation(slice, &mut perm);
 }
 
