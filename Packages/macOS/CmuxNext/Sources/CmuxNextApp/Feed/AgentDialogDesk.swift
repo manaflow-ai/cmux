@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxAgentQuestion
 import CmuxNextAgentPane
 import CmuxNextControl
@@ -143,7 +144,7 @@ final class AgentDialogDesk {
             throw ControlError(code: "person_required", message: Self.text("agentDialogs.notPerson",
                 "Answer this question in the cmux window"), data: ["request_id": .string(id)])
         }
-        guard let data = try? built.params.data(), let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        guard let data = try? built.params.data(), let reply = await JSONCoders.decodeObjectOffMain(data) else {
             throw ControlError(code: "internal", message: Self.text("agentDialogs.encodeFailed", "The answer could not be encoded"))
         }
         try await respond(line, reply, id: id)

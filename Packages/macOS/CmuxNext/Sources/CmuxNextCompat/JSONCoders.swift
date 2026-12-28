@@ -158,4 +158,26 @@ public nonisolated struct JSONCoders {
         appendJSONString(string, to: &bytes, escapeLineSeparators: escapeLineSeparators)
         return String(decoding: bytes, as: UTF8.self)
     }
+
+    /// Encodes a `[String: String]` dictionary directly into a JSON object string (UTF-8).
+    public static func jsonObjectString(_ entries: [String: String], escapeLineSeparators: Bool = false) -> String {
+        var bytes: [UInt8] = [0x7B]
+        bytes.reserveCapacity(entries.count * 32 + 2)
+        var first = true
+        for (key, value) in entries {
+            if !first { bytes.append(0x2C) }
+            first = false
+            appendJSONString(key, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+            bytes.append(0x3A)
+            appendJSONString(value, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+        }
+        bytes.append(0x7D)
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// Decodes a UTF-8 JSON object off the caller's actor, preserving exact Foundation types (`sending`).
+    @concurrent
+    public static func decodeObjectOffMain(_ data: Data) async -> sending [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
 }
