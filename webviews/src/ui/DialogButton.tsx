@@ -60,7 +60,9 @@ export function DialogButton({
   useEffect(() => {
     if (!command) return;
     const press = (event: KeyboardEvent) => {
-      if (!event.metaKey || event.ctrlKey || event.altKey || event.key.toLowerCase() !== command) return;
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
+      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== command)
+        return;
       const button = ref.current;
       if (!button || button.disabled) return;
       event.preventDefault();

@@ -58,8 +58,7 @@ extension AgentPaneView {
             // The script reads `waitForAnimations` as an argument; without it every readiness call threw.
             let result = try await callPageScript(script, arguments: ["waitForAnimations": waitForAnimations])
             guard let text = result as? String,
-                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]),
-                  let value = JSONValue(foundation: object),
+                  let value = await JSONValue.parseOffMain(text),
                   case .object(var members) = value else {
                 return .object(["pane": .string(pane), "error": .string("the page returned no readiness JSON")])
             }
