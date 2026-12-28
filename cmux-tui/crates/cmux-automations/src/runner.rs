@@ -1,5 +1,7 @@
 //! The runner's tick: due times become run rows, rows become processes.
 
+use std::fs::{File, OpenOptions};
+
 use crate::catch_up::{CatchUp, plan_fires};
 use crate::gate::{Gate, Verdict, clip_event, verdict};
 use crate::run::{
@@ -7,7 +9,31 @@ use crate::run::{
     is_retryable, manual_run_id, retry_run_id, run_id,
 };
 use crate::store::{Store, StoreError};
+use crate::sys::{create_private_dir, private_file};
 use crate::trigger::Trigger;
+
+/// Per-automation exclusive file lock held across the authoritative history
+/// read, guardrail verdict, process spawn, and `Running` row write so
+/// concurrent callers (`tick`, `start_manual_with_event`, `start_event`)
+/// never launch overlapping live runs.
+struct LaunchLock(File);
+
+impl LaunchLock {
+    fn acquire(store: &Store, automation: &str) -> Result<LaunchLock, StoreError> {
+        let dir = store.dir_of(automation);
+        create_private_dir(&dir)?;
+        let file = private_file(OpenOptions::new().create(true).truncate(false).write(true))
+            .open(dir.join(".launch.lock"))?;
+        file.lock()?;
+        Ok(LaunchLock(file))
+    }
+}
+
+impl Drop for LaunchLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 /// What an executor starts.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,11 +212,12 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
             store.set_handled_through(&a.id, plan.handled_through)?;
         }
         queue_retries(store, &mut history, now)?;
-        // Start the oldest queued run when none is running. Only reload
-        // authoritative history from disk when there is queued work to launch,
-        // keeping idle ticks to a single read while ensuring a concurrent
-        // manual run inserted mid-tick is never overlapped.
+        // Start the oldest queued run when none is running. Only acquire the
+        // per-automation launch lock and reload authoritative history when
+        // there is queued work to launch, keeping idle ticks to a single read
+        // while serializing launches against concurrent manual/event starts.
         if history.iter().any(|r| r.state == RunState::Queued) {
+            let _launch = LaunchLock::acquire(store, &a.id)?;
             let history = store.runs(&a.id)?;
             let running = history
                 .iter()
@@ -320,6 +347,7 @@ pub fn start_manual_with_event(
         retry_of: None,
     };
     let id = run.id.clone();
+    let _launch = LaunchLock::acquire(store, &a.id)?;
     let history = store.runs(&a.id)?;
     if history.iter().any(|r| r.id == id) {
         return Ok(id);
@@ -364,6 +392,7 @@ pub fn start_event(
     exec: &mut dyn Executor,
 ) -> Result<EventOutcome, StoreError> {
     let a = store.get(automation)?;
+    let _launch = LaunchLock::acquire(store, &a.id)?;
     let stop = if !a.enabled {
         Some("paused")
     } else if a.fenced() {
@@ -587,6 +616,100 @@ mod tests {
             "queued work must not start beside a concurrent live manual run"
         );
         let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_tick_and_manual_run_never_start_two_live_processes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::collections::HashSet;
+        use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier, Mutex};
+        use std::time::Duration;
+
+        struct SharedExec {
+            next_pid: Arc<AtomicU32>,
+            started: Arc<AtomicUsize>,
+            live: Arc<Mutex<HashSet<u32>>>,
+        }
+
+        impl Executor for SharedExec {
+            fn start(&mut self, _job: &Job) -> Result<u32, String> {
+                let pid = self.next_pid.fetch_add(1, Ordering::SeqCst);
+                self.started.fetch_add(1, Ordering::SeqCst);
+                if let Ok(mut live) = self.live.lock() {
+                    live.insert(pid);
+                }
+                std::thread::sleep(Duration::from_millis(15));
+                Ok(pid)
+            }
+
+            fn is_alive(&self, pid: u32) -> bool {
+                self.live.lock().is_ok_and(|live| live.contains(&pid))
+            }
+        }
+
+        for round in 0..4u32 {
+            let root = std::env::temp_dir()
+                .join(format!("cmux-automations-launch-lock-{}-{round}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let store = Store::open(&root)?;
+            let a = store.create(
+                AutomationSpec {
+                    name: "shared-guard".into(),
+                    trigger: Trigger::Every { seconds: 60, anchor: 0 },
+                    body: Body::Command { command: "true".into(), folder: None },
+                    catch_up: CatchUp::All { max: 5 },
+                    timeout_seconds: 60,
+                    enabled: true,
+                    gate: Gate::default(),
+                },
+                0,
+            )?;
+
+            let next_pid = Arc::new(AtomicU32::new(1000));
+            let started = Arc::new(AtomicUsize::new(0));
+            let live = Arc::new(Mutex::new(HashSet::new()));
+            let barrier = Arc::new(Barrier::new(2));
+
+            let s1 = store.clone();
+            let b1 = barrier.clone();
+            let mut e1 = SharedExec {
+                next_pid: next_pid.clone(),
+                started: started.clone(),
+                live: live.clone(),
+            };
+            let t_tick = std::thread::Builder::new().name("test-runner-tick".into()).spawn(
+                move || -> Result<TickReport, StoreError> {
+                    b1.wait();
+                    tick(&s1, 60, &mut e1)
+                },
+            )?;
+
+            let s2 = store.clone();
+            let aid = a.id.clone();
+            let b2 = barrier.clone();
+            let mut e2 = SharedExec {
+                next_pid: next_pid.clone(),
+                started: started.clone(),
+                live: live.clone(),
+            };
+            let t_manual = std::thread::Builder::new().name("test-runner-manual".into()).spawn(
+                move || -> Result<String, StoreError> {
+                    b2.wait();
+                    start_manual_with_event(&s2, &aid, "manual-key", None, 60, &mut e2)
+                },
+            )?;
+
+            let _ = t_tick.join().map_err(|_| "tick thread panicked")??;
+            let _ = t_manual.join().map_err(|_| "manual thread panicked")??;
+            assert_eq!(
+                started.load(Ordering::SeqCst),
+                1,
+                "round {round}: concurrent tick and manual run must start at most one live process"
+            );
+            let _ = fs::remove_dir_all(&root);
+        }
         Ok(())
     }
 }
