@@ -56,16 +56,14 @@ impl TailFilter {
         for raw in kinds {
             let trimmed = raw.trim().to_ascii_lowercase();
             if trimmed.is_empty() {
-                continue;
+                anyhow::bail!("--kind values must not be empty or blank");
             }
             if !cleaned.iter().any(|existing| existing == &trimmed) {
                 cleaned.push(trimmed);
             }
         }
-        if !kinds.is_empty() && cleaned.is_empty() {
-            anyhow::bail!("--kind requires at least one non-empty event kind");
-        }
-        let needle = contains.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
+        // Preserve caller whitespace in `--contains` so substrings like `"error "` match literally.
+        let needle = contains.filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
         Ok(Self { kinds: cleaned, contains: needle, compact })
     }
 
@@ -95,32 +93,60 @@ impl TailFilter {
 
 /// Extract a canonical event kind string from a history event or live notification JSON object.
 pub(crate) fn event_kind_label(v: &Value) -> &str {
-    v.get("kind")
-        .or_else(|| v.get("type"))
-        .or_else(|| v.get("event"))
-        .or_else(|| v.pointer("/params/sessionUpdate"))
-        .or_else(|| v.get("method"))
-        .and_then(Value::as_str)
-        .unwrap_or("event")
-}
-
-/// Extract the primary human-readable text field from an event if present.
-fn event_text_preview(v: &Value) -> Option<&str> {
     for ptr in [
-        "/text",
-        "/prompt",
-        "/message",
-        "/content",
-        "/delta",
-        "/error",
-        "/title",
-        "/params/text",
-        "/params/content/text",
-        "/params/delta",
+        "/kind",
+        "/type",
+        "/event",
+        "/params/_meta/acpmux/kind",
+        "/params/update/sessionUpdate",
+        "/params/sessionUpdate",
+        "/msg/params/update/sessionUpdate",
+        "/msg/sessionUpdate",
+        "/method",
     ] {
         if let Some(s) =
             v.pointer(ptr).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
         {
+            return s;
+        }
+    }
+    "event"
+}
+
+/// Extract the primary human-readable text field from history (`msg.*`) or live (`params.*`) events.
+fn event_text_preview(v: &Value) -> Option<&str> {
+    for ptr in [
+        "/msg/text",
+        "/msg/prompt",
+        "/msg/message",
+        "/msg/content/text",
+        "/msg/content",
+        "/msg/delta",
+        "/msg/error",
+        "/msg/title",
+        "/msg/params/update/content/text",
+        "/msg/params/update/text",
+        "/msg/params/update/title",
+        "/msg/params/update/message",
+        "/msg/params/text",
+        "/msg/params/content/text",
+        "/params/update/content/text",
+        "/params/update/text",
+        "/params/update/title",
+        "/params/update/message",
+        "/params/text",
+        "/params/content/text",
+        "/params/delta",
+        "/text",
+        "/prompt",
+        "/message",
+        "/content/text",
+        "/content",
+        "/delta",
+        "/error",
+        "/title",
+    ] {
+        if let Some(s) = v.pointer(ptr).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
             return Some(s);
         }
     }
@@ -131,6 +157,7 @@ fn event_text_preview(v: &Value) -> Option<&str> {
 pub(crate) fn format_compact_event(v: &Value) -> String {
     let seq = v
         .get("seq")
+        .or_else(|| v.pointer("/params/_meta/acpmux/seq"))
         .or_else(|| v.pointer("/_meta/acpmux/seq"))
         .and_then(Value::as_u64)
         .map(|n| format!("#{n}"))
@@ -142,12 +169,19 @@ pub(crate) fn format_compact_event(v: &Value) -> String {
             crate::output::short(&single_line, 120)
         }
         None => {
-            let fallback = v
-                .get("tool")
-                .or_else(|| v.get("status"))
-                .or_else(|| v.get("reason"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let fallback = [
+                "/msg/tool",
+                "/msg/status",
+                "/msg/reason",
+                "/msg/params/update/status",
+                "/params/update/status",
+                "/tool",
+                "/status",
+                "/reason",
+            ]
+            .into_iter()
+            .find_map(|ptr| v.pointer(ptr).and_then(Value::as_str).filter(|s| !s.is_empty()))
+            .unwrap_or("");
             crate::output::short(fallback, 120)
         }
     };

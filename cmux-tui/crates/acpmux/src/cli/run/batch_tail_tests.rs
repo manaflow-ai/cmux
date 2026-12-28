@@ -116,23 +116,75 @@ fn parses_tail_kind_contains_and_compact_flags() -> Result<()> {
 }
 
 #[test]
-fn tail_filter_matches_kinds_contains_and_formats_compact_lines() -> Result<()> {
+fn tail_filter_handles_real_history_and_live_event_shapes_and_preserves_spaces() -> Result<()> {
+    // History event with `msg.text` (normal daemon `user_message` shape).
+    let history_user = json!({
+        "seq": 42,
+        "dir": "mux",
+        "kind": "user_message",
+        "msg": {"text": "check greptile\nscore"}
+    });
+    // History event with nested `msg.params.update.content.text`.
+    let history_chunk = json!({
+        "seq": 43,
+        "dir": "out",
+        "kind": "agent_message_chunk",
+        "msg": {
+            "method": "session/update",
+            "params": {
+                "sessionId": "sid-1",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "hello from history"}
+                }
+            }
+        }
+    });
+    // Live `session/update` notification wrapped by `Out::live`, with `params._meta.acpmux.kind`.
+    let live_reply = json!({
+        "method": "session/update",
+        "params": {
+            "_meta": {"acpmux": {"seq": 44, "kind": "agent_message_chunk"}},
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "live agent reply"}
+            }
+        }
+    });
+    let wrong_kind = json!({"seq": 45, "kind": "tool_call_delta", "msg": {"text": "greptile"}});
+
     let filter =
-        TailFilter::new(&["user_message".into(), "turn_end".into()], Some("Greptile"), true)?;
-    let hit = json!({"seq": 42, "kind": "user_message", "text": "check greptile\nscore"});
-    let wrong_kind = json!({"seq": 43, "kind": "tool_call_delta", "text": "greptile"});
-    let wrong_text = json!({"seq": 44, "kind": "turn_end", "text": "all done"});
-
-    assert!(filter.matches(&hit));
+        TailFilter::new(&["user_message".into(), "agent_message_chunk".into()], None, true)?;
+    assert!(filter.matches(&history_user));
+    assert!(filter.matches(&history_chunk));
+    assert!(filter.matches(&live_reply));
     assert!(!filter.matches(&wrong_kind));
-    assert!(!filter.matches(&wrong_text));
 
-    let compact = crate::session_tail::format_compact_event(&hit);
-    assert!(compact.contains("#42"), "{compact}");
-    assert!(compact.contains("user_message"), "{compact}");
-    assert!(compact.contains("check greptile score"), "{compact}");
+    let compact_user = crate::session_tail::format_compact_event(&history_user);
+    assert!(compact_user.contains("#42"), "{compact_user}");
+    assert!(compact_user.contains("user_message"), "{compact_user}");
+    assert!(compact_user.contains("check greptile score"), "{compact_user}");
 
+    let compact_live = crate::session_tail::format_compact_event(&live_reply);
+    assert!(compact_live.contains("#44"), "{compact_live}");
+    assert!(compact_live.contains("agent_message_chunk"), "{compact_live}");
+    assert!(compact_live.contains("live agent reply"), "{compact_live}");
+
+    // `--contains` must preserve caller whitespace (e.g. `"error "` must not match `"errors"`).
+    let space_filter = TailFilter::new(&[], Some("error "), false)?;
+    assert!(
+        space_filter
+            .matches(&json!({"seq": 1, "kind": "user_message", "msg": {"text": "error happened"}}))
+    );
+    assert!(
+        !space_filter.matches(
+            &json!({"seq": 2, "kind": "user_message", "msg": {"text": "errors happened"}})
+        )
+    );
+
+    // Any blank `--kind` entry (alone or mixed with valid kinds) must be rejected.
     assert!(TailFilter::new(&["   ".into()], None, false).is_err());
+    assert!(TailFilter::new(&["user_message".into(), " ".into()], None, false).is_err());
     Ok(())
 }
 
@@ -146,8 +198,8 @@ fn out_with_filter_skips_unmatched_events_before_budget_and_renders_compact() ->
         crate::session_tail::BoundedEventSink::new(128),
     );
     let flow = out.events(vec![
-        json!({"seq": 1, "kind": "chunk", "text": "x".repeat(200)}),
-        json!({"seq": 2, "kind": "turn_end", "text": "ok"}),
+        json!({"seq": 1, "kind": "chunk", "msg": {"text": "x".repeat(200)}}),
+        json!({"seq": 2, "kind": "turn_end", "msg": {"text": "ok"}}),
     ])?;
     assert_eq!(flow, Flow::Go);
     let (events, _used, truncated) = out.into_writer().into_parts();
@@ -160,8 +212,8 @@ fn out_with_filter_skips_unmatched_events_before_budget_and_renders_compact() ->
     let mut compact_out =
         crate::session_tail::Out::with_filter("sid-1", false, compact_filter, &mut buf);
     compact_out.events(vec![
-        json!({"seq": 10, "kind": "user_message", "text": "hello world"}),
-        json!({"seq": 11, "kind": "user_message", "text": "skip me"}),
+        json!({"seq": 10, "kind": "user_message", "msg": {"text": "hello world"}}),
+        json!({"seq": 11, "kind": "user_message", "msg": {"text": "skip me"}}),
     ])?;
     let rendered = String::from_utf8(buf)?;
     let lines: Vec<&str> = rendered.lines().collect();
