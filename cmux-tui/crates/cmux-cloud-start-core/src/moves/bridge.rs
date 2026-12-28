@@ -84,12 +84,14 @@ pub fn read(line: &str) -> Option<Line> {
     if !line.starts_with('{') {
         return None;
     }
-    let Value::Object(object) = serde_json::from_str::<Value>(line).ok()? else { return None };
-    let chat = object.get("chat")?.as_str()?.to_owned();
+    let Value::Object(mut object) = serde_json::from_str::<Value>(line).ok()? else {
+        return None;
+    };
+    let Value::String(chat) = object.remove("chat")? else { return None };
     let status = object
-        .get("status")
+        .remove("status")
         .filter(|status| !status.is_null())
-        .and_then(|status| serde_json::from_value::<Status>(status.clone()).ok());
+        .and_then(|status| serde_json::from_value::<Status>(status).ok());
     let unreachable = object.get("unreachable").and_then(Value::as_bool).unwrap_or(false);
     Some(Line { chat, status, unreachable })
 }
