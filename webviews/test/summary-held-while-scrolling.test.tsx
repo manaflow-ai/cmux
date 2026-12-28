@@ -170,3 +170,33 @@ test("subagent-scoped Session Info holds its rows; another subagent takes its ow
   act(() => root!.render(<Scoped rows={["t1"]} chat="a" subagent="two" />));
   expect(host.textContent).toBe("t1");
 });
+
+test("streaming updates while not scrolling render once per update, never triggering a render-time retry", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const clock = manualClock();
+  const flag = new ReaderScroll(clock, HOLD_SETTLE_MS);
+  let renders = 0;
+  function Stream({ rows, chat }: { rows: string[]; chat: string }) {
+    renders += 1;
+    const held = useHeldWhileScrolling(rows, chat, flag);
+    return <span>{held.join(",")}</span>;
+  }
+  root = createRoot(host);
+  act(() => root!.render(<Stream rows={["r1"]} chat="a" />));
+  expect(renders).toBe(1);
+  expect(host.textContent).toBe("r1");
+
+  // 5 streaming updates while idle: each must render the host component exactly once (never 2x).
+  for (let i = 2; i <= 6; i += 1) {
+    act(() => root!.render(<Stream rows={[`r${i}`]} chat="a" />));
+  }
+  expect(renders).toBe(6);
+  expect(host.textContent).toBe("r6");
+
+  // Scrolling now holds the latest committed value ("r6") without losing it.
+  act(() => flag.scrolled());
+  act(() => root!.render(<Stream rows={["r7"]} chat="a" />));
+  expect(host.textContent).toBe("r6");
+  act(() => clock.run());
+  expect(host.textContent).toBe("r7");
+});
